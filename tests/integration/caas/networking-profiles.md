@@ -42,8 +42,12 @@ default regression and for each networking override. The two enabled runs
 select the `networking-smoke` spec. The suite checks manager dispatch, AWX job
 execution, fake provider state, and natural resource cleanup. The Netris run
 also selects BMaaS consumer coverage; the AgentlessNet run selects shared and
-BMaaS consumer coverage. VMaaS lifecycle coverage remains gated on a tenant
-StorageClass mapping. The complete service-by-manager matrix gate is tracked by
+BMaaS consumer coverage. The Netris CI job does not select the VMaaS suite or
+the shared suite, so VMaaS and cross-service coverage require explicit suite
+selection. For the supported Netris + `cudn_evpn` profile, those specs wait up
+to two minutes for the tenant `caas-it-compute-tier` StorageClass mapping and
+fail with an actionable error if it is unavailable. The complete
+service-by-manager matrix gate is tracked by
 [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 
 ### Consumer suites (OSAC-7924)

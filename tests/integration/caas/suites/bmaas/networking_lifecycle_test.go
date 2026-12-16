@@ -125,26 +125,12 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
-		observedCleanup := []fixtures.CleanupStep{}
-
 		By("deleting the BMI and verifying NetworkAttachment teardown")
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
-
-		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "workload"})
 
 		fixtures.WaitBareMetalNetworkAttachmentTeardown(
 			ctx, environment, executions, pods, bmi.GetId(), attachment,
 		)
-
-		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "network_attachment"})
-
-		Expect(fixtures.CleanupOrder(
-			[]fixtures.CleanupStep{
-				{Name: "workload"},
-				{Name: "network_attachment"},
-			},
-			observedCleanup,
-		)).To(Succeed())
 
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)

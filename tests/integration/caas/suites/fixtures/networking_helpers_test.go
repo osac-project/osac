@@ -57,39 +57,6 @@ var _ = Describe("Networking consumer helpers", func() {
 		})
 	})
 
-	Describe("CleanupOrder", func() {
-		It("accepts observed steps that respect required precedence", func() {
-			required := []CleanupStep{
-				{Name: "external_ip_attachment"},
-				{Name: "external_ip"},
-				{Name: "workload"},
-				{Name: "network_attachment"},
-			}
-			observed := []CleanupStep{
-				{Name: "external_ip_attachment"},
-				{Name: "other"},
-				{Name: "external_ip"},
-				{Name: "workload"},
-				{Name: "network_attachment"},
-			}
-
-			Expect(CleanupOrder(required, observed)).To(Succeed())
-		})
-
-		It("rejects out-of-order required cleanup steps", func() {
-			required := []CleanupStep{
-				{Name: "external_ip_attachment"},
-				{Name: "network_attachment"},
-			}
-			observed := []CleanupStep{
-				{Name: "network_attachment"},
-				{Name: "external_ip_attachment"},
-			}
-
-			Expect(CleanupOrder(required, observed)).To(MatchError(ContainSubstring("cleanup order")))
-		})
-	})
-
 	Describe("MatchRejection", func() {
 		It("requires every substring to appear in the error text", func() {
 			err := MatchRejection(

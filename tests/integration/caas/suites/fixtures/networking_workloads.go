@@ -316,7 +316,7 @@ func WaitBareMetalNetworkAttachmentTeardown(
 	GinkgoHelper()
 
 	if executions.NetworkingEnabled && attachment != nil {
-		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
+		expectNetworkDeleteJobs(ctx, executions, attachment, pods)
 	}
 
 	WaitNetworkAttachmentAbsent(ctx, environment, bmiID)

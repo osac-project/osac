@@ -270,10 +270,6 @@ def _grpc_stream(address: str, ticket: str, reflect_token: str) -> tuple[str, st
         proc.stdin.close()  # type: ignore[union-attr]
         proc.stdin = None  # prevent communicate() from flushing closed stdin
         stdout, stderr = proc.communicate(timeout=30)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-        raise
     except BaseException:
         proc.kill()
         proc.communicate()

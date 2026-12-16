@@ -60,6 +60,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Reject retired harness unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          tracked_files=$(git ls-files -- tests/unit/)
+          [[ -z "$tracked_files" ]] || { echo "::error::Remove tracked files under tests/unit/; this harness unit-test directory is retired."; exit 1; }
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:

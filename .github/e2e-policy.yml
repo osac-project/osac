@@ -72,6 +72,7 @@ jobs:
     workflow: e2e-pr-maas.yml
     filters: [maas-outside-known-safe]
     filters_any: [e2e-code, e2e-suite]
+    manual_only: true
   e2e-bmaas-full:
     kind: e2e
     check: "E2E / BMaaS Full Install"

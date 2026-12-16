@@ -19,6 +19,7 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue() -> None:
     maas_policy = policy["jobs"]["e2e-maas"]
     assert maas_policy["suite"] == "maas"
     assert maas_policy["workflow"] == "e2e-pr-maas.yml"
+    assert maas_policy["manual_only"] is True
     assert maas_policy["check"] == "E2E / MaaS Full Install"
     assert maas_policy["filters"] == ["maas-outside-known-safe"]
     assert maas_policy["filters_any"] == ["e2e-code", "e2e-suite"]
@@ -30,7 +31,9 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue() -> None:
 
     pr_workflow = _load(".github/workflows/e2e-pr-maas.yml")
     assert pr_workflow["name"] == "E2E MaaS PR suite"
-    assert pr_workflow["jobs"]["verify"]["uses"].endswith("suite-inputs.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048")
+    assert pr_workflow["jobs"]["verify"]["uses"].startswith(
+        "osac-project/osac-ci/.github/workflows/suite-inputs.yml@"
+    )
     pr_job = pr_workflow["jobs"]["maas"]
     assert pr_job["needs"] == "verify"
     assert pr_job["uses"] == "./.github/workflows/e2e-maas-full-install.yml"

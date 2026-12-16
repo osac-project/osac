@@ -33,6 +33,10 @@ const (
 	// billingProviderUnavailableReason reports that a provider is configured but unusable, for example because its
 	// credential Secret is unreadable.
 	billingProviderUnavailableReason = "BILLING_PROVIDER_UNAVAILABLE"
+
+	// billingAccountUnavailableReason reports that a tenant has no current CONNECTED assignment to an active billing
+	// account, so tenant-scoped billing reads fail instead of falling back to the global service rates.
+	billingAccountUnavailableReason = "BILLING_ACCOUNT_UNAVAILABLE"
 )
 
 // requireAdapter is the guard every provider-dependent billing handler calls first. It returns the adapter to use, so

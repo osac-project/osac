@@ -293,7 +293,6 @@ var _ = Describe("IDP Sync", func() {
 		}.Build()
 		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
 		mockClient.EXPECT().CreateUser(gomock.Any(), "test-org", gomock.Any()).Return(&idp.User{ID: "user-123"}, nil)
-		mockClient.EXPECT().AssignIdpManagerPermissions(gomock.Any(), "user-123").Return(nil)
 		gomock.InOrder(
 			projectCreator.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, req *privatev1.ProjectsCreateRequest, _ ...grpc.CallOption) (*privatev1.ProjectsCreateResponse, error) {
@@ -371,11 +370,6 @@ var _ = Describe("IDP Sync", func() {
 			}).
 			Times(1)
 
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil).
-			Times(1)
-
 		task := &task{
 			r:      reconciler,
 			tenant: tenant,
@@ -409,11 +403,6 @@ var _ = Describe("IDP Sync", func() {
 		mockClient.EXPECT().
 			CreateUser(gomock.Any(), "test-org", gomock.Any()).
 			Return(&idp.User{ID: "user-123"}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil).
 			Times(1)
 
 		task := &task{
@@ -625,11 +614,6 @@ var _ = Describe("IDP Sync", func() {
 			Return(&idp.User{ID: "user-domains"}, nil).
 			Times(1)
 
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-domains").
-			Return(nil).
-			Times(1)
-
 		task := &task{
 			r:      reconciler,
 			tenant: tenant,
@@ -775,9 +759,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				user.ID = "user-123"
 				return user, nil
 			})
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil)
 
 		task := &task{r: reconciler, tenant: tenant}
 		Expect(task.update(ctx)).To(Succeed())
@@ -921,9 +902,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				user.ID = "user-123"
 				return user, nil
 			})
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil)
 
 		task := &task{r: reconciler, tenant: tenant}
 		Expect(task.update(ctx)).To(Succeed())
@@ -997,9 +975,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				user.ID = "user-123"
 				return user, nil
 			})
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil)
 
 		task := &task{r: reconciler, tenant: tenant}
 		Expect(task.update(ctx)).To(Succeed())
@@ -1104,7 +1079,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 					user.ID = "user-123"
 					return user, nil
 				}),
-			mockClient.EXPECT().AssignIdpManagerPermissions(gomock.Any(), "user-123").Return(nil),
 		)
 
 		err := reconciler.Run(ctx, tenant)
@@ -1147,7 +1121,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(user.Credentials[0].Value).To(Equal(recreatedPassword))
 				return &idp.User{ID: "user-123"}, nil
 			})
-		mockClient.EXPECT().AssignIdpManagerPermissions(gomock.Any(), "user-123").Return(nil)
 		Expect((&task{r: reconciler, tenant: tenant}).update(ctx)).To(Succeed())
 		Expect(tenant.GetSpec().GetBreakGlassCredentialsSecret().GetId()).To(Equal("replacement-secret"))
 	})
@@ -3185,7 +3158,11 @@ func (c testBreakGlassBindingsClient) Create(_ context.Context, request *private
 	if c.existing != nil {
 		return nil, grpcstatus.Error(grpccodes.AlreadyExists, "RoleBinding already exists")
 	}
-	Expect(binding.GetSpec().GetRole().GetName()).To(Equal("tenant-idp-manager"))
+	expectedRole := "tenant-idp-manager"
+	if binding.GetMetadata().GetTenant() == auth.SystemTenant {
+		expectedRole = auth.CloudProviderIDPManagerRole
+	}
+	Expect(binding.GetSpec().GetRole().GetName()).To(Equal(expectedRole))
 	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
 	Expect(binding.GetSpec().GetUsers()[0].GetId()).To(Equal("break-glass-user"))
 	return privatev1.RoleBindingsCreateResponse_builder{Object: binding}.Build(), nil
@@ -3199,6 +3176,21 @@ func (c testBreakGlassBindingsClient) List(context.Context, *privatev1.RoleBindi
 }
 
 var _ = Describe("Break-glass RoleBinding provisioning", func() {
+	It("uses the cloud provider IdP manager role for the system break-glass user", func(ctx context.Context) {
+		r := &function{
+			usersClient:        testBreakGlassUsersClient{},
+			roleBindingsClient: testBreakGlassBindingsClient{},
+		}
+		t := task{
+			r: r,
+			tenant: privatev1.Tenant_builder{
+				Id:       auth.SystemTenant,
+				Metadata: privatev1.Metadata_builder{Name: auth.SystemTenant}.Build(),
+			}.Build(),
+		}
+		Expect(t.ensureBreakGlassBinding(ctx, "keycloak-id")).To(Succeed())
+	})
+
 	It("uses stable, distinct binding names for maximum-length tenants", func(ctx context.Context) {
 		prefix := strings.Repeat("a", 62)
 		var names []string

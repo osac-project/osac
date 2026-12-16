@@ -579,6 +579,7 @@ Optional:
 | Variable              | Description                                                                                                                                                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
+| `OSAC_SKIP_LOGO_CHECK` | Temporary opt-in workaround for [OSAC-8809](https://redhat.atlassian.net/browse/OSAC-8809): set to `true` to skip the shared login logo visibility check on affected deployments. Logo rendering is not validated when enabled. Remove the workaround after the product fix is deployed and validated. |
 
 ### Security group (networking) flows
 

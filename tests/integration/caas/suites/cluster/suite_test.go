@@ -56,6 +56,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	By("connecting to the prepared installation and checking tenant readiness")
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
+	fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
@@ -149,6 +150,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 		By("connecting this process to the prepared installation")
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}
 

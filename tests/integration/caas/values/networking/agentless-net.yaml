@@ -1,0 +1,24 @@
+global:
+  services:
+    vmaas: {enabled: false}
+  networking:
+    provisioningEnabled: true
+    fabricManager: agentless_net
+    k8sManager: ""
+    agentlessNet:
+      transitPoolCidr: 100.64.0.0/16
+
+aap:
+  instanceGroups:
+    networkFulfillment:
+      enabled: true
+      config:
+        AGENTLESS_NET_VN_INVENTORY: '{"all":{"vars":{"agentless_net_provisioning_network":{"name":"provisioning","vlan_id":30},"agentless_net_host_ports":{"bmi-01.example.test":{"eno1":{"switch":"leaf-1","port":"swp1"},"eno2":{"switch":"leaf-1","port":"swp2"}}}},"children":{"net_nodes":{"hosts":{"localhost":{"ansible_host":"127.0.0.1","ansible_user":"contract-test","ansible_become":false}}},"switches":{"hosts":{"leaf-1":{"ansible_host":"127.0.0.1","ansible_user":"contract-test","ansible_network_os":"cumulus","trunk_ports":["swp100"]}}}}}}'
+        AGENTLESS_NET_STATE_FILE: /osac-agentless-fixture/caas/network.sqlite3
+        AGENTLESS_NET_SSH_PRIVATE_KEY: ""
+        ANSIBLE_SSH_EXECUTABLE: /runner/project/osac-aap/tests/integration/fixtures/agentless_switch/ssh
+        OSAC_AGENTLESS_SWITCH_STATE_FILE: /osac-agentless-fixture/caas/switch.json
+        OSAC_AGENTLESS_SWITCH_FAIL_MARKER: /osac-agentless-fixture/caas/switch-failed-once
+        OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE: "true"
+        OSAC_AGENTLESS_DHCP_LEASE_FILE: /osac-agentless-fixture/caas/dhcp/dnsmasq.leases
+        PYTHONPATH: /runner/project/osac-aap/tests/integration/targets/agentless_net_contract/files/python

@@ -1400,6 +1400,96 @@
                   "default": "IfNotPresent"
                 }
               },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  }
+                }
+              ],
               "additionalProperties": false
             }
           },

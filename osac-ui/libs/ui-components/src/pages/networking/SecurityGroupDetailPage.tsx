@@ -12,15 +12,12 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
+  Flex,
+  FlexItem,
   Stack,
   StackItem,
   Tooltip,
 } from '@patternfly/react-core';
-import EllipsisVIcon from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
 import { SecurityGroupState, SecurityGroups, VirtualNetworks } from '@osac/types';
 
@@ -50,7 +47,6 @@ export const SecurityGroupDetailPage = () => {
   const { id = '' } = useParams<{ id: string }>();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
 
   const { data: securityGroupResponse, isLoading, error } = useGetResource(SecurityGroups, { id });
   const sg = securityGroupResponse?.object;
@@ -96,56 +92,40 @@ export const SecurityGroupDetailPage = () => {
         </Breadcrumb>
       }
       actions={
-        <Dropdown
-          isOpen={actionsOpen}
-          onOpenChange={setActionsOpen}
-          toggle={(ref) => (
-            <MenuToggle
-              ref={ref}
-              variant="plain"
-              aria-label={t('Actions for {{name}}', { name: sgName })}
-              isExpanded={actionsOpen}
-              onClick={() => setActionsOpen((open) => !open)}
-            >
-              <EllipsisVIcon />
-            </MenuToggle>
-          )}
-          popperProps={{ position: 'right' }}
-        >
-          <DropdownList>
-            <DropdownItem
-              isAriaDisabled={!canEditRules}
-              onClick={() => {
-                if (!canEditRules) {
-                  return;
-                }
-                setShowEditModal(true);
-                setActionsOpen(false);
-              }}
-            >
-              {editingDisabledReason ? (
-                <Tooltip content={editingDisabledReason}>
-                  <span>{t('Edit rules')}</span>
-                </Tooltip>
-              ) : (
-                t('Edit rules')
-              )}
-            </DropdownItem>
+        <Flex spaceItems={{ default: 'spaceItemsSm' }} flexWrap={{ default: 'wrap' }}>
+          <FlexItem>
+            {editingDisabledReason ? (
+              <Tooltip content={editingDisabledReason}>
+                <Button variant="primary" isAriaDisabled>
+                  {t('Edit rules')}
+                </Button>
+              </Tooltip>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (canEditRules) {
+                    setShowEditModal(true);
+                  }
+                }}
+              >
+                {t('Edit rules')}
+              </Button>
+            )}
+          </FlexItem>
+          <FlexItem>
             <DeleteResourceButton
-              isDropdown
-              value="delete"
+              showIcon
               canDelete={canDelete}
-              description={deleteDisabledReason}
+              disabledReason={deleteDisabledReason}
               onClick={() => {
-                if (!canDelete) {
-                  return;
+                if (canDelete) {
+                  setShowDeleteModal(true);
                 }
-                setShowDeleteModal(true);
-                setActionsOpen(false);
               }}
             />
-          </DropdownList>
-        </Dropdown>
+          </FlexItem>
+        </Flex>
       }
     >
       <ListPageBody isLoading={isLoading} error={error}>

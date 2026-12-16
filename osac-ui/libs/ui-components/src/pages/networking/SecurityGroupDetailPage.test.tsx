@@ -1,6 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
 import { screen, within } from '@testing-library/react';
-import type { UserEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -80,10 +79,6 @@ const mockSecurityGroupResult = (securityGroup?: SecurityGroup) => {
     isLoading: !securityGroup,
     error: null,
   } as unknown as ReturnType<typeof resourceApi.useGetResource>);
-};
-
-const openActionsMenu = async (user: UserEvent) => {
-  await user.click(screen.getByRole('button', { name: /Actions for/ }));
 };
 
 describe('SecurityGroupDetailPage', () => {
@@ -226,11 +221,10 @@ describe('SecurityGroupDetailPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens the Edit rules modal from the actions menu', async () => {
+  it('opens the Edit rules modal from the header action', async () => {
     const { user } = renderPage();
 
-    await openActionsMenu(user);
-    await user.click(await screen.findByRole('menuitem', { name: 'Edit rules' }));
+    await user.click(screen.getByRole('button', { name: 'Edit rules' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Edit rules' })).toBeInTheDocument();
@@ -298,32 +292,35 @@ describe('SecurityGroupDetailPage', () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
     const { user } = renderPage();
 
-    await openActionsMenu(user);
+    const editButton = screen.getByRole('button', { name: 'Edit rules' });
+    expect(editButton).toHaveAttribute('aria-disabled', 'true');
 
-    const editItem = await screen.findByRole('menuitem', { name: 'Edit rules' });
-    expect(editItem).toHaveAttribute('aria-disabled', 'true');
+    await user.hover(editButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Automatic security group rules cannot be edited.',
+    );
   });
 
-  it('disables Delete with System managed as the menu description', async () => {
+  it('disables Delete for a system-managed group', async () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/default': 'true' }));
     const { user } = renderPage();
 
-    await openActionsMenu(user);
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
 
-    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).toHaveTextContent('System managed');
+    await user.hover(deleteButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
   });
 
-  it('disables Delete with Auto as the menu description', async () => {
+  it('disables Delete for an auto-created group', async () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
     const { user } = renderPage();
 
-    await openActionsMenu(user);
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
 
-    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).toHaveTextContent('Auto');
+    await user.hover(deleteButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Auto');
   });
 
   it('disables Delete and names the workload that uses the group', async () => {
@@ -333,18 +330,19 @@ describe('SecurityGroupDetailPage', () => {
     });
     const { user } = renderPage();
 
-    await openActionsMenu(user);
+    const deleteButton = screen.getByRole('button', { name: /Delete/ });
+    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
 
-    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).toHaveTextContent('Used by virtual machine web-1. Delete it first.');
+    await user.hover(deleteButton);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Used by virtual machine web-1. Delete it first.',
+    );
   });
 
   it('opens and cancels the delete confirmation for an ordinary group', async () => {
     const { user } = renderPage();
 
-    await openActionsMenu(user);
-    await user.click(await screen.findByRole('menuitem', { name: /Delete/ }));
+    await user.click(screen.getByRole('button', { name: /Delete/ }));
 
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /Cancel/i }));

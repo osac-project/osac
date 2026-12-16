@@ -198,6 +198,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(list.Items).To(HaveLen(1))
 		object := list.Items[0]
 		Expect(object.Labels).To(HaveKeyWithValue(labels.NetworkClassUuid, "nc-a"))
+		Expect(object.Annotations).To(HaveKeyWithValue(labels.VMCluster, "hub-a"))
 		Expect(object.Spec.FabricManager).To(Equal("netris"))
 		Expect(object.Spec.K8sManager).To(Equal("cudn"))
 		Expect(object.Spec.AddressPlan).To(Equal(osacv1alpha1.SubnetAddressPlan{Overlay: 12, Fabric: 2, LBVIP: 2}))
@@ -390,7 +391,7 @@ func newKubeClient() clnt.Client {
 
 func readyResolution(kube clnt.Client) controllers.NetworkingHubResolution {
 	return controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: "hub-a", Namespace: "osac-networking", Client: kube},
+		NetworkingHub: controllers.NetworkingHub{ID: "hub-a", Name: "hub-a", Namespace: "osac-networking", Client: kube},
 		HubID:         "hub-a",
 		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 	}

@@ -6,14 +6,17 @@
   vars:
     project_directory: /tmp/osac-project
     production_role: "{{ project_directory }}/osac-aap/collections/ansible_collections/osac/config_as_code/roles/aap"
-    selected_playbooks:
-      - osac-aap/playbook_osac_create_bare_metal_instance.yml
-      - osac-aap/playbook_osac_delete_bare_metal_instance.yml
-      - osac-aap/playbook_osac_create_hosted_cluster.yml
-      - osac-aap/playbook_osac_delete_hosted_cluster.yml
-    selected_groups:
-      - bare-metal-fulfillment
-      - cluster-fulfillment
+    networking_enabled: "{{ lookup('env', 'NETWORKING_ENABLED') | bool }}"
+    selected_playbooks: >-
+      {{ [
+           'osac-aap/playbook_osac_create_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_delete_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_create_hosted_cluster.yml',
+           'osac-aap/playbook_osac_delete_hosted_cluster.yml'
+         ] + (['osac-aap/playbook_osac_network_task.yml'] if networking_enabled | bool else []) }}
+    selected_groups: >-
+      {{ ['bare-metal-fulfillment', 'cluster-fulfillment']
+         + (['networking-operations'] if networking_enabled | bool else []) }}
     selected_inventory_names: "{{ selected_groups | map('regex_replace', '^', aap_prefix + '-') | list }}"
     selected_group_names: "{{ selected_inventory_names | map('regex_replace', '$', '-ig') | list }}"
     project_sync_timeout: 300
@@ -23,6 +26,7 @@
     controller_configuration_projects_async_retries: "{{ project_sync_timeout // 5 + 6 }}"
     controller_configuration_inventory_source_update_async_delay: 5
     controller_configuration_inventory_source_update_async_retries: "{{ inventory_sync_timeout // 5 + 6 }}"
+    controller_configuration_job_templates_loop_delay: 2
     aap_configuration_dispatcher_roles: >-
       {{ controller_configuration_dispatcher_roles | selectattr('role', 'in', [
          'controller_execution_environments', 'controller_instance_groups', 'controller_projects',
@@ -165,6 +169,35 @@
             max_concurrent_jobs: 4
           - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
             max_concurrent_jobs: 2
+          - name: "{{ aap_prefix }}-networking-operations-ig"
+            max_concurrent_jobs: 4
+
+    - name: Mount the AgentlessNet fixture workspace into networking workers
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      vars:
+        agentless_fixture_node_path: "{{ lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') }}"
+        agentless_fixture_job_path: /osac-agentless-fixture
+        networking_group_name: "{{ aap_prefix }}-networking-operations-ig"
+        agentless_hostpath_helper: "{{ playbook_dir }}/attach_agentless_fixture_hostpath.py"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ agentless_hostpath_helper }}"
+          - "{{ networking_group_name }}"
+          - "{{ agentless_fixture_node_path }}"
+          - "{{ agentless_fixture_job_path }}"
+        stdin: "{{ controller_instance_groups | to_json }}"
+      register: agentless_fixture_groups
+      changed_when: false
+
+    - name: Store networking workers with the AgentlessNet fixture mount
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      ansible.builtin.set_fact:
+        controller_instance_groups: "{{ agentless_fixture_groups.stdout | from_json }}"
 
     - name: Select production controller objects
       ansible.builtin.set_fact:
@@ -177,27 +210,50 @@
         controller_inventory_sources: >-
           {{ controller_inventory_sources | selectattr('inventory', 'in', selected_inventory_names)
              | map('combine', {'wait': true, 'timeout': inventory_sync_timeout}) | list }}
+        selected_network_template_names: >-
+          {{ controller_templates
+             | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
+             | map(attribute='name') | list }}
+
+    - name: Verify production network task templates are selected
+      ansible.builtin.assert:
+        that:
+          - >-
+            not (networking_enabled | bool) or
+            controller_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
+            | list | length > 0
+        fail_msg: The selected revision has no production network task templates.
+        quiet: true
 
     - name: Configure cluster templates for the guestless Kind environment
       ansible.builtin.set_fact:
         controller_templates: >-
-          {{ controller_templates | community.general.lists_mergeby(kind_cluster_templates, 'playbook', recursive=true) }}
+          {{ controller_templates | community.general.lists_mergeby(kind_cluster_templates, 'name', recursive=true) }}
       vars:
         # External DNS and guest ingress require a real guest cluster.
         external_access_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
         kind_cluster_templates:
-          - playbook: osac-aap/playbook_osac_create_hosted_cluster.yml
+          - name: "{{ aap_prefix }}-create-hosted-cluster"
             extra_vars:
               hosted_cluster_modify_definition_hook:
                 name: osac.test_overrides.cluster_hooks
                 tasks_from: kind_publishing
               cluster_hooks_nodeport_address: "{{ lookup('env', 'CAAS_NODEPORT_ADDRESS') }}"
               install_step_external_access_override: "{{ external_access_override }}"
-          - playbook: osac-aap/playbook_osac_delete_hosted_cluster.yml
+          - name: "{{ aap_prefix }}-delete-hosted-cluster"
             extra_vars:
               delete_step_external_access_override: "{{ external_access_override }}"
+
+    - name: Verify selected network task templates survived Kind overrides
+      ansible.builtin.assert:
+        that:
+          - >-
+            not (networking_enabled | bool) or
+            selected_network_template_names | difference(controller_templates | map(attribute='name') | list) | length == 0
+        fail_msg: Kind template overrides removed one or more production network task templates.
+        quiet: true
 
     - name: Report bounded AWX sync policy
       ansible.builtin.debug:
@@ -230,6 +286,26 @@
           - completed_projects[0].scm_revision == lookup('env', 'AAP_PROJECT_GIT_BRANCH')
         fail_msg: The AWX project must complete successfully at the selected Git revision.
         quiet: true
+
+    - name: Read the selected network job templates from AWX
+      ansible.builtin.set_fact:
+        completed_network_templates: >-
+          {{ query('ansible.controller.controller_api', 'job_templates',
+                   query_params={'name__in': selected_network_template_names | join(',')},
+                   host=aap_hostname, username=aap_username, password=aap_password,
+                   verify_ssl=aap_validate_certs, return_all=true, max_objects=100) }}
+      when: networking_enabled | bool
+      no_log: true
+
+    - name: Verify AWX loaded every selected network job template
+      ansible.builtin.assert:
+        that:
+          - >-
+            completed_network_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
+            | map(attribute='name') | list | sort == selected_network_template_names | sort
+        fail_msg: AWX did not load every selected production network job template.
+        quiet: true
+      when: networking_enabled | bool
 
     - name: Read the selected inventory sources
       ansible.builtin.set_fact:

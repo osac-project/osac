@@ -202,6 +202,15 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByText('Network error')).toBeInTheDocument();
   });
 
+  it('caps the rule card bodies and scrolls long lists', () => {
+    renderPage();
+
+    for (const name of ['Ingress rules', 'Egress rules']) {
+      const body = screen.getByRole('grid', { name }).closest('.pf-v6-c-card__body');
+      expect(body).toHaveStyle({ maxHeight: '22rem', overflowY: 'auto' });
+    }
+  });
+
   it('shows ingress and egress counts with empty states', () => {
     mockSecurityGroupResult(
       group({ spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] } }),

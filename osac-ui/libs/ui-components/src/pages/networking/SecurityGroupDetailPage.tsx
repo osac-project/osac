@@ -41,6 +41,12 @@ import { Timestamp } from '../../components/Primitives/Timestamp';
 import DeleteResourceButton from '../../components/Resource/DeleteResourceButton';
 import { useTranslation } from '../../hooks/useTranslation';
 
+// Fits the table header plus eight compact rule rows; longer lists scroll.
+const RULES_CARD_BODY_STYLE = {
+  maxHeight: '22rem',
+  overflowY: 'auto' as const,
+};
+
 export const SecurityGroupDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -188,7 +194,7 @@ export const SecurityGroupDetailPage = () => {
               <CardTitle component="h2">
                 {t('Inbound rules')} ({ingressRules.length})
               </CardTitle>
-              <CardBody>
+              <CardBody style={RULES_CARD_BODY_STYLE}>
                 <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
               </CardBody>
             </Card>
@@ -199,7 +205,7 @@ export const SecurityGroupDetailPage = () => {
               <CardTitle component="h2">
                 {t('Outbound rules')} ({egressRules.length})
               </CardTitle>
-              <CardBody>
+              <CardBody style={RULES_CARD_BODY_STYLE}>
                 <SecurityGroupRulesTable rules={egressRules} direction="egress" />
               </CardBody>
             </Card>

@@ -15,6 +15,7 @@ package servers
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -155,6 +157,21 @@ users:
 			populated.Namespace = "empty"
 			populated.ResourceVersion = ""
 			Expect(clients["https://hub-a.example.test"].Create(ctx, populated)).To(Succeed())
+
+			// Seed a legacy kubeconfig without going through today's admission.
+			legacyHub := proto.Clone(created.GetObject()).(*privatev1.Hub)
+			testLegacyKubeconfig, err := clientcmd.Load(legacyHub.GetSpec().GetKubeconfig())
+			Expect(err).NotTo(HaveOccurred())
+			testLegacyKubeconfig.AuthInfos["hub"].Token = ""
+			testLegacyKubeconfig.AuthInfos["hub"].TokenFile = filepath.Join(GinkgoT().TempDir(), "unused")
+			testLegacyKubeconfigData, err := clientcmd.Write(*testLegacyKubeconfig)
+			Expect(err).NotTo(HaveOccurred())
+			legacyHub.GetSpec().SetKubeconfig(testLegacyKubeconfigData)
+			var legacyResponse *privatev1.HubsUpdateResponse
+			Expect(server.generic.Update(ctx, privatev1.HubsUpdateRequest_builder{
+				Object: legacyHub, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.kubeconfig"}},
+			}.Build(), &legacyResponse)).To(Succeed())
+
 			Expect(update("spec.kubeconfig", func(spec *privatev1.HubSpec) {
 				spec.SetKubeconfig(testKubeconfig("https://hub-a.example.test", testRotatedToken))
 			})).To(Succeed())

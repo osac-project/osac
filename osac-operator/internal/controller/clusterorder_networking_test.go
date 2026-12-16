@@ -530,6 +530,8 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			Expect(step()).To(BeFalse())
 			Expect(step()).To(BeFalse())
 			Expect(step()).To(BeFalse())
+			initAttempt := order.Status.APIDNS.AttemptID
+			Expect(order.Status.APIDNS.FirstInitAttemptID).To(Equal(initAttempt))
 			if rejected {
 				finish(initTask, "pre_write_rejected", true, nil)
 			}
@@ -565,6 +567,29 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			remainingFailures := h.aap.readFailures[jobID]
 			h.aap.mu.Unlock()
 			Expect(remainingFailures).To(Equal(max(0, readFailures-2)))
+			if rejected && readFailures >= 2 {
+				revokeAttempt := order.Status.APIDNS.AttemptID
+				Expect(revokeAttempt).NotTo(Equal(initAttempt))
+				Expect(order.Status.APIDNS.FirstInitPreWriteRejected).To(BeFalse())
+
+				// A later reconcile can see the rejection, but revoke may
+				// already have written a marker using its own attempt ID.
+				h.aap.mu.Lock()
+				h.aap.readFailures[jobID] = 0
+				h.aap.mu.Unlock()
+				cleanup()
+				restart()
+				Expect(order.Status.APIDNS.FirstInitAttemptID).To(Equal(initAttempt))
+				Expect(order.Status.APIDNS.FirstInitPreWriteRejected).To(BeTrue())
+				Expect(order.Status.APIDNS.AttemptID).To(Equal(revokeAttempt))
+				Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
+				Expect(held()).To(BeTrue())
+
+				finish(revokeTask, "cleanup_verified", false, nil)
+				cleanup()
+				cleanup()
+				Expect(held()).To(BeFalse())
+			}
 		},
 		Entry("uses an already failed job's rejection after label recovery", true, true, 0),
 		Entry("retries a transient read after label recovery", true, true, 1),

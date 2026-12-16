@@ -346,6 +346,16 @@ spec:
                     type: string
                   externalIPUID:
                     type: string
+                  firstInitAttemptID:
+                    description: |-
+                      FirstInitAttemptID identifies the first initialization independently of
+                      any later revoke attempt.
+                    type: string
+                  firstInitPreWriteRejected:
+                    description: |-
+                      FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+                      does not authorize releasing a hold after revocation starts.
+                    type: boolean
                   generation:
                     format: int64
                     minimum: 1
@@ -684,6 +694,16 @@ spec:
                     type: string
                   externalIPUID:
                     type: string
+                  firstInitAttemptID:
+                    description: |-
+                      FirstInitAttemptID identifies the first initialization independently of
+                      any later revoke attempt.
+                    type: string
+                  firstInitPreWriteRejected:
+                    description: |-
+                      FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+                      does not authorize releasing a hold after revocation starts.
+                    type: boolean
                   generation:
                     format: int64
                     minimum: 1

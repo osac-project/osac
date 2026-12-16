@@ -405,8 +405,12 @@ func (r *ClusterOrderReconciler) runMarkerDNSJob(ctx context.Context, order *v1a
 		if err != nil {
 			return err
 		}
-		if operation == dnsInitialize && state.AttemptID != "" {
-			state.PriorInitUncertain = true
+		if operation == dnsInitialize {
+			if state.AttemptID != "" {
+				state.PriorInitUncertain = true
+			} else {
+				state.FirstInitAttemptID = id.String()
+			}
 		}
 		state.Operation, state.AttemptID = operation, id.String()
 		input.AttemptID = state.AttemptID
@@ -435,14 +439,27 @@ func (r *ClusterOrderReconciler) runMarkerDNSJob(ctx context.Context, order *v1a
 	}
 	if operation == dnsInitialize {
 		req.AcceptPreWriteRejection = func(raw json.RawMessage) {
-			if state.Generation == 1 && state.Operation == dnsInitialize && !state.PriorInitUncertain &&
-				(state.Phase == dnsReserved || state.Phase == dnsDeleting) &&
-				matchesMarkerDNSResult(raw, state, "pre_write_rejected") {
-				state.Phase = dnsRejected
-			}
+			recordFirstMarkerDNSInitRejection(state, raw)
 		}
 	}
 	return r.Engine.Run(ctx, order, req)
+}
+
+func recordFirstMarkerDNSInitRejection(state *v1alpha1.ClusterEndpointDNSStatus, raw json.RawMessage) {
+	if state.Generation != 1 || (state.Phase != dnsReserved && state.Phase != dnsDeleting) {
+		return
+	}
+	init := *state
+	init.Operation, init.AttemptID = dnsInitialize, state.FirstInitAttemptID
+	if !matchesMarkerDNSResult(raw, &init, "pre_write_rejected") {
+		return
+	}
+	state.FirstInitPreWriteRejected = true
+	// Once revoke can have written a marker, a late rejection is useful
+	// evidence about initialize only. Releasing still needs verified cleanup.
+	if state.Operation == dnsInitialize && state.AttemptID == init.AttemptID && !state.PriorInitUncertain {
+		state.Phase = dnsRejected
+	}
 }
 
 func (r *ClusterOrderReconciler) cleanupMarkerDNSEndpoint(ctx context.Context, order *v1alpha1.ClusterOrder, state *v1alpha1.ClusterEndpointDNSStatus) (bool, error) {

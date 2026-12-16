@@ -529,6 +529,12 @@ type ClusterEndpointDNSStatus struct {
 	Operation          string `json:"operation,omitempty"`
 	AttemptID          string `json:"attemptID,omitempty"`
 	PriorInitUncertain bool   `json:"priorInitUncertain,omitempty"`
+	// FirstInitAttemptID identifies the first initialization independently of
+	// any later revoke attempt.
+	FirstInitAttemptID string `json:"firstInitAttemptID,omitempty"`
+	// FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+	// does not authorize releasing a hold after revocation starts.
+	FirstInitPreWriteRejected bool `json:"firstInitPreWriteRejected,omitempty"`
 	// ActivationConfirmed records that this order established the active
 	// generation. Cleanup alone cannot establish predecessor ownership.
 	ActivationConfirmed bool `json:"activationConfirmed,omitempty"`

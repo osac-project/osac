@@ -507,6 +507,7 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 			c.relname not in (
 				'audit_records',
 				'changes',
+				'cluster_order_name_reservations',
 				'deleted_tenant_identities',
 				'installation_settings',
 				'issued_project_dns_tokens',

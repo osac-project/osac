@@ -981,7 +981,6 @@ jobs:
     with:
       test-suite: bmaas
       ci-observe: true
-      test-filter: 'not TestBmaasNetworking and not TestCrossTenantBmaasNetworking'
       installer-repo: ${{ github.repository }}
       installer-ref: ${{ needs.prepare.outputs.temp-branch }}
       test-infra-repository: osac-project/osac-test-infra

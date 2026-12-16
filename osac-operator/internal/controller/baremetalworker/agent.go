@@ -21,7 +21,6 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 )
 
 const (
@@ -50,8 +49,6 @@ const (
 
 	eventReasonAgentCorrelated           = "AgentCorrelated"
 	eventReasonAgentRegistrationTimeout  = "AgentRegistrationTimeout"
-	eventReasonRegistryAccessFailed      = "RegistryAccessFailed"
-	eventReasonRegistryAccessTimeout     = "RegistryAccessTimeout"
 	eventReasonWorkerRegistrationStalled = "WorkerRegistrationStalled"
 	eventReasonWorkerReady               = "WorkerReady"
 )
@@ -249,12 +246,6 @@ func (r *Reconciler) matchAndBindAgents(
 		if co.Spec.SupportsAutomaticCaaSEndpoints {
 			ready, err := r.caasAgentReadyForBinding(ctx, co, w, association.agent, o)
 			if err != nil {
-				if w.Phase == workerPhaseFailed && w.LastFailureReason == eventReasonRegistryAccessFailed {
-					// The terminal probe result is already recorded on the worker.
-					// Persist that transition before retrying guest-side cleanup.
-					log.Info("deferring registry probe cleanup after terminal failure", "worker", w.Name)
-					continue
-				}
 				recordError(w.Name, err)
 				continue
 			}
@@ -355,19 +346,6 @@ func (r *Reconciler) caasAgentReadyForBinding(
 		if !ready {
 			log.Info("waiting for MAC-driven worker NMStateConfig before Agent approval",
 				"worker", worker.Name, "agent", agent.GetName())
-			return false, nil
-		}
-	}
-	if r.NetworkingProvisioningEnabled && worker.RegistryProbePrepared {
-		image := registryprobe.Image(co, worker)
-		if image == "" {
-			return false, fmt.Errorf("ClusterOrder has no ClusterVersion release image for worker %s registry probe", worker.Name)
-		}
-		registryReady, err := r.registryProbes().ReconcileResult(ctx, co, worker, image)
-		if err != nil {
-			return false, err
-		}
-		if !registryReady {
 			return false, nil
 		}
 	}
@@ -629,12 +607,6 @@ func (r *Reconciler) checkAgentRegistrationTimeout(
 		clearWorkerStall(w)
 		w.LastFailureReason = eventReasonAgentRegistrationTimeout
 		w.LastFailureMessage = fmt.Sprintf("no agent registered within %s", agentRegistrationTimeout)
-		if r.NetworkingProvisioningEnabled && w.RegistryAccessReady != nil && w.RegistryAccessReady.Status == metav1.ConditionFalse &&
-			w.RegistryAccessReady.Reason == "ProbePending" {
-			w.LastFailureReason = eventReasonRegistryAccessTimeout
-			w.LastFailureMessage = fmt.Sprintf("worker registry probe result was unavailable before timeout: %s",
-				w.RegistryAccessReady.Message)
-		}
 		failTime := metav1.NewTime(now)
 		w.LastFailureTime = &failTime
 		observeProvisioningFailure(tenantOf(co), *w)
@@ -687,11 +659,6 @@ func bindingPrerequisiteReason(
 	}
 	if networkingEnabled && !workerAPIRecordsPublished(co) {
 		return "APIDNSRecordsPending"
-	}
-	if networkingEnabled && w.RegistryProbePrepared {
-		if w.RegistryAccessReady == nil || w.RegistryAccessReady.Status != metav1.ConditionTrue {
-			return "RegistryProbePending"
-		}
 	}
 	if w.Agent != nil {
 		// The identity was recorded only after the gates passed, so the remaining

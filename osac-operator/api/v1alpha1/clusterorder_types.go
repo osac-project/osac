@@ -608,7 +608,7 @@ type WorkerStatus struct {
 	RegistrationDeadline *metav1.Time `json:"registrationDeadline,omitempty"`
 
 	// StallReason records why this waiting worker exceeded its registration bound
-	// without being replaced (for example BindingPrerequisiteUnmet:RegistryProbePending
+	// without being replaced (for example BindingPrerequisiteUnmet:NetworkProofPending
 	// or PrerequisitesNotObservable). It is empty unless the worker is stalled,
 	// and the phase stays WaitingForAgent so the reserved host is retained.
 	// +kubebuilder:validation:Optional
@@ -619,23 +619,6 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Format=date-time
 	StalledSince *metav1.Time `json:"stalledSince,omitempty"`
-
-	// RegistryAccessReady records the OSAC worker-side image-pull probe. The
-	// probe runs after network handoff and the accepted DHCP lease, before Agent
-	// approval or NodePool selection.
-	// +kubebuilder:validation:Optional
-	RegistryAccessReady *metav1.Condition `json:"registryAccessReady,omitempty"`
-	// RegistryProbePrepared records that this BMI create attempt included the
-	// OSAC-owned worker registry probe in discovery Ignition. It lets existing
-	// workers without that attempt marker retain their supported legacy path.
-	// +kubebuilder:validation:Optional
-	RegistryProbePrepared bool `json:"registryProbePrepared,omitempty"`
-	// RegistryProbeImage is the release image embedded in this worker attempt's
-	// probe Ignition. It remains stable if the desired ClusterOrder image changes
-	// while the worker is already booting.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:MaxLength=512
-	RegistryProbeImage string `json:"registryProbeImage,omitempty"`
 
 	// LastFailureReason is a machine-readable reason for the last failure
 	// (e.g. AgentRegistrationTimeout).

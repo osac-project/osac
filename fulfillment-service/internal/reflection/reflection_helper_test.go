@@ -616,6 +616,54 @@ var _ = Describe("Reflection helper", func() {
 			)).To(BeTrue())
 		})
 
+		It("Uses an atomic update mask for cluster version changes", func() {
+			var masks [][]string
+			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{
+				UpdateFunc: func(ctx context.Context, request *publicv1.ClustersUpdateRequest,
+				) (response *publicv1.ClustersUpdateResponse, err error) {
+					defer GinkgoRecover()
+					masks = append(masks, append([]string(nil), request.GetUpdateMask().GetPaths()...))
+					response = publicv1.ClustersUpdateResponse_builder{Object: request.GetObject()}.Build()
+					return
+				},
+			})
+
+			server.Start()
+
+			objectHelper := helper.Lookup("cluster")
+			Expect(objectHelper).ToNot(BeNil())
+			original := publicv1.Cluster_builder{
+				Id: "123",
+				Metadata: publicv1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: publicv1.ClusterSpec_builder{
+					Version: publicv1.ClusterVersionReference_builder{Name: "4-17"}.Build(),
+				}.Build(),
+			}.Build()
+
+			versionEdited := proto.Clone(original).(*publicv1.Cluster)
+			versionEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Name: "4-18"}.Build(),
+			)
+			_, err := objectHelper.UpdateWithMask(ctx, original, versionEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			idEdited := proto.Clone(original).(*publicv1.Cluster)
+			idEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Id: "version-4-18"}.Build(),
+			)
+			_, err = objectHelper.UpdateWithMask(ctx, original, idEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			otherFieldEdited := proto.Clone(original).(*publicv1.Cluster)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			_, err = objectHelper.UpdateWithMask(ctx, original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(masks).To(Equal([][]string{{"spec.version"}, {"spec.version"}, {"metadata.labels"}}))
+		})
+
 		It("Computes an explicit map mask for a removed final label", func() {
 			// Register a clusters server that responds to the update request:
 			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{

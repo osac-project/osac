@@ -1014,8 +1014,16 @@ func collectChangedPaths(original, edited protoreflect.Message, pathPrefix []str
 				*paths = append(*paths, strings.Join(fieldPath, "."))
 			}
 		} else if fd.Kind() == protoreflect.MessageKind {
-			// Recursively compare nested messages
-			collectChangedPaths(originalVal.Message(), editedVal.Message(), fieldPath, paths)
+			// ClusterVersion references are replaced as a whole by the cluster
+			// update API; descendant paths such as spec.version.name are rejected.
+			if fd.FullName() == "osac.public.v1.ClusterSpec.version" {
+				if !proto.Equal(originalVal.Message().Interface(), editedVal.Message().Interface()) {
+					*paths = append(*paths, strings.Join(fieldPath, "."))
+				}
+			} else {
+				// Recursively compare nested messages
+				collectChangedPaths(originalVal.Message(), editedVal.Message(), fieldPath, paths)
+			}
 		} else {
 			// Scalar field - compare values
 			if !originalVal.Equal(editedVal) {

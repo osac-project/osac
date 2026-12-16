@@ -1230,6 +1230,14 @@ var _ = Describe("Generic server protected Secret references", func() {
 			ordinaryClause + " || ((this.spec_defaults).ssh_key).id == '" + protectedID + "'",
 			ordinaryClause + " || (this).spec_defaults.ssh_key.id == '" + protectedID + "'",
 			"this.metadata.name == 'café' || " + ordinaryClause + " || (this.spec_defaults.ssh_key).id == '" + protectedID + "'",
+			ordinaryClause + " || (this.spec_defaults.ssh_key // comment\n).id == '" + protectedID + "'",
+			ordinaryClause + " || (// comment\nthis.spec_defaults.ssh_key).id == '" + protectedID + "'",
+			ordinaryClause + " || '" + protectedID + "' == (this.spec_defaults.ssh_key.id // comment\n)",
+			ordinaryClause + " || (this.spec_defaults.ssh_key).// comment\nid == '" + protectedID + "'",
+			ordinaryClause + " || (// café 😀 (\n(this.spec_defaults.ssh_key // )\n)).id == '" + protectedID + "'",
+			"this.metadata.name == 'https://example.invalid/(note)//' || " + ordinaryClause + " || " + protectedFilter,
+			ordinaryClause + " || this.parameters.exists(p, p.name == 'macro-filter-control' && (this.spec_defaults.ssh_key // comment\n).id == '" + protectedID + "')",
+			ordinaryClause + " || (this.spec_defaults.ssh_key // comment\n).id == ''",
 		} {
 			By(filter)
 			response, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{

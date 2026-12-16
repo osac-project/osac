@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/operators"
 	grpccodes "google.golang.org/grpc/codes"
@@ -96,6 +97,19 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 	}
 	if len(protectedIDs) == 0 && !hasEmptyIDEquality {
 		return filter, nil
+	}
+
+	// Canonical CEL omits comments while preserving literal values and macros.
+	if strings.Contains(filter, "//") {
+		normalized, err := cel.AstToString(parsed)
+		if err != nil {
+			return "", fmt.Errorf("failed to normalize public Secret reference filter: %w", err)
+		}
+		parsed, issues = celSyntaxEnv.Parse(normalized)
+		if issues != nil && issues.Err() != nil {
+			return "", fmt.Errorf("failed to parse normalized public Secret reference filter: %w", issues.Err())
+		}
+		filter = normalized
 	}
 
 	// Public projections redact protected reference IDs to empty strings. Replace

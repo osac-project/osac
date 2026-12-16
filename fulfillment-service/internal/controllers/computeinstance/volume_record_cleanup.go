@@ -147,16 +147,9 @@ func (t *task) reconcileVolumeRecordCleanup(
 		return t.retryVolumeCleanup(errors.New("ComputeInstance tenant is required for Volume cleanup"))
 	}
 
-	seenIDs := make(map[string]struct{}, len(volumesByKey))
 	pending := false
 	for _, storedVolume := range directVolumes {
-		volumeID := storedVolume.GetVolumeId()
-		if _, duplicate := seenIDs[volumeID]; duplicate {
-			return t.retryVolumeCleanup(fmt.Errorf("volume ID %q is recorded for more than one disk", volumeID))
-		}
-		seenIDs[volumeID] = struct{}{}
-
-		stillPresent, cleanupErr := t.deleteAndConfirmVolumeRecord(ctx, instance, storedVolume.GetDiskKey(), volumeID)
+		stillPresent, cleanupErr := t.deleteAndConfirmVolumeRecord(ctx, instance, storedVolume.GetDiskKey(), storedVolume.GetVolumeId())
 		if cleanupErr != nil {
 			return t.retryVolumeCleanup(cleanupErr)
 		}

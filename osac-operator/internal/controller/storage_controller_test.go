@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -709,11 +710,105 @@ var _ = Describe("Storage Controller", func() {
 			}}
 			result, err = r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.RequeueAfter).To(BeZero())
+			Expect(result.RequeueAfter).To(Equal(pollInterval), "a ready preparation can still be deleted")
 			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
 			condition = tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
 			Expect(condition).NotTo(BeNil())
 			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("should notice a deleted VAST NFS preparation without any other event", func() {
+			name := "vast-nfs-preparation-deleted"
+			watchNamespace := "test-preparation-poll-ns"
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{Name: watchNamespace},
+			}))).To(Succeed())
+
+			localMgr, err := ctrl.NewManager(cfg, ctrl.Options{
+				Scheme:     k8sClient.Scheme(),
+				Metrics:    metricsserver.Options{BindAddress: "0"},
+				Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			mcMgr, err := mcmanager.WithMultiCluster(localMgr, nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			secrets := &deletableVASTNFSSecret{name: name + "--vast-east"}
+			secrets.exists.Store(true)
+			var tierRemoved atomic.Bool
+			r := NewStorageReconciler(
+				mcMgr, watchNamespace, mcmanager.LocalCluster,
+				nil, nil, 100*time.Millisecond, provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					if tierRemoved.Load() {
+						return &privatev1.StorageTiersListResponse{}, nil
+					}
+					tier := newTestStorageTier("gold", "backend-vast")
+					tier.GetSpec().SetProtocol(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
+					return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{tier}}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return privatev1.StorageBackendsGetResponse_builder{
+						Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
+					}.Build(), nil
+				},
+			}
+			r.VASTNFSSecretsClient = secrets
+			Expect(r.SetupWithManager(mcMgr)).To(Succeed())
+
+			createReadyTenantForStorage(ctx, name, watchNamespace)
+			nn := types.NamespacedName{Name: name, Namespace: watchNamespace}
+			DeferCleanup(func() {
+				tenant := &v1alpha1.Tenant{}
+				err := k8sClient.Get(ctx, nn, tenant)
+				if apierrors.IsNotFound(err) {
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				tenant.Finalizers = nil
+				Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+			})
+
+			mgrCtx, stopMgr := context.WithCancel(ctx)
+			stopped := make(chan struct{})
+			go func() {
+				defer GinkgoRecover()
+				defer close(stopped)
+				Expect(mcMgr.Start(mgrCtx)).To(Or(BeNil(), MatchError(context.Canceled)))
+			}()
+			DeferCleanup(func() {
+				stopMgr()
+				<-stopped
+			})
+
+			backendReady := func(g Gomega) metav1.ConditionStatus {
+				tenant := &v1alpha1.Tenant{}
+				g.Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+				condition := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
+				g.Expect(condition).NotTo(BeNil())
+				return condition.Status
+			}
+			Eventually(backendReady, 10*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+			// Let the events of the controller's own writes pass first.
+			Consistently(backendReady, time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+
+			secrets.exists.Store(false)
+			Eventually(backendReady, 5*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionFalse))
+			secrets.exists.Store(true)
+			Eventually(backendReady, 5*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+
+			By("stopping the poll once no tier uses the backend")
+			tierRemoved.Store(true)
+			Eventually(func() int32 {
+				before := secrets.reads.Load()
+				time.Sleep(500 * time.Millisecond)
+				return secrets.reads.Load() - before
+			}, 5*time.Second, time.Millisecond).Should(BeZero())
 		})
 
 		It("should set StorageBackendReady=False with NoProvider and ClusterStorageReady=False when no tenant SCs exist", func() {

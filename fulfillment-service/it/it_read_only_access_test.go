@@ -124,7 +124,7 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 		Expect(persistedList.GetItems()).To(BeEmpty())
 	})
 
-	It("rejects cloud-provider-reader for a tenant-scoped user", func(ctx context.Context) {
+	It("rejects a tenant-scoped user from assigning cloud-provider-reader", func(ctx context.Context) {
 		identityConn, _ := newReaderTestConnection(ctx, "charles")
 		_, err := publicv1.NewClustersClient(identityConn).List(ctx, publicv1.ClustersListRequest_builder{}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -139,17 +139,17 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 		Expect(usersResponse.GetItems()).To(HaveLen(1))
 
 		user := usersResponse.GetItems()[0]
-		roleBindings := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
-		_, err = roleBindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
-			Object: privatev1.RoleBinding_builder{
-				Metadata: privatev1.Metadata_builder{
+		roleBindings := publicv1.NewRoleBindingsClient(identityConn)
+		_, err = roleBindings.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{
+			Object: publicv1.RoleBinding_builder{
+				Metadata: publicv1.Metadata_builder{
 					Name:   fmt.Sprintf("cloud-reader-rejected-%s", uuid.New()[24:]),
 					Tenant: user.GetMetadata().GetTenant(),
 				}.Build(),
-				Spec: privatev1.RoleBindingSpec_builder{
-					Role: privatev1.RoleReference_builder{Name: "cloud-provider-reader"}.Build(),
-					Users: []*privatev1.UserReference{
-						privatev1.UserReference_builder{Id: user.GetId()}.Build(),
+				Spec: publicv1.RoleBindingSpec_builder{
+					Role: publicv1.RoleReference_builder{Name: "cloud-provider-reader"}.Build(),
+					Users: []*publicv1.UserReference{
+						publicv1.UserReference_builder{Id: user.GetId()}.Build(),
 					},
 				}.Build(),
 			}.Build(),

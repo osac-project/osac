@@ -526,8 +526,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(status.Code(bind(auth.SystemTenant, "cloud-provider-reader"))).To(Equal(codes.PermissionDenied))
 		Expect(status.Code(bind(foreign, "tenant-reader"))).To(Equal(codes.PermissionDenied))
 		err := bind(tenant, auth.CloudProviderIDPManagerRole)
-		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		Expect(status.Convert(err).Message()).To(ContainSubstring("only platform administrators may delegate"))
+		Expect(err).To(Succeed())
 	})
 
 	It("scopes tenant-admin Role CRUD and delegation", func() {

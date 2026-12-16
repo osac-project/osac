@@ -38,11 +38,14 @@ const bootstrapAdminGroup = "admins"
 // CloudProviderIDPManagerRole grants provider-wide identity management.
 const CloudProviderIDPManagerRole = "cloud-provider-idp-manager"
 
+// CloudProviderIDPManagerRoleID is the canonical ID of the seeded shared Role.
+const CloudProviderIDPManagerRoleID = "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the permissions associated with a Keycloak assignment.
 var humanRoleIDs = map[string]string{
 	CloudProviderAdminRole:      CloudProviderAdminRoleID,
-	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
+	CloudProviderIDPManagerRole: CloudProviderIDPManagerRoleID,
 	"cloud-provider-reader":     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
 	"tenant-admin":              "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
 	"tenant-reader":             "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",

@@ -665,6 +665,12 @@ spec:
                   cores and memory hash to the same version, and a resize between them must still
                   move RunningConfigSince.
                 type: string
+              storagePreparationConfigVersion:
+                description: |-
+                  StoragePreparationConfigVersion records the desiredConfigVersion used by
+                  the latest prepare-storage attempt. A spec change allows a failed attempt
+                  to run again while the disks still need StorageClasses.
+                type: string
               tenantReference:
                 description: Reference to the tenant that contains the ComputeInstance
                   resources

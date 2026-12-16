@@ -189,12 +189,20 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 		return ctrl.Result{}, err
 	}
 	vars["storage_resolution_only"] = true
+	if entry != nil && entry.State == v1alpha1.NetworkJobStateFailed &&
+		instance.Status.StoragePreparationConfigVersion != instance.Status.DesiredConfigVersion {
+		r.Engine.MarkForRerun(instance, computeInstanceStorageTask, v1alpha1.NetworkJobManagerNone)
+	}
 	result, err := r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceStorageTask,
 		Manager:  v1alpha1.NetworkJobManagerNone,
 		Kind:     kindComputeInstance,
 		Template: r.ProvisionTemplate,
 		Vars:     vars,
+		BeforeLaunch: func() error {
+			instance.Status.StoragePreparationConfigVersion = instance.Status.DesiredConfigVersion
+			return nil
+		},
 		Accept: func(ctx context.Context, result networktask.Result) error {
 			var preparedClasses []v1alpha1.ResolvedStorageClass
 			if err := json.Unmarshal(result["storage_classes"], &preparedClasses); err != nil || len(preparedClasses) == 0 {

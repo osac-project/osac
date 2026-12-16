@@ -17,6 +17,7 @@ limitations under the License.
 package contract
 
 import (
+	"context"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -188,7 +190,10 @@ func renderWorkloadClusterRBAC(t *testing.T) (clusterRole, string, string) {
 	t.Helper()
 	const account = "custom-workloadcluster-operator"
 	chart := filepath.Join(repoRoot(), "osac-operator/charts/operator")
-	cmd := exec.Command("helm", "template", "osac-operator", chart, "--namespace", workloadClusterTestNamespace,
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(
+		ctx, "helm", "template", "osac-operator", chart, "--namespace", workloadClusterTestNamespace,
 		"--set", "serviceAccount.name="+account,
 		"-s", "templates/workloadcluster-role.yaml", "-s", "templates/deployment.yaml")
 	rendered, err := cmd.CombinedOutput()

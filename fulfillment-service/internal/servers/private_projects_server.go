@@ -199,6 +199,15 @@ func (s *PrivateProjectsServer) Create(ctx context.Context,
 	}
 	metadata.SetProject(project)
 
+	// The DNS token is assigned by the system on first use and can never be
+	// supplied by a caller:
+	if object.GetStatus().HasDnsToken() {
+		return nil, grpcstatus.Errorf(
+			grpccodes.InvalidArgument,
+			"field 'status.dns_token' is assigned by the system and cannot be set",
+		)
+	}
+
 	if auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
 		if !auth.IsControllerOAuthClient(ctx, s.controllerOAuthIssuer) {
 			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
@@ -269,7 +278,8 @@ func (s *PrivateProjectsServer) createSystemProject(ctx context.Context,
 func (s *PrivateProjectsServer) Update(ctx context.Context,
 	request *privatev1.ProjectsUpdateRequest) (response *privatev1.ProjectsUpdateResponse, err error) {
 
-	err = s.generic.Update(ctx, request, &response)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
+		protectProjectDNSToken(request.GetUpdateMask()))
 	return
 }
 

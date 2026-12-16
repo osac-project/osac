@@ -21,13 +21,10 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const eventReasonWorkerCreated = "WorkerCreated"
-
-const maxInlineUserDataBytes = 64 * 1024
 
 // eventReasonBMICreateRejected is both the rejection checkpoint's failure
 // reason and its warning-event reason, mirroring the registration-timeout
@@ -66,16 +63,6 @@ func (r *Reconciler) reconcileWorkerLifecycle(
 	retiring := r.handleScaleDown(ctx, co, plan.selected, plan.excess)
 	if !workerStatusesEqual(co.Status.Workers, retiring) {
 		if err := r.updateWorkerStatus(ctx, co, retiring); err != nil {
-			return ctrl.Result{}, err
-		}
-		return workerBoundaryRequeue(), nil
-	}
-	beforeProbeCleanup := co.DeepCopy()
-	if err := r.cleanupRetiringWorkerRegistryProbes(ctx, co); err != nil {
-		return ctrl.Result{}, err
-	}
-	if !workerSlicesEqual(beforeProbeCleanup.Status.Workers, co.Status.Workers) {
-		if err := r.updateWorkerStatus(ctx, beforeProbeCleanup, co.Status.Workers); err != nil {
 			return ctrl.Result{}, err
 		}
 		return workerBoundaryRequeue(), nil
@@ -304,8 +291,7 @@ func (r *Reconciler) createSelectedWorker(
 	}
 	ignitionRaw := string(inputs.ignition)
 	// Recover a BMI accepted before its Create response or identity checkpoint
-	// was observed. Probe preparation must not block name recovery on the guest
-	// API; a prepared attempt retains its durable probe identity.
+	// was observed.
 	recovered, err := r.recoverSelectedWorker(ctx, co, cluster, prev, observed)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -324,14 +310,6 @@ func (r *Reconciler) createSelectedWorker(
 			return ctrl.Result{}, err
 		}
 		return workerBoundaryRequeue(), nil
-	}
-	if co.Spec.SupportsAutomaticCaaSEndpoints && r.NetworkingProvisioningEnabled {
-		var result ctrl.Result
-		var err error
-		ignitionRaw, result, err = r.prepareSelectedWorkerRegistryProbe(ctx, co, prev, nodeRequestFabricInterface(nr), ignitionRaw)
-		if err != nil || !result.IsZero() {
-			return result, err
-		}
 	}
 	if result, err := r.ensureManagementPublicationBeforeCreate(ctx, co); err != nil || !result.IsZero() {
 		return result, err
@@ -375,9 +353,9 @@ func (r *Reconciler) createSelectedWorker(
 	return workerBoundaryRequeue(), nil
 }
 
-// ensureManagementPublicationBeforeCreate re-reads status after probe
-// preparation. A status-only publication transition must not authorize an
-// Attempted slot to create a BMI after management connectivity was withdrawn.
+// ensureManagementPublicationBeforeCreate re-reads status before the first
+// Create. A status-only publication transition must not authorize an Attempted
+// slot to create a BMI after management connectivity was withdrawn.
 func (r *Reconciler) ensureManagementPublicationBeforeCreate(
 	ctx context.Context, co *v1alpha1.ClusterOrder,
 ) (ctrl.Result, error) {
@@ -395,103 +373,10 @@ func (r *Reconciler) ensureManagementPublicationBeforeCreate(
 	if latest.Generation != co.Generation || !reflect.DeepEqual(latest.Spec, co.Spec) {
 		return ctrl.Result{}, errWorkerObservationChanged
 	}
-	// Probe preparation embeds Status.APIURL in the ignition. A status-only URL
-	// change must re-prepare the callback instead of creating a BMI that reports
-	// to the superseded endpoint.
-	if latest.Status.APIURL != co.Status.APIURL {
-		return workerBoundaryRequeue(), nil
-	}
 	if _, ready := workerManagementPublicationReady(latest); !ready || !workerAPIRecordsPublished(latest) {
 		return workerBoundaryRequeue(), nil
 	}
 	return ctrl.Result{}, nil
-}
-
-func (r *Reconciler) prepareSelectedWorkerRegistryProbe(
-	ctx context.Context, co *v1alpha1.ClusterOrder, worker *v1alpha1.WorkerStatus,
-	interfaceName, ignitionRaw string,
-) (string, ctrl.Result, error) {
-	image := registryprobe.Image(co, worker)
-	if image == "" {
-		err := fmt.Errorf("ClusterOrder has no ClusterVersion release image for worker registry probe")
-		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
-			return ignitionRaw, ctrl.Result{}, writeErr
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	if worker.RegistryProbeImage == "" {
-		worker.RegistryProbeImage = image
-	}
-	credentials, result, err := r.registryProbes().Prepare(ctx, co, worker, image, interfaceName)
-	if err != nil {
-		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
-			return ignitionRaw, ctrl.Result{}, writeErr
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	if !result.IsZero() {
-		return ignitionRaw, result, nil
-	}
-	pullSecret, err := registryprobe.PullSecret(co)
-	if err != nil {
-		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
-			return ignitionRaw, ctrl.Result{}, writeErr
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	ignitionRaw, err = registryprobe.InjectIgnition(ignitionRaw, credentials, pullSecret)
-	if err != nil {
-		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
-			return ignitionRaw, ctrl.Result{}, writeErr
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	if len(ignitionRaw) > maxInlineUserDataBytes {
-		err := fmt.Errorf("expanded discovery ignition is %d bytes, exceeding the %d-byte inline user-data limit",
-			len(ignitionRaw), maxInlineUserDataBytes)
-		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
-			return ignitionRaw, ctrl.Result{}, writeErr
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	if !worker.RegistryProbePrepared {
-		worker.RegistryProbePrepared = true
-		if err := r.writeSelectedWorker(ctx, co, worker); err != nil {
-			return ignitionRaw, ctrl.Result{}, err
-		}
-		return ignitionRaw, workerBoundaryRequeue(), nil
-	}
-	return ignitionRaw, ctrl.Result{}, nil
-}
-
-func (r *Reconciler) recordRegistryProbePreparationFailure(
-	ctx context.Context, co *v1alpha1.ClusterOrder, worker *v1alpha1.WorkerStatus,
-	image string, cause error,
-) error {
-	// An Attempted Create with no observed BMI has an unknown provider outcome.
-	// Keep that reservation active and retry probe preparation; moving it into
-	// failed-incarnation cleanup would treat an empty provider lookup as proof
-	// that the Create never happened and permanently strand the slot.
-	unknownCreate := worker.BMICreateState == v1alpha1.WorkerBMICreateStateAttempted &&
-		worker.BareMetalInstance.ID == ""
-	if unknownCreate {
-		worker.Phase = workerPhaseProvisioning
-		// Probe ignition may already have reached an accepted BMI whose identity
-		// we could not observe. Keep a persisted gate so a later name recovery
-		// still requires a successful pull instead of skipping ReconcileResult.
-	} else {
-		worker.Phase = workerPhaseFailed
-		worker.RegistryProbePrepared = true
-	}
-	worker.RegistryProbeImage = image
-	worker.LastFailureReason = eventReasonRegistryProbePreparationFailed
-	worker.LastFailureMessage = cause.Error()
-	now := metav1.Now()
-	worker.LastFailureTime = &now
-	// Keep BMICreateState unchanged: an Attempted state records an unknown
-	// external Create outcome and must not be re-armed by probe failure.
-	worker.NextRetryTime = nil
-	return r.writeSelectedWorker(ctx, co, worker)
 }
 
 func (r *Reconciler) recoverSelectedWorker(

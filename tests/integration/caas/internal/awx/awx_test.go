@@ -272,6 +272,12 @@ var _ = Describe("AWX job observation", func() {
 		Entry("rejects another tenant", func() []aap.Job {
 			return []aap.Job{testAWXJob(1, "successful", "uid", "osac", "other", playbook)}
 		}, []int(nil), "inconsistent resource scope"),
+		Entry("accepts ExternalIPPool snapshots without tenant input", func() []aap.Job {
+			return []aap.Job{testAWXJobKind(1, "successful", "uid", "osac", "", playbook, "ExternalIPPool")}
+		}, []int{1}, ""),
+		Entry("rejects a tenantless tenant-owned snapshot", func() []aap.Job {
+			return []aap.Job{testAWXJobKind(1, "successful", "uid", "osac", "", playbook, "VirtualNetwork")}
+		}, []int(nil), "inconsistent resource scope"),
 		Entry("rejects unreadable resource metadata", func() []aap.Job {
 			return []aap.Job{{ID: 1, Playbook: playbook, ExtraVars: "{"}}
 		}, []int(nil), "unreadable resource metadata"),
@@ -371,7 +377,7 @@ var _ = Describe("AWX job observation", func() {
 	)
 
 	DescribeTable(
-		"requires the installed project, image and both execution groups",
+		"requires the installed project, image and all three execution groups",
 		func(ctx SpecContext, missing, serviceAccount, worker string) {
 			const (
 				commit = "0123456789012345678901234567890123456789"
@@ -403,10 +409,16 @@ var _ = Describe("AWX job observation", func() {
 					}
 
 					result = aap.InstanceGroup{
-						ID:               map[string]int{"osac-bare-metal-fulfillment-ig": 3, "osac-cluster-fulfillment-ig": 5}[name],
+						ID: map[string]int{
+							"osac-bare-metal-fulfillment-ig": 3,
+							"osac-cluster-fulfillment-ig":    5,
+							"osac-networking-operations-ig":  7,
+						}[name],
 						IsContainerGroup: true,
 						PodSpecOverride: `{"spec":{"serviceAccountName":"` + serviceAccount + `","containers":[` +
-							`{"name":"` + worker + `","image":"example.invalid/template-default"}]}}`,
+							`{"name":"` + worker + `","image":"example.invalid/template-default","envFrom":[` +
+							`{"configMapRef":{"name":"network-fulfillment-ig"}},` +
+							`{"secretRef":{"name":"network-fulfillment-ig"}}]}]}}`,
 					}
 				default:
 					Fail("unexpected configuration endpoint: " + r.URL.Path)
@@ -446,11 +458,13 @@ var _ = Describe("AWX job observation", func() {
 			Expect(selected.instanceGroupIDs).To(Equal(map[string]int{
 				"osac-bare-metal-fulfillment-ig": 3,
 				"osac-cluster-fulfillment-ig":    5,
+				"osac-networking-operations-ig":  7,
 			}))
 		},
 		Entry("uses the assigned EE independently of template image defaults", "", "osac-sa", "worker"),
 		Entry("rejects a missing bare-metal group", "osac-bare-metal-fulfillment-ig", "osac-sa", "worker"),
 		Entry("rejects a missing cluster group", "osac-cluster-fulfillment-ig", "osac-sa", "worker"),
+		Entry("rejects a missing networking group", "osac-networking-operations-ig", "osac-sa", "worker"),
 		Entry("rejects another service account", "", "other-sa", "worker"),
 		Entry("rejects a missing worker container", "", "osac-sa", "other"),
 	)
@@ -470,16 +484,27 @@ func testAWXClient(handler http.HandlerFunc) *aap.Client {
 
 // testAWXJob creates a submitted resource snapshot with a fixed name and explicit scope.
 func testAWXJob(id int, status, uid, namespace, tenant, playbook string) aap.Job {
+	return testAWXJobKind(id, status, uid, namespace, tenant, playbook, "VirtualNetwork")
+}
+
+func testAWXJobKind(id int, status, uid, namespace, tenant, playbook, kind string) aap.Job {
 	GinkgoHelper()
 
-	data, err := json.Marshal(
-		map[string]any{"osac_job_vars": map[string]any{"resource": map[string]any{"metadata": metav1.ObjectMeta{
-			Name:        "instance",
-			Namespace:   namespace,
-			UID:         types.UID(uid),
-			Annotations: map[string]string{"osac.openshift.io/tenant": tenant},
-		}}}},
-	)
+	vars := map[string]any{
+		"resource": map[string]any{
+			"apiVersion": "osac.openshift.io/v1alpha1",
+			"kind":       kind,
+			"metadata": metav1.ObjectMeta{
+				Name: "instance", Namespace: namespace, UID: types.UID(uid), Generation: 1,
+			},
+			"spec": map[string]any{},
+		},
+	}
+	if tenant != "" {
+		vars["tenant"] = tenant
+	}
+
+	data, err := json.Marshal(map[string]any{"osac_job_vars": vars})
 	Expect(err).NotTo(HaveOccurred())
 
 	return aap.Job{ID: id, Status: status, Playbook: playbook, ExtraVars: string(data)}

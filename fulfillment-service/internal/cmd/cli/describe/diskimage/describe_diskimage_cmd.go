@@ -111,6 +111,12 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		}
 		fmt.Fprintf(writer, "Architecture:\t%s\n", strings.Join(archStrings, ", "))
 
+		minimum := "unset"
+		if spec.HasMinimumBootVolumeSizeGib() {
+			minimum = fmt.Sprintf("%d GiB", spec.GetMinimumBootVolumeSizeGib())
+		}
+		fmt.Fprintf(writer, "Minimum Boot Volume Size:\t%s\n", minimum)
+
 		lifecycle := strings.TrimPrefix(spec.GetLifecycle().String(), "DISK_IMAGE_LIFECYCLE_")
 		fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle)
 
@@ -147,8 +153,8 @@ const longHelp = `
 Describe a disk image.
 
 Displays detailed information about a disk image, including its source reference, SHA-256 digest,
-guest OS family, architecture, lifecycle state, UEFI Secure Boot compatibility, and deprecation
-details when available.
+guest OS family, architecture, minimum boot-volume size, lifecycle state, UEFI Secure Boot
+compatibility, and deprecation details when available.
 
 To describe a disk image by name:
 

@@ -52,8 +52,9 @@ Command line:
       [--host HOST] [--port N]
 
 writes the chosen port to the port file once it listens, and a JSON snapshot of
-the state to the state file after every write request. The snapshot omits fault
-response bodies; the in-memory state keeps them for the redaction tests.
+the state to the state file after every write request. A restart restores that
+snapshot. It omits fault response bodies; the in-memory state keeps them for
+the redaction tests.
 
 The cookie file holds the session cookie clients must present. Without it the
 cookie comes from NF_SESSION_COOKIE or is generated per run.
@@ -69,6 +70,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -103,6 +105,25 @@ def empty_state() -> dict:
         "vni": {"vpc": {"next": 10001, "free": []}, "vnet": {"next": 5000001, "free": []}},
         "next_id": {"vpc": 101, "alloc": 201, "ipam": 301, "vnet": 401, "nat": 501, "sc": 601},
     }
+
+
+def load_state(state_file: str | None) -> dict:
+    """Restore a prior provider snapshot or create a fresh state for a new cluster."""
+    if not state_file:
+        return empty_state()
+
+    path = Path(state_file)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return empty_state()
+    except json.JSONDecodeError as error:
+        raise ValueError("Netris fixture state file is not valid JSON") from error
+
+    if not isinstance(state, dict) or set(state) != set(empty_state()):
+        raise ValueError("Netris fixture state file has an unsupported structure")
+
+    return state
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -358,13 +379,25 @@ class Netris(ThreadingHTTPServer):
         port: int = 0,
         state_file: str | None = None,
         host: str = "127.0.0.1",
+        tls_cert_file: str | None = None,
+        tls_key_file: str | None = None,
     ) -> None:
-        """Initialize the HTTP server, request lock, and provider state."""
+        """Initialize the HTTP(S) server, request lock, and provider state."""
+        if bool(tls_cert_file) != bool(tls_key_file):
+            raise ValueError("both TLS certificate and private key files are required")
+        tls_context = None
+        if tls_cert_file and tls_key_file:
+            tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls_context.load_cert_chain(tls_cert_file, tls_key_file)
+
         super().__init__((host, port), Handler)
+        if tls_context:
+            self.socket = tls_context.wrap_socket(self.socket, server_side=True)
         self.lock = threading.RLock()
-        self.state = empty_state()
-        self.calls: list[list] = []
         self.state_file = state_file
+        self.state = load_state(state_file)
+        self.calls: list[list] = []
 
     def dump(self) -> None:
         """Write a snapshot without credential-bearing fault response bodies."""
@@ -388,10 +421,20 @@ def main() -> int:
         help="address to listen on (defaults to loopback)",
     )
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--tls-cert-file", help="optional PEM certificate for HTTPS")
+    parser.add_argument("--tls-key-file", help="optional PEM private key for HTTPS")
     args = parser.parse_args()
+    if bool(args.tls_cert_file) != bool(args.tls_key_file):
+        parser.error("--tls-cert-file and --tls-key-file must be provided together")
     if args.cookie_file:
         COOKIE = Path(args.cookie_file).read_text(encoding="utf-8").strip()
-    server = Netris(args.port, args.state_file, args.host)
+    server = Netris(
+        args.port,
+        args.state_file,
+        args.host,
+        args.tls_cert_file,
+        args.tls_key_file,
+    )
     server.dump()
     Path(args.port_file).write_text(str(server.server_port))
     try:

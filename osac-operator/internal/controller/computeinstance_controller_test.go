@@ -1845,7 +1845,10 @@ var _ = Describe("ComputeInstance Controller", func() {
 				// The AAP job finished before the workload cluster exposed the new class.
 				waitForCachedCI(reconciler, nn)
 				_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-				Expect(err).To(MatchError(ContainSubstring("could not read StorageClass \"vast-fast-sc\"")))
+				Expect(errors.IsNotFound(err)).To(BeTrue(), "expected the Kubernetes NotFound cause, got %v", err)
+				Expect(err).To(MatchError(ContainSubstring("not found")))
+				Expect(diskStorageStatusMessage(err)).To(Equal(
+					`could not read StorageClass "vast-fast-sc" for disk "disk-1" on the workload cluster`))
 				pending := getCI(nn)
 				Expect(pending.Status.Volumes).To(BeEmpty())
 				job := networktask.FindJob(pending.Status.Jobs, computeInstanceStorageTask, osacv1alpha1.NetworkJobManagerNone)

@@ -44,6 +44,28 @@ var (
 	errStorageClassRead            = errors.New("could not read StorageClass")
 )
 
+type storageClassReadError struct {
+	message string
+	cause   error
+}
+
+func (e *storageClassReadError) Error() string {
+	return e.message + ": " + e.cause.Error()
+}
+
+func (e *storageClassReadError) Unwrap() []error {
+	return []error{errStorageClassRead, e.cause}
+}
+
+// Keep workload API details out of ComputeInstance conditions and events.
+func diskStorageStatusMessage(err error) string {
+	var readErr *storageClassReadError
+	if errors.As(err, &readErr) {
+		return readErr.message
+	}
+	return err.Error()
+}
+
 func (r *ComputeInstanceReconciler) reconcileComputeInstanceCSIVolumes(
 	ctx context.Context,
 	instance *v1alpha1.ComputeInstance,
@@ -182,7 +204,7 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 			return wait, nil
 		}
 		if !errors.Is(resolveErr, errUnmappedComputeInstanceTier) || len(provisioning.StorageTierDefinitionsFromContext(ctx)) == 0 {
-			deferStorage(resolveErr.Error())
+			deferStorage(diskStorageStatusMessage(resolveErr))
 			return wait, nil
 		}
 	}
@@ -254,7 +276,7 @@ func useResolvedComputeInstanceDiskStorage(
 	}
 	resolved, err := resolveComputeInstanceDiskStorage(ctx, reader, instance, classes)
 	if err != nil {
-		return ctx, err.Error()
+		return ctx, diskStorageStatusMessage(err)
 	}
 	const storageChanged = "A StorageClass provisioner changed after VM disk registration."
 	if len(resolved) != len(routes) {
@@ -309,7 +331,10 @@ func resolveComputeInstanceDiskStorage(
 		if !found {
 			var class storagev1.StorageClass
 			if err := reader.Get(ctx, client.ObjectKey{Name: className}, &class); err != nil {
-				return nil, fmt.Errorf("%w %q for disk %q on the workload cluster", errStorageClassRead, className, key)
+				return nil, &storageClassReadError{
+					message: fmt.Sprintf("%s %q for disk %q on the workload cluster", errStorageClassRead, className, key),
+					cause:   err,
+				}
 			}
 			provisioner = class.Provisioner
 			if provisioner == "" {

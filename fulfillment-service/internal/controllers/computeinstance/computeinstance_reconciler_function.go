@@ -360,6 +360,11 @@ func (t *task) update(ctx context.Context) error {
 			return diskRegistrationRetry(err)
 		}
 		t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
+		if object != nil && storagePhase == osacv1alpha1.ComputeInstanceDiskStorageReady {
+			if err = t.publishDiskVolumeIDs(ctx, object); err != nil {
+				return diskRegistrationRetry(err)
+			}
+		}
 	}
 
 	// Create or update the Kubernetes object:
@@ -415,7 +420,11 @@ func (t *task) update(ctx context.Context) error {
 			}
 			update.Labels[labels.InstanceTypeName] = instanceType.GetName()
 		}
-		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
+		patch := clnt.MergeFrom(object)
+		if storagePhase == osacv1alpha1.ComputeInstanceDiskStorageReady && storagePhase != object.Spec.DiskStoragePhase {
+			patch = clnt.MergeFromWithOptions(object, clnt.MergeFromWithOptimisticLock{})
+		}
+		err = t.hubClient.Patch(ctx, update, patch)
 		if err != nil {
 			if err := controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed); err != nil {
 				return fmt.Errorf("%w: %w", errTransientK8sError, err)
@@ -1159,37 +1168,6 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		spec.AdditionalDisks = operatorDisks
 	}
-	if err := t.addDiskVolumeIDs(spec); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
-	volumeEntries := t.computeInstance.GetStatus().GetVolumes()
-	if t.registeredVolumes != nil {
-		volumeEntries = t.registeredVolumes
-	}
-	volumes, err := registeredDiskVolumesByKey(volumeEntries)
-	if err != nil {
-		return err
-	}
-	if len(volumes) == 0 {
-		return nil
-	}
-
-	diskVolumeIDs := make(map[string]string, len(volumes))
-	for key, volume := range volumes {
-		if computeInstanceUsesCSIDisk(t.computeInstance, volume) {
-			continue
-		}
-		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
-		}
-		diskVolumeIDs[key] = volume.GetVolumeId()
-	}
-	spec.DiskVolumeIDs = diskVolumeIDs
 	return nil
 }
 

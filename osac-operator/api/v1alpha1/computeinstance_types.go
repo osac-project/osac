@@ -165,11 +165,6 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="additionalDisks is immutable"
 	AdditionalDisks []DiskSpec `json:"additionalDisks,omitempty"`
 
-	// DiskVolumeIDs maps stable disk keys to their returned Fulfillment Volume IDs.
-	// Keys are boot and disk-N.
-	// +kubebuilder:validation:Optional
-	DiskVolumeIDs map[string]string `json:"diskVolumeIDs,omitempty"`
-
 	// DiskStoragePhase coordinates storage resolution and registration with Fulfillment.
 	// +kubebuilder:validation:Enum=Resolving;Ready
 	DiskStoragePhase ComputeInstanceDiskStoragePhase `json:"diskStoragePhase,omitempty"`
@@ -319,11 +314,14 @@ type ComputeInstanceProvisioningFailure struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
-// ComputeInstanceDiskStorage describes the selected storage for a VM disk.
-type ComputeInstanceDiskStorage struct {
+// ComputeInstanceVolumeStatus describes the selected storage for a VM disk.
+type ComputeInstanceVolumeStatus struct {
+	// DiskKey is boot for the boot disk or disk-N for an additional disk.
+	// +kubebuilder:validation:Pattern=`^(boot|disk-[1-9][0-9]*)$`
+	DiskKey      string `json:"diskKey"`
 	StorageClass string `json:"storageClass"`
 	Provisioner  string `json:"provisioner"`
-	// VolumeID is the Fulfillment ID observed on a bound OSAC CSI PersistentVolume.
+	// VolumeID is the Fulfillment Volume ID once registration is known.
 	VolumeID string `json:"volumeID,omitempty"`
 }
 
@@ -337,8 +335,10 @@ const (
 
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {
-	// DiskStorage maps stable disk keys to storage observed on the workload cluster.
-	DiskStorage map[string]ComputeInstanceDiskStorage `json:"diskStorage,omitempty"`
+	// Volumes describes the selected storage and registration of each disk.
+	// +listType=map
+	// +listMapKey=diskKey
+	Volumes []ComputeInstanceVolumeStatus `json:"volumes,omitempty"`
 
 	// LastProvisioningFailure retains the latest failure until success, deletion or a new configuration.
 	// +kubebuilder:validation:Optional

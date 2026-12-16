@@ -182,7 +182,11 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		Expect(err).To(MatchError(ContainSubstring("multiple StorageClasses")))
 		routes, err := resolveComputeInstanceDiskStorage(ctx, k8sClient, obj, mappings)
 		Expect(err).NotTo(HaveOccurred())
-		obj.Status.DiskStorage = routes
+		obj.Status.Volumes = routes
+		Expect(routes).To(ConsistOf(
+			osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "boot", StorageClass: directClass.Name, Provisioner: "topolvm.io"},
+			osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "disk-1", StorageClass: csiClass.Name, Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		))
 
 		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{
 			Volumes: []*privatev1.ComputeInstanceVolume{
@@ -206,15 +210,21 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		Expect(reported[1].GetVolumeId()).To(BeEmpty())
 
 		obj.Spec.DiskStoragePhase = osacv1alpha1.ComputeInstanceDiskStorageReady
-		csiDisk := obj.Status.DiskStorage["disk-1"]
-		csiDisk.VolumeID = "volume-csi"
-		obj.Status.DiskStorage["disk-1"] = csiDisk
+		_, message := useResolvedComputeInstanceDiskStorage(ctx, k8sClient, obj)
+		Expect(message).To(ContainSubstring(`registered Volume ID for disk "boot"`))
+		obj.Status.Volumes[0].VolumeID = "volume-direct"
+		_, message = useResolvedComputeInstanceDiskStorage(ctx, k8sClient, obj)
+		Expect(message).To(BeEmpty())
+		obj.Status.Volumes[1].VolumeID = "volume-csi"
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
 		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(2))
 		for _, volume := range remote.GetStatus().GetVolumes() {
 			Expect(volume.GetVolumeId()).To(Equal(map[string]string{"boot": "volume-direct", "disk-1": "volume-csi"}[volume.GetDiskKey()]))
 		}
+		obj.Status.Volumes[0].VolumeID = "incorrect-direct-id"
+		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(MatchError(ContainSubstring("does not match its Volume ID")))
+		Expect(remote.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-direct"))
 	})
 
 	Context("provisioning failure feedback", func() {

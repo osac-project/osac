@@ -136,7 +136,7 @@ func syncComputeInstanceUpdate(ctx context.Context, obj *ckv1alpha1.ComputeInsta
 }
 
 func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) error {
-	if len(obj.Status.DiskStorage) == 0 {
+	if len(obj.Status.Volumes) == 0 {
 		return nil
 	}
 	status := remote.GetStatus()
@@ -149,18 +149,14 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 			volumeOwners[id] = volume.GetDiskKey()
 		}
 	}
-	for index := range 1 + len(obj.Spec.AdditionalDisks) {
-		key := computeInstanceDiskKey(index)
-		disk, resolved := obj.Status.DiskStorage[key]
-		if !resolved {
-			continue
-		}
+	for _, disk := range obj.Status.Volumes {
+		key := disk.DiskKey
 		volume := byKey[key]
 		if volume == nil {
 			volume = privatev1.ComputeInstanceVolume_builder{DiskKey: key}.Build()
 			volumes = append(volumes, volume)
 		}
-		if err := syncComputeInstanceVolume(key, volume, disk, obj.Spec.DiskStoragePhase, volumeOwners); err != nil {
+		if err := syncComputeInstanceVolume(volume, disk, obj.Spec.DiskStoragePhase, volumeOwners); err != nil {
 			return err
 		}
 	}
@@ -168,18 +164,19 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 	return nil
 }
 
-func syncComputeInstanceVolume(key string, volume *privatev1.ComputeInstanceVolume, disk ckv1alpha1.ComputeInstanceDiskStorage,
+func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv1alpha1.ComputeInstanceVolumeStatus,
 	phase ckv1alpha1.ComputeInstanceDiskStoragePhase, volumeOwners map[string]string) error {
+	key := disk.DiskKey
 	if (volume.GetStorageClass() != "" && volume.GetStorageClass() != disk.StorageClass) ||
 		(volume.GetProvisioner() != "" && volume.GetProvisioner() != disk.Provisioner) {
 		return fmt.Errorf("disk %q already has a different StorageClass or provisioner", key)
 	}
 	if id := disk.VolumeID; id != "" {
-		if phase != ckv1alpha1.ComputeInstanceDiskStorageReady || disk.Provisioner != ckv1alpha1.OSACCSIProvisioner {
-			return fmt.Errorf("disk %q does not have a resolved OSAC CSI Volume ID", key)
-		}
-		if existing := volume.GetVolumeId(); existing != "" && existing != id {
-			return fmt.Errorf("disk %q already has a different Volume ID", key)
+		// Fulfillment already owns the record for direct-driver disks. Only IDs
+		// observed from OSAC CSI may populate an entry through feedback.
+		csi := phase == ckv1alpha1.ComputeInstanceDiskStorageReady && disk.Provisioner == ckv1alpha1.OSACCSIProvisioner
+		if existing := volume.GetVolumeId(); existing != id && (existing != "" || !csi) {
+			return fmt.Errorf("disk %q does not match its Volume ID in Fulfillment", key)
 		}
 		if owner := volumeOwners[id]; owner != "" && owner != key {
 			return fmt.Errorf("disk %q has the same Volume ID as disk %q", key, owner)

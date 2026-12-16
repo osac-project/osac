@@ -43,13 +43,13 @@
                     'sizeGiB': 40,
                     'storageTier': 'fast'
                   }
-                ],
-                'diskVolumeIDs': {
-                  'boot': 'volume-csp-boot',
-                  'disk-1': 'volume-osac-data-1'
-                }
+                ]
               }),
               'status': {
+                'volumes': [
+                  {'diskKey': 'boot', 'storageClass': 'netapp-gold-sc', 'provisioner': 'csi.trident.netapp.io', 'volumeID': 'volume-csp-boot'},
+                  {'diskKey': 'disk-1', 'storageClass': 'vast-fast-1', 'provisioner': 'csi.vastdata.com', 'volumeID': 'volume-osac-data-1'}
+                ],
                 'desiredConfigVersion': '1',
                 'tenantReference': {
                   'name': 'integration-tenant',

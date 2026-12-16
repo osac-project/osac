@@ -97,7 +97,7 @@ Kubernetes module overrides before invoking the provisioning playbook.
 
 This target tests StorageClass selection independently of Volume-ID propagation
 and has no dependency on [PR #1907](https://github.com/osac-project/osac/pull/1907).
-It supplies fixed synthetic `diskVolumeIDs` for `boot`, `disk-1` and `disk-2`
+It supplies fixed synthetic `status.volumes` entries for `boot`, `disk-1` and `disk-2`
 so it also works with consumers that require those inputs. No corresponding
 Volume records are created, and Volume-ID propagation is not asserted.
 

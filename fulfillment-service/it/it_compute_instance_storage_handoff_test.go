@@ -68,7 +68,7 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		By("persisting the same IDs and provisioning job on the managed resource")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.Spec.DiskVolumeIDs).To(Equal(ids))
+			g.Expect(computeStorageCRVolumeIDs(cr.Status.Volumes)).To(Equal(ids))
 			g.Expect(cr.Status.Jobs).To(ContainElement(WithTransform(
 				func(item osacv1alpha1.NetworkJobStatus) string { return item.JobID },
 				Equal(strconv.Itoa(job.ID)),
@@ -159,8 +159,8 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			func(volume *privatev1.ComputeInstanceVolume) string { return volume.GetProvisioner() },
 			Equal(osacv1alpha1.OSACCSIProvisioner),
 		)))
-		Expect(vars.Resource.Spec.DiskVolumeIDs).To(Equal(computeStorageDiskIDs(parent)))
-		Expect(vars.Resource.Spec.DiskVolumeIDs).To(HaveKey("boot"))
+		Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(Equal(computeStorageDiskIDs(parent)))
+		Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(HaveKey("boot"))
 		Expect(diskRegistrationState(parent, "disk-1")).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNSPECIFIED))
 	})
 
@@ -247,7 +247,7 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
 			g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
-			g.Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
+			g.Expect(computeStorageCRVolumeIDs(cr.Status.Volumes)).To(BeEmpty())
 			condition := meta.FindStatusCondition(cr.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionProvisioned))
 			g.Expect(condition).NotTo(BeNil())
 			g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
@@ -284,6 +284,16 @@ func getComputeStorageInstance(ctx context.Context, g Gomega, id string) *osacv1
 		crclient.MatchingLabels{labels.ComputeInstanceUuid: id})).To(Succeed())
 	g.Expect(objects.Items).To(HaveLen(1))
 	return &objects.Items[0]
+}
+
+func computeStorageCRVolumeIDs(volumes []osacv1alpha1.ComputeInstanceVolumeStatus) map[string]string {
+	ids := make(map[string]string)
+	for _, disk := range volumes {
+		if disk.VolumeID != "" {
+			ids[disk.DiskKey] = disk.VolumeID
+		}
+	}
+	return ids
 }
 
 func computeStorageDiskIDs(instance *privatev1.ComputeInstance) map[string]string {
@@ -344,7 +354,7 @@ func waitComputeStorageLaunch(ctx context.Context, id, template string) computeS
 func expectComputeStorageLaunch(job computeStorageCapture, parent *privatev1.ComputeInstance, ids map[string]string, fixture *computeStorageFixture) {
 	GinkgoHelper()
 	vars := job.Payload.ExtraVars.JobVars
-	Expect(vars.Resource.Spec.DiskVolumeIDs).To(Equal(ids))
+	Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(Equal(ids))
 	Expect(vars.Resource.Annotations["osac.openshift.io/tenant"]).To(Equal(parent.GetMetadata().GetTenant()))
 	Expect(vars.Resource.Spec.BootDisk.StorageTier).To(Equal(fixture.tierNames[0]))
 	Expect(vars.Resource.Spec.AdditionalDisks).To(HaveLen(1))

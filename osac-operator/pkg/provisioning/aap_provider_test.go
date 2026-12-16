@@ -132,8 +132,8 @@ var _ = Describe("AAPProvider", func() {
 					spec := payload["spec"].(map[string]any)
 					status := payload["status"].(map[string]any)
 					Expect(status["volumes"]).To(ConsistOf(
-						HaveKeyWithValue("volumeID", "volume-boot"),
-						HaveKeyWithValue("volumeID", "volume-data-1"),
+						And(HaveKeyWithValue("diskKey", "boot"), HaveKeyWithValue("volumeID", "volume-boot")),
+						And(HaveKeyWithValue("diskKey", "disk-1"), HaveKeyWithValue("volumeID", "volume-data-1")),
 					))
 					Expect(spec["userDataFulfillmentSecretRef"]).To(Equal(map[string]any{"id": "user-data-id"}))
 					Expect(spec).NotTo(HaveKey("userDataSecretRef"))

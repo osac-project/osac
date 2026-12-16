@@ -99,10 +99,20 @@ var _ = Describe("User deletion with a cached Keycloak ID", Label("user-deletion
 			By("requesting normal deletion and waiting for the stored User to disappear")
 			_, err := users.Delete(ctx, privatev1.UsersDeleteRequest_builder{Id: originalID}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Eventually(ctx, func() codes.Code {
+			Eventually(ctx, func(g Gomega) bool {
 				_, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: originalID}.Build())
-				return status.Code(err)
-			}, time.Minute, 200*time.Millisecond).Should(Equal(codes.NotFound))
+				if status.Code(err) == codes.NotFound {
+					return true
+				}
+				g.Expect(err).ToNot(HaveOccurred())
+				// Signal again if a transient Keycloak error interrupted reconciliation.
+				_, err = users.Signal(ctx, privatev1.UsersSignalRequest_builder{Id: originalID}.Build())
+				if status.Code(err) == codes.NotFound {
+					return true
+				}
+				g.Expect(err).ToNot(HaveOccurred())
+				return false
+			}, time.Minute, time.Second).Should(BeTrue())
 			code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/users/"+cachedID, nil)
 			Expect(testutil.KeycloakAdminRequestError(err)).ToNot(HaveOccurred())
 			Expect(code).To(Equal(http.StatusNotFound))

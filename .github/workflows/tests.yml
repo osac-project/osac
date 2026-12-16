@@ -544,6 +544,9 @@ jobs:
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
+          # Digest source: https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0
+          # Mirror the release's multi-platform node index before updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
       - name: Check out osac-test-infra

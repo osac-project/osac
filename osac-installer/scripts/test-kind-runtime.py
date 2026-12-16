@@ -73,7 +73,7 @@ class KindRuntimeTests(unittest.TestCase):
         }
         for name in (
             "CONTAINER_HOST", "CONTAINER_CONNECTION", "DOCKER_HOST", "DOCKER_CONTEXT",
-            "MOCK_AS_ROOT", "PROFILE",
+            "KIND_NODE_IMAGE", "MOCK_AS_ROOT", "PROFILE",
         ):
             self.env.pop(name, None)
         self.write_command("uname", 'if [[ "${1:-}" == -m ]]; then echo x86_64; else echo "$MOCK_OS"; fi')
@@ -695,6 +695,16 @@ fi
     def test_direct_podman_create_and_reuse_raise_and_verify_pid_limits(self):
         self.assert_direct_podman_create_and_reuse()
 
+    def test_direct_infra_passes_node_image_to_kind_create(self):
+        image = "registry.example.test/kind-node:v1.35.0@sha256:" + "a" * 64
+        self.env.update(CONTAINER_TOOL="docker", KIND_EXPERIMENTAL_PROVIDER="docker",
+                        KIND_NODE_IMAGE=image, MOCK_KIND_NODES="")
+        self.assert_success(self.run_direct_infra())
+
+        creation = next(cmd for cmd in self.commands() if cmd.startswith("kind 0 create cluster"))
+        args = shlex.split(creation)
+        self.assertEqual(args[args.index("--image") + 1], image)
+
     def assert_direct_podman_create_and_reuse(self):
         output = self.directory / "cluster.kubeconfig"
         ambient = self.directory / "existing client config"
@@ -717,6 +727,7 @@ fi
                 if not existing:
                     creation = next(cmd for cmd in commands if cmd.startswith("kind 0 create cluster"))
                     self.assertIn(f"--name {self.cluster_name} ", creation)
+                    self.assertNotIn("--image", shlex.split(creation))
                     config = Path(creation.split("--kubeconfig ")[1])
                     self.assertNotEqual(config, output)
                     self.assertFalse(config.parent.exists())

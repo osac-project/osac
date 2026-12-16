@@ -695,7 +695,7 @@ else
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' already exists"; \
 	else \
 		echo "Creating Kind cluster '$(KIND_CLUSTER_NAME)'..."; \
-		create_kind_cluster kind "$(KIND_CLUSTER_NAME)" "$(KIND_CONFIG)"; \
+		create_kind_cluster kind "$(KIND_CLUSTER_NAME)" "$(KIND_CONFIG)" "$${KIND_NODE_IMAGE:-}"; \
 	fi; \
 	if [[ "$${KIND_EXPERIMENTAL_PROVIDER:-}" == podman ]]; then \
 		ensure_podman_pid_limits "$(KIND_CLUSTER_NAME)" kind podman; \

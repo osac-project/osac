@@ -765,16 +765,20 @@ var _ = Describe("Project DNS token assignment", func() {
 
 		// awaitBlocking waits until the blocker's transaction is really
 		// blocking the blocked one, instead of guessing from timing. The
-		// callback takes the assertion's context so a stalled query is
-		// cancelled at the poll deadline instead of blocking the cleanup.
+		// query gets a context with its own deadline — Gomega forwards the
+		// context unchanged and its WithTimeout timer cannot interrupt a
+		// blocked callback — so a stalled reply is cancelled after a
+		// minute instead of blocking the spec cleanup.
 		awaitBlocking := func(blocker, blocked int) {
-			Eventually(func(ctx context.Context) bool {
+			pollCtx, cancel := context.WithTimeout(ctx, time.Minute)
+			DeferCleanup(cancel)
+			Eventually(func(pollCtx context.Context) bool {
 				var is bool
-				Expect(testPool.QueryRow(ctx,
+				Expect(testPool.QueryRow(pollCtx,
 					`select $1 = any(pg_blocking_pids($2))`, blocker, blocked).
 					Scan(&is)).To(Succeed())
 				return is
-			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(50 * time.Millisecond).Should(BeTrue())
+			}).WithContext(pollCtx).WithTimeout(time.Minute).WithPolling(50 * time.Millisecond).Should(BeTrue())
 		}
 
 		neverDraw := func() (string, error) {

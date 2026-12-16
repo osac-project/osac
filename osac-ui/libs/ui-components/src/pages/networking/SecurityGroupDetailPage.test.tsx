@@ -184,9 +184,9 @@ describe('SecurityGroupDetailPage', () => {
 
     renderPage();
 
-    expect(screen.getByRole('heading', { level: 1, name: /sg-web/ })).toHaveTextContent(
-      'System managed',
-    );
+    const heading = screen.getByRole('heading', { level: 1, name: 'sg-web' });
+    expect(heading).toBeInTheDocument();
+    expect(screen.getByText('System managed')).toBeInTheDocument();
     expect(
       screen.getByText(
         'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
@@ -199,7 +199,8 @@ describe('SecurityGroupDetailPage', () => {
 
     renderPage();
 
-    expect(screen.getByRole('heading', { level: 1, name: /sg-web/ })).toHaveTextContent('Auto');
+    expect(screen.getByRole('heading', { level: 1, name: 'sg-web' })).toBeInTheDocument();
+    expect(screen.getAllByText('Auto').length).toBeGreaterThan(0);
     expect(
       screen.getByText(
         'This security group was created automatically for the workload that uses it. Its rules cannot be edited, and it is deleted together with that workload.',

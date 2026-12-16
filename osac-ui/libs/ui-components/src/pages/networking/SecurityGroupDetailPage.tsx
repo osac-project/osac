@@ -79,24 +79,14 @@ export const SecurityGroupDetailPage = () => {
   const ingressRules = sg?.spec?.ingress ?? [];
   const egressRules = sg?.spec?.egress ?? [];
 
-  const title = origin ? (
-    <Flex
-      component="span"
-      alignItems={{ default: 'alignItemsCenter' }}
-      spaceItems={{ default: 'spaceItemsSm' }}
-    >
-      <FlexItem component="span">{sgName}</FlexItem>
-      <FlexItem component="span">
-        <NetworkingResourceOriginBadge origin={origin} labels={sg?.metadata?.labels} />
-      </FlexItem>
-    </Flex>
-  ) : (
-    sgName
-  );
-
   return (
     <ListPage
-      title={title}
+      title={sgName}
+      titleAddon={
+        origin ? (
+          <NetworkingResourceOriginBadge origin={origin} labels={sg?.metadata?.labels} />
+        ) : undefined
+      }
       breadcrumb={
         <Breadcrumb>
           <BreadcrumbItem>

@@ -3,6 +3,7 @@ import { Content, Flex, FlexItem, PageSection, Stack, Title } from '@patternfly/
 
 type ListPageProps = {
   title: React.ReactNode;
+  titleAddon?: React.ReactNode;
   description?: string;
   actions?: React.ReactNode;
   breadcrumb?: React.ReactNode;
@@ -12,6 +13,7 @@ type ListPageProps = {
 
 const ListPage: React.FC<ListPageProps> = ({
   title,
+  titleAddon,
   description,
   actions,
   breadcrumb,
@@ -29,9 +31,17 @@ const ListPage: React.FC<ListPageProps> = ({
           <Flex direction={{ default: 'column' }} spaceItems={{ default: 'spaceItemsSm' }}>
             {breadcrumb ? <FlexItem>{breadcrumb}</FlexItem> : null}
             <FlexItem>
-              <Title headingLevel="h1" size="3xl">
-                {title}
-              </Title>
+              <Flex
+                alignItems={{ default: 'alignItemsCenter' }}
+                spaceItems={{ default: 'spaceItemsSm' }}
+              >
+                <FlexItem>
+                  <Title headingLevel="h1" size="3xl">
+                    {title}
+                  </Title>
+                </FlexItem>
+                {titleAddon ? <FlexItem>{titleAddon}</FlexItem> : null}
+              </Flex>
               {description && <Content component="p">{description}</Content>}
             </FlexItem>
           </Flex>

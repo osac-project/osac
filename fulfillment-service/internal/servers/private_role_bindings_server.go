@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -237,7 +238,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	subject, ok := auth.SubjectFromContextOK(ctx)
 	platformAdmin := ok && !subject.Tenants.Finite()
 	roleName := role.GetMetadata().GetName()
-	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
+	if strings.HasPrefix(roleName, "cloud-provider-") &&
+		!canAssignCloudProviderRole(platformAdmin, grants) {
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
 	if grants != nil {
@@ -265,6 +267,18 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	return validateServiceAccountSubjects(ctx, serviceAccountRefs, candidate.GetMetadata().GetTenant())
 }
 
+func canAssignCloudProviderRole(platformAdmin bool, grants *authz.Grants) bool {
+	if platformAdmin || grants == nil {
+		return platformAdmin
+	}
+	for _, binding := range grants.Bindings {
+		if binding.RoleID == auth.CloudProviderIDPManagerRoleID {
+			return true
+		}
+	}
+	return false
+}
+
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.
 // The stored ID is authoritative for grants; retained names and selectors describe the target.
 func (s *PrivateRoleBindingsServer) validateUserSubjects(
@@ -273,6 +287,9 @@ func (s *PrivateRoleBindingsServer) validateUserSubjects(
 	role *privatev1.Role,
 ) error {
 	tenant := candidate.GetMetadata().GetTenant()
+	if role.GetMetadata().GetName() == auth.CloudProviderAdminRole && tenant != auth.SystemTenant {
+		return status.Error(codes.PermissionDenied, "cloud-provider-admin may only be bound in the system tenant")
+	}
 	for _, ref := range candidate.GetSpec().GetUsers() {
 		if (ref.GetTenant() != "" && ref.GetTenant() != tenant) || (ref.GetShared() && tenant != auth.SharedTenant) {
 			return status.Error(codes.InvalidArgument, "user reference must belong to the RoleBinding tenant")
@@ -285,17 +302,8 @@ func (s *PrivateRoleBindingsServer) validateUserSubjects(
 		if user.GetMetadata().GetTenant() != tenant {
 			return status.Error(codes.InvalidArgument, "user reference must belong to the RoleBinding tenant")
 		}
-		roleName := role.GetMetadata().GetName()
-		if (roleName == "cloud-provider-admin" || roleName == "cloud-provider-reader") &&
-			!isPlatformTenant(user.GetMetadata().GetTenant()) {
-			return status.Error(codes.PermissionDenied, "role is not available to this user")
-		}
 	}
 	return nil
-}
-
-func isPlatformTenant(tenant string) bool {
-	return tenant == auth.SystemTenant
 }
 
 func validateServiceAccountRole(role *privatev1.Role, bindingTenant string) error {

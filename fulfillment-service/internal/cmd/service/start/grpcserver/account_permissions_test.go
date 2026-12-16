@@ -702,22 +702,27 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(review(manager, publicv1.QuotaLimits_Create_FullMethodName, foreign, "")).To(BeFalse())
 
 		bindings := publicv1.NewRoleBindingsClient(client)
-		bind := func(target, name string) error {
-			_, err := bindings.Create(manager, publicv1.RoleBindingsCreateRequest_builder{
+		bind := func(caller context.Context, target, name, bindingName, userID string) error {
+			_, err := bindings.Create(caller, publicv1.RoleBindingsCreateRequest_builder{
 				Object: publicv1.RoleBinding_builder{
-					Metadata: publicv1.Metadata_builder{Tenant: target, Name: "test-binding"}.Build(),
+					Metadata: publicv1.Metadata_builder{Tenant: target, Name: bindingName}.Build(),
 					Spec: publicv1.RoleBindingSpec_builder{
-						Role: publicv1.RoleReference_builder{Name: name}.Build(),
+						Role:  publicv1.RoleReference_builder{Name: name}.Build(),
+						Users: []*publicv1.UserReference{publicv1.UserReference_builder{Id: userID}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
 			return err
 		}
-		Expect(status.Code(bind(auth.SystemTenant, "cloud-provider-reader"))).To(Equal(codes.PermissionDenied))
-		Expect(status.Code(bind(foreign, "tenant-reader"))).To(Equal(codes.PermissionDenied))
-		err := bind(tenant, auth.CloudProviderIDPManagerRole)
-		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		Expect(status.Convert(err).Message()).To(ContainSubstring("only platform administrators may delegate"))
+		Expect(bind(manager, tenant, auth.CloudProviderIDPManagerRole, "provider-idp-manager", user)).To(Succeed())
+		Expect(status.Code(bind(manager, auth.SystemTenant, auth.CloudProviderReaderRole, "system-reader", user))).To(Equal(codes.PermissionDenied))
+		Expect(status.Code(bind(manager, foreign, auth.TenantReaderRole, "foreign-reader", user))).To(Equal(codes.PermissionDenied))
+
+		nonProvider := caller(auth.TenantAdminRole)
+		nonProviderUser := tenant + "-test-user-" + auth.TenantAdminRole
+		for _, role := range []string{auth.CloudProviderAdminRole, auth.CloudProviderIDPManagerRole, auth.CloudProviderReaderRole} {
+			Expect(status.Code(bind(nonProvider, tenant, role, "non-provider-"+role, nonProviderUser))).To(Equal(codes.PermissionDenied))
+		}
 	})
 
 	It("scopes tenant-admin Role CRUD and delegation", func() {

@@ -44,8 +44,8 @@ keycloak:
   # hostname: keycloak-keycloak.apps.<cluster-domain>
   # route:
   #   hostname: keycloak-keycloak.apps.<cluster-domain>
-  # Seed known passwords for the realm's built-in test users -- the e2e
-  # suite logs in as these accounts by password.
+  # Seed test users with a random password persisted in this Secret; e2e tests
+  # retrieve the login password from the Secret.
   devFixtures:
     enabled: true
 kafka:

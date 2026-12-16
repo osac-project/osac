@@ -735,7 +735,7 @@ The current release ships these profiles and suites:
 | Profile | Suites |
 |---|---|
 | `vm` | VMaaS networking (`tests/e2e/networking/vmaas/`) |
-| `baremetal` | BMaaS networking and external-IP ownership (`tests/e2e/networking/bmaas/`) |
+| `baremetal` | BMaaS networking (`tests/e2e/networking/bmaas/test_bmaas_networking.py`) |
 | `networking` | Both of the above |
 
 Each suite fails during setup when a required setting is missing. Set these

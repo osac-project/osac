@@ -9,6 +9,7 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  Divider,
   Dropdown,
   DropdownItem,
   DropdownList,
@@ -214,10 +215,18 @@ export const SecurityGroupDetailPage = () => {
           </StackItem>
 
           <StackItem>
+            <Divider />
+          </StackItem>
+
+          <StackItem>
             <Title headingLevel="h2" size="lg">
               {t('Inbound rules')} ({ingressRules.length})
             </Title>
             <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
+          </StackItem>
+
+          <StackItem>
+            <Divider />
           </StackItem>
 
           <StackItem>

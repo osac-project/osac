@@ -214,6 +214,12 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByText('No outbound rules. Outgoing traffic is blocked.')).toBeInTheDocument();
   });
 
+  it('separates the summary and rule sections with dividers', () => {
+    renderPage();
+
+    expect(screen.getAllByRole('separator')).toHaveLength(2);
+  });
+
   it('opens the Edit rules modal from the actions menu', async () => {
     const { user } = renderPage();
 

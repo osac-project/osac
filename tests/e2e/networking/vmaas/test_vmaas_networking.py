@@ -344,6 +344,23 @@ def _wait_for_vms(
     )
 
 
+def _effective_tenant(client: GRPCClient) -> str:
+    """The tenant that one public API client can see.
+
+    Conformance can supply two distinct token files that still resolve to the same tenant. Ask the
+    public API before provisioning so the cross-tenant checks cannot be satisfied by two isolated
+    networks in one tenant.
+    """
+    response = client.call(service=f"{PUBLIC_API}.Users/List", emit_defaults=True)
+    items = response.get("items", [])
+    assert items, "the public client can see no users in its tenant"
+    tenants = {item.get("metadata", {}).get("tenant", "") for item in items}
+    assert len(tenants) == 1, f"Users/List returned multiple tenants: {sorted(tenants)}"
+    tenant = next(iter(tenants))
+    assert tenant, "Users/List returned a user without metadata.tenant"
+    return tenant
+
+
 @pytest.fixture(scope="module")
 def netris_tenants(
     request: pytest.FixtureRequest,
@@ -365,6 +382,12 @@ def netris_tenants(
     Prerequisites run one after the other, the three networks at once, then the VMs (the tenants at once),
     then the five VM waits at once.
     """
+    tenant1 = _effective_tenant(grpc)
+    tenant2 = _effective_tenant(jwt_grpc_tenant2_admin)
+    assert tenant1 != tenant2, (
+        "the tenant-1 and tenant-2 public clients resolve to the same tenant; "
+        "the cross-tenant checks need distinct tenants"
+    )
     stack.require_host_tools()
     vn_cidrs = stack.network_cidrs()
     private_key, public_key_file = _generate_key(tmp_path_factory.mktemp(f"vmaas-netris-{net_test_run_id}"))

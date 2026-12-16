@@ -343,18 +343,24 @@ func (t *task) update(ctx context.Context) error {
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
 	}
-	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
-	if err != nil {
+	storagePhase, writeResource, err := t.prepareDiskStorageHandoff(ctx, object)
+	if err != nil || !writeResource {
 		return err
-	}
-	if !ready {
-		return nil
 	}
 
 	// Prepare the changes to the spec:
 	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
 	if err != nil {
 		return err
+	}
+	spec.DiskStoragePhase = storagePhase
+	if len(t.registeredVolumes) > 0 {
+		// Persist the final status before publishing the disk IDs on the Kubernetes resource.
+		if err = t.persistDiskHandoff(ctx); err != nil {
+			t.diskHandoffSaveFailed = true
+			return diskRegistrationRetry(err)
+		}
+		t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
 	}
 
 	// Create or update the Kubernetes object:
@@ -375,15 +381,6 @@ func (t *task) update(ctx context.Context) error {
 				},
 			},
 			Spec: spec,
-		}
-		if len(t.registeredVolumes) > 0 {
-			// Save the disk handoff only after spec preparation succeeds, and
-			// before creating the Kubernetes CI enables operator feedback.
-			if err = t.persistDiskHandoff(ctx); err != nil {
-				t.diskHandoffSaveFailed = true
-				return diskRegistrationRetry(err)
-			}
-			t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
@@ -1186,6 +1183,9 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 
 	diskVolumeIDs := make(map[string]string, len(volumes))
 	for key, volume := range volumes {
+		if computeInstanceUsesCSIDisk(t.computeInstance, key) {
+			continue
+		}
 		if volume.GetVolumeId() == "" {
 			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
 		}

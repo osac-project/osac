@@ -170,6 +170,10 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:Optional
 	DiskVolumeIDs map[string]string `json:"diskVolumeIDs,omitempty"`
 
+	// DiskStoragePhase coordinates storage resolution and registration with Fulfillment.
+	// +kubebuilder:validation:Enum=Resolving;Ready
+	DiskStoragePhase ComputeInstanceDiskStoragePhase `json:"diskStoragePhase,omitempty"`
+
 	// Gpu defines GPU passthrough configuration resolved from the InstanceType.
 	// +kubebuilder:validation:Optional
 	Gpu *GpuSpec `json:"gpu,omitempty"`
@@ -315,8 +319,28 @@ type ComputeInstanceProvisioningFailure struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
+// ComputeInstanceDiskStorage describes the StorageClass selected for a VM disk.
+type ComputeInstanceDiskStorage struct {
+	StorageClass string `json:"storageClass"`
+	Provisioner  string `json:"provisioner"`
+}
+
+type ComputeInstanceDiskStoragePhase string
+
+const (
+	ComputeInstanceDiskStorageResolving ComputeInstanceDiskStoragePhase = "Resolving"
+	ComputeInstanceDiskStorageReady     ComputeInstanceDiskStoragePhase = "Ready"
+	OSACCSIProvisioner                                                  = "csi.osac.openshift.io"
+)
+
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {
+	// DiskStorage maps stable disk keys to classes observed on the workload cluster.
+	DiskStorage map[string]ComputeInstanceDiskStorage `json:"diskStorage,omitempty"`
+
+	// CSIVolumeIDs records the Fulfillment IDs observed on bound OSAC CSI PersistentVolumes.
+	CSIVolumeIDs map[string]string `json:"csiVolumeIDs,omitempty"`
+
 	// LastProvisioningFailure retains the latest failure until success, deletion or a new configuration.
 	// +kubebuilder:validation:Optional
 	LastProvisioningFailure *ComputeInstanceProvisioningFailure `json:"lastProvisioningFailure,omitempty"`

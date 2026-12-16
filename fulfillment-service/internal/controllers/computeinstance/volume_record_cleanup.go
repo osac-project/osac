@@ -133,7 +133,10 @@ func (t *task) reconcileVolumeRecordCleanup(
 	if registrationPending {
 		return t.retryVolumeCleanup(errors.New("volume registration recovery is still pending"))
 	}
-	if len(volumesByKey) == 0 {
+	directVolumes := slices.DeleteFunc(slices.Clone(instance.GetStatus().GetVolumes()), func(volume *privatev1.ComputeInstanceVolume) bool {
+		return computeInstanceUsesCSIDisk(instance, volume.GetDiskKey())
+	})
+	if len(directVolumes) == 0 {
 		release()
 		return nil
 	}
@@ -146,7 +149,7 @@ func (t *task) reconcileVolumeRecordCleanup(
 
 	seenIDs := make(map[string]struct{}, len(volumesByKey))
 	pending := false
-	for _, storedVolume := range instance.GetStatus().GetVolumes() {
+	for _, storedVolume := range directVolumes {
 		volumeID := storedVolume.GetVolumeId()
 		if volumeID == "" {
 			return t.retryVolumeCleanup(fmt.Errorf("disk %q has an empty persisted Volume ID", storedVolume.GetDiskKey()))

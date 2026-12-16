@@ -626,6 +626,9 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 		}
 	}
 	if len(blockers) == 0 {
+		if instance.GetStatus().GetDiskStorageRouting() {
+			return true, "WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM.", nil
+		}
 		return true, "WaitingForVM", "All disk Volume IDs are registered; waiting for the VM.", nil
 	}
 	message := fmt.Sprintf("Disk Volume IDs persisted: %d/%d; blocked disks: %s; ",

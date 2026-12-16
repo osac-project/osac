@@ -331,6 +331,19 @@ message ComputeInstanceStatus {
   // Without a running VMI, only MACs configured in the VM template are reported.
   // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
+
+  // The StorageClass and provisioner selected for each disk key.
+  map<string, ComputeInstanceDiskStorage> disk_storage = 15 [(cleanapi.field).private = true];
+
+  // Selects registration by disk_storage for instances using the storage handoff.
+  bool disk_storage_routing = 16 [(cleanapi.field).private = true];
+}
+
+message ComputeInstanceDiskStorage {
+  option (cleanapi.message).private = true;
+
+  string storage_class = 1;
+  string provisioner = 2;
 }
 
 // Addresses for one guest-facing VM interface.

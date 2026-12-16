@@ -324,6 +324,13 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ready).To(BeTrue())
 			Expect(order.Status.ConsoleURL).NotTo(BeEmpty())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressAttachment), ingressAttachment)).To(Succeed())
+			ingressAttachment.Status.Conditions = nil
+			Expect(k8sClient.Status().Update(ctx, ingressAttachment)).To(Succeed())
+			ready, _, _, err = r.publishClusterIngressEndpointDNS(ctx, order, hc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ready).To(BeFalse())
+			Expect(order.Status.ConsoleURL).To(BeEmpty(), "the console URL must not outlive attachment readiness")
 			deleting = ingressAttachment
 		}
 		Expect(k8sClient.Delete(ctx, deleting)).To(Succeed())
@@ -592,20 +599,28 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Entry("when the address fails before an attachment exists", false),
 	)
 
-	It("does not reserve API DNS when the ingress marker would be too long", func() {
-		// Each domain label is valid and the API marker fits, but the
-		// longer ingress marker would exceed the AAP limit by one byte.
-		max := 253 - len("_osac-publish-ingress.") - len(hc.Name) - 1
-		hc.Spec.DNS.BaseDomain = strings.Repeat("a.", max/2) + strings.Repeat("a", 1+max%2) + "."
+	DescribeTable("checks the console hostname before reserving API DNS", func(extra int) {
+		// Each domain label is valid and both marker owners still fit.
+		max := 253 - len("console-openshift-console.apps.") - len(hc.Name) - 1
+		length := max + extra
+		hc.Spec.DNS.BaseDomain = strings.Repeat("a.", (length-1)/2) + strings.Repeat("a", 1+(length-1)%2) + "."
 		ready, reason, message, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeFalse())
-		Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
-		Expect(message).To(ContainSubstring("base domain is too long"))
-		Expect(order.Status.APIDNS).To(BeNil())
+		if extra == 0 {
+			Expect(reason).To(Equal(endpointReasonProgressing))
+			Expect(order.Status.APIDNS).NotTo(BeNil())
+		} else {
+			Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
+			Expect(message).To(ContainSubstring("base domain is too long"))
+			Expect(order.Status.APIDNS).To(BeNil())
+		}
 		Expect(held()).To(BeFalse())
 		Expect(h.aap.tasks("")).To(BeEmpty())
-	})
+	},
+		Entry("allows a 253-character console hostname", 0),
+		Entry("rejects a 254-character console hostname", 1),
+	)
 
 	It("fails closed when the automatic attachment is not provably owned", func() {
 		attachment.Annotations[ownerReferenceAnnotation] = "another-cluster"

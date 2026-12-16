@@ -656,6 +656,8 @@ func (r *ClusterOrderReconciler) publishClusterIngressBootstrapDNS(
 	return true, endpointReasonAsExpected, "Ingress bootstrap DNS record is published", nil
 }
 
+const clusterConsoleDNSPrefix = "console-openshift-console.apps."
+
 func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	ctx context.Context,
 	instance *v1alpha1.ClusterOrder,
@@ -664,6 +666,7 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
 		// Bootstrap publishes DNS before DNAT is configured. Do not expose a
 		// console URL until the attachment for that same address is ready.
+		instance.Status.ConsoleURL = ""
 		attachment, ip, failure, err := r.markerDNSAttachment(ctx, instance, autoCreatedEndpointIngress)
 		if failure != "" {
 			return false, endpointReasonExternalAccessFailed, failure, nil
@@ -677,7 +680,7 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 			if err != nil || !held {
 				return false, endpointReasonProgressing, "Holding the ingress attachment for DNS cleanup", err
 			}
-			instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s", hc.Name, hc.Spec.DNS.BaseDomain)
+			instance.Status.ConsoleURL = fmt.Sprintf("https://%s%s.%s", clusterConsoleDNSPrefix, hc.Name, hc.Spec.DNS.BaseDomain)
 		} else if ready {
 			return false, endpointReasonProgressing, endpointMessageWaitingForCurrentDNSAddress, nil
 		}
@@ -737,8 +740,8 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	}
 	markEndpointDNSPublishedAddress(instance, autoCreatedEndpointIngress, ingressIP)
 	if hc.Spec.DNS.BaseDomain != "" {
-		instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s",
-			hostedClusterName, hc.Spec.DNS.BaseDomain)
+		instance.Status.ConsoleURL = fmt.Sprintf("https://%s%s.%s",
+			clusterConsoleDNSPrefix, hostedClusterName, hc.Spec.DNS.BaseDomain)
 	}
 	return true, endpointReasonAsExpected, "Ingress DNS record is published", nil
 }

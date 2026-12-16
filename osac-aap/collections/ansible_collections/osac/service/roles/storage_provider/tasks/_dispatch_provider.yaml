@@ -51,7 +51,7 @@
   vars:
     _vmaas_base: "{{ _current_provider | replace('-', '_') | regex_replace('_storage$', '') }}"
     _vmaas_supported: >-
-      {{ storage_provider_vmaas_supported_providers | default(['vast', 'lvms', 'pure'])
+      {{ storage_provider_vmaas_supported_providers
          | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list }}
     _vmaas_gaps:
       netapp: >-
@@ -64,7 +64,7 @@
       {{ _vmaas_gaps[_vmaas_base] | default('it is not in storage_provider_vmaas_supported_providers') }}.
       Supported on vmaas: {{ _vmaas_supported | join(', ') }}.
   when:
-    - storage_provider_provisioning_target | default('vmaas') == 'vmaas'
+    - storage_provider_provisioning_target == 'vmaas'
     - _dispatch_action in ['ensure_storage_class', 'teardown_cluster_storage']
     - _vmaas_base not in _vmaas_supported
 

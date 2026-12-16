@@ -1532,8 +1532,11 @@
     _dispatch_action: setup
 
   tasks:
+    # include_role loads the role defaults the dispatcher reads.
     - name: Dispatch the CSI-managed provider through the shared storage role
-      ansible.builtin.include_tasks: ../tasks/_dispatch_provider.yaml
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        tasks_from: _dispatch_provider.yaml
       loop:
         - provider: netapp
           backend_id: "netapp-backend-1"

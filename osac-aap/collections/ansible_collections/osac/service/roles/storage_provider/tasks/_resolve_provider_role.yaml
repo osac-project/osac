@@ -26,15 +26,15 @@
 # trailing _storage removed, so lvms, lvms_storage and lvms-storage all count as
 # guest-native (list entries are normalised the same way).
 #
-# The inline defaults keep callers that include this file directly, without the
-# role defaults loaded, working.
+# The lists and the target come from the role defaults, so include this file
+# with include_role (tasks_from), not include_tasks from outside the role.
 
 - name: "Validate the provisioning target"
   ansible.builtin.fail:
     msg: >-
       storage_provider_provisioning_target must be 'vmaas' or 'caas'.
-      Got: {{ storage_provider_provisioning_target | default('vmaas') | to_json }}
-  when: storage_provider_provisioning_target | default('vmaas') not in ['vmaas', 'caas']
+      Got: {{ storage_provider_provisioning_target | to_json }}
+  when: storage_provider_provisioning_target not in ['vmaas', 'caas']
 
 - name: "Resolve the provider role"
   ansible.builtin.set_fact:
@@ -43,9 +43,9 @@
       {% set _clean = _current_provider | replace('-', '_') -%}
       {% set _base = _clean | regex_replace('_storage$', '') -%}
       {% set _csi_managed = ['netapp'] -%}
-      {% set _native = (storage_provider_guest_native_providers | default(['lvms']))
+      {% set _native = storage_provider_guest_native_providers
          | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list -%}
-      {% if storage_provider_provisioning_target | default('vmaas') == 'caas'
+      {% if storage_provider_provisioning_target == 'caas'
             and _dispatch_action in ['ensure_storage_class', 'teardown_cluster_storage']
             and _base not in _native -%}
       osac_csi_storage

@@ -113,7 +113,12 @@ func ExpectNetworkClassReady(
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
 
 	if selected != nil {
-		executions.ProfileName = consumerProfileName(selected, executions.NetworkingEnabled)
+		if executions.NetworkingEnabled {
+			executions.ProfileName = consumerProfileName(selected)
+		} else {
+			executions.ProfileName = "networking-disabled"
+		}
+
 		executions.ExpectedFabric = selected.Spec.FabricManager
 	}
 
@@ -127,11 +132,7 @@ func ExpectNetworkClassReady(
 }
 
 // consumerProfileName names the supported CI values configuration from its NetworkClass.
-func consumerProfileName(class *osacv1.NetworkClass, networkingEnabled bool) string {
-	if !networkingEnabled {
-		return "networking-disabled"
-	}
-
+func consumerProfileName(class *osacv1.NetworkClass) string {
 	switch {
 	case class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn":
 		return "netris"

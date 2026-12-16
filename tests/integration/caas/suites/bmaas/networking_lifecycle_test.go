@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -37,16 +38,20 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		By("creating tenant networking used by the standalone BMI attachment")
 
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("bmi-vn-%s", suffix), vnCIDR)
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
 
+		hubNetwork := fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("bmi-subnet-%s", suffix), network.GetId(), subnetCIDR)
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
+
+		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -55,10 +60,12 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
 		})
+
+		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		By("creating a standalone BareMetalInstance with fabric attachment and auto ExternalIP")
 
@@ -88,11 +95,15 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			To(Equal(attachment.Status.DHCPLease.IPAddress))
 
 		if executions.ExpectedFabric == "netris" {
-			fixtures.ExpectNetrisFixtureState(ctx)
+			fixtures.ExpectNetrisFixtureState(ctx, environment, []osacv1.NetworkResourceObject{
+				hubNetwork, hubSubnet, hubGroup,
+			})
 		}
 
 		if executions.ExpectedFabric == "agentless_net" {
-			fixtures.ExpectAgentlessFixtureState()
+			fixtures.ExpectAgentlessFixtureState(ctx, []osacv1.NetworkResourceObject{
+				hubNetwork, hubSubnet, hubGroup,
+			})
 		}
 
 		observedCleanup := []fixtures.CleanupStep{}

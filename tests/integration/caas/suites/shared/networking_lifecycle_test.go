@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -37,12 +38,12 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 		By("creating a VirtualNetwork and waiting for READY with manager evidence")
 
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("shared-vn-%s", suffix), vnCIDR)
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+		hubNetwork := fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		By("creating a Subnet and SecurityGroup on the READY VirtualNetwork")
 
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("shared-subnet-%s", suffix), network.GetId(), subnetCIDR)
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -51,14 +52,18 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
-			fixtures.ExpectNetrisFixtureState(ctx)
+			fixtures.ExpectNetrisFixtureState(ctx, environment, []osacv1.NetworkResourceObject{
+				hubNetwork, hubSubnet, hubGroup,
+			})
 		}
 
 		if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
-			fixtures.ExpectAgentlessFixtureState()
+			fixtures.ExpectAgentlessFixtureState(ctx, []osacv1.NetworkResourceObject{
+				hubNetwork, hubSubnet, hubGroup,
+			})
 		}
 
 		fixtures.CaptureScenarioEvidence(

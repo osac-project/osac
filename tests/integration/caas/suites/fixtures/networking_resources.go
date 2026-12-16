@@ -49,7 +49,7 @@ func CreateVirtualNetwork(
 	return response.GetObject()
 }
 
-// WaitVirtualNetworkReady waits for hub projection, AWX jobs (when enabled), and READY.
+// WaitVirtualNetworkReady waits for hub projection, AWX jobs (when enabled), and READY, then returns the hub resource.
 func WaitVirtualNetworkReady(
 	ctx SpecContext,
 	environment *harness.Environment,
@@ -57,7 +57,7 @@ func WaitVirtualNetworkReady(
 	executions *awx.Installation,
 	pods *awx.JobPodObserver,
 	network *publicv1.VirtualNetwork,
-) {
+) *osacv1.VirtualNetwork {
 	GinkgoHelper()
 
 	var resources osacv1.VirtualNetworkList
@@ -86,6 +86,8 @@ func WaitVirtualNetworkReady(
 			publicv1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY,
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
+
+	return resources.Items[0].DeepCopy()
 }
 
 // DeleteVirtualNetwork deletes a VirtualNetwork and waits until Get returns NotFound.
@@ -127,7 +129,7 @@ func CreateSubnet(
 	return response.GetObject()
 }
 
-// WaitSubnetReady waits for hub projection, AWX jobs (when enabled), and READY.
+// WaitSubnetReady waits for hub projection, AWX jobs (when enabled), and READY, then returns the hub resource.
 //
 //nolint:dupl // Subnet and SecurityGroup waits share structure but differ by typed clients/lists.
 func WaitSubnetReady(
@@ -137,7 +139,7 @@ func WaitSubnetReady(
 	executions *awx.Installation,
 	pods *awx.JobPodObserver,
 	subnet *publicv1.Subnet,
-) {
+) *osacv1.Subnet {
 	GinkgoHelper()
 
 	var resources osacv1.SubnetList
@@ -163,6 +165,8 @@ func WaitSubnetReady(
 			publicv1.SubnetState_SUBNET_STATE_READY,
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
+
+	return resources.Items[0].DeepCopy()
 }
 
 // DeleteSubnet deletes a Subnet and waits until Get returns NotFound.
@@ -205,7 +209,7 @@ func CreateSecurityGroup(
 	return response.GetObject()
 }
 
-// WaitSecurityGroupReady waits for hub projection, AWX jobs (when enabled), and READY.
+// WaitSecurityGroupReady waits for hub projection, AWX jobs (when enabled), and READY, then returns the hub resource.
 //
 //nolint:dupl // Subnet and SecurityGroup waits share structure but differ by typed clients/lists.
 func WaitSecurityGroupReady(
@@ -215,7 +219,7 @@ func WaitSecurityGroupReady(
 	executions *awx.Installation,
 	pods *awx.JobPodObserver,
 	group *publicv1.SecurityGroup,
-) {
+) *osacv1.SecurityGroup {
 	GinkgoHelper()
 
 	var resources osacv1.SecurityGroupList
@@ -241,6 +245,8 @@ func WaitSecurityGroupReady(
 			publicv1.SecurityGroupState_SECURITY_GROUP_STATE_READY,
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
+
+	return resources.Items[0].DeepCopy()
 }
 
 // DeleteSecurityGroup deletes a SecurityGroup and waits until Get returns NotFound.

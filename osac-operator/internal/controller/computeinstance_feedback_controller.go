@@ -149,6 +149,7 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 			volumeOwners[id] = volume.GetDiskKey()
 		}
 	}
+	registrationReady := obj.IsStatusConditionTrue(ckv1alpha1.ComputeInstanceConditionDiskRegistrationReady)
 	for _, disk := range obj.Status.Volumes {
 		key := disk.DiskKey
 		volume := byKey[key]
@@ -156,7 +157,7 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 			volume = privatev1.ComputeInstanceVolume_builder{DiskKey: key}.Build()
 			volumes = append(volumes, volume)
 		}
-		if err := syncComputeInstanceVolume(volume, disk, obj.Spec.DiskStoragePhase, volumeOwners); err != nil {
+		if err := syncComputeInstanceVolume(volume, disk, registrationReady, volumeOwners); err != nil {
 			return err
 		}
 	}
@@ -165,7 +166,7 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 }
 
 func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv1alpha1.ComputeInstanceVolumeStatus,
-	phase ckv1alpha1.ComputeInstanceDiskStoragePhase, volumeOwners map[string]string) error {
+	registrationReady bool, volumeOwners map[string]string) error {
 	key := disk.DiskKey
 	if (volume.GetStorageClass() != "" && volume.GetStorageClass() != disk.StorageClass) ||
 		(volume.GetProvisioner() != "" && volume.GetProvisioner() != disk.Provisioner) {
@@ -174,7 +175,7 @@ func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv
 	if id := disk.VolumeID; id != "" {
 		// Fulfillment already owns the record for direct-driver disks. Only IDs
 		// observed from OSAC CSI may populate an entry through feedback.
-		csi := phase == ckv1alpha1.ComputeInstanceDiskStorageReady && disk.Provisioner == ckv1alpha1.OSACCSIProvisioner
+		csi := registrationReady && disk.Provisioner == ckv1alpha1.OSACCSIProvisioner
 		if existing := volume.GetVolumeId(); existing != id && (existing != "" || !csi) {
 			return fmt.Errorf("disk %q does not match its Volume ID in Fulfillment", key)
 		}

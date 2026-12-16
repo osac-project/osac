@@ -45,7 +45,7 @@ func (r *ComputeInstanceReconciler) reconcileComputeInstanceCSIVolumes(
 	ctx context.Context,
 	instance *v1alpha1.ComputeInstance,
 ) ctrl.Result {
-	if instance.Spec.DiskStoragePhase != v1alpha1.ComputeInstanceDiskStorageReady ||
+	if !instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) ||
 		instance.Status.VirtualMachineReference == nil {
 		return ctrl.Result{}
 	}

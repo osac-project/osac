@@ -22,3 +22,9 @@ spec:
   runStrategy: "Always"
 status:
   desiredConfigVersion: "1"
+  conditions:
+    - type: DiskRegistrationReady
+      status: "True"
+      reason: DiskRegistrationComplete
+      message: Disk storage is ready for provisioning.
+      lastTransitionTime: "2026-01-01T00:00:00Z"

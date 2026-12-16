@@ -805,7 +805,7 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 		})).To(Succeed())
 		g.Expect(objects.Items).To(HaveLen(1))
 		cr := &objects.Items[0]
-		g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+		g.Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 		report := directDriverDiskRegistrationReport(len(cr.Spec.AdditionalDisks))
 		cr.Status.Volumes = make([]osacv1alpha1.ComputeInstanceVolumeStatus, 0, len(report))
 		for _, disk := range report {

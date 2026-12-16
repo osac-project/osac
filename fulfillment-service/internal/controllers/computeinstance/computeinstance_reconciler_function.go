@@ -342,7 +342,7 @@ func (t *task) update(ctx context.Context) error {
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
 	}
-	storagePhase, writeResource, err := t.prepareDiskStorageHandoff(ctx, object)
+	publishDiskHandoff, writeResource, err := t.prepareDiskStorageHandoff(ctx, object)
 	if err != nil || !writeResource {
 		return err
 	}
@@ -352,7 +352,6 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	spec.DiskStoragePhase = storagePhase
 	if len(t.registeredVolumes) > 0 {
 		// Persist the final status before publishing the disk IDs on the Kubernetes resource.
 		if err = t.persistDiskHandoff(ctx); err != nil {
@@ -360,11 +359,6 @@ func (t *task) update(ctx context.Context) error {
 			return diskRegistrationRetry(err)
 		}
 		t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
-		if object != nil && storagePhase == osacv1alpha1.ComputeInstanceDiskStorageReady {
-			if err = t.publishDiskVolumeIDs(ctx, object); err != nil {
-				return diskRegistrationRetry(err)
-			}
-		}
 	}
 
 	// Create or update the Kubernetes object:
@@ -420,17 +414,14 @@ func (t *task) update(ctx context.Context) error {
 			}
 			update.Labels[labels.InstanceTypeName] = instanceType.GetName()
 		}
-		patch := clnt.MergeFrom(object)
-		if storagePhase == osacv1alpha1.ComputeInstanceDiskStorageReady && storagePhase != object.Spec.DiskStoragePhase {
-			patch = clnt.MergeFromWithOptions(object, clnt.MergeFromWithOptimisticLock{})
-		}
-		err = t.hubClient.Patch(ctx, update, patch)
+		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
 		if err != nil {
 			if err := controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed); err != nil {
 				return fmt.Errorf("%w: %w", errTransientK8sError, err)
 			}
 			return nil
 		}
+		object = update
 		t.r.logger.DebugContext(
 			ctx,
 			"Updated compute instance",
@@ -443,6 +434,11 @@ func (t *task) update(ctx context.Context) error {
 	if err := t.ensureUserDataSecret(ctx, object); err != nil {
 		t.userDataSecretFailed = true
 		return err
+	}
+	if publishDiskHandoff {
+		if err = t.publishDiskStorageHandoff(ctx, object); err != nil {
+			return diskRegistrationRetry(err)
+		}
 	}
 
 	return nil

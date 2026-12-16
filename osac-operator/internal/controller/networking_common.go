@@ -395,6 +395,13 @@ func hasKubernetes(obj networkResource) bool {
 	return m != nil && m.Kubernetes != nil
 }
 
+// hasFabric reports whether a Fabric Manager is recorded. A standalone
+// NetworkClass records none, so the resource dispatches only Kubernetes tasks.
+func hasFabric(obj networkResource) bool {
+	m := obj.GetNetworkManagers()
+	return m != nil && m.Fabric != nil
+}
+
 // runTasks runs the requests in order and stops at the first one that has
 // not succeeded. It returns that request's outcome (or the last one) and
 // whether all succeeded. A builder returning ok=false is skipped.

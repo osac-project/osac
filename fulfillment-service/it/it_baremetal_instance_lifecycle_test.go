@@ -978,6 +978,7 @@ var _ = Describe("BareMetalInstance lifecycle", Label("area:bmaas"), func() {
 		var params map[string]string
 		Expect(json.Unmarshal([]byte(kubeObject.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params).To(HaveKeyWithValue("imageURL", "quay.io/test/rhel9:latest"))
+		Expect(params).To(HaveKeyWithValue("imageSourceType", "registry"))
 
 		Expect(kubeObject.Spec.TemplateID).To(Equal(templateId),
 			"BMFO CR TemplateID should match the materialized template")
@@ -1397,6 +1398,7 @@ var _ = Describe("BareMetalInstance lifecycle", Label("area:bmaas"), func() {
 			var params map[string]string
 			Expect(json.Unmarshal([]byte(kubeObject.Spec.TemplateParameters), &params)).To(Succeed())
 			Expect(params).To(HaveKeyWithValue("imageURL", "quay.io/test/rhel9:latest"))
+			Expect(params).To(HaveKeyWithValue("imageSourceType", "registry"))
 		})
 
 		It("Rejects direct template that does not exist", func(ctx context.Context) {

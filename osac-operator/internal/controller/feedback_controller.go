@@ -850,6 +850,11 @@ func syncClusterOrderConditions(ctx context.Context, clusterOrder *ckv1alpha1.Cl
 		if _, ok := clusterOrderUnsurfacedConditions[condition.Type]; ok {
 			continue
 		}
+		if condition.Type == registryAccessReadyCondition {
+			// Refined into PROGRESSING by applyProgressingStageDetail below, so a
+			// blocked management image pull reaches the tenant as the current stage.
+			continue
+		}
 		if condition.Type == ckv1alpha1.ConditionControlPlaneAvailable ||
 			condition.Type == ckv1alpha1.ConditionWorkersReady {
 			// Current readiness is derived from HostedCluster and NodePool state.
@@ -922,6 +927,20 @@ func applyProgressingStageDetail(clusterOrder *ckv1alpha1.ClusterOrder, remote *
 		}
 	}
 	if progressing == nil || progressing.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
+		return
+	}
+
+	// A management image-pull block stops the install before the first provisioning
+	// stage exists, so the probe's reason and message take precedence over any stage
+	// already reached. This is the only tenant-visible report of the blocked source.
+	if registry := apimeta.FindStatusCondition(clusterOrder.Status.Conditions, registryAccessReadyCondition); registry != nil &&
+		registry.Status == metav1.ConditionFalse && registry.Reason != "" {
+		progressing.SetReason(registry.Reason)
+		message := registry.Message
+		if message == "" {
+			message = humanizeConditionName(registry.Reason)
+		}
+		progressing.SetMessage(message)
 		return
 	}
 
@@ -1008,9 +1027,11 @@ func syncClusterOrderWorkerConditions(obj *ckv1alpha1.ClusterOrder, remote *priv
 
 	infraEnvReady := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionInfraEnvReady)
 	rhcosNotFound := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionRHCOSImageNotFound)
+	workersStalled := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionWorkersStalled)
 
 	blocked := (infraEnvReady != nil && infraEnvReady.Status == metav1.ConditionFalse) ||
-		(rhcosNotFound != nil && rhcosNotFound.Status == metav1.ConditionTrue)
+		(rhcosNotFound != nil && rhcosNotFound.Status == metav1.ConditionTrue) ||
+		(workersStalled != nil && workersStalled.Status == metav1.ConditionTrue)
 
 	blockedStatus := privatev1.ConditionStatus_CONDITION_STATUS_FALSE
 	blockedMessage := ""

@@ -106,7 +106,7 @@ func (a *TenantBillingAttribution) ActiveAssignments(ctx context.Context, tenant
 		return nil, err
 	}
 	items := page.GetItems()
-	// The count and page are separate statements. Do not proceed on conflicting evidence.
+	// Refuse an incomplete page or more than one active assignment.
 	if int(page.GetTotal()) != len(items) {
 		return nil, errAssignChanged
 	}

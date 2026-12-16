@@ -1065,6 +1065,56 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params["imageSourceType"]).To(Equal("http-url"))
 	})
 
+	It("should set imageSourceType to registry for registry disk images", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		diskImagesClient := NewMockDiskImagesClient(ctrl)
+		diskImagesClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.DiskImagesGetResponse_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: "disk-image-1",
+					Spec: privatev1.DiskImageSpec_builder{
+						SourceType: privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+						SourceRef:  "quay.io/containerdisks/fedora:latest",
+					}.Build(),
+				}.Build(),
+			}.Build(), nil)
+
+		userSourceTypeParam, err := anypb.New(wrapperspb.String("user-provided-type"))
+		Expect(err).ToNot(HaveOccurred())
+
+		t := &task{
+			r: &function{
+				logger:                       logger,
+				bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+				diskImagesClient:             diskImagesClient,
+			},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-test",
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					CatalogItem:        &privatev1.BareMetalInstanceCatalogItemReference{Id: "catalog-1"},
+					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam},
+					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		var obj bmfov1alpha1.BareMetalInstance
+		err = t.mutateBMI(ctx, &obj)
+		Expect(err).ToNot(HaveOccurred())
+
+		var params map[string]any
+		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
+		Expect(params["imageURL"]).To(Equal("quay.io/containerdisks/fedora:latest"))
+		Expect(params["imageSourceType"]).To(Equal("registry"),
+			"registry disk images must announce their source type so the AAP role normalizes the oci:// prefix and skips the checksum branch (OSAC-8743)")
+		Expect(params).ToNot(HaveKey("imageChecksum"))
+		Expect(params).ToNot(HaveKey("checksumType"))
+	})
+
 	It("should preserve user-provided imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
@@ -1291,7 +1341,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 
-	It("should not add imageSourceType for non-HTTP disk images", func() {
+	It("should not add imageSourceType for unspecified disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)

@@ -75,21 +75,16 @@ func resolveDiskImage(
 			"failed to retrieve disk image '%s'", key)
 	}
 
-	var diskImage *privatev1.DiskImage
 	switch response.GetTotal() {
 	case 0:
 		return nil, grpcstatus.Errorf(grpccodes.NotFound,
 			"disk image '%s'%s not found", key, source)
 	case 1:
-		diskImage = response.GetItems()[0]
+		return response.GetItems()[0], nil
 	default:
 		// The name resolved to multiple disk images; break the tie by tenant precedence.
-		diskImage, err = resolvePreferredDiskImage(ctx, diskImagesDao, key, preferredTenant, source)
-		if err != nil {
-			return nil, err
-		}
+		return resolvePreferredDiskImage(ctx, diskImagesDao, key, preferredTenant, source)
 	}
-	return diskImage, nil
 }
 
 // resolveDiskImageReference finds the image named by a Catalog policy or resource.
@@ -99,47 +94,19 @@ func resolveDiskImage(
 // The image must belong to the owner tenant or selected tenant; callers check its lifecycle
 // and fill the stored reference after this function returns.
 func resolveDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
-	resolved, err := resolveFullResourceReference(
+	return resolveFullResourceReference(
 		ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
 	)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateDependencyOwnerScope(scope, resolved.GetMetadata(), ref.GetTenant(), "disk image", source); err != nil {
-		return nil, err
-	}
-	return resolved, nil
 }
 
-// resolveLockedDiskImageReference applies the same name and scope rules while holding
-// an exclusive lock on the selected image until the request transaction ends.
-func resolveLockedDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
-	var err error
-	var resolved *privatev1.DiskImage
-	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && ref.GetProject() == "" {
-		// Catalog Item dependencies without an explicit scope may resolve only
-		// within the item's tenant, then shared. Other visible tenants must not
-		// widen the name lookup.
-		resolved, err = resolvePreferredDiskImage(ctx, resourceDao, ref.GetName(), scope.tenant, source)
-		if err != nil {
-			return nil, err
-		}
-		resolved, err = getLockedReferenceResource(ctx, resourceDao, resolved.GetId())
-		if err != nil {
-			return nil, resourceLookupError(err, "disk image", ref.GetName(), source, grpccodes.NotFound)
-		}
-	} else {
-		resolved, err = resolveLockedFullResourceReference(
-			ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := validateDependencyOwnerScope(scope, resolved.GetMetadata(), ref.GetTenant(), "disk image", source); err != nil {
-		return nil, err
-	}
-	return resolved, nil
+// resolveShareLockedDiskImageReference applies the same name and scope rules while holding
+// a shared lock on the selected image until the request transaction ends. This blocks image
+// deletion without conflicting with other readers that hold the subnet lock first.
+func resolveShareLockedDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
+	return resolveFullResourceReferenceWithGet(
+		ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.DiskImage],
+	)
 }
 
 // validateResolvedDiskImage validates lifecycle state and returns any deprecation warning for an existing image.

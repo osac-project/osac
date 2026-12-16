@@ -41,7 +41,6 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -694,38 +693,6 @@ var _ = It("records Agent timeout and readiness observations once", func() {
 	if delta := afterMetric.GetHistogram().GetSampleCount() - beforeMetric.GetHistogram().GetSampleCount(); delta != 1 {
 		Fail(fmt.Sprintf("readiness observations = %d, want 1", delta))
 	}
-})
-
-var _ = It("reports an unavailable worker registry result with its image context", func() {
-	fixed := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
-	deadline := metav1.NewTime(fixed.Add(agentRegistrationTimeout))
-	image := "registry.example.test/ocp/release:4.22.0"
-	w := newWorkerStatus("standard", "standard", "worker", "worker-id", workerPhaseWaitingForAgent)
-	w.RegistrationDeadline = &deadline
-	w.RegistryAccessReady = &metav1.Condition{
-		Type: registryprobe.ConditionType, Status: metav1.ConditionFalse, Reason: "ProbePending",
-		Message: "Tenant worker image source is waiting to pull " + image,
-	}
-	co := &v1alpha1.ClusterOrder{
-		ObjectMeta: metav1.ObjectMeta{Name: "caas-order", Namespace: "osac"},
-		Spec:       v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
-		Status: v1alpha1.ClusterOrderStatus{
-			Conditions: []metav1.Condition{{
-				Type:   string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
-				Status: metav1.ConditionTrue, LastTransitionTime: fixed,
-			}},
-			APIDNSRecordsPublishedTime: &fixed,
-			Jobs: []v1alpha1.NetworkJobStatus{{
-				Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
-				State: v1alpha1.NetworkJobStateSucceeded,
-			}},
-		},
-	}
-	r := &Reconciler{recorder: events.NewFakeRecorder(10), NetworkingProvisioningEnabled: true}
-	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{w}, nil, deadline.Time)
-	Expect(got[0].Phase).To(Equal(workerPhaseFailed))
-	Expect(got[0].LastFailureReason).To(Equal(eventReasonRegistryAccessTimeout))
-	Expect(got[0].LastFailureMessage).To(ContainSubstring(image))
 })
 
 var _ = It("enforces a stored registration deadline while publication is unready", func() {

@@ -2,6 +2,8 @@ import { test } from '@playwright/test';
 
 import { createVmFromCatalog } from './create_vm_flow';
 import {
+  type ProvisioningVmOwnership,
+  deleteRecordedProvisioningVm,
   removeProvisioningVmOwnership,
   writeProvisioningVmOwnership,
 } from './provisioning_vm_ownership';
@@ -12,7 +14,6 @@ import {
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   confirmVmDeletion,
-  deleteVmIfPresent,
   openVmDeleteDialog,
   waitForVmDetailsStatus,
   waitForVmToBeDeleted,
@@ -33,6 +34,9 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
   }
 
   let deletionCompleted = false;
+  // The instance this attempt created, if any. Cleanup never falls back to the
+  // VM name, which every run at this instance index reuses.
+  let recordedVm: ProvisioningVmOwnership | undefined;
   try {
     await testStep(
       'vm-delete-provisioning',
@@ -44,13 +48,15 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
           waitForRunning: false,
           // Recorded as soon as the details page appears, so a later failure or
           // timeout still leaves the teardown a precise instance to clean up.
-          onVmCreated: (vmId) =>
-            writeProvisioningVmOwnership({
+          onVmCreated: (vmId) => {
+            recordedVm = {
               tenantName,
               vmName,
               vmId,
               createdAt: new Date().toISOString(),
-            }),
+            };
+            return writeProvisioningVmOwnership(recordedVm);
+          },
         }),
     );
 
@@ -90,16 +96,23 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
       // Reached when anything up to and including the deletion checks fails, so
       // a confirmed request with a stuck delete is retried rather than skipped.
       // The project teardown covers a test that times out before reaching here.
-      try {
-        await testStep(flow, `Delete leftover VM "${vmName}"`, () =>
-          deleteVmIfPresent(page, vmName),
-        );
-        await removeProvisioningVmOwnership();
-      } catch (error) {
-        logProgress(
-          flow,
-          `Cleanup of VM "${vmName}" failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+      const ownership = recordedVm;
+      if (ownership) {
+        try {
+          const outcome = await testStep(flow, `Clean up instance ${ownership.vmId}`, () =>
+            deleteRecordedProvisioningVm(page, ownership, flow),
+          );
+          logProgress(flow, `Cleanup outcome: ${outcome}.`);
+        } catch (error) {
+          logProgress(
+            flow,
+            `Cleanup of instance ${ownership.vmId} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      } else {
+        // No create request completed, so this attempt owns no instance and must
+        // not delete a same-named VM that another run left behind.
+        logProgress(flow, 'Cleanup skipped: this attempt created no compute instance.');
       }
     }
   }

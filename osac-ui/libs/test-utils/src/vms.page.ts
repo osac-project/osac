@@ -444,7 +444,7 @@ export const confirmVmDeletion = async (page: Page, name: string): Promise<void>
 };
 
 /** Report whether the VM details page currently shows the Deleting state. */
-const isVmDeleting = async (page: Page): Promise<boolean> =>
+export const isVmDeleting = async (page: Page): Promise<boolean> =>
   (await getVmDetailsStatus(page)
     .filter({ hasText: exactText('Deleting') })
     .count()) > 0;

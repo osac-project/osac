@@ -44,11 +44,15 @@ func (r dnsTokenDrawResult) draw() (string, error) {
 }
 
 // scriptedDraw returns a draw function that returns the given results in
-// order, and a pointer to the number of calls made so far. A call beyond the
-// scripted results fails the test by panicking with an index error.
+// order, and a pointer to the number of calls made so far. A call beyond
+// the scripted results returns an error, so an unexpected extra draw fails
+// the owning spec instead of panicking inside a test goroutine.
 func scriptedDraw(results ...dnsTokenDrawResult) (func() (string, error), *int) {
 	calls := 0
 	draw := func() (string, error) {
+		if calls >= len(results) {
+			return "", fmt.Errorf("scripted draw exhausted after %d results", len(results))
+		}
 		result := results[calls]
 		calls++
 		return result.draw()
@@ -760,15 +764,17 @@ var _ = Describe("Project DNS token assignment", func() {
 		}
 
 		// awaitBlocking waits until the blocker's transaction is really
-		// blocking the blocked one, instead of guessing from timing.
+		// blocking the blocked one, instead of guessing from timing. The
+		// callback takes the assertion's context so a stalled query is
+		// cancelled at the poll deadline instead of blocking the cleanup.
 		awaitBlocking := func(blocker, blocked int) {
-			Eventually(func() bool {
+			Eventually(func(ctx context.Context) bool {
 				var is bool
-				Expect(testPool.QueryRow(context.Background(),
+				Expect(testPool.QueryRow(ctx,
 					`select $1 = any(pg_blocking_pids($2))`, blocker, blocked).
 					Scan(&is)).To(Succeed())
 				return is
-			}).WithTimeout(time.Minute).WithPolling(50 * time.Millisecond).Should(BeTrue())
+			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(50 * time.Millisecond).Should(BeTrue())
 		}
 
 		neverDraw := func() (string, error) {

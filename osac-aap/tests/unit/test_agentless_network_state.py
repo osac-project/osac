@@ -5285,6 +5285,44 @@ def test_external_ip_allocation_skips_an_attachment_destination(
     assert second["address"] == "198.51.100.3"
 
 
+def test_first_free_external_ip_skips_reserved_and_excluded_interleaved():
+    assert (
+        agentless_net_state._first_free_external_ip([5, 7], {6}, 5, 9) == 8
+    )
+
+
+def test_first_free_external_ip_returns_none_when_every_candidate_is_taken():
+    assert agentless_net_state._first_free_external_ip([1, 2], {3}, 1, 4) is None
+
+
+def test_management_reservation_rechecks_the_destination_collision(
+    tmp_path, monkeypatch
+):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    context["destination"]["address"] = context["external_ip"]["address"]
+    normalized = agentless_net_state._external_ip_attachment_context(
+        context, TENANT_ONE
+    )
+    entry = agentless_net_state._external_ip_attachment_entry(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        normalized,
+        management_provider(),
+        "provisioning",
+    )
+
+    with pytest.raises(
+        StateError, match="collides with a reserved ExternalIP"
+    ):
+        store._reserve_management_attachment_row(entry)
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM attachments"
+        ).fetchone() == (0,)
+
+
 def test_management_detach_uses_the_saved_path_without_resolving(tmp_path, monkeypatch):
     store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
     context = external_ip_attachment_context(store, management=True)

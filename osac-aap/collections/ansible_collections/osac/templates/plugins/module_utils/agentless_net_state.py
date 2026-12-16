@@ -410,6 +410,34 @@ def _external_ip_entry(
     return {**identity, "address": address}
 
 
+def _first_free_external_ip(
+    reserved_addresses: list[int],
+    excluded_addresses: set[int],
+    lower: int,
+    upper: int,
+) -> int | None:
+    """Return the first address in ``[lower, upper)`` free of both sets.
+
+    ``reserved_addresses`` must be sorted ascending. An excluded attachment
+    destination is skipped exactly like a reserved address, so the result is
+    never an address the caller would fail to insert or would blackhole.
+    """
+    if lower >= upper:
+        return None
+    candidate = lower
+    for reserved in reserved_addresses:
+        while candidate < reserved and candidate in excluded_addresses:
+            candidate += 1
+        if candidate < reserved:
+            break
+        if candidate == reserved:
+            candidate += 1
+    else:
+        while candidate in excluded_addresses:
+            candidate += 1
+    return candidate if candidate < upper else None
+
+
 def _external_ip_attachment_routing_type(context: dict[str, Any]) -> str:
     return context["destination"]["routing_domain"]["type"]
 
@@ -3627,6 +3655,13 @@ class StateStore:
                     tenant_id,
                     requested["external_address"],
                 )
+                # Repeat inside the write transaction: an allocation that
+                # reserved this destination after the early check must not
+                # coexist with this row.
+                self._reject_management_destination_collision(
+                    connection,
+                    requested["context"]["destination"]["address"],
+                )
                 existing = self._attachment_for_uid(connection, uid)
                 self._require_new_attachment_row(
                     connection, requested, existing=existing
@@ -4555,33 +4590,26 @@ class StateStore:
                         start_address = first_host + (
                             (start + probe_count) % host_count
                         )
-
-                        def first_gap(lower: int, upper: int) -> int | None:
-                            if lower >= upper:
-                                return None
-                            address_value_sql = self._external_ip_address_value_sql()
-                            reservations = connection.execute(
+                        address_value_sql = self._external_ip_address_value_sql()
+                        reservations = [
+                            reserved
+                            for (reserved,) in connection.execute(
                                 f"""SELECT {address_value_sql}
                                     FROM external_ips
                                     WHERE pool_uid = ?
                                       AND {address_value_sql} >= ?
                                       AND {address_value_sql} < ?
                                     ORDER BY {address_value_sql}""",
-                                (pool_uid, lower, upper),
+                                (pool_uid, first_host, pool_end),
                             )
-                            candidate = lower
-                            for (reserved,) in reservations:
-                                if reserved > candidate:
-                                    break
-                                if reserved == candidate:
-                                    candidate += 1
-                            while candidate < upper and candidate in excluded_values:
-                                candidate += 1
-                            return candidate if candidate < upper else None
-
-                        available_address = first_gap(start_address, pool_end)
+                        ]
+                        available_address = _first_free_external_ip(
+                            reservations, excluded_values, start_address, pool_end
+                        )
                         if available_address is None and start_address > first_host:
-                            available_address = first_gap(first_host, start_address)
+                            available_address = _first_free_external_ip(
+                                reservations, excluded_values, first_host, start_address
+                            )
                         if available_address is None:
                             raise PublicStateError("pool_exhausted")
                         address = str(ipaddress.IPv4Address(available_address))

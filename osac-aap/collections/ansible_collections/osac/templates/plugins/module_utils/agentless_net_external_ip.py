@@ -946,9 +946,18 @@ def _verify_management_forward_chain(
 def _ensure_management_forward_chain() -> bool:
     # Reject an existing invalid chain before the hook is installed or
     # promoted: a failed attach must not leave foreign or broad rules
-    # reachable above the tenant isolation drops. A new empty chain is
-    # initialized here and validated by the final verification.
-    verify_management_forward_chain(_chain_rules_for(MANAGEMENT_FORWARD_CHAIN))
+    # reachable above the tenant isolation drops. Only status 1 ("no such
+    # chain") may skip validation; any other probe failure must not read
+    # as an empty chain.
+    probe = _run(
+        ["iptables", "-w", "-t", "filter", "-S", MANAGEMENT_FORWARD_CHAIN],
+        check=False,
+    )
+    if probe.returncode not in (0, 1):
+        raise ExternalIPProviderError("could not read management forwarding chain")
+    if probe.returncode == 0:
+        # Checked read: a failure here must not pass as an empty chain.
+        verify_management_forward_chain()
     return _ensure_forward_chain(
         MANAGEMENT_FORWARD_CHAIN,
         ["OSAC-SNAT-FORWARD", EXTERNAL_FORWARD_CHAIN],

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActionList,
   ActionListGroup,
@@ -43,22 +43,18 @@ export const OSACWizardFooter = ({
   errorTitle,
 }: OSACWizardFooterProps) => {
   const { t } = useTranslation();
-  const { activeStep, goToStepByIndex, mainWrapperRef, setStep, steps } = useWizardContext();
+  const { activeStep, goToStepByIndex, steps } = useWizardContext();
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
-  const keepValidationFeedbackRef = useRef(false);
 
   const stepIndex = activeStep?.index ?? 1;
   const isFirst = stepIndex <= 1;
   const isLast = stepIndex >= steps.length;
 
   useEffect(() => {
-    if (!keepValidationFeedbackRef.current) {
-      setValidationAlert(false);
-      setShowErrors(false);
-    }
-    keepValidationFeedbackRef.current = false;
+    setValidationAlert(false);
+    setShowErrors(false);
     onErrorReset?.();
   }, [activeStep.id, onErrorReset, setShowErrors]);
 
@@ -76,26 +72,10 @@ export const OSACWizardFooter = ({
     if (isLast) {
       const errors = await validateForm();
       if (Object.keys(errors).length > 0) {
-        const invalidStep = steps.find(
-          (step) => step.index !== activeStep.index && stepHasErrors(String(step.id), errors),
-        );
         setValidationAlert(true);
         setShowErrors(true);
-        if (invalidStep) {
-          keepValidationFeedbackRef.current = true;
-          setStep({ id: invalidStep.id, status: 'error' });
-          goToStepByIndex(invalidStep.index);
-          // goToStepByIndex, unlike goToNextStep/goToPrevStep, does not move focus.
-          // Land on the first invalid control so the user starts at the error.
-          setTimeout(() => {
-            const main = mainWrapperRef.current;
-            const firstInvalid = main?.querySelector<HTMLElement>('[aria-invalid="true"]');
-            (firstInvalid ?? main)?.focus();
-          }, 0);
-        }
         return;
       }
-      steps.forEach((step) => setStep({ id: step.id, status: 'default' }));
       await submitForm();
       return;
     }
@@ -108,22 +88,17 @@ export const OSACWizardFooter = ({
     }
     setValidationAlert(false);
     setShowErrors(false);
-    setStep({ id: activeStep.id, status: 'default' });
     goToStepByIndex(stepIndex + 1);
   }, [
     activeStep.id,
-    activeStep.index,
     isSubmitting,
     submitForm,
     validateForm,
     goToStepByIndex,
     isLast,
-    mainWrapperRef,
     setShowErrors,
-    setStep,
     stepHasErrors,
     stepIndex,
-    steps,
   ]);
 
   const submitButtonLabel = submitLabel ?? (isEdit ? t('Edit') : t('Create'));

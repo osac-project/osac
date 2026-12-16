@@ -173,7 +173,7 @@ describe('TenantWizard in edit mode', () => {
     ).toBeInTheDocument();
   });
 
-  it('returns to the invalid step and blocks saving when an earlier step is invalid', async () => {
+  it('blocks saving from review when an earlier step is invalid', async () => {
     const onUpdate = makeUpdateMock(tenant);
     const { user } = renderWizard({ onTenantUpdate: onUpdate });
 
@@ -186,10 +186,8 @@ describe('TenantWizard in edit mode', () => {
     expect(
       await screen.findByText('Fix the highlighted errors before continuing.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
-      'not a domain',
-    );
-    expect(screen.getByText('Must be a valid domain (e.g. example.com)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Primary email domain' })).not.toBeInTheDocument();
     expect(onUpdate).not.toHaveBeenCalled();
   });
 

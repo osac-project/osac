@@ -288,11 +288,11 @@ func (r *ClusterOrderReconciler) ensureMarkerDNSHolds(ctx context.Context, state
 }
 
 func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster, endpoint string, attachment *v1alpha1.ExternalIPAttachment, ip *v1alpha1.ExternalIP, ownsMarker bool) (string, string, error) {
-	// Check the longest marker even for the API endpoint, so an invalid
-	// domain never leaves a partially reserved lifecycle.
-	const maxDNSOwnerLength = 253
-	if len("_osac-publish-ingress.")+len(hc.Name)+1+len(strings.TrimSuffix(hc.Spec.DNS.BaseDomain, ".")) > maxDNSOwnerLength {
-		return endpointReasonDNSPublishFailed, "HostedCluster base domain is too long for generation-aware DNS markers", nil
+	// The console hostname is longer than either marker owner. Check it
+	// before reserving either endpoint to avoid a partial lifecycle.
+	const maxDNSNameLength = 253
+	if len(clusterConsoleDNSPrefix)+len(hc.Name)+1+len(strings.TrimSuffix(hc.Spec.DNS.BaseDomain, ".")) > maxDNSNameLength {
+		return endpointReasonDNSPublishFailed, "HostedCluster base domain is too long for the generated console hostname", nil
 	}
 	slot := markerDNSSlot(order, endpoint)
 	generation, predecessor := int64(1), int64(0)

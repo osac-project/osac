@@ -157,11 +157,26 @@ describe('SecurityGroupDetailPage', () => {
     expect(columns?.[1]).toHaveTextContent('Virtual network');
   });
 
-  it('renders separate Inbound rules and Outbound rules cards', () => {
+  it('renders the Inbound rules and Outbound rules cards side by side', () => {
     renderPage();
 
-    expect(screen.getByRole('heading', { name: 'Inbound rules (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Outbound rules (1)' })).toBeInTheDocument();
+    const inboundCard = screen
+      .getByRole('heading', { name: 'Inbound rules (2)' })
+      .closest('.pf-v6-c-card');
+    const outboundCard = screen
+      .getByRole('heading', { name: 'Outbound rules (1)' })
+      .closest('.pf-v6-c-card');
+    const grid = inboundCard?.closest('.pf-v6-l-grid');
+    const columns = Array.from(
+      grid?.querySelectorAll<HTMLElement>(':scope > .pf-v6-l-grid__item') ?? [],
+    );
+
+    expect(grid).not.toBeNull();
+    expect(columns).toHaveLength(2);
+    expect(columns[0]).toContainElement(inboundCard as HTMLElement);
+    expect(columns[1]).toContainElement(outboundCard as HTMLElement);
+    expect(inboundCard).toHaveClass('pf-m-full-height');
+    expect(outboundCard).toHaveClass('pf-m-full-height');
   });
 
   it('labels a system-managed group and explains it', () => {

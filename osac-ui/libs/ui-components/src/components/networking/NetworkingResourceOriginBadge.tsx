@@ -50,7 +50,7 @@ const NetworkingResourceOriginBadge = ({ origin, labels }: NetworkingResourceOri
 
   return (
     <Tooltip content={description}>
-      <Label isCompact color="grey">
+      <Label color="grey" variant="filled" isCompact>
         {origin === 'default' ? t('System managed') : t('Auto')}
       </Label>
     </Tooltip>

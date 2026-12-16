@@ -212,33 +212,37 @@ export const SecurityGroupDetailPage = () => {
           </StackItem>
 
           <StackItem>
-            <Card>
-              <CardTitle component="h2">
-                {t('Inbound rules')} ({ingressRules.length})
-              </CardTitle>
-              <CardBody style={RULES_CARD_BODY_STYLE}>
-                <SecurityGroupRulesTable
-                  rules={ingressRules}
-                  direction="ingress"
-                  onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
-                />
-              </CardBody>
-            </Card>
-          </StackItem>
+            <Grid hasGutter>
+              <GridItem md={6}>
+                <Card isFullHeight>
+                  <CardTitle component="h2">
+                    {t('Inbound rules')} ({ingressRules.length})
+                  </CardTitle>
+                  <CardBody style={RULES_CARD_BODY_STYLE}>
+                    <SecurityGroupRulesTable
+                      rules={ingressRules}
+                      direction="ingress"
+                      onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
+                    />
+                  </CardBody>
+                </Card>
+              </GridItem>
 
-          <StackItem>
-            <Card>
-              <CardTitle component="h2">
-                {t('Outbound rules')} ({egressRules.length})
-              </CardTitle>
-              <CardBody style={RULES_CARD_BODY_STYLE}>
-                <SecurityGroupRulesTable
-                  rules={egressRules}
-                  direction="egress"
-                  onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
-                />
-              </CardBody>
-            </Card>
+              <GridItem md={6}>
+                <Card isFullHeight>
+                  <CardTitle component="h2">
+                    {t('Outbound rules')} ({egressRules.length})
+                  </CardTitle>
+                  <CardBody style={RULES_CARD_BODY_STYLE}>
+                    <SecurityGroupRulesTable
+                      rules={egressRules}
+                      direction="egress"
+                      onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
+                    />
+                  </CardBody>
+                </Card>
+              </GridItem>
+            </Grid>
           </StackItem>
         </Stack>
       </ListPageBody>

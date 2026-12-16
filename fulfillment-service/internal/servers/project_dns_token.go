@@ -66,9 +66,10 @@ func newProjectDNSToken() (string, error) {
 // the reservation is a deployment-wide unique insert, and the project write
 // uses the same transaction, so a caller rollback releases the reservation.
 // The caller supplies the project's immutable identifier, expected tenant and
-// full name; a project that is missing, invisible, being deleted or different
-// from that identity is refused before any draw. The returned token is
-// provisional until the caller's transaction commits.
+// full name — the tenant's default project has an empty full name. A project
+// that is missing, invisible, being deleted or different from that identity
+// is refused before any draw. The returned token is provisional until the
+// caller's transaction commits.
 func ensureProjectDNSToken(
 	ctx context.Context,
 	projects *dao.GenericDAO[*privatev1.Project],
@@ -81,10 +82,10 @@ func ensureProjectDNSToken(
 	}
 	defer tx.ReportError(&err)
 
-	if projectID == "" || tenant == "" || fullName == "" {
+	if projectID == "" || tenant == "" {
 		return "", grpcstatus.Errorf(
 			grpccodes.InvalidArgument,
-			"project identifier, tenant and full name are mandatory",
+			"project identifier and tenant are mandatory",
 		)
 	}
 

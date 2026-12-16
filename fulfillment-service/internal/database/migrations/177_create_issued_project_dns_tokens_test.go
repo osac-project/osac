@@ -22,34 +22,43 @@ import (
 
 var _ = DescribeMigration("Create issued project DNS tokens table", func() {
 	It("Leaves existing projects untouched and starts with an empty registry", func(ctx context.Context) {
-		// Seed a tenant and a legacy project with the constraints in effect before the migration:
+		// Seed a tenant and a legacy project with the constraints in effect
+		// before the migration. The tenant insert also creates its default
+		// project, so the legacy row is identified by the captured ID:
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('dns-token-tenant', 'dns-token-tenant', 'dns-token-tenant', 'system', '{}')`)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = conn.Exec(ctx, `insert into projects (id, tenant, project, name, creator, data)
-			values (uuidv7(), 'dns-token-tenant', ''::ltree, 'legacy'::ltree, 'system', '{}')`)
+		var projectID string
+		err = conn.QueryRow(ctx, `insert into projects (id, tenant, project, name, creator, data)
+			values (uuidv7(), 'dns-token-tenant', ''::ltree, 'legacy'::ltree, 'system',
+			'{"spec":{"title":"Legacy"}}') returning id`).Scan(&projectID)
 		Expect(err).ToNot(HaveOccurred())
 
-		// Read the project before the migration:
+		// Read the seeded project before the migration:
 		var beforeName, beforeData string
 		var beforeVersion int
 		row := conn.QueryRow(
 			ctx,
-			`select name::text, data::text, version from projects where tenant = 'dns-token-tenant'`,
+			`select name::text, data::text, version from projects where id = $1`,
+			projectID,
 		)
 		err = row.Scan(&beforeName, &beforeData, &beforeVersion)
 		Expect(err).ToNot(HaveOccurred())
+		Expect(beforeName).To(Equal("legacy"))
+		Expect(beforeData).To(ContainSubstring("Legacy"))
 
 		// Run the migration:
-		err = tool.Migrate(ctx, 176)
+		err = tool.Migrate(ctx, 177)
 		Expect(err).ToNot(HaveOccurred())
 
-		// The project is still readable and completely unchanged, with no token allocated:
+		// The seeded project is still readable and completely unchanged,
+		// with no token allocated:
 		var afterName, afterData string
 		var afterVersion int
 		row = conn.QueryRow(
 			ctx,
-			`select name::text, data::text, version from projects where tenant = 'dns-token-tenant'`,
+			`select name::text, data::text, version from projects where id = $1`,
+			projectID,
 		)
 		err = row.Scan(&afterName, &afterData, &afterVersion)
 		Expect(err).ToNot(HaveOccurred())
@@ -57,6 +66,15 @@ var _ = DescribeMigration("Create issued project DNS tokens table", func() {
 		Expect(afterData).To(Equal(beforeData))
 		Expect(afterVersion).To(Equal(beforeVersion))
 		Expect(afterData).ToNot(ContainSubstring("dns_token"))
+
+		// Neither the seeded project nor the tenant's default project was
+		// assigned a token:
+		var tokenCount int
+		err = conn.QueryRow(ctx,
+			`select count(*) from projects where tenant = 'dns-token-tenant'
+			and data::text like '%dns_token%'`).Scan(&tokenCount)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tokenCount).To(BeZero())
 
 		// The registry starts empty:
 		var count int
@@ -69,7 +87,7 @@ var _ = DescribeMigration("Create issued project DNS tokens table", func() {
 	})
 
 	It("Accepts a valid token and reserves it permanently", func(ctx context.Context) {
-		err := tool.Migrate(ctx, 176)
+		err := tool.Migrate(ctx, 177)
 		Expect(err).ToNot(HaveOccurred())
 
 		// A valid token can be inserted:
@@ -80,17 +98,21 @@ var _ = DescribeMigration("Create issued project DNS tokens table", func() {
 		_, err = conn.Exec(ctx, `insert into issued_project_dns_tokens (token) values ('abcde')`)
 		Expect(err).To(HaveOccurred())
 
-		// Committed tokens survive unrelated project changes: deleting the only
-		// project leaves the reservation in place, because there is no dependency
-		// between the registry and project rows.
+		// Committed tokens survive unrelated project changes: deleting the
+		// seeded project — including the tenant's default project — leaves
+		// the reservation in place, because there is no dependency between
+		// the registry and project rows.
 		_, err = conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('dns-token-tenant', 'dns-token-tenant', 'dns-token-tenant', 'system', '{}')`)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = conn.Exec(ctx, `insert into projects (id, tenant, project, name, creator, data)
-			values (uuidv7(), 'dns-token-tenant', ''::ltree, 'legacy'::ltree, 'system', '{}')`)
+		var projectID string
+		err = conn.QueryRow(ctx, `insert into projects (id, tenant, project, name, creator, data)
+			values (uuidv7(), 'dns-token-tenant', ''::ltree, 'legacy'::ltree, 'system', '{}')
+			returning id`).Scan(&projectID)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = conn.Exec(ctx, `delete from projects where tenant = 'dns-token-tenant'`)
+		deleted, err := conn.Exec(ctx, `delete from projects where id = $1`, projectID)
 		Expect(err).ToNot(HaveOccurred())
+		Expect(deleted.RowsAffected()).To(Equal(int64(1)))
 		var count int
 		err = conn.QueryRow(
 			ctx,
@@ -101,7 +123,7 @@ var _ = DescribeMigration("Create issued project DNS tokens table", func() {
 	})
 
 	It("Rejects tokens that are not five lowercase base32 characters", func(ctx context.Context) {
-		err := tool.Migrate(ctx, 176)
+		err := tool.Migrate(ctx, 177)
 		Expect(err).ToNot(HaveOccurred())
 
 		for _, token := range []string{

@@ -206,7 +206,8 @@ var _ = Describe("Project DNS token assignment", func() {
 			nested := createProject("root.child", "my-tenant", "root")
 			rootYours := createProject("root", "your-tenant", "")
 			createProject("other", "my-tenant", "")
-			otherParent := createProject("other.leaf", "my-tenant", "other")
+			// Two distinct paths that share the same leaf:
+			otherParent := createProject("other.child", "my-tenant", "other")
 
 			expect := func(project *privatev1.Project, tenant, expected string) {
 				draw, _ := scriptedDraw(dnsTokenDrawResult{token: expected})
@@ -228,24 +229,71 @@ var _ = Describe("Project DNS token assignment", func() {
 		})
 
 		It("Reuses the stored token without drawing", func() {
-			project := createProject("root", "my-tenant", "")
-			draw, _ := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
-			_, err := ensureProjectDNSToken(ctx, projects, project.GetId(), "my-tenant", "root", draw)
+			// Create the project and its tenant in a committed transaction so
+			// the assignment is visible to a fresh instance:
+			assignTx, err := tm.Begin(context.Background())
 			Expect(err).ToNot(HaveOccurred())
-			assigned := readProject(project.GetId())
+			assignSpec := trackTx(assignTx, auth.ContextWithSubject(
+				database.TxIntoContext(context.Background(), assignTx),
+				&auth.Subject{User: "test-user"},
+			))
+			tenantsDao, err := dao.NewGenericDAO[*privatev1.Tenant]().
+				SetLogger(logger).
+				SetTableName("tenants").
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tenantsDao.Create().
+				SetObject(privatev1.Tenant_builder{
+					Id: "reuse-tenant",
+					Metadata: privatev1.Metadata_builder{
+						Name:   "reuse-tenant",
+						Tenant: "reuse-tenant",
+					}.Build(),
+				}.Build()).
+				Do(assignSpec.ctx)
+			Expect(err).ToNot(HaveOccurred())
+			created, err := projects.Create().SetObject(privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   "root",
+					Tenant: "reuse-tenant",
+				}.Build(),
+			}.Build()).Do(assignSpec.ctx)
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
 
+			draw, _ := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
+			_, err = ensureProjectDNSToken(assignSpec.ctx, projects, id, "reuse-tenant", "root", draw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(assignSpec.end()).To(Succeed())
+			assigned := readProject(id)
+
+			// A fresh DAO against the same database in a new transaction
+			// reuses the stored token without drawing:
+			freshProjects, err := dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			reuseTx, err := tm.Begin(context.Background())
+			Expect(err).ToNot(HaveOccurred())
+			reuseSpec := trackTx(reuseTx, auth.ContextWithSubject(
+				database.TxIntoContext(context.Background(), reuseTx),
+				&auth.Subject{User: "test-user"},
+			))
 			drawCalls := 0
 			neverDraw := func() (string, error) {
 				drawCalls++
 				return "", errors.New("draw must not be called")
 			}
-			token, err := ensureProjectDNSToken(ctx, projects, project.GetId(), "my-tenant", "root", neverDraw)
+			token, err := ensureProjectDNSToken(reuseSpec.ctx, freshProjects, id, "reuse-tenant", "root", neverDraw)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(token).To(Equal("abcde"))
 			Expect(drawCalls).To(BeZero())
+			Expect(reuseSpec.end()).To(Succeed())
 
-			// The version did not advance again:
-			reused := readProject(project.GetId())
+			// The version did not advance again and no row was added:
+			reused := readProject(id)
 			Expect(reused.GetMetadata().GetVersion()).To(Equal(assigned.GetMetadata().GetVersion()))
 			Expect(registryCount("")).To(Equal(1))
 		})
@@ -257,7 +305,6 @@ var _ = Describe("Project DNS token assignment", func() {
 			for _, args := range [][3]string{
 				{"", "my-tenant", "root"},
 				{project.GetId(), "", "root"},
-				{project.GetId(), "my-tenant", ""},
 			} {
 				draw, calls := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
 				token, err := ensureProjectDNSToken(ctx, projects, args[0], args[1], args[2], draw)
@@ -265,6 +312,48 @@ var _ = Describe("Project DNS token assignment", func() {
 				Expect(token).To(BeEmpty())
 				Expect(*calls).To(BeZero())
 			}
+		})
+
+		It("Assigns a token to the tenant's default project", func() {
+			// The default project is created automatically for each tenant
+			// with an empty full name:
+			listResponse, err := projects.List().SetFilter(
+				`this.metadata.tenant == 'my-tenant' && this.metadata.name == ''`).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(listResponse.GetItems()).To(HaveLen(1))
+			project := listResponse.GetItems()[0]
+			Expect(project.GetMetadata().GetName()).To(BeEmpty())
+			version := project.GetMetadata().GetVersion()
+
+			draw, calls := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
+			token, err := ensureProjectDNSToken(ctx, projects, project.GetId(), "my-tenant", "", draw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(token).To(Equal("abcde"))
+			Expect(*calls).To(Equal(1))
+
+			// The stored default project carries the token:
+			updated := readProject(project.GetId())
+			Expect(updated.GetStatus().GetDnsToken()).To(Equal("abcde"))
+			Expect(updated.GetMetadata().GetVersion()).To(Equal(version + 1))
+			Expect(registryCount("abcde")).To(Equal(1))
+
+			// A mismatched path is still refused for the default project:
+			draw, calls = scriptedDraw(dnsTokenDrawResult{token: "zzzzz"})
+			_, err = ensureProjectDNSToken(ctx, projects, project.GetId(), "my-tenant", "root", draw)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			Expect(*calls).To(BeZero())
+
+			// Subsequent calls reuse the stored token without drawing:
+			drawCalls := 0
+			neverDraw := func() (string, error) {
+				drawCalls++
+				return "", errors.New("draw must not be called")
+			}
+			token, err = ensureProjectDNSToken(ctx, projects, project.GetId(), "my-tenant", "", neverDraw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(token).To(Equal("abcde"))
+			Expect(drawCalls).To(BeZero())
+			Expect(registryCount("")).To(Equal(1))
 		})
 
 		It("Rejects a missing project as not found", func() {

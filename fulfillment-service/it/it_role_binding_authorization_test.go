@@ -40,9 +40,21 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		const roleName = "tenant-admin"
 		username := fmt.Sprintf("role-binding-auth-%s", uuid.New()[24:32])
 
-		rolesClient := privatev1.NewRolesClient(tool.InternalView().AdminConn())
-		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
-		roleBindingClient := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
+		adminConn := tool.InternalView().AdminConn()
+		rolesClient := privatev1.NewRolesClient(adminConn)
+		usersClient := privatev1.NewUsersClient(adminConn)
+		roleBindingClient := privatev1.NewRoleBindingsClient(adminConn)
+
+		tenantsClient := privatev1.NewTenantsClient(adminConn)
+		otherTenantName := username + "-other"
+		otherTenant, err := tenantsClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: otherTenantName}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		otherTenantID := otherTenant.GetObject().GetId()
+		DeferCleanup(deleteTenant, tenantsClient, privatev1.NewProjectsClient(adminConn), otherTenantID, otherTenantName)
 
 		roleResponse, err := rolesClient.List(ctx, privatev1.RolesListRequest_builder{
 			Filter: new("this.metadata.name == 'tenant-admin'"),
@@ -228,10 +240,12 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		groupMembershipAdded = true
 		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeTrue())
 
-		By("A fresh login with both grants can list every tenant")
+		By("A fresh login with both grants can list the caller's tenant and another tenant")
 		groupAdminConnection := newInternalUserConnection()
 		groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
+			ctx, privatev1.TenantsListRequest_builder{
+				Filter: new(fmt.Sprintf("this.id in [%q, %q]", usersGroup, otherTenantID)),
+			}.Build(),
 		)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -267,19 +281,13 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 			}
 		}, time.Minute, time.Second).Should(Succeed())
 
-		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
-		)
-		Expect(err).ToNot(HaveOccurred())
-		platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
-		for _, tenant := range platformTenantResponse.GetItems() {
-			platformTenantIDs = append(platformTenantIDs, tenant.GetId())
-		}
+		// OSAC-9010: Unrelated fixtures can be archived during the spec. Check the
+		// caller's suite tenant and the tenant created for this spec.
 		groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
 		for _, tenant := range groupTenantResponse.GetItems() {
 			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
 		}
-		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
+		Expect(groupTenantIDs).To(ContainElements(usersGroup, otherTenantID))
 
 		Eventually(func(g Gomega) {
 			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bootstrapBindingID}.Build())

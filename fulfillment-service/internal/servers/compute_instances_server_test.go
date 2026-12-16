@@ -1042,7 +1042,7 @@ var _ = Describe("Compute instances server", func() {
 					Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: storedTime,
 				}.Build(),
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-stored"}.Build(),
+					directDiskVolume("boot", "volume-stored"),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -1097,8 +1097,7 @@ var _ = Describe("Compute instances server", func() {
 				BeTemporally("~", restartTime.AsTime()))
 			persisted, err := ciDao.Get().SetId(id).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(persisted.GetObject().GetStatus().GetVolumeRegistration()[0].GetState()).To(
-				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
+			Expect(equalComputeInstanceDiskStatus(persisted.GetObject().GetStatus(), storedObject.GetStatus())).To(BeTrue())
 			Expect(proto.Equal(after.GetObject().GetStatus().GetLastProvisioningFailure(), originalFailure)).To(BeTrue())
 		})
 
@@ -1109,6 +1108,14 @@ var _ = Describe("Compute instances server", func() {
 					Metadata: publicv1.Metadata_builder{Name: "public-disk-projection"}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "public-disk-projection-template"}.Build(),
+						AdditionalDisks: publicv1.ComputeInstanceDiskList_builder{
+							Items: []*publicv1.ComputeInstanceDisk{
+								publicv1.ComputeInstanceDisk_builder{
+									SizeGib:     proto.Int32(20),
+									StorageTier: publicv1.StorageTierReference_builder{Name: "standard"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
 						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 							publicv1.ComputeNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
@@ -1135,7 +1142,8 @@ var _ = Describe("Compute instances server", func() {
 			}
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "direct", Provisioner: "topolvm.io"}.Build(),
+					directDiskVolume("boot", ""),
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: "csi.osac.openshift.io"}.Build(),
 				},
 				Conditions: []*privatev1.ComputeInstanceCondition{
 					condition("VolumeRegistrationPending", "Disk Volume IDs persisted: 0/1; blocked disks: boot; registration pending."),
@@ -1173,7 +1181,7 @@ var _ = Describe("Compute instances server", func() {
 			storedObject = stored.GetObject()
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-public", StorageClass: "direct", Provisioner: "topolvm.io"}.Build(),
+					directDiskVolume("boot", "volume-public"),
 					privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: "csi.osac.openshift.io"}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
@@ -1183,7 +1191,7 @@ var _ = Describe("Compute instances server", func() {
 					}.Build(),
 				},
 				Conditions: []*privatev1.ComputeInstanceCondition{
-					condition("WaitingForVM", "All disk Volume IDs are registered; waiting for the VM."),
+					condition("WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM."),
 				},
 			}.Build())
 			_, err = ciDao.Update().SetObject(storedObject).Do(ctx)

@@ -1031,6 +1031,16 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// filterable-resource-exempt: create-only permission check API, no List RPC or CEL filter field
 	privatev1.RegisterSelfSubjectAccessReviewsServer(grpcServer, privateSelfSubjectAccessReviewsServer)
 
+	privateSelfSubjectRulesReviewsServer := &servers.PrivateSelfSubjectRulesReviewsServer{}
+	selfSubjectRulesReviewsServer, err := servers.NewSelfSubjectRulesReviewsServer(c.logger, privateSelfSubjectRulesReviewsServer)
+	if err != nil {
+		return fmt.Errorf("failed to create self subject rules reviews server: %w", err)
+	}
+	// filterable-resource-exempt: create-only permission review API, no List RPC or CEL filter field
+	publicv1.RegisterSelfSubjectRulesReviewsServer(grpcServer, selfSubjectRulesReviewsServer)
+	// filterable-resource-exempt: create-only permission review API, no List RPC or CEL filter field
+	privatev1.RegisterSelfSubjectRulesReviewsServer(grpcServer, privateSelfSubjectRulesReviewsServer)
+
 	// Create the events server:
 	c.logger.InfoContext(ctx, "Creating events server")
 	eventsServer, err := servers.NewEventsServer().

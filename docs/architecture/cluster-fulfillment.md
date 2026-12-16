@@ -423,8 +423,8 @@ prerequisite regression does not stop it counting. Non-CaaS (legacy) orders keep
 the single 30m window from `attemptStartedAt`.
 
 An observed Agent keeps the host because management publication, API DNS,
-network proof, NMState and the registry probe are cluster-side gates that another
-host cannot satisfy. The waiting worker records `stallReason` and `stalledSince`,
+network proof and NMState are cluster-side gates that another host cannot
+satisfy. The waiting worker records `stallReason` and `stalledSince`,
 the ClusterOrder reports the `WorkersStalled` condition, and one warning event is
 emitted, so a stalled worker is bounded and visible instead of silent. Binding
 prerequisites are still evaluated on every pass, and an Agent that becomes

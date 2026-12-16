@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { TenantState } from '@osac/types/private';
+import { type Tenant, TenantState } from '@osac/types/private';
 
 import {
   ResourceStatusLabel,
@@ -9,7 +9,7 @@ import {
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface TenantStatusLabelProps {
-  state?: TenantState;
+  tenant: Pick<Tenant, 'metadata' | 'status'>;
 }
 
 const tenantStatusMap = (t: TFunction): Record<TenantState, StatusLabelProps> => ({
@@ -31,12 +31,14 @@ const tenantStatusMap = (t: TFunction): Record<TenantState, StatusLabelProps> =>
   },
 });
 
-const TenantStatusLabel = ({ state }: TenantStatusLabelProps) => {
+const TenantStatusLabel = ({ tenant }: TenantStatusLabelProps) => {
   const { t } = useTranslation();
 
   const statusMap = tenantStatusMap(t);
 
-  const status = state ? statusMap[state] : statusMap[TenantState.UNSPECIFIED];
+  const status: StatusLabelProps = tenant.metadata?.deletionTimestamp
+    ? { status: 'progressing', text: t('Deleting') }
+    : statusMap[tenant.status?.state ?? TenantState.UNSPECIFIED];
 
   return <ResourceStatusLabel {...status} />;
 };

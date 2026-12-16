@@ -10,13 +10,11 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
-    delete_instance_type_if_present,
     unique_name,
     wait_for_cr,
     wait_for_deletion,
@@ -60,6 +58,10 @@ from tests.e2e.core.metering import (
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import medium_instance_type as medium_instance_type
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import (
+    small_resize_instance_type as small_resize_instance_type,
+)
 
 pytestmark = pytest.mark.sanity
 
@@ -74,9 +76,6 @@ BILLING_END_TIMEOUT: int = 900
 # pods, each truncating to whole seconds: comparisons between the two allow
 # one second, like the stop test's net-usage tolerance.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
-
-RESIZE_IT_VCPUS: int = 4
-RESIZE_IT_MEMORY_GIB: int = 8
 
 MANUAL_BILLING_ID: str = "manual-e2e-billing-id"
 
@@ -191,35 +190,51 @@ def _wait_for_running_vm(k8s: K8sClient, *, uuid: str) -> str:
     return ci_name
 
 
-def _delete_vm(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, ci_name: str | None) -> datetime | None:
-    """Delete the VM and return the deletion time the API server recorded.
+def _fulfillment_transition(
+    grpc: GRPCClient, *, uuid: str, state: str, description: str, retries: int, delay: int
+) -> datetime:
+    """Poll the fulfillment record until it reports state; return that state's transition time."""
+    instance = poll_until(
+        fn=lambda: grpc.get_compute_instance(ci_id=uuid),
+        until=lambda inst: inst.get("object", {}).get("status", {}).get("state") == state,
+        retries=retries,
+        delay=delay,
+        description=description,
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=uuid,
+    )
+    return parse_time(instance["object"]["status"]["stateTransitionTime"])
 
-    The operator's delete feedback dates the billing stop at the CR's deletion
-    timestamp, so the final interval ends at that value: anchoring the
-    assertions on the recorded time compares one clock, never the test
-    container's wall clock against the cluster's. None when the instance never
-    had a CR to read (the cleanup path); callers that assert on billing always
-    waited for the CR.
+
+def _delete_vm(
+    cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, ci_name: str | None, observe_stop: bool = False
+) -> datetime | None:
+    """Delete the VM and wait for its teardown.
+
+    With observe_stop, return the billing stop: the fulfillment DELETING
+    transition, which metering stops billing at. The CR's deletionTimestamp is
+    not used: the operator dates DELETING from the CR's phase time on one path
+    and from the deletion timestamp on another, so the CR stamp can disagree
+    with the billed end. The record is archived once the teardown finishes, so
+    the transition is read right after the delete request. Otherwise return None.
     """
     cli.delete_compute_instance(uuid=uuid)
-    deletion_recorded: datetime | None = None
-    if ci_name is not None:
-        deletion_recorded = parse_time(
-            poll_until(
-                fn=lambda: k8s.get_jsonpath(
-                    resource="computeinstance", name=ci_name, jsonpath="{.metadata.deletionTimestamp}"
-                ),
-                until=lambda stamp: bool(stamp),
-                retries=30,
-                delay=2,
-                description=f"deletion timestamp of {ci_name}",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=ci_name,
-            )
+    billing_stop = (
+        _fulfillment_transition(
+            grpc,
+            uuid=uuid,
+            state="COMPUTE_INSTANCE_STATE_DELETING",
+            description=f"ComputeInstance {uuid} DELETING state in fulfillment",
+            retries=60,
+            delay=1,
         )
+        if observe_stop
+        else None
+    )
+    if ci_name is not None:
         wait_for_deletion(k8s=k8s, name=ci_name)
     wait_for_grpc_removal(grpc=grpc, uuid=uuid)
-    return deletion_recorded
+    return billing_stop
 
 
 @pytest.mark.metering
@@ -340,18 +355,14 @@ def test_metering_stop_ends_billing(
             # CR's STOPPING phase, which precedes STOPPED: a VM stops billing when it
             # starts stopping. The watch was established before the halt, so a short
             # STOPPING phase cannot be missed.
-            instance = poll_until(
-                fn=lambda: grpc.get_compute_instance(ci_id=uuid),
-                until=lambda inst: (
-                    inst.get("object", {}).get("status", {}).get("state") == "COMPUTE_INSTANCE_STATE_STOPPED"
-                ),
+            fulfillment_stopped_at = _fulfillment_transition(
+                grpc,
+                uuid=uuid,
+                state="COMPUTE_INSTANCE_STATE_STOPPED",
+                description=f"{ci_name} instance STOPPED in fulfillment",
                 retries=30,
                 delay=5,
-                description=f"{ci_name} instance STOPPED in fulfillment",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=uuid,
             )
-            fulfillment_stopped_at = parse_time(instance["object"]["status"]["stateTransitionTime"])
             phase_stamps = poll_until(
                 fn=phase_snapshot,
                 until=lambda stamps: "Stopped" in stamps,
@@ -403,12 +414,13 @@ def test_metering_stop_ends_billing(
 def test_metering_resize_splits_dimensions(
     cli: OsacCLI,
     grpc: GRPCClient,
-    private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
     metering_network_attachment: dict[str, object],
     metering: MeteringCollector,
     metering_project: str,
+    small_resize_instance_type: str,
+    medium_instance_type: str,
 ) -> None:
     """A resize splits usage across the two instance_type dimensions.
 
@@ -416,16 +428,17 @@ def test_metering_resize_splits_dimensions(
     never overlap, and the gap between them is exactly the restart: the VM
     bills nothing while STOPPING, STOPPED, or STARTING.
     """
-    old_type = cli.default_instance_type
-    new_type = f"e2e-metering-resize-{uuid4().hex[:8]}"
-    private_grpc.create_instance_type(
-        name=new_type, vcpus=RESIZE_IT_VCPUS, memory_gib=RESIZE_IT_MEMORY_GIB, description="E2E metering resize target"
-    )
+    old_type = small_resize_instance_type
+    new_type = medium_instance_type
     uuid: str | None = None
     ci_name: str | None = None
     try:
         uuid = _create_vm(
-            cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
+            cli,
+            vm_template=vm_template,
+            network_attachment=metering_network_attachment,
+            instance_type=old_type,
+            project=metering_project,
         )
         ci_name = _wait_for_running_vm(k8s_hub_client, uuid=uuid)
         metering.heartbeat_with_dimensions(
@@ -553,7 +566,6 @@ def test_metering_resize_splits_dimensions(
         if uuid is not None:
             with contextlib.suppress(Exception):
                 _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
-        delete_instance_type_if_present(grpc=private_grpc, name=new_type)
 
 
 def _observe_phase_leaves_running(k8s: K8sClient, *, name: str) -> datetime | None:
@@ -586,8 +598,9 @@ def test_metering_delete_ends_billing(
 
     The billed life is internally consistent and complete: the typed heartbeats
     collapse into contiguous net intervals whose quantities equal their exact
-    lengths, the last interval reaches the recorded deletion (the final
-    partial interval is billed, not dropped), and nothing bills past it.
+    lengths, the last interval reaches the billing stop (the fulfillment DELETING
+    transition, so the final partial interval is billed, not dropped), and
+    nothing bills past it.
     """
     uuid = _create_vm(
         cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
@@ -606,16 +619,16 @@ def test_metering_delete_ends_billing(
         metering.verify_event(heartbeat, resource_id=uuid)
         running_since, _, _ = usage_interval(heartbeat)
 
-        deletion_recorded = _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
-        assert deletion_recorded is not None, "the running VM's CR vanished before its deletion timestamp was read"
+        billing_stop = _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name, observe_stop=True)
+        assert billing_stop is not None, "the VM's DELETING transition was not read before its record was archived"
 
         # A round skips its tick while the fold lags the event topic, so the final
-        # partial piece can land several rounds after the deletion. A round that
-        # ticked before the deletion was folded also sends a full interval whose
+        # partial piece can land several rounds after the billing stop. A round that
+        # ticked before the stop was folded also sends a full interval whose
         # negative correction lands later. The wait keeps polling while the net end
-        # is below the recorded deletion, so a late piece only delays the anchor;
-        # its quiet window starts once the end reaches it.
-        final_to = metering.wait_for_billing_end(uuid, deletion=deletion_recorded, timeout=BILLING_END_TIMEOUT)
+        # is below the billing stop, so a late piece only delays the anchor; its
+        # quiet window starts once the end reaches it.
+        final_to = metering.wait_for_billing_end(uuid, deletion=billing_stop, timeout=BILLING_END_TIMEOUT)
 
         # The billed life is exact: the typed heartbeats collapse into contiguous
         # net intervals, each billing exactly its length in seconds, so the total
@@ -637,25 +650,23 @@ def test_metering_delete_ends_billing(
         assert billed_total == interval_seconds(net[0][0], net[-1][1]), (
             f"the billed total {billed_total} does not equal the billed span {interval_seconds(net[0][0], net[-1][1])}"
         )
-        assert net[-1][1] >= deletion_recorded - CR_STAMP_TOLERANCE, (
-            f"the final interval ends at {net[-1][1]}, before the recorded deletion "
-            f"at {deletion_recorded}: the partial final interval was dropped"
+        assert net[-1][1] >= billing_stop - CR_STAMP_TOLERANCE, (
+            f"the final interval ends at {net[-1][1]}, before the billing stop "
+            f"at {billing_stop}: the partial final interval was dropped"
         )
         assert net[0][0] <= running_since, (
             f"billing starts at {net[0][0]}, after the first typed heartbeat at "
             f"{running_since}: the start of the billed life was dropped"
         )
 
-        # Nothing bills past the recorded deletion: the final interval ends at
-        # that timestamp, so the net usage past it is zero.
+        # Nothing bills past the billing stop: the final interval ends at that
+        # instant, so the net usage past it is zero.
         poll_until(
-            fn=lambda: net_usage_past_by_dimension(
-                metering.get_all_events(HEARTBEAT_TYPE, uuid), past=deletion_recorded
-            ),
+            fn=lambda: net_usage_past_by_dimension(metering.get_all_events(HEARTBEAT_TYPE, uuid), past=billing_stop),
             until=lambda nets: all(abs(net) <= 1 for net in nets.values()),
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
-            description=f"net billing of {uuid} to end at the recorded deletion",
+            description=f"net billing of {uuid} to end at the billing stop",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
             resource_id=uuid,
         )

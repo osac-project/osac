@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Red Hat Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package registryprobe
+package ovn
 
 import (
 	"testing"
@@ -10,7 +10,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestRegistryProbe(t *testing.T) {
+// TestOVN runs unit checks for the Kind OVN status fixture.
+func TestOVN(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "Registry Probe Suite")
+	RunSpecs(t, "Kind OVN fixture")
 }

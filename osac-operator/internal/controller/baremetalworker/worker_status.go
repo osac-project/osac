@@ -19,11 +19,14 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 )
 
 const (
 	workerKindBMI = "BareMetalInstance"
+
+	// pendingTimestamp is the tenant-safe placeholder for a retry or stall time
+	// that has not been recorded yet.
+	pendingTimestamp = "pending"
 
 	workerPhaseProvisioning    = "Provisioning"
 	workerPhaseWaitingForAgent = "WaitingForAgent"
@@ -296,7 +299,7 @@ func FormatWorkersFailed(workers []v1alpha1.WorkerStatus) string {
 		if w.Phase != workerPhaseFailed {
 			continue
 		}
-		retry := registryprobe.PendingStatus
+		retry := pendingTimestamp
 		if w.NextRetryTime != nil {
 			retry = w.NextRetryTime.UTC().Format(time.RFC3339)
 		}
@@ -314,7 +317,7 @@ func FormatWorkersStalled(workers []v1alpha1.WorkerStatus) string {
 		if w.Phase != workerPhaseWaitingForAgent || w.StallReason == "" {
 			continue
 		}
-		since := registryprobe.PendingStatus
+		since := pendingTimestamp
 		if w.StalledSince != nil {
 			since = w.StalledSince.UTC().Format(time.RFC3339)
 		}

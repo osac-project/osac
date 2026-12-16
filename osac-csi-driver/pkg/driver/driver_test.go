@@ -59,6 +59,32 @@ func TestNewDriverValidationAndNodeStateDir(t *testing.T) {
 	}
 }
 
+func TestNewDriverPassesTenantToController(t *testing.T) {
+	vc := &mockVolumeClient{}
+	for name, tc := range map[string]struct {
+		opts []DriverOption
+		want string
+	}{
+		"tenant configured": {[]DriverOption{WithControllerTenant("acme")}, "acme"},
+		"no tenant":         {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, err := NewDriver("csi.osac.openshift.io", "test", "unix:///unused.sock", "node-1", "",
+				vc, nil, nil, tc.opts...)
+			if err != nil {
+				t.Fatalf("NewDriver: %v", err)
+			}
+			cs, ok := d.controller.(*ControllerServer)
+			if !ok {
+				t.Fatalf("controller is %T, want *ControllerServer", d.controller)
+			}
+			if cs.tenant != tc.want {
+				t.Errorf("controller tenant = %q, want %q", cs.tenant, tc.want)
+			}
+		})
+	}
+}
+
 func TestNodeOnlyDriverServesNoController(t *testing.T) {
 	// Unix socket paths are length-limited, so keep the directory short.
 	dir, err := os.MkdirTemp("", "osac-csi")

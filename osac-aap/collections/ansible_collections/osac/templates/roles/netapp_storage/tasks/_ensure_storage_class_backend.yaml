@@ -402,7 +402,9 @@
               osac.openshift.io/storage-protocol: block
               osac.openshift.io/storage-provider: netapp
           provisioner: csi.trident.netapp.io
-          parameters: "{{ _netapp_shared_sc_desired_params[item.tier] if (_netapp_is_shared_tbc | bool) else _dedicated_parameters }}"
+          parameters: >-
+            {{ (_netapp_shared_sc_desired_params[item.tier] if (_netapp_is_shared_tbc | bool) else _dedicated_parameters)
+               | combine(_storage_provider_block_parameters) }}
           reclaimPolicy: Delete
           volumeBindingMode: WaitForFirstConsumer
       vars:

@@ -84,6 +84,9 @@ var _ = Describe("Bootstrap cloud provider admin", Label("area:core"), func() {
 		Expect(code).To(Equal(http.StatusNoContent))
 
 		adminConn := tool.InternalView().AdminConn()
+		otherTenantID := createTenant(ctx, privatev1.NewTenantsClient(adminConn), "jit-admin-"+uuid.New())
+		// Limit the list to stable fixtures so unrelated tenant cleanup cannot affect the result.
+		tenantFilter := fmt.Sprintf("this.id == %q || this.id == %q", usersGroup, otherTenantID)
 		users := privatev1.NewUsersClient(adminConn)
 		bindings := privatev1.NewRoleBindingsClient(adminConn)
 		filter := fmt.Sprintf("this.metadata.tenant == 'system' && this.spec.username == %q", username)
@@ -98,7 +101,16 @@ var _ = Describe("Bootstrap cloud provider admin", Label("area:core"), func() {
 			conn, err := tool.makeGrpcConn(internalServiceAddr, source)
 			Expect(err).ToNot(HaveOccurred())
 			defer conn.Close()
-			_, err = privatev1.NewCapabilitiesClient(conn).Get(ctx, &privatev1.CapabilitiesGetRequest{})
+			response, err := privatev1.NewTenantsClient(conn).List(ctx, privatev1.TenantsListRequest_builder{
+				Filter: &tenantFilter,
+			}.Build())
+			if err == nil {
+				tenantIDs := make([]string, 0, len(response.GetItems()))
+				for _, tenant := range response.GetItems() {
+					tenantIDs = append(tenantIDs, tenant.GetId())
+				}
+				Expect(tenantIDs).To(ConsistOf(usersGroup, otherTenantID))
+			}
 			return err
 		}
 		Expect(callWithFreshToken()).To(Succeed())

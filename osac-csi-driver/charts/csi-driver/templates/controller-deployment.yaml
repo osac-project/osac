@@ -118,6 +118,9 @@ spec:
             {{- if .Values.controller.vendorControllers }}
             - "--vendor-controllers={{ .Values.controller.vendorControllers }}"
             {{- end }}
+            {{- if $hub }}
+            - "--tenant={{ .Values.controller.tenant }}"
+            {{- end }}
             - "--v=2"
           {{- if $configured }}
           env:

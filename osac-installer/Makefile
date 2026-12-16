@@ -1869,6 +1869,7 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--show-only templates/controller-deployment.yaml \
 			--set controller.clusterID=ci-cluster-id)"; \
 		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
+		rg -Fq -- '--tenant=ci-tenant' <<< "$$hub_render"; \
 		nfs_values="--set namespace=osac-csi --set mode=guestNode \
 			--set vendors.vast.enabled=true \
 			--set vendors.vast.protocols.nfs.enabled=true \

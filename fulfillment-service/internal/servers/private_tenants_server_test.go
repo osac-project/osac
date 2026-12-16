@@ -364,6 +364,66 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			"ccic-blocker-id", "cluster-small", "ClusterCatalogItem"),
 	)
 
+	DescribeTable("serializes catalog create and tenant delete", func(specCtx SpecContext, deleteFirst bool) {
+		const tenant = "catalog-race-tenant"
+		_, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: tenant, Finalizers: []string{finalizers.TenantLifecycle}}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		const template = "catalog-race-template"
+		Expect(seedComputeCatalogItemTemplate(ctx, auth.SharedTenant, "", template)).To(Succeed())
+		catalog, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		raceCtx, cancel := context.WithTimeout(auth.ContextWithSubject(specCtx, auth.SubjectFromContext(ctx)), 30*time.Second)
+		defer cancel()
+		commitSuiteTxFixtures()
+		createItem := func(requestCtx context.Context) (string, error) {
+			response, err := catalog.Create(requestCtx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "offering", Tenant: tenant}.Build(),
+					Title:    "Offering",
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				}.Build(),
+			}.Build())
+			return response.GetObject().GetId(), err
+		}
+		deleteTenant := func(requestCtx context.Context) (string, error) {
+			response, err := tenantsServer.Delete(requestCtx, privatev1.TenantsDeleteRequest_builder{Id: tenant}.Build())
+			return response.GetObject().GetId(), err
+		}
+		first, second := createItem, deleteTenant
+		blocker := "ComputeInstanceCatalogItem"
+		if deleteFirst {
+			first, second = deleteTenant, createItem
+			blocker = "tenant '" + tenant + "' is being deleted"
+		}
+		var waiter concurrentRequest
+		id, err := database.WithNewTx(database.TxManagerIntoContext(raceCtx, tm), func(firstCtx context.Context) (string, error) {
+			id, err := first(firstCtx)
+			if err != nil {
+				return "", err
+			}
+			tx, err := database.TxFromContext(firstCtx)
+			Expect(err).NotTo(HaveOccurred())
+			var pid int
+			Expect(tx.QueryRow(firstCtx, `select pg_backend_pid()`).Scan(&pid)).To(Succeed())
+			waiter = startConcurrentRequest(raceCtx, second)
+			waitForPostgresBlocker(raceCtx, receiveConcurrentPID(raceCtx, waiter), pid, "%tenants%")
+			return id, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).NotTo(BeEmpty())
+		result := receiveConcurrentResult(raceCtx, waiter)
+		Expect(grpcstatus.Code(result.err)).To(Equal(grpccodes.FailedPrecondition))
+		Expect(grpcstatus.Convert(result.err).Message()).To(ContainSubstring(blocker))
+	},
+		Entry("catalog create commits first", false),
+		Entry("tenant delete commits first", true),
+	)
+
 	It("Does not count blockers that belong to another tenant", func() {
 		created, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{

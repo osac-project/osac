@@ -37,6 +37,16 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+func waitForHubTenantCount(ctx context.Context, id string, count int) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		var tenants osacv1alpha1.TenantList
+		err := tool.KubeClient().List(ctx, &tenants, crclient.InNamespace(hubNamespace), crclient.MatchingLabels{labels.TenantID: id})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(tenants.Items).To(HaveLen(count))
+	}).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
+}
+
 var _ = Describe("Tenant onboarding to hub", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
@@ -140,41 +150,19 @@ var _ = Describe("Tenant onboarding to hub", Label("area:core"), func() {
 		waitForTenantSynced(ctx, tenantsClient, id)
 
 		By("Verifying Tenant CR exists on the hub cluster")
-		kubeClient := tool.KubeClient()
-		tenantList := &osacv1alpha1.TenantList{}
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, tenantList, crclient.MatchingLabels{
-					labels.TenantID: id,
-				}, crclient.InNamespace(hubNamespace))
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(tenantList.Items).To(HaveLen(1))
-			},
-			time.Minute,
-			time.Second,
-		).Should(Succeed())
+		waitForHubTenantCount(ctx, id, 1)
 
 		By("Deleting the tenant")
 		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
 
 		By("Verifying Tenant CR is removed from the hub cluster")
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, tenantList, crclient.MatchingLabels{
-					labels.TenantID: id,
-				}, crclient.InNamespace(hubNamespace))
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(tenantList.Items).To(BeEmpty())
-			},
-			2*time.Minute,
-			time.Second,
-		).Should(Succeed())
+		waitForHubTenantCount(ctx, id, 0)
 
 		By("Verifying namespace is removed from the hub cluster")
 		Eventually(
 			func(g Gomega) {
 				ns := &corev1.Namespace{}
-				err := kubeClient.Get(ctx, crclient.ObjectKey{Name: name}, ns)
+				err := tool.KubeClient().Get(ctx, crclient.ObjectKey{Name: name}, ns)
 				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 			},
 			2*time.Minute,
@@ -441,6 +429,9 @@ var _ = Describe("Tenant deletion", Label("area:core"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
+		By("Verifying the Tenant CR exists before attempting deletion")
+		waitForHubTenantCount(ctx, id, 1)
+
 		By("Rejecting the tenant delete and naming the catalog item")
 		_, err = tenantsClient.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
 		status, ok := grpcstatus.FromError(err)
@@ -484,6 +475,9 @@ var _ = Describe("Tenant deletion", Label("area:core"), func() {
 			3*time.Minute,
 			time.Second,
 		).Should(Succeed())
+
+		By("Verifying the retry removed the Tenant CR from the hub")
+		waitForHubTenantCount(ctx, id, 0)
 	})
 
 	It("Completes ProjectMembership cleanup when its user has a stale Keycloak ID", func(ctx context.Context) {

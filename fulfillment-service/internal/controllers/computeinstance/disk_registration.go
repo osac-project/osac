@@ -68,6 +68,14 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		})
 	}
 
+	var diskStorage map[string]*privatev1.ComputeInstanceVolume
+	if instance.GetStatus().GetDiskStorageRouting() {
+		var err error
+		diskStorage, err = diskVolumesByKey(instance.GetStatus().GetVolumes())
+		if err != nil {
+			return nil, err
+		}
+	}
 	prepared := make([]preparedDiskRegistration, 0, len(inputs))
 	for _, input := range inputs {
 		if input.disk == nil {
@@ -81,13 +89,13 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' must have a positive size_gib", instance.GetId(), input.key)
 		}
 		if instance.GetStatus().GetDiskStorageRouting() {
-			route := instance.GetStatus().GetDiskStorage()[input.key]
+			route := diskStorage[input.key]
 			if route.GetStorageClass() == "" || route.GetProvisioner() == "" {
 				return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved storage route", instance.GetId(), input.key)
 			}
-		}
-		if computeInstanceUsesCSIDisk(instance, input.key) {
-			continue
+			if computeInstanceUsesCSIDisk(instance, route) {
+				continue
+			}
 		}
 
 		name := "ci-" + instance.GetId() + "-" + input.key
@@ -162,7 +170,7 @@ func (t *task) prepareAndClaimDiskRegistration(ctx context.Context) (*privatev1.
 	if err != nil {
 		return nil, false, err
 	}
-	volumeByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return nil, false, err
 	}
@@ -220,7 +228,7 @@ func (t *task) persistDiskRegistrationIntents(
 	if err != nil {
 		return nil, false, err
 	}
-	volumeByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return nil, false, err
 	}
@@ -316,8 +324,8 @@ func validateDiskRegistrationKeys(
 			return fmt.Errorf("ComputeInstance '%s' has registration state for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
-	for diskKey := range volumes {
-		if !required[diskKey] && !computeInstanceUsesCSIDisk(instance, diskKey) {
+	for diskKey, volume := range volumes {
+		if !required[diskKey] && !computeInstanceUsesCSIDisk(instance, volume) {
 			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
@@ -338,7 +346,7 @@ func claimDiskRegistration(
 	if err != nil {
 		return false, err
 	}
-	volumeByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}
@@ -414,6 +422,25 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 			return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", volume.GetDiskKey())
 		}
 		byKey[volume.GetDiskKey()] = volume
+	}
+	return byKey, nil
+}
+
+func pendingDiskVolume(volume *privatev1.ComputeInstanceVolume) bool {
+	return volume.GetVolumeId() == "" && volume.GetStorageClass() != "" && volume.GetProvisioner() != ""
+}
+
+// registeredDiskVolumesByKey omits disk routes that are waiting for registration.
+// Invalid legacy entries still reach the existing validation at each caller.
+func registeredDiskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*privatev1.ComputeInstanceVolume, error) {
+	byKey, err := diskVolumesByKey(volumes)
+	if err != nil {
+		return nil, err
+	}
+	for key, volume := range byKey {
+		if pendingDiskVolume(volume) {
+			delete(byKey, key)
+		}
 	}
 	return byKey, nil
 }

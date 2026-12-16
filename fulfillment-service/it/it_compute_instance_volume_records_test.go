@@ -132,7 +132,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(uncertain, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(uncertain.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(computeStorageDiskIDs(uncertain)).To(BeEmpty())
 		Expect(uncertain.GetStatus().GetConditions()).To(ContainElement(WithTransform(
 			func(condition *privatev1.ComputeInstanceCondition) string { return condition.GetReason() },
 			Equal("VolumeRegistrationPending"))))
@@ -219,7 +219,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			unknownBoot := diskRegistrationState(current, "boot") ==
 				privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN
 			if unknownBoot {
-				Expect(current.GetStatus().GetVolumes()).To(BeEmpty())
+				Expect(computeStorageDiskIDs(current)).To(BeEmpty())
 				Expect(current.GetStatus().GetVolumeRegistration()).To(HaveLen(1))
 				assertNoDiskRegistrationComputeInstanceCR(cleanupCtx, instance.GetId())
 			}
@@ -237,7 +237,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				g.Expect(getErr).NotTo(HaveOccurred())
 				g.Expect(deleting.GetMetadata().HasDeletionTimestamp()).To(BeTrue())
 				g.Expect(deleting.GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
-				g.Expect(deleting.GetStatus().GetVolumes()).To(BeEmpty())
+				g.Expect(computeStorageDiskIDs(deleting)).To(BeEmpty())
 				registrations := deleting.GetStatus().GetVolumeRegistration()
 				g.Expect(registrations).To(HaveLen(1))
 				g.Expect(registrations[0].GetDiskKey()).To(Equal("boot"))
@@ -268,7 +268,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 
 		persisted, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(persisted.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(computeStorageDiskIDs(persisted)).To(BeEmpty())
 		Expect(diskRegistrationState(persisted, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
 		all, err := volumes.List(ctx, privatev1.VolumesListRequest_builder{Filter: &filter}.Build())
@@ -342,7 +342,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(pending, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(pending.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(computeStorageDiskIDs(pending)).To(BeEmpty())
 		releaseCreate()
 
 		var firstErr error
@@ -585,7 +585,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(uncertain, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(uncertain.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(computeStorageDiskIDs(uncertain)).To(BeEmpty())
 
 		err = computeinstance.ReconcileDiskRegistrations(ctx, computeInstances, volumes, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -808,30 +808,32 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 		g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
 		report := directDriverDiskRegistrationReport(len(cr.Spec.AdditionalDisks))
 		cr.Status.DiskStorage = make(map[string]osacv1alpha1.ComputeInstanceDiskStorage, len(report))
-		for key, disk := range report {
-			cr.Status.DiskStorage[key] = osacv1alpha1.ComputeInstanceDiskStorage{
+		for _, disk := range report {
+			cr.Status.DiskStorage[disk.GetDiskKey()] = osacv1alpha1.ComputeInstanceDiskStorage{
 				StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
 			}
 		}
 		g.Expect(tool.KubeClient().Status().Update(ctx, cr)).To(Succeed())
 		current, getErr := getDiskRegistrationComputeInstance(ctx, client, instance.GetId())
 		g.Expect(getErr).NotTo(HaveOccurred())
-		current.GetStatus().SetDiskStorage(report)
+		current.GetStatus().SetVolumes(report)
 		_, updateErr := client.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
-			Object: current, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.disk_storage"}},
+			Object: current, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.volumes"}},
 		}.Build())
 		g.Expect(updateErr).NotTo(HaveOccurred())
 	}, time.Minute, time.Second).Should(Succeed())
 	return instance
 }
 
-func directDriverDiskRegistrationReport(additional int) map[string]*privatev1.ComputeInstanceDiskStorage {
-	route := privatev1.ComputeInstanceDiskStorage_builder{
-		StorageClass: "record-test", Provisioner: "test.osac.io/native",
-	}.Build()
-	report := map[string]*privatev1.ComputeInstanceDiskStorage{"boot": route}
+func directDriverDiskRegistrationReport(additional int) []*privatev1.ComputeInstanceVolume {
+	route := func(diskKey string) *privatev1.ComputeInstanceVolume {
+		return privatev1.ComputeInstanceVolume_builder{
+			DiskKey: diskKey, StorageClass: "record-test", Provisioner: "test.osac.io/native",
+		}.Build()
+	}
+	report := []*privatev1.ComputeInstanceVolume{route("boot")}
 	for index := 1; index <= additional; index++ {
-		report[fmt.Sprintf("disk-%d", index)] = route
+		report = append(report, route(fmt.Sprintf("disk-%d", index)))
 	}
 	return report
 }
@@ -872,8 +874,8 @@ func createIsolatedDiskRegistrationInstance(
 			}.Build(),
 			Spec: spec,
 			Status: privatev1.ComputeInstanceStatus_builder{
-				Hub:         diskRegistrationIsolationHubID,
-				DiskStorage: directDriverDiskRegistrationReport(len(spec.GetAdditionalDisks().GetItems())),
+				Hub:     diskRegistrationIsolationHubID,
+				Volumes: directDriverDiskRegistrationReport(len(spec.GetAdditionalDisks().GetItems())),
 			}.Build(),
 		}.Build(),
 	}.Build())
@@ -889,7 +891,7 @@ func createIsolatedDiskRegistrationInstance(
 		g.Expect(current.GetObject().GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
 		g.Expect(current.GetObject().GetStatus().GetState()).To(Equal(
 			privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
-		g.Expect(current.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
+		g.Expect(computeStorageDiskIDs(current.GetObject())).To(BeEmpty())
 		g.Expect(current.GetObject().GetStatus().GetVolumeRegistration()).To(BeEmpty())
 	}, time.Minute, time.Second).Should(Succeed())
 	return instance

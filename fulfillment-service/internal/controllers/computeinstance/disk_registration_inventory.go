@@ -55,7 +55,7 @@ func IsComputeInstanceVolumeInventory(
 	if err != nil {
 		return false, err
 	}
-	volumes, err := diskVolumesByKey(parent.GetStatus().GetVolumes())
+	volumes, err := registeredDiskVolumesByKey(parent.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}

@@ -113,7 +113,7 @@ func reconcileDiskRegistrationCandidate(
 	if err != nil {
 		return err
 	}
-	volumes, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumes, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func reloadClaimedDiskRegistration(
 	if err != nil {
 		return nil, preparedDiskRegistration{}, false, err
 	}
-	volumes, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumes, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return nil, preparedDiskRegistration{}, false, err
 	}
@@ -380,7 +380,7 @@ func persistDiskRegistrationState(
 	if _, exists := registrationByKey[diskKey]; !exists {
 		return false, fmt.Errorf("ComputeInstance '%s' disk '%s' has no persisted registration intent", current.GetId(), diskKey)
 	}
-	volumesByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	volumesByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}
@@ -441,12 +441,13 @@ func persistDiskRegistrationResolution(
 		return err
 	}
 	if existing, exists := volumeByKey[diskKey]; exists {
-		if existing.GetVolumeId() != volumeID {
+		if !pendingDiskVolume(existing) && existing.GetVolumeId() != volumeID {
 			return fmt.Errorf("ComputeInstance '%s' disk '%s' already has a different Volume ID", current.GetId(), diskKey)
 		}
-		if registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
+		if existing.GetVolumeId() == volumeID && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
 			return nil
 		}
+		existing.SetVolumeId(volumeID)
 	} else {
 		volumes = append(volumes, privatev1.ComputeInstanceVolume_builder{
 			DiskKey:  diskKey,
@@ -571,7 +572,7 @@ func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []p
 	if err != nil {
 		return false, err
 	}
-	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
+	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}
@@ -600,7 +601,7 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 	if err != nil {
 		return false, "", "", err
 	}
-	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
+	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
 	if err != nil {
 		return false, "", "", err
 	}

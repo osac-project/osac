@@ -68,7 +68,7 @@ func (r *ComputeInstanceReconciler) observeComputeInstanceCSIVolumes(
 	pending := false
 	var reader client.Reader
 	for key, disk := range instance.Status.DiskStorage {
-		if disk.Provisioner != v1alpha1.OSACCSIProvisioner || instance.Status.CSIVolumeIDs[key] != "" {
+		if disk.Provisioner != v1alpha1.OSACCSIProvisioner || disk.VolumeID != "" {
 			continue
 		}
 		if reader == nil {
@@ -91,10 +91,8 @@ func (r *ComputeInstanceReconciler) observeComputeInstanceCSIVolumes(
 			pending = true
 			continue
 		}
-		if instance.Status.CSIVolumeIDs == nil {
-			instance.Status.CSIVolumeIDs = make(map[string]string)
-		}
-		instance.Status.CSIVolumeIDs[key] = id
+		disk.VolumeID = id
+		instance.Status.DiskStorage[key] = disk
 	}
 	return pending, nil
 }
@@ -240,7 +238,9 @@ func useResolvedComputeInstanceDiskStorage(
 	if err != nil {
 		return ctx, err.Error()
 	}
-	if !maps.Equal(resolved, routes) {
+	if !maps.EqualFunc(resolved, routes, func(current, previous v1alpha1.ComputeInstanceDiskStorage) bool {
+		return current.StorageClass == previous.StorageClass && current.Provisioner == previous.Provisioner
+	}) {
 		return ctx, "A StorageClass provisioner changed after VM disk registration."
 	}
 	return provisioning.WithTenantStorageClasses(ctx, classes), ""

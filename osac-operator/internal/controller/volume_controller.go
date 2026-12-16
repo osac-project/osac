@@ -386,9 +386,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	// other controllers down when it is unconfigured. Provisioning resumes once a
 	// vendor controller is configured.
 	if len(r.VendorProvisioners) == 0 {
-		log.Info("no vendor provisioner configured; leaving volume in Progressing (provisioning skipped)")
-		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-		return ctrl.Result{}, nil
+		return r.handleNoVendorProvisioners(ctx, vol), nil
 	}
 
 	provider := resolvedVolumeProvider(vol)
@@ -631,6 +629,24 @@ func (r *VolumeReconciler) handlePureCreateFailure(ctx context.Context, vol *v1a
 	return ctrl.Result{}, false
 }
 
+// handleNoVendorProvisioners keeps a Volume with no configured provisioner
+// Progressing. With an empty registry there is nothing to look up, so a create
+// that may already have reached the array must still be retried explicitly;
+// otherwise the Volume reconciles only on unrelated events.
+func (r *VolumeReconciler) handleNoVendorProvisioners(ctx context.Context, vol *v1alpha1.Volume) ctrl.Result {
+	log := ctrllog.FromContext(ctx)
+
+	if volumeCreateOutcomeOutstanding(vol) {
+		log.Info("no vendor provisioner configured while a create outcome is outstanding; keeping the checkpoint and retrying")
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+	}
+
+	log.Info("no vendor provisioner configured; leaving volume in Progressing (provisioning skipped)")
+	vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+	return ctrl.Result{}
+}
+
 // handleUnregisteredVendorProvisioner decides what to do when the Volume's
 // provider has no registered provisioner. A registry entry can vanish while a
 // create is outstanding, for example when the operator restarts without that
@@ -644,7 +660,7 @@ func (r *VolumeReconciler) handleUnregisteredVendorProvisioner(
 ) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
-	if pureCreateMayHaveReachedVendor(vol) || vastNFSCreateMayHaveReachedVendor(vol) {
+	if volumeCreateOutcomeOutstanding(vol) {
 		log.Info("vendor provisioner is not registered while a create outcome is outstanding; keeping the checkpoint and retrying",
 			"provider", provider)
 		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
@@ -828,6 +844,14 @@ func pureTransientCreateError(err error) bool {
 	default:
 		return false
 	}
+}
+
+// volumeCreateOutcomeOutstanding reports whether a vendor create may have
+// reached the array and has no definitive result yet, for any provider. Pure
+// and VAST record the same checkpoint reasons, so either predicate answers for
+// both.
+func volumeCreateOutcomeOutstanding(vol *v1alpha1.Volume) bool {
+	return pureCreateMayHaveReachedVendor(vol) || vastNFSCreateMayHaveReachedVendor(vol)
 }
 
 // pureCreateOutcomeUnresolved reports whether an earlier Pure create may have

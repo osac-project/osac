@@ -1612,6 +1612,37 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(updated.Status.VendorVolumeID).To(BeEmpty())
 	})
 
+	It("requeues a create checkpoint when no provisioner is configured at all", func() {
+		// An empty registry has nothing to look up, so the missing-provider
+		// branch never runs. A checkpoint that may already hold array state must
+		// still be retried instead of waiting for an unrelated event.
+		reconciler.VendorProvisioners = nil
+
+		vol.Finalizers = []string{osacVolumeFinalizer}
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		current := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, current)).To(Succeed())
+		current.Status.Provider = storageProviderPure
+		current.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		setVendorProvisionedCondition(&current.Status.Conditions, metav1.ConditionFalse,
+			vastNFSReasonCreateOutcomeUnknown, "Pure has not returned a definitive result for this volume; the operator will retry.")
+		Expect(k8sClient.Status().Update(testCtx, current)).To(Succeed())
+
+		result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+		}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(vastNFSReasonCreateOutcomeUnknown))
+	})
+
 	It("should delete cleanly when never provisioned and no VendorProvisioner is configured", func() {
 		// A volume that never provisioned has no VendorVolumeID, so deletion must
 		// remove the finalizer without needing a provisioner — nothing leaks on

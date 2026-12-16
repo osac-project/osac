@@ -1670,6 +1670,11 @@
                     "STORAGE_SNAPSHOTS_ENABLED": {
                       "type": "string",
                       "description": "Enable storage snapshots"
+                    },
+                    "OSAC_STORAGE_BLOCK_FSTYPE": {
+                      "type": "string",
+                      "default": "ext4",
+                      "description": "Filesystem type for new native VAST, LVMS/TopoLVM, and direct Trident block StorageClasses. OSAC CSI File-policy classes do not consume this setting. Passed unchanged; must be nonempty when consumed."
                     }
                   },
                   "additionalProperties": false
@@ -2571,9 +2576,10 @@
               },
               "diskImage": {
                 "type": "object",
-                "description": "Seed a shared Linux registry DiskImage before this ClusterVersion. Required for default versions; existing named records are retained without updates.",
+                "description": "Shared Red Hat Enterprise Linux CoreOS (RHCOS) boot disk image for OpenShift workers. Use an image compatible with this OpenShift release. Required for the default cluster version.",
                 "required": [
                   "name",
+                  "sourceType",
                   "sourceRef"
                 ],
                 "properties": {
@@ -2583,10 +2589,23 @@
                     "minLength": 1,
                     "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                   },
+                  "sourceType": {
+                    "type": "string",
+                    "description": "Image location: an OCI registry or an HTTP(S) download",
+                    "enum": [
+                      "SOURCE_TYPE_REGISTRY",
+                      "SOURCE_TYPE_HTTP_URL"
+                    ]
+                  },
                   "sourceRef": {
                     "type": "string",
-                    "description": "OCI disk image artifact URL (oci://registry/repository:tag or @digest), not the OpenShift release image",
-                    "pattern": "^oci://\\S+$"
+                    "description": "OCI reference to the worker boot disk, or a direct HTTP(S) download URL for the disk image.",
+                    "minLength": 1
+                  },
+                  "sha256Digest": {
+                    "type": "string",
+                    "description": "64-character SHA-256 checksum of the worker disk image. Required for HTTP(S) downloads.",
+                    "pattern": "^[0-9a-fA-F]{64}$"
                   },
                   "architecture": {
                     "type": "array",
@@ -2606,6 +2625,37 @@
                     }
                   }
                 },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "sourceType": {
+                          "const": "SOURCE_TYPE_HTTP_URL"
+                        }
+                      },
+                      "required": [
+                        "sourceType"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "sha256Digest"
+                      ],
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^https?://\\S+$"
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^oci://\\S+$"
+                        }
+                      }
+                    }
+                  }
+                ],
                 "additionalProperties": false
               },
               "default": {
@@ -2753,6 +2803,29 @@
           ],
           "default": ""
         },
+        "kubernetesOnly": {
+          "type": "object",
+          "description": "Settings for a Kubernetes-only installation (empty fabricManager with k8sManager k8s_only). Not available yet: standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the chart rejects this section.",
+          "properties": {
+            "externalIPProtocolPorts": {
+              "type": "array",
+              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "default": [
+                {
+                  "protocol": "TCP",
+                  "port": 22
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/externalIPProtocolPort"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "agentlessNet": {
           "type": "object",
           "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
@@ -2849,6 +2922,31 @@
             "defaults"
           ],
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "externalIPProtocolPort": {
+      "type": "object",
+      "description": "One inbound protocol and port pair advertised through ExternalIPs.",
+      "required": [
+        "protocol",
+        "port"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "description": "IP protocol of the Service port.",
+          "enum": [
+            "TCP",
+            "UDP"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port advertised for the protocol.",
+          "minimum": 1,
+          "maximum": 65535
         }
       },
       "additionalProperties": false

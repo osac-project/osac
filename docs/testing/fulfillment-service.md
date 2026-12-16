@@ -12,6 +12,7 @@ Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md
 |---|---|---|---|
 | Unit | Go suites under `internal/` | Local logic and controlled-client reconcilers | External clients are doubles where the suite declares them; some packages also start PostgreSQL. |
 | Component integration (server/database) | `internal/servers` | In-process servers and a real PostgreSQL testcontainer | Not a deployed service; tenancy, attribution, and external clients may be doubles. |
+| Contract (shipped machine identities) | `it/realmauth` | Seven real Keycloak client/import contracts from fresh imports, exact claims, generated public/private RPCs and v1 reflection through production JWT verification and PostgreSQL role permissions from shipped migrations | Existing realms are not migrated. Prerequisites/UI positive remains missing (OSAC-8052), with real rejection evidence. Empty resource handlers; no resource persistence, tenant filtering, Kubernetes or storage provisioning. |
 | Component integration (deployed) | The deployed `it/` suite, run through the installer integration target with the fulfillment suite selected | Deployed Fulfillment Service, PostgreSQL, authenticated APIs, Kubernetes, and the CLI from this checkout | Provider networking is disabled. Only the `networking-operator` and `compute-storage` phases deploy the current operator; other cases do not establish operator/provider behavior. |
 | Component integration (identity) ([DEV] [OSAC-6553](https://redhat.atlassian.net/browse/OSAC-6553), [OSAC-6554](https://redhat.atlassian.net/browse/OSAC-6554), [OSAC-6555](https://redhat.atlassian.net/browse/OSAC-6555), [OSAC-6556](https://redhat.atlassian.net/browse/OSAC-6556)) | Service-account, RoleBinding, and service-account CLI suites in `it/`, via the deployed target above | Fulfillment, PostgreSQL, Keycloak, and the configured runtime identities | Failure-injection cases run the service and reconciler in process against PostgreSQL and Keycloak; they do not exercise the deployed controller loop, and external provider provisioning is out of scope. |
 | E2E | `../tests/e2e/` | Deployed cross-component user journeys | Requires the corresponding operators, AAP, and providers. |
@@ -332,9 +333,11 @@ The same make targets also emit Ginkgo JUnit reports, gated on the
 `JUNIT_REPORT_DIR` variable (empty by default, in both the installer and the
 CaaS integration Makefiles): one `<phase>.xml` file per phase, with the same
 stale-report clearing as the JSON reports. CI sets the variable and merges the
-phase files into the single `junit.xml` at the root of the run's
-`osac-logs-it-<suite>-<run_id>` log bundle, which the ci-observe monitoring
-reads; the phases of one suite share Ginkgo's suite description, so each
-merged `<testsuite>` name carries the phase file's stem.
+phase files into the single `junit.xml` at the root of each
+`osac-logs-it-<suite>-<run_id>` log bundle. Fulfillment bundles append
+`-group-<number>`; repeated runs also append their repetition suffix. The
+ci-observe readers must collect all Fulfillment group bundles. The phases of
+one suite share Ginkgo's suite description, so each merged `<testsuite>` name
+carries the phase file's stem.
 
 BMaaS validation and public network-status coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

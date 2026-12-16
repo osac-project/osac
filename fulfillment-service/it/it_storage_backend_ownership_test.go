@@ -28,7 +28,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Storage backend ownership API", func() {
+var _ = Describe("Storage backend ownership API", Label("area:storage"), func() {
 	var client privatev1.StorageBackendsClient
 	BeforeEach(func() {
 		client = privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())

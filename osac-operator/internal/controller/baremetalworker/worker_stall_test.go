@@ -32,11 +32,11 @@ var _ = Describe("FormatWorkersStalled", func() {
 	It("formats a stalled worker without exposing its name", func() {
 		workers := []v1alpha1.WorkerStatus{{
 			Name: "bm-w-0", Phase: workerPhaseWaitingForAgent,
-			StallReason:  registrationReasonBindingPrerequisitePrefix + "RegistryProbePending",
+			StallReason:  registrationReasonBindingPrerequisitePrefix + "NetworkProofPending",
 			StalledSince: &stalledAt,
 		}}
 		Expect(FormatWorkersStalled(workers)).To(Equal(
-			"stalled worker 1: BindingPrerequisiteUnmet:RegistryProbePending since " +
+			"stalled worker 1: BindingPrerequisiteUnmet:NetworkProofPending since " +
 				stalledAt.UTC().Format(time.RFC3339),
 		))
 	})

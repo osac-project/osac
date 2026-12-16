@@ -24,6 +24,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -445,7 +446,7 @@ func loginAsBreakGlass(
 	return conn, tokenSource
 }
 
-var _ = Describe("Tenant lifecycle", func() {
+var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -730,6 +731,48 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
+	It("binds the global IdP manager role to the system break-glass user", func(ctx context.Context) {
+		By("Waiting for the built-in system tenant to reach SYNCED state")
+		var breakGlassUserID string
+		Eventually(func(g Gomega) {
+			response, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{
+				Id: auth.SystemTenant,
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+			)
+			breakGlassUserID = response.GetObject().GetStatus().GetBreakGlassUserId()
+			g.Expect(breakGlassUserID).ToNot(BeEmpty())
+		}, time.Minute, time.Second).Should(Succeed())
+
+		By("Verifying the system break-glass user has a cloud-provider IdP manager RoleBinding")
+		Eventually(func(g Gomega) {
+			admin := tool.InternalView().AdminConn()
+			bindings := privatev1.NewRoleBindingsClient(admin)
+			users := privatev1.NewUsersClient(admin)
+			filter := fmt.Sprintf("this.metadata.tenant == %q", auth.SystemTenant)
+			response, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			var matches []*privatev1.RoleBinding
+			for _, binding := range response.GetItems() {
+				role := binding.GetSpec().GetRole()
+				if role.GetName() != auth.CloudProviderIDPManagerRole || role.GetTenant() != auth.SharedTenant ||
+					len(binding.GetSpec().GetUsers()) != 1 {
+					continue
+				}
+				userResponse, getErr := users.Get(ctx, privatev1.UsersGetRequest_builder{
+					Id: binding.GetSpec().GetUsers()[0].GetId(),
+				}.Build())
+				g.Expect(getErr).ToNot(HaveOccurred())
+				if userResponse.GetObject().GetStatus().GetKeycloakUserId() == breakGlassUserID {
+					matches = append(matches, binding)
+				}
+			}
+			g.Expect(matches).To(HaveLen(1))
+		}, time.Minute, time.Second).Should(Succeed())
+	})
+
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {
 		// breakGlassSecretName mirrors the unexported constant in the tenant reconciler.
 		const breakGlassSecretName = "break-glass-credentials"
@@ -872,7 +915,7 @@ var _ = Describe("Tenant lifecycle", func() {
 	})
 })
 
-var _ = Describe("Tenant authorization boundaries", func() {
+var _ = Describe("Tenant authorization boundaries", Label("area:core"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.TenantsClient
@@ -1033,7 +1076,7 @@ var _ = Describe("Tenant authorization boundaries", func() {
 	})
 })
 
-var _ = Describe("Tenant edge cases and resilience", func() {
+var _ = Describe("Tenant edge cases and resilience", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -1182,7 +1225,7 @@ var _ = Describe("Tenant edge cases and resilience", func() {
 	})
 })
 
-var _ = Describe("Multi-tenant resource isolation", func() {
+var _ = Describe("Multi-tenant resource isolation", Label("area:core"), func() {
 	var (
 		tenantsClient      privatev1.TenantsClient
 		vnAdminClient      privatev1.VirtualNetworksClient

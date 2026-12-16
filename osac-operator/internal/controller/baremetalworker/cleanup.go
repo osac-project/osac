@@ -17,8 +17,8 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var errWorkerRegistryProbeCleanup = errors.New("worker registry probe cleanup pending")
 var errReplacementAgentPending = errors.New("replacement Agent association pending")
+var errConflictingAgentPending = errors.New("conflicting Agent association pending")
 
 // cleanupWorker retains the incarnation until both its old Agent and BMI are
 // authoritatively absent. A successful Delete is pending, never completion.
@@ -27,36 +27,19 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
 		return false, err
 	}
-	// A reservation has not authorized a BMI Create, but probe preparation runs
-	// before the Reserved -> Attempted journal write, and a rejected Create
-	// re-arms the slot to Reserved with its probe state intact. Remove a
-	// persisted probe before releasing the slot; a reservation that never
-	// prepared one keeps the fast path so unrelated guest/API errors cannot
-	// delay it.
+	// A reservation has not authorized a BMI Create. Confirm the slot is still
+	// the one this observation selected before releasing it.
 	if w.BareMetalInstance.ID == "" && w.BMICreateState == v1alpha1.WorkerBMICreateStateReserved {
 		recorded := workerByName(co.Status.Workers, w.Name)
 		if recorded == nil || recorded.BMICreateState != v1alpha1.WorkerBMICreateStateReserved ||
 			recorded.BareMetalInstance != w.BareMetalInstance || w.BareMetalInstance.Name == "" {
 			return false, errWorkerObservationChanged
 		}
-		if co.Spec.SupportsAutomaticCaaSEndpoints && w.RegistryProbePrepared {
-			if err := r.cleanupFailedWorkerRegistryProbe(ctx, co, *w); err != nil {
-				return false, fmt.Errorf("%w: cleaning worker %s registry probe: %v", errWorkerRegistryProbeCleanup, w.Name, err)
-			}
-		}
 		return true, nil
 	}
 	tenant, err := r.authoritativeWorkerTenant(ctx, co)
 	if err != nil {
 		return false, err
-	}
-	if co.Spec.SupportsAutomaticCaaSEndpoints && workerRegistryProbeMayExist(*w, r.NetworkingProvisioningEnabled) {
-		if err := r.cleanupFailedWorkerRegistryProbe(ctx, co, *w); err != nil {
-			return false, fmt.Errorf("%w: cleaning worker %s registry probe: %v", errWorkerRegistryProbeCleanup, w.Name, err)
-		}
-		w.RegistryProbePrepared = false
-		w.RegistryProbeImage = ""
-		w.AttemptStartedAt = nil
 	}
 	if w.BareMetalInstance.ID == "" {
 		return false, r.recoverCleanupBMI(ctx, co, tenant, w)
@@ -167,8 +150,8 @@ func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder
 					}
 				}
 				if agent.GetLabels()[workerNameLabel] == w.Name || macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
-					return nil, fmt.Errorf("a different Agent %s is associated with worker %s; cleanup is not authorized",
-						agent.GetName(), w.Name)
+					return nil, fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
+						errConflictingAgentPending, agent.GetName(), w.Name)
 				}
 				continue
 			}

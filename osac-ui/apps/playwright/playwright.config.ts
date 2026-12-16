@@ -199,6 +199,8 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceTestMatch,
       fullyParallel: false,
+      // In delete mode, catalog items must be removed before their disk images.
+      workers: flowMode === 'delete' ? 1 : undefined,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: flowMode === 'delete' ? ['vm-flow'] : ['vmaas-full-flow-pre-resource-base'],
       teardown:
@@ -248,7 +250,7 @@ export default defineConfig({
     {
       name: 'vmaas-resize',
       testDir: vmaasDir,
-      testMatch: /resize\/resize\.vm\.spec\.ts/,
+      testMatch: /resize\/resize\.(?:vm|gpu)\.spec\.ts/,
       fullyParallel: false,
       workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
@@ -274,6 +276,9 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceDeleteTestMatch,
       fullyParallel: false,
+      // Playwright schedules separate files concurrently unless workers is set.
+      // Delete the catalog item first so it no longer references the disk image.
+      workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
     {

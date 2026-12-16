@@ -30,6 +30,7 @@ class Result(StrEnum):
 class Verdict(StrEnum):
     CONFORMANT = "conformant"
     IN_PROGRESS = "in progress"
+    UNVERIFIED = "unverified"
 
 
 class CheckResult(StrEnum):
@@ -157,3 +158,4 @@ class Report:
     leftovers: tuple[ObjectRecord, ...]
     complete: bool
     result: Verdict
+    release_check_skipped: bool = False

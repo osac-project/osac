@@ -81,6 +81,17 @@ global:
   # has no default. The installer's NetworkClass step creates the NetworkClass
   # from these values; none of them can change after installation.
   networking:
+    # Kubernetes-only installation settings: an empty fabricManager with
+    # k8sManager: k8s_only. Not available yet - standalone manager resolution
+    # (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the
+    # chart rejects this section. A Kubernetes-only ExternalIP is a MetalLB
+    # Service, so the exposed surface is protocol and port pairs, not an
+    # address mapping; a Netris ExternalIP forwards every port its
+    # SecurityGroups allow.
+    # kubernetesOnly:
+    #   externalIPProtocolPorts:
+    #     - protocol: TCP
+    #       port: 22
     # Run networking jobs through the network managers. false: VirtualNetworks,
     # Subnets, SecurityGroups, ExternalIPPools and FabricDomains become READY
     # without provider work (reason ProvisioningDisabled); ExternalIPs,
@@ -439,6 +450,7 @@ aap:
       enabled: false
       config:
         STORAGE_SNAPSHOTS_ENABLED: ""
+        OSAC_STORAGE_BLOCK_FSTYPE: "ext4"
     publishTemplates:
       enabled: true
       config:
@@ -557,6 +569,19 @@ bmf:
     insecureSkipVerify: false
     hostClass: "bcm"
     bmhNamespace: ""
+  nico:
+    enabled: false
+    url: ""
+    org: ""
+    # Optional NICo site UUID. Set it to restrict this installation to one site.
+    siteId: ""
+    hostClass: "nico"
+    credentials:
+      tokenUrl: ""
+      clientId: ""
+      clientSecret: ""
+    # Required labels identifying the Machines this installation may claim.
+    machinePoolSelector: {}
   secretAPI:
     url: "https://fulfillment-internal-api:8001"
     # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.
@@ -609,8 +634,7 @@ clusterVersions:
   enabled: false
   versions: []
   # Default versions require a diskImage; non-default versions may omit it.
-  # DiskImages are shared Linux registry images, created before the version.
-  # Existing named records are retained without updates.
+  # Use a RHCOS boot disk compatible with the OpenShift release.
   # Example (development/CI image; use your own artifact in production):
   # enabled: true
   # versions:
@@ -621,7 +645,9 @@ clusterVersions:
   #   default: true
   #   diskImage:
   #     name: rhcos-4-22
-  #     sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+  #     sourceType: SOURCE_TYPE_HTTP_URL
+  #     sourceRef: https://quay.io/v2/osac-project/rhcos/blobs/sha256:40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73
+  #     sha256Digest: 40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73
   #     architecture: [ARCHITECTURE_AMD64]
 
 lvms:

@@ -30,7 +30,7 @@ import (
 )
 
 // Stopping the shared controller must not overlap other integration specs.
-var _ = Describe("Controller recovery", Serial, func() {
+var _ = Describe("Controller recovery", Serial, Label("area:core"), func() {
 	It("reconciles a tenant created while the controller is stopped", func(ctx context.Context) {
 		kubeClient := tool.KubeClient()
 		deploymentKey := crclient.ObjectKey{Namespace: "osac", Name: "fulfillment-controller"}

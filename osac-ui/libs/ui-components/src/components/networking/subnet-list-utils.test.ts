@@ -30,16 +30,16 @@ describe('subnetReturnPath', () => {
 
 describe('buildSubnetListFilter', () => {
   it('emits no filter without any criteria', () => {
-    expect(buildSubnetListFilter(undefined, '')).toBeUndefined();
+    expect(buildSubnetListFilter(undefined, '', [])).toBeUndefined();
   });
 
   it('filters by name', () => {
-    expect(buildSubnetListFilter(undefined, 'web')).toBe('this.metadata.name.contains("web")');
+    expect(buildSubnetListFilter(undefined, 'web', [])).toBe('this.metadata.name.contains("web")');
   });
 
   it('filters by virtual network id', () => {
-    expect(buildSubnetListFilter(undefined, '', 'vn-1')).toBe(
-      'this.spec.virtual_network.id == "vn-1"',
+    expect(buildSubnetListFilter(undefined, '', ['vn-1'])).toBe(
+      'this.spec.virtual_network.id in ["vn-1"]',
     );
   });
 
@@ -48,14 +48,14 @@ describe('buildSubnetListFilter', () => {
       builder.field('metadata.project').isIn(['web-team']),
     ) as Parameters<typeof buildSubnetListFilter>[0];
 
-    expect(buildSubnetListFilter(projectFilter, 'web', 'vn-1')).toBe(
-      'this.metadata.project in ["web-team"] && this.metadata.name.contains("web") && this.spec.virtual_network.id == "vn-1"',
+    expect(buildSubnetListFilter(projectFilter, 'web', ['vn-1'])).toBe(
+      'this.metadata.project in ["web-team"] && this.metadata.name.contains("web") && this.spec.virtual_network.id in ["vn-1"]',
     );
   });
 
   it('escapes quotes in the network id', () => {
-    expect(buildSubnetListFilter(undefined, '', 'vn"1')).toBe(
-      'this.spec.virtual_network.id == "vn\\"1"',
+    expect(buildSubnetListFilter(undefined, '', ['vn"1'])).toBe(
+      'this.spec.virtual_network.id in ["vn\\"1"]',
     );
   });
 });

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 
@@ -109,6 +110,31 @@ var _ = Describe("Table renderer", func() {
 		return buffer.String()
 	}
 
+	renderBareMetalInstance := func(ctx context.Context, item proto.Message) string {
+		objectHelper := makeObjectHelper(item)
+		lookupHelper := makeLookupHelper()
+
+		helper := reflection.NewMockHelper(ctrl)
+		helper.EXPECT().
+			Lookup(objectHelper.String()).
+			Return(objectHelper).
+			AnyTimes()
+		helper.EXPECT().
+			Lookup(gomock.Any()).
+			Return(lookupHelper).
+			AnyTimes()
+
+		buffer := &bytes.Buffer{}
+		renderer, err := NewTableRenderer().
+			SetLogger(logger).
+			SetHelper(helper).
+			SetWriter(buffer).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(renderer.Render(ctx, []proto.Message{item})).To(Succeed())
+		return buffer.String()
+	}
+
 	It("Renders DiskImage metadata.name and ID in separate columns", func(ctx context.Context) {
 		items := []proto.Message{
 			publicv1.DiskImage_builder{
@@ -157,6 +183,52 @@ var _ = Describe("Table renderer", func() {
 		Entry("declared compatible", proto.Bool(true), "compatible", "incompatible"),
 		Entry("declared incompatible", proto.Bool(false), "incompatible", "not declared"),
 		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
+	)
+
+	DescribeTable("Renders the BareMetalInstance Secure Boot intention and provisioning request distinctly",
+		func(ctx context.Context, requested *bool, want string) {
+			item := publicv1.BareMetalInstance_builder{
+				Spec: publicv1.BareMetalInstanceSpec_builder{
+					SecureBoot: publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED,
+				}.Build(),
+				Status: publicv1.BareMetalInstanceStatus_builder{
+					SecureBootRequested: requested,
+				}.Build(),
+			}.Build()
+
+			output := renderBareMetalInstance(ctx, item)
+			Expect(output).To(ContainSubstring("SECURE BOOT INTENTION"))
+			Expect(output).To(ContainSubstring("PREFERRED"))
+			Expect(output).To(ContainSubstring("SECURE BOOT PROVISIONING REQUEST"))
+			Expect(output).To(MatchRegexp(`\s{2,}` + regexp.QuoteMeta(want) + `\s{2,}`))
+		},
+		Entry("requested", proto.Bool(true), "requested"),
+		Entry("not requested", proto.Bool(false), "not requested"),
+		Entry("not reported", nil, "not reported"),
+	)
+
+	DescribeTable("Renders the DiskImage boot volume minimum",
+		func(ctx context.Context, minimum *int32, want string) {
+			items := []proto.Message{
+				publicv1.DiskImage_builder{
+					Id:       "di-123",
+					Metadata: publicv1.Metadata_builder{Tenant: "shared"}.Build(),
+					Spec:     publicv1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: minimum}.Build(),
+				}.Build(),
+				privatev1.DiskImage_builder{
+					Id:       "di-123",
+					Metadata: privatev1.Metadata_builder{Tenant: "shared"}.Build(),
+					Spec:     privatev1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: minimum}.Build(),
+				}.Build(),
+			}
+			for _, item := range items {
+				output := renderDiskImage(ctx, item)
+				Expect(output).To(MatchRegexp(`(?m)^NAME.*\bMINIMUM_BOOT_VOLUME_SIZE_GIB[ \t]+TENANT[ \t]*$`))
+				Expect(output).To(MatchRegexp(`(?m)^di-123\b.*[ \t]+` + want + `[ \t]+shared[ \t]*$`))
+			}
+		},
+		Entry("renders a registered minimum", proto.Int32(30), "30"),
+		Entry("renders an unset minimum as a dash", nil, "-"),
 	)
 
 	Describe("DELETING column", func() {

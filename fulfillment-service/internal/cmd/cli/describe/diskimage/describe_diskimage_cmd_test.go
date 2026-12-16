@@ -66,6 +66,7 @@ var _ = Describe("Disk image rendering", func() {
 		Expect(output).To(ContainSubstring("fedora-41"))
 		Expect(output).To(ContainSubstring("REGISTRY"))
 		Expect(output).To(ContainSubstring("quay.io/containerdisks/fedora:41"))
+		Expect(output).NotTo(ContainSubstring("SHA-256 Digest:"))
 		Expect(output).To(ContainSubstring("LINUX"))
 		Expect(output).To(ContainSubstring(label))
 		Expect(output).To(ContainSubstring("AVAILABLE"))
@@ -74,6 +75,23 @@ var _ = Describe("Disk image rendering", func() {
 		Entry("arm64", publicv1.Architecture_ARCHITECTURE_ARM64, "arm64"),
 		Entry("s390x", publicv1.Architecture_ARCHITECTURE_S390X, "s390x"),
 	)
+
+	It("renders the registered HTTP URL and its digest", func() {
+		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		const sourceRef = "https://images.example.com/fedora.qcow2"
+		image := publicv1.DiskImage_builder{
+			Metadata: publicv1.Metadata_builder{Name: "http-url-image"}.Build(),
+			Spec: publicv1.DiskImageSpec_builder{
+				SourceType:   publicv1.SourceType_SOURCE_TYPE_HTTP_URL,
+				SourceRef:    sourceRef,
+				Sha256Digest: new(digest),
+			}.Build(),
+		}.Build()
+		output := formatDiskImage(image)
+		Expect(output).To(ContainSubstring("HTTP_URL"))
+		Expect(output).To(ContainSubstring(sourceRef))
+		Expect(output).To(MatchRegexp("(?m)^SHA-256 Digest: +" + digest + "$"))
+	})
 
 	It("strips enum prefixes", func() {
 		di := publicv1.DiskImage_builder{

@@ -252,16 +252,8 @@ spec:
   attachRequired: true
 CSIEOF
 
-  echo "Creating fake OSAC and Pure CSIDrivers (short-circuits driver installation in tests)..."
+  echo "Creating fake Pure CSIDriver (short-circuits operator installation in tests)..."
   kubectl apply -f - <<PURECSIEOF
-apiVersion: storage.k8s.io/v1
-kind: CSIDriver
-metadata:
-  name: csi.osac.openshift.io
-spec:
-  attachRequired: false
-  podInfoOnMount: false
----
 apiVersion: storage.k8s.io/v1
 kind: CSIDriver
 metadata:

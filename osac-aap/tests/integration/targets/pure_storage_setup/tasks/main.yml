@@ -1230,27 +1230,29 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-custom-default-5ce41e8a
+        name: pure-nfs-ps-custom-default
       register: _ps_custom_sc
       when: not (pure_test_skip_mock_calls | default(false) | bool)
 
-    - name: Assert StorageClass routes through the OSAC CSI datapath
+    - name: Assert StorageClass uses the pure_storage Portworx provisioner
       vars:
         _params: "{{ _ps_custom_sc.resources[0].parameters }}"
         _labels: "{{ _ps_custom_sc.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _ps_custom_sc.resources[0].provisioner == 'csi.osac.openshift.io'
-          - _params.tier == 'default'
-          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _ps_custom_sc.resources[0].provisioner == 'pxd.portworx.com'
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'ps-realm-custom::custom-nfs'
+          - _params.pure_nfs_policy == 'ps-realm-custom::custom-export'
+          - _labels['osac.openshift.io/tier'] == 'default'
           - _labels['osac.openshift.io/tenant'] == 'ps-custom'
         fail_msg: >-
-          Custom-named StorageClass is not routed through the OSAC datapath.
+          Custom-named StorageClass is not rendered by the pure_storage role.
           Got provisioner={{ _ps_custom_sc.resources[0].provisioner }},
           parameters={{ _params }}.
         success_msg: >-
-          Custom-named tenant routes through the OSAC CSI datapath; the custom
-          Realm names remain recorded in the hub Secret.
+          Custom-named tenant StorageClass carries the custom Realm names from
+          the hub Secret.
       when: not (pure_test_skip_mock_calls | default(false) | bool)
 
 
@@ -1349,7 +1351,7 @@
         kind: StorageClass
         name: "{{ item }}"
       loop:
-        - pure-nfs-ps-custom-default-5ce41e8a
+        - pure-nfs-ps-custom-default
       failed_when: false
 
     - name: Reset the mock FlashBlade for the next target

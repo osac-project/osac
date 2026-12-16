@@ -1314,14 +1314,20 @@ func (t *FilterTranslator) translateSelectJsonField(operandSql string, msgDesc p
 
 // Public ComputeInstance filters see the same registered volumes as public responses.
 func publicComputeInstanceVolumes(operandSQL string, field protoreflect.FieldDescriptor, testOnly bool) filterTranslatorResult {
-	sql := fmt.Sprintf(`nullif(jsonb_path_query_array(%s->'volumes', '$[*] ? (exists(@.volume_id) && @.volume_id != "")'), '[]'::jsonb)`, operandSQL)
+	registered := fmt.Sprintf(`jsonb_path_query_array(%s->'volumes', '$[*] ? (exists(@.volume_id) && @.volume_id != "")')`, operandSQL)
+	// An empty list is absent for has(), but remains a list in value expressions.
 	if testOnly {
 		return filterTranslatorResult{
-			sql: sql + " is not null", kind: filterTranslatorBooleanKind, precedence: filterTranslatorOtherPrecedence,
+			sql:        "nullif(" + registered + ", '[]'::jsonb) is not null",
+			kind:       filterTranslatorBooleanKind,
+			precedence: filterTranslatorOtherPrecedence,
 		}
 	}
 	return filterTranslatorResult{
-		sql: sql, kind: filterTranslatorJsonArrayKind, desc: field.Message(), precedence: filterTranslatorMaxPrecedence,
+		sql:        "coalesce(" + registered + ", '[]'::jsonb)",
+		kind:       filterTranslatorJsonArrayKind,
+		desc:       field.Message(),
+		precedence: filterTranslatorMaxPrecedence,
 	}
 }
 

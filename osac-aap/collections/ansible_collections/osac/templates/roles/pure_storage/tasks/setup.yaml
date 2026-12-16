@@ -542,12 +542,19 @@
                    'fsGroup': 65534} }}
 
     # ── Create per-tenant Portworx controller ──
+    # Gated on pure_storage_controller_enabled. With the shared csi-backends
+    # chart absent, the namespace and the ClusterRole this controller binds to
+    # do not exist, and a cluster-scoped binding to a missing role would leave
+    # the controller running with no permissions. A tenant without a controller
+    # keeps the pre-per-tenant behaviour: the target cluster's Portworx driver
+    # provisions, and the hub Secret records no controller endpoint.
     # Each controller gets its own identity. The Role is limited by
     # resourceNames to that tenant's px-pure-secret, so a compromised
     # controller cannot read another tenant's Realm credentials. The
     # namespace group binding for cluster-scoped resources lives in the
     # csi-backends chart.
     - name: Create a ServiceAccount for the tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -566,6 +573,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Bind the cluster-scoped ClusterRole to the tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -591,6 +599,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Create a Secret-scoped Role for the tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -614,6 +623,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Bind the Secret-scoped Role to the tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -640,6 +650,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Create px-pure-secret for tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -671,6 +682,7 @@
       no_log: true
 
     - name: Create Portworx controller Deployment for tenant
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -781,6 +793,7 @@
     # Egress is intentionally unrestricted: the management endpoint differs
     # per deployment and may be an IP, hostname or proxy.
     - name: Create a NetworkPolicy for the tenant controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -815,6 +828,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Create Service for Portworx controller
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s:
         state: present
         definition:
@@ -840,6 +854,7 @@
           kubeconfig: "{{ none }}"
 
     - name: Wait for Portworx controller to be ready
+      when: pure_storage_controller_enabled | bool
       kubernetes.core.k8s_info:
         api_version: apps/v1
         kind: Deployment
@@ -863,6 +878,7 @@
       delay: 2
 
     - name: Set CSI controller endpoint
+      when: pure_storage_controller_enabled | bool
       ansible.builtin.set_fact:
         _pure_csi_controller_endpoint: "{{ _pure_controller_name }}.{{ pure_storage_backends_namespace }}.svc:50051"
 
@@ -892,7 +908,7 @@
             mgmt_endpoint: "{{ _pure_mgmt_endpoint }}"
             nfs_endpoint: "{{ _pure_nfs_endpoint }}"
             storage_provider_type: "pure"
-            csi_controller_endpoint: "{{ _pure_csi_controller_endpoint }}"
+            csi_controller_endpoint: "{{ _pure_csi_controller_endpoint | default(omit, true) }}"
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"

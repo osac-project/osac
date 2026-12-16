@@ -44,6 +44,15 @@ pure_storage_config_namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE'
 
 # osac-csi-driver Pure controller resources (per-tenant controllers)
 pure_storage_backends_namespace: "osac-csi-backends"
+
+# Run one Pure controller per tenant on the hub. This requires the shared
+# csi-backends chart, because that chart owns both the osac-csi-backends
+# namespace and the osac-csi-backends-pure ClusterRole the per-tenant
+# ServiceAccount is bound to. While storage_provider_csi_backends_enabled is
+# off, setup creates no hub controller and records no controller endpoint, so
+# Pure behaves as it did before per-tenant controllers: the Portworx driver on
+# the target cluster is the only party that talks to the array.
+pure_storage_controller_enabled: "{{ _storage_provider_csi_backends_enabled | default(false) | bool }}"
 pure_storage_controller_service_account: "pure-vendor-sa"
 
 # ClusterRole the csi-backends chart creates for the Pure controllers (chart

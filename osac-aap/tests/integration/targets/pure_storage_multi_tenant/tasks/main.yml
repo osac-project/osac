@@ -154,6 +154,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     pure_storage_validate_certs: false
     tenant_namespace: tenant-a-ns
@@ -249,6 +253,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     pure_storage_validate_certs: false
     tenant_namespace: tenant-b-ns
@@ -426,6 +434,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
     storage_provider_tiers:

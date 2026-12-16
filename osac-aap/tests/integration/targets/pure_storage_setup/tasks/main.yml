@@ -203,6 +203,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
     storage_provider_action: setup
@@ -439,6 +443,10 @@
   gather_facts: false
 
   vars: &pure_setup_vars
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
     # The mock FlashBlade serves a self-signed certificate.
@@ -1030,6 +1038,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
     storage_provider_action: setup
@@ -1091,6 +1103,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
     # Custom names to test the flow
@@ -1262,6 +1278,10 @@
   gather_facts: false
 
   vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
     _pure_test_tenants:
       - ps-new
       - ps-roll

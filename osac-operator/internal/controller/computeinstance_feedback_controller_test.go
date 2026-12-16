@@ -260,7 +260,6 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mapped.GetAttempt()).To(Equal(int32(2)))
 			Expect(mapped.GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
 			Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.last_provisioning_failure"))
-			Expect(mock.lastUpdateMask.GetPaths()).NotTo(ContainElement("spec.disk_volume_ids"))
 			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
 			Expect(remote.GetStatus().GetLastProvisioningFailure().GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
 			obj.Status.LastProvisioningFailure = nil
@@ -938,6 +937,37 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		})
 	})
 
+	feedbackVolumes := func(bootID string) []*privatev1.ComputeInstanceVolume {
+		return []*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{
+				DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeId: bootID,
+			}.Build(),
+			privatev1.ComputeInstanceVolume_builder{
+				DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io",
+			}.Build(),
+		}
+	}
+
+	expectFeedbackVolumes := func(status *privatev1.ComputeInstanceStatus, bootID string) {
+		GinkgoHelper()
+		disks := status.GetVolumes()
+		Expect(disks).To(HaveLen(2))
+		Expect(disks[0].GetDiskKey()).To(Equal("boot"))
+		Expect(disks[0].GetVolumeId()).To(Equal(bootID))
+		Expect(disks[1].GetDiskKey()).To(Equal("disk-1"))
+		Expect(disks[1].GetVolumeId()).To(BeEmpty())
+		for _, disk := range disks {
+			Expect(disk.GetStorageClass()).To(Equal("local"))
+			Expect(disk.GetProvisioner()).To(Equal("topolvm.io"))
+		}
+		registrations := status.GetVolumeRegistration()
+		Expect(registrations).To(HaveLen(2))
+		Expect(registrations[0].GetDiskKey()).To(Equal("boot"))
+		Expect(registrations[0].GetState()).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
+		Expect(registrations[1].GetDiskKey()).To(Equal("disk-1"))
+		Expect(registrations[1].GetState()).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
+	}
+
 	Context("When reconciling a resource that is being deleted", func() {
 		BeforeEach(func() {
 			vm := &osacv1alpha1.ComputeInstance{
@@ -951,10 +981,15 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
+			vm.Spec.AdditionalDisks = []osacv1alpha1.DiskSpec{{SizeGiB: 10, StorageTier: "standard"}}
 			Expect(k8sClient.Create(ctx, vm)).To(Succeed())
 
 			// Set the phase to Deleting (as the main controller would do in handleDelete)
 			Expect(k8sClient.Get(ctx, typeNamespacedName, vm)).To(Succeed())
+			vm.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
+				{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"},
+				{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io"},
+			}
 			vm.Status.Phase = osacv1alpha1.ComputeInstancePhaseDeleting
 			Expect(k8sClient.Status().Update(ctx, vm)).To(Succeed())
 
@@ -967,10 +1002,8 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 					Id:   ciID,
 					Spec: &privatev1.ComputeInstanceSpec{},
 					Status: &privatev1.ComputeInstanceStatus{
-						State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
-						Volumes: []*privatev1.ComputeInstanceVolume{
-							privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-delete-feedback"}.Build(),
-						},
+						State:   privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
+						Volumes: feedbackVolumes("volume-delete-feedback"),
 						VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 							privatev1.ComputeInstanceVolumeRegistration_builder{
 								DiskKey: "boot",
@@ -1010,16 +1043,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
 			Expect(mockClient.lastUpdateLock).To(BeTrue())
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-delete-feedback"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()).To(HaveLen(2))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[0].GetDiskKey()).To(Equal("boot"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[0].GetState()).To(
-				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[1].GetDiskKey()).To(Equal("disk-1"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[1].GetState()).To(
-				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
+			expectFeedbackVolumes(mockClient.lastUpdate.GetStatus(), "volume-delete-feedback")
 		})
 
 		It("should signal and remove finalizer when it's the last one", func() {
@@ -1300,10 +1324,15 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
+			vm.Spec.AdditionalDisks = []osacv1alpha1.DiskSpec{{SizeGiB: 10, StorageTier: "standard"}}
 			Expect(k8sClient.Create(ctx, vm)).To(Succeed())
 			// Update status separately since Status is a subresource - need to get fresh copy
 			err := k8sClient.Get(ctx, typeNamespacedName, vm)
 			Expect(err).NotTo(HaveOccurred())
+			vm.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
+				{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"},
+				{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io"},
+			}
 			vm.Status.Phase = osacv1alpha1.ComputeInstancePhaseRunning
 			vm.Status.Conditions = []metav1.Condition{
 				{
@@ -1322,10 +1351,8 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 					Id:   ciID,
 					Spec: &privatev1.ComputeInstanceSpec{},
 					Status: &privatev1.ComputeInstanceStatus{
-						State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED,
-						Volumes: []*privatev1.ComputeInstanceVolume{
-							privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-feedback"}.Build(),
-						},
+						State:   privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED,
+						Volumes: feedbackVolumes("volume-feedback"),
 						VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 							privatev1.ComputeInstanceVolumeRegistration_builder{
 								DiskKey: "boot",
@@ -1395,15 +1422,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
 			Expect(mockClient.lastUpdateLock).To(BeTrue())
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-feedback"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()).To(HaveLen(2))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[0].GetDiskKey()).To(Equal("boot"))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[0].GetState()).To(
-				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
-			Expect(mockClient.lastUpdate.GetStatus().GetVolumeRegistration()[1].GetState()).To(
-				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
+			expectFeedbackVolumes(mockClient.lastUpdate.GetStatus(), "volume-feedback")
 
 			By("clearing private interface status when the VMI no longer reports it")
 			Expect(k8sClient.Get(ctx, typeNamespacedName, ci)).To(Succeed())

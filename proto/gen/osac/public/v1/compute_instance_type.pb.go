@@ -443,19 +443,17 @@ type ComputeInstanceSpec struct {
 	// parameter of integer type, the complete compute instance should be represented like this:
 	//
 	// ```json
-	//
-	//	{
-	//	  "spec": {
-	//	    "template": "123",
-	//	    "template_parameters": {
-	//	      "cpu_count": {
-	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//	        "value": 4
-	//	      }
-	//	    }
-	//	  }
-	//	}
-	//
+	// {
+	//   "spec": {
+	//     "template": "123",
+	//     "template_parameters": {
+	//       "cpu_count": {
+	//         "@type": "type.googleapis.com/google.protobuf.Int32Value",
+	//         "value": 4
+	//       }
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
@@ -490,12 +488,13 @@ type ComputeInstanceSpec struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//	{
-	//	  "spec": {
-	//	    "template": "123",
-	//	    "restart_requested_at": "2026-01-20T14:30:00Z"
-	//	  }
-	//	}
+	//    {
+	//      "spec": {
+	//        "template": "123",
+	//        "restart_requested_at": "2026-01-20T14:30:00Z"
+	//      }
+	//    }
+	//
 	RestartRequestedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=restart_requested_at,json=restartRequestedAt,proto3,oneof" json:"restart_requested_at,omitempty"`
 	// Boot disk configuration.
 	//
@@ -849,19 +848,17 @@ type ComputeInstanceSpec_builder struct {
 	// parameter of integer type, the complete compute instance should be represented like this:
 	//
 	// ```json
-	//
-	//	{
-	//	  "spec": {
-	//	    "template": "123",
-	//	    "template_parameters": {
-	//	      "cpu_count": {
-	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//	        "value": 4
-	//	      }
-	//	    }
-	//	  }
-	//	}
-	//
+	// {
+	//   "spec": {
+	//     "template": "123",
+	//     "template_parameters": {
+	//       "cpu_count": {
+	//         "@type": "type.googleapis.com/google.protobuf.Int32Value",
+	//         "value": 4
+	//       }
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
@@ -896,12 +893,13 @@ type ComputeInstanceSpec_builder struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//	{
-	//	  "spec": {
-	//	    "template": "123",
-	//	    "restart_requested_at": "2026-01-20T14:30:00Z"
-	//	  }
-	//	}
+	//    {
+	//      "spec": {
+	//        "template": "123",
+	//        "restart_requested_at": "2026-01-20T14:30:00Z"
+	//      }
+	//    }
+	//
 	RestartRequestedAt *timestamppb.Timestamp
 	// Boot disk configuration.
 	//
@@ -977,31 +975,31 @@ type ComputeInstanceStatus struct {
 	//
 	// For example, a running compute instance could be represented like this (when converted to JSON):
 	//
-	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	  },
-	//	  "status": {
-	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//	    "conditions": [
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:10:01+00:00"
-	//	      },
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:14:22+00:00"
-	//	      },
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:15:59+00:00"
-	//	      }
-	//	    ]
-	//	  }
-	//	}
+	//    {
+	//      "id": "123",
+	//      "spec": {
+	//      },
+	//      "status": {
+	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//        "conditions": [
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:10:01+00:00"
+	//          },
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:14:22+00:00"
+	//          },
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:15:59+00:00"
+	//          }
+	//        ]
+	//      }
+	//    }
 	//
 	// In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
 	// (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
@@ -1023,12 +1021,13 @@ type ComputeInstanceStatus struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//	{
-	//	  "status": {
-	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//	    "last_restarted_at": "2026-01-20T14:30:00Z"
-	//	  }
-	//	}
+	//    {
+	//      "status": {
+	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//        "last_restarted_at": "2026-01-20T14:30:00Z"
+	//      }
+	//    }
+	//
 	LastRestartedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_restarted_at,json=lastRestartedAt,proto3,oneof" json:"last_restarted_at,omitempty"`
 	// External IP address attached to the compute instance.
 	ExternalIpAddress string `protobuf:"bytes,5,opt,name=external_ip_address,json=externalIpAddress,proto3" json:"external_ip_address,omitempty"`
@@ -1324,31 +1323,31 @@ type ComputeInstanceStatus_builder struct {
 	//
 	// For example, a running compute instance could be represented like this (when converted to JSON):
 	//
-	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	  },
-	//	  "status": {
-	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//	    "conditions": [
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:10:01+00:00"
-	//	      },
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:14:22+00:00"
-	//	      },
-	//	      {
-	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:15:59+00:00"
-	//	      }
-	//	    ]
-	//	  }
-	//	}
+	//    {
+	//      "id": "123",
+	//      "spec": {
+	//      },
+	//      "status": {
+	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//        "conditions": [
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:10:01+00:00"
+	//          },
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:14:22+00:00"
+	//          },
+	//          {
+	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
+	//            "status": "CONDITION_STATUS_TRUE",
+	//            "last_transition_time": "2025-03-12 20:15:59+00:00"
+	//          }
+	//        ]
+	//      }
+	//    }
 	//
 	// In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
 	// (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
@@ -1370,12 +1369,13 @@ type ComputeInstanceStatus_builder struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//	{
-	//	  "status": {
-	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//	    "last_restarted_at": "2026-01-20T14:30:00Z"
-	//	  }
-	//	}
+	//    {
+	//      "status": {
+	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//        "last_restarted_at": "2026-01-20T14:30:00Z"
+	//      }
+	//    }
+	//
 	LastRestartedAt *timestamppb.Timestamp
 	// External IP address attached to the compute instance.
 	ExternalIpAddress string

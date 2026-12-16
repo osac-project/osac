@@ -1,0 +1,90 @@
+/*
+Copyright 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package computeinstance
+
+import (
+	"context"
+	"strconv"
+
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
+
+func (t *task) prepareDiskStorageHandoff(
+	ctx context.Context,
+	object *osacv1alpha1.ComputeInstance,
+) (osacv1alpha1.ComputeInstanceDiskStoragePhase, bool, error) {
+	if object == nil && t.computeInstance.GetStatus().GetDiskStorageRouting() {
+		return osacv1alpha1.ComputeInstanceDiskStorageResolving, true, nil
+	}
+	if object == nil || object.Spec.DiskStoragePhase == "" {
+		ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
+		return "", ready, err
+	}
+	if object.Spec.DiskStoragePhase == osacv1alpha1.ComputeInstanceDiskStorageReady {
+		return osacv1alpha1.ComputeInstanceDiskStorageReady, true, nil
+	}
+	if !t.computeInstance.GetStatus().GetDiskStorageRouting() ||
+		!diskStorageAcknowledged(t.computeInstance, object.Status.DiskStorage) {
+		return osacv1alpha1.ComputeInstanceDiskStorageResolving, true, nil
+	}
+	if hasDirectDriverDisks(t.computeInstance) {
+		ready, err := t.reconcileDiskRegistrationForWorkload(ctx, true)
+		if err != nil || !ready {
+			return osacv1alpha1.ComputeInstanceDiskStorageResolving, false, err
+		}
+	}
+	return osacv1alpha1.ComputeInstanceDiskStorageReady, true, nil
+}
+
+func diskStorageAcknowledged(
+	instance *privatev1.ComputeInstance,
+	disks map[string]osacv1alpha1.ComputeInstanceDiskStorage,
+) bool {
+	report := instance.GetStatus().GetDiskStorage()
+	diskCount := 1 + len(instance.GetSpec().GetAdditionalDisks().GetItems())
+	if len(report) != diskCount || len(disks) != diskCount {
+		return false
+	}
+	for index := range diskCount {
+		key := "boot"
+		if index > 0 {
+			key = "disk-" + strconv.Itoa(index)
+		}
+		disk := disks[key]
+		if disk.StorageClass == "" || disk.Provisioner == "" ||
+			report[key].GetStorageClass() != disk.StorageClass ||
+			report[key].GetProvisioner() != disk.Provisioner {
+			return false
+		}
+	}
+	return true
+}
+
+func computeInstanceUsesCSIDisk(instance *privatev1.ComputeInstance, key string) bool {
+	return instance.GetStatus().GetDiskStorageRouting() &&
+		instance.GetStatus().GetDiskStorage()[key].GetProvisioner() == osacv1alpha1.OSACCSIProvisioner
+}
+
+func hasDirectDriverDisks(instance *privatev1.ComputeInstance) bool {
+	for _, disk := range instance.GetStatus().GetDiskStorage() {
+		if disk.GetProvisioner() != osacv1alpha1.OSACCSIProvisioner {
+			return true
+		}
+	}
+	return false
+}

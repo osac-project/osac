@@ -6,7 +6,7 @@
     - ../../../common_vars.yml
 
   tasks:
-    - name: Read ComputeInstance fixture and add out-of-order disk IDs
+    - name: Read ComputeInstance fixture and add direct and CSI disks
       ansible.builtin.set_fact:
         test_compute_instance: >-
           {{
@@ -15,13 +15,12 @@
                 {
                   'spec': {
                     'diskVolumeIDs': {
-                      'disk-2': 'volume-data-2',
                       'boot': 'volume-boot',
                       'disk-1': 'volume-data-1'
                     },
                     'additionalDisks': [
                       {'sizeGiB': 10, 'storageTier': 'local'},
-                      {'sizeGiB': 20, 'storageTier': 'local'}
+                      {'sizeGiB': 20, 'storageTier': 'csi'}
                     ]
                   }
                 },
@@ -33,6 +32,7 @@
       ansible.builtin.set_fact:
         osac_job_vars:
           resource: "{{ test_compute_instance }}"
+          csi_disk_keys: [disk-2]
           vm_network:
             namespace: test-subnet
             networks: [{name: default, pod: {}}]
@@ -42,6 +42,8 @@
         tenant_storage_class_storage_classes:
           - name: "test-storage-class"
             tier: "local"
+          - name: "osac-csi-storage-class"
+            tier: "csi"
         create_step_wait_annotate_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
@@ -134,11 +136,11 @@
               - disk_2_data_volume.resources[0].metadata.namespace == 'test-subnet'
               - disk_2_data_volume.resources[0].metadata.labels[compute_instance_label] == 'test-vm'
               - disk_2_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
-              - disk_2_data_volume.resources[0].metadata.annotations['osac.openshift.io/storage-volume-id'] == 'volume-data-2'
+              - "'osac.openshift.io/storage-volume-id' not in disk_2_data_volume.resources[0].metadata.annotations"
               - disk_2_data_volume.resources[0].metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
               - "'osac.openshift.io/owner-reference' not in disk_2_data_volume.resources[0].metadata.annotations"
               - disk_2_data_volume.resources[0].spec.source.blank == {}
-              - disk_2_data_volume.resources[0].spec.pvc.storageClassName == 'test-storage-class'
+              - disk_2_data_volume.resources[0].spec.pvc.storageClassName == 'osac-csi-storage-class'
               - disk_2_data_volume.resources[0].spec.pvc.resources.requests.storage == '20Gi'
               - disk_2_data_volume.resources[0].spec.pvc.accessModes == ['ReadWriteOnce']
       always:

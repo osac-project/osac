@@ -114,6 +114,13 @@ spec:
                 x-kubernetes-validations:
                 - message: bootDisk is immutable
                   rule: self == oldSelf
+              diskStoragePhase:
+                description: DiskStoragePhase coordinates storage resolution and registration
+                  with Fulfillment.
+                enum:
+                - Resolving
+                - Ready
+                type: string
               diskVolumeIDs:
                 additionalProperties:
                   type: string
@@ -394,10 +401,32 @@ spec:
                   - type
                   type: object
                 type: array
+              csiVolumeIDs:
+                additionalProperties:
+                  type: string
+                description: CSIVolumeIDs records the Fulfillment IDs observed on
+                  bound OSAC CSI PersistentVolumes.
+                type: object
               desiredConfigVersion:
                 description: DesiredConfigVersion is the version (hash) of the desired
                   configuration of the ComputeInstance
                 type: string
+              diskStorage:
+                additionalProperties:
+                  description: ComputeInstanceDiskStorage describes the StorageClass
+                    selected for a VM disk.
+                  properties:
+                    provisioner:
+                      type: string
+                    storageClass:
+                      type: string
+                  required:
+                  - provisioner
+                  - storageClass
+                  type: object
+                description: DiskStorage maps stable disk keys to classes observed
+                  on the workload cluster.
+                type: object
               externalIPAddress:
                 description: |-
                   ExternalIPAddress is the external IP address attached to this instance via an ExternalIPAttachment.

@@ -1143,6 +1143,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		hubClient := fake.NewClientBuilder().
 			WithScheme(scheme).
+			WithStatusSubresource(&osacv1alpha1.ComputeInstance{}).
 			WithObjects(objects...).
 			WithInterceptorFuncs(interceptors).
 			Build()
@@ -1190,6 +1191,81 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			computeInstance: instance,
 		}, computeClient, volumesClient
 	}
+
+	It("publishes a mixed workload only after its resolved routes are reported and direct disks registered", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		instance := newInstance()
+		instance.GetStatus().SetDiskStorageRouting(true)
+		instance.GetSpec().GetAdditionalDisks().SetItems(instance.GetSpec().GetAdditionalDisks().GetItems()[:1])
+		volumesClient := &registrationVolumesClient{}
+		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
+			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
+		}
+		f, stored, hub := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		reconcile := func() {
+			Expect(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		}
+		loadCR := func() *osacv1alpha1.ComputeInstance {
+			resources := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hub.List(context.Background(), resources)).To(Succeed())
+			Expect(resources.Items).To(HaveLen(1))
+			return &resources.Items[0]
+		}
+		reconcile()
+		cr := loadCR()
+		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+		Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
+		reconcile()
+		Expect(volumesClient.createRequests).To(BeEmpty())
+
+		cr = loadCR()
+		cr.Status.DiskStorage = map[string]osacv1alpha1.ComputeInstanceDiskStorage{
+			"boot":   {StorageClass: "local", Provisioner: "topolvm.io"},
+			"disk-1": {StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		}
+		Expect(hub.Status().Update(context.Background(), cr)).To(Succeed())
+		reconcile()
+		Expect(volumesClient.createRequests).To(BeEmpty())
+		stored.object.GetStatus().SetDiskStorage(map[string]*privatev1.ComputeInstanceDiskStorage{
+			"boot":   privatev1.ComputeInstanceDiskStorage_builder{StorageClass: "local", Provisioner: "topolvm.io"}.Build(),
+			"disk-1": privatev1.ComputeInstanceDiskStorage_builder{StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
+		})
+
+		reconcile()
+		cr = loadCR()
+		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageReady))
+		Expect(cr.Spec.DiskVolumeIDs).To(Equal(map[string]string{"boot": "volume-boot"}))
+		Expect(volumesClient.createRequests).To(HaveLen(1))
+		stored.object.GetStatus().SetVolumes(append(stored.object.GetStatus().GetVolumes(),
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-csi"}.Build()))
+		reconcile()
+		Expect(loadCR().Spec.DiskVolumeIDs).To(Equal(map[string]string{"boot": "volume-boot"}))
+		Expect(volumesClient.createRequests).To(HaveLen(1))
+
+		boot := registrationTestVolume(volumesClient.createRequests[0], "volume-boot", "system")
+		deleted := false
+		deletion := &volumeCleanupTestClient{
+			get: func(_ context.Context, req *privatev1.VolumesGetRequest) (*privatev1.VolumesGetResponse, error) {
+				Expect(req.GetId()).To(Equal("volume-boot"))
+				if deleted {
+					return nil, status.Error(codes.NotFound, "deleted")
+				}
+				return privatev1.VolumesGetResponse_builder{Object: boot}.Build(), nil
+			},
+			delete: func(_ context.Context, req *privatev1.VolumesDeleteRequest) (*privatev1.VolumesDeleteResponse, error) {
+				Expect(req.GetId()).To(Equal("volume-boot"))
+				deleted = true
+				return &privatev1.VolumesDeleteResponse{}, nil
+			},
+		}
+		f.volumesClient = deletion
+		cleanup := &task{r: f, computeInstance: stored.object}
+		released := false
+		Expect(cleanup.releaseFinalizerAfterVolumeCleanup(context.Background(), func() { released = true })).To(Succeed())
+		Expect(released).To(BeTrue())
+		Expect(deletion.deleteRequests).To(HaveLen(1))
+	})
 
 	It("reads the parent once after the last resolution write", func() {
 		registrationTask, computeClient, _ := newWorkloadRegistrationTask()

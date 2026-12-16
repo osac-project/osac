@@ -794,7 +794,46 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 	GinkgoHelper()
 	instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), spec)
 	Expect(err).NotTo(HaveOccurred())
+
+	// The service-only deployment has no operator. Supply the report the operator would
+	// post so these specs exercise registration and cleanup through the real private API.
+	client := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
+	Eventually(func(g Gomega) {
+		objects := &osacv1alpha1.ComputeInstanceList{}
+		g.Expect(tool.KubeClient().List(ctx, objects, crclient.MatchingLabels{
+			labels.ComputeInstanceUuid: instance.GetId(),
+		})).To(Succeed())
+		g.Expect(objects.Items).To(HaveLen(1))
+		cr := &objects.Items[0]
+		g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+		report := directDriverDiskRegistrationReport(len(cr.Spec.AdditionalDisks))
+		cr.Status.DiskStorage = make(map[string]osacv1alpha1.ComputeInstanceDiskStorage, len(report))
+		for key, disk := range report {
+			cr.Status.DiskStorage[key] = osacv1alpha1.ComputeInstanceDiskStorage{
+				StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
+			}
+		}
+		g.Expect(tool.KubeClient().Status().Update(ctx, cr)).To(Succeed())
+		current, getErr := getDiskRegistrationComputeInstance(ctx, client, instance.GetId())
+		g.Expect(getErr).NotTo(HaveOccurred())
+		current.GetStatus().SetDiskStorage(report)
+		_, updateErr := client.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+			Object: current, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.disk_storage"}},
+		}.Build())
+		g.Expect(updateErr).NotTo(HaveOccurred())
+	}, time.Minute, time.Second).Should(Succeed())
 	return instance
+}
+
+func directDriverDiskRegistrationReport(additional int) map[string]*privatev1.ComputeInstanceDiskStorage {
+	route := privatev1.ComputeInstanceDiskStorage_builder{
+		StorageClass: "record-test", Provisioner: "test.osac.io/native",
+	}.Build()
+	report := map[string]*privatev1.ComputeInstanceDiskStorage{"boot": route}
+	for index := 1; index <= additional; index++ {
+		report[fmt.Sprintf("disk-%d", index)] = route
+	}
+	return report
 }
 
 // The deployed controller sees the noncanonical Hub and stops before disk
@@ -831,8 +870,11 @@ func createIsolatedDiskRegistrationInstance(
 				Tenant:     usersGroup,
 				Finalizers: []string{finalizers.Controller},
 			}.Build(),
-			Spec:   spec,
-			Status: privatev1.ComputeInstanceStatus_builder{Hub: diskRegistrationIsolationHubID}.Build(),
+			Spec: spec,
+			Status: privatev1.ComputeInstanceStatus_builder{
+				Hub:         diskRegistrationIsolationHubID,
+				DiskStorage: directDriverDiskRegistrationReport(len(spec.GetAdditionalDisks().GetItems())),
+			}.Build(),
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())

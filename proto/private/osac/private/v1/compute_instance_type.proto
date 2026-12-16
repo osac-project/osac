@@ -347,6 +347,19 @@ message ComputeInstanceStatus {
     },
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
+
+  // The StorageClass and provisioner selected for each disk key.
+  map<string, ComputeInstanceDiskStorage> disk_storage = 17 [(cleanapi.field).private = true];
+
+  // Selects registration by disk_storage for instances using the storage handoff.
+  bool disk_storage_routing = 18 [(cleanapi.field).private = true];
+}
+
+message ComputeInstanceDiskStorage {
+  option (cleanapi.message).private = true;
+
+  string storage_class = 1;
+  string provisioner = 2;
 }
 
 // Addresses for one guest-facing VM interface.

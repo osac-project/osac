@@ -12,8 +12,10 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
-  Flex,
-  FlexItem,
+  Dropdown,
+  DropdownItem,
+  DropdownList,
+  MenuToggle,
   Stack,
   StackItem,
   Tooltip,
@@ -47,6 +49,7 @@ export const SecurityGroupDetailPage = () => {
   const { id = '' } = useParams<{ id: string }>();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
 
   const { data: securityGroupResponse, isLoading, error } = useGetResource(SecurityGroups, { id });
   const sg = securityGroupResponse?.object;
@@ -92,40 +95,55 @@ export const SecurityGroupDetailPage = () => {
         </Breadcrumb>
       }
       actions={
-        <Flex spaceItems={{ default: 'spaceItemsSm' }} flexWrap={{ default: 'wrap' }}>
-          <FlexItem>
-            {editingDisabledReason ? (
-              <Tooltip content={editingDisabledReason}>
-                <Button variant="primary" isAriaDisabled>
-                  {t('Edit rules')}
-                </Button>
-              </Tooltip>
-            ) : (
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (canEditRules) {
-                    setShowEditModal(true);
-                  }
-                }}
-              >
-                {t('Edit rules')}
-              </Button>
-            )}
-          </FlexItem>
-          <FlexItem>
-            <DeleteResourceButton
-              showIcon
-              canDelete={canDelete}
-              disabledReason={deleteDisabledReason}
+        <Dropdown
+          isOpen={actionsOpen}
+          onOpenChange={setActionsOpen}
+          toggle={(ref) => (
+            <MenuToggle
+              ref={ref}
+              variant="secondary"
+              isExpanded={actionsOpen}
+              onClick={() => setActionsOpen((open) => !open)}
+            >
+              {t('Actions')}
+            </MenuToggle>
+          )}
+          popperProps={{ position: 'right' }}
+        >
+          <DropdownList>
+            <DropdownItem
+              isAriaDisabled={!canEditRules}
               onClick={() => {
-                if (canDelete) {
-                  setShowDeleteModal(true);
+                if (!canEditRules) {
+                  return;
                 }
+                setShowEditModal(true);
+                setActionsOpen(false);
+              }}
+            >
+              {editingDisabledReason ? (
+                <Tooltip content={editingDisabledReason}>
+                  <span>{t('Edit rules')}</span>
+                </Tooltip>
+              ) : (
+                t('Edit rules')
+              )}
+            </DropdownItem>
+            <DeleteResourceButton
+              isDropdown
+              value="delete"
+              canDelete={canDelete}
+              description={deleteDisabledReason}
+              onClick={() => {
+                if (!canDelete) {
+                  return;
+                }
+                setShowDeleteModal(true);
+                setActionsOpen(false);
               }}
             />
-          </FlexItem>
-        </Flex>
+          </DropdownList>
+        </Dropdown>
       }
     >
       <ListPageBody isLoading={isLoading} error={error}>

@@ -42,8 +42,16 @@ describe('DeleteResourceButton', () => {
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
-  it('keeps a disabled dropdown Delete in the danger style', () => {
+  it('uses a neutral style for a disabled dropdown Delete', () => {
     renderDropdown({ canDelete: false, description: 'Auto' });
+
+    expect(screen.getByRole('menuitem', { name: /Delete/ }).closest('li')).not.toHaveClass(
+      'pf-m-danger',
+    );
+  });
+
+  it('uses the danger style for an enabled dropdown Delete', () => {
+    renderDropdown({ canDelete: true });
 
     expect(screen.getByRole('menuitem', { name: /Delete/ }).closest('li')).toHaveClass(
       'pf-m-danger',

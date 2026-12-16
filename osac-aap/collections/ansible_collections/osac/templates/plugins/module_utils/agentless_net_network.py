@@ -510,6 +510,36 @@ def delete_uplink(namespace: str, host_interface: str) -> bool:
     return changed
 
 
+def move_chain_hook(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    insertion: int,
+    *,
+    namespace: str | None = None,
+) -> None:
+    """Move an existing parent-chain jump in one no-flush transaction.
+
+    The delete and the insert run as one ``iptables-restore --noflush``
+    transaction, so a rejected transaction leaves the live hook in place
+    instead of removing it. ``insertion`` is 1-based, matching
+    ``iptables -I``.
+    """
+    command = ["iptables-restore", "--noflush"]
+    if namespace is not None:
+        command = ["ip", "netns", "exec", namespace, *command]
+    runner(
+        command,
+        input_text=(
+            f"*{table}\n"
+            f"-D {parent_chain} -j {chain}\n"
+            f"-I {parent_chain} {insertion} -j {chain}\n"
+            "COMMIT\n"
+        ),
+    )
+
+
 def ensure_shared_chain(
     runner: Callable[..., Any],
     table: str,
@@ -553,9 +583,15 @@ def ensure_shared_chain(
     elif parent_rules.index(hook) != insertion - 1:
         remaining = [rule for rule in parent_rules if rule != hook]
         insertion = insertion_index(remaining)
-        runner([*prefix, "-D", parent_chain, *hook])
+        move_chain_hook(
+            runner,
+            table,
+            parent_chain,
+            chain,
+            insertion,
+            namespace=namespace,
+        )
         changed = True
-        runner([*prefix, "-I", parent_chain, str(insertion), *hook])
 
     chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
     returns = [index for index, rule in enumerate(chain_rules) if rule == ["-j", "RETURN"]]

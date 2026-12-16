@@ -22,9 +22,11 @@ OWNER_COMMENT = re.compile(
 )
 
 
-def _run(command: list[str], *, check: bool = True):
+def _run(
+    command: list[str], *, check: bool = True, input_text: str | None = None
+):
     try:
-        return network.run_command(command, check=check)
+        return network.run_command(command, check=check, input_text=input_text)
     except network.NetworkCommandError as error:
         raise NATGatewayProviderError(str(error)) from error
 

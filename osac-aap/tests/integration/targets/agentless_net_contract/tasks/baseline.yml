@@ -602,7 +602,7 @@
               - _saved.phase == 'ready'
               - _saved.entry.uid == agentless_net_contract_management_eia.id
               - _saved.entry.external_ip_uid == agentless_net_contract_eip_id
-              - _saved.entry.provider.host_name == 'network-node'
+              - _saved.entry.provider.host_name == 'localhost'
               - _saved.entry.provider.host_interface == 'mgmt0'
               - _saved.entry.provider.external_interface == 'eth0'
               - _saved.entry.provider.tenant_interfaces == []

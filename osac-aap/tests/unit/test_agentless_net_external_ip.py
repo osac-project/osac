@@ -769,14 +769,14 @@ def test_resolve_management_egress_rejects_a_local_destination(monkeypatch):
         external_ip.resolve_management_egress(MANAGEMENT_VIP)
 
 
-def test_resolve_management_egress_rejects_multipath_across_interfaces(monkeypatch):
+def test_resolve_management_egress_rejects_nexthops_across_interfaces(monkeypatch):
     def run(command, check=True):
         return SimpleNamespace(
             returncode=0,
             stdout=json.dumps(
                 [
                     {
-                        "multipath": [
+                        "nexthops": [
                             {"dev": "eth1", "gateway": "192.0.2.1"},
                             {"dev": "eth2", "gateway": "192.0.2.2"},
                         ]
@@ -791,14 +791,14 @@ def test_resolve_management_egress_rejects_multipath_across_interfaces(monkeypat
         external_ip.resolve_management_egress(MANAGEMENT_VIP)
 
 
-def test_resolve_management_egress_accepts_multipath_on_one_interface(monkeypatch):
+def test_resolve_management_egress_accepts_nexthops_on_one_interface(monkeypatch):
     def run(command, check=True):
         return SimpleNamespace(
             returncode=0,
             stdout=json.dumps(
                 [
                     {
-                        "multipath": [
+                        "nexthops": [
                             {"dev": "eth1", "gateway": "192.0.2.1"},
                             {"dev": "eth1", "gateway": "192.0.2.2"},
                         ]
@@ -944,7 +944,7 @@ def test_resolve_management_egress_rejects_a_blackhole_nexthop(monkeypatch):
             )
         return SimpleNamespace(
             returncode=0,
-            stdout=json.dumps([{"id": 9, "blackhole": True}]),
+            stdout=json.dumps([{"id": 9, "blackhole": None}]),
         )
 
     monkeypatch.setattr(external_ip, "_run", run)

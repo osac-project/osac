@@ -35,9 +35,11 @@ OWNER_COMMENT = re.compile(
 )
 
 
-def _run(command: list[str], *, check: bool = True):
+def _run(
+    command: list[str], *, check: bool = True, input_text: str | None = None
+):
     try:
-        return network.run_command(command, check=check)
+        return network.run_command(command, check=check, input_text=input_text)
     except network.NetworkCommandError as error:
         raise ExternalIPProviderError(str(error)) from error
 
@@ -667,7 +669,7 @@ def _management_nexthop_devices(nhid: Any) -> set[str]:
     if len(entries) != 1 or entries[0].get("id") != nhid:
         raise ExternalIPProviderError("management nexthop lookup is ambiguous")
     nexthop = entries[0]
-    if nexthop.get("blackhole"):
+    if "blackhole" in nexthop:
         raise ExternalIPProviderError("management route egress is a blackhole")
     devices: set[str] = set()
     group = nexthop.get("group")
@@ -702,9 +704,9 @@ def resolve_management_egress(vip: str) -> str:
         raise ExternalIPProviderError("management route lookup is ambiguous")
     route = entries[0]
     devices: set[str] = set()
-    multipath = route.get("multipath")
-    if isinstance(multipath, list):
-        for hop in multipath:
+    nexthops = route.get("nexthops")
+    if isinstance(nexthops, list):
+        for hop in nexthops:
             if not isinstance(hop, dict) or not isinstance(hop.get("dev"), str) or not hop["dev"]:
                 raise ExternalIPProviderError("management route is ambiguous")
             devices.add(hop["dev"])

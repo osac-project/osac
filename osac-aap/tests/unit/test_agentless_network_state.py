@@ -773,7 +773,7 @@ def test_conntrack_insert_uses_chain_before_position(tmp_path, monkeypatch):
     monkeypatch.setattr(agentless_net_state, "configure_uplink", lambda *args: False)
     monkeypatch.setattr(agentless_net_state, "ensure_ipv4_forwarding", lambda *args: False)
     monkeypatch.setattr(agentless_net_state, "_ensure_host_forwarding_isolation", lambda *args: False)
-    monkeypatch.setattr(agentless_net_state, "_verify_virtual_network", lambda *args: None)
+    monkeypatch.setattr(agentless_net_state, "_verify_virtual_network", lambda *args, **kwargs: None)
 
     def iptables(command, check=True):
         commands.append(command.copy())
@@ -848,6 +848,129 @@ def test_host_forwarding_drop_insertion_has_valid_iptables_argument_order(monkey
     ]
 
 
+def test_final_host_isolation_check_shares_one_firewall_lock_hold(
+    tmp_path, monkeypatch
+):
+    """The final FORWARD listing and its hooked-chain read observe one
+    firewall state; the namespace checks stay outside the lock."""
+    lock_path = tmp_path / "firewall.lock"
+    lock_state = {"held": False}
+    observed = []
+
+    @contextlib.contextmanager
+    def recording_lock(path):
+        lock_state["held"] = True
+        observed.append(("acquire", (), True))
+        try:
+            yield
+        finally:
+            lock_state["held"] = False
+            observed.append(("release", (), False))
+
+    monkeypatch.setattr(agentless_net_state, "_locked_path", recording_lock)
+
+    interface_pattern = f"{agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    host_forward = "\n".join(
+        [
+            "-P FORWARD ACCEPT",
+            "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+            f"-A FORWARD -i {interface_pattern} -j DROP",
+            f"-A FORWARD -o {interface_pattern} -j DROP",
+        ]
+    ) + "\n"
+
+    def run(command, check=True, input_text=None):
+        observed.append(("command", tuple(command), lock_state["held"]))
+        if command == ["iptables", "-w", "-t", "filter", "-S", "FORWARD"]:
+            return subprocess.CompletedProcess(
+                command, 0, stdout=host_forward, stderr=""
+            )
+        if command[-2:] == ["-S", "FORWARD"]:
+            return subprocess.CompletedProcess(
+                command, 0, stdout="-P FORWARD ACCEPT\n", stderr=""
+            )
+        if "sysctl" in command:
+            return subprocess.CompletedProcess(command, 0, stdout="1\n", stderr="")
+        if "-C" in command:
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(agentless_net_state, "_run", run)
+
+    entry = ensure_virtual_network(store_for(tmp_path), UID_ONE, "10.0.0.0/16")
+    monkeypatch.setattr(
+        agentless_net_state, "_ensure_host_forwarding_isolation", lambda: False
+    )
+    monkeypatch.setattr(
+        agentless_net_state, "ensure_veth_pair", lambda *args, **kwargs: False
+    )
+    monkeypatch.setattr(agentless_net_state, "configure_uplink", lambda *args: False)
+    monkeypatch.setattr(
+        agentless_net_state, "ensure_ipv4_forwarding", lambda *args: False
+    )
+    monkeypatch.setattr(
+        agentless_net_state, "namespace_exists", lambda _namespace: True
+    )
+    monkeypatch.setattr(
+        agentless_net_state,
+        "link_details",
+        lambda _namespace, _interface: {
+            "ifalias": f"osac-vn:{entry['uid']}",
+            "flags": ["UP"],
+        },
+    )
+    monkeypatch.setattr(
+        agentless_net_state, "_address_present", lambda *args: True
+    )
+    monkeypatch.setattr(
+        agentless_net_state, "_default_route_present", lambda *args: True
+    )
+
+    def management_chain_check():
+        observed.append(("mgmt-verify", (), lock_state["held"]))
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        management_chain_check,
+    )
+
+    agentless_net_state.reconcile_virtual_network(
+        entry, firewall_lock_path=lock_path
+    )
+
+    mgmt_index = next(
+        index for index, event in enumerate(observed) if event[0] == "mgmt-verify"
+    )
+    assert observed[mgmt_index] == ("mgmt-verify", (), True)
+    acquire_index = max(
+        index
+        for index, event in enumerate(observed[:mgmt_index])
+        if event[0] == "acquire"
+    )
+    release_index = min(
+        index
+        for index, event in enumerate(observed)
+        if event[0] == "release" and index > acquire_index
+    )
+    assert mgmt_index < release_index
+    # One hold covers exactly the host FORWARD listing and the checked
+    # hooked-chain read -- no namespace command runs inside it.
+    assert observed[acquire_index : release_index + 1] == [
+        ("acquire", (), True),
+        ("command", ("iptables", "-w", "-t", "filter", "-S", "FORWARD"), True),
+        ("mgmt-verify", (), True),
+        ("release", (), False),
+    ]
+    namespace_commands = [
+        event
+        for event in observed
+        if event[0] == "command" and event[1][:3] == ("ip", "netns", "exec")
+    ]
+    assert namespace_commands
+    assert all(event[2] is False for event in namespace_commands)
+
+
 def _stateful_forward_runner(rules, commands, links=None, restore_failures=None):
     """Fake iptables that honors insertion positions, stdin transactions,
     and link listings. A transaction whose insert names a chain in
@@ -860,6 +983,7 @@ def _stateful_forward_runner(rules, commands, links=None, restore_failures=None)
                 command, 0, stdout=json.dumps(links or []), stderr=""
             )
         if command[0] == "iptables-restore":
+            assert "--noflush" in command
             applied = []
             ok = True
             for line in (input_text or "").splitlines():
@@ -4731,6 +4855,27 @@ def test_management_attach_reconcile_failure_keeps_the_claim_and_converges(
             UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
         )
 
+    # A pending ready transition reports changed in check mode without
+    # driving the provider or writing state.
+    predicted, predicted_changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+        check_mode=True,
+    )
+    assert predicted_changed is True
+    assert predicted["phase"] == "provisioning"
+    assert [event[0] for event in events] == ["preflight", "reconcile", "preflight"]
+    assert (
+        store.get_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+        )["phase"]
+        == "provisioning"
+    )
+
     monkeypatch.setattr(
         agentless_net_state.agentless_net_external_ip,
         "reconcile_management_external_ip_attachment",
@@ -4747,6 +4892,19 @@ def test_management_attach_reconcile_failure_keeps_the_claim_and_converges(
     assert changed is True
     assert ready["phase"] == "ready"
     assert ready["provider"] == saved["provider"]
+
+    # A converged ready row reports unchanged in check mode.
+    converged, converged_changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+        check_mode=True,
+    )
+    assert converged_changed is False
+    assert converged["phase"] == "ready"
 
 
 def test_management_attach_rejects_tenant_contexts(tmp_path, monkeypatch):

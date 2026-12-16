@@ -25,6 +25,7 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_netwo
     ensure_ipv4_forwarding,
     ensure_veth_pair,
     link_details,
+    move_chain_hook,
     NetworkCommandError,
     namespace_exists,
     parse_canonical_ipv4_network,
@@ -3965,7 +3966,7 @@ class StateStore:
                     self._require_new_attachment_row(
                         connection, requested, existing=existing
                     )
-                return requested, existing is None
+                return requested, existing is None or existing["phase"] != "ready"
 
             if existing is None:
                 self.prepare_management_attachment_state()
@@ -5024,16 +5025,10 @@ def _reposition_forward_hook(
 ) -> None:
     """Move a FORWARD chain hook back to its required slot.
 
-    The delete and insert run as one iptables-restore transaction, so a
+    The move runs as one no-flush iptables-restore transaction, so a
     rejected move leaves the live hook in place instead of removing it.
     """
-    transaction = (
-        "*filter\n"
-        f"-D FORWARD -j {chain_name}\n"
-        f"-I FORWARD {expected_index + 1} -j {chain_name}\n"
-        "COMMIT\n"
-    )
-    _run(["iptables-restore", "--noflush"], input_text=transaction)
+    move_chain_hook(_run, "filter", "FORWARD", chain_name, expected_index + 1)
     chain_hook = f"-A FORWARD -j {chain_name}"
     rules.remove(chain_hook)
     rules.insert(expected_index, chain_hook)
@@ -5317,13 +5312,15 @@ def reconcile_virtual_network(
         _run(established_rule)
 
     try:
-        _verify_virtual_network(entry)
+        _verify_virtual_network(entry, firewall_lock_path=firewall_lock_path)
     except NetworkCommandError as error:
         raise RetryableStateError(str(error)) from error
     return changed
 
 
-def _verify_virtual_network(entry: dict[str, Any]) -> None:
+def _verify_virtual_network(
+    entry: dict[str, Any], *, firewall_lock_path: Path | None = None
+) -> None:
     namespace = entry["namespace_name"]
     namespace_interface = entry["uplink"]["namespace_interface"]
     host_interface = entry["uplink"]["host_interface"]
@@ -5378,7 +5375,11 @@ def _verify_virtual_network(entry: dict[str, Any]) -> None:
     )
     if rule.returncode != 0:
         raise StateError("VirtualNetwork established/related forwarding rule is absent")
-    _verify_host_forwarding_isolation()
+    # The final FORWARD listing and its hooked-chain reads must observe one
+    # firewall state, so they share a lock hold with each other -- not with
+    # the namespace checks above, which stay outside the lock.
+    with _with_firewall_lock(firewall_lock_path):
+        _verify_host_forwarding_isolation()
 
 
 def delete_virtual_network(

@@ -360,7 +360,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaa
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("allows run_strategy updates through the public API", func(ctx context.Context) {
+	It("withdraws a pending restart on Stop and does not replay it on Start", func(ctx context.Context) {
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		network := createNetworkFixture(ctx, usersGroup, "")
 		conn := tool.ExternalView().UserConn()
@@ -372,6 +372,20 @@ var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaa
 		Expect(instance.GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
 
 		client := publicv1.NewComputeInstancesClient(conn)
+
+		By("requesting a restart while ALWAYS is stored")
+		restart := timestamppb.New(time.Now().Truncate(time.Second))
+		requested, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+			Object: publicv1.ComputeInstance_builder{
+				Id: instance.GetId(),
+				Spec: publicv1.ComputeInstanceSpec_builder{
+					RestartRequestedAt: restart,
+				}.Build(),
+			}.Build(),
+			UpdateMask: catalogItemUpdateMask("spec.restart_requested_at"),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(requested.GetObject().GetSpec().GetRestartRequestedAt().AsTime()).To(Equal(restart.AsTime()))
 
 		By("updating run_strategy from ALWAYS to HALTED")
 		updateResponse, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
@@ -387,6 +401,8 @@ var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaa
 		persisted, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(persisted.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED))
+		Expect(persisted.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+		Expect(persisted.GetObject().GetStatus().GetLastRestartedAt()).To(BeNil())
 
 		By("updating run_strategy back to ALWAYS")
 		updateResponse, err = client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
@@ -402,6 +418,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaa
 		persisted, err = client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(persisted.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+		Expect(persisted.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
 	})
 
 	It("allows instance_type updates through the public API", func(ctx context.Context) {

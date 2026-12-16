@@ -314,13 +314,10 @@ func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *pri
 			return err
 		}
 		warnings, err = s.prepareCreate(ctx, candidate)
-		if err != nil {
-			return err
-		}
-		if candidate.GetSpec().GetAutoExternalIpAttachment() {
+		if err == nil && candidate.GetSpec().GetAutoExternalIpAttachment() {
 			ensureComputeInstanceFinalizer(candidate, finalizers.Controller)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return

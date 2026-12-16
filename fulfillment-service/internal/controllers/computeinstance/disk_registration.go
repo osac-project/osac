@@ -68,13 +68,9 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		})
 	}
 
-	var diskStorage map[string]*privatev1.ComputeInstanceVolume
-	if instance.GetStatus().GetDiskStorageRouting() {
-		var err error
-		diskStorage, err = diskVolumesByKey(instance.GetStatus().GetVolumes())
-		if err != nil {
-			return nil, err
-		}
+	diskStorage, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
+	if err != nil {
+		return nil, err
 	}
 	prepared := make([]preparedDiskRegistration, 0, len(inputs))
 	for _, input := range inputs {
@@ -88,14 +84,12 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		if input.disk.GetSizeGib() <= 0 {
 			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' must have a positive size_gib", instance.GetId(), input.key)
 		}
-		if instance.GetStatus().GetDiskStorageRouting() {
-			route := diskStorage[input.key]
-			if route.GetStorageClass() == "" || route.GetProvisioner() == "" {
-				return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved storage route", instance.GetId(), input.key)
-			}
-			if computeInstanceUsesCSIDisk(instance, route) {
-				continue
-			}
+		route := diskStorage[input.key]
+		if route.GetStorageClass() == "" || route.GetProvisioner() == "" {
+			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved storage route", instance.GetId(), input.key)
+		}
+		if computeInstanceUsesCSIDisk(route) {
+			continue
 		}
 
 		name := "ci-" + instance.GetId() + "-" + input.key
@@ -325,7 +319,7 @@ func validateDiskRegistrationKeys(
 		}
 	}
 	for diskKey, volume := range volumes {
-		if !required[diskKey] && !computeInstanceUsesCSIDisk(instance, volume) {
+		if !required[diskKey] && !computeInstanceUsesCSIDisk(volume) {
 			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}

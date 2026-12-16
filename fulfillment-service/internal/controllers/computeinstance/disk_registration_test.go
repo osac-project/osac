@@ -71,6 +71,12 @@ var _ = Describe("ComputeInstance disk registration preparation", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(prepared).To(BeNil())
 		},
+		Entry("no operator report", func(instance *privatev1.ComputeInstance) {
+			instance.GetStatus().SetVolumes(nil)
+		}),
+		Entry("unresolved additional disk", func(instance *privatev1.ComputeInstance) {
+			instance.GetStatus().GetVolumes()[2].SetProvisioner("")
+		}),
 		Entry("missing boot disk", func(instance *privatev1.ComputeInstance) {
 			instance.GetSpec().SetBootDisk(nil)
 		}),
@@ -308,9 +314,7 @@ var _ = Describe("ComputeInstance disk registration claim", func() {
 		defer ctrl.Finish()
 		client := NewMockComputeInstancesClient(ctrl)
 		current := diskRegistrationTestInstance()
-		current.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
-		})
+		current.GetStatus().GetVolumes()[0].SetVolumeId("volume-boot")
 		current.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
@@ -359,9 +363,7 @@ var _ = Describe("ComputeInstance disk registration claim", func() {
 			current := diskRegistrationTestInstance()
 			if canceled {
 				current.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
-				current.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
-				})
+				current.GetStatus().GetVolumes()[0].SetVolumeId("volume-boot")
 				current.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
 						DiskKey: "boot",
@@ -415,7 +417,7 @@ func diskRegistrationTestInstance() *privatev1.ComputeInstance {
 				},
 			}.Build(),
 		}.Build(),
-		Status: privatev1.ComputeInstanceStatus_builder{}.Build(),
+		Status: privatev1.ComputeInstanceStatus_builder{Volumes: computeInstanceVolumesForTest("", "", "")}.Build(),
 	}.Build()
 }
 

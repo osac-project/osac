@@ -159,9 +159,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				computeClient.object.GetSpec().SetAdditionalDisks(privatev1.ComputeInstanceDiskList_builder{
 					Items: []*privatev1.ComputeInstanceDisk{proto.Clone(computeClient.object.GetSpec().GetBootDisk()).(*privatev1.ComputeInstanceDisk)},
 				}.Build())
-				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "existing-boot"}.Build(),
-				})
+				computeClient.object.GetStatus().SetVolumes(computeInstanceVolumesForTest("existing-boot", ""))
 			}
 			createCalls := 0
 			persisted := []*privatev1.Volume{}
@@ -517,9 +515,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		}
 		computeClient.beforeUpdate = func(call int) {
 			if call == 3 {
-				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-newer"}.Build(),
-				})
+				computeClient.object.GetStatus().GetVolumes()[0].SetVolumeId("volume-newer")
 				computeClient.object.GetStatus().GetVolumeRegistration()[0].SetState(
 					privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 				computeClient.object.GetMetadata().SetVersion(computeClient.object.GetMetadata().GetVersion() + 1)
@@ -604,9 +600,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 
 	It("never overwrites or recreates a persisted ID", func() {
 		computeClient, volumesClient := registrationTestClients()
-		computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-original"}.Build(),
-		})
+		computeClient.object.GetStatus().GetVolumes()[0].SetVolumeId("volume-original")
 		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
@@ -778,6 +772,7 @@ func registrationErrorWithDetails(reason, domain string) error {
 func registrationTestClients() (*registrationComputeInstancesClient, *registrationVolumesClient) {
 	instance := diskRegistrationTestInstance()
 	instance.GetSpec().SetAdditionalDisks(nil)
+	instance.GetStatus().SetVolumes(computeInstanceVolumesForTest(""))
 	instance.GetMetadata().SetVersion(1)
 	return &registrationComputeInstancesClient{object: instance}, &registrationVolumesClient{}
 }

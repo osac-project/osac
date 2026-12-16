@@ -29,6 +29,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -187,31 +188,80 @@ func SupportsVMaaSConsumer(
 		return false, nil
 	}
 
+	var lastObserved string
+
+	err := wait.PollUntilContextTimeout(
+		ctx, time.Second, 2*time.Minute, true,
+		func(pollCtx context.Context) (bool, error) {
+			ready, observed, err := tenantVMaaSStorageClassReady(pollCtx, environment, tenantID)
+
+			if observed != "" {
+				lastObserved = observed
+			}
+
+			return ready, err
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf(
+			"wait for tenant %q StorageClass mapping for tier %q: %s: %w",
+			tenantID, standaloneComputeTierName, lastObserved, err,
+		)
+	}
+
+	return true, nil
+}
+
+// tenantVMaaSStorageClassReady reports whether a tenant's compute-tier mapping is usable.
+func tenantVMaaSStorageClassReady(
+	ctx context.Context,
+	environment *harness.Environment,
+	tenantID string,
+) (bool, string, error) {
 	tenant := &osacv1.Tenant{}
 	if err := environment.Client.Get(ctx, client.ObjectKey{
 		Namespace: environment.Namespace,
 		Name:      tenantID,
 	}, tenant); err != nil {
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return false, "tenant projection is not available yet", nil
 		}
 
-		return false, fmt.Errorf("get tenant %q storage mappings: %w", tenantID, err)
+		return false, "", fmt.Errorf("get tenant %q storage mappings: %w", tenantID, err)
 	}
 
+	foundMapping := false
+	lastObserved := ""
+
 	for _, mapping := range tenant.Status.StorageClasses {
-		if mapping.Tier != standaloneComputeTierName || mapping.Name == "" {
+		if mapping.Tier != standaloneComputeTierName {
 			continue
 		}
 
-		if _, err := environment.Kube.StorageV1().StorageClasses().Get(ctx, mapping.Name, metav1.GetOptions{}); err == nil {
-			return true, nil
-		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("get tenant StorageClass %q for tier %q: %w", mapping.Name, mapping.Tier, err)
+		foundMapping = true
+
+		if mapping.Name == "" {
+			lastObserved = fmt.Sprintf("tenant mapping for tier %q has no StorageClass name", standaloneComputeTierName)
+			continue
 		}
+
+		_, err := environment.Kube.StorageV1().StorageClasses().Get(ctx, mapping.Name, metav1.GetOptions{})
+		if err == nil {
+			return true, "", nil
+		}
+
+		if !apierrors.IsNotFound(err) {
+			return false, "", fmt.Errorf("get tenant StorageClass %q for tier %q: %w", mapping.Name, mapping.Tier, err)
+		}
+
+		lastObserved = fmt.Sprintf("mapped StorageClass %q for tier %q is not available yet", mapping.Name, mapping.Tier)
 	}
 
-	return false, nil
+	if !foundMapping {
+		lastObserved = fmt.Sprintf("tenant has no StorageClass mapping for tier %q", standaloneComputeTierName)
+	}
+
+	return false, lastObserved, nil
 }
 
 // findNetworkClass reads the single NetworkClass owned by the CaaS installation.
@@ -468,11 +518,6 @@ func ExpectTenantNetworkJobs(
 ) int {
 	GinkgoHelper()
 
-	expectedResources := 3
-	if executions.NetworkingEnabled {
-		expectedResources = 5
-	}
-
 	var resources []osacv1.NetworkResourceObject
 
 	Eventually(func(g Gomega) {
@@ -480,7 +525,7 @@ func ExpectTenantNetworkJobs(
 
 		resources, err = DefaultNetworkResources(ctx, environment, tenantID)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(resources).To(HaveLen(expectedResources), "tenant %s must have all default networking resources", tenantID)
+		expectTenantDefaultNetworkResourceKinds(g, resources, executions)
 
 		if executions.NetworkingEnabled {
 			expectTenantNetworkResourceManagers(g, resources, class)
@@ -511,6 +556,41 @@ func ExpectTenantNetworkJobs(
 	return agentlessVLAN
 }
 
+// expectTenantDefaultNetworkResourceKinds checks the complete default resource set for a tenant.
+func expectTenantDefaultNetworkResourceKinds(
+	g Gomega,
+	resources []osacv1.NetworkResourceObject,
+	executions *awx.Installation,
+) {
+	expected := []string{"VirtualNetwork", "Subnet", "SecurityGroup"}
+	if executions.NetworkingEnabled {
+		expected = append(expected, "ExternalIP", "NATGateway")
+	}
+
+	g.Expect(resources).To(HaveLen(len(expected)), "tenant must have all default networking resources")
+
+	counts := make(map[string]int, len(expected))
+
+	for _, resource := range resources {
+		switch resource.(type) {
+		case *osacv1.VirtualNetwork:
+			counts["VirtualNetwork"]++
+		case *osacv1.Subnet:
+			counts["Subnet"]++
+		case *osacv1.SecurityGroup:
+			counts["SecurityGroup"]++
+		case *osacv1.ExternalIP:
+			counts["ExternalIP"]++
+		case *osacv1.NATGateway:
+			counts["NATGateway"]++
+		}
+	}
+
+	for _, kind := range expected {
+		g.Expect(counts[kind]).To(Equal(1), "tenant must have exactly one default %s", kind)
+	}
+}
+
 // ExpectNetworkingTenantCleanup verifies manager delete jobs and natural hub resource cleanup.
 func ExpectNetworkingTenantCleanup(
 	ctx SpecContext,
@@ -522,6 +602,7 @@ func ExpectNetworkingTenantCleanup(
 	agentlessVLAN int,
 ) {
 	GinkgoHelper()
+	expectTenantDefaultNetworkResourceKinds(Default, resources, executions)
 
 	for _, resource := range resources {
 		if !executions.NetworkingEnabled {
@@ -602,13 +683,15 @@ func expectNetworkDeleteJobs(
 	GinkgoHelper()
 
 	task, supported := networkDeleteTask(resource)
-	Expect(supported).To(BeTrue(), "unsupported default network resource type %T", resource)
+	Expect(supported).To(BeTrue(), "unsupported network resource type %T", resource)
 
 	if !supported {
 		return
 	}
 
 	expected := managerNameSet(resource)
+	Expect(expected).NotTo(BeEmpty(), "the resource must record its selected managers")
+
 	Eventually(func(g Gomega) {
 		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
 		g.Expect(err).NotTo(HaveOccurred())
@@ -760,9 +843,11 @@ func networkCreateTask(resource osacv1.NetworkResourceObject) (string, bool) {
 	}
 }
 
-// networkDeleteTask returns the manager task dispatched when one default resource is removed.
+// networkDeleteTask returns the manager task dispatched when a network resource is removed.
 func networkDeleteTask(resource osacv1.NetworkResourceObject) (string, bool) {
 	switch resource.(type) {
+	case *osacv1.NetworkAttachment:
+		return "delete_network_attachment", true
 	case *osacv1.VirtualNetwork:
 		return "delete_virtual_network", true
 	case *osacv1.Subnet:

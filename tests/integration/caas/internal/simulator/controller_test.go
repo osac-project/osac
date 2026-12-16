@@ -106,7 +106,6 @@ var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecCont
 	Expect(informers.InformersByGVK).To(HaveKey(agentv1.GroupVersion.WithKind("AgentMachineTemplate")))
 	Expect(informers.InformersByGVK).To(HaveKey(routev1.GroupVersion.WithKind("Route")))
 	Expect(informers.InformersByGVK).To(HaveKey(kubevirtv1.SchemeGroupVersion.WithKind("VirtualMachine")))
-	Expect(informers.InformersByGVK).To(HaveKey(kubevirtv1.SchemeGroupVersion.WithKind("VirtualMachineInstance")))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.CUDNObject().GroupVersionKind()))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.VTEPObject().GroupVersionKind()))
 },

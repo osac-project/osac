@@ -118,33 +118,16 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 
 		By("deleting resources in dependency order")
 
-		var observed []fixtures.CleanupStep
-
 		fixtures.DeleteSecurityGroup(ctx, tool, group.GetId())
 
 		groupDeleted = true
-
-		observed = append(observed, fixtures.CleanupStep{Name: "security_group"})
 
 		fixtures.DeleteSubnet(ctx, tool, subnet.GetId())
 
 		subnetDeleted = true
 
-		observed = append(observed, fixtures.CleanupStep{Name: "subnet"})
-
 		fixtures.DeleteVirtualNetwork(ctx, tool, network.GetId())
 
 		networkDeleted = true
-
-		observed = append(observed, fixtures.CleanupStep{Name: "virtual_network"})
-
-		Expect(fixtures.CleanupOrder(
-			[]fixtures.CleanupStep{
-				{Name: "security_group"},
-				{Name: "subnet"},
-				{Name: "virtual_network"},
-			},
-			observed,
-		)).To(Succeed())
 	}, SpecTimeout(25*time.Minute))
 })

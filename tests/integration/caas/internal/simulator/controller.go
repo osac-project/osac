@@ -61,7 +61,6 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&hypershiftv1.NodePool{},
 		&metal3v1.BareMetalHost{},
 		&kubevirtv1.VirtualMachine{},
-		&kubevirtv1.VirtualMachineInstance{},
 		ovn.CUDNObject(),
 		ovn.VTEPObject(),
 	} {

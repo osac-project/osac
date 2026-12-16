@@ -21,11 +21,6 @@ type ScenarioEvidence struct {
 	FixtureSnapshot string
 }
 
-// CleanupStep names one observed teardown barrier.
-type CleanupStep struct {
-	Name string
-}
-
 var secretKeyFragments = []string{
 	"password", "passwd", "secret", "token", "credential", "apikey", "api_key",
 }
@@ -93,40 +88,6 @@ func CaptureScenarioEvidence(
 	AddReportEntry("networking consumer evidence", evidence)
 
 	return evidence
-}
-
-// CleanupOrder verifies required cleanup step names appear in order within observed.
-func CleanupOrder(required, observed []CleanupStep) error {
-	index := 0
-
-	for _, step := range observed {
-		if index >= len(required) {
-			break
-		}
-
-		if step.Name == required[index].Name {
-			index++
-		}
-	}
-
-	if index != len(required) {
-		return fmt.Errorf(
-			"cleanup order: required %v not satisfied by observed %v",
-			stepNames(required), stepNames(observed),
-		)
-	}
-
-	return nil
-}
-
-func stepNames(steps []CleanupStep) []string {
-	names := make([]string, len(steps))
-
-	for index, step := range steps {
-		names[index] = step.Name
-	}
-
-	return names
 }
 
 // MatchRejection reports whether message contains every required substring.

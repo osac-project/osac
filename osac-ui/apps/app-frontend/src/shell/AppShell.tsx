@@ -43,6 +43,7 @@ import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
 import NotificationSubscriptionCreatePage from '@osac/ui-components/pages/tenant/NotificationSubscriptionCreatePage';
 import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
+import ProviderNotificationsPage from '@osac/ui-components/pages/admin/ProviderNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
@@ -502,6 +503,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             element={
               <ShellRoute>
                 <ProviderQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        {role === 'admin' ? (
+          <Route
+            path="/admin/notifications"
+            element={
+              <ShellRoute>
+                <ProviderNotificationsPage />
               </ShellRoute>
             }
           />

@@ -1133,6 +1133,17 @@ var _ = Describe("Compute instances server", func() {
 			stored, err := ciDao.Get().SetId(created.GetObject().GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			storedObject := stored.GetObject()
+			instanceFilter := fmt.Sprintf("this.id == %q", created.GetObject().GetId())
+			expectEmptyVolumes := func() {
+				GinkgoHelper()
+				filter := instanceFilter + " && !has(this.status.volumes) && this.status.volumes.size() == 0" +
+					" && !this.status.volumes.exists(disk, disk.disk_key == 'boot')" +
+					" && this.status.volumes == this.status.volumes"
+				match, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{Filter: proto.String(filter)}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(match.GetItems()).To(HaveLen(1))
+			}
+			expectEmptyVolumes()
 			condition := func(reason, message string) *privatev1.ComputeInstanceCondition {
 				return privatev1.ComputeInstanceCondition_builder{
 					Type:   privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -1171,11 +1182,7 @@ var _ = Describe("Compute instances server", func() {
 					Expect(item.GetStatus().GetVolumes()).To(BeEmpty())
 				}
 			}
-			instanceFilter := fmt.Sprintf("this.id == %q", created.GetObject().GetId())
-			pendingFilter := instanceFilter + " && !has(this.status.volumes) && !this.status.volumes.exists(disk, disk.disk_key == 'boot')"
-			pendingMatch, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{Filter: proto.String(pendingFilter)}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(pendingMatch.GetItems()).To(HaveLen(1))
+			expectEmptyVolumes()
 			stored, err = ciDao.Get().SetId(created.GetObject().GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			storedObject = stored.GetObject()
@@ -1228,7 +1235,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(listedInstance.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(listedInstance.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-public"))
 			Expect(listedInstance.GetStatus().GetConditions()[0].GetReason()).To(Equal("WaitingForVM"))
-			registeredFilter := instanceFilter + " && this.status.volumes.size() == 1 && this.status.volumes.exists(disk, disk.disk_key == 'boot')"
+			registeredFilter := instanceFilter + " && has(this.status.volumes) && this.status.volumes.size() == 1" +
+				" && this.status.volumes.exists(disk, disk.disk_key == 'boot')"
 			registeredMatch, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{Filter: proto.String(registeredFilter)}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(registeredMatch.GetItems()).To(HaveLen(1))

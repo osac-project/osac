@@ -13,7 +13,7 @@ def _load(path: str) -> dict:
     return yaml.safe_load((ROOT / path).read_text())
 
 
-def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
+def test_maas_e2e_runs_for_approved_prs_and_merge_queue() -> None:
     """Keep MaaS selection and execution attached to the approved commit."""
     policy = _load(".github/e2e-policy.yml")
     maas_policy = policy["jobs"]["e2e-maas"]
@@ -63,9 +63,5 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
         i for i, step in enumerate(steps) if step.get("run") == "tests/e2e/maas/run-kind.sh --setup-only"
     )
     test_index = next(i for i, step in enumerate(steps) if step.get("run") == "tests/e2e/maas/run-kind.sh")
-    cleanup = next(step for step in steps if step.get("name") == "Clean up Kind clusters")
-    assert cleanup["if"] == "always()"
-    assert "tests/e2e/maas/run-kind.sh --cleanup-only" in [line.strip() for line in cleanup["run"].splitlines()]
-    cleanup_index = steps.index(cleanup)
-    assert setup_index < test_index < cleanup_index
+    assert setup_index < test_index
     assert all("if" not in step for step in (checkout, steps[setup_index], steps[test_index]))

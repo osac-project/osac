@@ -12,6 +12,8 @@ import {
 } from '@osac/types';
 import { intSchema } from '@osac/ui-components/validation/number';
 
+import { networkingResourceOrigin } from './networking-resource-origin';
+import type { SecurityGroupConsumer } from '../Cluster/networking-consumers';
 import { buildCidrSchema } from '../../validation/cidr-validation';
 
 export interface RuleFormValues {
@@ -118,8 +120,14 @@ export const buildRulesValidationSchema = (t: TFunction) =>
   });
 
 const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean =>
+  networkingResourceOrigin(securityGroup) === 'auto' ||
   securityGroup.metadata?.labels?.['osac.openshift.io/auto-created'] === 'true' ||
   Boolean(securityGroup.metadata?.name?.startsWith('auto-sg-'));
+
+export const isSecurityGroupUpdating = (message?: string): boolean =>
+  Boolean(
+    message && (message.startsWith('Updating') || message === 'SecurityGroup rules are updating.'),
+  );
 
 /**
  * True while a rule update is being applied on a READY group. The Save
@@ -165,6 +173,47 @@ export const securityGroupRulesEditingDisabledReason = (
 
   if (state !== SecurityGroupState.READY && state !== SecurityGroupState.FAILED) {
     return t('Available when the security group is Ready or Failed.');
+  }
+
+  return undefined;
+};
+
+/**
+ * Why Delete is unavailable for this group, or undefined when it is available.
+ * System-managed and auto-created groups are never deletable by a tenant; a
+ * group that a visible workload uses waits for that workload to go first.
+ */
+export const securityGroupDeleteDisabledReason = (
+  securityGroup: SecurityGroup | undefined,
+  consumers: readonly SecurityGroupConsumer[],
+  t: TFunction,
+): string | undefined => {
+  if (!securityGroup) {
+    return undefined;
+  }
+
+  if (networkingResourceOrigin(securityGroup) === 'default') {
+    return t('System managed');
+  }
+
+  if (isAutomaticSecurityGroup(securityGroup)) {
+    return t('Auto');
+  }
+
+  if (consumers.length > 0) {
+    const [first, ...rest] = consumers;
+    const kind = first.kind === 'virtual machine' ? t('virtual machine') : t('cluster');
+    return rest.length === 0
+      ? t('Used by {{kind}} {{name}}. Delete it first.', { kind, name: first.name })
+      : t('Used by {{kind}} {{name}} and {{count}} more. Delete them first.', {
+          kind,
+          name: first.name,
+          count: rest.length,
+        });
+  }
+
+  if (securityGroup.status?.state === SecurityGroupState.DELETING) {
+    return t('This security group is being deleted.');
   }
 
   return undefined;

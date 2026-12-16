@@ -19,9 +19,10 @@ import {
   protocolToString,
   ruleToFormValues,
   rulesToFormValues,
+  securityGroupDeleteDisabledReason,
   securityGroupRulesEditingDisabledReason,
 } from './securityGroupRuleUtils';
-import { tIdentity } from '../../test-utils/i18n';
+import { tIdentity, tWithInterpolation } from '../../test-utils/i18n';
 
 const rule = (overrides: Partial<SecurityRule> = {}): SecurityRule =>
   ({
@@ -253,6 +254,13 @@ describe('securityGroupRuleUtils', () => {
         undefined,
       ],
       [
+        'READY with the fixed updating message',
+        securityGroup({
+          status: { state: SecurityGroupState.READY, message: 'SecurityGroup rules are updating.' },
+        }),
+        'Available when the security group is Ready or Failed.',
+      ],
+      [
         'PENDING',
         securityGroup({ status: { state: SecurityGroupState.PENDING } }),
         'Available when the security group is Ready or Failed.',
@@ -282,6 +290,13 @@ describe('securityGroupRuleUtils', () => {
       [
         'auto-sg name',
         securityGroup({ metadata: { name: 'auto-sg-web' } }),
+        'Automatic security group rules cannot be edited.',
+      ],
+      [
+        'auto-created-for label',
+        securityGroup({
+          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
+        }),
         'Automatic security group rules cannot be edited.',
       ],
       [
@@ -346,6 +361,73 @@ describe('securityGroupRuleUtils', () => {
         },
       });
       expect(isSecurityGroupApplyingRules(sg)).toBe(false);
+    });
+  });
+
+  describe('securityGroupDeleteDisabledReason', () => {
+    it('reports a tenant default as System managed', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({
+            metadata: { name: 'sg-default', labels: { 'osac.openshift.io/default': 'true' } },
+          }),
+          [],
+          tIdentity,
+        ),
+      ).toBe('System managed');
+    });
+
+    it('reports an auto-created group as Auto', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({
+            metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
+          }),
+          [],
+          tIdentity,
+        ),
+      ).toBe('Auto');
+    });
+
+    it('names the workload that uses the group', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup(),
+          [{ id: 'vm-1', name: 'web-1', kind: 'virtual machine' }],
+          tWithInterpolation,
+        ),
+      ).toBe('Used by virtual machine web-1. Delete it first.');
+    });
+
+    it('summarizes additional workloads', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup(),
+          [
+            { id: 'vm-1', name: 'web-1', kind: 'virtual machine' },
+            { id: 'vm-2', name: 'web-2', kind: 'virtual machine' },
+          ],
+          tWithInterpolation,
+        ),
+      ).toBe('Used by virtual machine web-1 and 1 more. Delete them first.');
+    });
+
+    it('reports a deleting group', () => {
+      expect(
+        securityGroupDeleteDisabledReason(
+          securityGroup({ status: { state: SecurityGroupState.DELETING } }),
+          [],
+          tIdentity,
+        ),
+      ).toBe('This security group is being deleted.');
+    });
+
+    it('allows an ordinary ready group', () => {
+      expect(securityGroupDeleteDisabledReason(securityGroup(), [], tIdentity)).toBeUndefined();
+    });
+
+    it('returns undefined before the group loads', () => {
+      expect(securityGroupDeleteDisabledReason(undefined, [], tIdentity)).toBeUndefined();
     });
   });
 });

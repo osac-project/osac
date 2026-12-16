@@ -1111,6 +1111,24 @@ ifneq ($(PLATFORM),kind)
 	$(eval DOMAIN := $(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1))
 	@[ -n "$(DOMAIN)" ] || { echo "ERROR: Could not determine cluster domain. Is oc logged in?" >&2; exit 1; }
 endif
+# Keep comments above this recipe. Apple's GNU Make 3.81 strips escaped
+# newlines, so a shell comment can hide later commands (OSAC-9272).
+#
+# On the Envoy path, cleanup_bridge_slices runs after Helm even on failure.
+# Keep each bridge until the Service has a selector and envoy_endpoint_ready
+# finds a ready non-bridge endpoint. This avoids an outage before Envoy is
+# ready and split traffic once it is.
+#
+# The detached watcher checks for readiness after the inline retries. It
+# rechecks the selector in sel_now to avoid deleting a bridge recreated
+# when the Service switches back to gatewayapi.
+#
+# The helm_pid loop stops Helm on bridge failure instead of waiting for its
+# timeout. A successful bridge exit lets Helm continue. After waiting for
+# helm_pid, the bridge_pid check stops discovery early if Helm failed.
+#
+# After a successful gatewayapi upgrade outside kind, the final
+# gateway-bridge.sh refresh restores any bridge slices Helm removed.
 	@source scripts/lib.sh; \
 	if [[ -n "$${REMOTE_KUBECONFIG:-}" ]]; then \
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
@@ -1118,17 +1136,6 @@ endif
 	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; \
 	bridge_pid=""; \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
-		# A release switching from gatewayapi to envoy leaves the installer's \
-		# bridge EndpointSlices in place (helm never owned them); consumers \
-		# would keep splitting traffic to the gateway next to the new Envoy. \
-		# The cleanup runs AFTER helm (see cleanup_bridge_slices below): \
-		# deleting before helm runs leaves the still-selectorless Services \
-		# with no endpoints at all if the upgrade fails before restoring \
-		# their Envoy selectors, and in-cluster callers (UI, operator, CLI \
-		# pods) lose the APIs until a later install succeeds. Deleting each \
-		# Service's bridge slice only once its selector is back keeps the \
-		# bridge serving through the Envoy rollout and still ends the \
-		# split-traffic state. \
 		cluster_cli() { \
 			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
 		}; \
@@ -1141,11 +1148,6 @@ endif
 			for svc in fulfillment-api fulfillment-internal-api; do \
 				sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
 				[ -n "$$sel" ] || continue; \
-				# A restored selector alone is not enough: helm can fail (or \
-				# leave --wait) before any Envoy endpoint is ready, and \
-				# deleting the bridge then leaves the Service with no ready \
-				# endpoints. Keep the bridge until a non-bridge slice reports \
-				# a ready endpoint, so Envoy can actually serve the traffic. \
 				deleted=""; \
 				for attempt in 1 2 3; do \
 					if envoy_endpoint_ready "$$svc"; then \
@@ -1157,25 +1159,11 @@ endif
 				done; \
 				if [ -z "$$deleted" ]; then \
 					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness; the next install-osac reconciles the slice either way" >&2; \
-					# Readiness can also arrive after the retry window above \
-					# (a failed helm leaves the Envoy rollout running). A \
-					# detached watcher keeps checking - bounded, silent, \
-					# surviving this make - and removes the bridge slice as \
-					# soon as Envoy can serve, so traffic does not split \
-					# between the gateway and Envoy indefinitely. Any later \
-					# install-osac reconciles the state too: the envoy path \
-					# re-runs this cleanup, the gatewayapi path's bridge \
-					# removes leftover Envoy slices. \
 					( w=0; \
 					while [ "$$w" -lt "$${ENVOY_CLEANUP_WATCH_ATTEMPTS:-60}" ]; do \
 						w=$$((w + 1)); \
 						sleep "$${ENVOY_CLEANUP_WATCH_INTERVAL:-30}"; \
 						if envoy_endpoint_ready "$$svc"; then \
-							# Fence: delete only while the Service still \
-							# belongs to Envoy. A later switch back to \
-							# gatewayapi makes it selectorless again and \
-							# applies a new bridge; a stale watcher must \
-							# not remove that bridge. \
 							sel_now=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
 							if [ -n "$$sel_now" ]; then \
 								cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
@@ -1212,8 +1200,6 @@ endif
 		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} $(OSAC_HELM_FORCE_CONFLICTS) $(REMOTE_CLUSTER_HELM_ARGS) \
 		$(INSTALL_HELM_TARGET) --wait --timeout 40m & helm_pid=$$!; \
-	# Watchdog: a bridge that fails early must stop helm instead of letting \
-	# --wait burn its 40m timeout; a bridge that succeeds early is fine. \
 	while kill -0 $${helm_pid} 2>/dev/null; do \
 		if [ -n "$${bridge_pid}" ] && ! kill -0 $${bridge_pid} 2>/dev/null; then \
 			if wait $${bridge_pid}; then \
@@ -1228,8 +1214,6 @@ endif
 		sleep 10; \
 	done; \
 	wait $${helm_pid} || rc=$$?; \
-	# Mirror of the watchdog above: helm failing early must stop the bridge \
-	# instead of letting its discovery loop retry until its own 1800s deadline. \
 	if [ -n "$${bridge_pid}" ] && [ "$${rc}" -ne 0 ]; then \
 		kill $${bridge_pid} 2>/dev/null || true; \
 		echo "ERROR: helm failed; stopping the gateway bridge discovery loop" >&2; \
@@ -1239,20 +1223,9 @@ endif
 	if [ -n "$${bridge_pid}" ]; then \
 		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
 	fi; \
-	# Envoy-path bridge cleanup, after helm: per Service, only once its \
-	# selector is back. Runs regardless of helm's result - a failed helm \
-	# that already restored a Service's selector must not leave its bridge \
-	# slice splitting traffic, and a failed helm that touched nothing \
-	# leaves every selector empty so the cleanup is a no-op and the bridge \
-	# keeps serving the selectorless Services. \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
 		cleanup_bridge_slices; \
 	fi; \
-	# A release change can remove the chart-managed -gateway slices (same \
-	# names the bridge uses) after the bridge applied its own; nothing else \
-	# reconciles them. Re-run the bridge once after a successful helm so the \
-	# slices exist and carry the current gateway addresses. Short timeout: \
-	# the gateway is known ready at this point. \
 	if [ "$$rc" -eq 0 ] && [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
 		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" 300 \
 		|| { echo "ERROR: the post-helm bridge refresh failed; the bridge EndpointSlices may be missing" >&2; rc=1; }; \

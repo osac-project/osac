@@ -127,20 +127,34 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     ? billingProviderDisplayName(providerStatus.providerKey)
     : '';
 
-  const { performSubmit, billingLinkError, createError, updateError, handleErrorReset } =
-    useTenantSubmit({
-      context: {
-        tenant,
-        currentAssignment,
-        stepMode: billingStepMode,
-        billingStatusFailed: billingStatus.isError,
-        providerState: providerStatus?.state,
-        originalValues,
-      },
-      refetchAccounts: billingAccounts.refetch,
-      refetchAssignments: billingAssignments.refetch,
-      getBillingState: billingState,
-    });
+  const { submit, billingLinkError, createError, updateError, handleErrorReset } = useTenantSubmit({
+    context: {
+      tenant,
+      currentAssignment,
+      stepMode: billingStepMode,
+      billingStatusFailed: billingStatus.isError,
+      providerState: providerStatus?.state,
+      originalValues,
+    },
+    refetchAccounts: billingAccounts.refetch,
+    refetchAssignments: billingAssignments.refetch,
+    getBillingState: billingState,
+  });
+
+  const performSubmit = async (
+    values: TenantValues,
+    confirmedAssignment?: TenantBillingAssignment,
+  ) => {
+    const outcome = await submit(values, confirmedAssignment);
+    if (outcome?.kind !== 'navigate') {
+      return;
+    }
+    if (outcome.warning) {
+      navigate(outcome.to, { state: { billingCreationWarning: outcome.warning } });
+      return;
+    }
+    navigate(outcome.to);
+  };
 
   const onSubmit = async (values: TenantValues) => {
     const reassigned = pendingReassignment({

@@ -1,8 +1,15 @@
-import { Alert, AlertActionLink, Stack, StackItem } from '@patternfly/react-core';
+import {
+  Alert,
+  AlertActionLink,
+  EmptyState,
+  EmptyStateBody,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
-import BillingAccountField from './BillingAccountField';
+import BillingAccountField, { billingAccountSelectOptions } from './BillingAccountField';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import { SelectField, type SelectFieldOption } from '../../../Form/SelectField';
 
@@ -32,6 +39,8 @@ const LinkBillingAccountFields = ({
   onRetry,
 }: LinkBillingAccountFieldsProps) => {
   const { t } = useTranslation();
+  const options = billingAccountSelectOptions(accounts, assignments, t, ignoredAssignmentId);
+  const isEmpty = !isLoading && !hasLoadError && options.length === 0;
 
   return (
     <Stack hasGutter>
@@ -50,13 +59,10 @@ const LinkBillingAccountFields = ({
       </StackItem>
       <StackItem>
         <BillingAccountField
-          accounts={accounts}
-          assignments={assignments}
-          ignoredAssignmentId={ignoredAssignmentId}
+          options={options}
           providerName={providerName}
           isLoading={isLoading}
           hasLoadError={hasLoadError}
-          allowBillingLater={allowBillingLater}
           onSelect={onSelect}
         />
       </StackItem>
@@ -72,6 +78,21 @@ const LinkBillingAccountFields = ({
             }
             actionLinks={<AlertActionLink onClick={onRetry}>{t('Retry')}</AlertActionLink>}
           />
+        </StackItem>
+      )}
+      {isEmpty && (
+        <StackItem>
+          <EmptyState titleText={t('No billing accounts are available')} headingLevel="h3">
+            <EmptyStateBody>
+              {allowBillingLater
+                ? t(
+                    'No billing accounts are available. Create an account in the billing provider or choose Set up billing later.',
+                  )
+                : t(
+                    'No billing accounts are available. Create an account in the billing provider first.',
+                  )}
+            </EmptyStateBody>
+          </EmptyState>
         </StackItem>
       )}
     </Stack>

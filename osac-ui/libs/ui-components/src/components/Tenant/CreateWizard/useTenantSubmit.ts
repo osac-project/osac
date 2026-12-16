@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 
 import {
   BillingAccounts,
@@ -13,6 +12,7 @@ import {
   type TenantBillingFlowDeps,
   type TenantBillingFlowState,
   type TenantBillingSubmitContext,
+  type TenantBillingSubmitOutcome,
   submitTenantWizard,
 } from './submit';
 import type { TenantValues } from './values';
@@ -32,7 +32,6 @@ export const useTenantSubmit = ({
   getBillingState,
 }: TenantSubmitOptions) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [billingLinkError, setBillingLinkError] = useState<string>();
   const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
     invalidate: [BillingAccounts],
@@ -56,10 +55,10 @@ export const useTenantSubmit = ({
     resetUpdateError();
   }, [resetCreateError, resetUpdateError]);
 
-  const performSubmit = async (
+  const submit = async (
     values: TenantValues,
     confirmedAssignment?: TenantBillingAssignment,
-  ) => {
+  ): Promise<TenantBillingSubmitOutcome | undefined> => {
     setBillingLinkError(undefined);
     try {
       const outcome = await submitTenantWizard(
@@ -79,17 +78,13 @@ export const useTenantSubmit = ({
       );
       if (outcome.kind === 'link-error') {
         setBillingLinkError(outcome.message);
-        return;
       }
-      if (outcome.warning) {
-        navigate(outcome.to, { state: { billingCreationWarning: outcome.warning } });
-        return;
-      }
-      navigate(outcome.to);
+      return outcome;
     } catch {
       // The footer alert shows the mutation error.
+      return undefined;
     }
   };
 
-  return { performSubmit, billingLinkError, createError, updateError, handleErrorReset };
+  return { submit, billingLinkError, createError, updateError, handleErrorReset };
 };

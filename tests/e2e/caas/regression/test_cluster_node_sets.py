@@ -118,7 +118,7 @@ def cleanup_upgrade_resources(
     cluster_deleted: bool,
     test_failed: bool,
 ) -> bool:
-    cleanup_error: BaseException | None = None
+    cleanup_errors: list[BaseException] = []
 
     def mark_cluster_deleted() -> None:
         nonlocal cluster_deleted
@@ -136,14 +136,21 @@ def cleanup_upgrade_resources(
                 mark_cluster_deleted=mark_cluster_deleted,
             )
         except (Exception, pytest.fail.Exception) as exc:
-            cleanup_error = exc
+            cleanup_errors.append(exc)
         try:
             _delete_created_target(
                 private_grpc=private_grpc, created_target_id=created_target_id, cluster_deleted=cluster_deleted
             )
         except (Exception, pytest.fail.Exception) as exc:
-            cleanup_error = exc
+            cleanup_errors.append(exc)
     finally:
+        cleanup_error = (
+            None
+            if not cleanup_errors
+            else cleanup_errors[0]
+            if len(cleanup_errors) == 1
+            else BaseExceptionGroup("cleanup failed", cleanup_errors)
+        )
         _finish_cleanup(
             private_grpc=private_grpc,
             publication_states=publication_states,

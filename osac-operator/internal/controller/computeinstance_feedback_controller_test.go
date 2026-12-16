@@ -155,6 +155,20 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		Expect(err).To(MatchError(ContainSubstring("is not bound to PVC")))
 	})
 
+	It("rejects an ID-only Volume instead of inferring its owner from a later disk report", func() {
+		stored := privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build()
+		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{
+			Volumes: []*privatev1.ComputeInstanceVolume{stored},
+		}.Build()}.Build()
+		obj := &osacv1alpha1.ComputeInstance{}
+		obj.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
+			{DiskKey: "boot", StorageClass: "local", Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		}
+		Expect(syncComputeInstanceVolumes(obj, remote)).To(MatchError(ContainSubstring("boot")))
+		Expect(stored.GetProvisioner()).To(BeEmpty())
+		Expect(stored.GetStorageClass()).To(BeEmpty())
+	})
+
 	It("reports the provisioners selected for both disks and adds the CSI ID without replacing the direct disk ID", func() {
 		directClass := &storagev1.StorageClass{
 			ObjectMeta:  metav1.ObjectMeta{GenerateName: "direct-disk-"},
@@ -188,11 +202,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "disk-1", StorageClass: csiClass.Name, Provisioner: osacv1alpha1.OSACCSIProvisioner},
 		))
 
-		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{
-			Volumes: []*privatev1.ComputeInstanceVolume{
-				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-direct"}.Build(),
-			},
-		}.Build()}.Build()
+		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{}.Build()}.Build()
 		mock := &mockComputeInstancesClient{}
 		bridge := newComputeInstanceFeedbackBridge(k8sClient, mock)
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
@@ -212,6 +222,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		obj.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady, metav1.ConditionTrue, "", "DiskRegistrationComplete")
 		_, message := useResolvedComputeInstanceDiskStorage(ctx, k8sClient, obj)
 		Expect(message).To(ContainSubstring(`registered Volume ID for disk "boot"`))
+		remote.GetStatus().GetVolumes()[0].SetVolumeId("volume-direct")
 		obj.Status.Volumes[0].VolumeID = "volume-direct"
 		_, message = useResolvedComputeInstanceDiskStorage(ctx, k8sClient, obj)
 		Expect(message).To(BeEmpty())

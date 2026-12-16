@@ -652,7 +652,10 @@ var _ = Describe("ComputeInstance public retry projection", func() {
 		remote := privatev1.ComputeInstance_builder{
 			Status: privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+					privatev1.ComputeInstanceVolume_builder{
+						DiskKey: "boot", VolumeId: "volume-boot", StorageClass: instance.Status.Volumes[0].StorageClass,
+						Provisioner: instance.Status.Volumes[0].Provisioner,
+					}.Build(),
 				},
 			}.Build(),
 		}.Build()

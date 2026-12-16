@@ -32,8 +32,12 @@ func (t *task) prepareDiskStorageHandoff(
 	ctx context.Context,
 	object *osacv1alpha1.ComputeInstance,
 ) (publish, project bool, err error) {
+	report, err := diskVolumesByKey(t.computeInstance.GetStatus().GetVolumes())
+	if err != nil {
+		return false, false, err
+	}
 	if object == nil || object.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady) ||
-		!diskStorageAcknowledged(t.computeInstance, object.Status.Volumes) {
+		!diskStorageAcknowledged(t.computeInstance, report, object.Status.Volumes) {
 		return false, true, nil
 	}
 	if hasDirectDriverDisks(t.computeInstance.GetStatus().GetVolumes()) {
@@ -52,12 +56,12 @@ func (t *task) publishDiskStorageHandoff(ctx context.Context, object *osacv1alph
 	if t.diskHandoffRead != nil {
 		parent = t.diskHandoffRead
 	}
-	if !diskStorageAcknowledged(parent, object.Status.Volumes) {
-		return fmt.Errorf("ComputeInstance disk storage changed during registration")
-	}
 	volumes, err := diskVolumesByKey(parent.GetStatus().GetVolumes())
 	if err != nil {
 		return err
+	}
+	if !diskStorageAcknowledged(parent, volumes, object.Status.Volumes) {
+		return fmt.Errorf("ComputeInstance disk storage changed during registration")
 	}
 	previous := object.DeepCopy()
 	for index := range object.Status.Volumes {
@@ -79,11 +83,11 @@ func (t *task) publishDiskStorageHandoff(ctx context.Context, object *osacv1alph
 
 func diskStorageAcknowledged(
 	instance *privatev1.ComputeInstance,
+	report map[string]*privatev1.ComputeInstanceVolume,
 	disks []osacv1alpha1.ComputeInstanceVolumeStatus,
 ) bool {
-	report, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
 	diskCount := 1 + len(instance.GetSpec().GetAdditionalDisks().GetItems())
-	if err != nil || len(report) != diskCount || len(disks) != diskCount {
+	if len(report) != diskCount || len(disks) != diskCount {
 		return false
 	}
 	byKey := make(map[string]osacv1alpha1.ComputeInstanceVolumeStatus, len(disks))

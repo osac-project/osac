@@ -29,6 +29,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { describeQuotaDimension, signedQuotaDelta } from '../utils/quotaDimensions';
+import { storedRequestDelta } from '../utils/requestDelta';
 
 const CONFIRM_TITLE_ID = 'quota-request-confirm-title';
 
@@ -57,7 +58,8 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
     ? ((usageReply?.report?.dimensions ?? []).find((dimension) => dimension.dimension === info.id)
         ?.limit ?? 0n)
     : 0n;
-  const delta = requested === undefined ? undefined : requested - current;
+  const delta =
+    requested === undefined ? undefined : (storedRequestDelta(request) ?? requested - current);
   const deltaLabel = delta === undefined ? undefined : signedQuotaDelta(delta);
   const usagePending = usageLoading || !!usageError;
 

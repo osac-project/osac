@@ -44,6 +44,7 @@ import {
   signedQuotaDelta,
 } from '../utils/quotaDimensions';
 import { quotaLimitsFilter } from '../utils/quotaFilters';
+import { storedRequestDelta } from '../utils/requestDelta';
 
 interface QuotaRequestsTableProps {
   tenant?: string;
@@ -261,7 +262,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                                 info.id,
                               );
                               const requested = request.spec.requestedValue;
-                              const delta = requested - current;
+                              const delta = storedRequestDelta(request) ?? requested - current;
                               const deltaLabel = signedQuotaDelta(delta);
                               return (
                                 <Stack>

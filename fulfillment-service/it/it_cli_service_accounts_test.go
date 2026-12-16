@@ -62,7 +62,7 @@ var _ = Describe("CLI service-account lifecycle", Label("cli", "service-accounts
 			}
 		})
 
-		createPath := writeServiceAccountCLIFile(homeDir, "create.json", map[string]any{
+		createPath := writeCLIJSONFile(homeDir, "create.json", map[string]any{
 			"@type": "type.googleapis.com/osac.public.v1.ServiceAccount",
 			"metadata": map[string]any{
 				"name": accountName,
@@ -134,21 +134,7 @@ var _ = Describe("CLI service-account lifecycle", Label("cli", "service-accounts
 		Expect(json.Unmarshal([]byte(listOutput), &listed)).To(Succeed())
 		Expect(listed.ID).To(Equal(accountID))
 
-		editorPath := filepath.Join(homeDir, "service-account-editor.sh")
-		editorScript := `#!/bin/sh
-python3 - "$1" <<'PY'
-import json
-import sys
-
-path = sys.argv[1]
-with open(path, encoding="utf-8") as file:
-    account = json.load(file)
-account["metadata"]["labels"] = {"source": "cli-test"}
-with open(path, "w", encoding="utf-8") as file:
-    json.dump(account, file)
-PY
-`
-		Expect(os.WriteFile(editorPath, []byte(editorScript), 0700)).To(Succeed())
+		editorPath := writeCLILabelEditor(homeDir)
 		updateOutput, updateStderr, code := tool.RunCLIWithEnv(
 			ctx,
 			homeDir,
@@ -163,15 +149,8 @@ PY
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updatedResponse.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("source", "cli-test"))
 
-		bindingPath := writeServiceAccountCLIFile(homeDir, "binding.json", map[string]any{
-			"@type":    "type.googleapis.com/osac.public.v1.RoleBinding",
-			"metadata": map[string]any{"name": bindingName},
-			"spec": map[string]any{
-				"role":             map[string]string{"id": roles["tenant-automation"], "tenant": "shared"},
-				"service_accounts": []map[string]string{{"id": accountID}},
-			},
-		})
-		_, createBindingStderr, code := tool.RunCLI(ctx, homeDir, "create", "-f", bindingPath)
+		_, createBindingStderr, code := tool.RunCLI(ctx, homeDir, "create", "rolebinding",
+			"--name", bindingName, "--role-id", roles["tenant-automation"], "--service-account-id", accountID)
 		Expect(code).To(Equal(0), "RoleBinding create failed: %s", createBindingStderr)
 		bindingLookup, err := roleBindings.List(ctx, publicv1.RoleBindingsListRequest_builder{
 			Filter: new(fmt.Sprintf("this.metadata.name == %q", bindingName)),
@@ -287,11 +266,31 @@ func parseServiceAccountCredentialOutput(output string) struct {
 	return result
 }
 
-func writeServiceAccountCLIFile(homeDir, name string, value any) string {
+func writeCLIJSONFile(homeDir, name string, value any) string {
 	GinkgoHelper()
 	path := filepath.Join(homeDir, name)
 	data, err := json.Marshal(value)
 	Expect(err).ToNot(HaveOccurred())
 	Expect(os.WriteFile(path, data, 0600)).To(Succeed())
+	return path
+}
+
+func writeCLILabelEditor(homeDir string) string {
+	GinkgoHelper()
+	path := filepath.Join(homeDir, "cli-label-editor.sh")
+	script := `#!/bin/sh
+python3 - "$1" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as file:
+    resource = json.load(file)
+resource["metadata"]["labels"] = {"source": "cli-test"}
+with open(path, "w", encoding="utf-8") as file:
+    json.dump(resource, file)
+PY
+`
+	Expect(os.WriteFile(path, []byte(script), 0700)).To(Succeed())
 	return path
 }

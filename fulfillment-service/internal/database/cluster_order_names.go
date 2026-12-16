@@ -49,3 +49,16 @@ func SyncClusterOrderNameActivity(ctx context.Context, tx Tx, clusterID, activeN
 		where cluster_id = $1 and active is distinct from (name = $2)`, clusterID, activeName)
 	return err
 }
+
+// ClusterOrderNameInventory reads or sets the installation's one-way
+// inventory checkpoint. The caller marks completion only after registration.
+func ClusterOrderNameInventory(ctx context.Context, tx Tx, markComplete bool) (bool, error) {
+	query := `select cluster_order_name_inventory_complete from installation_settings where id = 1`
+	if markComplete {
+		query = `update installation_settings set cluster_order_name_inventory_complete = true
+			where id = 1 returning cluster_order_name_inventory_complete`
+	}
+	var complete bool
+	err := tx.QueryRow(ctx, query).Scan(&complete)
+	return complete, err
+}

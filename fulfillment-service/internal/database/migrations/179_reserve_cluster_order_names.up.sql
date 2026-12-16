@@ -7,3 +7,6 @@ create table cluster_order_name_reservations (
 );
 
 create index cluster_order_name_reservations_by_cluster on cluster_order_name_reservations (cluster_id);
+
+alter table installation_settings
+  add column cluster_order_name_inventory_complete boolean not null default false;

@@ -12,6 +12,28 @@ import (
 )
 
 var _ = Describe("ClusterOrder name reservations", func() {
+	It("persists inventory completion for later transactions", func(ctx SpecContext) {
+		db, err := server.NewInstance().Build()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		pool, err := db.Pool(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(pool.Close)
+		tm, err := NewTxManager().SetLogger(logger).SetPool(pool).Build()
+		Expect(err).NotTo(HaveOccurred())
+		tx, err := tm.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = tx.Exec(ctx, `insert into installation_settings (provisioning_enabled) values (true) on conflict do nothing`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ClusterOrderNameInventory(ctx, tx, false)).To(BeFalse())
+		Expect(ClusterOrderNameInventory(ctx, tx, true)).To(BeTrue())
+		Expect(tx.End(ctx)).To(Succeed())
+		tx, err = tm.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ClusterOrderNameInventory(ctx, tx, false)).To(BeTrue())
+		Expect(tx.End(ctx)).To(Succeed())
+	})
+
 	It("keeps committed reservations unavailable to later transactions", func(ctx SpecContext) {
 		db, err := server.NewInstance().Build()
 		Expect(err).NotTo(HaveOccurred())

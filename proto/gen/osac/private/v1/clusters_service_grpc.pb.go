@@ -40,6 +40,7 @@ const (
 	Clusters_Signal_FullMethodName                = "/osac.private.v1.Clusters/Signal"
 	Clusters_ReserveOrderName_FullMethodName      = "/osac.private.v1.Clusters/ReserveOrderName"
 	Clusters_SyncOrderNameActivity_FullMethodName = "/osac.private.v1.Clusters/SyncOrderNameActivity"
+	Clusters_OrderNameInventory_FullMethodName    = "/osac.private.v1.Clusters/OrderNameInventory"
 )
 
 // ClustersClient is the client API for Clusters service.
@@ -87,6 +88,8 @@ type ClustersClient interface {
 	ReserveOrderName(ctx context.Context, in *ClustersReserveOrderNameRequest, opts ...grpc.CallOption) (*ClustersReserveOrderNameResponse, error)
 	// Records which reserved order name, if any, was observed in Kubernetes.
 	SyncOrderNameActivity(ctx context.Context, in *ClustersSyncOrderNameActivityRequest, opts ...grpc.CallOption) (*ClustersSyncOrderNameActivityResponse, error)
+	// Reads or completes the one-time ClusterOrder name inventory for this installation.
+	OrderNameInventory(ctx context.Context, in *ClustersOrderNameInventoryRequest, opts ...grpc.CallOption) (*ClustersOrderNameInventoryResponse, error)
 }
 
 type clustersClient struct {
@@ -177,6 +180,16 @@ func (c *clustersClient) SyncOrderNameActivity(ctx context.Context, in *Clusters
 	return out, nil
 }
 
+func (c *clustersClient) OrderNameInventory(ctx context.Context, in *ClustersOrderNameInventoryRequest, opts ...grpc.CallOption) (*ClustersOrderNameInventoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClustersOrderNameInventoryResponse)
+	err := c.cc.Invoke(ctx, Clusters_OrderNameInventory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ClustersServer is the server API for Clusters service.
 // All implementations must embed UnimplementedClustersServer
 // for forward compatibility.
@@ -222,6 +235,8 @@ type ClustersServer interface {
 	ReserveOrderName(context.Context, *ClustersReserveOrderNameRequest) (*ClustersReserveOrderNameResponse, error)
 	// Records which reserved order name, if any, was observed in Kubernetes.
 	SyncOrderNameActivity(context.Context, *ClustersSyncOrderNameActivityRequest) (*ClustersSyncOrderNameActivityResponse, error)
+	// Reads or completes the one-time ClusterOrder name inventory for this installation.
+	OrderNameInventory(context.Context, *ClustersOrderNameInventoryRequest) (*ClustersOrderNameInventoryResponse, error)
 	mustEmbedUnimplementedClustersServer()
 }
 
@@ -255,6 +270,9 @@ func (UnimplementedClustersServer) ReserveOrderName(context.Context, *ClustersRe
 }
 func (UnimplementedClustersServer) SyncOrderNameActivity(context.Context, *ClustersSyncOrderNameActivityRequest) (*ClustersSyncOrderNameActivityResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SyncOrderNameActivity not implemented")
+}
+func (UnimplementedClustersServer) OrderNameInventory(context.Context, *ClustersOrderNameInventoryRequest) (*ClustersOrderNameInventoryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method OrderNameInventory not implemented")
 }
 func (UnimplementedClustersServer) mustEmbedUnimplementedClustersServer() {}
 func (UnimplementedClustersServer) testEmbeddedByValue()                  {}
@@ -421,6 +439,24 @@ func _Clusters_SyncOrderNameActivity_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Clusters_OrderNameInventory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClustersOrderNameInventoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClustersServer).OrderNameInventory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Clusters_OrderNameInventory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClustersServer).OrderNameInventory(ctx, req.(*ClustersOrderNameInventoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Clusters_ServiceDesc is the grpc.ServiceDesc for Clusters service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -459,6 +495,10 @@ var Clusters_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SyncOrderNameActivity",
 			Handler:    _Clusters_SyncOrderNameActivity_Handler,
+		},
+		{
+			MethodName: "OrderNameInventory",
+			Handler:    _Clusters_OrderNameInventory_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

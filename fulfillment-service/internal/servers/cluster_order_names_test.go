@@ -52,3 +52,11 @@ func TestSyncClusterOrderNameActivityRequiresControllerIdentity(t *testing.T) {
 		t.Fatalf("controller activity update failed: %v", err)
 	}
 }
+
+func TestOrderNameInventoryRequiresControllerIdentity(t *testing.T) {
+	server := &PrivateClustersServer{}
+	request := privatev1.ClustersOrderNameInventoryRequest_builder{MarkComplete: true}.Build()
+	if _, err := server.OrderNameInventory(context.Background(), request); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("unauthorized inventory completion error = %v", err)
+	}
+}

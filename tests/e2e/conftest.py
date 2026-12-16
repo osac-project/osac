@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -134,9 +134,9 @@ def _conformance_token_file() -> str | None:
     return path or None
 
 
-def _conformance_token() -> str | None:
-    path = _conformance_token_file()
-    return Path(path).read_text().strip() if path else None
+def _file_token_factory(path: str) -> Callable[[], str]:
+    """Reread a conformance token file every time the gRPC client refreshes."""
+    return lambda: Path(path).read_text().strip()
 
 
 def _conformance_public_token_file() -> str | None:
@@ -144,19 +144,9 @@ def _conformance_public_token_file() -> str | None:
     return path or None
 
 
-def _conformance_public_token() -> str | None:
-    path = _conformance_public_token_file()
-    return Path(path).read_text().strip() if path else None
-
-
 def _conformance_tenant2_token_file() -> str | None:
     path = os.environ.get("OSAC_CONFORMANCE_TENANT2_TOKEN_FILE")
     return path or None
-
-
-def _conformance_tenant2_token() -> str | None:
-    path = _conformance_tenant2_token_file()
-    return Path(path).read_text().strip() if path else None
 
 
 def _conformance_target() -> bool:
@@ -310,13 +300,14 @@ def _private_grpc_for_hooks() -> GRPCClient:
         "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
         _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{_cluster_domain()}:443",
     )
-    token = _conformance_token()
-    if token is None:
+    token_file = _conformance_token_file()
+    if token_file is None:
         service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
         token = run(
             "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
         )
-    return GRPCClient(address=address, token=token)
+        return GRPCClient(address=address, token=token)
+    return GRPCClient(address=address, token_factory=_file_token_factory(token_file))
 
 
 def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
@@ -502,9 +493,9 @@ def jwt_tenant(jwt_username: str) -> str:
 
 @pytest.fixture(scope="session")
 def grpc(fulfillment_address: str) -> GRPCClient:
-    token = _conformance_public_token()
-    if token is not None:
-        return GRPCClient(address=fulfillment_address, token=token)
+    token_file = _conformance_public_token_file()
+    if token_file is not None:
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file))
     # Resolve the token endpoint once per session: GRPCClient re-invokes the
     # factory whenever its 60-second token cache expires.
     keycloak_url = _keycloak_url()
@@ -522,13 +513,14 @@ def grpc(fulfillment_address: str) -> GRPCClient:
 
 @pytest.fixture(scope="session")
 def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient:
-    token = _conformance_token()
-    if token is None:
+    token_file = _conformance_token_file()
+    if token_file is None:
         service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
         token = run(
             "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
         )
-    return GRPCClient(address=fulfillment_private_address, token=token)
+        return GRPCClient(address=fulfillment_private_address, token=token)
+    return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file))
 
 
 @pytest.fixture(scope="session")
@@ -915,9 +907,9 @@ def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str) -> Iterator[
 
 @pytest.fixture(scope="session")
 def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
-    token = _conformance_tenant2_token()
-    if token is not None:
-        return GRPCClient(address=fulfillment_address, token=token)
+    token_file = _conformance_tenant2_token_file()
+    if token_file is not None:
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file))
     # Resolve the token endpoint once per session: GRPCClient re-invokes the
     # factory whenever its 60-second token cache expires.
     keycloak_url = _keycloak_url()

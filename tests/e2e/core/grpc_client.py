@@ -180,9 +180,7 @@ class GRPCClient:
 
     def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
         response = _retry_transport(
-            lambda: self.call(
-                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
-            ),
+            lambda: self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}),
             "list WorkloadClusters",
         )
         return next(iter(response.get("items", [])), None)

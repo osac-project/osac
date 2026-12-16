@@ -15,7 +15,6 @@ from tests.e2e.core.helpers import (
     unique_name,
     wait_for_grpc_security_group_ready,
     wait_for_grpc_subnet_ready,
-    wait_for_grpc_virtual_network_ready,
     wait_for_project_membership_ready,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
@@ -129,7 +128,6 @@ def mcp_networking(
         virtual_network_id, virtual_network_cr_name = create_and_wait_for_virtual_network(
             grpc, k8s_hub_client, virtual_network_name, str(virtual_network_cidr), project=project
         )
-        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
 
         subnet_name = unique_name("mcp-subnet")
         try:

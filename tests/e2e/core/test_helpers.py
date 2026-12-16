@@ -111,6 +111,32 @@ def test_wait_for_subnet_grpc_removal_propagates_other_rpc_errors() -> None:
     grpc.get_subnet.assert_called_once_with(subnet_id="test-subnet")
 
 
+def test_create_and_wait_for_virtual_network_waits_for_api_and_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.create_virtual_network.return_value = "test-vn"
+    k8s_hub_client = object()
+    setup_error = RuntimeError("virtual network API is not ready")
+    cleanup = Mock(side_effect=RuntimeError("cleanup failed"))
+
+    monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_virtual_network_cr", Mock(return_value="test-cr"))
+    monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_virtual_network_ready", Mock())
+    monkeypatch.setattr(
+        networking_lifecycle_helpers, "wait_for_grpc_virtual_network_ready", Mock(side_effect=setup_error)
+    )
+    monkeypatch.setattr(networking_lifecycle_helpers, "delete_and_wait_for_virtual_network", cleanup)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        networking_lifecycle_helpers.create_and_wait_for_virtual_network(
+            grpc, k8s_hub_client, "test-name", "192.0.2.0/24", project="test-project"
+        )
+
+    assert exc_info.value is setup_error
+    grpc.create_virtual_network.assert_called_once_with(
+        name="test-name", ipv4_cidr="192.0.2.0/24", project="test-project"
+    )
+    cleanup.assert_called_once_with(grpc, k8s_hub_client, "test-vn", "test-cr")
+
+
 def test_create_project_membership_includes_explicit_project() -> None:
     grpc = GRPCClient(address="fulfillment-api.example:443")
     grpc.call = Mock(return_value={"object": {"id": "membership-id"}})

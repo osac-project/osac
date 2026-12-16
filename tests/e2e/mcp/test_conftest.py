@@ -16,24 +16,28 @@ class _FakeGRPC:
         return "sg-id"
 
 
-def test_mcp_networking_deletes_parent_when_ready_fails_before_children(monkeypatch: pytest.MonkeyPatch) -> None:
-    deleted: list[str] = []
+def test_mcp_networking_stops_before_children_when_network_setup_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    subnet_created = False
 
-    def fail_virtual_network_ready(**_: object) -> None:
-        raise RuntimeError("virtual network ready failed")
+    def fail_virtual_network_setup(*_: object, **__: object) -> tuple[str, str]:
+        raise RuntimeError("virtual network setup failed")
+
+    def fail_subnet_creation(*_: object, **__: object) -> tuple[str, str]:
+        nonlocal subnet_created
+        subnet_created = True
+        raise AssertionError("subnet creation must not run")
 
     monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
-    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", lambda *_, **__: ("vn-id", "vn-cr"))
-    monkeypatch.setattr(mcp_conftest, "wait_for_grpc_virtual_network_ready", fail_virtual_network_ready)
-    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", fail_virtual_network_setup)
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", fail_subnet_creation)
 
     fixture = mcp_conftest.mcp_networking.__wrapped__
     generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
 
-    with pytest.raises(RuntimeError, match="virtual network ready failed"):
+    with pytest.raises(RuntimeError, match="virtual network setup failed"):
         next(generator)
 
-    assert deleted == ["vn"]
+    assert subnet_created is False
 
 
 def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -41,7 +45,6 @@ def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypa
 
     monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
     monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", lambda *_, **__: ("vn-id", "vn-cr"))
-    monkeypatch.setattr(mcp_conftest, "wait_for_grpc_virtual_network_ready", lambda **_: None)
     monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", lambda *_, **__: ("subnet-id", "subnet-cr"))
     monkeypatch.setattr(mcp_conftest, "wait_for_grpc_subnet_ready", lambda **_: None)
     monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_subnet", lambda *_, **__: deleted.append("subnet"))
@@ -97,7 +100,6 @@ def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch:
 
     monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
     monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", lambda *_, **__: ("vn-id", "vn-cr"))
-    monkeypatch.setattr(mcp_conftest, "wait_for_grpc_virtual_network_ready", lambda **_: None)
     monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", fail_subnet_creation)
     monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_subnet", lambda *_, **__: deleted.append("subnet"))
     monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))

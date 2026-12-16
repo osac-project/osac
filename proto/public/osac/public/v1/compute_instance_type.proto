@@ -316,8 +316,8 @@ message ComputeInstanceStatus {
     }
   ];
 
-  reserved 17;
-  reserved "disk_storage";
+  reserved 17, 18;
+  reserved "disk_storage", "disk_storage_routing";
 }
 
 // Addresses for one guest-facing VM interface.

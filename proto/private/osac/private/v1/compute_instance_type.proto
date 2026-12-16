@@ -348,11 +348,8 @@ message ComputeInstanceStatus {
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
 
-  reserved 17;
-  reserved "disk_storage";
-
-  // Selects registration by the resolved provisioner in volumes.
-  bool disk_storage_routing = 18 [(cleanapi.field).private = true];
+  reserved 17, 18;
+  reserved "disk_storage", "disk_storage_routing";
 }
 
 // Addresses for one guest-facing VM interface.

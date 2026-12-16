@@ -134,7 +134,7 @@ func (t *task) reconcileVolumeRecordCleanup(
 		return t.retryVolumeCleanup(errors.New("volume registration recovery is still pending"))
 	}
 	directVolumes := slices.DeleteFunc(slices.Clone(instance.GetStatus().GetVolumes()), func(volume *privatev1.ComputeInstanceVolume) bool {
-		return pendingDiskVolume(volume) || computeInstanceUsesCSIDisk(instance, volume)
+		return pendingDiskVolume(volume) || computeInstanceUsesCSIDisk(volume)
 	})
 	if len(directVolumes) == 0 {
 		release()

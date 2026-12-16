@@ -319,12 +319,6 @@ func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *pri
 		if err != nil {
 			return err
 		}
-		if candidate.GetSpec().HasBootDisk() {
-			if !candidate.HasStatus() {
-				candidate.SetStatus(&privatev1.ComputeInstanceStatus{})
-			}
-			candidate.GetStatus().SetDiskStorageRouting(true)
-		}
 		if candidate.GetSpec().GetAutoExternalIpAttachment() {
 			ensureComputeInstanceFinalizer(candidate, finalizers.Controller)
 		}

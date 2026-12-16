@@ -440,20 +440,17 @@ func persistDiskRegistrationResolution(
 	if err != nil {
 		return err
 	}
-	if existing, exists := volumeByKey[diskKey]; exists {
-		if !pendingDiskVolume(existing) && existing.GetVolumeId() != volumeID {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' already has a different Volume ID", current.GetId(), diskKey)
-		}
-		if existing.GetVolumeId() == volumeID && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
-			return nil
-		}
-		existing.SetVolumeId(volumeID)
-	} else {
-		volumes = append(volumes, privatev1.ComputeInstanceVolume_builder{
-			DiskKey:  diskKey,
-			VolumeId: volumeID,
-		}.Build())
+	existing := volumeByKey[diskKey]
+	if existing.GetStorageClass() == "" || existing.GetProvisioner() == "" || computeInstanceUsesCSIDisk(existing) {
+		return fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved direct-driver route", current.GetId(), diskKey)
 	}
+	if existing.GetVolumeId() != "" && existing.GetVolumeId() != volumeID {
+		return fmt.Errorf("ComputeInstance '%s' disk '%s' already has a different Volume ID", current.GetId(), diskKey)
+	}
+	if existing.GetVolumeId() == volumeID && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
+		return nil
+	}
+	existing.SetVolumeId(volumeID)
 	registration.SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 	updated := proto.Clone(current).(*privatev1.ComputeInstance)
 	if !updated.HasStatus() {
@@ -627,10 +624,7 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 		}
 	}
 	if len(blockers) == 0 {
-		if instance.GetStatus().GetDiskStorageRouting() {
-			return true, "WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM.", nil
-		}
-		return true, "WaitingForVM", "All disk Volume IDs are registered; waiting for the VM.", nil
+		return true, "WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM.", nil
 	}
 	message := fmt.Sprintf("Disk Volume IDs persisted: %d/%d; blocked disks: %s; ",
 		resolved, len(prepared), strings.Join(blockers, ", "))

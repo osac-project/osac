@@ -1,6 +1,8 @@
+import { Tooltip } from '@patternfly/react-core';
+import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import type { SecurityRule } from '@osac/types';
+import { Protocol, type SecurityRule } from '@osac/types';
 
 import { protocolToString } from './securityGroupRuleUtils';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -31,7 +33,9 @@ export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRules
   if (rules.length === 0) {
     return (
       <SubtleContent component="p">
-        {direction === 'ingress' ? t('No inbound rules') : t('No outbound rules')}
+        {direction === 'ingress'
+          ? t('No inbound rules. Incoming traffic is blocked.')
+          : t('No outbound rules. Outgoing traffic is blocked.')}
       </SubtleContent>
     );
   }
@@ -52,7 +56,21 @@ export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRules
       <Tbody>
         {rules.map((rule, index) => (
           <Tr key={index}>
-            <Td dataLabel={t('Protocol')}>{protocolToString(rule.protocol, t)}</Td>
+            <Td dataLabel={t('Protocol')}>
+              {protocolToString(rule.protocol, t)}
+              {rule.protocol === Protocol.ICMP && (
+                <Tooltip
+                  content={t(
+                    'The network may not support ICMP rules. Use All, which also allows TCP and UDP on every port.',
+                  )}
+                >
+                  <ExclamationTriangleIcon
+                    aria-label={t('ICMP rule may not be supported')}
+                    className="pf-v6-u-ml-xs"
+                  />
+                </Tooltip>
+              )}
+            </Td>
             <Td dataLabel={t('Port range')}>{formatPortRange(rule.portFrom, rule.portTo)}</Td>
             <Td dataLabel={cidrLabel}>{formatCidr(rule.ipv4Cidr)}</Td>
           </Tr>

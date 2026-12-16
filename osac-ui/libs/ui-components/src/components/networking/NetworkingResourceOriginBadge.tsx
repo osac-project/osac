@@ -13,7 +13,7 @@ interface NetworkingResourceOriginBadgeProps {
  */
 const NetworkingResourceOriginBadge = ({ origin }: NetworkingResourceOriginBadgeProps) => {
   const { t } = useTranslation();
-  const text = origin === 'default' ? t('Default') : t('Auto');
+  const text = origin === 'default' ? t('System managed') : t('Auto');
   const description =
     origin === 'default'
       ? t('Created by OSAC as the tenant default.')

@@ -95,4 +95,20 @@ describe('SecurityGroupStatusLabel', () => {
     );
     expect(screen.getByText('Unknown')).toBeInTheDocument();
   });
+
+  it('shows Updating for a ready group whose rules are updating', () => {
+    render(
+      <SecurityGroupStatusLabel
+        state={SecurityGroupState.READY}
+        message="SecurityGroup rules are updating."
+      />,
+    );
+    expect(screen.getByText('Updating')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+  });
+
+  it('keeps Ready for an unrelated message', () => {
+    render(<SecurityGroupStatusLabel state={SecurityGroupState.READY} message="Rules synced" />);
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+  });
 });

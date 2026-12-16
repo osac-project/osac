@@ -27,16 +27,16 @@ const mockRules: SecurityRule[] = [
 ];
 
 describe('SecurityGroupRulesTable', () => {
-  it('renders the empty ingress state', () => {
+  it('renders the empty ingress state and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="ingress" />);
 
-    expect(screen.getByText('No inbound rules')).toBeInTheDocument();
+    expect(screen.getByText('No inbound rules. Incoming traffic is blocked.')).toBeInTheDocument();
   });
 
-  it('renders the empty egress state', () => {
+  it('renders the empty egress state and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="egress" />);
 
-    expect(screen.getByText('No outbound rules')).toBeInTheDocument();
+    expect(screen.getByText('No outbound rules. Outgoing traffic is blocked.')).toBeInTheDocument();
   });
 
   it('renders protocol, port range and source CIDR columns', () => {
@@ -79,6 +79,19 @@ describe('SecurityGroupRulesTable', () => {
     expect(screen.queryByRole('button', { name: /Add rule/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument();
+  });
+
+  it('marks stored ICMP rules as possibly unsupported', () => {
+    render(<SecurityGroupRulesTable rules={mockRules} direction="ingress" />);
+
+    const table = screen.getByRole('grid', { name: 'Ingress rules' });
+    expect(within(table).getByLabelText('ICMP rule may not be supported')).toBeInTheDocument();
+  });
+
+  it('does not mark other protocols', () => {
+    render(<SecurityGroupRulesTable rules={[mockRules[0]]} direction="ingress" />);
+
+    expect(screen.queryByLabelText('ICMP rule may not be supported')).not.toBeInTheDocument();
   });
 
   it('renders a single port once when from and to match', () => {

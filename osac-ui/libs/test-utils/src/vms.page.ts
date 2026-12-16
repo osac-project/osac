@@ -143,6 +143,15 @@ export const expectVmDetailsPage = async (
   await expect(page.locator(...VmDetailsPage.pageTitle)).toHaveText(exactText(name), { timeout });
 };
 
+/** Return the compute instance ID carried by the current VM details URL. */
+export const getVmDetailsId = (page: Page): string => {
+  const match = /^\/vms\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  if (!match?.[1]) {
+    throw new Error('The VM details page URL does not carry a compute instance ID.');
+  }
+  return decodeURIComponent(match[1]);
+};
+
 /** Verify that the VM details page reports Running. */
 export const expectVmDetailsToBeRunning = async (page: Page, timeout = 15_000): Promise<void> => {
   await expect(getVmDetailsStatus(page).filter({ hasText: exactText('Running') })).toHaveCount(1, {

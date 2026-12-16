@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -299,6 +300,18 @@ func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1
 		sameResource := state.ExternalIPUID == string(ip.UID)
 		if attachment != nil {
 			sameResource = state.AttachmentUID == string(attachment.UID)
+		} else if sameResource && state.AttachmentUID != "" {
+			// Ingress can keep the address while replacing its attachment.
+			// Do not re-bootstrap it until the retired attachment has gone.
+			old := &v1alpha1.ExternalIPAttachment{}
+			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, old)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return endpointReasonProgressing, "Checking the previous ingress attachment", err
+			}
+			if err == nil && string(old.UID) == state.AttachmentUID {
+				return endpointReasonProgressing, "Waiting for the previous ingress attachment to be removed", nil
+			}
+			sameResource = false
 		}
 		if !ownsMarker || !state.ActivationConfirmed || !state.VerifiedRevocation || state.Generation < 1 || state.Generation == math.MaxInt64 ||
 			sameResource {
@@ -324,6 +337,29 @@ func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1
 		r.Engine.MarkForRerun(order, markerDNSTask(endpoint, operation), v1alpha1.NetworkJobManagerNone)
 	}
 	return endpointReasonProgressing, "Waiting for generation-aware endpoint DNS", r.patchMarkerDNSCheckpoint(ctx, base, order)
+}
+
+// holdPublishedIngressAttachment pins the ready attachment after bootstrap.
+// Bootstrap does not wait for it, but the console URL must wait for its hold.
+func (r *ClusterOrderReconciler) holdPublishedIngressAttachment(ctx context.Context, order *v1alpha1.ClusterOrder, attachment *v1alpha1.ExternalIPAttachment) (bool, error) {
+	state := order.Status.IngressDNS
+	if state.AttachmentUID == "" {
+		base := order.DeepCopy()
+		state.AttachmentName, state.AttachmentNS, state.AttachmentUID = attachment.Name, attachment.Namespace, string(attachment.UID)
+		return false, r.patchMarkerDNSCheckpoint(ctx, base, order)
+	}
+	if state.AttachmentUID != string(attachment.UID) {
+		return false, nil
+	}
+	if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
+		return true, nil
+	}
+	base := attachment.DeepCopy()
+	controllerutil.AddFinalizer(attachment, clusterEndpointDNSFinalizer)
+	if err := r.Patch(ctx, attachment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // patchMarkerDNSCheckpoint persists only changes made since base was captured.

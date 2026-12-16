@@ -72,19 +72,35 @@ func validTokens(n int) []dnsTokenDrawResult {
 
 // specTx ends itself during spec cleanup if an assertion fails before the
 // explicit end, so an open transaction cannot hold its pooled connection
-// past the spec and hang the suite teardown.
+// past the spec and hang the suite teardown, and so its partial writes
+// roll back instead of committing.
 type specTx struct {
 	tx    database.Tx
 	ctx   context.Context
 	ended bool
 }
 
-// end ends the transaction once. Later calls, including the spec cleanup,
-// are no-ops, so the cleanup cannot end a transaction a second time.
+// end ends the transaction once with the caller's intended outcome: it
+// commits a transaction that reached its explicit end. Later calls,
+// including the spec cleanup, are no-ops, so a transaction cannot be ended
+// twice.
 func (s *specTx) end() error {
 	if s.ended {
 		return nil
 	}
+	s.ended = true
+	return s.tx.End(s.ctx)
+}
+
+// cleanup ends the transaction during spec cleanup, after an assertion
+// failed before the explicit end. An error is reported first, so the
+// partial writes of the failed spec roll back instead of committing.
+func (s *specTx) cleanup() error {
+	if s.ended {
+		return nil
+	}
+	var failure = errors.New("spec ended without an explicit transaction end")
+	s.tx.ReportError(&failure)
 	s.ended = true
 	return s.tx.End(s.ctx)
 }
@@ -94,7 +110,7 @@ func (s *specTx) end() error {
 func trackTx(tx database.Tx, ctx context.Context) *specTx {
 	spec := &specTx{tx: tx, ctx: ctx}
 	DeferCleanup(func() {
-		Expect(spec.end()).To(Succeed())
+		Expect(spec.cleanup()).To(Succeed())
 	})
 	return spec
 }
@@ -733,11 +749,12 @@ var _ = Describe("Project DNS token assignment", func() {
 			// without waiting for the holder. Join the worker through its
 			// completion channel rather than its result, then end its
 			// transaction: the worker, not a consumed result, decides when
-			// the transaction is idle.
+			// the transaction is idle. The cleanup end reports an error
+			// first, rolling back whatever the failed spec left open.
 			DeferCleanup(func() {
 				cancel()
 				<-racer.done
-				Expect(racer.tx.end()).To(Succeed())
+				Expect(racer.tx.cleanup()).To(Succeed())
 			})
 			return racer
 		}

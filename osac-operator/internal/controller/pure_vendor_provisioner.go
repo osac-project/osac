@@ -52,6 +52,15 @@ const (
 // success and would leave the filesystem behind on the previous array.
 const pureControllerEndpointContextKey = "pure_controller_endpoint"
 
+// pureAllocationRealmContextKey records the Realm a volume was created on. The
+// controller endpoint alone cannot identify the allocation: the Service name
+// derives from the tenant name only, so a replacement controller for another
+// Realm reuses the same address. Deletion compares the recorded Realm with the
+// tenant's current one and refuses to confirm deletion when they differ,
+// because the old filesystem can only be removed with the old allocation's
+// credentials.
+const pureAllocationRealmContextKey = "pure_allocation_realm"
+
 const storageProviderPure = "pure"
 
 // pureCSIOperationTimeout bounds each Pure CSI RPC. The reconcile context has
@@ -210,6 +219,7 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 		vendorContext[key] = value
 	}
 	vendorContext[pureControllerEndpointContextKey] = cfg.csiControllerEndpoint
+	vendorContext[pureAllocationRealmContextKey] = cfg.realmName
 
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
@@ -231,6 +241,16 @@ func (p *PureVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 	cfg, err := p.readTenantConfig(ctx, req.Tenant)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPureTenantConfig, err)
+	}
+
+	// A tenant may be re-onboarded onto another backend or Realm while its
+	// volumes still exist. The replacement controller answers on the same
+	// address, so confirm the allocation before trusting its NotFound.
+	if recordedRealm := req.VendorContext[pureAllocationRealmContextKey]; recordedRealm != "" && recordedRealm != cfg.realmName {
+		return fmt.Errorf(
+			"%w: volume %q was created on Realm %q but tenant %q now resolves to Realm %q; "+
+				"delete the filesystem on the original array before removing the volume",
+			ErrPureTenantConfig, req.VendorVolumeID, recordedRealm, req.Tenant, cfg.realmName)
 	}
 
 	endpoint := req.VendorContext[pureControllerEndpointContextKey]

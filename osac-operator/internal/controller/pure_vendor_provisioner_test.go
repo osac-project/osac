@@ -226,6 +226,11 @@ func TestPureCreateVolumeRecordsControllerEndpoint(t *testing.T) {
 	if got := resp.VendorContext[pureControllerEndpointContextKey]; got != want {
 		t.Errorf("vendor context endpoint = %q, want %q", got, want)
 	}
+	// The endpoint alone cannot identify the allocation once a re-onboarding
+	// reuses the same Service name, so the Realm is recorded too.
+	if got := resp.VendorContext[pureAllocationRealmContextKey]; got != "danni-test-1" {
+		t.Errorf("vendor context realm = %q, want danni-test-1", got)
+	}
 	// The CSI parameters NodeStageVolume replays must survive alongside it.
 	if got := resp.VendorContext["pure_nfs_server"]; got != "nfs-server" {
 		t.Errorf("vendor context pure_nfs_server = %q, want nfs-server", got)
@@ -261,6 +266,36 @@ func TestPureDeleteVolumeFallsBackToCurrentController(t *testing.T) {
 	const want = "pure-csi-abc123.osac-csi-backends.svc:50051"
 	if cli.dialedEndpoint != want {
 		t.Errorf("dialled %q, want the hub Secret endpoint %q", cli.dialedEndpoint, want)
+	}
+}
+
+func TestPureDeleteVolumeRefusesMovedAllocation(t *testing.T) {
+	// The tenant was re-onboarded onto another Realm, so the replacement
+	// controller answers on the same Service address. Its NotFound would lie
+	// about the filesystem that still lives on the original array.
+	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
+		VendorVolumeID: "pure-vol-1", Provider: "pure", Tenant: "acme",
+		VendorContext: map[string]string{
+			pureAllocationRealmContextKey: "other-realm",
+		},
+	})
+	if !errors.Is(err, ErrPureTenantConfig) {
+		t.Fatalf("expected ErrPureTenantConfig, got %v", err)
+	}
+	if cli.dials != 0 {
+		t.Errorf("dialled %d controllers, want none: %q", cli.dials, cli.dialedEndpoint)
+	}
+}
+
+func TestPureDeleteVolumeAcceptsMatchingRealm(t *testing.T) {
+	// Same Realm as the allocation, so the recorded identity checks out.
+	p, _ := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
+		VendorVolumeID: "pure-vol-1", Provider: "pure", Tenant: "acme",
+		VendorContext: map[string]string{pureAllocationRealmContextKey: "danni-test-1"},
+	}); err != nil {
+		t.Fatalf("DeleteVolume error: %v", err)
 	}
 }
 

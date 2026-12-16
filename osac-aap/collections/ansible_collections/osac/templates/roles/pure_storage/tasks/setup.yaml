@@ -129,6 +129,14 @@
           not '{{ tenant_name }}'. Refusing to reuse another tenant's Pure
           allocation.
 
+    # Remember whether the tenant-named Secret itself already existed: an
+    # adopted pre-rename copy is rewritten from scratch and cannot carry a
+    # stored controller endpoint, so only a genuine re-onboarding can.
+    - name: Track whether the tenant-named hub Secret already exists
+      ansible.builtin.set_fact:
+        _pure_tenant_secret_preexisting: "{{ _pure_existing_secret.resources | length > 0 }}"
+      no_log: true
+
     - name: Adopt the backend-qualified allocation owned by this tenant and backend
       when:
         - _pure_existing_secret.resources | length == 0
@@ -911,6 +919,27 @@
             csi_controller_endpoint: "{{ _pure_csi_controller_endpoint | default(omit, true) }}"
       module_defaults:
         kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      no_log: true
+
+    # stringData is merged into the stored object, not replacing it, so a run
+    # with per-tenant controllers switched off would otherwise keep advertising
+    # the endpoint of a controller that no longer serves this tenant.
+    - name: Drop a stored controller endpoint when the per-tenant controller is disabled
+      when:
+        - not (pure_storage_controller_enabled | bool)
+        - _pure_tenant_secret_preexisting | default(false) | bool
+        - "'csi_controller_endpoint' in (_pure_existing_secret.resources[0].data | default({}))"
+      kubernetes.core.k8s_json_patch:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+        patch:
+          - op: remove
+            path: /data/csi_controller_endpoint
+      module_defaults:
+        kubernetes.core.k8s_json_patch:
           kubeconfig: "{{ none }}"
       no_log: true
 

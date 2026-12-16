@@ -1046,6 +1046,12 @@ func deleteFailureCondition(err error) (reason, message string) {
 	if errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
 		return vastNFSReasonDeletionConfigInvalid, vastNFSDeletionFallbackConfigMessage
 	}
+	// Pure deletion cannot proceed when the tenant no longer resolves to the
+	// allocation that holds the filesystem. That needs a human, and the message
+	// names both Realms.
+	if errors.Is(err, ErrPureTenantConfig) {
+		return pureReasonConfigurationUnavailable, err.Error()
+	}
 	return "VendorDeleteFailed", "Vendor volume deletion failed; see operator logs"
 }
 

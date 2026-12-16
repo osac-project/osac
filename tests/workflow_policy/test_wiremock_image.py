@@ -400,3 +400,30 @@ def test_required_ci_checks_selected_owner(owner, result, tmp_path):
     assert (run.returncode == 0) is (result == "success" or owner == "none")
     if result == "skipped" and owner != "none":
         assert "Selected test runs were skipped" in run.stdout
+
+
+@pytest.mark.parametrize(("historical", "has_test", "expect_test"), [
+    (True, False, False),
+    (True, True, True),
+    (False, False, True),
+])
+def test_policy_command_supports_historical_checkouts(historical, has_test, expect_test, tmp_path):
+    steps = yaml.safe_load((WORKFLOWS / "tests.yml").read_text())["jobs"]["run"]["steps"]
+    step = next(step for step in steps if step.get("name") == "Test E2E workflow selection and coverage contracts")
+    env = {"inputs.commit": "old" if historical else SHA, "github.sha": SHA}
+    assert (evaluate_selector(step["env"]["HISTORICAL"], env) == "True") is historical
+    tests = tmp_path / "tests/workflow_policy"
+    tests.mkdir(parents=True)
+    if has_test:
+        (tests / Path(__file__).name).touch()
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    uv.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env={
+        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "HISTORICAL": str(historical).lower(),
+    }, check=True, capture_output=True, text=True)
+    selected = [argument for argument in result.stdout.splitlines() if argument.startswith("tests/workflow_policy/")]
+    expected = ["test_caas_full_variant.py", "test_caas_ci_suite_policy.py", "test_maas_e2e_wiring.py"]
+    if expect_test:
+        expected.append(Path(__file__).name)
+    assert selected == [f"tests/workflow_policy/{name}" for name in expected]

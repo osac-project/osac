@@ -1,4 +1,4 @@
-import { Label, Tooltip } from '@patternfly/react-core';
+import { Badge, Label, Tooltip } from '@patternfly/react-core';
 
 import type { NetworkingResourceOrigin } from './networking-resource-origin';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -17,7 +17,7 @@ const NetworkingResourceOriginBadge = ({ origin }: NetworkingResourceOriginBadge
   if (origin === 'default') {
     return (
       <Tooltip content={t('Created by OSAC as the tenant default.')}>
-        <span className="pf-v6-u-font-size-sm pf-v6-u-color-200">{t('System managed')}</span>
+        <Badge isRead>{t('System managed')}</Badge>
       </Tooltip>
     );
   }

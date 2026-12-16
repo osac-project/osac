@@ -70,6 +70,35 @@ func validTokens(n int) []dnsTokenDrawResult {
 	return results
 }
 
+// specTx ends itself during spec cleanup if an assertion fails before the
+// explicit end, so an open transaction cannot hold its pooled connection
+// past the spec and hang the suite teardown.
+type specTx struct {
+	tx    database.Tx
+	ctx   context.Context
+	ended bool
+}
+
+// end ends the transaction once. Later calls, including the spec cleanup,
+// are no-ops, so the cleanup cannot end a transaction a second time.
+func (s *specTx) end() error {
+	if s.ended {
+		return nil
+	}
+	s.ended = true
+	return s.tx.End(s.ctx)
+}
+
+// trackTx registers the cleanup that ends the transaction when the spec
+// ends, and returns the wrapper whose end method disarms that cleanup.
+func trackTx(tx database.Tx, ctx context.Context) *specTx {
+	spec := &specTx{tx: tx, ctx: ctx}
+	DeferCleanup(func() {
+		Expect(spec.end()).To(Succeed())
+	})
+	return spec
+}
+
 var _ = Describe("Project DNS token assignment", func() {
 	var projects *dao.GenericDAO[*privatev1.Project]
 
@@ -91,14 +120,15 @@ var _ = Describe("Project DNS token assignment", func() {
 	registryCount := func(token string) int {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		query := `select count(*) from issued_project_dns_tokens`
-		args := []any{}
-		if token != "" {
-			query += ` where token = $1`
-			args = append(args, token)
-		}
 		var count int
-		Expect(tx.QueryRow(ctx, query, args...).Scan(&count)).To(Succeed())
+		if token == "" {
+			Expect(tx.QueryRow(ctx,
+				`select count(*) from issued_project_dns_tokens`).Scan(&count)).To(Succeed())
+		} else {
+			Expect(tx.QueryRow(ctx,
+				`select count(*) from issued_project_dns_tokens where token = $1`,
+				token).Scan(&count)).To(Succeed())
+		}
 		return count
 	}
 
@@ -269,7 +299,8 @@ var _ = Describe("Project DNS token assignment", func() {
 			// transaction so a fresh reader can see it:
 			setupTx, err := tm.Begin(context.Background())
 			Expect(err).ToNot(HaveOccurred())
-			setupCtx := database.TxIntoContext(context.Background(), setupTx)
+			setupSpec := trackTx(setupTx, database.TxIntoContext(context.Background(), setupTx))
+			setupCtx := setupSpec.ctx
 			tenantsDao, err := dao.NewGenericDAO[*privatev1.Tenant]().
 				SetLogger(logger).
 				SetTableName("tenants").
@@ -298,7 +329,7 @@ var _ = Describe("Project DNS token assignment", func() {
 				}.Build(),
 			}.Build()).Do(setupCtx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(setupTx.End(setupCtx)).To(Succeed())
+			Expect(setupSpec.end()).To(Succeed())
 
 			// A caller that can see only 'my-tenant' cannot address the
 			// project, and no draw happens:
@@ -316,14 +347,15 @@ var _ = Describe("Project DNS token assignment", func() {
 
 			hiddenTx, err := tm.Begin(context.Background())
 			Expect(err).ToNot(HaveOccurred())
-			hiddenCtx := database.TxIntoContext(context.Background(), hiddenTx)
+			hiddenSpec := trackTx(hiddenTx, database.TxIntoContext(context.Background(), hiddenTx))
+			hiddenCtx := hiddenSpec.ctx
 			draw, calls := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
 			token, err := ensureProjectDNSToken(hiddenCtx, limitedProjects,
 				created.GetObject().GetId(), "hidden-tenant", "root", draw)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 			Expect(token).To(BeEmpty())
 			Expect(*calls).To(BeZero())
-			Expect(hiddenTx.End(hiddenCtx)).To(Succeed())
+			Expect(hiddenSpec.end()).To(Succeed())
 		})
 
 		It("Refuses a project that is being deleted", func() {
@@ -463,12 +495,13 @@ var _ = Describe("Project DNS token assignment", func() {
 	}
 
 	// dnsTokenCaller is one side of a contention test: an open transaction
-	// with its backend PID, and for racing callers the result channel.
+	// with its backend PID, and for racing callers the result and
+	// completion channels.
 	type dnsTokenCaller struct {
-		tx      database.Tx
-		ctx     context.Context
+		tx      *specTx
 		pid     int
 		results chan dnsTokenOutcome
+		done    chan struct{}
 	}
 
 	Describe("Contention, rollback and retirement", func() {
@@ -476,21 +509,20 @@ var _ = Describe("Project DNS token assignment", func() {
 
 		var projects *dao.GenericDAO[*privatev1.Project]
 
-		beginTx := func() (database.Tx, context.Context) {
+		beginTx := func() *specTx {
 			tx, err := tm.Begin(context.Background())
 			Expect(err).ToNot(HaveOccurred())
-			ctx := auth.ContextWithSubject(
+			return trackTx(tx, auth.ContextWithSubject(
 				database.TxIntoContext(context.Background(), tx),
 				&auth.Subject{User: "test-user"},
-			)
-			return tx, ctx
+			))
 		}
 
 		// committed runs fn in its own committed transaction.
 		committed := func(fn func(ctx context.Context)) {
-			tx, ctx := beginTx()
-			fn(ctx)
-			Expect(tx.End(ctx)).To(Succeed())
+			tx := beginTx()
+			fn(tx.ctx)
+			Expect(tx.end()).To(Succeed())
 		}
 
 		newServer := func() *PrivateProjectsServer {
@@ -556,75 +588,69 @@ var _ = Describe("Project DNS token assignment", func() {
 		}
 
 		projectToken := func(id string) (string, bool) {
-			tx, ctx := beginTx()
-			response, err := projects.Get().SetId(id).Do(ctx)
+			tx := beginTx()
+			response, err := projects.Get().SetId(id).Do(tx.ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(tx.End(ctx)).To(Succeed())
+			Expect(tx.end()).To(Succeed())
 			status := response.GetObject().GetStatus()
 			return status.GetDnsToken(), status.HasDnsToken()
 		}
 
 		registryRows := func(token string) int {
-			tx, ctx := beginTx()
-			query := `select count(*) from issued_project_dns_tokens`
-			args := []any{}
-			if token != "" {
-				query += ` where token = $1`
-				args = append(args, token)
-			}
+			tx := beginTx()
 			var count int
-			Expect(tx.QueryRow(ctx, query, args...).Scan(&count)).To(Succeed())
-			Expect(tx.End(ctx)).To(Succeed())
+			if token == "" {
+				Expect(tx.tx.QueryRow(tx.ctx,
+					`select count(*) from issued_project_dns_tokens`).Scan(&count)).To(Succeed())
+			} else {
+				Expect(tx.tx.QueryRow(tx.ctx,
+					`select count(*) from issued_project_dns_tokens where token = $1`,
+					token).Scan(&count)).To(Succeed())
+			}
+			Expect(tx.end()).To(Succeed())
 			return count
 		}
 
 		// holdAssignment assigns a token in a dedicated transaction that stays
 		// open, so a second caller can be observed blocking on it.
 		holdAssignment := func(id, name string, results ...dnsTokenDrawResult) (*dnsTokenCaller, string) {
-			tx, ctx := beginTx()
-			holder := &dnsTokenCaller{tx: tx, ctx: ctx}
+			holder := &dnsTokenCaller{tx: beginTx()}
 			draw, _ := scriptedDraw(results...)
-			token, err := ensureProjectDNSToken(ctx, projects, id, tenantName, name, draw)
+			token, err := ensureProjectDNSToken(holder.tx.ctx, projects, id, tenantName, name, draw)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&holder.pid)).To(Succeed())
+			Expect(holder.tx.tx.QueryRow(holder.tx.ctx,
+				`select pg_backend_pid()`).Scan(&holder.pid)).To(Succeed())
 			return holder, token
 		}
 
 		// raceCaller starts a second assignment for the same DAO in a bounded
-		// goroutine and returns its open transaction, PID and result channel.
+		// goroutine and returns its open transaction, PID, result channel and
+		// completion channel.
 		raceCaller := func(id, name string, draw func() (string, error)) *dnsTokenCaller {
-			tx, ctx := beginTx()
 			racer := &dnsTokenCaller{
-				tx:      tx,
-				ctx:     ctx,
+				tx:      beginTx(),
 				results: make(chan dnsTokenOutcome, 1),
+				done:    make(chan struct{}),
 			}
-			Expect(tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&racer.pid)).To(Succeed())
-			raceCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			DeferCleanup(cancel)
+			Expect(racer.tx.tx.QueryRow(racer.tx.ctx,
+				`select pg_backend_pid()`).Scan(&racer.pid)).To(Succeed())
+			raceCtx, cancel := context.WithTimeout(racer.tx.ctx, 2*time.Minute)
 			go func() {
+				defer close(racer.done)
 				token, err := ensureProjectDNSToken(raceCtx, projects, id, tenantName, name, draw)
 				racer.results <- dnsTokenOutcome{token, err}
 			}()
-			return racer
-		}
-
-		// releaseAndJoin releases the holder first, joins the racer, and ends
-		// both transactions. Registered with DeferCleanup so a blocked racer
-		// can never outlive the spec.
-		releaseAndJoin := func(holder, racer **dnsTokenCaller) {
+			// Cancel before ending so a worker still blocked on a lock exits
+			// without waiting for the holder. Join the worker through its
+			// completion channel rather than its result, then end its
+			// transaction: the worker, not a consumed result, decides when
+			// the transaction is idle.
 			DeferCleanup(func() {
-				if *holder != nil {
-					_ = (*holder).tx.End((*holder).ctx)
-				}
-				if *racer != nil {
-					select {
-					case <-(*racer).results:
-					case <-time.After(time.Minute):
-					}
-					_ = (*racer).tx.End((*racer).ctx)
-				}
+				cancel()
+				<-racer.done
+				Expect(racer.tx.end()).To(Succeed())
 			})
+			return racer
 		}
 
 		// awaitBlocking waits until the blocker's transaction is really
@@ -657,7 +683,6 @@ var _ = Describe("Project DNS token assignment", func() {
 			project := createCommittedProject("root", nil)
 
 			var holder, racer *dnsTokenCaller
-			releaseAndJoin(&holder, &racer)
 
 			holder, tokenA := holdAssignment(project.GetId(), "root",
 				dnsTokenDrawResult{token: "aaaaa"})
@@ -668,14 +693,12 @@ var _ = Describe("Project DNS token assignment", func() {
 
 			// The first caller commits; the second reuses its token without
 			// drawing:
-			Expect(holder.tx.End(holder.ctx)).To(Succeed())
-			holder = nil
+			Expect(holder.tx.end()).To(Succeed())
 
 			outcome := <-racer.results
 			Expect(outcome.err).ToNot(HaveOccurred())
 			Expect(outcome.token).To(Equal("aaaaa"))
-			Expect(racer.tx.End(racer.ctx)).To(Succeed())
-			racer = nil
+			Expect(racer.tx.end()).To(Succeed())
 
 			// Exactly one token and one reservation were stored:
 			token, present := projectToken(project.GetId())
@@ -690,7 +713,6 @@ var _ = Describe("Project DNS token assignment", func() {
 			project := createCommittedProject("root", nil)
 
 			var holder, racer *dnsTokenCaller
-			releaseAndJoin(&holder, &racer)
 
 			holder, tokenA := holdAssignment(project.GetId(), "root",
 				dnsTokenDrawResult{token: "aaaaa"})
@@ -702,17 +724,15 @@ var _ = Describe("Project DNS token assignment", func() {
 
 			// The first caller fails and rolls back its whole assignment:
 			var failure = errors.New("caller failure")
-			holder.tx.ReportError(&failure)
-			Expect(holder.tx.End(holder.ctx)).To(Succeed())
-			holder = nil
+			holder.tx.tx.ReportError(&failure)
+			Expect(holder.tx.end()).To(Succeed())
 
 			// The second caller draws its own token and commits it:
 			outcome := <-racer.results
 			Expect(outcome.err).ToNot(HaveOccurred())
 			Expect(outcome.token).To(Equal("bbbbb"))
 			Expect(*callsB).To(Equal(1))
-			Expect(racer.tx.End(racer.ctx)).To(Succeed())
-			racer = nil
+			Expect(racer.tx.end()).To(Succeed())
 
 			// The rolled-back candidate was never reserved:
 			token, present := projectToken(project.GetId())
@@ -729,7 +749,6 @@ var _ = Describe("Project DNS token assignment", func() {
 			projectTwo := createCommittedProject("two", nil)
 
 			var holder, racer *dnsTokenCaller
-			releaseAndJoin(&holder, &racer)
 
 			holder, tokenA := holdAssignment(projectOne.GetId(), "one",
 				dnsTokenDrawResult{token: "aaaaa"})
@@ -746,16 +765,14 @@ var _ = Describe("Project DNS token assignment", func() {
 			awaitBlocking(holder.pid, racer.pid)
 
 			// The winner commits and keeps its candidate:
-			Expect(holder.tx.End(holder.ctx)).To(Succeed())
-			holder = nil
+			Expect(holder.tx.end()).To(Succeed())
 
 			// The loser retries with a fresh value in the same transaction:
 			outcome := <-racer.results
 			Expect(outcome.err).ToNot(HaveOccurred())
 			Expect(outcome.token).To(Equal("bbbbb"))
 			Expect(*callsB).To(Equal(2))
-			Expect(racer.tx.End(racer.ctx)).To(Succeed())
-			racer = nil
+			Expect(racer.tx.end()).To(Succeed())
 
 			// Both projects hold distinct reserved tokens:
 			token, present := projectToken(projectOne.GetId())
@@ -833,12 +850,12 @@ var _ = Describe("Project DNS token assignment", func() {
 			Expect(recreated.GetId()).ToNot(Equal(id))
 
 			// The old identifier cannot address the new project:
-			tx, ctx := beginTx()
+			tx := beginTx()
 			draw, calls := scriptedDraw(dnsTokenDrawResult{token: "zzzzz"})
-			_, err = ensureProjectDNSToken(ctx, projects, id, tenantName, "root", draw)
+			_, err = ensureProjectDNSToken(tx.ctx, projects, id, tenantName, "root", draw)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 			Expect(*calls).To(BeZero())
-			Expect(tx.End(ctx)).To(Succeed())
+			Expect(tx.end()).To(Succeed())
 		})
 
 		It("Races the recreation while the retired token stays reserved", func() {
@@ -866,7 +883,6 @@ var _ = Describe("Project DNS token assignment", func() {
 			recreated := createCommittedProject("root", nil)
 
 			var holder, racer *dnsTokenCaller
-			releaseAndJoin(&holder, &racer)
 
 			// The first draw collides with the retired token, so a fresh one
 			// is reserved:
@@ -878,15 +894,13 @@ var _ = Describe("Project DNS token assignment", func() {
 			racer = raceCaller(recreated.GetId(), "root", neverDraw)
 			awaitBlocking(holder.pid, racer.pid)
 
-			Expect(holder.tx.End(holder.ctx)).To(Succeed())
-			holder = nil
+			Expect(holder.tx.end()).To(Succeed())
 
 			// The second caller reuses the fresh value:
 			outcome := <-racer.results
 			Expect(outcome.err).ToNot(HaveOccurred())
 			Expect(outcome.token).To(Equal("ccccc"))
-			Expect(racer.tx.End(racer.ctx)).To(Succeed())
-			racer = nil
+			Expect(racer.tx.end()).To(Succeed())
 
 			// The retired token stays reserved, the fresh one is stored, and
 			// the unrelated project is unchanged:

@@ -32,16 +32,12 @@ func (t *task) prepareDiskStorageHandoff(
 	ctx context.Context,
 	object *osacv1alpha1.ComputeInstance,
 ) (publish, project bool, err error) {
-	if !t.computeInstance.GetStatus().GetDiskStorageRouting() {
-		project, err = t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
-		return false, project, err
-	}
 	if object == nil || object.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady) ||
 		!diskStorageAcknowledged(t.computeInstance, object.Status.Volumes) {
 		return false, true, nil
 	}
 	if hasDirectDriverDisks(t.computeInstance.GetStatus().GetVolumes()) {
-		ready, err := t.reconcileDiskRegistrationForWorkload(ctx, true)
+		ready, err := t.reconcileDiskRegistrationForWorkload(ctx)
 		if err != nil || !ready {
 			return false, false, err
 		}
@@ -67,7 +63,7 @@ func (t *task) publishDiskStorageHandoff(ctx context.Context, object *osacv1alph
 	for index := range object.Status.Volumes {
 		disk := &object.Status.Volumes[index]
 		volume := volumes[disk.DiskKey]
-		if computeInstanceUsesCSIDisk(parent, volume) {
+		if computeInstanceUsesCSIDisk(volume) {
 			continue
 		}
 		id := volume.GetVolumeId()
@@ -109,14 +105,13 @@ func diskStorageAcknowledged(
 	return true
 }
 
-func computeInstanceUsesCSIDisk(instance *privatev1.ComputeInstance, volume *privatev1.ComputeInstanceVolume) bool {
-	return instance.GetStatus().GetDiskStorageRouting() &&
-		volume.GetProvisioner() == osacv1alpha1.OSACCSIProvisioner
+func computeInstanceUsesCSIDisk(volume *privatev1.ComputeInstanceVolume) bool {
+	return volume.GetProvisioner() == osacv1alpha1.OSACCSIProvisioner
 }
 
 func hasDirectDriverDisks(volumes []*privatev1.ComputeInstanceVolume) bool {
 	for _, disk := range volumes {
-		if disk.GetProvisioner() != osacv1alpha1.OSACCSIProvisioner {
+		if !computeInstanceUsesCSIDisk(disk) {
 			return true
 		}
 	}

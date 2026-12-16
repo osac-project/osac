@@ -344,9 +344,13 @@ var _ = Describe("update", func() {
 				Spec: privatev1.ComputeInstanceSpec_builder{
 					BootDisk: privatev1.ComputeInstanceDisk_builder{SizeGib: proto.Int32(10), StorageTier: privatev1.StorageTierReference_builder{Name: "gold"}.Build()}.Build(),
 				}.Build(),
-				Status: privatev1.ComputeInstanceStatus_builder{VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
-					privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
-				}}.Build(),
+				Status: privatev1.ComputeInstanceStatus_builder{
+					Volumes: []*privatev1.ComputeInstanceVolume{
+						privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "gold", Provisioner: "topolvm.io"}.Build(),
+					},
+					VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+						privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
+					}}.Build(),
 			}.Build()
 			volume := privatev1.Volume_builder{
 				Id:       "inventory-volume",
@@ -374,11 +378,11 @@ var _ = Describe("update", func() {
 				parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE)
 			case "resolved":
 				parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
-				parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: volume.GetId()}.Build()})
+				parent.GetStatus().GetVolumes()[0].SetVolumeId(volume.GetId())
 			case "ordinary":
 				volume.GetMetadata().SetName("pvc-collision")
 			case "unrelated project", "unrelated spec":
-				parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "another-volume"}.Build()})
+				parent.GetStatus().GetVolumes()[0].SetVolumeId("another-volume")
 				if scenario == "unrelated project" {
 					volume.GetMetadata().SetProject("another-project")
 				} else {
@@ -397,7 +401,7 @@ var _ = Describe("update", func() {
 			case "canceled":
 				cancel()
 			case "conflicting mapping":
-				parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "another-volume"}.Build()})
+				parent.GetStatus().GetVolumes()[0].SetVolumeId("another-volume")
 			case "deleting parent":
 				parent.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
 			}
@@ -502,9 +506,13 @@ var _ = Describe("update", func() {
 			Spec: privatev1.ComputeInstanceSpec_builder{BootDisk: privatev1.ComputeInstanceDisk_builder{
 				SizeGib: proto.Int32(10), StorageTier: privatev1.StorageTierReference_builder{Name: "gold"}.Build(),
 			}.Build()}.Build(),
-			Status: privatev1.ComputeInstanceStatus_builder{VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
-				privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
-			}}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				Volumes: []*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "gold", Provisioner: "topolvm.io"}.Build(),
+				},
+				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+					privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
+				}}.Build(),
 		}.Build()
 		volume := privatev1.Volume_builder{
 			Id:       "inventory-volume",

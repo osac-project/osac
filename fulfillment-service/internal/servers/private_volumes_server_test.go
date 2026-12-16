@@ -459,6 +459,16 @@ var _ = Describe("Private volumes server", func() {
 			Expect(obj.GetSpec().GetStorageTier()).To(Equal("gold"))
 		})
 
+		inventoryDisks := func(key string) []*privatev1.ComputeInstanceVolume {
+			disks := []*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "gold", Provisioner: "topolvm.io"}.Build(),
+			}
+			if key != "boot" {
+				disks = append(disks, privatev1.ComputeInstanceVolume_builder{DiskKey: key, StorageClass: "gold", Provisioner: "topolvm.io"}.Build())
+			}
+			return disks
+		}
+
 		DescribeTable("signals a pre-write parent lookup failure and subsequently persists one inventory record",
 			func(diskKey string, lookupErr error, expectedCode codes.Code) {
 				disk := privatev1.ComputeInstanceDisk_builder{
@@ -468,7 +478,7 @@ var _ = Describe("Private volumes server", func() {
 					Id:       uuid.NewString(),
 					Metadata: privatev1.Metadata_builder{Name: "inventory-parent", Tenant: testTenant, Creator: "system", Finalizers: []string{finalizers.Controller}}.Build(),
 					Spec:     privatev1.ComputeInstanceSpec_builder{BootDisk: disk}.Build(),
-					Status: privatev1.ComputeInstanceStatus_builder{VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+					Status: privatev1.ComputeInstanceStatus_builder{Volumes: inventoryDisks(diskKey), VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 						privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: diskKey, State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
 					}}.Build(),
 				}.Build()
@@ -540,7 +550,7 @@ var _ = Describe("Private volumes server", func() {
 						Id:       uuid.NewString(),
 						Metadata: privatev1.Metadata_builder{Name: "inventory-parent", Tenant: testTenant, Creator: "system", Finalizers: []string{finalizers.Controller}}.Build(),
 						Spec:     privatev1.ComputeInstanceSpec_builder{BootDisk: disk}.Build(),
-						Status: privatev1.ComputeInstanceStatus_builder{VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+						Status: privatev1.ComputeInstanceStatus_builder{Volumes: inventoryDisks(diskKey), VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 							privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: diskKey, State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
 						}}.Build(),
 					}.Build()
@@ -620,7 +630,7 @@ var _ = Describe("Private volumes server", func() {
 					Spec: privatev1.ComputeInstanceSpec_builder{BootDisk: privatev1.ComputeInstanceDisk_builder{
 						SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Name: "gold"}.Build(),
 					}.Build()}.Build(),
-					Status: &privatev1.ComputeInstanceStatus{},
+					Status: privatev1.ComputeInstanceStatus_builder{Volumes: inventoryDisks("boot")}.Build(),
 				}.Build()
 				if intent {
 					parent.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{

@@ -122,7 +122,6 @@ type task struct {
 	savedDiskHandoffStatus *privatev1.ComputeInstanceStatus
 	diskHandoffRead        *privatev1.ComputeInstance
 	diskHandoffSaveFailed  bool
-	registeredVolumes      []*privatev1.ComputeInstanceVolume
 	hubId                  string
 	hubNamespace           string
 	hubClient              clnt.Client
@@ -353,8 +352,9 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(t.registeredVolumes) > 0 {
-		// Persist the final status before publishing the disk IDs on the Kubernetes resource.
+	// Save defaults before the operator can report feedback on a new resource.
+	// Save registration progress before publishing the direct-driver IDs.
+	if (object == nil && t.computeInstance.GetSpec().HasBootDisk()) || t.diskHandoffRead != nil {
 		if err = t.persistDiskHandoff(ctx); err != nil {
 			t.diskHandoffSaveFailed = true
 			return diskRegistrationRetry(err)
@@ -447,9 +447,8 @@ func (t *task) update(ctx context.Context) error {
 	return nil
 }
 
-// persistDiskHandoff saves conditions and initializes unset state using the final
-// registration read and its matching version. Conflicts return to the reconciler
-// loop so the next attempt starts from fresh state.
+// persistDiskHandoff saves conditions and initial state with the version from
+// the latest read. A conflict restarts reconciliation from fresh state.
 func (t *task) persistDiskHandoff(ctx context.Context) error {
 	var desired *privatev1.ComputeInstanceCondition
 	for _, condition := range t.computeInstance.GetStatus().GetConditions() {
@@ -462,6 +461,9 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		return errors.New("disk handoff condition is missing")
 	}
 	latest := t.diskHandoffRead
+	if latest == nil {
+		latest = t.computeInstance
+	}
 	if !proto.Equal(latest.GetSpec(), t.computeInstance.GetSpec()) {
 		return status.Error(codes.Aborted, "ComputeInstance spec changed during disk handoff")
 	}
@@ -471,8 +473,8 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 	paths := []string{"status.conditions"}
 	state := latest.GetStatus().GetState()
 	transitionTime := latest.GetStatus().GetStateTransitionTime()
-	if state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED {
-		state = privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING
+	if t.diskHandoffRead == nil || state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED {
+		state = t.computeInstance.GetStatus().GetState()
 		transitionTime = t.computeInstance.GetStatus().GetStateTransitionTime()
 		handoffStatus.SetState(state)
 		handoffStatus.SetStateTransitionTime(transitionTime)
@@ -541,22 +543,7 @@ func (t *task) persistUserDataSecretFailure(ctx context.Context) (*privatev1.Com
 	return latest.GetStatus(), nil
 }
 
-func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
-	reconcileRegistration := workloadAbsent && t.computeInstance.GetSpec().GetBootDisk() != nil
-	if !reconcileRegistration && len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
-		prepared, err := prepareDiskRegistrations(t.computeInstance)
-		if err != nil {
-			return false, err
-		}
-		complete, err := diskRegistrationsComplete(t.computeInstance, prepared)
-		if err != nil {
-			return false, err
-		}
-		reconcileRegistration = !complete
-	}
-	if !reconcileRegistration {
-		return true, nil
-	}
+func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context) (bool, error) {
 	registrationErr := ReconcileDiskRegistrations(
 		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId())
 	latest, err := getComputeInstanceForDiskRegistration(ctx, t.r.computeInstancesClient, t.computeInstance.GetId())
@@ -576,7 +563,6 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 			"Disk registration status is unavailable; retrying.")
 		return false, diskRegistrationRetry(err)
 	}
-	t.diskHandoffRead = latest
 	// The registration helper commits IDs and conditions independently. Copy
 	// only the latest conditions so the outer field mask cannot resend stale
 	// registration state or Volume IDs.
@@ -589,7 +575,7 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !complete {
 		return false, diskRegistrationRetry(nil)
 	}
-	t.registeredVolumes = latest.GetStatus().GetVolumes()
+	t.diskHandoffRead = latest
 	return true, nil
 }
 

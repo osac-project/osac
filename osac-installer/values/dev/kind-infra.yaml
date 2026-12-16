@@ -33,6 +33,9 @@ envoygateway:
 # --- Bundled PostgreSQL ---
 bundledPostgres:
   enabled: true
+  resources:
+    limits:
+      memory: 1Gi
 
 # --- Bundled OpenBao ---
 # Bundled OpenBao for testing and CI. Not for production.

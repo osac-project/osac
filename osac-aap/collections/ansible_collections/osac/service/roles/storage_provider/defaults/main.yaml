@@ -88,3 +88,9 @@ storage_provider_vmaas_supported_providers:
   - vast
   - lvms
   - pure
+# Why vmaas refuses a provider, keyed by provider name. The refusal message
+# names this reason; a provider without one gets a generic reason.
+storage_provider_vmaas_provider_gaps:
+  netapp: >-
+    the API accepts a netapp StorageBackend only with cspManaged: true
+    (netapp_requires_csp_managed)

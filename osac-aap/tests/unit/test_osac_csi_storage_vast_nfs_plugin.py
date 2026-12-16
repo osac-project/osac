@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
 PLUGIN_LABEL = "app.kubernetes.io/name=vast-csi-node-nfs"
@@ -140,6 +141,30 @@ def run_ensure(tmp_path, tiers, target="caas", plugin_installed=False, connectio
     )
     lookups = [call for call in calls if call["kind"] == "DaemonSet"]
     return json.loads(outcome.read_text()), classes, lookups
+
+
+def test_plugin_label_selects_the_charts_nfs_node_daemonset():
+    """The role looks the plugin up by the label the csi-driver chart gives it."""
+    defaults = yaml.safe_load(
+        (OSAC_AAP / "collections/ansible_collections/osac/templates/roles/osac_csi_storage/defaults/main.yaml")
+        .read_text()
+    )
+    rendered = subprocess.run(
+        [
+            "helm", "template", "fixture", str(OSAC_AAP.parent / "osac-csi-driver/charts/csi-driver"),
+            "--namespace", defaults["osac_csi_driver_namespace"], "--set", "mode=guestNode",
+            "--set", "vendors.vast.enabled=true", "--set", "vendors.vast.protocols.nfs.enabled=true",
+            "--show-only", "templates/vast-node.yaml",
+        ],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert rendered.returncode == 0, rendered.stderr
+    key, _, value = defaults["osac_csi_vast_nfs_node_label"].partition("=")
+    daemonsets = [doc for doc in yaml.safe_load_all(rendered.stdout) if doc and doc["kind"] == "DaemonSet"]
+    selected = [doc["metadata"]["name"] for doc in daemonsets if doc["metadata"]["labels"].get(key) == value]
+
+    assert len(daemonsets) > 1
+    assert selected == ["fixture-csi-driver-vast-node-nfs"]
 
 
 def test_missing_plugin_refuses_the_nfs_tiers_and_keeps_the_others(tmp_path):

@@ -53,15 +53,12 @@
     _vmaas_supported: >-
       {{ storage_provider_vmaas_supported_providers
          | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list }}
-    _vmaas_gaps:
-      netapp: >-
-        the API accepts a netapp StorageBackend only with cspManaged: true
-        (netapp_requires_csp_managed)
   ansible.builtin.fail:
     msg: >-
       Provider '{{ _current_provider }}' (backend '{{ _current_backend_id }}') is not
       supported for {{ _dispatch_action }} on the vmaas target:
-      {{ _vmaas_gaps[_vmaas_base] | default('it is not in storage_provider_vmaas_supported_providers') }}.
+      {{ storage_provider_vmaas_provider_gaps[_vmaas_base]
+         | default('it is not in storage_provider_vmaas_supported_providers') }}.
       Supported on vmaas: {{ _vmaas_supported | join(', ') }}.
   when:
     - storage_provider_provisioning_target == 'vmaas'

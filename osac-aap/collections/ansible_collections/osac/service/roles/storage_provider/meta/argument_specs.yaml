@@ -114,6 +114,17 @@ argument_specs:
           On vmaas, ensure_storage_class and teardown_cluster_storage fail for any
           other provider before a provider role runs. Names are compared the same
           way as storage_provider_guest_native_providers.
+      storage_provider_vmaas_provider_gaps:
+        type: dict
+        required: false
+        default:
+          netapp: >-
+            the API accepts a netapp StorageBackend only with cspManaged: true
+            (netapp_requires_csp_managed)
+        description: >
+          Why the vmaas target refuses a provider, keyed by provider name. The
+          refusal message names this reason; a provider without one gets a
+          generic reason.
       storage_provider_target_kubeconfig:
         type: str
         required: false

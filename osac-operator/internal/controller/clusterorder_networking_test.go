@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -530,6 +531,46 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Entry("revokes after two unsuccessful reads", true, false, 3),
 		Entry("does not wait for a running job after label recovery", false, true, 0),
 	)
+
+	DescribeTable("reports provider failures instead of waiting for API endpoint DNS",
+		func(failAttachment bool) {
+			condition := metav1.Condition{Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionFalse,
+				Reason: v1alpha1.ReasonFailed, Message: "provider rejected the endpoint", LastTransitionTime: metav1.Now()}
+			if failAttachment {
+				attachment.Status.Conditions = []metav1.Condition{condition}
+				Expect(k8sClient.Status().Update(ctx, attachment)).To(Succeed())
+			} else {
+				ip := &v1alpha1.ExternalIP{}
+				Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "marker-ip"}, ip)).To(Succeed())
+				ip.Status.Conditions = []metav1.Condition{condition}
+				Expect(k8sClient.Status().Update(ctx, ip)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+			}
+			ready, reason, message, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ready).To(BeFalse())
+			Expect(reason).To(Equal(endpointReasonExternalAccessFailed))
+			Expect(message).To(Equal(condition.Message))
+			Expect(order.Status.APIDNS).To(BeNil())
+		},
+		Entry("when the attachment fails", true),
+		Entry("when the address fails before an attachment exists", false),
+	)
+
+	It("does not reserve API DNS when the ingress marker would be too long", func() {
+		// Each domain label is valid and the API marker fits, but the
+		// longer ingress marker would exceed the AAP limit by one byte.
+		max := 253 - len("_osac-publish-ingress.") - len(hc.Name) - 1
+		hc.Spec.DNS.BaseDomain = strings.Repeat("a.", max/2) + strings.Repeat("a", 1+max%2) + "."
+		ready, reason, message, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
+		Expect(message).To(ContainSubstring("base domain is too long"))
+		Expect(order.Status.APIDNS).To(BeNil())
+		Expect(held()).To(BeFalse())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+	})
 
 	It("fails closed when the automatic attachment is not provably owned", func() {
 		attachment.Annotations[ownerReferenceAnnotation] = "another-cluster"

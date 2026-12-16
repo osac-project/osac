@@ -664,7 +664,10 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
 		// Bootstrap publishes DNS before DNAT is configured. Do not expose a
 		// console URL until the attachment for that same address is ready.
-		attachment, ip, err := r.markerDNSAttachment(ctx, instance, autoCreatedEndpointIngress)
+		attachment, ip, failure, err := r.markerDNSAttachment(ctx, instance, autoCreatedEndpointIngress)
+		if failure != "" {
+			return false, endpointReasonExternalAccessFailed, failure, nil
+		}
 		if err != nil || attachment == nil || ip == nil {
 			return false, endpointReasonProgressing, endpointMessageWaitingForIngressIP, err
 		}

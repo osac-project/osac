@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strconv"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -30,60 +31,53 @@ import (
 func (t *task) prepareDiskStorageHandoff(
 	ctx context.Context,
 	object *osacv1alpha1.ComputeInstance,
-) (osacv1alpha1.ComputeInstanceDiskStoragePhase, bool, error) {
-	if object == nil && t.computeInstance.GetStatus().GetDiskStorageRouting() {
-		return osacv1alpha1.ComputeInstanceDiskStorageResolving, true, nil
+) (publish, project bool, err error) {
+	if !t.computeInstance.GetStatus().GetDiskStorageRouting() {
+		project, err = t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
+		return false, project, err
 	}
-	if object == nil || object.Spec.DiskStoragePhase == "" {
-		ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
-		return "", ready, err
-	}
-	if object.Spec.DiskStoragePhase == osacv1alpha1.ComputeInstanceDiskStorageReady {
-		return osacv1alpha1.ComputeInstanceDiskStorageReady, true, nil
-	}
-	if !t.computeInstance.GetStatus().GetDiskStorageRouting() ||
+	if object == nil || object.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady) ||
 		!diskStorageAcknowledged(t.computeInstance, object.Status.Volumes) {
-		return osacv1alpha1.ComputeInstanceDiskStorageResolving, true, nil
+		return false, true, nil
 	}
 	if hasDirectDriverDisks(t.computeInstance.GetStatus().GetVolumes()) {
 		ready, err := t.reconcileDiskRegistrationForWorkload(ctx, true)
 		if err != nil || !ready {
-			return osacv1alpha1.ComputeInstanceDiskStorageResolving, false, err
+			return false, false, err
 		}
 	}
-	return osacv1alpha1.ComputeInstanceDiskStorageReady, true, nil
+	return true, true, nil
 }
 
-// publishDiskVolumeIDs writes the registered direct-driver IDs before Ready.
+// publishDiskStorageHandoff writes direct-driver IDs and the readiness condition together.
 // The optimistic patch protects the operator's concurrent status updates.
-func (t *task) publishDiskVolumeIDs(ctx context.Context, object *osacv1alpha1.ComputeInstance) error {
-	if !diskStorageAcknowledged(t.diskHandoffRead, object.Status.Volumes) {
+func (t *task) publishDiskStorageHandoff(ctx context.Context, object *osacv1alpha1.ComputeInstance) error {
+	parent := t.computeInstance
+	if t.diskHandoffRead != nil {
+		parent = t.diskHandoffRead
+	}
+	if !diskStorageAcknowledged(parent, object.Status.Volumes) {
 		return fmt.Errorf("ComputeInstance disk storage changed during registration")
 	}
-	volumes, err := diskVolumesByKey(t.registeredVolumes)
+	volumes, err := diskVolumesByKey(parent.GetStatus().GetVolumes())
 	if err != nil {
 		return err
 	}
 	previous := object.DeepCopy()
-	changed := false
 	for index := range object.Status.Volumes {
 		disk := &object.Status.Volumes[index]
 		volume := volumes[disk.DiskKey]
-		if computeInstanceUsesCSIDisk(t.diskHandoffRead, volume) {
+		if computeInstanceUsesCSIDisk(parent, volume) {
 			continue
 		}
 		id := volume.GetVolumeId()
 		if id == "" || (disk.VolumeID != "" && disk.VolumeID != id) {
 			return fmt.Errorf("disk %q does not match its registered Volume ID", disk.DiskKey)
 		}
-		if disk.VolumeID == "" {
-			disk.VolumeID = id
-			changed = true
-		}
+		disk.VolumeID = id
 	}
-	if !changed {
-		return nil
-	}
+	object.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady, metav1.ConditionTrue,
+		"Disk storage is ready for provisioning.", "DiskRegistrationComplete")
 	return t.hubClient.Status().Patch(ctx, object, clnt.MergeFromWithOptions(previous, clnt.MergeFromWithOptimisticLock{}))
 }
 

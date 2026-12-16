@@ -182,9 +182,6 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 			deferStorage(resolveErr.Error())
 			return wait, nil
 		}
-		if instance.Annotations[osacComputeInstanceManagementStateAnnotation] == ManagementStateManual {
-			return wait, nil
-		}
 	}
 
 	vars, err := provisioning.JobVars(ctx, instance)

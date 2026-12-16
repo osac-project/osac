@@ -1690,7 +1690,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(capture.conns).To(BeEmpty())
 		})
 
-		It("should prepare storage for a mixed CSP/OSAC ComputeInstance with filtered tenant_storage_classes and only OSAC-managed JIT tiers/connections", func() {
+		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(artifacts, wantReason string) {
 			const resourceName = "test-ci-mixed-storage"
 			const tenantName = "tenant-ci-mixed-storage"
 			DeferCleanup(func() {
@@ -1789,7 +1789,40 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Username: testBackendUsername,
 				Password: testBackendPassword,
 			}))
-		})
+
+			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
+			aapFake.finish(computeInstanceStorageTask, "successful", artifacts)
+			observed := &osacv1alpha1.ComputeInstance{}
+			Eventually(func(g Gomega) {
+				_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(k8sClient.Get(ctx, nn, observed)).To(Succeed())
+				g.Expect(conditionReason(observed, osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal(wantReason))
+			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
+			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask}))
+			Expect(observed.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
+			if wantReason == "DiskStoragePreparationFailed" {
+				Expect(observed.Status.Volumes).To(BeEmpty())
+				return
+			}
+
+			Expect(observed.Status.Volumes).To(Equal([]osacv1alpha1.ComputeInstanceVolumeStatus{
+				{DiskKey: "boot", StorageClass: "netapp-gold-sc", Provisioner: "kubernetes.io/no-provisioner"},
+				{DiskKey: "disk-1", StorageClass: "vast-fast-sc", Provisioner: "kubernetes.io/no-provisioner"},
+			}))
+			reconcileAfterRegistration(ctx, reconciler, nn)
+			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask, computeInstanceProvisionTask}))
+			Expect(launchedTenantStorageClasses(aapFake)).To(ConsistOf(
+				osacv1alpha1.ResolvedStorageClass{Name: "netapp-gold-sc", Tier: "gold"},
+				osacv1alpha1.ResolvedStorageClass{Name: "vast-fast-sc", Tier: "fast"},
+			))
+		},
+			Entry("waits for disk registration before provisioning with the prepared classes",
+				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"},{"name":"vast-fast-sc","tier":"fast"}]}}`,
+				"WaitingForDiskRegistration"),
+			Entry("rejects an empty storage preparation result", `{"osac_result":{"storage_classes":[]}}`,
+				"DiskStoragePreparationFailed"),
+		)
 
 		It("should block ComputeInstance provisioning and set ReasonTenantNotReady when StorageReady is absent or False", func() {
 			By("Subcase A: StorageReady condition is absent while a CSP tier is requested")

@@ -38,6 +38,7 @@ import {
   signedQuotaDelta,
 } from '../utils/quotaDimensions';
 import { pendingQuotaLimitRequestsFilter } from '../utils/quotaFilters';
+import { REQUESTED_DELTA_ANNOTATION } from '../utils/requestDelta';
 
 interface QuotaRequestDialogProps {
   onClose: () => void;
@@ -178,6 +179,9 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                 metadata: {
                   name: quotaResourceName(values.dimension, Date.now().toString(36)),
                   tenant,
+                  annotations: {
+                    [REQUESTED_DELTA_ANNOTATION]: (values.adjustment ?? 0n).toString(),
+                  },
                 },
                 spec: {
                   dimension: values.dimension,

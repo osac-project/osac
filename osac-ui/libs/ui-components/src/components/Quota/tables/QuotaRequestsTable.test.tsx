@@ -37,9 +37,9 @@ const request = create(QuotaLimitRequestSchema, {
   status: { state: QuotaLimitRequestState.PENDING },
 });
 
-const renderTable = (canWithdraw = false, tenant?: string) => {
+const renderTable = (canWithdraw = false, tenant?: string, req = request, overrides: bigint[] = []) => {
   vi.mocked(resourceApi.useListResource).mockReturnValue({
-    data: { items: [request], total: 1 },
+    data: { items: [req], total: 1 },
     isLoading: false,
     isPlaceholderData: false,
     error: undefined,
@@ -56,7 +56,13 @@ const renderTable = (canWithdraw = false, tenant?: string) => {
     }
     if (resource === QuotaLimits) {
       return {
-        data: { items: [] },
+        data: {
+          items: overrides.map((value, index) => ({
+            id: `override-${index}`,
+            metadata: { name: `override-${index}`, tenant: 'tenant1', project: '' },
+            spec: { dimension: 'compute.vcpus', value },
+          })),
+        },
         isLoading: false,
         error: undefined,
       } as never;
@@ -101,6 +107,45 @@ describe('QuotaRequestsTable', () => {
     vi.resetAllMocks();
     vi.mocked(resourceApi.useUpdateResource).mockReturnValue(updateRequest as never);
     vi.mocked(resourceApi.useDeleteResource).mockReturnValue(deleteRequest as never);
+  });
+
+  it('shows the request-time delta after the override has landed', () => {
+    const approved = create(QuotaLimitRequestSchema, {
+      id: 'request-vcpus-approved',
+      metadata: {
+        name: 'compute-vcpus-approved',
+        tenant: 'tenant1',
+        project: '',
+        annotations: { 'osac.openshift.io/requested-delta': '16' },
+        version: 2,
+      },
+      spec: { dimension: 'compute.vcpus', requestedValue: 48n },
+      status: { state: QuotaLimitRequestState.APPROVED },
+    });
+
+    renderTable(false, undefined, approved, [48n]);
+
+    expect(screen.getByText('48 cores → 48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Request: +16 cores')).toBeInTheDocument();
+  });
+
+  it('falls back to the live delta for rows stored before the snapshot existed', () => {
+    const legacy = create(QuotaLimitRequestSchema, {
+      id: 'request-vcpus-legacy',
+      metadata: {
+        name: 'compute-vcpus-legacy',
+        tenant: 'tenant1',
+        project: '',
+        version: 2,
+      },
+      spec: { dimension: 'compute.vcpus', requestedValue: 48n },
+      status: { state: QuotaLimitRequestState.APPROVED },
+    });
+
+    renderTable(false, undefined, legacy, [48n]);
+
+    expect(screen.getByText('48 cores → 48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Request: +0 cores')).toBeInTheDocument();
   });
 
   it('shows the change from the current effective limit to the requested value', () => {

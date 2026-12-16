@@ -12,7 +12,7 @@ var _ = Describe("Networking consumer helpers", func() {
 	Describe("RedactSecrets", func() {
 		It("removes credential-like keys and preserves non-secret fields", func() {
 			input := map[string]any{
-				"profile":  "bmaas-netris",
+				"profile":  "netris",
 				"password": "secret-value",
 				"token":    "abc",
 				"nested": map[string]any{
@@ -24,7 +24,7 @@ var _ = Describe("Networking consumer helpers", func() {
 			redacted, ok := RedactSecrets(input).(map[string]any)
 			Expect(ok).To(BeTrue())
 
-			Expect(redacted["profile"]).To(Equal("bmaas-netris"))
+			Expect(redacted["profile"]).To(Equal("netris"))
 			Expect(redacted).NotTo(HaveKey("password"))
 			Expect(redacted).NotTo(HaveKey("token"))
 
@@ -38,14 +38,14 @@ var _ = Describe("Networking consumer helpers", func() {
 	Describe("CaptureScenarioEvidence", func() {
 		It("records profile, scenario, entrypoints and redacted fixture snapshot", func() {
 			evidence := CaptureScenarioEvidence(
-				"bmaas-netris",
+				"netris",
 				"bmaas-standalone-lifecycle",
 				[]string{"apply_network_attachment", "query_dhcp_lease"},
 				map[string]any{"password": "nope", "switches": 1},
 				[]int{11, 12},
 			)
 
-			Expect(evidence.Profile).To(Equal("bmaas-netris"))
+			Expect(evidence.Profile).To(Equal("netris"))
 			Expect(evidence.ScenarioID).To(Equal("bmaas-standalone-lifecycle"))
 			Expect(evidence.Entrypoints).To(Equal([]string{
 				"apply_network_attachment", "query_dhcp_lease",

@@ -157,6 +157,6 @@ var _ = Describe("BMaaS consumer scaffolding", func() {
 		loaded, err := scenarios.Load()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.ForPackage("bmaas")).NotTo(BeEmpty())
-		Expect(loaded.ForProfile("bmaas-agentless-net")).NotTo(BeEmpty())
+		Expect(loaded.ForProfile("agentless-net")).NotTo(BeEmpty())
 	})
 })

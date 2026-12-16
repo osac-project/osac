@@ -10,8 +10,8 @@ import (
 
 var _ = Describe("ProfileOwnsScenario", func() {
 	It("matches checked-in consumer scenario rows for known profiles", func() {
-		Expect(ProfileOwnsScenario("bmaas-netris", "shared-resource-lifecycle")).To(BeTrue())
-		Expect(ProfileOwnsScenario("bmaas-agentless-net", "shared-capability-rejection")).To(BeTrue())
+		Expect(ProfileOwnsScenario("netris", "shared-resource-lifecycle")).To(BeTrue())
+		Expect(ProfileOwnsScenario("agentless-net", "shared-capability-rejection")).To(BeTrue())
 		Expect(ProfileOwnsScenario("networking-disabled", "vmaas-lifecycle")).To(BeFalse())
 		Expect(ProfileOwnsScenario("unknown-profile", "shared-resource-lifecycle")).To(BeFalse())
 	})

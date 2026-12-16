@@ -112,6 +112,11 @@ func ExpectNetworkClassReady(
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
 
+	if selected != nil {
+		executions.ProfileName = consumerProfileName(selected, executions.NetworkingEnabled)
+		executions.ExpectedFabric = selected.Spec.FabricManager
+	}
+
 	if executions.NetworkingEnabled && selected != nil {
 		expectResolvedNetworkManagers(selected)
 	}
@@ -119,6 +124,27 @@ func ExpectNetworkClassReady(
 	reportNetworkClass(selected, executions)
 
 	return selected
+}
+
+// consumerProfileName names the supported CI values configuration from its NetworkClass.
+func consumerProfileName(class *osacv1.NetworkClass, networkingEnabled bool) string {
+	if !networkingEnabled {
+		return "networking-disabled"
+	}
+
+	switch {
+	case class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn":
+		return "netris"
+	case class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "":
+		return "agentless-net"
+	default:
+		kubernetesManager := class.Spec.K8sManager
+		if kubernetesManager == "" {
+			kubernetesManager = "no-kubernetes-manager"
+		}
+
+		return fmt.Sprintf("%s-%s", class.Spec.FabricManager, kubernetesManager)
+	}
 }
 
 // findNetworkClass reads the single NetworkClass owned by the CaaS installation.

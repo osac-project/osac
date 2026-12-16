@@ -4,23 +4,13 @@
 package scenarios
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 )
 
-// Profile status values from networking-profiles.json.
-const (
-	ProfileRunnable          = "runnable"
-	ProfileRunnableAfter6194 = "runnable-after-6194"
-	ProfileRunnableAfter6195 = "runnable-after-6195"
-	ProfileContractRejected  = "contract-rejected"
-	ProfileUnqualified       = "unqualified"
-)
+// ProfileRunnable marks one of the current CaaS values configurations.
+const ProfileRunnable = "runnable"
 
 // Outcome is the expected result of a consumer scenario.
 type Outcome string
@@ -48,64 +38,32 @@ type Scenario struct {
 	Summary         string
 }
 
-// Catalog binds checked-in profiles to consumer scenarios.
+// Catalog binds current CaaS configurations to consumer scenarios.
 type Catalog struct {
 	profiles  map[string]profileRecord
 	scenarios []Scenario
 }
 
-type profileManifest struct {
-	Profiles []profileRecord `json:"profiles"`
-}
-
 type profileRecord struct {
-	Name              string   `json:"name"`
-	Status            string   `json:"status"`
-	Services          []string `json:"services"`
-	ExpectedOutcome   string   `json:"expectedOutcome"`
-	NetworkingEnabled bool     `json:"networkingEnabled"`
+	Status   string
+	Services []string
 }
 
-func profilesManifestPath() (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("locate scenarios package path")
-	}
-
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "networking-profiles.json")), nil
-}
-
-// Load reads networking-profiles.json and the consumer scenario catalog.
+// Load returns the current values configurations and consumer scenario catalog.
 func Load() (*Catalog, error) {
-	path, err := profilesManifestPath()
-	if err != nil {
-		return nil, err
-	}
-
-	// Path is always derived from this source file via runtime.Caller.
-	profilesJSON, err := os.ReadFile(path) //nolint:gosec // G304: fixed relative path beside the module root
-	if err != nil {
-		return nil, fmt.Errorf("read networking-profiles.json: %w", err)
-	}
-
-	var manifest profileManifest
-
-	if err := json.Unmarshal(profilesJSON, &manifest); err != nil {
-		return nil, fmt.Errorf("parse networking-profiles.json: %w", err)
-	}
-
-	if len(manifest.Profiles) == 0 {
-		return nil, fmt.Errorf("networking-profiles.json has no profiles")
-	}
-
-	profiles := make(map[string]profileRecord, len(manifest.Profiles))
-
-	for _, profile := range manifest.Profiles {
-		if profile.Name == "" {
-			return nil, fmt.Errorf("networking-profiles.json contains a profile without a name")
-		}
-
-		profiles[profile.Name] = profile
+	profiles := map[string]profileRecord{
+		"networking-disabled": {
+			Status:   ProfileRunnable,
+			Services: []string{"caas", "bmaas", "vmaas"},
+		},
+		"netris": {
+			Status:   ProfileRunnable,
+			Services: []string{"caas", "bmaas", "vmaas"},
+		},
+		"agentless-net": {
+			Status:   ProfileRunnable,
+			Services: []string{"caas", "bmaas"},
+		},
 	}
 
 	catalog := &Catalog{profiles: profiles, scenarios: consumerScenarios()}
@@ -121,7 +79,7 @@ func (c *Catalog) Scenarios() []Scenario {
 	return slices.Clone(c.scenarios)
 }
 
-// ProfileNames returns every checked-in profile name.
+// ProfileNames returns every current CaaS values configuration name.
 func (c *Catalog) ProfileNames() []string {
 	names := make([]string, 0, len(c.profiles))
 
@@ -231,12 +189,8 @@ func (c *Catalog) validateScenarioProfile(scenario Scenario, profile string) err
 		return fmt.Errorf("%s references unknown profile %s", scenario.ID, profile)
 	}
 
-	if record.Status == ProfileUnqualified {
-		return fmt.Errorf("%s targets unqualified profile %s", scenario.ID, profile)
-	}
-
-	if record.Status == ProfileContractRejected && scenario.ExpectedOutcome != OutcomeReject {
-		return fmt.Errorf("%s targets contract-rejected profile %s without reject outcome", scenario.ID, profile)
+	if record.Status != ProfileRunnable {
+		return fmt.Errorf("%s targets non-runnable profile %s with status %s", scenario.ID, profile, record.Status)
 	}
 
 	for _, service := range scenario.RequireServices {
@@ -261,12 +215,9 @@ func containsAll(have, need []string) bool {
 func consumerScenarios() []Scenario {
 	return []Scenario{
 		{
-			ID:      "shared-resource-lifecycle",
-			Package: "shared",
-			Profiles: []string{
-				"bmaas-netris", "bmaas-agentless-net",
-				"all-services-netris-cudn-evpn", "networking-disabled",
-			},
+			ID:              "shared-resource-lifecycle",
+			Package:         "shared",
+			Profiles:        []string{"netris", "agentless-net", "networking-disabled"},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
@@ -279,7 +230,7 @@ func consumerScenarios() []Scenario {
 		{
 			ID:              "shared-capability-rejection",
 			Package:         "shared",
-			Profiles:        []string{"bmaas-agentless-net"},
+			Profiles:        []string{"agentless-net"},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeReject,
 			Entrypoints:     []string{"create_fabric_domain"},
@@ -288,7 +239,7 @@ func consumerScenarios() []Scenario {
 		{
 			ID:              "bmaas-standalone-lifecycle",
 			Package:         "bmaas",
-			Profiles:        []string{"bmaas-netris", "caas-bmaas-netris-no-vmaas", "all-services-netris-cudn-evpn"},
+			Profiles:        []string{"netris"},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
@@ -299,7 +250,7 @@ func consumerScenarios() []Scenario {
 		{
 			ID:              "bmaas-agentless-lifecycle",
 			Package:         "bmaas",
-			Profiles:        []string{"bmaas-agentless-net"},
+			Profiles:        []string{"agentless-net"},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
@@ -319,7 +270,7 @@ func consumerScenarios() []Scenario {
 		{
 			ID:              "vmaas-lifecycle",
 			Package:         "vmaas",
-			Profiles:        []string{"vmaas-netris-cudn-evpn", "all-services-netris-cudn-evpn"},
+			Profiles:        []string{"netris"},
 			RequireServices: []string{"vmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
@@ -331,7 +282,7 @@ func consumerScenarios() []Scenario {
 		{
 			ID:              "cross-service-isolation",
 			Package:         "shared",
-			Profiles:        []string{"all-services-netris-cudn-evpn"},
+			Profiles:        []string{"netris"},
 			RequireServices: []string{"bmaas", "vmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{

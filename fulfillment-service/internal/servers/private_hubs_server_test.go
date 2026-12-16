@@ -106,7 +106,8 @@ var _ = Describe("Private hubs server", func() {
 			server.clusterOrderHubClientFactory = func(config *rest.Config) (clnt.Client, error) {
 				return clients[config.Host], nil
 			}
-			kubeconfig := func(host, token string) []byte {
+			const testToken, testRotatedToken = "test-token", "test-rotated-token"
+			testKubeconfig := func(host, testToken string) []byte {
 				return []byte(fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:
@@ -119,12 +120,12 @@ current-context: hub
 users:
 - name: hub
   user: {token: %s}
-`, host, token))
+`, host, testToken))
 			}
 			hub := privatev1.Hub_builder{
 				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
 				Spec: privatev1.HubSpec_builder{
-					Kubeconfig: kubeconfig("https://hub-a.example.test", "test-token"), Namespace: "populated",
+					Kubeconfig: testKubeconfig("https://hub-a.example.test", testToken), Namespace: "populated",
 				}.Build(),
 			}.Build()
 			_, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
@@ -145,7 +146,7 @@ users:
 				spec.SetNamespace("populated")
 			}))).To(Equal(grpccodes.FailedPrecondition))
 			Expect(grpcstatus.Code(update("spec.kubeconfig", func(spec *privatev1.HubSpec) {
-				spec.SetKubeconfig(kubeconfig("https://hub-b.example.test", "test-token"))
+				spec.SetKubeconfig(testKubeconfig("https://hub-b.example.test", testToken))
 			}))).To(Equal(grpccodes.FailedPrecondition))
 
 			// Adding a live order to an admitted hub must not prevent rotation.
@@ -153,12 +154,12 @@ users:
 			populated.ResourceVersion = ""
 			Expect(clients["https://hub-a.example.test"].Create(ctx, populated)).To(Succeed())
 			Expect(update("spec.kubeconfig", func(spec *privatev1.HubSpec) {
-				spec.SetKubeconfig(kubeconfig("https://hub-a.example.test", "rotated-token"))
+				spec.SetKubeconfig(testKubeconfig("https://hub-a.example.test", testRotatedToken))
 			})).To(Succeed())
 		})
 
 		It("rejects local credential files before constructing a hub client", func() {
-			_, err := parseClusterOrderHubConfig([]byte(`apiVersion: v1
+			const testKubeconfig = `apiVersion: v1
 kind: Config
 clusters:
 - name: hub
@@ -170,7 +171,8 @@ current-context: hub
 users:
 - name: hub
   user: {tokenFile: /not-required-for-this-test}
-`))
+`
+			_, err := parseClusterOrderHubConfig([]byte(testKubeconfig))
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("embedded credentials"))
 		})

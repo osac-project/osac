@@ -25,9 +25,12 @@ var _ = Describe("Cross-service networking isolation", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.SkipUnlessScenario(executions, "cross-service-isolation")
-		Expect(executions.NetworkingEnabled).To(BeTrue())
+		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(class, executions)
+
+		if !fixtures.SupportsVMaaSConsumer(class, executions) {
+			Skip("cross-service isolation requires networking-enabled Netris with cudn_evpn")
+		}
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
 		tenantID := fixtures.Tenant(ctx, tool)
@@ -37,16 +40,18 @@ var _ = Describe("Cross-service networking isolation", func() {
 		By("creating shared networking for both workloads")
 
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("cross-vn-%s", suffix), "10.240.0.0/16")
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("cross-subnet-%s", suffix), network.GetId(), "10.240.1.0/24")
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
+		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -55,10 +60,11 @@ var _ = Describe("Cross-service networking isolation", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
 		})
+		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		By("preparing standalone catalogs for both services")
 		// Cross-service isolation needs one inventory host for BMI; create a
@@ -98,6 +104,14 @@ var _ = Describe("Cross-service networking isolation", func() {
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
 			false,
 		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.CleanupBareMetalInstance(cleanupCtx, environment, tool, bmi.GetId())
+			Eventually(func() error {
+				return fixtures.CheckInventoryReleased(cleanupCtx, environment, owned)
+			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
+		}, NodeTimeout(18*time.Minute))
+
 		compute := fixtures.CreateComputeInstance(
 			ctx,
 			tool,
@@ -106,6 +120,10 @@ var _ = Describe("Cross-service networking isolation", func() {
 			fixtures.ComputeNetworkAttachment(subnet.GetId(), group.GetId()),
 			false,
 		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.CleanupComputeInstance(cleanupCtx, environment, tool, compute.GetId())
+		}, NodeTimeout(20*time.Minute))
 
 		_ = fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
 		_ = fixtures.WaitComputeInstanceProjected(ctx, environment, compute.GetId())

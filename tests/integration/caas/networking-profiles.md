@@ -10,17 +10,17 @@ Kubernetes Manager; CaaS and BMaaS remain enabled for its smoke test.
 ```sh
 # Default environment: networking provisioning is disabled.
 make -C tests/integration/caas prepare
-make -C tests/integration/caas run
+make -C tests/integration/caas run TEST_SUITES="cluster networking shared bmaas"
 
 # Netris-enabled smoke environment.
 make -C tests/integration/caas destroy
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/netris.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES=networking
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES="networking bmaas"
 
 # AgentlessNet-enabled smoke environment.
 make -C tests/integration/caas destroy
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-net.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES=networking
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES="networking shared bmaas"
 ```
 
 Preparation generates one random test password per Kind cluster and stores it
@@ -31,7 +31,11 @@ Use a fresh Kind cluster when changing the networking configuration because the
 installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
 as part of the environment; `run` exercises the selected configuration through
 the networking Ginkgo suite. The default run also checks that disabled
-provisioning creates tenant defaults without AWX manager jobs.
+provisioning creates tenant defaults without AWX manager jobs. The standard
+runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`; the
+Ginkgo label filter applies to the first two suites, while consumer packages
+run their full suite and select supported configurations from the installed
+NetworkClass.
 
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
 default regression and for each networking override. The two enabled runs
@@ -44,10 +48,10 @@ StorageClass mapping. The complete service-by-manager matrix gate is tracked by
 
 ### Consumer suites (OSAC-7924)
 
-After preparing the matching values override, run its Kind/AWX consumer
-packages with `NETWORKING_CONSUMER_SUITES=shared,bmaas make -C
-tests/integration/caas consumer-suites`. Scenario IDs, entrypoint mapping, and
-blocking gaps are tracked in the
+Consumer coverage uses the same `make run` entrypoint as the cluster and
+networking suites. Scenario identifiers are attached to test reports for
+diagnostics; they do not control profile or suite selection. Current coverage,
+entrypoint mapping, and blocking gaps are tracked in the
 [`networking-scenario-matrix.md`](networking-scenario-matrix.md).
 
 ## Fixture boundaries

@@ -18,6 +18,8 @@ import (
 // SlotLabel partitions fixture inventory using the product’s host selector.
 const SlotLabel = "caas-test.osac-project.io/slot"
 
+const metal3InterfaceMACsAnnotation = "osac.openshift.io/interface-macs"
+
 // Inventory records original host and hardware identities for fixture ownership.
 type Inventory struct {
 	Namespace string
@@ -96,13 +98,23 @@ func CreateInventory(
 		for index := range hostsPerGroup {
 			ordinal++
 			name := fmt.Sprintf("%s-worker-%02d", group, index+1)
+			mac := net.HardwareAddr{
+				0x02, byte(ordinal >> 32), byte(ordinal >> 24), byte(ordinal >> 16), byte(ordinal >> 8), byte(ordinal),
+			}.String()
 
 			host := &metal3v1.BareMetalHost{
-				Name: name, Namespace: namespace, Labels: map[string]string{
-					"app.kubernetes.io/part-of":    "osac-provider-simulator",
-					"osac.openshift.io/host-type":  "simulated-worker",
-					"osac.openshift.io/managed-by": "baremetal",
-					"caas-it":                      "worker", SlotLabel: group,
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      name,
+					Namespace: namespace,
+					Annotations: map[string]string{
+						metal3InterfaceMACsAnnotation: fmt.Sprintf(`{"eth0":%q}`, mac),
+					},
+					Labels: map[string]string{
+						"app.kubernetes.io/part-of":    "osac-provider-simulator",
+						"osac.openshift.io/host-type":  "simulated-worker",
+						"osac.openshift.io/managed-by": "baremetal",
+						"caas-it":                      "worker", SlotLabel: group,
+					},
 				},
 				Spec: metal3v1.BareMetalHostSpec{
 					BMC: metal3v1.BMCDetails{Address: "redfish://" + name + ".bmc.invalid/redfish/v1/Systems/1"},
@@ -113,11 +125,8 @@ func CreateInventory(
 			}
 
 			inventory.Hosts = append(inventory.Hosts, Host{
-				Namespace: namespace, Name: name, UID: host.UID, Slot: group,
+				Machine: physical.Machine{Namespace: namespace, Name: name, UID: host.UID}, Slot: group,
 			})
-			mac := net.HardwareAddr{
-				0x02, byte(ordinal >> 32), byte(ordinal >> 24), byte(ordinal >> 16), byte(ordinal >> 8), byte(ordinal),
-			}.String()
 
 			hardware := &metal3v1.HardwareData{
 				Name: name, Namespace: namespace, Labels: map[string]string{

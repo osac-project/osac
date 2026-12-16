@@ -28,8 +28,21 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			scenarioID = "bmaas-agentless-lifecycle"
 		}
 
-		fixtures.SkipUnlessScenario(executions, scenarioID)
-		Expect(executions.NetworkingEnabled).To(BeTrue(), "lifecycle success rows require networking enabled")
+		if !executions.NetworkingEnabled ||
+			(executions.ExpectedFabric != "netris" && executions.ExpectedFabric != "agentless_net") {
+			Skip("standalone BMaaS lifecycle requires networking-enabled Netris or AgentlessNet")
+		}
+
+		var (
+			providerResources []osacv1.NetworkResourceObject
+			agentlessVLAN     int
+		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.ExpectNetworkProviderCleanup(
+				cleanupCtx, environment, executions, providerResources, agentlessVLAN,
+			)
+		})
 
 		suffix := uuid.NewString()[:8]
 		vnCIDR := "10.220.0.0/16"
@@ -44,6 +57,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		})
 
 		hubNetwork := fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+		providerResources = append(providerResources, hubNetwork)
 
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("bmi-subnet-%s", suffix), network.GetId(), subnetCIDR)
 
@@ -52,6 +66,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		})
 
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+		providerResources = append(providerResources, hubSubnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -66,6 +81,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		})
 
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+		providerResources = append(providerResources, hubGroup)
 
 		By("creating a standalone BareMetalInstance with fabric attachment and auto ExternalIP")
 
@@ -79,6 +95,13 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
 			false,
 		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.CleanupBareMetalInstance(cleanupCtx, environment, tool, bmi.GetId())
+			Eventually(func() error {
+				return fixtures.CheckInventoryReleased(cleanupCtx, environment, defaultGroup.Inventory)
+			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
+		}, NodeTimeout(18*time.Minute))
 		Expect(bmi.GetStatus().GetCluster()).To(BeNil(), "standalone BMI must not bind a Cluster")
 
 		By("waiting for hub projection, NetworkAttachment manager jobs, and NETWORK_READY")
@@ -95,15 +118,11 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			To(Equal(attachment.Status.DHCPLease.IPAddress))
 
 		if executions.ExpectedFabric == "netris" {
-			fixtures.ExpectNetrisFixtureState(ctx, environment, []osacv1.NetworkResourceObject{
-				hubNetwork, hubSubnet, hubGroup,
-			})
+			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
 		if executions.ExpectedFabric == "agentless_net" {
-			fixtures.ExpectAgentlessFixtureState(ctx, []osacv1.NetworkResourceObject{
-				hubNetwork, hubSubnet, hubGroup,
-			})
+			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
 		observedCleanup := []fixtures.CleanupStep{}

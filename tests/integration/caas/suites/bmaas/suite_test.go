@@ -19,7 +19,6 @@ import (
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
-	"github.com/osac-project/osac/tests/integration/caas/internal/scenarios"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
@@ -40,7 +39,7 @@ type suiteData struct {
 	Catalog  fixtures.StandaloneBMICatalog
 }
 
-// TestBmaas runs standalone BMaaS networking consumer scenarios against a prepared profile.
+// TestBmaas runs standalone BMaaS networking consumers against the prepared installation.
 func TestBmaas(t *testing.T) {
 	RegisterFailHandler(Fail)
 	fixtures.ConfigureLogging("bmaas")
@@ -53,7 +52,9 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+	class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+	fixtures.ExpectSupportedConsumerProfile(class, executions)
+
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
@@ -63,7 +64,9 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	Expect(simulator.CheckConfiguration(ctx)).To(Succeed())
 	Expect(harness.CheckInventoryEmpty(ctx, environment)).To(Succeed())
 	fixtures.WaitForAutomationIdle(ctx, environment, executions)
-	fixtures.RequireClean(ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID)
+	fixtures.RequireCleanBMaaS(
+		ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID,
+	)
 
 	var (
 		owned             harness.Inventory
@@ -74,7 +77,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 		By("requiring global cleanliness before deleting suite inventory")
 
 		if inventoryComplete {
-			fixtures.RequireClean(ctx, environment, owned, executions, tool.ExternalView().AdminConn(), tenantID)
+			fixtures.RequireCleanBMaaS(ctx, environment, owned, executions, tool.ExternalView().AdminConn(), tenantID)
 		}
 
 		Eventually(func() error {
@@ -141,7 +144,9 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(class, executions)
+
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}
 
@@ -151,12 +156,3 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	Expect(defaultGroup.Inventory.Hosts).To(HaveLen(inventoryHostsPerGroup))
 	catalog.InstanceTypeName = defaultGroup.InstanceTypeName
 }, NodeTimeout(12*time.Minute))
-
-var _ = Describe("BMaaS consumer scaffolding", func() {
-	It("loads standalone BMaaS scenario rows including agentless", func() {
-		loaded, err := scenarios.Load()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded.ForPackage("bmaas")).NotTo(BeEmpty())
-		Expect(loaded.ForProfile("agentless-net")).NotTo(BeEmpty())
-	})
-})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubevirtv1 "kubevirt.io/api/core/v1"
@@ -55,6 +56,19 @@ func (r *VirtualMachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, nil
 	}
 
+	runStrategy, err := vm.RunStrategy()
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("read run strategy for VirtualMachine %s: %w", req.NamespacedName, err)
+	}
+
+	if runStrategy == kubevirtv1.RunStrategyHalted {
+		if err := r.deleteOwnedVMI(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		return ctrl.Result{}, r.updateVMReadiness(ctx, vm, corev1.ConditionFalse, "Halted")
+	}
+
 	address, err := r.overlayAddress(ctx, vm)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -64,7 +78,11 @@ func (r *VirtualMachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
-	return ctrl.Result{}, r.ensureVMI(ctx, vm, address)
+	if err := r.ensureVMI(ctx, vm, address); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	return ctrl.Result{}, r.updateVMReadiness(ctx, vm, corev1.ConditionTrue, "SimulatorReady")
 }
 
 func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubevirtv1.VirtualMachine) (string, error) {
@@ -146,6 +164,11 @@ func (r *VirtualMachineReconciler) ensureVMI(
 		return err
 	}
 
+	if !ownedByVirtualMachine(vmi, vm) {
+		return fmt.Errorf("refusing to synthesize status for VMI %s: it is not controlled by VirtualMachine UID %s",
+			key, vm.UID)
+	}
+
 	next := vmi.DeepCopy()
 	next.Status.Phase = kubevirtv1.Running
 	next.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{{
@@ -154,22 +177,112 @@ func (r *VirtualMachineReconciler) ensureVMI(
 		IPs:  []string{address},
 	}}
 
-	if next.Status.Conditions == nil {
-		next.Status.Conditions = []kubevirtv1.VirtualMachineInstanceCondition{{
-			Type:   kubevirtv1.VirtualMachineInstanceReady,
-			Status: corev1.ConditionTrue,
-		}}
-	}
+	setVMIReadyCondition(&next.Status)
 
-	if next.Status.Phase == vmi.Status.Phase &&
-		len(next.Status.Interfaces) == len(vmi.Status.Interfaces) &&
-		len(next.Status.Interfaces) == 1 &&
-		next.Status.Interfaces[0].Name == vmi.Status.Interfaces[0].Name &&
-		next.Status.Interfaces[0].IP == vmi.Status.Interfaces[0].IP {
+	if equality.Semantic.DeepEqual(next.Status, vmi.Status) {
 		return nil
 	}
 
 	return r.Client.Status().Update(ctx, next)
+}
+
+// deleteOwnedVMI removes only the VMI synthesized for this VM, guarding against name reuse.
+func (r *VirtualMachineReconciler) deleteOwnedVMI(ctx context.Context, vm *kubevirtv1.VirtualMachine) error {
+	key := client.ObjectKey{Namespace: vm.Namespace, Name: vm.Name}
+	vmi := &kubevirtv1.VirtualMachineInstance{}
+	if err := r.APIReader.Get(ctx, key, vmi); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+
+	if !ownedByVirtualMachine(vmi, vm) {
+		return nil
+	}
+
+	uid := vmi.UID
+
+	return client.IgnoreNotFound(r.Client.Delete(ctx, vmi, &client.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid},
+	}))
+}
+
+// ownedByVirtualMachine verifies the controller owner UID before changing a VMI.
+func ownedByVirtualMachine(vmi *kubevirtv1.VirtualMachineInstance, vm *kubevirtv1.VirtualMachine) bool {
+	for _, owner := range vmi.OwnerReferences {
+		if owner.Controller != nil && *owner.Controller &&
+			owner.APIVersion == kubevirtv1.GroupVersion.String() &&
+			owner.Kind == kubevirtv1.VirtualMachineGroupVersionKind.Kind &&
+			owner.Name == vm.Name && owner.UID == vm.UID {
+			return true
+		}
+	}
+
+	return false
+}
+
+// updateVMReadiness mirrors the simulated VMI readiness onto the parent VM status.
+func (r *VirtualMachineReconciler) updateVMReadiness(
+	ctx context.Context,
+	vm *kubevirtv1.VirtualMachine,
+	conditionStatus corev1.ConditionStatus,
+	reason string,
+) error {
+	next := vm.DeepCopy()
+	next.Status.Ready = conditionStatus == corev1.ConditionTrue
+
+	setVMReadinessCondition(&next.Status, conditionStatus, reason)
+
+	if equality.Semantic.DeepEqual(next.Status, vm.Status) {
+		return nil
+	}
+
+	return r.Client.Status().Update(ctx, next)
+}
+
+// setVMIReadyCondition marks the simulator's synthesized VMI ready without dropping other conditions.
+func setVMIReadyCondition(status *kubevirtv1.VirtualMachineInstanceStatus) {
+	for index := range status.Conditions {
+		if status.Conditions[index].Type == kubevirtv1.VirtualMachineInstanceReady {
+			status.Conditions[index].Status = corev1.ConditionTrue
+			return
+		}
+	}
+
+	status.Conditions = append(status.Conditions, kubevirtv1.VirtualMachineInstanceCondition{
+		Type:   kubevirtv1.VirtualMachineInstanceReady,
+		Status: corev1.ConditionTrue,
+	})
+}
+
+// setVMReadinessCondition adds or updates KubeVirt's Ready condition when its status changes.
+func setVMReadinessCondition(
+	status *kubevirtv1.VirtualMachineStatus,
+	conditionStatus corev1.ConditionStatus,
+	reason string,
+) {
+	for index := range status.Conditions {
+		condition := &status.Conditions[index]
+		if condition.Type != kubevirtv1.VirtualMachineReady {
+			continue
+		}
+
+		if condition.Status == conditionStatus {
+			return
+		}
+
+		condition.Status = conditionStatus
+		condition.Reason = reason
+		condition.Message = ""
+		condition.LastTransitionTime = metav1.Now()
+
+		return
+	}
+
+	status.Conditions = append(status.Conditions, kubevirtv1.VirtualMachineCondition{
+		Type:               kubevirtv1.VirtualMachineReady,
+		Status:             conditionStatus,
+		Reason:             reason,
+		LastTransitionTime: metav1.Now(),
+	})
 }
 
 func hostAddress(cidr string, offset uint64) (string, error) {

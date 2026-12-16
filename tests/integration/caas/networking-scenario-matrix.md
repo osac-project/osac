@@ -6,29 +6,30 @@ networking configurations documented in
 manager fixtures are owned by OSAC-7925; CaaS endpoint/DNS scenarios are owned
 by OSAC-7926; the full CI gate is OSAC-7927.
 
-Machine-readable scenario IDs and current configuration names live in
-`internal/scenarios/matrix.go`. Success rows must name production networking
-task entrypoints. CI runs consumer scenarios with the Netris and AgentlessNet
-overlays; VMaaS remains blocked on tenant StorageClass mapping.
+Scenario identifiers are attached to test reports; the suites determine
+applicability from the installed NetworkClass and available service
+configuration. Success rows name production networking task entrypoints. CI
+runs enabled consumer coverage with the Netris and AgentlessNet overlays;
+VMaaS remains blocked on tenant StorageClass mapping.
 
 Run after preparing the matching configuration:
 
 ```bash
 # After preparing values/networking/netris.yaml:
-NETWORKING_CONSUMER_SUITES=bmaas make -C tests/integration/caas consumer-suites
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES="networking bmaas"
 # After preparing values/networking/agentless-net.yaml:
-NETWORKING_CONSUMER_SUITES=shared,bmaas make -C tests/integration/caas consumer-suites
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES="networking shared bmaas"
 ```
 
 | Scenario ID | Package | Profiles | Expected | Entrypoints (summary) | Implementation |
 |---|---|---|---|---|---|
-| `shared-resource-lifecycle` | shared | `netris`, `agentless-net`, `networking-disabled` | success | VirtualNetwork, Subnet and SecurityGroup create/delete | Task 3 (implemented; AgentlessNet CI coverage) |
-| `shared-capability-rejection` | shared | `agentless-net` | reject | FabricDomain capability gate | Task 3 (implemented; AgentlessNet CI coverage) |
-| `bmaas-standalone-lifecycle` | bmaas | `netris` | success | apply/delete NetworkAttachment and DHCP lease | Task 4 (implemented; Netris CI coverage) |
-| `bmaas-agentless-lifecycle` | bmaas | `agentless-net` | success | AgentlessNet attachment + fixture switch state | Task 4 (implemented; AgentlessNet CI coverage) |
-| `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | Task 4 (implemented; Kind profile run pending) |
-| `vmaas-lifecycle` | vmaas | `netris` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | Task 5 (implemented; tenant StorageClass mapping blocks NETWORK_READY — not waived) |
-| `cross-service-isolation` | shared | `netris` | success | concurrent BMI + ComputeInstance | Task 6 (implemented; Kind StorageClass mapping blocks VMaaS — not waived) |
+| `shared-resource-lifecycle` | shared | `netris`, `agentless-net`, `networking-disabled` | success | VirtualNetwork, Subnet and SecurityGroup create/delete | implemented; default and AgentlessNet CI coverage |
+| `shared-capability-rejection` | shared | `agentless-net` | reject | FabricDomain capability gate | implemented; AgentlessNet CI coverage |
+| `bmaas-standalone-lifecycle` | bmaas | `netris` | success | apply/delete NetworkAttachment and DHCP lease | implemented; Netris CI coverage |
+| `bmaas-agentless-lifecycle` | bmaas | `agentless-net` | success | AgentlessNet attachment + fixture switch state | implemented; AgentlessNet CI coverage |
+| `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | implemented; default CaaS CI coverage |
+| `vmaas-lifecycle` | vmaas | `netris` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | implemented; tenant StorageClass mapping blocks NETWORK_READY (not waived or selected) |
+| `cross-service-isolation` | shared | `netris` | success | concurrent BMI + ComputeInstance | implemented; Kind StorageClass mapping blocks VMaaS (not waived or selected) |
 
 ## Entrypoint coverage (OSAC-7927 inventory)
 
@@ -59,8 +60,8 @@ CUDN EVPN Kubernetes tasks (when the profile selects `cudn_evpn`):
   a pass when storage blocks address discovery.
 - Rejected VMaaS manager combinations are outside the current consumer runner;
   the full profile matrix remains tracked by OSAC-7927.
-- The networking-disabled and cross-service scenarios are catalogued but are
-  not selected by the current networking consumer CI rows.
+- The cross-service scenario remains unselected until tenant StorageClass
+  mapping supports the VMaaS NETWORK_READY path.
 
 ## Boundaries
 

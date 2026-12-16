@@ -25,8 +25,19 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.SkipUnlessScenario(executions, "shared-resource-lifecycle")
+		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(class, executions)
+
+		var (
+			providerResources []osacv1.NetworkResourceObject
+			agentlessVLAN     int
+		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.ExpectNetworkProviderCleanup(
+				cleanupCtx, environment, executions, providerResources, agentlessVLAN,
+			)
+		})
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
 		_ = fixtures.Tenant(ctx, tool)
@@ -38,12 +49,30 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 		By("creating a VirtualNetwork and waiting for READY with manager evidence")
 
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("shared-vn-%s", suffix), vnCIDR)
+		networkDeleted := false
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			if !networkDeleted {
+				fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
+			}
+		})
+
 		hubNetwork := fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+		providerResources = append(providerResources, hubNetwork)
 
 		By("creating a Subnet and SecurityGroup on the READY VirtualNetwork")
 
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("shared-subnet-%s", suffix), network.GetId(), subnetCIDR)
+		subnetDeleted := false
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			if !subnetDeleted {
+				fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
+			}
+		})
+
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+		providerResources = append(providerResources, hubSubnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -52,18 +81,23 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
+		groupDeleted := false
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			if !groupDeleted {
+				fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
+			}
+		})
+
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+		providerResources = append(providerResources, hubGroup)
 
 		if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
-			fixtures.ExpectNetrisFixtureState(ctx, environment, []osacv1.NetworkResourceObject{
-				hubNetwork, hubSubnet, hubGroup,
-			})
+			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
 		if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
-			fixtures.ExpectAgentlessFixtureState(ctx, []osacv1.NetworkResourceObject{
-				hubNetwork, hubSubnet, hubGroup,
-			})
+			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
 		fixtures.CaptureScenarioEvidence(
@@ -84,15 +118,25 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 
 		By("deleting resources in dependency order")
 
-		observed := []fixtures.CleanupStep{
-			{Name: "security_group"},
-			{Name: "subnet"},
-			{Name: "virtual_network"},
-		}
+		var observed []fixtures.CleanupStep
 
 		fixtures.DeleteSecurityGroup(ctx, tool, group.GetId())
+
+		groupDeleted = true
+
+		observed = append(observed, fixtures.CleanupStep{Name: "security_group"})
+
 		fixtures.DeleteSubnet(ctx, tool, subnet.GetId())
+
+		subnetDeleted = true
+
+		observed = append(observed, fixtures.CleanupStep{Name: "subnet"})
+
 		fixtures.DeleteVirtualNetwork(ctx, tool, network.GetId())
+
+		networkDeleted = true
+
+		observed = append(observed, fixtures.CleanupStep{Name: "virtual_network"})
 
 		Expect(fixtures.CleanupOrder(
 			[]fixtures.CleanupStep{

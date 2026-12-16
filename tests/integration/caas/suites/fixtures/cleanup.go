@@ -29,7 +29,33 @@ func CheckCleanEnvironment(
 	connection grpc.ClientConnInterface,
 	tenantID string,
 ) error {
-	if err := checkApplicationInputsGone(ctx, environment, connection, tenantID); err != nil {
+	return auditCleanEnvironment(ctx, environment, inventory, executions, connection, tenantID, checkApplicationInputsGone)
+}
+
+// CheckBareMetalCleanEnvironment checks BMI residue without calling CaaS-only APIs.
+func CheckBareMetalCleanEnvironment(
+	ctx context.Context,
+	environment *harness.Environment,
+	inventory harness.Inventory,
+	executions *awx.Installation,
+	connection grpc.ClientConnInterface,
+	tenantID string,
+) error {
+	return auditCleanEnvironment(
+		ctx, environment, inventory, executions, connection, tenantID, checkBareMetalApplicationInputsGone,
+	)
+}
+
+func auditCleanEnvironment(
+	ctx context.Context,
+	environment *harness.Environment,
+	inventory harness.Inventory,
+	executions *awx.Installation,
+	connection grpc.ClientConnInterface,
+	tenantID string,
+	checkInputs func(context.Context, *harness.Environment, grpc.ClientConnInterface, string) error,
+) error {
+	if err := checkInputs(ctx, environment, connection, tenantID); err != nil {
 		return err
 	}
 
@@ -54,7 +80,10 @@ func checkAutomationIdle(ctx context.Context, executions *awx.Installation, name
 
 // checkApplicationInputsGone checks requests and working namespaces owned by OSAC.
 func checkApplicationInputsGone(
-	ctx context.Context, environment *harness.Environment, connection grpc.ClientConnInterface, tenantID string,
+	ctx context.Context,
+	environment *harness.Environment,
+	connection grpc.ClientConnInterface,
+	tenantID string,
 ) error {
 	requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -72,16 +101,8 @@ func checkApplicationInputsGone(
 		return fmt.Errorf("fulfillment clusters remain in tenant %s", tenantID)
 	}
 
-	allocations, err := publicv1.NewBareMetalInstancesClient(connection).
-		List(requestCtx, publicv1.BareMetalInstancesListRequest_builder{
-			Filter: filter, Limit: new(int32(1)),
-		}.Build())
-	if err != nil {
-		return fmt.Errorf("list Fulfillment bare metal allocations: %w", err)
-	}
-
-	if len(allocations.GetItems()) > 0 {
-		return fmt.Errorf("fulfillment bare metal allocations remain in tenant %s", tenantID)
+	if err := checkBareMetalInputsGone(requestCtx, environment, connection, filter, tenantID); err != nil {
+		return err
 	}
 
 	var orders osacv1.ClusterOrderList
@@ -94,16 +115,6 @@ func checkApplicationInputsGone(
 		return fmt.Errorf("%d clusterorders remain", len(orders.Items))
 	}
 
-	var instances bmfv1.BareMetalInstanceList
-
-	if err := environment.Client.List(ctx, &instances, client.InNamespace(environment.Namespace)); err != nil {
-		return err
-	}
-
-	if len(instances.Items) != 0 {
-		return fmt.Errorf("%d baremetalinstances remain", len(instances.Items))
-	}
-
 	working, err := environment.Kube.CoreV1().
 		Namespaces().
 		List(ctx, metav1.ListOptions{LabelSelector: "osac.openshift.io/cluster-order,app.kubernetes.io/name=osac-operator"})
@@ -114,6 +125,53 @@ func checkApplicationInputsGone(
 	if len(working.Items) != 0 {
 		slog.DebugContext(ctx, "OSAC working namespaces remain", "count", len(working.Items))
 		return fmt.Errorf("OSAC working namespaces remain")
+	}
+
+	return nil
+}
+
+// checkBareMetalApplicationInputsGone checks BMI requests without requiring CaaS APIs.
+func checkBareMetalApplicationInputsGone(
+	ctx context.Context,
+	environment *harness.Environment,
+	connection grpc.ClientConnInterface,
+	tenantID string,
+) error {
+	requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	filter := new(fmt.Sprintf(`this.metadata.tenant == %q`, tenantID))
+
+	return checkBareMetalInputsGone(requestCtx, environment, connection, filter, tenantID)
+}
+
+func checkBareMetalInputsGone(
+	ctx context.Context,
+	environment *harness.Environment,
+	connection grpc.ClientConnInterface,
+	filter *string,
+	tenantID string,
+) error {
+	allocations, err := publicv1.NewBareMetalInstancesClient(connection).
+		List(ctx, publicv1.BareMetalInstancesListRequest_builder{
+			Filter: filter, Limit: new(int32(1)),
+		}.Build())
+	if err != nil {
+		return fmt.Errorf("list Fulfillment bare metal allocations: %w", err)
+	}
+
+	if len(allocations.GetItems()) > 0 {
+		return fmt.Errorf("fulfillment bare metal allocations remain in tenant %s", tenantID)
+	}
+
+	var instances bmfv1.BareMetalInstanceList
+
+	if err := environment.Client.List(ctx, &instances, client.InNamespace(environment.Namespace)); err != nil {
+		return err
+	}
+
+	if len(instances.Items) != 0 {
+		return fmt.Errorf("%d baremetalinstances remain", len(instances.Items))
 	}
 
 	return nil

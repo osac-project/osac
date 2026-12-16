@@ -269,7 +269,6 @@ jobs:
       extra_values: ${{ matrix.extra_values || '' }}
       test_suites: ${{ matrix.test_suites || '' }}
       ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
-      networking_consumer_suites: ${{ matrix.networking_consumer_suites || '' }}
 
   bmf-tests:
     name: ${{ matrix.id }}

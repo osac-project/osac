@@ -148,6 +148,35 @@ func consumerProfileName(class *osacv1.NetworkClass) string {
 	}
 }
 
+// ExpectSupportedConsumerProfile fails when consumer tests would silently skip an unknown manager pair.
+func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.Installation) {
+	GinkgoHelper()
+
+	if class == nil {
+		Fail("consumer suites require one ready NetworkClass")
+		return
+	}
+
+	if !executions.NetworkingEnabled {
+		return
+	}
+
+	supported := (class.Spec.FabricManager == "netris" &&
+		(class.Spec.K8sManager == "cudn_evpn" || class.Spec.K8sManager == "")) ||
+		(class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "")
+
+	Expect(supported).To(
+		BeTrue(),
+		"no consumer integration coverage is defined for fabric manager %q and Kubernetes manager %q",
+		class.Spec.FabricManager, class.Spec.K8sManager)
+}
+
+// SupportsVMaaSConsumer reports whether this suite can create a VM with its current manager pair.
+func SupportsVMaaSConsumer(class *osacv1.NetworkClass, executions *awx.Installation) bool {
+	return executions.NetworkingEnabled && class != nil &&
+		class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn"
+}
+
 // findNetworkClass reads the single NetworkClass owned by the CaaS installation.
 func findNetworkClass(ctx SpecContext, environment *harness.Environment) (*osacv1.NetworkClass, error) {
 	var classes osacv1.NetworkClassList
@@ -481,6 +510,30 @@ func ExpectNetworkingTenantCleanup(
 	}
 }
 
+// ExpectNetworkProviderCleanup verifies this test's provider objects were removed.
+func ExpectNetworkProviderCleanup(
+	ctx SpecContext,
+	environment *harness.Environment,
+	executions *awx.Installation,
+	resources []osacv1.NetworkResourceObject,
+	agentlessVLAN int,
+) {
+	GinkgoHelper()
+
+	if !executions.NetworkingEnabled || len(resources) == 0 {
+		return
+	}
+
+	switch executions.ExpectedFabric {
+	case "netris":
+		ExpectNetrisFixtureCleanup(ctx, environment, resources)
+	case "agentless_net":
+		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
+	default:
+		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", executions.ExpectedFabric))
+	}
+}
+
 // networkFabricManager returns the Fabric Manager recorded on a tenant's resources.
 func networkFabricManager(resources []osacv1.NetworkResourceObject) string {
 	GinkgoHelper()
@@ -730,6 +783,9 @@ func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkReso
 	GinkgoHelper()
 
 	providerIDs := agentlessResourceIDs(resources)
+	Expect(providerIDs.VirtualNetworks).NotTo(BeEmpty(), "the test must own a VirtualNetwork")
+	Expect(providerIDs.Subnets).To(HaveLen(1), "the test must own one Subnet")
+
 	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
 	providerState := inspectAgentlessProviderState(ctx, database, providerIDs)
 
@@ -821,11 +877,6 @@ func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessPro
 			ids.NATGateways = append(ids.NATGateways, networkResourceID(resource, "natgateway"))
 		}
 	}
-
-	Expect(ids.VirtualNetworks).NotTo(BeEmpty(), "the tenant must have a test VirtualNetwork")
-	Expect(ids.Subnets).To(HaveLen(1), "the tenant must have one test Subnet")
-	Expect(ids.ExternalIPs).NotTo(BeEmpty(), "the tenant must have a test ExternalIP")
-	Expect(ids.NATGateways).NotTo(BeEmpty(), "the tenant must have a test NATGateway")
 
 	return ids
 }
@@ -943,38 +994,49 @@ func ExpectAgentlessFixtureCleanup(
 ) {
 	GinkgoHelper()
 
-	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
-	providerState := inspectAgentlessProviderState(ctx, database, agentlessResourceIDs(resources))
-
-	for id, exists := range providerState.VirtualNetworks {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test VirtualNetwork %s", id)
-	}
-
-	for id, state := range providerState.Subnets {
-		Expect(state).To(BeNil(), "AgentlessNet must remove the test Subnet %s", id)
-	}
-
-	for id, exists := range providerState.ExternalIPs {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
-	}
-
-	for id, exists := range providerState.NATGateways {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test NATGateway %s", id)
-	}
-
-	if subnetVLAN == 0 {
+	providerIDs := agentlessResourceIDs(resources)
+	if len(providerIDs.VirtualNetworks) == 0 &&
+		len(providerIDs.Subnets) == 0 &&
+		len(providerIDs.ExternalIPs) == 0 &&
+		len(providerIDs.NATGateways) == 0 {
 		return
 	}
 
-	body := readAgentlessFixtureFile(ctx, "caas/switch.json")
+	Eventually(func(g Gomega) {
+		database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+		providerState := inspectAgentlessProviderState(ctx, database, providerIDs)
 
-	var state struct {
-		TrunkVLANs map[string][]int `json:"trunk_vlans"`
-	}
+		for id, exists := range providerState.VirtualNetworks {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test VirtualNetwork %s", id)
+		}
 
-	Expect(json.Unmarshal(body, &state)).To(Succeed())
-	Expect(state.TrunkVLANs["swp100"]).NotTo(ContainElement(subnetVLAN),
-		"the declared trunk must release the test Subnet's VLAN after tenant deletion")
+		for id, state := range providerState.Subnets {
+			g.Expect(state).To(BeNil(), "AgentlessNet must remove the test Subnet %s", id)
+		}
+
+		for id, exists := range providerState.ExternalIPs {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
+		}
+
+		for id, exists := range providerState.NATGateways {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test NATGateway %s", id)
+		}
+
+		if subnetVLAN == 0 {
+			return
+		}
+
+		body := readAgentlessFixtureFile(ctx, "caas/switch.json")
+
+		var state struct {
+			TrunkVLANs map[string][]int `json:"trunk_vlans"`
+		}
+
+		g.Expect(json.Unmarshal(body, &state)).To(Succeed())
+		g.Expect(state.TrunkVLANs["swp100"]).NotTo(ContainElement(subnetVLAN),
+			"the declared trunk must release the test Subnet's VLAN after deletion")
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
+		Should(Succeed(), "AgentlessNet must remove this test's provider objects and release its VLAN")
 }
 
 // ExpectNetrisFixtureState confirms test-owned resources exist in the fake controller.

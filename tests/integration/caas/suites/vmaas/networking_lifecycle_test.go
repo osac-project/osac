@@ -24,21 +24,24 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		fixtures.SkipUnlessScenario(executions, "vmaas-lifecycle")
-		Expect(executions.NetworkingEnabled).To(BeTrue())
+		if !vmaasSupported {
+			Skip("VMaaS lifecycle requires networking-enabled Netris with cudn_evpn")
+		}
 
 		suffix := uuid.NewString()[:8]
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("ci-vn-%s", suffix), "10.230.0.0/16")
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("ci-subnet-%s", suffix), network.GetId(), "10.230.1.0/24")
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
+		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -47,10 +50,11 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
 		})
+		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		By("creating a ComputeInstance with an overlay attachment")
 
@@ -63,13 +67,9 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			true,
 		)
 
-		instanceDeleted := false
-
 		DeferCleanup(func(cleanupCtx SpecContext) {
-			if !instanceDeleted {
-				fixtures.DeleteComputeInstance(cleanupCtx, tool, instance.GetId())
-			}
-		})
+			fixtures.CleanupComputeInstance(cleanupCtx, environment, tool, instance.GetId())
+		}, NodeTimeout(20*time.Minute))
 
 		hub := fixtures.WaitComputeInstanceProjected(ctx, environment, instance.GetId())
 		Expect(hub.GetUID()).NotTo(BeEmpty())
@@ -82,67 +82,44 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 
 		By("advancing through address discovery when tenant storage mapping is ready")
 
-		var blockedByStorage bool
+		var (
+			internalIP        string
+			latestProvisioned string
+		)
 
-		Eventually(func(g Gomega) {
+		Eventually(func() error {
 			fresh := &osacv1.ComputeInstance{}
-			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(hub), fresh)).To(Succeed())
+			if err := environment.Client.Get(ctx, client.ObjectKeyFromObject(hub), fresh); err != nil {
+				return err
+			}
+
+			latestProvisioned = "not reported"
 
 			for _, condition := range fresh.Status.Conditions {
-				if condition.Type == string(osacv1.ComputeInstanceConditionProvisioned) &&
-					condition.Reason == osacv1.ReasonTenantNotReady {
-					blockedByStorage = true
-					return
+				if condition.Type == string(osacv1.ComputeInstanceConditionProvisioned) {
+					latestProvisioned = fmt.Sprintf("%s: %s", condition.Reason, condition.Message)
 				}
 			}
 
 			for _, attachmentStatus := range fresh.Status.ComputeNetworkAttachmentStatuses {
 				if attachmentStatus.SubnetRef == subnet.GetId() && attachmentStatus.IPAddress != "" {
-					blockedByStorage = false
-					return
+					internalIP = attachmentStatus.IPAddress
+					return nil
 				}
 			}
 
-			g.Expect(fresh.Status.ComputeNetworkAttachmentStatuses).To(ContainElement(
-				WithTransform(func(status osacv1.ComputeNetworkAttachmentStatus) string {
-					if status.SubnetRef != subnet.GetId() {
-						return ""
-					}
-
-					return status.IPAddress
-				}, Not(BeEmpty())),
-			))
+			return fmt.Errorf("ComputeInstance has no address for Subnet %s; latest PROVISIONED condition: %s",
+				subnet.GetId(), latestProvisioned)
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
-
-		if blockedByStorage {
-			fixtures.CaptureScenarioEvidence(
-				executions.ProfileName,
-				"vmaas-lifecycle",
-				[]string{"apply_network_attachment"},
-				map[string]any{
-					"compute_instance_id": instance.GetId(),
-					"network_attachment":  attachment.GetName(),
-					"blocking":            "tenant-storage-class-mapping",
-				},
-				nil,
-			)
-			Fail(
-				"blocking: Kind VMaaS NETWORK_READY needs tenant StorageClass " +
-					"mapping for requested tiers (virt stub is ready; not waived)",
-			)
-		}
 
 		ready := fixtures.WaitComputeInstanceNetworkReady(ctx, tool, instance.GetId())
 		attachmentStatuses := ready.GetStatus().GetComputeNetworkAttachmentStatuses()
 		Expect(attachmentStatuses).To(HaveLen(1))
 		Expect(attachmentStatuses[0].GetSubnetRef()).To(Equal(subnet.GetId()))
-		internalIP := attachmentStatuses[0].GetIpAddress()
-		Expect(internalIP).NotTo(BeEmpty())
+		Expect(attachmentStatuses[0].GetIpAddress()).To(Equal(internalIP))
 
 		By("deleting the ComputeInstance and requiring NetworkAttachment teardown")
 		fixtures.DeleteComputeInstance(ctx, tool, instance.GetId())
-
-		instanceDeleted = true
 
 		fixtures.WaitComputeNetworkAttachmentTeardown(
 			ctx,

@@ -59,17 +59,12 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       test_suites:
-        description: Optional space-separated CaaS suites to run
+        description: Optional space-separated CaaS suites (cluster, networking, shared, bmaas, vmaas)
         required: false
         type: string
         default: ""
       ginkgo_label_filter:
         description: Optional CaaS Ginkgo label filter
-        required: false
-        type: string
-        default: ""
-      networking_consumer_suites:
-        description: Optional comma-separated CaaS networking consumer suites
         required: false
         type: string
         default: ""
@@ -312,16 +307,8 @@ jobs:
         run: |
           make -C tests/integration/caas run \
             EXTRA_VALUES="${EXTRA_VALUES}" \
-            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking shared bmaas}" \
             GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
-      - name: Run CaaS networking consumer suites
-        if: inputs.kind == 'it-caas' && inputs.networking_consumer_suites != ''
-        env:
-          CONTAINER_TOOL: docker
-          LOG_LEVEL: debug
-          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
-          NETWORKING_CONSUMER_SUITES: ${{ inputs.networking_consumer_suites }}
-        run: make -C tests/integration/caas consumer-suites
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |

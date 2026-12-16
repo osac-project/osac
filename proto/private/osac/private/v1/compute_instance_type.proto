@@ -348,18 +348,11 @@ message ComputeInstanceStatus {
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
 
-  // The StorageClass and provisioner selected for each disk key.
-  map<string, ComputeInstanceDiskStorage> disk_storage = 17 [(cleanapi.field).private = true];
+  reserved 17;
+  reserved "disk_storage";
 
-  // Selects registration by disk_storage for instances using the storage handoff.
+  // Selects registration by the resolved provisioner in volumes.
   bool disk_storage_routing = 18 [(cleanapi.field).private = true];
-}
-
-message ComputeInstanceDiskStorage {
-  option (cleanapi.message).private = true;
-
-  string storage_class = 1;
-  string provisioner = 2;
 }
 
 // Addresses for one guest-facing VM interface.
@@ -418,6 +411,13 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
+
+  // The class observed on the workload cluster. The private list can carry
+  // this and the provisioner before a Volume ID is assigned.
+  string storage_class = 3 [(cleanapi.field).private = true];
+
+  // The CSI provisioner of the resolved StorageClass.
+  string provisioner = 4 [(cleanapi.field).private = true];
 }
 
 // Stores the minimal private outcome needed to resume disk registration.

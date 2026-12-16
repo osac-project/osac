@@ -1171,7 +1171,7 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 	if t.registeredVolumes != nil {
 		volumeEntries = t.registeredVolumes
 	}
-	volumes, err := diskVolumesByKey(volumeEntries)
+	volumes, err := registeredDiskVolumesByKey(volumeEntries)
 	if err != nil {
 		return err
 	}
@@ -1181,7 +1181,7 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 
 	diskVolumeIDs := make(map[string]string, len(volumes))
 	for key, volume := range volumes {
-		if computeInstanceUsesCSIDisk(t.computeInstance, key) {
+		if computeInstanceUsesCSIDisk(t.computeInstance, volume) {
 			continue
 		}
 		if volume.GetVolumeId() == "" {

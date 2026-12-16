@@ -319,10 +319,12 @@ type ComputeInstanceProvisioningFailure struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
-// ComputeInstanceDiskStorage describes the StorageClass selected for a VM disk.
+// ComputeInstanceDiskStorage describes the selected storage for a VM disk.
 type ComputeInstanceDiskStorage struct {
 	StorageClass string `json:"storageClass"`
 	Provisioner  string `json:"provisioner"`
+	// VolumeID is the Fulfillment ID observed on a bound OSAC CSI PersistentVolume.
+	VolumeID string `json:"volumeID,omitempty"`
 }
 
 type ComputeInstanceDiskStoragePhase string
@@ -335,11 +337,8 @@ const (
 
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {
-	// DiskStorage maps stable disk keys to classes observed on the workload cluster.
+	// DiskStorage maps stable disk keys to storage observed on the workload cluster.
 	DiskStorage map[string]ComputeInstanceDiskStorage `json:"diskStorage,omitempty"`
-
-	// CSIVolumeIDs records the Fulfillment IDs observed on bound OSAC CSI PersistentVolumes.
-	CSIVolumeIDs map[string]string `json:"csiVolumeIDs,omitempty"`
 
 	// LastProvisioningFailure retains the latest failure until success, deletion or a new configuration.
 	// +kubebuilder:validation:Optional

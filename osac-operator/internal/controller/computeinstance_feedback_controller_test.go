@@ -194,16 +194,21 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
 		Expect(bridge.Save(ctx, remote)).To(Succeed())
 		Expect(mock.lastUpdateLock).To(BeTrue())
-		Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.disk_storage"))
-		reported := mock.lastUpdate.GetStatus().GetDiskStorage()
-		Expect(reported["boot"].GetStorageClass()).To(Equal(directClass.Name))
-		Expect(reported["boot"].GetProvisioner()).To(Equal("topolvm.io"))
-		Expect(reported["disk-1"].GetStorageClass()).To(Equal(csiClass.Name))
-		Expect(reported["disk-1"].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
-		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(1))
+		Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
+		reported := mock.lastUpdate.GetStatus().GetVolumes()
+		Expect(reported).To(HaveLen(2))
+		Expect(reported[0].GetDiskKey()).To(Equal("boot"))
+		Expect(reported[0].GetStorageClass()).To(Equal(directClass.Name))
+		Expect(reported[0].GetProvisioner()).To(Equal("topolvm.io"))
+		Expect(reported[1].GetDiskKey()).To(Equal("disk-1"))
+		Expect(reported[1].GetStorageClass()).To(Equal(csiClass.Name))
+		Expect(reported[1].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
+		Expect(reported[1].GetVolumeId()).To(BeEmpty())
 
 		obj.Spec.DiskStoragePhase = osacv1alpha1.ComputeInstanceDiskStorageReady
-		obj.Status.CSIVolumeIDs = map[string]string{"disk-1": "volume-csi"}
+		csiDisk := obj.Status.DiskStorage["disk-1"]
+		csiDisk.VolumeID = "volume-csi"
+		obj.Status.DiskStorage["disk-1"] = csiDisk
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
 		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
 		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(2))

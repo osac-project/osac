@@ -403,30 +403,28 @@ spec:
                   - type
                   type: object
                 type: array
-              csiVolumeIDs:
-                additionalProperties:
-                  type: string
-                description: CSIVolumeIDs records the Fulfillment IDs observed on
-                  bound OSAC CSI PersistentVolumes.
-                type: object
               desiredConfigVersion:
                 description: DesiredConfigVersion is the version (hash) of the desired
                   configuration of the ComputeInstance
                 type: string
               diskStorage:
                 additionalProperties:
-                  description: ComputeInstanceDiskStorage describes the StorageClass
-                    selected for a VM disk.
+                  description: ComputeInstanceDiskStorage describes the selected storage
+                    for a VM disk.
                   properties:
                     provisioner:
                       type: string
                     storageClass:
                       type: string
+                    volumeID:
+                      description: VolumeID is the Fulfillment ID observed on a bound
+                        OSAC CSI PersistentVolume.
+                      type: string
                   required:
                   - provisioner
                   - storageClass
                   type: object
-                description: DiskStorage maps stable disk keys to classes observed
+                description: DiskStorage maps stable disk keys to storage observed
                   on the workload cluster.
                 type: object
               externalIPAddress:

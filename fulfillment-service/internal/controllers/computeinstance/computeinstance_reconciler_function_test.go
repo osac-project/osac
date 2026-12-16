@@ -1227,9 +1227,9 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(hub.Status().Update(context.Background(), cr)).To(Succeed())
 		reconcile()
 		Expect(volumesClient.createRequests).To(BeEmpty())
-		stored.object.GetStatus().SetDiskStorage(map[string]*privatev1.ComputeInstanceDiskStorage{
-			"boot":   privatev1.ComputeInstanceDiskStorage_builder{StorageClass: "local", Provisioner: "topolvm.io"}.Build(),
-			"disk-1": privatev1.ComputeInstanceDiskStorage_builder{StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
+		stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"}.Build(),
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
 		})
 
 		reconcile()
@@ -1237,8 +1237,12 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageReady))
 		Expect(cr.Spec.DiskVolumeIDs).To(Equal(map[string]string{"boot": "volume-boot"}))
 		Expect(volumesClient.createRequests).To(HaveLen(1))
-		stored.object.GetStatus().SetVolumes(append(stored.object.GetStatus().GetVolumes(),
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-csi"}.Build()))
+		disks := stored.object.GetStatus().GetVolumes()
+		Expect(disks).To(HaveLen(2))
+		Expect(disks[0].GetStorageClass()).To(Equal("local"))
+		Expect(disks[0].GetVolumeId()).To(Equal("volume-boot"))
+		Expect(disks[1].GetVolumeId()).To(BeEmpty())
+		disks[1].SetVolumeId("volume-csi")
 		reconcile()
 		Expect(loadCR().Spec.DiskVolumeIDs).To(Equal(map[string]string{"boot": "volume-boot"}))
 		Expect(volumesClient.createRequests).To(HaveLen(1))
@@ -2733,14 +2737,24 @@ var _ = Describe("delete", func() {
 		Expect(volumesClient.deleteRequests).To(BeEmpty())
 	})
 
-	It("recovers and deletes the original uncertain registration without creating a replacement", func() {
+	DescribeTable("recovers and deletes the original uncertain registration without creating a replacement", func(routed bool) {
 		const recoveredID = "volume-original"
-		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
+		var disks []*privatev1.ComputeInstanceVolume
+		if routed {
+			disks = []*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"}.Build(),
+			}
+		}
+		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(disks, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
 			}.Build(),
 		})
+		t.computeInstance.GetStatus().SetDiskStorageRouting(routed)
+		computeInstancesClient.object.GetStatus().SetDiskStorageRouting(routed)
+		t.computeInstance.GetSpec().ClearAdditionalDisks()
+		computeInstancesClient.object.GetSpec().ClearAdditionalDisks()
 		prepared, err := prepareDiskRegistrations(t.computeInstance)
 		Expect(err).NotTo(HaveOccurred())
 		recovered := registrationTestVolume(prepared[0].request, recoveredID, "system")
@@ -2762,12 +2776,18 @@ var _ = Describe("delete", func() {
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()).To(HaveLen(1))
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal(recoveredID))
+		if routed {
+			Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetStorageClass()).To(Equal("local"))
+		}
 		Expect(computeInstancesClient.object.GetStatus().GetVolumeRegistration()[0].GetState()).To(
 			Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 		Expect(volumesClient.createCalls).To(BeZero())
 		Expect(volumesClient.listRequests).To(HaveLen(1))
 		Expect(volumesClient.deleteRequests).To(HaveLen(1))
-	})
+	},
+		Entry("with legacy status", false),
+		Entry("with a pending disk entry", true),
+	)
 
 	It("blocks cleanup when the post-recovery read contains an unknown disk key", func() {
 		deleting, computeClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{

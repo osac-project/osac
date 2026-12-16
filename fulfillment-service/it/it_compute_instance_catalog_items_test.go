@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -38,33 +39,50 @@ import (
 var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:vmaas"), func() {
 	Context("Boot volume minimum", func() {
 		const undersizedBootVolume = "This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."
+		var launchConn *grpc.ClientConn
+		var tenant string
 		var project string
 		var network resourceNetworkFixture
 
-		BeforeEach(func(ctx context.Context) {
-			project = createCatalogItemProjectFixture(ctx, usersGroup)
-			network = createNetworkFixture(ctx, usersGroup, project)
-		})
+		setupDirectLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			launchConn = tool.ExternalView().AdminConn()
+			tenant = usersGroup
+			project = createCatalogItemProjectFixture(ctx, tenant)
+			network = createNetworkFixture(ctx, tenant, project)
+		}
+
+		setupTenantLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			tenant, _ = createCatalogItemTenantAdminFixture(ctx)
+			launchConn = createCatalogItemMemberFixture(ctx, tenant)
+			project = ""
+			network = createNetworkFixture(ctx, tenant, project)
+		}
 
 		createAndList := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec) ([]*publicv1.ComputeInstance, error) {
 			GinkgoHelper()
-			conn := tool.ExternalView().AdminConn()
-			client := publicv1.NewComputeInstancesClient(conn)
+			client := publicv1.NewComputeInstancesClient(launchConn)
 			name := resourceFixtureName()
 			spec.SetNetworkAttachments([]*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()})
 			created, createErr := client.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: name, Tenant: usersGroup, Project: project}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant, Project: project}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
 			if createErr == nil {
 				id := created.GetObject().GetId()
 				Expect(id).NotTo(BeEmpty())
-				deferComputeInstanceDeletion(id, conn)
+				deferComputeInstanceDeletion(id, launchConn)
 			}
-			listed, err := client.List(ctx, publicv1.ComputeInstancesListRequest_builder{
-				Filter: new(fmt.Sprintf("this.metadata.name == %q && this.metadata.project == %q", name, project)),
+			filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.tenant == %q", name, tenant)
+			if project != "" {
+				filter += fmt.Sprintf(" && this.metadata.project == %q", project)
+			}
+			admin := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+			listed, err := admin.List(ctx, publicv1.ComputeInstancesListRequest_builder{
+				Filter: &filter,
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			return listed.GetItems(), createErr
@@ -77,7 +95,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			Expect(items).To(HaveLen(1))
 			Expect(items[0].GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
 			Expect(items[0].GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
-			client := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+			client := publicv1.NewComputeInstancesClient(launchConn)
 			stored, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: items[0].GetId()}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
@@ -93,6 +111,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 		}
 
 		It("enforces the minimum for normal direct template launches", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
 			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
 			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
 			launch := func(sizeGiB int32) *publicv1.ComputeInstanceSpec {
@@ -107,6 +126,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 		})
 
 		It("launches from legacy and newly registered images that omit the minimum", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
 			legacy := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			id, err := uuid.Parse(legacy.GetId())
 			Expect(err).NotTo(HaveOccurred())
@@ -137,13 +157,14 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 		})
 
 		It("checks the effective catalog defaults and permitted overrides", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
 			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
 			alternate := registerBootVolumeImageFixture(ctx, new(int32(50)))
 			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
 			imageRef := publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build()
 			alternateRef := publicv1.DiskImageReference_builder{Id: alternate.GetId(), Shared: true}.Build()
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -175,10 +196,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 		})
 
 		It("rejects an undersized template default after the catalog item saves", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
 			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
 			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

@@ -41,6 +41,7 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
+import NotificationSubscriptionCreatePage from '@osac/ui-components/pages/tenant/NotificationSubscriptionCreatePage';
 import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
@@ -508,16 +509,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
-        {role === 'tenant-admin' ? (
-          <Route
-            path="/quotas"
-            element={
-              <ShellRoute>
-                <TenantQuotasPage />
-              </ShellRoute>
-            }
-          />
-        ) : null}
         {(role === 'tenant-admin' || role === 'tenant-user') && (
           <Route
             path="/notifications"
@@ -528,6 +519,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         )}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/notifications/rules/create"
+            element={
+              <ShellRoute>
+                <NotificationSubscriptionCreatePage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/quotas"
+            element={
+              <ShellRoute>
+                <TenantQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
         <Route
           path="*"
           element={

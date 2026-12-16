@@ -230,7 +230,7 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 
 		By("A fresh login with both grants can list every tenant")
 		groupAdminConnection := newInternalUserConnection()
-		groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
+		_, err = privatev1.NewTenantsClient(groupAdminConnection).List(
 			ctx, privatev1.TenantsListRequest_builder{}.Build(),
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -244,6 +244,7 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		Expect(bootstrapUser.GetStatus().GetKeycloakUserId()).To(Equal(keycloakUserID))
 		bootstrapUserID := bootstrapUser.GetId()
 		DeferCleanup(func(cleanupCtx context.Context) {
+			removeAdminsMembership(cleanupCtx)
 			_, err := usersClient.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: bootstrapUserID}.Build())
 			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
 			Eventually(func(g Gomega) {
@@ -267,19 +268,25 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 			}
 		}, time.Minute, time.Second).Should(Succeed())
 
-		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
-		)
-		Expect(err).ToNot(HaveOccurred())
-		platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
-		for _, tenant := range platformTenantResponse.GetItems() {
-			platformTenantIDs = append(platformTenantIDs, tenant.GetId())
-		}
-		groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
-		for _, tenant := range groupTenantResponse.GetItems() {
-			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
-		}
-		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
+		Eventually(func(g Gomega) {
+			groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
+				ctx, privatev1.TenantsListRequest_builder{}.Build(),
+			)
+			g.Expect(err).ToNot(HaveOccurred())
+			platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
+				ctx, privatev1.TenantsListRequest_builder{}.Build(),
+			)
+			g.Expect(err).ToNot(HaveOccurred())
+			platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
+			for _, tenant := range platformTenantResponse.GetItems() {
+				platformTenantIDs = append(platformTenantIDs, tenant.GetId())
+			}
+			groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
+			for _, tenant := range groupTenantResponse.GetItems() {
+				groupTenantIDs = append(groupTenantIDs, tenant.GetId())
+			}
+			g.Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
+		}, time.Minute, time.Second).Should(Succeed())
 
 		Eventually(func(g Gomega) {
 			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bootstrapBindingID}.Build())

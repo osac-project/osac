@@ -1311,6 +1311,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
 			params["checksumType"] = "sha256"
 			params["imageSourceType"] = "http-url"
+		} else if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_REGISTRY {
+			params["imageSourceType"] = "registry"
 		}
 	}
 	if len(params) > 0 {

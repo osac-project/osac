@@ -66,11 +66,13 @@ func subjectAccessReview(user, namespace, group, resource, subresource, verb str
 		"kind":       "SubjectAccessReview",
 		"spec":       map[string]any{"user": user, "groups": groups, "resourceAttributes": attributes},
 	}}
-	output, err := kubectl(toJSON(review), "create", "-f", "-", "-o", "json")
+	output, err := kubectlOut(toJSON(review), "create", "-f", "-", "-o", "json")
 	Expect(err).NotTo(HaveOccurred(), output)
 	result := &unstructured.Unstructured{}
 	Expect(result.UnmarshalJSON([]byte(output))).To(Succeed())
-	allowed, _, _ := unstructured.NestedBool(result.Object, "status", "allowed")
+	allowed, found, err := unstructured.NestedBool(result.Object, "status", "allowed")
+	Expect(err).NotTo(HaveOccurred(), "malformed SubjectAccessReview response: %s", output)
+	Expect(found).To(BeTrue(), "SubjectAccessReview response lacks status.allowed: %s", output)
 	reason, _, _ := unstructured.NestedString(result.Object, "status", "reason")
 	return allowed, reason
 }
@@ -269,12 +271,12 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 
 		By("recording the operator's Service rights outside the managed namespace")
 		otherNamespace := "svc-rbac-" + uniqueSuffix()
-		output, err := kubectl("", "create", "namespace", otherNamespace)
-		Expect(err).NotTo(HaveOccurred(), output)
 		DeferCleanup(func() error {
 			_, err := kubectl("", "delete", "namespace", otherNamespace, "--ignore-not-found=true", "--wait=false")
 			return err
 		})
+		output, err := kubectl("", "create", "namespace", otherNamespace)
+		Expect(err).NotTo(HaveOccurred(), output)
 		var inherited []string
 		for _, verb := range []string{"create", "patch", "delete", "update", "deletecollection"} {
 			if recordReview(otherNamespace, verb, "") {
@@ -502,12 +504,12 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 
 		By("creating a disposable namespace with probe and tenant ServiceAccounts")
 		fixtureNamespace := "svc-rbac-iso-" + uniqueSuffix()
-		nsOutput, err := kubectl("", "create", "namespace", fixtureNamespace)
-		Expect(err).NotTo(HaveOccurred(), nsOutput)
 		DeferCleanup(func() error {
 			_, err := kubectl("", "delete", "namespace", fixtureNamespace, "--ignore-not-found=true", "--wait=false")
 			return err
 		})
+		nsOutput, err := kubectl("", "create", "namespace", fixtureNamespace)
+		Expect(err).NotTo(HaveOccurred(), nsOutput)
 		probeName := "probe-" + uniqueSuffix()
 		tenantName := "tenant-" + uniqueSuffix()
 		for _, serviceAccount := range []string{probeName, tenantName} {
@@ -583,13 +585,13 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 				"kind": "ServiceAccount", "name": probeName, "namespace": fixtureNamespace,
 			}},
 		}}
-		testBindingOutput, err := kubectl(toJSON(testBinding), "create", "-f", "-")
-		Expect(err).NotTo(HaveOccurred(), testBindingOutput)
 		DeferCleanup(func() error {
 			_, err := kubectl("", "delete", "rolebinding", testBindingName, "-n", operatorNamespace,
 				"--ignore-not-found=true", "--wait=false")
 			return err
 		})
+		testBindingOutput, err := kubectl(toJSON(testBinding), "create", "-f", "-")
+		Expect(err).NotTo(HaveOccurred(), testBindingOutput)
 		Eventually(func() bool {
 			allowed, _ := subjectAccessReview(probeIdentity, operatorNamespace, "", "services", "", "create")
 			return allowed

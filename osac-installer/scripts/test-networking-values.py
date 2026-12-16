@@ -750,9 +750,15 @@ class ManifestsTest(unittest.TestCase):
                 # resourceNames-restricted one.
                 all_verbs = {verb for r in service_rules for verb in r["verbs"]}
                 self.assertEqual(all_verbs, {"get", "list", "watch"})
-                # The unrestricted rules alone must cover every read verb: a
-                # resourceNames-restricted rule does not grant ordinary reads.
-                unrestricted = [r for r in service_rules if "resourceNames" not in r]
+                # The unrestricted rules that name the parent resource alone
+                # must cover every read verb: a resourceNames-restricted rule
+                # or a subresource-only rule grants no ordinary reads.
+                unrestricted = [
+                    r
+                    for r in service_rules
+                    if "resourceNames" not in r
+                    and any(resource in ("*", "services") for resource in r.get("resources", []))
+                ]
                 read_verbs = {verb for r in unrestricted for verb in r["verbs"]}
                 self.assertEqual(read_verbs, {"get", "list", "watch"})
                 self.assertEqual(

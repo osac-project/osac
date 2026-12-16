@@ -145,7 +145,7 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		instance := fixture.createInstance(ctx)
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
 		vars := job.Payload.ExtraVars.JobVars
-		Expect(vars.Resource.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageReady))
+		Expect(vars.Resource.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
 		Expect(vars.CSIDiskKeys).To(Equal([]string{"disk-1"}))
 		Expect(vars.Classes).To(ConsistOf(
 			osacv1alpha1.ResolvedStorageClass{Tier: fixture.tierNames[0], Name: fixture.classes[0].Name},
@@ -246,7 +246,7 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		By("waiting for the real operator to report the requested tier is not usable")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+			g.Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 			g.Expect(computeStorageCRVolumeIDs(cr.Status.Volumes)).To(BeEmpty())
 			condition := meta.FindStatusCondition(cr.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionProvisioned))
 			g.Expect(condition).NotTo(BeNil())

@@ -63,6 +63,7 @@ class StorageMappingTests(unittest.TestCase):
             "metadata": {
                 "name": WORKLOAD_NAME,
                 "namespace": self.namespace,
+                "labels": {"osac.openshift.io/computeinstance-uuid": self.namespace},
                 "annotations": {
                     "osac.openshift.io/tenant": self.namespace,
                     "osac.openshift.io/subnet-target-namespace": self.namespace,
@@ -86,6 +87,15 @@ class StorageMappingTests(unittest.TestCase):
             },
             "status": {
                 "tenantReference": {"name": self.namespace, "namespace": self.namespace},
+                "conditions": [
+                    {
+                        "type": "DiskRegistrationReady",
+                        "status": "True",
+                        "reason": "DiskRegistrationComplete",
+                        "message": "Disk storage is ready for provisioning.",
+                        "lastTransitionTime": "2026-01-01T00:00:00Z",
+                    }
+                ],
                 # Synthetic prerequisites; this target tests StorageClass mapping.
                 "volumes": [
                     {
@@ -138,9 +148,14 @@ class StorageMappingTests(unittest.TestCase):
         self,
         mapping: list[dict[str, str]] | None,
         definitions: list[dict[str, str]] | None = None,
+        *,
+        registration_ready: bool = True,
     ) -> subprocess.CompletedProcess[str]:
+        resource = copy.deepcopy(self.resource)
+        if not registration_ready:
+            resource["status"].pop("conditions")
         job = {
-            "resource": copy.deepcopy(self.resource),
+            "resource": resource,
             # As the operator sends it with provider networking disabled: the
             # default pod network with masquerade in the VM namespace.
             "vm_network": {
@@ -281,6 +296,12 @@ class StorageMappingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("has no tenant_storage_classes", result.stdout)
                 self._assert_no_disks()
+
+    def test_missing_registration_condition_creates_no_disks(self) -> None:
+        result = self._run_playbook(self._mapping(), registration_ready=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ComputeInstance storage is still being resolved", result.stdout)
+        self._assert_no_disks()
 
     def test_missing_boot_or_later_tier_creates_no_disks(self) -> None:
         for tier in ("fast", "archive"):

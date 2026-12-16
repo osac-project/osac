@@ -1113,7 +1113,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}
 		reconcile()
 		cr := loadCR()
-		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 		Expect(cr.Status.Volumes).To(BeEmpty())
 		reconcile()
 		Expect(volumesClient.createRequests).To(BeEmpty())
@@ -1133,12 +1133,12 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		statusConflict = true
 		Expect(controllers.IsRequeueable(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance)))).To(BeTrue())
 		cr = loadCR()
-		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 		Expect(cr.Status.Volumes[0].VolumeID).To(BeEmpty())
 
 		reconcile()
 		cr = loadCR()
-		Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageReady))
+		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
 		Expect(cr.Status.Volumes[0].VolumeID).To(Equal("volume-boot"))
 		Expect(cr.Status.Volumes[1].VolumeID).To(BeEmpty())
 		Expect(volumesClient.createRequests).To(HaveLen(1))
@@ -1174,6 +1174,40 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(cleanup.releaseFinalizerAfterVolumeCleanup(context.Background(), func() { released = true })).To(Succeed())
 		Expect(released).To(BeTrue())
 		Expect(deletion.deleteRequests).To(HaveLen(1))
+	})
+
+	It("confirms an OSAC CSI-only workload without a Volume ID", func() {
+		ctx := context.Background()
+		instance := newInstance()
+		instance.GetSpec().ClearAdditionalDisks()
+		instance.GetStatus().SetDiskStorageRouting(true)
+		volumeClient := &registrationVolumesClient{}
+		f, stored, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumeClient, interceptor.Funcs{})
+		reconcile := func() {
+			Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		}
+		reconcile()
+		resources := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hub.List(ctx, resources)).To(Succeed())
+		Expect(resources.Items).To(HaveLen(1))
+		cr := &resources.Items[0]
+		cr.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
+			{DiskKey: "boot", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		}
+		Expect(hub.Status().Update(ctx, cr)).To(Succeed())
+		reconcile()
+		key := clnt.ObjectKeyFromObject(cr)
+		Expect(hub.Get(ctx, key, cr)).To(Succeed())
+		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
+
+		stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
+		})
+		reconcile()
+		Expect(hub.Get(ctx, key, cr)).To(Succeed())
+		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
+		Expect(cr.Status.Volumes[0].VolumeID).To(BeEmpty())
+		Expect(volumeClient.createRequests).To(BeEmpty())
 	})
 
 	It("reads the parent once after the last resolution write", func() {

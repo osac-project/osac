@@ -209,7 +209,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		Expect(reported[1].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
 		Expect(reported[1].GetVolumeId()).To(BeEmpty())
 
-		obj.Spec.DiskStoragePhase = osacv1alpha1.ComputeInstanceDiskStorageReady
+		obj.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady, metav1.ConditionTrue, "", "DiskRegistrationComplete")
 		_, message := useResolvedComputeInstanceDiskStorage(ctx, k8sClient, obj)
 		Expect(message).To(ContainSubstring(`registered Volume ID for disk "boot"`))
 		obj.Status.Volumes[0].VolumeID = "volume-direct"

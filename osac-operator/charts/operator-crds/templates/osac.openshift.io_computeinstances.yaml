@@ -116,13 +116,6 @@ spec:
                 x-kubernetes-validations:
                 - message: bootDisk is immutable
                   rule: self == oldSelf
-              diskStoragePhase:
-                description: DiskStoragePhase coordinates storage resolution and registration
-                  with Fulfillment.
-                enum:
-                - Resolving
-                - Ready
-                type: string
               gpu:
                 description: Gpu defines GPU passthrough configuration resolved from
                   the InstanceType.

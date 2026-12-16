@@ -165,10 +165,6 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="additionalDisks is immutable"
 	AdditionalDisks []DiskSpec `json:"additionalDisks,omitempty"`
 
-	// DiskStoragePhase coordinates storage resolution and registration with Fulfillment.
-	// +kubebuilder:validation:Enum=Resolving;Ready
-	DiskStoragePhase ComputeInstanceDiskStoragePhase `json:"diskStoragePhase,omitempty"`
-
 	// Gpu defines GPU passthrough configuration resolved from the InstanceType.
 	// +kubebuilder:validation:Optional
 	Gpu *GpuSpec `json:"gpu,omitempty"`
@@ -254,6 +250,10 @@ const (
 	// ComputeInstanceConditionReady means the compute instance is ready (KubeVirt VM readiness reflected on the CR).
 	ComputeInstanceConditionReady ComputeInstanceConditionType = "Ready"
 
+	// ComputeInstanceConditionDiskRegistrationReady is set by Fulfillment after
+	// it confirms the disk routes and publishes the direct-driver Volume IDs.
+	ComputeInstanceConditionDiskRegistrationReady ComputeInstanceConditionType = "DiskRegistrationReady"
+
 	// ComputeInstanceConditionRestartInProgress indicates a restart is in progress
 	ComputeInstanceConditionRestartInProgress ComputeInstanceConditionType = "RestartInProgress"
 
@@ -325,13 +325,7 @@ type ComputeInstanceVolumeStatus struct {
 	VolumeID string `json:"volumeID,omitempty"`
 }
 
-type ComputeInstanceDiskStoragePhase string
-
-const (
-	ComputeInstanceDiskStorageResolving ComputeInstanceDiskStoragePhase = "Resolving"
-	ComputeInstanceDiskStorageReady     ComputeInstanceDiskStoragePhase = "Ready"
-	OSACCSIProvisioner                                                  = "csi.osac.openshift.io"
-)
+const OSACCSIProvisioner = "csi.osac.openshift.io"
 
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {

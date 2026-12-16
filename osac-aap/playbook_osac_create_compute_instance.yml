@@ -158,9 +158,13 @@
           ansible.builtin.meta: end_play
 
     - name: Require the VM disk registration handoff
+      when: (compute_instance.metadata.labels | default({})).get('osac.openshift.io/computeinstance-uuid', '') | length > 0
       ansible.builtin.assert:
         that:
-          - compute_instance.spec.diskStoragePhase | default('') in ['', 'Ready']
+          - >-
+            compute_instance.status.conditions | default([])
+            | selectattr('type', 'equalto', 'DiskRegistrationReady')
+            | selectattr('status', 'equalto', 'True') | list | length > 0
         fail_msg: ComputeInstance storage is still being resolved.
 
   tasks:

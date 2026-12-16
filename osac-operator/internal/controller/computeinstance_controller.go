@@ -478,7 +478,10 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if instance.Spec.DiskStoragePhase == v1alpha1.ComputeInstanceDiskStorageResolving {
+	// Fulfillment sets the UUID label when it creates the resource, before any
+	// status writes. A missing condition on that resource means the handoff is pending.
+	if instance.Labels[osacComputeInstanceIDLabel] != "" &&
+		!instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) && r.willTriggerProvisioning(instance) {
 		return r.prepareComputeInstanceDiskStorage(ctx, targetClient, instance, tenant)
 	}
 
@@ -595,7 +598,7 @@ func (r *ComputeInstanceReconciler) reconcileComputeInstanceProvisioning(
 	if launch {
 		var gateMessage string
 		var err error
-		if instance.Spec.DiskStoragePhase == v1alpha1.ComputeInstanceDiskStorageReady {
+		if instance.Labels[osacComputeInstanceIDLabel] != "" {
 			ctx, gateMessage = useResolvedComputeInstanceDiskStorage(ctx, targetClient, instance)
 		} else {
 			ctx, gateMessage, err = r.prepareStorageContext(ctx, targetClient, instance, tenant)
@@ -603,7 +606,7 @@ func (r *ComputeInstanceReconciler) reconcileComputeInstanceProvisioning(
 		if err != nil || gateMessage != "" {
 			return networktask.Outcome{}, gateMessage, ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}, err
 		}
-		if instance.Spec.DiskStoragePhase == "" && len(instance.Status.Volumes) == 0 {
+		if instance.Labels[osacComputeInstanceIDLabel] == "" && len(instance.Status.Volumes) == 0 {
 			disks, err := resolveComputeInstanceDiskStorage(ctx, targetClient, instance, provisioning.TenantStorageClassesFromContext(ctx))
 			if err == nil {
 				instance.Status.Volumes = disks
@@ -871,15 +874,13 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, fmt.Errorf("build the provision job input: %w", err)
 	}
 	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
-	if instance.Spec.DiskStoragePhase == v1alpha1.ComputeInstanceDiskStorageReady {
-		keys := make([]string, 0, len(instance.Status.Volumes))
-		for _, disk := range instance.Status.Volumes {
-			if disk.Provisioner == v1alpha1.OSACCSIProvisioner {
-				keys = append(keys, disk.DiskKey)
-			}
+	keys := make([]string, 0, len(instance.Status.Volumes))
+	for _, disk := range instance.Status.Volumes {
+		if disk.Provisioner == v1alpha1.OSACCSIProvisioner {
+			keys = append(keys, disk.DiskKey)
 		}
-		vars["csi_disk_keys"] = keys
 	}
+	vars["csi_disk_keys"] = keys
 	desired := instance.Status.DesiredConfigVersion
 	return r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceProvisionTask,

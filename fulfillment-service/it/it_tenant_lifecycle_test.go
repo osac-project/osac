@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -912,6 +913,128 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		Expect(getResponse.GetObject().GetMetadata().GetFinalizers()).To(
 			ContainElements(finalizers.TenantLifecycle, finalizers.TenantOnboarding),
 		)
+	})
+})
+
+var _ = Describe("Protected Secret offboarding", Label("area:core"), func() {
+	It("removes the retiring tenant's protected project and Vault data", func(ctx context.Context) {
+		admin := tool.InternalView().AdminConn()
+		tenants := privatev1.NewTenantsClient(admin)
+		projects := privatev1.NewProjectsClient(admin)
+		secrets := privatev1.NewSecretsClient(admin)
+		parent, store := openProtectedOffboardingVault(ctx)
+
+		retiringName := "offboard-" + uuid.New()
+		survivingName := "offboard-" + uuid.New()
+		retiring := createTenant(ctx, tenants, retiringName)
+		surviving := createTenant(ctx, tenants, survivingName)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, retiring)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, surviving)
+		projectPage, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", retiringName, auth.SystemProjectName)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(projectPage.GetItems()).To(HaveLen(1))
+		retiringProject := projectPage.GetItems()[0].GetId()
+
+		name := "protected-" + uuid.New()
+		seed := func(tenant, project, value string) string {
+			GinkgoHelper()
+			created, err := secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: tenant, Project: project, Name: name}.Build(),
+					Data:     map[string][]byte{"value": []byte(value)},
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+			Expect(id).NotTo(BeEmpty())
+			DeferCleanup(func(ctx context.Context) {
+				_, err := secrets.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+				Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
+			})
+			return id
+		}
+
+		Expect(store.Store(ctx, retiringName, auth.SystemProjectName, name,
+			map[string][]byte{"value": []byte("historical fixture")})).To(Succeed())
+		retiringSecret := seed(retiringName, auth.SystemProjectName, "retiring fixture")
+		survivingSecret := seed(survivingName, auth.SystemProjectName, "surviving fixture")
+		globalSecret := seed(auth.SystemTenant, "", "global fixture")
+		Expect(store.FetchVersion(ctx, retiringName, auth.SystemProjectName, name)).To(BeNumerically(">=", 2))
+		Expect(store.Store(ctx, retiringName, auth.SystemProjectName, "orphan-"+uuid.New(),
+			map[string][]byte{"value": []byte("orphan fixture")})).To(Succeed())
+		Expect(parent.Logical().ReadWithContext(ctx, "sys/namespaces/"+retiringName)).NotTo(BeNil())
+
+		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: retiring}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		waitForProtectedTenantRemoval(ctx, tenants, parent, retiring, retiringName)
+		_, err = projects.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: retiringProject}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: retiringSecret}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		verifyControl := func(id, value string) {
+			saved, err := secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(saved.GetObject().GetData()).To(HaveKeyWithValue("value", []byte(value)))
+		}
+		verifyControl(survivingSecret, "surviving fixture")
+		verifyControl(globalSecret, "global fixture")
+	})
+
+	It("retains the tenant finalizer through a namespace permission denial", Serial, func(ctx context.Context) {
+		policyTokenFile := os.Getenv("FULFILLMENT_IT_OPENBAO_POLICY_TOKEN_FILE")
+		if policyTokenFile == "" {
+			Skip("requires a disposable OpenBao fixture token with permission to manage the lifecycle policy")
+		}
+		policyToken, err := os.ReadFile(policyTokenFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(string(policyToken))).NotTo(BeEmpty())
+		admin := tool.InternalView().AdminConn()
+		tenants := privatev1.NewTenantsClient(admin)
+		projects := privatev1.NewProjectsClient(admin)
+		parent, store := openProtectedOffboardingVault(ctx)
+		policyClient, err := parent.Clone()
+		Expect(err).NotTo(HaveOccurred())
+		policyClient.SetNamespace(vaultNamespace)
+		policyClient.SetToken(strings.TrimSpace(string(policyToken)))
+
+		name := "offboard-denial-" + uuid.New()
+		id := createTenant(ctx, tenants, name)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, id)
+		Expect(store.Store(ctx, name, auth.SystemProjectName, "denial-fixture",
+			map[string][]byte{"value": []byte("protected fixture")})).To(Succeed())
+		namespacePath := "sys/namespaces/" + name
+		Expect(parent.Logical().ReadWithContext(ctx, namespacePath)).NotTo(BeNil())
+		const policyName = "lifecycle"
+		original, err := policyClient.Sys().GetPolicyWithContext(ctx, policyName)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(original).NotTo(BeEmpty())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			Expect(policyClient.Sys().PutPolicyWithContext(cleanupCtx, policyName, original)).To(Succeed())
+		})
+		deny := fmt.Sprintf("\npath %q { capabilities = [\"deny\"] }\n", namespacePath)
+		Expect(policyClient.Sys().PutPolicyWithContext(ctx, policyName, original+deny)).To(Succeed())
+		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func(g Gomega) {
+			page, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
+				Filter: new(fmt.Sprintf("this.metadata.tenant == %q", name)),
+			}.Build())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(page.GetTotal()).To(BeZero())
+		}, 5*time.Minute, time.Second).Should(Succeed())
+		_, err = parent.Logical().DeleteWithContext(ctx, namespacePath)
+		expectVaultAccessDenied(err)
+		Consistently(func(g Gomega) {
+			saved, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			g.Expect(err).NotTo(HaveOccurred())
+			metadata := saved.GetObject().GetMetadata()
+			g.Expect(metadata.HasDeletionTimestamp()).To(BeTrue())
+			g.Expect(metadata.GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
+		}, 15*time.Second, time.Second).Should(Succeed())
+		Expect(policyClient.Sys().PutPolicyWithContext(ctx, policyName, original)).To(Succeed())
+		waitForProtectedTenantRemoval(ctx, tenants, parent, id, name)
 	})
 })
 

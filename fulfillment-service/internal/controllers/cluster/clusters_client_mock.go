@@ -122,6 +122,26 @@ func (mr *MockClustersClientMockRecorder) List(ctx, in any, opts ...any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockClustersClient)(nil).List), varargs...)
 }
 
+// OrderNameInventory mocks base method.
+func (m *MockClustersClient) OrderNameInventory(ctx context.Context, in *privatev1.ClustersOrderNameInventoryRequest, opts ...grpc.CallOption) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "OrderNameInventory", varargs...)
+	ret0, _ := ret[0].(*privatev1.ClustersOrderNameInventoryResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// OrderNameInventory indicates an expected call of OrderNameInventory.
+func (mr *MockClustersClientMockRecorder) OrderNameInventory(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OrderNameInventory", reflect.TypeOf((*MockClustersClient)(nil).OrderNameInventory), varargs...)
+}
+
 // ReserveOrderName mocks base method.
 func (m *MockClustersClient) ReserveOrderName(ctx context.Context, in *privatev1.ClustersReserveOrderNameRequest, opts ...grpc.CallOption) (*privatev1.ClustersReserveOrderNameResponse, error) {
 	m.ctrl.T.Helper()

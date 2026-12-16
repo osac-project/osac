@@ -1004,6 +1004,22 @@ func (s *PrivateClustersServer) SyncOrderNameActivity(ctx context.Context, reque
 	return &privatev1.ClustersSyncOrderNameActivityResponse{}, nil
 }
 
+func (s *PrivateClustersServer) OrderNameInventory(ctx context.Context, request *privatev1.ClustersOrderNameInventoryRequest) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.PermissionDenied, "only the Fulfillment controller can check ClusterOrder name inventory")
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to obtain transaction for ClusterOrder name inventory")
+	}
+	complete, err := database.ClusterOrderNameInventory(ctx, tx, request.GetMarkComplete())
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to sync ClusterOrder name inventory", "error", err)
+		return nil, grpcstatus.Error(grpccodes.Internal, "failed to sync ClusterOrder name inventory")
+	}
+	return privatev1.ClustersOrderNameInventoryResponse_builder{Complete: complete}.Build(), nil
+}
+
 func (s *PrivateClustersServer) setDefaults(cluster *privatev1.Cluster) {
 	if !cluster.HasSpec() {
 		cluster.SetSpec(&privatev1.ClusterSpec{})

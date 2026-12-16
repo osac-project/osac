@@ -86,6 +86,10 @@ func (m *mockClustersClient) SyncOrderNameActivity(_ context.Context, _ *private
 	return nil, errors.New("not implemented")
 }
 
+func (m *mockClustersClient) OrderNameInventory(_ context.Context, _ *privatev1.ClustersOrderNameInventoryRequest, _ ...grpc.CallOption) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 func (m *mockClustersClient) Delete(_ context.Context, _ *privatev1.ClustersDeleteRequest, _ ...grpc.CallOption) (*privatev1.ClustersDeleteResponse, error) {
 	return nil, errors.New("not implemented")
 }

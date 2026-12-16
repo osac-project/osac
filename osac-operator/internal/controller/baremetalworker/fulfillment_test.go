@@ -209,6 +209,12 @@ func (f *fakeClustersClient) SyncOrderNameActivity(
 	return nil, errors.New("not implemented")
 }
 
+func (f *fakeClustersClient) OrderNameInventory(
+	context.Context, *privatev1.ClustersOrderNameInventoryRequest, ...grpc.CallOption,
+) (*privatev1.ClustersOrderNameInventoryResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 func (f *fakeClustersClient) Delete(
 	context.Context, *privatev1.ClustersDeleteRequest, ...grpc.CallOption,
 ) (*privatev1.ClustersDeleteResponse, error) {

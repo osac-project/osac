@@ -19,9 +19,10 @@ import (
 // orderNameInventory gates this controller's first allocation. Older
 // controllers that do not reserve names must be stopped before this scan.
 type orderNameInventory struct {
-	hubs     privatev1.HubsClient
-	hubCache controllers.HubCache
-	record   func(context.Context, string, string) error
+	hubs       privatev1.HubsClient
+	hubCache   controllers.HubCache
+	record     func(context.Context, string, string) error
+	checkpoint func(context.Context, bool) (bool, error)
 
 	mu       sync.Mutex
 	complete bool
@@ -36,6 +37,14 @@ func (i *orderNameInventory) ensure(ctx context.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.complete {
+		return nil
+	}
+	complete, err := i.checkpoint(ctx, false)
+	if err != nil {
+		return fmt.Errorf("read ClusterOrder name inventory checkpoint: %w", err)
+	}
+	if complete {
+		i.complete = true
 		return nil
 	}
 
@@ -62,6 +71,13 @@ func (i *orderNameInventory) ensure(ctx context.Context) error {
 		if err := i.record(ctx, orders[name].clusterID, name); err != nil {
 			return fmt.Errorf("register inventoried ClusterOrder %q: %w", name, err)
 		}
+	}
+	complete, err = i.checkpoint(ctx, true)
+	if err != nil {
+		return fmt.Errorf("persist ClusterOrder name inventory checkpoint: %w", err)
+	}
+	if !complete {
+		return fmt.Errorf("ClusterOrder name inventory completion was not persisted")
 	}
 	i.complete = true
 	return nil

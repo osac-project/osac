@@ -57,8 +57,10 @@ After the upgrade, the controller inventories live ClusterOrders in every
 registered hub namespace before allocating a new name. If a hub cannot be read
 or two distinct orders share a name, allocation stays blocked and retries on a
 later reconciliation. Restore hub access or resolve the duplicate before
-provisioning new clusters. Deleted orders from before the upgrade are not
-backfilled.
+provisioning new clusters. Fulfillment saves completion in PostgreSQL after
+all names are registered, so later controller restarts do not repeat the scan.
+Do not restart an older controller against this database after completion.
+Deleted orders from before the upgrade are not backfilled.
 
 After the upgrade, a new CaaS hub or a hub retargeted to a different API
 endpoint or namespace must have no ClusterOrders in the target namespace.

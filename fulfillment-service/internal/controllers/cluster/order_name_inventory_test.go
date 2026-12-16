@@ -42,8 +42,19 @@ func TestReserveOrderNameWaitsForAllHubs(t *testing.T) {
 	)
 
 	var registered []string
+	complete := false
+	checkpoint := func(_ context.Context, markComplete bool) (bool, error) {
+		if markComplete {
+			if len(registered) != 2 {
+				t.Fatalf("completion marked before all names were recorded: %v", registered)
+			}
+			complete = true
+		}
+		return complete, nil
+	}
 	reconciler := &function{clustersClient: clusters, orderNameInventory: &orderNameInventory{
 		hubs: hubs, hubCache: hubCache,
+		checkpoint: checkpoint,
 		record: func(_ context.Context, id, name string) error {
 			registered = append(registered, id+"/"+name)
 			return nil
@@ -55,6 +66,9 @@ func TestReserveOrderNameWaitsForAllHubs(t *testing.T) {
 	if len(registered) != 0 {
 		t.Fatalf("registered names from a partial inventory: %v", registered)
 	}
+	if complete {
+		t.Fatal("partial inventory was marked complete")
+	}
 
 	clusters.EXPECT().ReserveOrderName(ctx, gomock.Any()).
 		DoAndReturn(func(_ context.Context, req *privatev1.ClustersReserveOrderNameRequest, _ ...grpc.CallOption) (*privatev1.ClustersReserveOrderNameResponse, error) {
@@ -62,11 +76,16 @@ func TestReserveOrderNameWaitsForAllHubs(t *testing.T) {
 				t.Fatalf("unexpected allocation request or inventory: %v, %v", req, registered)
 			}
 			return privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfj"}.Build(), nil
-		}).Times(2)
+		}).Times(3)
 	for range 2 {
 		if result, err := reconciler.reserveOrderName(ctx, "new-cluster"); err != nil || result.GetName() != "order-bcdfj" {
 			t.Fatalf("allocation after the inventory = %v, %v", result, err)
 		}
+	}
+	// A new process reads the durable checkpoint without contacting any hub.
+	reconciler.orderNameInventory = &orderNameInventory{hubs: hubs, hubCache: hubCache, checkpoint: checkpoint}
+	if _, err := reconciler.reserveOrderName(ctx, "new-cluster"); err != nil {
+		t.Fatalf("allocation after restarting with a completed inventory: %v", err)
 	}
 }
 

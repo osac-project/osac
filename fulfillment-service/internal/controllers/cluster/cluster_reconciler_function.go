@@ -162,6 +162,11 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 	}
 	object.orderNameInventory = &orderNameInventory{
 		hubs: object.hubsClient, hubCache: b.hubCache, record: object.recordOrderActivity,
+		checkpoint: func(ctx context.Context, markComplete bool) (bool, error) {
+			reply, err := object.clustersClient.OrderNameInventory(ctx,
+				privatev1.ClustersOrderNameInventoryRequest_builder{MarkComplete: markComplete}.Build())
+			return reply.GetComplete(), err
+		},
 	}
 	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
 		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).

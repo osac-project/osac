@@ -138,6 +138,17 @@ message ClustersSyncOrderNameActivityResponse {
   option (cleanapi.message).private = true;
 }
 
+message ClustersOrderNameInventoryRequest {
+  option (cleanapi.message).private = true;
+  // Set only after every live order name has been durably reserved.
+  bool mark_complete = 1;
+}
+
+message ClustersOrderNameInventoryResponse {
+  option (cleanapi.message).private = true;
+  bool complete = 1;
+}
+
 service Clusters {
   // Retrieves the list of clusters.
   rpc List(ClustersListRequest) returns (ClustersListResponse) {
@@ -210,6 +221,11 @@ service Clusters {
 
   // Records which reserved order name, if any, was observed in Kubernetes.
   rpc SyncOrderNameActivity(ClustersSyncOrderNameActivityRequest) returns (ClustersSyncOrderNameActivityResponse) {
+    option (cleanapi.method).private = true;
+  }
+
+  // Reads or completes the one-time ClusterOrder name inventory for this installation.
+  rpc OrderNameInventory(ClustersOrderNameInventoryRequest) returns (ClustersOrderNameInventoryResponse) {
     option (cleanapi.method).private = true;
   }
 }

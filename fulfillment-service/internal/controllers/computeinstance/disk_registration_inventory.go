@@ -51,15 +51,8 @@ func IsComputeInstanceVolumeInventory(
 	if !found || !diskRegistrationRequestMatches(volume, candidate.request) {
 		return false, nil
 	}
-	registrations, err := diskRegistrationByKey(parent.GetStatus().GetVolumeRegistration())
+	registrations, volumes, err := indexDiskRegistrationState(parent, prepared)
 	if err != nil {
-		return false, err
-	}
-	volumes, err := registeredDiskVolumesByKey(parent.GetStatus().GetVolumes())
-	if err != nil {
-		return false, err
-	}
-	if err := validateDiskRegistrationKeys(parent, prepared, registrations, volumes); err != nil {
 		return false, err
 	}
 	mapping := volumes[diskKey]

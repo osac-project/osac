@@ -127,18 +127,15 @@ func persistDiskRegistrationIntents(
 	current *privatev1.ComputeInstance,
 	prepared []preparedDiskRegistration,
 ) (conflict bool, err error) {
-	registrations := cloneDiskRegistrations(current.GetStatus().GetVolumeRegistration())
-	registrationByKey, err := diskRegistrationByKey(registrations)
+	updated := proto.Clone(current).(*privatev1.ComputeInstance)
+	if !updated.HasStatus() {
+		updated.SetStatus(&privatev1.ComputeInstanceStatus{})
+	}
+	registrationByKey, volumeByKey, err := indexDiskRegistrationState(updated, prepared)
 	if err != nil {
 		return false, err
 	}
-	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
-	if err != nil {
-		return false, err
-	}
-	if err := validateDiskRegistrationKeys(current, prepared, registrationByKey, volumeByKey); err != nil {
-		return false, err
-	}
+	registrations := updated.GetStatus().GetVolumeRegistration()
 	changed := false
 	for _, disk := range prepared {
 		registration := registrationByKey[disk.diskKey]
@@ -170,10 +167,6 @@ func persistDiskRegistrationIntents(
 		return false, nil
 	}
 
-	updated := proto.Clone(current).(*privatev1.ComputeInstance)
-	if !updated.HasStatus() {
-		updated.SetStatus(&privatev1.ComputeInstanceStatus{})
-	}
 	updated.GetStatus().SetVolumeRegistration(registrations)
 	response, err := client.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 		Object: updated,
@@ -194,27 +187,35 @@ func persistDiskRegistrationIntents(
 	return false, nil
 }
 
-func validateDiskRegistrationKeys(
+// indexDiskRegistrationState validates the stored registrations and assigned
+// Volume IDs against the direct-driver disks prepared for this instance.
+func indexDiskRegistrationState(
 	instance *privatev1.ComputeInstance,
 	prepared []preparedDiskRegistration,
-	registrations map[string]*privatev1.ComputeInstanceVolumeRegistration,
-	volumes map[string]*privatev1.ComputeInstanceVolume,
-) error {
+) (map[string]*privatev1.ComputeInstanceVolumeRegistration, map[string]*privatev1.ComputeInstanceVolume, error) {
+	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
+	if err != nil {
+		return nil, nil, err
+	}
+	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
+	if err != nil {
+		return nil, nil, err
+	}
 	required := make(map[string]bool, len(prepared))
 	for _, candidate := range prepared {
 		required[candidate.diskKey] = true
 	}
 	for diskKey := range registrations {
 		if !required[diskKey] {
-			return fmt.Errorf("ComputeInstance '%s' has registration state for unknown disk '%s'", instance.GetId(), diskKey)
+			return nil, nil, fmt.Errorf("ComputeInstance '%s' has registration state for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
 	for diskKey, volume := range volumes {
 		if !required[diskKey] && !computeInstanceUsesCSIDisk(volume) {
-			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
+			return nil, nil, fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
-	return nil
+	return registrations, volumes, nil
 }
 
 func claimDiskRegistration(

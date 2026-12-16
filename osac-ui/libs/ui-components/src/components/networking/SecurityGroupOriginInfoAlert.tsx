@@ -12,9 +12,9 @@ const SecurityGroupOriginInfoAlert = ({ origin }: SecurityGroupOriginInfoAlertPr
 
   if (origin === 'default') {
     return (
-      <Alert variant="info" isInline title={t('System managed')}>
+      <Alert variant="info" isInline title={t('Default security group')}>
         {t(
-          'This security group is managed by OSAC as a tenant default. You can edit its rules, but it cannot be deleted.',
+          'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
         )}
       </Alert>
     );

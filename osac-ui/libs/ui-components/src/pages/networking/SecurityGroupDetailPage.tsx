@@ -80,9 +80,16 @@ export const SecurityGroupDetailPage = () => {
   const egressRules = sg?.spec?.egress ?? [];
 
   const title = origin ? (
-    <>
-      {sgName} <NetworkingResourceOriginBadge origin={origin} />
-    </>
+    <Flex
+      component="span"
+      alignItems={{ default: 'alignItemsCenter' }}
+      spaceItems={{ default: 'spaceItemsSm' }}
+    >
+      <FlexItem component="span">{sgName}</FlexItem>
+      <FlexItem component="span">
+        <NetworkingResourceOriginBadge origin={origin} />
+      </FlexItem>
+    </Flex>
   ) : (
     sgName
   );

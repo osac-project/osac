@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 import NetworkingResourceOriginBadge from './NetworkingResourceOriginBadge';
 
 describe('NetworkingResourceOriginBadge', () => {
-  it('renders a gray Badge for a tenant default', () => {
+  it('renders a gray filled label for a tenant default', () => {
     render(<NetworkingResourceOriginBadge origin="default" />);
 
-    const badge = screen.getByText('System managed');
-    expect(badge).toHaveClass('pf-v6-c-badge');
+    const label = screen.getByText('System managed').closest('.pf-v6-c-label');
+    expect(label).toHaveClass('pf-m-filled');
   });
 
   it('renders the Auto label for an auto-created resource', () => {

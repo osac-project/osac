@@ -166,7 +166,7 @@ describe('SecurityGroupDetailPage', () => {
     );
     expect(
       screen.getByText(
-        'This security group is managed by OSAC as a tenant default. You can edit its rules, but it cannot be deleted.',
+        'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
       ),
     ).toBeInTheDocument();
   });

@@ -691,8 +691,11 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 			return matches[0]
 		}
 		binding := findBinding(name)
+		Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
 		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
 		userID := binding.GetSpec().GetUsers()[0].GetId()
+		Expect(binding.GetStatus().GetUsers()).To(HaveLen(1))
+		Expect(binding.GetStatus().GetUsers()[0].GetId()).To(Equal(userID))
 		users := privatev1.NewUsersClient(admin)
 		user, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
 		Expect(err).NotTo(HaveOccurred())

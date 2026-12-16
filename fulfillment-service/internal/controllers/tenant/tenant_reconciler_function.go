@@ -254,6 +254,12 @@ type task struct {
 }
 
 const defaultRetryTimeout = 60 * time.Second
+const breakGlassBindingRetryTimeout = 2 * time.Second
+
+var (
+	errBreakGlassBindingNotReady = errors.New("break-glass RoleBinding is not ready")
+	errBreakGlassBindingFailed   = errors.New("break-glass RoleBinding reconciliation failed")
+)
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
@@ -412,6 +418,12 @@ func (t *task) syncToIDP(ctx context.Context) error {
 	if userID := t.tenant.GetStatus().GetBreakGlassUserId(); userID != "" {
 		if err := t.ensureBreakGlassBinding(ctx, userID); err != nil {
 			t.tenant.GetStatus().SetMessage("Waiting for the break-glass RoleBinding")
+			if errors.Is(err, errBreakGlassBindingFailed) {
+				t.tenant.GetStatus().SetMessage("Break-glass RoleBinding reconciliation failed")
+			}
+			if errors.Is(err, errBreakGlassBindingNotReady) {
+				return controllers.RequeueAtInterval(err, breakGlassBindingRetryTimeout)
+			}
 			return controllers.RequeueAfter(err, defaultRetryTimeout)
 		}
 	}
@@ -485,7 +497,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 		roleName = auth.CloudProviderIDPManagerRole
 	}
 
-	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+	createdBinding, err := t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
 			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
@@ -494,6 +506,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			}.Build(),
 		}.Build(),
 	}.Build())
+	binding := createdBinding.GetObject()
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 		filter := fmt.Sprintf(liveRecordFilter, tenant, bindingName)
 		bindings, listErr := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
@@ -501,18 +514,26 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			return fmt.Errorf("find existing break-glass RoleBinding: %w", listErr)
 		}
 		if len(bindings.GetItems()) == 1 {
-			binding := bindings.GetItems()[0]
+			binding = bindings.GetItems()[0]
 			spec := binding.GetSpec()
 			role := spec.GetRole()
 			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == roleName &&
 				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
 				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
-				return nil
+				err = nil
 			}
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("create break-glass RoleBinding: %w", err)
+	}
+	if binding.GetStatus().GetState() == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
+		return errBreakGlassBindingFailed
+	}
+	syncedUsers := binding.GetStatus().GetUsers()
+	if binding.GetStatus().GetState() != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY ||
+		len(syncedUsers) != 1 || syncedUsers[0].GetId() != user.GetId() {
+		return errBreakGlassBindingNotReady
 	}
 	return nil
 }

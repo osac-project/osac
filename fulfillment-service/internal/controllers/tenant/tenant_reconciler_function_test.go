@@ -316,6 +316,86 @@ var _ = Describe("IDP Sync", func() {
 		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
+	It("waits for the break-glass binding to synchronize before marking the tenant synced", func() {
+		tenants := &readinessTenantsClient{}
+		var binding *privatev1.RoleBinding
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{onCreate: func(created *privatev1.RoleBinding) {
+			created.SetStatus(privatev1.RoleBindingStatus_builder{State: privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING}.Build())
+			binding = proto.Clone(created).(*privatev1.RoleBinding)
+		}}
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+		}.Build()
+		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
+		mockClient.EXPECT().CreateUser(gomock.Any(), "test-org", gomock.Any()).Return(&idp.User{ID: "keycloak-id"}, nil)
+
+		err := reconciler.Run(ctx, tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.Is(err, errBreakGlassBindingNotReady)).To(BeTrue())
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(breakGlassBindingRetryTimeout))
+		Expect(tenants.updates).To(HaveLen(1))
+		pending := tenants.updates[0].GetObject()
+		Expect(pending.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(pending.GetStatus().GetIdpTenantName()).To(Equal("test-org"))
+		Expect(pending.GetStatus().GetBreakGlassUserId()).To(Equal("keycloak-id"))
+		Expect(pending.GetSpec().GetBreakGlassCredentialsSecret().GetId()).To(Equal("test-break-glass-secret"))
+
+		reconciler.usersClient = testBreakGlassUsersClient{existing: privatev1.User_builder{
+			Id:       "break-glass-user",
+			Metadata: privatev1.Metadata_builder{Tenant: "test-org"}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: "test-org-osac-break-glass", Enabled: true}.Build(),
+			Status:   privatev1.UserStatus_builder{KeycloakUserId: "keycloak-id"}.Build(),
+		}.Build()}
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{existing: binding}
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		binding.GetStatus().SetUsers([]*privatev1.UserReference{privatev1.UserReference_builder{Id: "another-user"}.Build()})
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		Expect(tenants.updates).To(HaveLen(1))
+
+		binding.GetStatus().SetUsers(binding.GetSpec().GetUsers())
+		Expect(reconciler.Run(ctx, pending)).To(Succeed())
+		Expect(tenants.updates).To(HaveLen(2))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetMessage()).To(BeEmpty())
+	})
+
+	It("reports a failed break-glass binding without marking the tenant synced", func() {
+		tenants := &readinessTenantsClient{}
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{onCreate: func(binding *privatev1.RoleBinding) {
+			binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
+		}}
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State: privatev1.TenantState_TENANT_STATE_PENDING, IdpTenantName: "test-org", BreakGlassUserId: "keycloak-id",
+			}.Build(),
+		}.Build()
+
+		err := reconciler.Run(ctx, tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.Is(err, errBreakGlassBindingFailed)).To(BeTrue())
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(tenants.updates).To(HaveLen(1))
+		Expect(tenants.updates[0].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(tenants.updates[0].GetObject().GetStatus().GetMessage()).To(Equal("Break-glass RoleBinding reconciliation failed"))
+	})
+
 	DescribeTable("does not provision projects for built-in tenants",
 		func(name string) {
 			reconciler.systemProjectCreator = NewMockProjectsClient(ctrl)
@@ -3243,6 +3323,10 @@ type testBreakGlassBindingsClient struct {
 
 func (c testBreakGlassBindingsClient) Create(_ context.Context, request *privatev1.RoleBindingsCreateRequest, _ ...grpc.CallOption) (*privatev1.RoleBindingsCreateResponse, error) {
 	binding := request.GetObject()
+	binding.SetStatus(privatev1.RoleBindingStatus_builder{
+		State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
+		Users: binding.GetSpec().GetUsers(),
+	}.Build())
 	if c.onCreate != nil {
 		c.onCreate(binding)
 	}
@@ -3320,6 +3404,10 @@ var _ = Describe("Break-glass RoleBinding provisioning", func() {
 			Metadata: metadata,
 			Spec: privatev1.RoleBindingSpec_builder{
 				Role:  privatev1.RoleReference_builder{Name: "tenant-idp-manager", Tenant: "shared"}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-id"}.Build()},
+			}.Build(),
+			Status: privatev1.RoleBindingStatus_builder{
+				State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
 				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-id"}.Build()},
 			}.Build(),
 		}.Build()

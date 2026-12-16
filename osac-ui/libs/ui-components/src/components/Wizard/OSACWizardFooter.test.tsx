@@ -1,12 +1,13 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { Wizard, WizardStep } from '@patternfly/react-core';
 import { screen, waitFor } from '@testing-library/react';
-import { Field, Formik } from 'formik';
+import { Formik } from 'formik';
 import type { FormikErrors } from 'formik';
 import { describe, expect, it, vi } from 'vitest';
 
 import { OSACWizardFooter } from './OSACWizardFooter';
 import { renderWithProviders } from '../../test-utils/TestProviders';
+import TextField from '../Form/base/TextField';
 import { FieldValidationProvider } from '../Form/FieldValidationContext';
 
 const errorCases = [
@@ -184,7 +185,7 @@ const renderValidationWizard = (onSubmit: () => Promise<void> = () => Promise.re
           }
         >
           <WizardStep id="general" name="General">
-            <Field name="name" aria-label="Name" />
+            <TextField name="name" label="Name" fieldId="name" isRequired />
           </WizardStep>
           <WizardStep id="review" name="Review">
             <div>Review content</div>
@@ -196,21 +197,19 @@ const renderValidationWizard = (onSubmit: () => Promise<void> = () => Promise.re
   );
 
 describe('OSACWizardFooter invalid step redirect', () => {
-  it('shows the invalid step, marks it as failed and moves focus to the step content', async () => {
+  it('shows the invalid step, marks it as failed and moves focus to the first invalid field', async () => {
     const onSubmit = vi.fn(() => Promise.resolve());
     const { user } = renderValidationWizard(onSubmit);
 
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
-    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+    const nameField = await screen.findByRole('textbox', { name: 'Name' });
     const generalNavItem = screen.getByRole('button', { name: /General/ });
     expect(generalNavItem).toHaveAttribute('aria-current', 'step');
     expect(generalNavItem).toHaveClass('pf-m-danger');
     expect(generalNavItem).toHaveTextContent(', error');
-    await waitFor(() =>
-      expect(document.activeElement).toBe(document.querySelector('.pf-v6-c-wizard__main')),
-    );
-    expect(document.activeElement).toHaveClass('pf-v6-c-wizard__main');
+    await waitFor(() => expect(document.activeElement).toBe(nameField));
+    expect(nameField).toHaveAttribute('aria-invalid', 'true');
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

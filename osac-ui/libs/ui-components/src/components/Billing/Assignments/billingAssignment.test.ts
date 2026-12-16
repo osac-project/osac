@@ -339,9 +339,7 @@ describe('assignmentSelectionMessage', () => {
         'account-a',
         t,
       ),
-    ).toBe(
-      'This tenant already has a billing account. The list has been refreshed; review the current assignment and try again.',
-    );
+    ).toBe('This tenant already has a billing account. Edit the tenant to change it.');
   });
 
   it('allows a reassign to keep the same tenant and reports a vanished assignment for retry', () => {

@@ -86,7 +86,12 @@ export const OSACWizardFooter = ({
           setStep({ id: invalidStep.id, status: 'error' });
           goToStepByIndex(invalidStep.index);
           // goToStepByIndex, unlike goToNextStep/goToPrevStep, does not move focus.
-          setTimeout(() => mainWrapperRef.current?.focus(), 0);
+          // Land on the first invalid control so the user starts at the error.
+          setTimeout(() => {
+            const main = mainWrapperRef.current;
+            const firstInvalid = main?.querySelector<HTMLElement>('[aria-invalid="true"]');
+            (firstInvalid ?? main)?.focus();
+          }, 0);
         }
         return;
       }

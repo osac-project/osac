@@ -224,9 +224,7 @@ export const assignmentSelectionMessage = (
       assignment.metadata?.tenant === tenantId,
   );
   if (!currentAssignmentId && tenantAlreadyLinked) {
-    return t(
-      'This tenant already has a billing account. The list has been refreshed; review the current assignment and try again.',
-    );
+    return t('This tenant already has a billing account. Edit the tenant to change it.');
   }
   return undefined;
 };

@@ -25,5 +25,9 @@ describe('BillingStepStatusAlert', () => {
 
     expect(screen.getByText(title)).toBeInTheDocument();
     expect(screen.getByText(body)).toBeInTheDocument();
+    expect(screen.getByText(title).closest('.pf-v6-c-alert')).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
   });
 });

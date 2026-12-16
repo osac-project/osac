@@ -150,40 +150,47 @@ const TenantReviewStep = ({
           )}
         </StackItem>
         {billingMode !== 'legacy' && (
-          <StackItem>
-            <DescriptionList isHorizontal isCompact aria-label={t('Billing choice')}>
-              <DescriptionListGroup>
-                <DescriptionListTerm>{t('Billing')}</DescriptionListTerm>
-                <DescriptionListDescription>
-                  {billingChoiceUnavailable ? (
-                    t('Billing setup could not be checked.')
-                  ) : currentAssignment ? (
-                    <>
-                      <span>{providerName}</span>
-                      {' — '}
-                      <span>{values.billingAccountName || t('Select a billing account')}</span>
-                    </>
-                  ) : linksBilling ? (
-                    <>
-                      <span>{providerName}</span>
-                      {' — '}
-                      <span>{values.billingAccountName || t('Select a billing account')}</span>
-                    </>
-                  ) : (
-                    <>
-                      {t('Set up billing later')}
-                      {externalBillingId && !billingChoiceUnavailable && (
-                        <>
-                          <br />
-                          {t('External billing ID')}: {externalBillingId}
-                        </>
-                      )}
-                    </>
-                  )}
-                </DescriptionListDescription>
-              </DescriptionListGroup>
-            </DescriptionList>
-          </StackItem>
+          <>
+            <StackItem>
+              <Title headingLevel="h3" size="md">
+                {t('Billing')}
+              </Title>
+            </StackItem>
+            <StackItem>
+              <DescriptionList isHorizontal isCompact aria-label={t('Billing choice')}>
+                <DescriptionListGroup>
+                  <DescriptionListTerm>{t('Billing account')}</DescriptionListTerm>
+                  <DescriptionListDescription>
+                    {billingChoiceUnavailable ? (
+                      t('Billing setup could not be checked.')
+                    ) : currentAssignment ? (
+                      <>
+                        <span>{providerName}</span>
+                        {' — '}
+                        <span>{values.billingAccountName || t('Select a billing account')}</span>
+                      </>
+                    ) : linksBilling ? (
+                      <>
+                        <span>{providerName}</span>
+                        {' — '}
+                        <span>{values.billingAccountName || t('Select a billing account')}</span>
+                      </>
+                    ) : (
+                      <>
+                        {t('Set up billing later')}
+                        {externalBillingId && !billingChoiceUnavailable && (
+                          <>
+                            <br />
+                            {t('External billing ID')}: {externalBillingId}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </DescriptionListDescription>
+                </DescriptionListGroup>
+              </DescriptionList>
+            </StackItem>
+          </>
         )}
       </Stack>
     );

@@ -41,7 +41,7 @@ const BillingStepStatusAlert = ({ mode, isEdit = false }: BillingStepStatusAlert
   };
 
   return (
-    <Alert variant="warning" isInline title={copy[mode].title}>
+    <Alert variant="warning" isInline isLiveRegion title={copy[mode].title}>
       {copy[mode].body}
     </Alert>
   );

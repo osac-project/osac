@@ -15,13 +15,13 @@ import { getVisibleFieldError } from './fieldError';
 import { useShowFieldValidationErrors } from './FieldValidationContext';
 import { FormFieldHelper } from './FormFieldHelper';
 
-interface CardRadioFieldOption<T extends string = string> {
+export interface CardRadioFieldOption<T extends string = string> {
   value: T;
   title: string;
   description: string;
 }
 
-interface CardRadioFieldProps<T extends string = string> {
+export interface CardRadioFieldProps<T extends string = string> {
   name: string;
   label: string;
   selectedLabel: string;

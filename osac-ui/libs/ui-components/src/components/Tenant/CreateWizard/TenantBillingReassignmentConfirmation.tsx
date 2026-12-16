@@ -81,7 +81,7 @@ const TenantBillingReassignmentConfirmation = ({
                 <DescriptionListTerm>{t('Effective interval')}</DescriptionListTerm>
                 <DescriptionListDescription>
                   <Timestamp value={assignment.status?.effectiveFromTimestamp} />
-                  {' – '}
+                  {' — '}
                   {assignment.status?.effectiveToTimestamp ? (
                     <Timestamp value={assignment.status.effectiveToTimestamp} />
                   ) : (

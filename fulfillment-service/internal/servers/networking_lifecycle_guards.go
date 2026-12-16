@@ -304,10 +304,15 @@ func clearMessagePath(message protoreflect.Message, path string) {
 // lockTenantForCreate locks the Tenant record of a create, so a create and the Tenant delete never both succeed, and
 // rejects creates in a Tenant that is being deleted. GenericServer.Create takes it for every tenant-scoped kind, before
 // the candidate is prepared; servers don't need to take it themselves. Tenants without a record (system, shared)
-// aren't locked. The lock is FOR NO KEY UPDATE, the mode the quota check's tenant lock takes, so a create that already
-// holds it through the check never waits on itself.
+// aren't locked.
+//
+// The lock is FOR KEY SHARE, the mode the foreign key checks take. It conflicts with the FOR UPDATE that the Tenant
+// delete takes on the same row, which is all the serialization the race needs: a create that loses waits for the delete
+// and then sees the deletion timestamp, and a create that wins makes the delete wait and count its row. Because key
+// share doesn't conflict with itself, or with the FOR NO KEY UPDATE of the quota check, creates in the same Tenant
+// don't block each other, and the Tenant lock never inverts the lock order of the rows a request references.
 func lockTenantForCreate(ctx context.Context, tenant string) error {
-	return lockTenantRow(ctx, nil, tenant)
+	return lockTenantRowClause(ctx, nil, tenant, "for key share", true)
 }
 
 // lockNetworkClass finds the deployment NetworkClass, including one being deleted, and locks its record: exclusively

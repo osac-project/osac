@@ -395,6 +395,15 @@ func lockTenantRowForCleanup(ctx context.Context, metrics *quotaMetrics, tenant 
 func lockTenantRowMode(
 	ctx context.Context, metrics *quotaMetrics, tenant string, refuseDeleting bool,
 ) error {
+	return lockTenantRowClause(ctx, metrics, tenant, "for no key update", refuseDeleting)
+}
+
+// lockTenantRowClause locks the tenant's row in the given mode and, when refuseDeleting is true,
+// refuses a tenant whose deletion was accepted. The mode is one of the constant tailor-made
+// clauses above; it is never built from caller data.
+func lockTenantRowClause(
+	ctx context.Context, metrics *quotaMetrics, tenant, mode string, refuseDeleting bool,
+) error {
 	if tenant == "" || tenant == auth.SystemTenant || tenant == auth.SharedTenant {
 		return nil
 	}
@@ -405,7 +414,7 @@ func lockTenantRowMode(
 	lockStart := time.Now()
 	var deleting bool
 	err = tx.QueryRow(ctx,
-		`select deletion_timestamp <> 'epoch' from tenants where id = $1 for no key update`, tenant,
+		`select deletion_timestamp <> 'epoch' from tenants where id = $1 `+mode, tenant,
 	).Scan(&deleting)
 	metrics.observeLockWait(time.Since(lockStart))
 	if errors.Is(err, pgx.ErrNoRows) {

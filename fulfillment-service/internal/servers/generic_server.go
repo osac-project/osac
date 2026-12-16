@@ -558,10 +558,11 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 	}
 
 	// Lock the tenant row before any other row of the request, so a create and a tenant delete
-	// never both succeed. The delete locks the tenant before it counts the resources that must
-	// not be left behind, so a create that loses the race observes the deletion and is refused.
-	// This covers every tenant-scoped kind. The quota gate below takes the same lock for the
-	// metered ones, and taking it twice in one transaction is harmless.
+	// never both succeed: the delete locks the tenant before it counts the resources that must not
+	// be left behind, so a create that loses the race observes the deletion and is refused. The
+	// lock is a key share, so creates in the same tenant don't block each other and this lock
+	// never inverts the order of the rows the request references. It covers every tenant-scoped
+	// kind; the quota gate below locks the tenant too for the metered ones, in a compatible mode.
 	if !s.skipTenantLock {
 		if err = lockTenantForCreate(ctx, s.getMetadata(requestObject).GetTenant()); err != nil {
 			return err

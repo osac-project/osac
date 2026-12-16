@@ -18,7 +18,7 @@ import (
 
 var _ = DescribeMigration("Grant audit runtime access", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 177)).To(Succeed())
+		Expect(tool.Migrate(ctx, 178)).To(Succeed())
 		_, err := conn.Exec(ctx, `set role osac_audit_consumer`)
 		Expect(err).ToNot(HaveOccurred())
 	})

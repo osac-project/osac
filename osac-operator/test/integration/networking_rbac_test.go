@@ -116,6 +116,28 @@ func kubectlAs(identity, stdin string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+// kubectlOut runs kubectl with stdin as the harness identity, returning clean
+// stdout so stderr warnings cannot contaminate parsed JSON or absence checks.
+// The full output still reaches GinkgoWriter, and errors carry both streams.
+func kubectlOut(stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), networkingCommandWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "kubectl", args...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	_, _ = fmt.Fprintf(GinkgoWriter, "$ kubectl %s\n%s%s\n", strings.Join(args, " "), stdout.String(), stderr.String())
+	if err != nil {
+		return stdout.String() + stderr.String(), fmt.Errorf(
+			"kubectl %s: %w: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
 // serviceFixtureJSON returns a valid plain core/v1 Service with a single TCP
 // port, no selector and no reserved metadata.
 func serviceFixtureJSON(namespace, name string) string {
@@ -274,6 +296,13 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			"impersonating %s is a failed prerequisite: the harness must be allowed to impersonate users and groups", identity)
 
 		By("creating a Service as the operator")
+		// The cleanup is registered before the create: a request that persists
+		// the Service but fails before returning must not leak it.
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "service", name, "-n", operatorNamespace,
+				"--ignore-not-found=true", "--wait=false")
+			return err
+		})
 		fixtureJSON := serviceFixtureJSON(operatorNamespace, name)
 		createdOutput, err := kubectlAs(identity, fixtureJSON, "create", "-f", "-", "-o", "json")
 		Expect(err).NotTo(HaveOccurred(), "creating Service %s as %s must be accepted:\n%s", name, identity, createdOutput)
@@ -282,11 +311,6 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 		uid, _, err := unstructured.NestedString(created.Object, "metadata", "uid")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(uid).NotTo(BeEmpty())
-		DeferCleanup(func() error {
-			_, err := kubectl("", "delete", "service", name, "-n", operatorNamespace,
-				"--ignore-not-found=true", "--wait=false")
-			return err
-		})
 
 		By("reading the Service directly and through a list as the operator")
 		getOutput, err := kubectlAs(identity, "", "get", "service", name, "-n", operatorNamespace, "-o", "json")
@@ -322,7 +346,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 		Expect(err).NotTo(HaveOccurred(), patchOutput)
 
 		By("verifying the patched annotation and the unchanged UID")
-		verifyOutput, err := kubectl("", "get", "service", name, "-n", operatorNamespace, "-o", "json")
+		verifyOutput, err := kubectlOut("", "get", "service", name, "-n", operatorNamespace, "-o", "json")
 		Expect(err).NotTo(HaveOccurred(), verifyOutput)
 		patched := &unstructured.Unstructured{}
 		Expect(patched.UnmarshalJSON([]byte(verifyOutput))).To(Succeed())
@@ -407,11 +431,15 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 				identity, verb, subresource, namespace, reason)
 		}
 		expectCreateForbidden := func(identity, namespace, name string) {
+			// Registered before the create: an unexpectedly accepted request
+			// must be cleaned up (or the failure reported) even when a later
+			// assertion aborts the spec first.
+			DeferCleanup(func() error {
+				_, err := kubectl("", "delete", "service", name, "-n", namespace,
+					"--ignore-not-found=true", "--wait=false")
+				return err
+			})
 			output, err := kubectlAs(identity, serviceFixtureJSON(namespace, name), "create", "-f", "-")
-			if err == nil {
-				// Never leave an object behind when the API server wrongly accepted it.
-				_, _ = kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found=true")
-			}
 			Expect(err).To(HaveOccurred(), "%s must not create Services in %s:\n%s", identity, namespace, output)
 			Expect(output).To(ContainSubstring("Forbidden"), output)
 			Expect(output).To(ContainSubstring(identity), output)
@@ -429,7 +457,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 		}
 
 		By("resolving the installed networking-services Role through its RoleBinding")
-		bindingsOutput, err := kubectl("", "get", "rolebindings", "-n", operatorNamespace, "-o", "json")
+		bindingsOutput, err := kubectlOut("", "get", "rolebindings", "-n", operatorNamespace, "-o", "json")
 		Expect(err).NotTo(HaveOccurred(), bindingsOutput)
 		bindings := &unstructured.UnstructuredList{}
 		Expect(bindings.UnmarshalJSON([]byte(bindingsOutput))).To(Succeed())
@@ -459,7 +487,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			map[string]any{"kind": "ServiceAccount", "name": operatorAccount, "namespace": operatorNamespace},
 		}), "the installed RoleBinding must carry the operator as its sole subject: %v", subjects)
 
-		roleOutput, err := kubectl("", "get", "role", roleName, "-n", operatorNamespace, "-o", "json")
+		roleOutput, err := kubectlOut("", "get", "role", roleName, "-n", operatorNamespace, "-o", "json")
 		Expect(err).NotTo(HaveOccurred(), roleOutput)
 		installedRole := &unstructured.Unstructured{}
 		Expect(installedRole.UnmarshalJSON([]byte(roleOutput))).To(Succeed())
@@ -580,6 +608,13 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 
 		By("creating, patching and deleting a Service as the probe")
 		probeServiceName := "probe-svc-" + uniqueSuffix()
+		// Registered before the create so a persisted-but-unreported Service
+		// cannot leak into the managed namespace.
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "service", probeServiceName, "-n", operatorNamespace,
+				"--ignore-not-found=true", "--wait=false")
+			return err
+		})
 		probeCreatedOutput, err := kubectlAs(probeIdentity,
 			serviceFixtureJSON(operatorNamespace, probeServiceName), "create", "-f", "-", "-o", "json")
 		Expect(err).NotTo(HaveOccurred(),
@@ -589,11 +624,6 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 		probeUID, _, err := unstructured.NestedString(probeService.Object, "metadata", "uid")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(probeUID).NotTo(BeEmpty())
-		DeferCleanup(func() error {
-			_, err := kubectl("", "delete", "service", probeServiceName, "-n", operatorNamespace,
-				"--ignore-not-found=true", "--wait=false")
-			return err
-		})
 
 		probeClient := impersonatedCoreClient(probeIdentity)
 		_, err = probeClient.CoreV1().Services(operatorNamespace).Patch(
@@ -601,7 +631,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 		Expect(err).NotTo(HaveOccurred(), "the probe must patch its Service through the installed Role")
 
 		By("verifying the probe's patch independently because the Role grants no reads")
-		verifyOutput, err := kubectl("", "get", "service", probeServiceName, "-n", operatorNamespace, "-o", "json")
+		verifyOutput, err := kubectlOut("", "get", "service", probeServiceName, "-n", operatorNamespace, "-o", "json")
 		Expect(err).NotTo(HaveOccurred(), verifyOutput)
 		verified := &unstructured.Unstructured{}
 		Expect(verified.UnmarshalJSON([]byte(verifyOutput))).To(Succeed())
@@ -618,7 +648,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			context.Background(), probeServiceName, metav1.DeleteOptions{})
 		Expect(err).NotTo(HaveOccurred(), "the probe must delete its Service through the installed Role")
 		Eventually(func(g Gomega) {
-			absent, err := kubectl("", "get", "service", probeServiceName, "-n", operatorNamespace,
+			absent, err := kubectlOut("", "get", "service", probeServiceName, "-n", operatorNamespace,
 				"--ignore-not-found=true", "-o", "name")
 			g.Expect(err).NotTo(HaveOccurred(), absent)
 			g.Expect(absent).To(BeEmpty())
@@ -644,17 +674,20 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			denied(tenantIdentity, operatorNamespace, verb, "")
 		}
 		controlName := "tenant-control-" + uniqueSuffix()
-		controlOutput, err := kubectl(serviceFixtureJSON(operatorNamespace, controlName), "create", "-f", "-", "-o", "json")
-		Expect(err).NotTo(HaveOccurred(), controlOutput)
-		control := &unstructured.Unstructured{}
-		Expect(control.UnmarshalJSON([]byte(controlOutput))).To(Succeed())
-		controlUID, _, err := unstructured.NestedString(control.Object, "metadata", "uid")
-		Expect(err).NotTo(HaveOccurred())
+		// Registered before the create so the control Service cannot leak
+		// into the managed namespace on a failed create response.
 		DeferCleanup(func() error {
 			_, err := kubectl("", "delete", "service", controlName, "-n", operatorNamespace,
 				"--ignore-not-found=true", "--wait=false")
 			return err
 		})
+		controlJSON := serviceFixtureJSON(operatorNamespace, controlName)
+		controlOutput, err := kubectlOut(controlJSON, "create", "-f", "-", "-o", "json")
+		Expect(err).NotTo(HaveOccurred(), controlOutput)
+		control := &unstructured.Unstructured{}
+		Expect(control.UnmarshalJSON([]byte(controlOutput))).To(Succeed())
+		controlUID, _, err := unstructured.NestedString(control.Object, "metadata", "uid")
+		Expect(err).NotTo(HaveOccurred())
 		tenantDeniedName := "tenant-denied-" + uniqueSuffix()
 		expectCreateForbidden(tenantIdentity, operatorNamespace, tenantDeniedName)
 		tenantClient := impersonatedCoreClient(tenantIdentity)
@@ -670,7 +703,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			{fixtureNamespace, tenantServiceName, tenantServiceUID},
 			{operatorNamespace, controlName, controlUID},
 		} {
-			checkOutput, err := kubectl("", "get", "service", check.name, "-n", check.namespace, "-o", "json")
+			checkOutput, err := kubectlOut("", "get", "service", check.name, "-n", check.namespace, "-o", "json")
 			Expect(err).NotTo(HaveOccurred(), checkOutput)
 			current := &unstructured.Unstructured{}
 			Expect(current.UnmarshalJSON([]byte(checkOutput))).To(Succeed())
@@ -687,7 +720,7 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			{fixtureNamespace, probeDeniedName},
 			{operatorNamespace, tenantDeniedName},
 		} {
-			absentOutput, err := kubectl("", "get", "service", left.name, "-n", left.namespace,
+			absentOutput, err := kubectlOut("", "get", "service", left.name, "-n", left.namespace,
 				"--ignore-not-found=true", "-o", "name")
 			Expect(err).NotTo(HaveOccurred(), absentOutput)
 			Expect(absentOutput).To(BeEmpty(), "a denied create must leave no object in %s", left.namespace)

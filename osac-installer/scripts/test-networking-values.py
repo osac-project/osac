@@ -732,16 +732,28 @@ class ManifestsTest(unittest.TestCase):
                     [{"kind": "ServiceAccount", "name": account, "namespace": "osac"}],
                 )
                 manager_role = find(docs, "ClusterRole", manager_binding["roleRef"]["name"])
-                read_rules = [
+                # Match rules that can reach core Services, including wildcard
+                # subresource selectors: RBAC matches "*/status" for a
+                # services/status request.
+                service_rules = [
                     r
                     for r in manager_role["rules"]
                     if ("*" in r.get("apiGroups", []) or "" in r.get("apiGroups", []))
                     and any(
-                        resource == "*" or resource == "services" or resource.startswith("services/")
+                        resource == "*"
+                        or resource == "services"
+                        or resource.startswith(("services/", "*/"))
                         for resource in r.get("resources", [])
                     )
                 ]
-                read_verbs = {verb for r in read_rules for verb in r["verbs"]}
+                # No matching rule may carry a write verb, not even a
+                # resourceNames-restricted one.
+                all_verbs = {verb for r in service_rules for verb in r["verbs"]}
+                self.assertEqual(all_verbs, {"get", "list", "watch"})
+                # The unrestricted rules alone must cover every read verb: a
+                # resourceNames-restricted rule does not grant ordinary reads.
+                unrestricted = [r for r in service_rules if "resourceNames" not in r]
+                read_verbs = {verb for r in unrestricted for verb in r["verbs"]}
                 self.assertEqual(read_verbs, {"get", "list", "watch"})
                 self.assertEqual(
                     read_verbs | set(rule["verbs"]),

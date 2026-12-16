@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -31,19 +30,10 @@ func NewClusterOrderHubClientFactory(scheme *runtime.Scheme) HubClientFactory {
 	}
 }
 
-func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Context, current, candidate *privatev1.HubSpec) error {
+func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Context, current, candidate *privatev1.HubSpec, config *rest.Config) error {
 	namespace := candidate.GetNamespace()
 	if namespace == "" {
 		// Nothing to list; hub creation keeps its existing validation.
-		return nil
-	}
-	config, err := s.clusterOrderHubConfig(ctx, candidate)
-	if err != nil {
-		// A hub whose kubeconfig cannot be resolved or parsed here keeps
-		// the pre-existing acceptance behavior. The check below only binds
-		// hubs Fulfillment can actually read.
-		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot build a hub client",
-			"error", err.Error())
 		return nil
 	}
 	if current != nil && current.GetNamespace() == namespace {
@@ -80,35 +70,19 @@ func (s *PrivateHubsServer) clusterOrderHubConfig(ctx context.Context, spec *pri
 		if err != nil {
 			return nil, err
 		}
-		return response.GetObject(), nil
+		secret := response.GetObject()
+		if secret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT && s.secretStore != nil {
+			metadata := secret.GetMetadata()
+			data, err := s.secretStore.Fetch(ctx, metadata.GetTenant(), metadata.GetProject(), metadata.GetName())
+			if err != nil {
+				return nil, err
+			}
+			secret.SetData(data)
+		}
+		return secret, nil
 	})
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, "cannot resolve kubeconfig for the hub namespace check")
 	}
-	return parseClusterOrderHubConfig(kubeconfig)
-}
-
-func parseClusterOrderHubConfig(kubeconfig []byte) (*rest.Config, error) {
-	raw, err := clientcmd.Load(kubeconfig)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid hub kubeconfig")
-	}
-	selected := raw.Contexts[raw.CurrentContext]
-	if selected == nil {
-		return nil, status.Error(codes.InvalidArgument, "hub kubeconfig has no current context")
-	}
-	// The API server must not execute credential helpers or read local files
-	// referenced by a submitted hub kubeconfig. Check before ClientConfig,
-	// which can read a token file while constructing the REST config.
-	user := raw.AuthInfos[selected.AuthInfo]
-	cluster := raw.Clusters[selected.Cluster]
-	if (user != nil && (user.Exec != nil || user.AuthProvider != nil || user.TokenFile != "" ||
-		user.ClientCertificate != "" || user.ClientKey != "")) || (cluster != nil && cluster.CertificateAuthority != "") {
-		return nil, status.Error(codes.InvalidArgument, "hub kubeconfig must use embedded credentials without credential helpers or local files")
-	}
-	config, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid hub kubeconfig")
-	}
-	return config, nil
+	return controllers.ParseHubRESTConfig(kubeconfig)
 }

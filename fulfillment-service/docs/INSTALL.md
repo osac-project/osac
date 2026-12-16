@@ -69,9 +69,11 @@ kubeconfig and list ClusterOrders in that namespace. If it cannot, for example
 because the kubeconfig is a placeholder or the hub is not reachable from
 Fulfillment, registration proceeds without the check and Fulfillment logs a
 warning. Credential rotation for the same endpoint and namespace does not
-require an empty namespace. Do not retarget a hub by changing the endpoint in
-its referenced kubeconfig Secret in place. Update the Hub to reference a new
-Secret so Fulfillment can validate the new target.
+require an empty namespace. Fulfillment rejects local credential file
+references and credential helpers before a hub client can use them.
+When retargeting a hub, update it to reference a new kubeconfig Secret so
+Fulfillment can validate the new target. Do not change the endpoint in the
+referenced Secret in place.
 
 ## TLS and gRPC routing
 

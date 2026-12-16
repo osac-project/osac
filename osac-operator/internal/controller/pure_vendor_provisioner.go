@@ -44,6 +44,14 @@ const (
 	pureSecretKeyTenantUIDHash         = "tenant_uid_hash"
 )
 
+// pureControllerEndpointContextKey records, in Volume.Status.VendorContext, the
+// tenant controller that created the volume. Deletion must dial that controller
+// rather than the tenant's current one: onboarding a tenant onto another backend
+// or Realm rewrites the hub Secret's endpoint, so asking the new controller to
+// delete an old volume id answers NotFound, which this provisioner treats as
+// success and would leave the filesystem behind on the previous array.
+const pureControllerEndpointContextKey = "pure_controller_endpoint"
+
 const storageProviderPure = "pure"
 
 // pureCSIOperationTimeout bounds each Pure CSI RPC. The reconcile context has
@@ -193,25 +201,44 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 			ErrVendorCreateOutcomeUnknown, req.Name)
 	}
 
+	// NodeStageVolume needs the same parameters CreateVolume used, so they are
+	// replayed from VendorContext. The endpoint of the controller that actually
+	// created the volume is recorded with them, so deletion still finds the right
+	// array after a backend or Realm move rewrites the hub Secret.
+	vendorContext := make(map[string]string, len(csiReq.Parameters)+1)
+	for key, value := range csiReq.Parameters {
+		vendorContext[key] = value
+	}
+	vendorContext[pureControllerEndpointContextKey] = cfg.csiControllerEndpoint
+
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
 		Protocol:       string(v1alpha1.VolumeProtocolNFS),
-		// NodeStageVolume needs the same parameters CreateVolume used, so return
-		// csiReq.Parameters as VendorContext for the node plugin to replay.
-		VendorContext: csiReq.Parameters,
+		VendorContext:  vendorContext,
 	}, nil
 }
 
 // DeleteVolume deprovisions the Pure FlashBlade volume. CSI DeleteVolume is
 // idempotent: a NotFound response is treated as success so a retried delete of
 // an already-removed volume does not block finalizer removal.
+//
+// The RPC goes to the controller recorded when the volume was created, so a
+// NotFound means the array holding the filesystem already removed it. The
+// tenant's current endpoint is only a fallback for volumes created before that
+// identity was recorded; after a backend or Realm move it names a different
+// controller that has never seen this volume id.
 func (p *PureVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDeleteVolumeRequest) error {
 	cfg, err := p.readTenantConfig(ctx, req.Tenant)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPureTenantConfig, err)
 	}
 
-	cli, closeConn, err := p.dial(ctx, cfg.csiControllerEndpoint)
+	endpoint := req.VendorContext[pureControllerEndpointContextKey]
+	if endpoint == "" {
+		endpoint = cfg.csiControllerEndpoint
+	}
+
+	cli, closeConn, err := p.dial(ctx, endpoint)
 	if err != nil {
 		return fmt.Errorf("%w: dial vendor controller: %w", ErrPureTenantConfig, err)
 	}

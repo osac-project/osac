@@ -44,7 +44,9 @@ func newPureProvisioner(t *testing.T, csiCli *fakeCSIClient, secret *corev1.Secr
 	return &PureVendorProvisioner{
 		reader:          builder.Build(),
 		configNamespace: "osac-system",
-		dial: func(_ context.Context, _ string) (vendorCSIClient, func() error, error) {
+		dial: func(_ context.Context, endpoint string) (vendorCSIClient, func() error, error) {
+			dialed.dialedEndpoint = endpoint
+			dialed.dials++
 			return dialed, func() error { return nil }, nil
 		},
 	}, dialed
@@ -209,6 +211,56 @@ func TestPureDeleteVolumeSuccess(t *testing.T) {
 	// No per-request secrets
 	if len(cli.deleteReq.GetSecrets()) != 0 {
 		t.Errorf("secrets should be empty, got %v", cli.deleteReq.GetSecrets())
+	}
+}
+
+func TestPureCreateVolumeRecordsControllerEndpoint(t *testing.T) {
+	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pure-vol-1"}}
+	p, _ := newPureProvisioner(t, &fakeCSIClient{createResp: csiResp}, pureSecret())
+
+	resp, err := p.CreateVolume(context.Background(), pureNFSCreateReq())
+	if err != nil {
+		t.Fatalf("CreateVolume error: %v", err)
+	}
+	const want = "pure-csi-abc123.osac-csi-backends.svc:50051"
+	if got := resp.VendorContext[pureControllerEndpointContextKey]; got != want {
+		t.Errorf("vendor context endpoint = %q, want %q", got, want)
+	}
+	// The CSI parameters NodeStageVolume replays must survive alongside it.
+	if got := resp.VendorContext["pure_nfs_server"]; got != "nfs-server" {
+		t.Errorf("vendor context pure_nfs_server = %q, want nfs-server", got)
+	}
+}
+
+func TestPureDeleteVolumeDialsCreatingController(t *testing.T) {
+	// The tenant was re-onboarded onto another backend, so the hub Secret now
+	// names a different controller than the one that created the volume.
+	const createdEndpoint = "pure-csi-legacy000.osac-csi-backends.svc:50051"
+	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
+		VendorVolumeID: "pure-vol-1", Provider: "pure", Tenant: "acme",
+		VendorContext: map[string]string{pureControllerEndpointContextKey: createdEndpoint},
+	})
+	if err != nil {
+		t.Fatalf("DeleteVolume error: %v", err)
+	}
+	if cli.dialedEndpoint != createdEndpoint {
+		t.Errorf("dialled %q, want the creating controller %q", cli.dialedEndpoint, createdEndpoint)
+	}
+}
+
+func TestPureDeleteVolumeFallsBackToCurrentController(t *testing.T) {
+	// A volume created before the endpoint was recorded has no context entry, so
+	// deletion keeps using the tenant's current controller.
+	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
+		VendorVolumeID: "pure-vol-1", Provider: "pure", Tenant: "acme",
+	}); err != nil {
+		t.Fatalf("DeleteVolume error: %v", err)
+	}
+	const want = "pure-csi-abc123.osac-csi-backends.svc:50051"
+	if cli.dialedEndpoint != want {
+		t.Errorf("dialled %q, want the hub Secret endpoint %q", cli.dialedEndpoint, want)
 	}
 }
 

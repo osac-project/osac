@@ -831,10 +831,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
-		desiredConfigVersion, err := provisioning.ComputeDesiredConfigVersion(caasTiers)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("compute desired storage config version for ClusterOrder %s: %w", co.Name, err)
-		}
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{

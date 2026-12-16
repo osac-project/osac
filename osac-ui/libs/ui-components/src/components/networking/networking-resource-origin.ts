@@ -1,5 +1,6 @@
 export const DEFAULT_NETWORKING_RESOURCE_LABEL = 'osac.openshift.io/default';
 export const AUTO_NETWORKING_RESOURCE_LABEL = 'osac.openshift.io/auto-created-for';
+export const AUTO_NETWORKING_KIND_LABEL = 'osac.openshift.io/auto-created-kind';
 
 /** Why OSAC, rather than the user, owns a networking resource. */
 export type NetworkingResourceOrigin = 'default' | 'auto';

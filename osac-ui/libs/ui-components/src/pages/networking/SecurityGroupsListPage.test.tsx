@@ -162,8 +162,8 @@ describe('SecurityGroupsListPage', () => {
     expect(webRow).toBeDefined();
     expect(dbRow).toBeDefined();
 
-    expect(getTableCellByLabel(webRow as HTMLElement, 'Project')).toHaveTextContent('Default');
-    expect(getTableCellByLabel(dbRow as HTMLElement, 'Project')).toHaveTextContent('Default');
+    expect(getTableCellByLabel(webRow as HTMLElement, 'Project')).toHaveTextContent('Root');
+    expect(getTableCellByLabel(dbRow as HTMLElement, 'Project')).toHaveTextContent('Root');
     expect(getTableCellByLabel(webRow as HTMLElement, 'Inbound Rules')).toHaveTextContent('1');
     expect(getTableCellByLabel(webRow as HTMLElement, 'Outbound Rules')).toHaveTextContent('0');
     expect(getTableCellByLabel(dbRow as HTMLElement, 'Inbound Rules')).toHaveTextContent('1');

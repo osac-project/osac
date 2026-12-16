@@ -138,6 +138,14 @@ describe('SecurityGroupDetailPage', () => {
     );
   });
 
+  it('shows Root for a group in the root project', () => {
+    mockSecurityGroupResult(group({ metadata: { name: 'sg-web' } }));
+
+    renderPage();
+
+    expect(screen.getByText('Root')).toBeInTheDocument();
+  });
+
   it('places Virtual network in the second column of the Details card', () => {
     renderPage();
 

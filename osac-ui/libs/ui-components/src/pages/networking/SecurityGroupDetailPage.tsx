@@ -87,7 +87,7 @@ export const SecurityGroupDetailPage = () => {
     >
       <FlexItem component="span">{sgName}</FlexItem>
       <FlexItem component="span">
-        <NetworkingResourceOriginBadge origin={origin} />
+        <NetworkingResourceOriginBadge origin={origin} labels={sg?.metadata?.labels} />
       </FlexItem>
     </Flex>
   ) : (
@@ -181,7 +181,7 @@ export const SecurityGroupDetailPage = () => {
                       <DescriptionListGroup>
                         <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
                         <DescriptionListDescription>
-                          {sg?.metadata?.project || t('Default')}
+                          {sg?.metadata?.project || t('Root')}
                         </DescriptionListDescription>
                       </DescriptionListGroup>
                       <DescriptionListGroup>

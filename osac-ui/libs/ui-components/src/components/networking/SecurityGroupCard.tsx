@@ -53,7 +53,7 @@ const SecurityGroupCard = ({ securityGroup, virtualNetworksById }: SecurityGroup
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
             <DescriptionListDescription>
-              {securityGroup.metadata?.project || t('Default')}
+              {securityGroup.metadata?.project || t('Root')}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

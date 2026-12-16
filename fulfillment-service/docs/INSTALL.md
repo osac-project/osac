@@ -64,12 +64,14 @@ Deleted orders from before the upgrade are not backfilled.
 
 After the upgrade, a new CaaS hub or a hub retargeted to a different API
 endpoint or namespace must have no ClusterOrders in the target namespace.
-The hub kubeconfig must use embedded credentials that can list ClusterOrders
-there, without local file references or credential helpers. Credential
-rotation for the same endpoint and namespace does not require an empty
-namespace. Do not retarget a hub by changing the endpoint in its referenced
-kubeconfig Secret in place. Update the Hub to reference a new Secret so
-Fulfillment can validate the new target.
+Fulfillment enforces this when it can build a hub client from the submitted
+kubeconfig and list ClusterOrders in that namespace. If it cannot, for example
+because the kubeconfig is a placeholder or the hub is not reachable from
+Fulfillment, registration proceeds without the check and Fulfillment logs a
+warning. Credential rotation for the same endpoint and namespace does not
+require an empty namespace. Do not retarget a hub by changing the endpoint in
+its referenced kubeconfig Secret in place. Update the Hub to reference a new
+Secret so Fulfillment can validate the new target.
 
 ## TLS and gRPC routing
 

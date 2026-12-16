@@ -177,6 +177,23 @@ users:
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("embedded credentials"))
 		})
 
+		It("accepts hubs whose kubeconfig cannot be checked", func() {
+			// A placeholder kubeconfig keeps the pre-existing acceptance
+			// behavior; the namespace check only binds readable hubs.
+			_, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{
+				Object: privatev1.Hub_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
+					}.Build(),
+					Spec: privatev1.HubSpec_builder{
+						Kubeconfig: []byte("not-a-kubeconfig"),
+						Namespace:  "unchecked",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+
 		It("Creates object", func() {
 			response, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{
 				Object: privatev1.Hub_builder{

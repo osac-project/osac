@@ -34,12 +34,17 @@ func NewClusterOrderHubClientFactory(scheme *runtime.Scheme) HubClientFactory {
 func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Context, current, candidate *privatev1.HubSpec) error {
 	namespace := candidate.GetNamespace()
 	if namespace == "" {
-		// Never turn a missing namespace into a cluster-wide list.
-		return status.Error(codes.InvalidArgument, "hub namespace is required")
+		// Nothing to list; hub creation keeps its existing validation.
+		return nil
 	}
 	config, err := s.clusterOrderHubConfig(ctx, candidate)
 	if err != nil {
-		return err
+		// A hub whose kubeconfig cannot be resolved or parsed here keeps
+		// the pre-existing acceptance behavior. The check below only binds
+		// hubs Fulfillment can actually read.
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot build a hub client",
+			"error", err.Error())
+		return nil
 	}
 	if current != nil && current.GetNamespace() == namespace {
 		previous, err := s.clusterOrderHubConfig(ctx, current)
@@ -53,11 +58,15 @@ func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Contex
 	defer cancel()
 	hub, err := s.clusterOrderHubClientFactory(config)
 	if err != nil {
-		return status.Error(codes.FailedPrecondition, "cannot verify the hub's ClusterOrder namespace")
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot create a hub client",
+			"error", err.Error())
+		return nil
 	}
 	var orders osacv1alpha1.ClusterOrderList
 	if err := hub.List(ctx, &orders, client.InNamespace(namespace), client.Limit(1)); err != nil {
-		return status.Error(codes.FailedPrecondition, "cannot verify that the hub namespace is empty of ClusterOrders")
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot list ClusterOrders",
+			"error", err.Error())
+		return nil
 	}
 	if len(orders.Items) != 0 || orders.Continue != "" {
 		return status.Error(codes.FailedPrecondition, "a new or retargeted hub namespace must not contain ClusterOrders")

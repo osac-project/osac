@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -67,7 +66,8 @@ func (r *ComputeInstanceReconciler) observeComputeInstanceCSIVolumes(
 ) (bool, error) {
 	pending := false
 	var reader client.Reader
-	for key, disk := range instance.Status.DiskStorage {
+	for index := range instance.Status.Volumes {
+		disk := &instance.Status.Volumes[index]
 		if disk.Provisioner != v1alpha1.OSACCSIProvisioner || disk.VolumeID != "" {
 			continue
 		}
@@ -78,8 +78,8 @@ func (r *ComputeInstanceReconciler) observeComputeInstanceCSIVolumes(
 			}
 			reader = cluster.GetAPIReader()
 		}
-		diskName := key
-		if key == "boot" {
+		diskName := disk.DiskKey
+		if diskName == "boot" {
 			diskName = "root-disk"
 		}
 		name := client.ObjectKey{Namespace: namespace, Name: instance.Name + "-" + diskName}
@@ -92,7 +92,6 @@ func (r *ComputeInstanceReconciler) observeComputeInstanceCSIVolumes(
 			continue
 		}
 		disk.VolumeID = id
-		instance.Status.DiskStorage[key] = disk
 	}
 	return pending, nil
 }
@@ -149,7 +148,7 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 	tenant *v1alpha1.Tenant,
 ) (ctrl.Result, error) {
 	wait := ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}
-	if len(instance.Status.DiskStorage) > 0 {
+	if len(instance.Status.Volumes) > 0 {
 		if reason := conditionReason(instance, v1alpha1.ComputeInstanceConditionProvisioned); reason != "WaitingForDiskRegistration" {
 			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
 				"StorageClasses resolved; waiting for disk registration.", "WaitingForDiskRegistration")
@@ -171,7 +170,7 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 		entry.State == v1alpha1.NetworkJobStateCancelled {
 		disks, resolveErr := resolveComputeInstanceDiskStorage(ctx, targetClient, instance, classes)
 		if resolveErr == nil {
-			instance.Status.DiskStorage = disks
+			instance.Status.Volumes = disks
 			return wait, nil
 		}
 		if !errors.Is(resolveErr, errUnmappedComputeInstanceTier) || len(provisioning.StorageTierDefinitionsFromContext(ctx)) == 0 {
@@ -204,7 +203,7 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 			if err != nil {
 				return networktask.Reject("%s", err)
 			}
-			instance.Status.DiskStorage = disks
+			instance.Status.Volumes = disks
 			return nil
 		},
 	})
@@ -226,7 +225,10 @@ func useResolvedComputeInstanceDiskStorage(
 	reader client.Reader,
 	instance *v1alpha1.ComputeInstance,
 ) (context.Context, string) {
-	routes := instance.Status.DiskStorage
+	routes := make(map[string]v1alpha1.ComputeInstanceVolumeStatus, len(instance.Status.Volumes))
+	for _, disk := range instance.Status.Volumes {
+		routes[disk.DiskKey] = disk
+	}
 	classes := make([]v1alpha1.ResolvedStorageClass, 0, len(routes))
 	for index, disk := range append([]v1alpha1.DiskSpec{instance.Spec.BootDisk}, instance.Spec.AdditionalDisks...) {
 		classes = append(classes, v1alpha1.ResolvedStorageClass{
@@ -238,10 +240,18 @@ func useResolvedComputeInstanceDiskStorage(
 	if err != nil {
 		return ctx, err.Error()
 	}
-	if !maps.EqualFunc(resolved, routes, func(current, previous v1alpha1.ComputeInstanceDiskStorage) bool {
-		return current.StorageClass == previous.StorageClass && current.Provisioner == previous.Provisioner
-	}) {
-		return ctx, "A StorageClass provisioner changed after VM disk registration."
+	const storageChanged = "A StorageClass provisioner changed after VM disk registration."
+	if len(resolved) != len(routes) {
+		return ctx, storageChanged
+	}
+	for _, disk := range resolved {
+		previous := routes[disk.DiskKey]
+		if disk.StorageClass != previous.StorageClass || disk.Provisioner != previous.Provisioner {
+			return ctx, storageChanged
+		}
+		if disk.Provisioner != v1alpha1.OSACCSIProvisioner && previous.VolumeID == "" {
+			return ctx, fmt.Sprintf("Waiting for the registered Volume ID for disk %q.", disk.DiskKey)
+		}
 	}
 	return provisioning.WithTenantStorageClasses(ctx, classes), ""
 }
@@ -258,9 +268,9 @@ func resolveComputeInstanceDiskStorage(
 	reader client.Reader,
 	instance *v1alpha1.ComputeInstance,
 	classes []v1alpha1.ResolvedStorageClass,
-) (map[string]v1alpha1.ComputeInstanceDiskStorage, error) {
+) ([]v1alpha1.ComputeInstanceVolumeStatus, error) {
 	disks := append([]v1alpha1.DiskSpec{instance.Spec.BootDisk}, instance.Spec.AdditionalDisks...)
-	resolved := make(map[string]v1alpha1.ComputeInstanceDiskStorage, len(disks))
+	resolved := make([]v1alpha1.ComputeInstanceVolumeStatus, 0, len(disks))
 	provisioners := make(map[string]string)
 	for index, disk := range disks {
 		key := computeInstanceDiskKey(index)
@@ -291,7 +301,9 @@ func resolveComputeInstanceDiskStorage(
 			}
 			provisioners[className] = provisioner
 		}
-		resolved[key] = v1alpha1.ComputeInstanceDiskStorage{StorageClass: className, Provisioner: provisioner}
+		resolved = append(resolved, v1alpha1.ComputeInstanceVolumeStatus{
+			DiskKey: key, StorageClass: className, Provisioner: provisioner,
+		})
 	}
 	return resolved, nil
 }

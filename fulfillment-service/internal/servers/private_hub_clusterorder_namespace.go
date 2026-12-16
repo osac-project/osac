@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -37,8 +38,8 @@ func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Contex
 		return nil
 	}
 	if current != nil && current.GetNamespace() == namespace {
-		previous, err := s.clusterOrderHubConfig(ctx, current)
-		if err == nil && strings.TrimRight(previous.Host, "/") == strings.TrimRight(config.Host, "/") {
+		previousHost := s.previousHubEndpoint(ctx, current)
+		if previousHost != "" && strings.TrimRight(previousHost, "/") == strings.TrimRight(config.Host, "/") {
 			// Rotating credentials for the same destination is not an import.
 			return nil
 		}
@@ -48,14 +49,12 @@ func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Contex
 	defer cancel()
 	hub, err := s.clusterOrderHubClientFactory(config)
 	if err != nil {
-		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot create a hub client",
-			"error", err.Error())
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot create a hub client")
 		return nil
 	}
 	var orders osacv1alpha1.ClusterOrderList
 	if err := hub.List(ctx, &orders, client.InNamespace(namespace), client.Limit(1)); err != nil {
-		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot list ClusterOrders",
-			"error", err.Error())
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot list ClusterOrders")
 		return nil
 	}
 	if len(orders.Items) != 0 || orders.Continue != "" {
@@ -65,6 +64,33 @@ func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Contex
 }
 
 func (s *PrivateHubsServer) clusterOrderHubConfig(ctx context.Context, spec *privatev1.HubSpec) (*rest.Config, error) {
+	kubeconfig, err := s.readHubKubeconfig(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return controllers.ParseHubRESTConfig(kubeconfig)
+}
+
+// previousHubEndpoint reads only the stored destination. It must not build a
+// client config or load credentials from a legacy kubeconfig.
+func (s *PrivateHubsServer) previousHubEndpoint(ctx context.Context, spec *privatev1.HubSpec) string {
+	kubeconfig, err := s.readHubKubeconfig(ctx, spec)
+	if err != nil {
+		return ""
+	}
+	raw, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return ""
+	}
+	if selected := raw.Contexts[raw.CurrentContext]; selected != nil {
+		if cluster := raw.Clusters[selected.Cluster]; cluster != nil {
+			return cluster.Server
+		}
+	}
+	return ""
+}
+
+func (s *PrivateHubsServer) readHubKubeconfig(ctx context.Context, spec *privatev1.HubSpec) ([]byte, error) {
 	kubeconfig, err := controllers.ResolveHubKubeconfig(ctx, spec, func(ctx context.Context, id string) (*privatev1.Secret, error) {
 		response, err := s.secretsDao.Get().SetId(id).Do(ctx)
 		if err != nil {
@@ -84,5 +110,5 @@ func (s *PrivateHubsServer) clusterOrderHubConfig(ctx context.Context, spec *pri
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, "cannot resolve kubeconfig for the hub namespace check")
 	}
-	return controllers.ParseHubRESTConfig(kubeconfig)
+	return kubeconfig, nil
 }

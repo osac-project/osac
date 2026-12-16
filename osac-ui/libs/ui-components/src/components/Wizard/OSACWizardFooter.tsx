@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionList,
   ActionListGroup,
@@ -47,6 +47,10 @@ export const OSACWizardFooter = ({
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
+  const onErrorResetRef = useRef(onErrorReset);
+  useEffect(() => {
+    onErrorResetRef.current = onErrorReset;
+  });
 
   const stepIndex = activeStep?.index ?? 1;
   const isFirst = stepIndex <= 1;
@@ -55,8 +59,8 @@ export const OSACWizardFooter = ({
   useEffect(() => {
     setValidationAlert(false);
     setShowErrors(false);
-    onErrorReset?.();
-  }, [activeStep.id, onErrorReset, setShowErrors]);
+    onErrorResetRef.current?.();
+  }, [activeStep.id, setShowErrors]);
 
   const handleBack = useCallback(() => {
     if (isFirst || isSubmitting) {

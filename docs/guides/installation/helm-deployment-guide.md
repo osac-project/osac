@@ -89,6 +89,18 @@ The `osac` chart creates its database configuration Secrets and Certificate
 resources in this phase; cert-manager populates their client-certificate
 Secrets.
 
+The chart's APIs are served by one of two ingress drivers — the bundled
+Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
+Gateway API. Selecting `gatewayapi` for the Phase 2 release also
+requires the cluster-scoped GatewayClass in the Phase 1b step — set
+`gatewayapi: {enabled: true}` in `my-infra-values.yaml`, or pass
+`--set gatewayapi.enabled=true` on the Phase 1b `helm install`
+command (the installer path spells it
+`INFRA_HELM_ARGS='--set gatewayapi.enabled=true'`). Nothing else in
+the phased flow changes. See the
+[ingress drivers guide](ingress-drivers.md) for the driver comparison,
+prerequisites, and the installer bridge the `gatewayapi` driver uses.
+
 ### Post-Install Hooks
 
 After phase 2, Helm runs post-install (and post-upgrade) hooks that

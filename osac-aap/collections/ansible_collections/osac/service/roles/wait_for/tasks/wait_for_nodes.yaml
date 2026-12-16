@@ -12,6 +12,7 @@
         | length >= (wait_for_nodes_expected_count | int))
   retries: "{{ wait_for_nodes_retries }}"
   delay: "{{ wait_for_nodes_delay }}"
+  no_log: true
 
 - name: Report Nodes status
   ansible.builtin.debug:

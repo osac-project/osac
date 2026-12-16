@@ -20,18 +20,14 @@ import {
 } from '@osac/ui-components/api/use-resource';
 import ResourceWizardShell from '@osac/ui-components/components/Resource/ResourceWizardShell';
 
-import {
-  type TenantBillingFlowState,
-  billingStepModeFor,
-  billingValidationModeFor,
-  pendingReassignment,
-  submitTenantWizard,
-} from './billingFlow';
-import TenantBillingStep from './steps/TenantBillingStep';
+import TenantBillingStep, { billingStepModeFor } from './steps/TenantBillingStep';
 import TenantGeneralStep from './steps/TenantGeneralStep';
 import TenantReviewStep from './steps/TenantReviewStep';
-import TenantBillingReassignmentConfirmation from './TenantBillingReassignmentConfirmation';
-import { getTenantSchema, tenantStepHasErrors } from './validation';
+import { type TenantBillingFlowState, submitTenantWizard } from './submit';
+import TenantBillingReassignmentConfirmation, {
+  pendingReassignment,
+} from './TenantBillingReassignmentConfirmation';
+import { billingValidationModeFor, getTenantSchema, tenantStepHasErrors } from './validation';
 import { type TenantValues, getTenantValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from '../../Billing/Assignments/billingAssignment';
@@ -262,7 +258,6 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         title={tenant ? t('Edit tenant') : t('Register tenant')}
         navAriaLabel={t('Tenant steps')}
         startIndex={START_INDEX[startStep]}
-        isVisitRequired={!tenant}
         onStepChange={setCurrentStep}
         footer={
           <OSACWizardFooter

@@ -25,7 +25,6 @@ interface ResourceWizardShellProps<TValues extends FormikValues, TStepId extends
   title: string;
   navAriaLabel: string;
   startIndex?: number;
-  isVisitRequired?: boolean;
   onStepChange: (stepId: TStepId) => void;
   footer: NonNullable<WizardProps['footer']>;
   children: ReactNode;
@@ -40,7 +39,6 @@ const ResourceWizardShell = <TValues extends FormikValues, TStepId extends strin
   title,
   navAriaLabel,
   startIndex,
-  isVisitRequired = true,
   onStepChange,
   footer,
   children,
@@ -72,7 +70,7 @@ const ResourceWizardShell = <TValues extends FormikValues, TStepId extends strin
           <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard} aria-label={title}>
             <Wizard
               navAriaLabel={navAriaLabel}
-              isVisitRequired={isVisitRequired}
+              isVisitRequired
               startIndex={startIndex}
               footer={footer}
               onStepChange={(_, step) => onStepChange(step.id as TStepId)}

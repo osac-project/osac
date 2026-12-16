@@ -14,6 +14,8 @@ import {
 
 import { type TenantBillingAssignment } from '@osac/types/private';
 
+import type { TenantBillingStepMode } from './steps/TenantBillingStep';
+import { type TenantValues, isBillingStepModified } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { tenantBillingAssignmentStateLabel } from '../../Billing/billingAccount';
 import { Timestamp } from '../../Primitives/Timestamp';
@@ -120,3 +122,27 @@ const TenantBillingReassignmentConfirmation = ({
 };
 
 export default TenantBillingReassignmentConfirmation;
+
+/** The assignment a save must confirm before replacing, if any. */
+export const pendingReassignment = (input: {
+  isEdit: boolean;
+  currentAssignment?: TenantBillingAssignment;
+  stepMode: TenantBillingStepMode;
+  values: TenantValues;
+  originalValues: TenantValues;
+}): TenantBillingAssignment | undefined => {
+  const { isEdit, currentAssignment, stepMode, values, originalValues } = input;
+  const replacesAssignment =
+    values.billingAccountId !== currentAssignment?.spec?.billingAccount?.id;
+  if (
+    isEdit &&
+    currentAssignment &&
+    stepMode === 'available' &&
+    values.billingChoice === 'link' &&
+    replacesAssignment &&
+    isBillingStepModified(values, originalValues)
+  ) {
+    return currentAssignment;
+  }
+  return undefined;
+};

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getTenantSchema } from './validation';
+import { billingValidationModeFor, getTenantSchema } from './validation';
 import { EXTERNAL_BILLING_ID_MAX_LENGTH } from './values';
 
 const t = ((key: string) => key) as unknown as Parameters<typeof getTenantSchema>[0];
@@ -169,5 +169,14 @@ describe('getTenantSchema', () => {
   it('rejects an external billing id over the limit in code points', () => {
     const value = String.fromCodePoint(0x1f600).repeat(EXTERNAL_BILLING_ID_MAX_LENGTH + 1);
     expect(errorsOf({ externalBillingId: value })).toHaveProperty('externalBillingId');
+  });
+});
+
+describe('billingValidationModeFor', () => {
+  it('only requires billing fields when the step is available', () => {
+    expect(billingValidationModeFor('available')).toBe('configured');
+    expect(billingValidationModeFor('legacy')).toBe('legacy');
+    expect(billingValidationModeFor('loading')).toBe('later');
+    expect(billingValidationModeFor('assignment-error')).toBe('later');
   });
 });

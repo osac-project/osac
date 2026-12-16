@@ -7,6 +7,7 @@ import {
   StackItem,
 } from '@patternfly/react-core';
 
+import BillingAccountField from './BillingAccountField';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import { SelectField, type SelectFieldOption } from '../../../Form/SelectField';
 
@@ -51,24 +52,11 @@ const LinkBillingAccountFields = ({
         />
       </StackItem>
       <StackItem>
-        <SelectField
-          name="billingAccountId"
-          label={t('Billing account')}
-          fieldId="tenant-billing-account"
+        <BillingAccountField
           options={options}
-          popperProps={{ maxWidth: 'trigger', preventOverflow: true }}
-          isScrollable
-          maxMenuHeight="min(320px, 50vh)"
-          isRequired
-          isDisabled={hasLoadError}
+          providerName={providerName}
           isLoading={isLoading}
-          placeholder={t('Select a billing account')}
-          loadingPlaceholder={t('Retrieving {{provider}} billing accounts…', {
-            provider: providerName,
-          })}
-          helperText={t(
-            'Create the External ID on the billing account in your billing provider first, then link the tenant. This list refreshes automatically.',
-          )}
+          hasLoadError={hasLoadError}
           onSelect={onSelect}
         />
       </StackItem>

@@ -4,12 +4,16 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  type TenantBillingAssignment,
   TenantBillingAssignmentConnectionState,
   TenantBillingAssignmentSchema,
   TenantBillingAssignmentStatusSchema,
 } from '@osac/types/private';
 
-import TenantBillingReassignmentConfirmation from './TenantBillingReassignmentConfirmation';
+import TenantBillingReassignmentConfirmation, {
+  pendingReassignment,
+} from './TenantBillingReassignmentConfirmation';
+import type { TenantValues } from './values';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('TenantBillingReassignmentConfirmation', () => {
@@ -85,5 +89,86 @@ describe('TenantBillingReassignmentConfirmation', () => {
     expect(replacementAccount.closest('dd')).toHaveTextContent(
       'Current account → Replacement account',
     );
+  });
+});
+
+const values = (overrides: Partial<TenantValues> = {}): TenantValues => ({
+  name: 'acme-corp',
+  primaryDomain: 'acme.example.com',
+  additionalDomains: [],
+  externalBillingId: '',
+  billingChoice: 'link',
+  billingProvider: 'm360',
+  billingAccountId: 'account-2',
+  billingAccountName: 'Second account',
+  ...overrides,
+});
+
+const assignment = {
+  id: 'assignment-1',
+  spec: { billingAccount: { id: 'account-1' } },
+} as TenantBillingAssignment;
+
+const originalValues = values({ billingChoice: 'link', billingAccountId: 'account-1' });
+
+describe('pendingReassignment', () => {
+  it('asks before replacing the account of an assigned tenant', () => {
+    expect(
+      pendingReassignment({
+        isEdit: true,
+        currentAssignment: assignment,
+        stepMode: 'available',
+        values: values(),
+        originalValues,
+      }),
+    ).toBe(assignment);
+  });
+
+  it('ignores the default choice when the account stays the same', () => {
+    expect(
+      pendingReassignment({
+        isEdit: true,
+        currentAssignment: assignment,
+        stepMode: 'available',
+        values: values({ billingAccountId: 'account-1' }),
+        originalValues,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('ignores a save that keeps billing for later', () => {
+    expect(
+      pendingReassignment({
+        isEdit: true,
+        currentAssignment: assignment,
+        stepMode: 'available',
+        values: values({ billingChoice: 'later' }),
+        originalValues,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('ignores the account choice when the billing step is not available', () => {
+    expect(
+      pendingReassignment({
+        isEdit: true,
+        currentAssignment: assignment,
+        stepMode: 'assignment-error',
+        values: values(),
+        originalValues,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('never asks while registering a tenant', () => {
+    expect(
+      pendingReassignment({
+        isEdit: false,
+        currentAssignment: undefined,
+        stepMode: 'available',
+        values: values(),
+        originalValues,
+      }),
+    ).toBeUndefined();
   });
 });

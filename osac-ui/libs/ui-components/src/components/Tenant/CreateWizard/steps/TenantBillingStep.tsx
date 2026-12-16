@@ -1,20 +1,20 @@
+import { Code, ConnectError } from '@connectrpc/connect';
 import { Alert, Content, Spinner, Stack, StackItem } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
 import {
   BillingAccounts,
+  BillingProviderState,
   type TenantBillingAssignment,
   TenantBillingAssignments,
 } from '@osac/types/private';
 
+import { billingAccountSelectOptions } from './BillingAccountField';
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
 import { useListAllResources, useListResource } from '../../../../api/use-resource';
 import { useTranslation } from '../../../../hooks/useTranslation';
-import {
-  BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
-  billingAccountSelectOptions,
-} from '../../../Billing/Assignments/billingAssignment';
+import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from '../../../Billing/Assignments/billingAssignment';
 import {
   BILLING_ACCOUNT_LIST_FILTER,
   billingAccountDisplayName,
@@ -40,6 +40,78 @@ interface TenantBillingStepProps {
   isEdit?: boolean;
   currentAssignment?: TenantBillingAssignment;
 }
+
+interface BillingStepSignals {
+  isLoading: boolean;
+  isError: boolean;
+  error?: unknown;
+}
+
+const isPermissionDenied = (error: unknown) =>
+  error instanceof ConnectError && error.code === Code.PermissionDenied;
+
+export interface BillingStepModeInput {
+  isEdit: boolean;
+  providerState?: BillingProviderState;
+  status: BillingStepSignals;
+  assignments: BillingStepSignals & { isPlaceholderData: boolean };
+  accounts: BillingStepSignals;
+  hasCurrentAssignment: boolean;
+}
+
+/** The step the billing data supports, from the queries the wizard already holds. */
+export const billingStepModeFor = ({
+  isEdit,
+  providerState,
+  status,
+  assignments,
+  accounts,
+  hasCurrentAssignment,
+}: BillingStepModeInput): TenantBillingStepMode => {
+  if (isEdit) {
+    if (status.isLoading) {
+      return 'loading';
+    }
+    if (status.isError) {
+      return isPermissionDenied(status.error) ? 'permission-denied' : 'assignment-error';
+    }
+    if (providerState === BillingProviderState.NOT_CONFIGURED) {
+      return 'legacy';
+    }
+    if (assignments.isLoading || assignments.isPlaceholderData) {
+      return 'loading';
+    }
+    if (assignments.isError) {
+      return 'assignment-error';
+    }
+    if (providerState === BillingProviderState.AVAILABLE) {
+      if (hasCurrentAssignment && accounts.isLoading) {
+        return 'loading';
+      }
+      if (hasCurrentAssignment && accounts.isError) {
+        return 'assignment-error';
+      }
+      return 'available';
+    }
+    if (providerState === BillingProviderState.UNAVAILABLE) {
+      return hasCurrentAssignment ? 'assignment-error' : 'unavailable';
+    }
+    return 'assignment-error';
+  }
+  if (status.isLoading) {
+    return 'loading';
+  }
+  if (status.isError) {
+    return isPermissionDenied(status.error) ? 'permission-denied' : 'status-error';
+  }
+  if (providerState === BillingProviderState.AVAILABLE) {
+    return 'available';
+  }
+  if (providerState === BillingProviderState.UNAVAILABLE) {
+    return 'unavailable';
+  }
+  return providerState !== BillingProviderState.NOT_CONFIGURED ? 'status-error' : 'legacy';
+};
 
 const TenantBillingStep = ({
   mode,

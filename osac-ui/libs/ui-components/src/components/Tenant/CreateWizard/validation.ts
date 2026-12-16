@@ -4,6 +4,7 @@ import * as Yup from 'yup';
 
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
+import type { TenantBillingStepMode } from './steps/TenantBillingStep';
 import { EXTERNAL_BILLING_ID_MAX_LENGTH, TenantValues } from './values';
 
 export type TenantBillingValidationMode = 'legacy' | 'configured' | 'later';
@@ -125,3 +126,9 @@ export const tenantStepHasErrors = (
       return false;
   }
 };
+
+/** What the validation schema requires of the billing fields for the step shown. */
+export const billingValidationModeFor = (
+  mode: TenantBillingStepMode,
+): TenantBillingValidationMode =>
+  mode === 'available' ? 'configured' : mode === 'legacy' ? 'legacy' : 'later';

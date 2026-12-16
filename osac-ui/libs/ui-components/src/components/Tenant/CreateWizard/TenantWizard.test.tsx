@@ -155,42 +155,6 @@ describe('TenantWizard in edit mode', () => {
     );
   });
 
-  it('lets the owner jump straight to billing and review without visiting earlier steps', async () => {
-    const { user } = renderWizard();
-
-    await screen.findByRole('textbox', { name: 'Primary email domain' });
-    expect(screen.getByRole('button', { name: 'Billing' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
-
-    await user.click(screen.getByRole('button', { name: 'Billing' }));
-    expect(await screen.findByRole('textbox', { name: 'External billing ID' })).toHaveValue(
-      'A00078421',
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Review' }));
-    expect(
-      screen.getByText('No changes yet. Update a step to see a before-and-after summary here.'),
-    ).toBeInTheDocument();
-  });
-
-  it('blocks saving from review when an earlier step is invalid', async () => {
-    const onUpdate = makeUpdateMock(tenant);
-    const { user } = renderWizard({ onTenantUpdate: onUpdate });
-
-    const primaryDomain = await screen.findByRole('textbox', { name: 'Primary email domain' });
-    await user.clear(primaryDomain);
-    await user.type(primaryDomain, 'not a domain');
-    await user.click(screen.getByRole('button', { name: 'Review' }));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(
-      await screen.findByText('Fix the highlighted errors before continuing.'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: 'Primary email domain' })).not.toBeInTheDocument();
-    expect(onUpdate).not.toHaveBeenCalled();
-  });
-
   it('keeps the tenant name read-only', async () => {
     const { user } = renderWizard(undefined, 'billing');
 
@@ -1623,15 +1587,6 @@ describe('TenantWizard billing on edit', () => {
     // The reload happened after hydration, so the full-page spinner must stay away.
     expect(screen.queryByLabelText('Checking billing setup')).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
-      'draft.example.com',
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Billing' }));
-    expect(await screen.findByText('Checking billing setup…')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
-
-    await user.click(screen.getByRole('button', { name: 'General' }));
-    expect(await screen.findByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
       'draft.example.com',
     );
   });

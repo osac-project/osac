@@ -1,9 +1,9 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import { Code, ConnectError } from '@connectrpc/connect';
 import type { TFunction } from 'i18next';
 
 import {
   type BillingAccount,
+  BillingAccountState,
   BillingProviderState,
   type Tenant,
   type TenantBillingAssignment,
@@ -14,103 +14,16 @@ import {
 
 import { getErrorMessage } from '../../../utils/error';
 import {
-  type BillingListRefetchResult,
-  assignmentChangedMessage,
-  assignmentSelectionMessage,
   assignmentUpdateObject,
-  createAssignmentAfterRevalidation,
   hasPendingRemediation,
   isCurrentAssignment,
-  refetchBillingLists,
 } from '../../Billing/Assignments/billingAssignment';
 import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';
 import { buildTenantCreatePayload, buildTenantUpdatePayload } from './payload';
+import { isBillingAccountSelectable } from './steps/BillingAccountField';
 import type { TenantBillingStepMode } from './steps/TenantBillingStep';
-import type { TenantBillingValidationMode } from './validation';
 import { type TenantValues, isBillingStepModified } from './values';
-
-// Every billing decision the tenant wizard makes, free of React: which step to show,
-// which warning a write produces, and what a save does to the tenant and its
-// assignment. The component supplies the query and mutation callbacks.
-
-interface BillingStepSignals {
-  isLoading: boolean;
-  isError: boolean;
-  error?: unknown;
-}
-
-const isPermissionDenied = (error: unknown) =>
-  error instanceof ConnectError && error.code === Code.PermissionDenied;
-
-export interface BillingStepModeInput {
-  isEdit: boolean;
-  providerState?: BillingProviderState;
-  status: BillingStepSignals;
-  assignments: BillingStepSignals & { isPlaceholderData: boolean };
-  accounts: BillingStepSignals;
-  hasCurrentAssignment: boolean;
-}
-
-/** The step the billing data supports, from the queries the wizard already holds. */
-export const billingStepModeFor = ({
-  isEdit,
-  providerState,
-  status,
-  assignments,
-  accounts,
-  hasCurrentAssignment,
-}: BillingStepModeInput): TenantBillingStepMode => {
-  if (isEdit) {
-    if (status.isLoading) {
-      return 'loading';
-    }
-    if (status.isError) {
-      return isPermissionDenied(status.error) ? 'permission-denied' : 'assignment-error';
-    }
-    if (providerState === BillingProviderState.NOT_CONFIGURED) {
-      return 'legacy';
-    }
-    if (assignments.isLoading || assignments.isPlaceholderData) {
-      return 'loading';
-    }
-    if (assignments.isError) {
-      return 'assignment-error';
-    }
-    if (providerState === BillingProviderState.AVAILABLE) {
-      if (hasCurrentAssignment && accounts.isLoading) {
-        return 'loading';
-      }
-      if (hasCurrentAssignment && accounts.isError) {
-        return 'assignment-error';
-      }
-      return 'available';
-    }
-    if (providerState === BillingProviderState.UNAVAILABLE) {
-      return hasCurrentAssignment ? 'assignment-error' : 'unavailable';
-    }
-    return 'assignment-error';
-  }
-  if (status.isLoading) {
-    return 'loading';
-  }
-  if (status.isError) {
-    return isPermissionDenied(status.error) ? 'permission-denied' : 'status-error';
-  }
-  if (providerState === BillingProviderState.AVAILABLE) {
-    return 'available';
-  }
-  if (providerState === BillingProviderState.UNAVAILABLE) {
-    return 'unavailable';
-  }
-  return providerState !== BillingProviderState.NOT_CONFIGURED ? 'status-error' : 'legacy';
-};
-
-/** What the validation schema requires of the billing fields for the step shown. */
-export const billingValidationModeFor = (
-  mode: TenantBillingStepMode,
-): TenantBillingValidationMode =>
-  mode === 'available' ? 'configured' : mode === 'legacy' ? 'legacy' : 'later';
 
 /** The billing warning the tenant details page renders after a save. */
 export interface TenantBillingCreationWarningData {
@@ -323,30 +236,139 @@ const navigateWithWarning = (
   operation: TenantBillingCreationWarningData['operation'],
 ): TenantBillingSubmitOutcome => ({ kind: 'navigate', to, warning: { ...warning, operation } });
 
-/** The assignment a save must confirm before replacing, if any. */
-export const pendingReassignment = (input: {
-  isEdit: boolean;
-  currentAssignment?: TenantBillingAssignment;
-  stepMode: TenantBillingStepMode;
-  values: TenantValues;
-  originalValues: TenantValues;
-}): TenantBillingAssignment | undefined => {
-  const { isEdit, currentAssignment, stepMode, values, originalValues } = input;
-  const replacesAssignment =
-    values.billingAccountId !== currentAssignment?.spec?.billingAccount?.id;
-  if (
-    isEdit &&
-    currentAssignment &&
-    stepMode === 'available' &&
-    values.billingChoice === 'link' &&
-    replacesAssignment &&
-    isBillingStepModified(values, originalValues)
-  ) {
-    return currentAssignment;
+const assignmentNameForTenant = (tenantId: string) => {
+  const tenantName =
+    tenantId
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .slice(0, 55)
+      .replace(/-+$/g, '') || 'tenant';
+  return `billing-${tenantName}`;
+};
+
+const assignmentCreateObject = (tenantId: string, accountId: string) => ({
+  metadata: { name: assignmentNameForTenant(tenantId), tenant: tenantId },
+  spec: { billingAccount: { id: accountId } },
+});
+
+export interface BillingListRefetchResult<Item> {
+  isError: boolean;
+  error: unknown;
+  data?: { items?: Item[] };
+}
+
+export const refetchBillingLists = async (
+  refetchAccounts: () => Promise<BillingListRefetchResult<BillingAccount>>,
+  refetchAssignments: () => Promise<BillingListRefetchResult<TenantBillingAssignment>>,
+) => {
+  const [accountsResult, assignmentsResult] = await Promise.all([
+    refetchAccounts(),
+    refetchAssignments(),
+  ]);
+  if (accountsResult.isError || assignmentsResult.isError) {
+    return {
+      ok: false as const,
+      error: accountsResult.error ?? assignmentsResult.error,
+    };
+  }
+  return {
+    ok: true as const,
+    accounts: accountsResult.data?.items ?? [],
+    assignments: assignmentsResult.data?.items ?? [],
+  };
+};
+
+type AssignmentCreate = (
+  object: MessageInitShape<typeof TenantBillingAssignmentSchema>,
+) => Promise<{ object?: TenantBillingAssignment }>;
+
+export const createAssignmentAfterRevalidation = async (
+  refetchAccounts: () => Promise<BillingListRefetchResult<BillingAccount>>,
+  refetchAssignments: () => Promise<BillingListRefetchResult<TenantBillingAssignment>>,
+  create: AssignmentCreate,
+  tenantId: string,
+  accountId: string,
+  t: TFunction,
+) => {
+  const fresh = await refetchBillingLists(refetchAccounts, refetchAssignments);
+  if (!fresh.ok) {
+    return { ok: false as const, error: fresh.error };
+  }
+  const selectionMessage = assignmentSelectionMessage(
+    fresh.accounts,
+    fresh.assignments,
+    tenantId,
+    accountId,
+    t,
+  );
+  if (selectionMessage) {
+    return { ok: false as const, message: selectionMessage };
+  }
+  return { ok: true as const, response: await create(assignmentCreateObject(tenantId, accountId)) };
+};
+
+export const assignmentChangedMessage = (t: TFunction) =>
+  t(
+    'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+  );
+
+export const assignmentSelectionMessage = (
+  freshAccounts: BillingAccount[],
+  freshAssignments: TenantBillingAssignment[],
+  tenantId: string,
+  accountId: string,
+  t: TFunction,
+  currentAssignmentId?: string,
+): string | undefined => {
+  const currentAssignment = currentAssignmentId
+    ? freshAssignments.find(
+        (assignment) => assignment.id === currentAssignmentId && isCurrentAssignment(assignment),
+      )
+    : undefined;
+  if (currentAssignmentId && !currentAssignment) {
+    return assignmentChangedMessage(t);
+  }
+
+  const account = freshAccounts.find((candidate) => candidate.id === accountId);
+  if (!account || account.status?.state !== BillingAccountState.ACTIVE) {
+    return account?.status?.state === BillingAccountState.INACTIVE
+      ? t(
+          'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
+        )
+      : t(
+          'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
+        );
+  }
+
+  if (currentAssignment?.spec?.billingAccount?.id === accountId) {
+    return t(
+      'This billing account is already linked to this tenant. The lists have been refreshed; choose a different account.',
+    );
+  }
+
+  const linkedToAnotherTenant = freshAssignments.some(
+    (assignment) =>
+      isCurrentAssignment(assignment) &&
+      assignment.id !== currentAssignmentId &&
+      assignment.spec?.billingAccount?.id === accountId,
+  );
+  if (!isBillingAccountSelectable(account.status?.state, linkedToAnotherTenant)) {
+    return t(
+      'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
+    );
+  }
+
+  const tenantAlreadyLinked = freshAssignments.some(
+    (assignment) =>
+      isCurrentAssignment(assignment) &&
+      assignment.id !== currentAssignmentId &&
+      assignment.metadata?.tenant === tenantId,
+  );
+  if (!currentAssignmentId && tenantAlreadyLinked) {
+    return t('This tenant already has a billing account. Edit the tenant to change it.');
   }
   return undefined;
 };
-
 const submitEdit = async (
   deps: TenantBillingFlowDeps,
   context: TenantBillingSubmitContext & { tenant: Tenant },

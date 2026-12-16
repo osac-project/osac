@@ -379,7 +379,7 @@ func (g quotaGate) CloseUpdate(ctx context.Context, current, candidate proto.Mes
 // and no request in them is checked. A tenant being deleted refuses the request. The metrics are
 // optional, so callers outside an enforcer, like the networking creates, pass nil.
 func lockTenantRow(ctx context.Context, metrics *quotaMetrics, tenant string) error {
-	return lockTenantRowMode(ctx, metrics, tenant, true, false)
+	return lockTenantRowMode(ctx, metrics, tenant, true)
 }
 
 // lockTenantRowForCleanup locks a tenant's row even when its deletion was accepted. Only the
@@ -387,13 +387,13 @@ func lockTenantRow(ctx context.Context, metrics *quotaMetrics, tenant string) er
 // deleting tenant, so no checked request can race the cleanup, and refusing the cleanup would
 // strand the quota rows the tenant's archival depends on.
 func lockTenantRowForCleanup(ctx context.Context, metrics *quotaMetrics, tenant string) error {
-	return lockTenantRowMode(ctx, metrics, tenant, false, false)
+	return lockTenantRowMode(ctx, metrics, tenant, false)
 }
 
 // lockTenantRowMode locks the tenant's row in the mode FOR NO KEY UPDATE and, when refuseDeleting
 // is true, refuses a tenant whose deletion was accepted.
 func lockTenantRowMode(
-	ctx context.Context, metrics *quotaMetrics, tenant string, refuseDeleting, requireExisting bool,
+	ctx context.Context, metrics *quotaMetrics, tenant string, refuseDeleting bool,
 ) error {
 	if tenant == "" || tenant == auth.SystemTenant || tenant == auth.SharedTenant {
 		return nil
@@ -409,9 +409,6 @@ func lockTenantRowMode(
 	).Scan(&deleting)
 	metrics.observeLockWait(time.Since(lockStart))
 	if errors.Is(err, pgx.ErrNoRows) {
-		if requireExisting {
-			return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' no longer exists", tenant)
-		}
 		return nil
 	}
 	if err != nil {

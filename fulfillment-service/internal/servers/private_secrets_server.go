@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -233,7 +234,7 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 
 	prepareCandidate := func(candidateCtx context.Context, _ *privatev1.Secret, candidate *privatev1.Secret) error {
 		metadata := candidate.GetMetadata()
-		if err := lockTenantRowForProtectedSecret(candidateCtx, metadata); err != nil {
+		if err := checkProtectedSecretTenant(candidateCtx, metadata); err != nil {
 			return err
 		}
 		if metadata.GetTenant() != auth.SharedTenant ||
@@ -313,8 +314,7 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 	}
 
 	update := func(opCtx context.Context) error {
-		// Tenant deletion and protected writes acquire the tenant row before locking Secret rows.
-		if err := lockTenantRowForProtectedSecret(opCtx, existingSecret.GetMetadata()); err != nil {
+		if err := checkProtectedSecretTenant(opCtx, existingSecret.GetMetadata()); err != nil {
 			return err
 		}
 
@@ -580,12 +580,29 @@ func isProtectedSecret(secret *privatev1.Secret) bool {
 	return secret.GetType() == privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL || secret.GetType() == privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL
 }
 
-func lockTenantRowForProtectedSecret(ctx context.Context, metadata *privatev1.Metadata) error {
+func checkProtectedSecretTenant(ctx context.Context, metadata *privatev1.Metadata) error {
 	tenant := metadata.GetTenant()
 	if !auth.IsInReservedSystemProjectScope(tenant, metadata.GetProject()) {
 		return nil
 	}
-	return lockTenantRowMode(ctx, nil, tenant, true, true)
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	var deleting bool
+	err = tx.QueryRow(ctx, `select deletion_timestamp <> 'epoch' from tenants where id = $1`, tenant).Scan(&deleting)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' no longer exists", tenant)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return grpcstatus.FromContextError(err).Err()
+	case err != nil:
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to check deletion status of tenant '%s'", tenant)
+	case deleting:
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' is being deleted", tenant)
+	default:
+		return nil
+	}
 }
 
 func (s *PrivateSecretsServer) withSavepoint(ctx context.Context, operation func(context.Context) error) error {

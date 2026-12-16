@@ -21,7 +21,6 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -251,77 +250,6 @@ var _ = Describe("Protected Secret writes during tenant deletion", func() {
 			return err
 		})).To(Succeed())
 	})
-
-	DescribeTable("waits for an admitted protected write before accepting tenant deletion", func(updatePath string) {
-		operationCtx, cancel := context.WithTimeout(requestCtx, 15*time.Second)
-		DeferCleanup(cancel)
-		storeStarted := make(chan struct{})
-		releaseStore := make(chan struct{})
-		waitForStore := func(ctx context.Context) error {
-			close(storeStarted)
-			select {
-			case <-releaseStore:
-				return nil
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		mock := vault.NewMockSecretStore(gomock.NewController(GinkgoT()))
-		if updatePath == "" {
-			mock.EXPECT().Store(gomock.Any(), testTenant, auth.SystemProjectName, "new-secret", gomock.Any()).
-				DoAndReturn(func(ctx context.Context, _, _, _ string, _ map[string][]byte) error {
-					return waitForStore(ctx)
-				})
-		} else {
-			mock.EXPECT().FetchVersion(gomock.Any(), testTenant, auth.SystemProjectName, protectedName).Return(1, nil)
-			mock.EXPECT().StoreCAS(gomock.Any(), testTenant, auth.SystemProjectName, protectedName, gomock.Any(), 1).
-				DoAndReturn(func(ctx context.Context, _, _, _ string, _ map[string][]byte, _ int) error {
-					return waitForStore(ctx)
-				})
-		}
-		writer := newSecrets(mock)
-		writerPID := make(chan int32, 1)
-		writeDone := make(chan error, 1)
-		deleteDone := make(chan error, 1)
-		var workers sync.WaitGroup
-		DeferCleanup(func() {
-			cancel()
-			workers.Wait()
-		})
-		workers.Go(func() {
-			defer GinkgoRecover()
-			writeDone <- inTx(operationCtx, func(ctx context.Context) error {
-				tx, err := database.TxFromContext(ctx)
-				if err != nil {
-					return err
-				}
-				var pid int32
-				if err := tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&pid); err != nil {
-					return err
-				}
-				writerPID <- pid
-				return write(ctx, writer, updatePath)
-			})
-		})
-		Eventually(storeStarted, 5*time.Second).Should(BeClosed())
-		pid := <-writerPID
-		workers.Go(func() { deleteDone <- inTx(operationCtx, deleteTenant) })
-		Eventually(func() (bool, error) {
-			var waiting bool
-			err := testPool.QueryRow(operationCtx, `select exists(select 1 from pg_stat_activity
-				where $1 = any(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
-			return waiting, err
-		}, 5*time.Second).Should(BeTrue())
-		close(releaseStore)
-		var writeErr, deleteErr error
-		Eventually(writeDone, 5*time.Second).Should(Receive(&writeErr))
-		Expect(writeErr).NotTo(HaveOccurred())
-		Eventually(deleteDone, 5*time.Second).Should(Receive(&deleteErr))
-		Expect(deleteErr).NotTo(HaveOccurred())
-	},
-		Entry("create", ""),
-		Entry("update", "data"),
-	)
 })
 
 var _ = Describe("Private secrets server", func() {

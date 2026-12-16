@@ -433,6 +433,17 @@ var _ = Describe("ClusterOrder management publication", func() {
 			v1alpha1.ClusterOrderPhaseReady,
 			managementFailureTime.Add(probeGrace+time.Nanosecond), probeGrace)).To(BeFalse(),
 			"a management probe failure must stop preserving Ready after the grace period")
+		markerOrder := instance.DeepCopy()
+		markerOrder.Status.ConsoleURL = ""
+		markerOrder.Status.APIDNS = &v1alpha1.ClusterEndpointDNSStatus{Phase: dnsPublished, AttachmentUID: "api-attachment"}
+		markerOrder.Status.IngressDNS = &v1alpha1.ClusterEndpointDNSStatus{Phase: dnsPublished, AttachmentUID: "ingress-attachment"}
+		Expect(clusterOrderHasTransientEndpointProbeFailure(markerOrder,
+			v1alpha1.ClusterOrderPhaseReady, managementFailureTime.Add(time.Second), probeGrace)).To(BeTrue(),
+			"withdrawing the URL must not end the grace period for a published marker endpoint")
+		markerOrder.Status.IngressDNS.AttachmentUID = ""
+		Expect(clusterOrderHasTransientEndpointProbeFailure(markerOrder,
+			v1alpha1.ClusterOrderPhaseReady, managementFailureTime.Add(time.Second), probeGrace)).To(BeFalse(),
+			"bootstrap DNS alone is not final ingress publication")
 		expiredManagementFailure := instance.DeepCopy()
 		reconciler.now = func() time.Time {
 			return managementFailureTime.Add(probeGrace + time.Nanosecond)

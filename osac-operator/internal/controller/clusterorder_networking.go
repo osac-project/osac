@@ -104,10 +104,20 @@ func clusterIngressAddress(instance *v1alpha1.ClusterOrder) string {
 }
 
 func clusterEndpointDNSPublicationEstablished(instance *v1alpha1.ClusterOrder) bool {
-	if instance == nil || instance.Status.APIURL == "" || instance.Status.ConsoleURL == "" {
+	if instance == nil {
 		return false
 	}
 	for _, spec := range clusterEndpointDNSJobSpecs() {
+		if state := *markerDNSSlot(instance, spec.endpoint); state != nil {
+			// URLs can be withdrawn during a transient probe failure. A
+			// bootstrap-only ingress marker is not a completed endpoint.
+			if state.Phase != dnsPublished || state.AttachmentUID == "" {
+				return false
+			}
+		} else if (spec.endpoint == autoCreatedEndpointAPI && instance.Status.APIURL == "") ||
+			(spec.endpoint == autoCreatedEndpointIngress && instance.Status.ConsoleURL == "") {
+			return false
+		}
 		job := networktask.FindJob(instance.Status.Jobs, spec.publishTask, v1alpha1.NetworkJobManagerNone)
 		if job == nil || job.State != v1alpha1.NetworkJobStateSucceeded {
 			return false
@@ -245,10 +255,11 @@ func (r *ClusterOrderReconciler) getFulfillmentCluster(
 	return response.GetObject(), nil
 }
 
-// usesMarkerAwareEndpointDNS reports whether the order publishes endpoint DNS
-// through the generation-aware BIND lifecycle.
-func (r *ClusterOrderReconciler) usesMarkerAwareEndpointDNS(instance *v1alpha1.ClusterOrder) bool {
-	return r.MarkerAwareEndpointDNS || instance.Status.APIDNS != nil || instance.Status.IngressDNS != nil
+// usesMarkerAwareEndpointDNS keeps persisted marker checkpoints authoritative
+// and does not adopt legacy publications when the flag is enabled.
+func (r *ClusterOrderReconciler) usesMarkerAwareEndpointDNS(instance *v1alpha1.ClusterOrder, endpoint string) bool {
+	return *markerDNSSlot(instance, endpoint) != nil || (r.MarkerAwareEndpointDNS &&
+		!clusterEndpointDNSPublicationMayHaveWritten(instance, clusterEndpointDNSJobSpecs(endpoint)[0]))
 }
 
 func (r *ClusterOrderReconciler) reportMissingHostedCluster(instance *v1alpha1.ClusterOrder) {
@@ -272,7 +283,7 @@ func (r *ClusterOrderReconciler) reconcileClusterEndpointLifecycle(
 	autoExternalAccess bool,
 	fulfillmentDeleting ...bool,
 ) error {
-	if r.usesMarkerAwareEndpointDNS(instance) {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
 		// Only final ingress publication sets the console URL, after the
 		// current DNS state and attachment hold are confirmed. Never keep a
 		// URL from an earlier pass when that publication does not run.
@@ -498,7 +509,7 @@ func (r *ClusterOrderReconciler) publishClusterAPIEndpointDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
-	if r.MarkerAwareEndpointDNS || instance.Status.APIDNS != nil {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointAPI) {
 		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointAPI)
 		if ready {
 			if instance.Status.APIDNSRecordsPublishedTime == nil {
@@ -593,7 +604,7 @@ func (r *ClusterOrderReconciler) publishClusterIngressBootstrapDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
-	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
 		return r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
 	}
 	ingressReady, ingressIP, ingressFailure, err := r.externalEndpointAddressReady(ctx, instance, autoCreatedEndpointIngress)
@@ -679,7 +690,7 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
-	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
 		// Bootstrap publishes DNS before DNAT is configured. Do not expose a
 		// console URL until the attachment for that same address is ready.
 		instance.Status.ConsoleURL = ""

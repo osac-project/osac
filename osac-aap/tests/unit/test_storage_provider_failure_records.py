@@ -145,3 +145,107 @@ def test_every_failed_pairs_record_is_kept(tmp_path, driver_registered, expected
     ]
     assert {record["reason"] for record in fact} == {"csi_driver_not_registered"}
     assert stats == fact
+
+
+# Fails only the netapp pair's StorageClass and records every class written.
+K8S_ONE_FAILING_STUB = """
+import json
+import os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec={
+    "kubeconfig": {"type": "str"},
+    "validate_certs": {"type": "bool", "default": True},
+    "state": {"type": "str"},
+    "definition": {"type": "dict"},
+})
+name = module.params["definition"]["metadata"]["name"]
+if name == "osac-acme-silver":
+    module.fail_json(msg="planted StorageClass failure")
+with open(os.environ["OSAC_CREATED"], "a") as created:
+    created.write(json.dumps(name) + "\\n")
+module.exit_json(changed=True)
+"""
+
+
+def test_healthy_pair_creates_and_reports_its_class_when_another_fails(tmp_path):
+    modules = tmp_path / "ansible_collections/kubernetes/core/plugins/modules"
+    modules.mkdir(parents=True)
+    (modules / "k8s.py").write_text(K8S_ONE_FAILING_STUB)
+    (modules / "k8s_info.py").write_text(K8S_INFO_STUB)
+    kubeconfig = tmp_path / "guest.kubeconfig"
+    kubeconfig.write_text("apiVersion: v1\nkind: Config\n")
+    lookups = tmp_path / "lookups"
+    lookups.write_text("0")
+    created = tmp_path / "created.jsonl"
+    created.write_text("")
+    outcome = tmp_path / "outcome.json"
+    playbook = tmp_path / "ensure.json"
+    playbook.write_text(json.dumps([{
+        "name": "Run ensure_storage_class with one failing pair",
+        "hosts": "localhost",
+        "gather_facts": False,
+        "vars": {
+            "ansible_connection": "local",
+            "ansible_python_interpreter": sys.executable,
+            "_remote_kubeconfig": str(kubeconfig),
+            "tenant_name": "acme",
+            "tenant_namespace": "osac-tenants",
+        },
+        "tasks": [{
+            "name": "Dispatch",
+            "block": [
+                {
+                    "name": "Include storage_provider",
+                    "ansible.builtin.include_role": {"name": "osac.service.storage_provider"},
+                    "vars": {
+                        "storage_provider_action": "ensure_storage_class",
+                        "storage_provider_csi_backends_enabled": False,
+                        "storage_provider_tiers": [OSAC_CSI, NETAPP],
+                        "storage_provider_backend_connections": {},
+                    },
+                },
+                {"name": "The job must fail", "ansible.builtin.fail": {"msg": "not reached"}},
+            ],
+            "rescue": [{
+                "name": "Write the outcome",
+                "ansible.builtin.copy": {
+                    "dest": str(outcome),
+                    "mode": "0600",
+                    "content": (
+                        "{{ {'msg': ansible_failed_result.msg, 'task': ansible_failed_task.name,"
+                        " 'names': storage_provider_storage_class_names | map(attribute='name') | list}"
+                        " | to_json }}"
+                    ),
+                },
+            }],
+        }],
+    }]))
+    result = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(playbook)],
+        cwd=OSAC_AAP,
+        env={
+            **os.environ,
+            "ANSIBLE_CONFIG": str(OSAC_AAP / "ansible.cfg"),
+            "ANSIBLE_COLLECTIONS_PATH": f"{tmp_path}:{OSAC_AAP / 'collections'}:{OSAC_AAP / 'vendor'}",
+            "ANSIBLE_FORCE_COLOR": "false",
+            "ANSIBLE_STDOUT_CALLBACK": "default",
+            "OSAC_DRIVER_REGISTERED": json.dumps([True, True]),
+            "OSAC_LOOKUPS": str(lookups),
+            "OSAC_CREATED": str(created),
+        },
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert outcome.exists(), result.stdout + result.stderr
+    run = json.loads(outcome.read_text())
+
+    # The failing netapp pair runs first; the osac-csi pair still creates its class.
+    assert [json.loads(line) for line in created.read_text().splitlines()] == ["osac-acme-gold"]
+    assert run["names"] == ["osac-acme-gold"]
+    assert run["task"].startswith("Fail naming each failed pair")
+    assert "1 of 2" in run["msg"]
+    assert "netapp/be-netapp" in run["msg"]
+    assert "osac_csi/be-csi" not in run["msg"]

@@ -30,6 +30,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -230,26 +231,33 @@ func (s *PrivateModelsServer) SetSubscriptionsServer(value privatev1.Subscriptio
 	s.subscriptionsServer = value
 }
 
-func (s *PrivateModelsServer) ensureModelNotSubscribed(ctx context.Context, modelID string) error {
-	const pageSize int32 = 100
-	for offset := int32(0); ; offset += pageSize {
-		response, err := s.subscriptionsServer.List(ctx, privatev1.SubscriptionsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize),
-		}.Build())
-		if err != nil {
-			return err
-		}
-		for _, subscription := range response.GetItems() {
-			for _, ref := range subscription.GetSpec().GetModelRefs() {
-				if ref.GetName() == modelID && (ref.GetNamespace() == "" || ref.GetNamespace() == s.subscriptionNamespace) {
-					return status.Errorf(codes.FailedPrecondition, "Model %q is referenced by Subscription %q", modelID, subscription.GetId())
-				}
-			}
-		}
-		if len(response.GetItems()) < int(pageSize) || offset+pageSize >= response.GetTotal() {
-			return nil
-		}
+func (s *PrivateModelsServer) ensureModelNotSubscribed(ctx context.Context, modelID string) (err error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		s.generic.logger.ErrorContext(ctx, "Failed to get transaction for Model reference check", "error", err)
+		return status.Error(codes.Internal, "failed to check Model references")
 	}
+	defer tx.ReportError(&err)
+
+	var subscriptionID string
+	err = tx.QueryRow(ctx, `
+		select coalesce((
+			select s.id from subscriptions s
+			where s.tenant = $3 and exists (
+				select 1 from jsonb_array_elements(coalesce(s.data #> '{spec,model_refs}', '[]'::jsonb)) as refs(ref)
+				where ref->>'name' = $1 and coalesce(ref->>'namespace', '') in ('', $2)
+			)
+			limit 1
+		), '')
+	`, modelID, s.subscriptionNamespace, auth.SharedTenant).Scan(&subscriptionID)
+	if err != nil {
+		s.generic.logger.ErrorContext(ctx, "Failed to check Subscription references for Model", "model", modelID, "error", err)
+		return status.Error(codes.Internal, "failed to check Model references")
+	}
+	if subscriptionID != "" {
+		return status.Errorf(codes.FailedPrecondition, "Model %q is referenced by Subscription %q", modelID, subscriptionID)
+	}
+	return nil
 }
 
 func (s *PrivateModelsServer) Signal(ctx context.Context, request *privatev1.ModelsSignalRequest) (*privatev1.ModelsSignalResponse, error) {

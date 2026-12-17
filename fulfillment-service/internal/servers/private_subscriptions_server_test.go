@@ -222,6 +222,29 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
 	})
 
+	ginkgo.It("finds a Model reference after more than one page of unrelated Subscriptions", func() {
+		gomega.Expect(createSubscriptionTestModel(ctx, privateModels)).To(gomega.Succeed())
+		_, err := suiteTx.Exec(ctx, `
+			insert into subscriptions (id, name, tenant, creator, data)
+			select 'sub-' || lpad(n::text, 3, '0'), 'sub-' || lpad(n::text, 3, '0'), $1, 'system',
+				jsonb_build_object('spec', jsonb_build_object('model_refs',
+					jsonb_build_array(jsonb_build_object('name', 'granite-3b', 'namespace', 'other-namespace'))))
+			from generate_series(0, 99) as n
+		`, auth.SharedTenant)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		_, err = privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("sub-100"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		_, err = privateModels.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("sub-100"))
+		stored, err := privateModels.Get(ctx, privatev1.ModelsGetRequest_builder{Id: "granite-3b"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("serializes Subscription creation with Model deletion", func() {
 		err := createSubscriptionTestModel(ctx, privateModels)
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())

@@ -162,6 +162,11 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
 					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "existing-boot"}.Build(),
 				})
+				computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
+					privatev1.ComputeInstanceVolumeRegistration_builder{
+						DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+					}.Build(),
+				})
 			}
 			createCalls := 0
 			persisted := []*privatev1.Volume{}

@@ -695,15 +695,29 @@ fi
     def test_direct_podman_create_and_reuse_raise_and_verify_pid_limits(self):
         self.assert_direct_podman_create_and_reuse()
 
-    def test_direct_infra_passes_node_image_to_kind_create(self):
+    def test_kind_cluster_creation_honors_node_image_override(self):
         image = "registry.example.test/kind-node:v1.35.0@sha256:" + "a" * 64
-        self.env.update(CONTAINER_TOOL="docker", KIND_EXPERIMENTAL_PROVIDER="docker",
-                        KIND_NODE_IMAGE=image, MOCK_KIND_NODES="")
-        self.assert_success(self.run_direct_infra())
+        self.env.update(CONTAINER_TOOL="docker", KIND_EXPERIMENTAL_PROVIDER="docker", MOCK_KIND_NODES="")
+        for create in (self.run_direct_infra, self.run_create_cluster):
+            for override in (None, "", image):
+                with self.subTest(path=create.__name__, override=override):
+                    self.log.unlink(missing_ok=True)
+                    (self.directory / "kind-created").unlink(missing_ok=True)
+                    (self.directory / "cluster.kubeconfig").unlink(missing_ok=True)
+                    if override is None:
+                        self.env.pop("KIND_NODE_IMAGE", None)
+                    else:
+                        self.env["KIND_NODE_IMAGE"] = override
+                    self.assert_success(create())
 
-        creation = next(cmd for cmd in self.commands() if cmd.startswith("kind 0 create cluster"))
-        args = shlex.split(creation)
-        self.assertEqual(args[args.index("--image") + 1], image)
+                    creation = [cmd for cmd in self.commands() if cmd.startswith("kind 0 create cluster ")]
+                    self.assertEqual(len(creation), 1, self.commands())
+                    args = shlex.split(creation[0])
+                    if override:
+                        self.assertEqual(args.count("--image"), 1)
+                        self.assertEqual(args[args.index("--image") + 1], override)
+                    else:
+                        self.assertNotIn("--image", args)
 
     def assert_direct_podman_create_and_reuse(self):
         output = self.directory / "cluster.kubeconfig"

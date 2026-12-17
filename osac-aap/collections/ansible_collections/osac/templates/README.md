@@ -247,7 +247,10 @@ template role with the filtered tier subset.
    - `tasks/ensure_storage_class.yaml` — K8s StorageClass provisioning per tier.
      Must set `storage_provider_storage_class_names` (list of SC entries, one per tier).
      Must apply `osac.openshift.io/tenant`, `osac.openshift.io/storage-tier`, and
-     `osac.openshift.io/storage-provider` labels.
+     `osac.openshift.io/storage-provider` labels. Exception: `osac_csi_storage`
+     StorageClasses on CaaS guest clusters carry only the
+     `osac.openshift.io/managed-by: osac-csi-driver` label and the `osac.tier`
+     parameter (see the OSAC CSI provider specifics below).
    - `tasks/teardown_cluster_storage.yaml` — remove cluster-side K8s resources
      (StorageClasses, VolumeSnapshotClasses, CSI Secrets/configs).
    - `tasks/teardown_backend.yaml` — remove or release backend resources and hub
@@ -508,7 +511,16 @@ tier:
 The `storage_provider` dispatcher fails once after every provider backend pair was handled.
 The message names the refused tiers, and `osac_storage_provider_failures` gets one entry per
 reason with its tiers and backend IDs.
-`teardown_cluster_storage` deletes only the tenant's StorageClasses. Installing the
+Each StorageClass carries only the label
+`osac.openshift.io/managed-by: osac-csi-driver` and only the parameter
+`osac.tier: <tier>`; the guest cluster belongs to one tenant, and the CSI controller
+takes the tenant from its own `--tenant` flag. `ensure_storage_class` leaves an
+existing StorageClass of the same name untouched and logs that it skipped it, so
+classes created with the older label and parameter set keep working without a patch
+to their immutable parameters. `teardown_cluster_storage` deletes every
+StorageClass on the guest cluster labeled
+`osac.openshift.io/managed-by=osac-csi-driver` and leaves other StorageClasses
+alone. Installing the
 driver is a separate entry point, `tasks_from: install_driver`, with
 `uninstall_driver` as its counterpart; the StorageClass actions do not call either.
 Callers map `osac_job_vars.fulfillment_endpoint` and

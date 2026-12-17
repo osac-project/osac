@@ -81,8 +81,8 @@ For more on admin access, see the
 |---|---|
 | Register the VAST StorageBackend with its management endpoint | [StorageBackend](../concepts/storagebackend.md) |
 | Create an NFS StorageTier on that backend | [StorageTier](../concepts/storagetier.md) |
+| Only when quota enforcement is on: give the tenant its limits right after you create it | [Quota limits](#quota-limits) |
 | Supply the tenant's VAST settings and credential | [VAST NFS preparation for CLaaS](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
-| Only when quota enforcement is on: give the tenant storage limits | [Quota limits](#quota-limits) |
 | Turn on the CSI install and VAST NFS | [OSAC values](#osac-values) |
 
 The tenant's settings are one Secret per OSAC tenant and backend, named
@@ -143,9 +143,19 @@ Each limit prints `Created quotalimit with name '...' and identifier '...'`.
 
 The tenant's clusters need their own limits in the same form, such as
 `network.virtual_networks`, `caas.control_planes` and
-`bare_metal.instances.<instance type>`. Set them before the tenant's first
-cluster. To set a dimension for every tenant instead, use the
-QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`).
+`bare_metal.instances.<instance type>`. Create all of them right after
+`osac create tenant`. OSAC creates the tenant's default network soon after the
+tenant, and if `network.virtual_networks` has no limit yet, it may not try
+again for a long time. Until then, `osac create cluster` fails with
+`subnet is required and no tenant default subnet is available`. Before the
+tenant orders a cluster, check that `default-ipv4` is `READY`:
+
+```shell
+osac --tenant <tenant> get subnet
+```
+
+To set a dimension for every tenant instead, use the QuotaDefaultLimits API
+(`/api/private/v1/quota_default_limits`).
 
 ### Check that the tenant is ready
 

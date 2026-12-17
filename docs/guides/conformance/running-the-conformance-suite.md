@@ -817,12 +817,13 @@ in the lab realm.
 
 The VM cluster kubeconfig named by `OSAC_VM_KUBECONFIG` must be able to
 `create`, `get`, `patch`, and `delete` the helper Pods, Secrets, and
-NetworkPolicies in the test VM namespaces (`kubectl apply` reads each object
-before it creates or patches it, so `get` is required even on the first run),
+NetworkPolicies in the test VM namespaces,
 `get`/`list`/`watch` those Pods, `get`/`list` Events, `create` `pods/exec` to
 run commands in them, read their VMIs, and check whether a namespace still
-exists. The suite uses that kubeconfig's identity directly and does not
-impersonate `system:admin`.
+exists. It also needs `list` on Services in `openshift-dns` and `default` so the
+DNS and cross-tenant tests can find the DNS and Kubernetes API Service IPs.
+The suite uses that kubeconfig's identity directly and does not impersonate
+`system:admin`.
 
 The routed ExternalIPPool is installation capacity, not a per-test object.
 Before a conformance run, create a READY pool whose `spec.cidrs` are exactly

@@ -1,0 +1,33 @@
+---
+- name: Check the Operating System site association
+  when: not nico_os_poll_finished
+  block:
+    - name: Wait before checking the Operating System site again
+      ansible.builtin.wait_for:
+        timeout: "{{ nico_os_sync_delay }}"
+      when:
+        - nico_os_poll_attempt > 0
+        - nico_os_sync_delay | int > 0
+
+    - name: List Operating Systems at the Machine's site
+      ansible.builtin.include_tasks: read_nico_list.yaml
+      vars:
+        nico_os_list_url: >-
+          {{ nico_os_definitions_url }}?{{ {
+            'query': nico_os_name,
+            'siteId': nico_os_site_id,
+            'orderBy': 'NAME_ASC'
+          } | urlencode }}
+        nico_os_list_timeout: 10
+
+    - name: Read the selected Operating System's site association
+      vars:
+        nico_os_polled: "{{ nico_os_list_items | selectattr('id', 'equalto', nico_os_candidate.id) | first | default({}) }}"
+      ansible.builtin.set_fact:
+        nico_os_target_associations: >-
+          {{ nico_os_polled.siteAssociations | default([], true) | selectattr('site.id', 'equalto', nico_os_site_id) | list }}
+
+  rescue:
+    - name: Clear the site association after a failed poll
+      ansible.builtin.set_fact:
+        nico_os_target_associations: []

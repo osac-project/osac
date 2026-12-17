@@ -24,6 +24,7 @@
     nico_os_api_root: >-
       {{ nico_os_api_url | regex_replace('/+$', '') }}/v2/org/{{ nico_os_org | urlencode | replace('/', '%2F') }}/nico
     nico_os_definitions_url: "{{ nico_os_api_root }}/operating-system"
+    nico_os_request_timeout: 65
     nico_os_headers:
       Authorization: "Bearer {{ nico_os_token_response.json.access_token }}"
       Accept: application/json
@@ -41,7 +42,7 @@
       follow_redirects: none
       validate_certs: true
       use_netrc: false
-      timeout: 65
+      timeout: "{{ nico_os_request_timeout }}"
   block:
     - name: NICo worker credentials are missing or invalid
       ansible.builtin.assert:
@@ -185,30 +186,25 @@
 
     - name: Wait for the Operating System site association
       vars:
-        nico_os_poll_matches: >-
-          {{ nico_os_polled.json | selectattr('id', 'equalto', nico_os_candidate.id) | list }}
-        nico_os_target_associations: >-
-          {{ (nico_os_poll_matches | first | default({})).siteAssociations | default([], true)
-             | selectattr('site.id', 'equalto', nico_os_site_id) | list }}
         nico_os_target_status: "{{ (nico_os_target_associations | first | default({})).status | default('') }}"
-      ansible.builtin.uri:
-        url: >-
-          {{ nico_os_definitions_url }}?{{ {
-            'query': nico_os_name,
-            'siteId': nico_os_site_id,
-            'pageSize': 100,
-            'pageNumber': 1,
-            'orderBy': 'NAME_ASC'
-          } | urlencode }}
-        headers: "{{ nico_os_headers }}"
-        timeout: 10
-      register: nico_os_polled
-      retries: "{{ nico_os_sync_retries }}"
-      delay: "{{ nico_os_sync_delay }}"
-      until: >-
-        nico_os_target_associations | length > 1 or nico_os_target_status in ['Synced', 'Error', 'Deleting']
-      failed_when: >-
-        nico_os_polled.status != 200 or nico_os_target_associations | length != 1 or nico_os_target_status != 'Synced'
+        nico_os_poll_finished: >-
+          {{ nico_os_target_associations | length > 1 or nico_os_target_status in ['Synced', 'Error', 'Deleting'] }}
+      block:
+        - name: Initialize the Operating System site poll
+          ansible.builtin.set_fact:
+            nico_os_target_associations: []
+
+        - name: Poll the Operating System site association
+          ansible.builtin.include_tasks: poll_nico_os_site.yaml
+          loop: "{{ range((nico_os_sync_retries | int) + 1) | list }}"
+          loop_control:
+            loop_var: nico_os_poll_attempt
+
+        - name: Verify the Operating System site association is synced
+          ansible.builtin.assert:
+            that:
+              - nico_os_target_associations | length == 1
+              - nico_os_target_status == 'Synced'
 
     - name: Return the synced Operating System ID
       ansible.builtin.set_fact:

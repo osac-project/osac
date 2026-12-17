@@ -95,7 +95,7 @@ def test_requires_one_exact_template_at_the_machine_site(tmp_path, nico, site_te
 def test_unusable_site_sync_fails(tmp_path, nico, associations, reads):
     nico.poll_associations = [associations] * 3
     result, os_id = run_preparation(tmp_path / "job", nico)
-    assert_failed(result, os_id, "Wait for the Operating System site association")
+    assert_failed(result, os_id, "Verify the Operating System site association is synced")
     assert sum(path == OS_PATH for _, path, _, _ in nico.calls) == reads + 2
 
 
@@ -116,7 +116,7 @@ def test_reuses_a_definition_and_template_found_on_later_pages(tmp_path, nico):
     nico.templates[SITE][:0] = [{"id": f"template-{i}", "name": f"qcow-image-{i}"} for i in range(100)]
     payload = expected_payload()
     owned = definition(payload)
-    nico.definitions = [definition(payload, name=f"{payload['name']}-{i}") for i in range(100)] + [owned]
+    nico.definitions = [definition(payload, name=f"other-{i}-{payload['name']}") for i in range(100)] + [owned]
 
     result, os_id = run_preparation(tmp_path / "job", nico)
 

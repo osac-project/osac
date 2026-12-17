@@ -3,6 +3,7 @@
   ansible.builtin.uri:
     url: "{{ nico_os_list_url }}&pageSize=100&pageNumber=1"
     headers: "{{ nico_os_headers }}"
+    timeout: "{{ nico_os_list_timeout | default(nico_os_request_timeout) }}"
   register: nico_os_list_first
 
 - name: Read the remaining pages from NICo
@@ -13,6 +14,7 @@
   ansible.builtin.uri:
     url: "{{ nico_os_list_url }}&pageSize={{ nico_os_page_size }}&pageNumber={{ nico_os_page }}"
     headers: "{{ nico_os_headers }}"
+    timeout: "{{ nico_os_list_timeout | default(nico_os_request_timeout) }}"
   loop: "{{ range(2, nico_os_last_page + 1) | list }}"
   loop_control:
     loop_var: nico_os_page

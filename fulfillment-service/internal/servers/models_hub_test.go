@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 type workloadClustersListTestServer struct {
@@ -73,6 +74,31 @@ func TestListEligibleModelClustersUsesFulfillmentWorkloadClusters(t *testing.T) 
 	}
 	if len(server.filters) != 1 || !strings.Contains(server.filters[0], "2 in this.spec.cluster_types") {
 		t.Fatalf("WorkloadClusters filters = %#v, want a direct MaaS Spoke type query", server.filters)
+	}
+}
+
+func TestModelPlacementEndpointsReturnUniqueSortedManagedClusterNames(t *testing.T) {
+	first := placementWorkloadCluster("spoke-a", "inference", true, "True", "False", "True", "", "")
+	second := placementWorkloadCluster("spoke-b", "inference", true, "True", "False", "True", "", "")
+	first.GetSpec().GetMaasSpokeConfig().SetManagedClusterName("shared")
+	second.GetSpec().GetMaasSpokeConfig().SetManagedClusterName("shared")
+	server := &ModelsServer{workloadClustersServer: &workloadClustersListTestServer{
+		spokes: []*privatev1.WorkloadCluster{
+			first, second, placementWorkloadCluster("alpha", "inference", true, "True", "False", "True", "", ""),
+		},
+	}}
+
+	placements, err := server.ListPlacementClusters(context.Background(), &publicv1.ModelsListPlacementClustersRequest{})
+	if err != nil {
+		t.Fatalf("ListPlacementClusters: %v", err)
+	}
+	locations, err := server.ListLocations(context.Background(), &publicv1.ModelsListLocationsRequest{})
+	if err != nil {
+		t.Fatalf("ListLocations: %v", err)
+	}
+	want := []string{"alpha", "shared"}
+	if !slices.Equal(placements.GetClusters(), want) || !slices.Equal(locations.GetLocations(), want) {
+		t.Errorf("placements=%v locations=%v, want %v", placements.GetClusters(), locations.GetLocations(), want)
 	}
 }
 

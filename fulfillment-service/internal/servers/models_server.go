@@ -303,18 +303,22 @@ func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDelet
 }
 
 func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.ModelsListPlacementClustersRequest) (*publicv1.ModelsListPlacementClustersResponse, error) {
-	clusters, err := s.listEligibleClusters(ctx)
+	names, err := s.listEligibleClusterNames(ctx)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]string, 0, len(clusters))
-	for _, cluster := range clusters {
-		result = append(result, cluster.name)
-	}
-	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: result}.Build(), nil
+	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: names}.Build(), nil
 }
 
 func (s *ModelsServer) ListLocations(ctx context.Context, _ *publicv1.ModelsListLocationsRequest) (*publicv1.ModelsListLocationsResponse, error) {
+	names, err := s.listEligibleClusterNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return publicv1.ModelsListLocationsResponse_builder{Locations: names}.Build(), nil
+}
+
+func (s *ModelsServer) listEligibleClusterNames(ctx context.Context) ([]string, error) {
 	clusters, err := s.listEligibleClusters(ctx)
 	if err != nil {
 		return nil, err
@@ -323,7 +327,8 @@ func (s *ModelsServer) ListLocations(ctx context.Context, _ *publicv1.ModelsList
 	for _, cluster := range clusters {
 		names = append(names, cluster.name)
 	}
-	return publicv1.ModelsListLocationsResponse_builder{Locations: names}.Build(), nil
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelPlacementCluster, error) {

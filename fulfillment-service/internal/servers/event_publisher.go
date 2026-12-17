@@ -127,6 +127,7 @@ type eventPublisherChange struct {
 	table     string
 	op        string
 	data      []byte
+	actor     []byte
 	timestamp time.Time
 }
 
@@ -538,6 +539,7 @@ func (b *EventPublisherBuilder) calculateFetchSQL(dbTable string) string {
 			"table",
 			"op",
 			"data",
+			"actor",
 			"timestamp"
 		from
 			%s
@@ -776,6 +778,7 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 			&change.table,
 			&change.op,
 			&change.data,
+			&change.actor,
 			&change.timestamp,
 		)
 		return
@@ -1154,10 +1157,19 @@ func (p *EventPublisher) convertChange(change *eventPublisherChange) (event *pri
 	if err != nil {
 		return
 	}
+	var actor *privatev1.EventActor
+	if len(change.actor) > 0 {
+		actor = &privatev1.EventActor{}
+		if err = protojson.Unmarshal(change.actor, actor); err != nil {
+			err = fmt.Errorf("failed to unmarshal actor: %w", err)
+			return
+		}
+	}
 	event = privatev1.Event_builder{
 		Id:        change.id,
 		Type:      kind,
 		Timestamp: timestamppb.New(change.timestamp),
+		Actor:     actor,
 	}.Build()
 	event.ProtoReflect().Set(field, protoreflect.ValueOfMessage(object.ProtoReflect()))
 	p.redactEvent(event)

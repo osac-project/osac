@@ -52,15 +52,15 @@ def default_storage_tier() -> str:
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
-    CaaS, BMaaS serial/full, and enablement suites require ``-n 0``.
+    CaaS, BMaaS regression/full, and enablement suites require ``-n 0``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
     if not normalized:
         return False
     return any(
-        a.endswith("e2e/bmaas/serial")
-        or "/e2e/bmaas/serial/" in (a + "/")
+        a.endswith("e2e/bmaas/regression")
+        or "/e2e/bmaas/regression/" in (a + "/")
         or a.endswith("tests/e2e/bmaas")
         or a.endswith("/e2e/bmaas")
         or a == "e2e/bmaas"
@@ -109,9 +109,6 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")
     config.addinivalue_line("markers", "regression: broader/slower coverage, run on a schedule or on demand")
-    config.addinivalue_line(
-        "markers", "serial: must run alone, not in parallel with other tests (e.g. exhausts a shared resource)"
-    )
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)

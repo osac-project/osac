@@ -31,7 +31,7 @@ run-name: >-
 
 on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out; the suites run the approved commit
   workflow_run:
-    # These exact workflow names are the decision inputs; the eight suite runs
+    # These exact workflow names are the decision inputs; the nine suite runs
     # are tracked individually so each can be retried without restarting others.
     workflows:
       - "CI"
@@ -40,6 +40,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E VMaaS PR suite"
       - "E2E CaaS PR suite"
       - "E2E BMaaS PR suite"
+      - "E2E MaaS PR suite"
       - "E2E BMaaS NetBox PR suite"
       - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"

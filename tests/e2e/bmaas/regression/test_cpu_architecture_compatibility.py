@@ -19,7 +19,7 @@ from tests.e2e.core.inventory import InventoryBackend, assert_bmi_lifecycle_on_r
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 
-pytestmark = [pytest.mark.regression, pytest.mark.requires_bmaas, pytest.mark.serial]
+pytestmark = [pytest.mark.regression, pytest.mark.requires_bmaas]
 
 
 def _instances_by_name(grpc: GRPCClient, name: str) -> list[dict[str, Any]]:

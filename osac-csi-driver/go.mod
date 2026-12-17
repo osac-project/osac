@@ -1,6 +1,6 @@
 module github.com/osac-project/osac/osac-csi-driver
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/container-storage-interface/spec v1.13.0

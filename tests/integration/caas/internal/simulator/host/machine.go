@@ -98,13 +98,11 @@ func (m Machine) registerAgent(
 		maps.Copy(labels, infra.Spec.AgentLabels)
 
 		agent = &assistedv1.Agent{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: infra.Namespace, Name: "host-" + m.Name,
-				Labels: labels,
-				OwnerReferences: []metav1.OwnerReference{{
-					APIVersion: assistedv1.GroupVersion.String(), Kind: "InfraEnv", Name: infra.Name, UID: infra.UID,
-				}},
-			},
+			Namespace: infra.Namespace, Name: "host-" + m.Name,
+			Labels: labels,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: assistedv1.GroupVersion.String(), Kind: "InfraEnv", Name: infra.Name, UID: infra.UID,
+			}},
 			Spec: assistedv1.AgentSpec{Approved: false},
 		}
 		err = c.Create(ctx, agent)

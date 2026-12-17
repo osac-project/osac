@@ -64,6 +64,7 @@ const (
 // networkingResources maps a Kind to its fully qualified resource name, so
 // kubectl never resolves a short Kind to another API group.
 var networkingResources = map[string]string{
+	"WorkloadCluster":      "workloadclusters.osac.openshift.io",
 	"NetworkClass":         "networkclasses.osac.openshift.io",
 	"NetworkAttachment":    "networkattachments.osac.openshift.io",
 	"VirtualNetwork":       "virtualnetworks.osac.openshift.io",

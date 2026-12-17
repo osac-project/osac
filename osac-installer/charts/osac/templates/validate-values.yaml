@@ -4,6 +4,14 @@
 {{- if hasKey (.Values.bmf.env | default dict) "enableNetworkingProvisioning" -}}
 {{- fail "bmf.env.enableNetworkingProvisioning was removed; use global.networking.provisioningEnabled (boolean). Choose one state for all networking consumers." -}}
 {{- end -}}
+{{- if and .Values.global.services.caas.enabled .Values.aap.instanceGroups.clusterFulfillment.enabled -}}
+{{- $clusterConfig := .Values.aap.instanceGroups.clusterFulfillment.config | default dict -}}
+{{- $externalDomain := $clusterConfig.EXTERNAL_ACCESS_BASE_DOMAIN | default "" -}}
+{{- $hostedDomain := $clusterConfig.HOSTED_CLUSTER_BASE_DOMAIN | default "" -}}
+{{- if ne $externalDomain $hostedDomain -}}
+{{- fail "for CaaS, aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set; a mismatched pair breaks HostedCluster certificates and endpoint DNS" -}}
+{{- end -}}
+{{- end -}}
 {{- include "osac.validateValues" . -}}
 {{- if .Values.bmf.netbox.enabled }}
 {{- $serviceIssuer := tpl (required "service.auth.issuerUrl is required when bmf.netbox.enabled is true" .Values.service.auth.issuerUrl) . }}

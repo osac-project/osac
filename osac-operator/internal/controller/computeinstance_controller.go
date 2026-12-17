@@ -440,6 +440,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	}
 
 	r.initializeStatusConditions(instance)
+	clearWithdrawnRestartProgress(instance)
 	// Initialize phase to Starting for brand-new CIs (Phase is empty until first set).
 	// Overridden by determinePhaseFromPrintableStatus() once a KubeVirt VM exists.
 	if instance.Status.Phase == "" {
@@ -686,6 +687,12 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	}
 
 	return ctx, "", nil
+}
+
+func clearWithdrawnRestartProgress(instance *v1alpha1.ComputeInstance) {
+	if instance.Spec.RestartRequestedAt == nil && instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionRestartInProgress) {
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartInProgress, metav1.ConditionFalse, "Restart request withdrawn", v1alpha1.ReasonAsExpected)
+	}
 }
 
 func (r *ComputeInstanceReconciler) reconcileConfigAndRestart(ctx context.Context, instance *v1alpha1.ComputeInstance) {

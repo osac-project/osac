@@ -21,7 +21,7 @@
     selected_group_names: "{{ selected_inventory_names | map('regex_replace', '$', '-ig') | list }}"
     project_sync_timeout: 300
     inventory_sync_timeout: 180
-    # Collect the terminal module result after its deadline, within the 900-second hook.
+    # Collect the terminal module result after its deadline, within the 1200-second hook.
     controller_configuration_projects_async_delay: 5
     controller_configuration_projects_async_retries: "{{ project_sync_timeout // 5 + 6 }}"
     controller_configuration_inventory_source_update_async_delay: 5

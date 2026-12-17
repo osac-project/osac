@@ -39,6 +39,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -116,31 +117,34 @@ type GenericServerBuilder[O dao.Object] struct {
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
 // any object that has identifier and metadata fields.
 type GenericServer[O dao.Object] struct {
-	logger           *slog.Logger
-	service          string
-	dao              *dao.GenericDAO[O]
-	attributionLogic auth.AttributionLogic
-	tenancyLogic     auth.TenancyLogic
-	allowedTenants   collections.Set[string]
-	template         proto.Message
-	metadataField    protoreflect.FieldDescriptor
-	listRequest      proto.Message
-	listResponse     proto.Message
-	getRequest       proto.Message
-	getResponse      proto.Message
-	createRequest    proto.Message
-	createResponse   proto.Message
-	updateRequest    proto.Message
-	updateResponse   proto.Message
-	deleteRequest    proto.Message
-	deleteResponse   proto.Message
-	signalRequest    proto.Message
-	signalResponse   proto.Message
-	pathCompiler     *masks.PathCompiler[O]
-	pathCache        map[string]*masks.Path[O]
-	pathCacheLock    *sync.Mutex
-	validator        protovalidate.Validator
-	quota            *quotaEnforcer
+	logger            *slog.Logger
+	service           string
+	dao               *dao.GenericDAO[O]
+	attributionLogic  auth.AttributionLogic
+	tenancyLogic      auth.TenancyLogic
+	allowedTenants    collections.Set[string]
+	template          proto.Message
+	metadataField     protoreflect.FieldDescriptor
+	listRequest       proto.Message
+	listResponse      proto.Message
+	getRequest        proto.Message
+	getResponse       proto.Message
+	createRequest     proto.Message
+	createResponse    proto.Message
+	updateRequest     proto.Message
+	updateResponse    proto.Message
+	deleteRequest     proto.Message
+	deleteResponse    proto.Message
+	signalRequest     proto.Message
+	signalResponse    proto.Message
+	pathCompiler      *masks.PathCompiler[O]
+	pathCache         map[string]*masks.Path[O]
+	pathCacheLock     *sync.Mutex
+	validator         protovalidate.Validator
+	quota             *quotaEnforcer
+	filterDesc        protoreflect.MessageDescriptor
+	secretLookup      references.ReferenceLookupFunc
+	secretBatchLookup secretReferenceBatchLookupFunc
 }
 
 type objectIface interface {
@@ -297,19 +301,32 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		err = fmt.Errorf("failed to create the quota enforcer: %w", err)
 		return
 	}
+	secretLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
+		return
+	}
+	secretBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
+		return
+	}
 
 	// Create the object early so that we can use its methods as callbacks:
 	s := &GenericServer[O]{
-		logger:           b.logger,
-		service:          b.service,
-		attributionLogic: b.attributionLogic,
-		tenancyLogic:     b.tenancyLogic,
-		allowedTenants:   b.allowedTenants,
-		pathCompiler:     pathCompiler,
-		pathCache:        map[string]*masks.Path[O]{},
-		pathCacheLock:    &sync.Mutex{},
-		validator:        validator,
-		quota:            quota,
+		logger:            b.logger,
+		service:           b.service,
+		attributionLogic:  b.attributionLogic,
+		tenancyLogic:      b.tenancyLogic,
+		allowedTenants:    b.allowedTenants,
+		pathCompiler:      pathCompiler,
+		pathCache:         map[string]*masks.Path[O]{},
+		pathCacheLock:     &sync.Mutex{},
+		validator:         validator,
+		quota:             quota,
+		filterDesc:        b.filterDesc,
+		secretLookup:      secretLookup,
+		secretBatchLookup: secretBatchLookup,
 	}
 
 	// Create the DAO:
@@ -343,6 +360,9 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 	var object O
 	reflect := object.ProtoReflect()
 	s.template = reflect.New().Interface()
+	if s.filterDesc == nil {
+		s.filterDesc = reflect.Descriptor()
+	}
 
 	// Find the metadata field:
 	descriptor := reflect.Descriptor()
@@ -441,10 +461,19 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 		GetFilter() string
 	}
 	requestMsg := request.(requestIface)
+	filter := requestMsg.GetFilter()
+	if isPublicAPIView(ctx) {
+		var err error
+		filter, err = s.redactProtectedSecretReferenceIDFilters(ctx, filter)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to redact public Secret reference filter", slog.Any("error", err))
+			return grpcstatus.Error(grpccodes.Internal, "failed to list")
+		}
+	}
 
 	// List the objects:
 	listRequest := s.dao.List().
-		SetFilter(requestMsg.GetFilter()).
+		SetFilter(filter).
 		SetOffset(requestMsg.GetOffset())
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())
@@ -544,6 +573,11 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 	requestObject, err := s.prepareForCreate(ctx, request)
 	if err != nil {
 		return err
+	}
+	if isPublicAPIView(ctx) {
+		if err = s.validatePublicSecretReferences(ctx, nil, requestObject); err != nil {
+			return err
+		}
 	}
 
 	// Open the quota gate before the fill-in, so the tenant lock comes before every other row
@@ -1049,6 +1083,12 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	tmpObject, err := s.applyMaskAndRestoreProtectedFields(ctx, requestObject, currentObject, requestMsg.GetUpdateMask())
 	if err != nil {
 		return err
+	}
+	if isPublicAPIView(ctx) {
+		ctx = trackPublicSecretReferenceInputs(ctx, requestObject, requestMsg.GetUpdateMask())
+		if err = s.validatePublicSecretReferences(ctx, currentObject, tmpObject); err != nil {
+			return err
+		}
 	}
 
 	// Finalizer changes always need the current version, lock or not:

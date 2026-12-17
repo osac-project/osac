@@ -24,6 +24,10 @@ spec:
         {{- include "osac-operator.selectorLabels" . | nindent 8 }}
     spec:
       enableServiceLinks: false
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:

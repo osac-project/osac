@@ -530,7 +530,9 @@ var _ = Describe("typed finalizer updates", func() {
 					service := services.Get(i)
 					name := string(service.Name())
 					switch {
-					case service.Methods().ByName("Update") == nil || covered[name]:
+					// Models updates write to the AI Grid Git catalog and do not use
+					// Fulfillment's generic finalizer persistence path.
+					case service.Methods().ByName("Update") == nil || covered[name] || name == "Models":
 					case noPrivateDelete[name]:
 					case unimplemented[name] != nil:
 						Expect(status.Code(unimplemented[name]())).To(Equal(codes.Unimplemented),
@@ -949,6 +951,20 @@ func publicFinalizerCases() []publicFinalizerCase {
 		}},
 		{privatev1.Volumes_ServiceDesc.ServiceName, newPublicVolumesOps},
 		{privatev1.Clusters_ServiceDesc.ServiceName, newPublicClustersOps},
+		{privatev1.Subscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewSubscriptionsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetTenantsServer(subscriptionTestTenantsServer{}).
+				SetModelsServer(subscriptionTestModelsServer{object: testSubscriptionModel()}).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			return newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.SubscriptionsGetResponse).GetObject,
+			)
+		}},
 		{privatev1.QuotaLimits_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewQuotaLimitsServer().

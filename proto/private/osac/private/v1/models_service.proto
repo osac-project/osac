@@ -1,0 +1,194 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/field_mask.proto";
+import "osac/private/v1/model_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
+
+message ModelsListRequest {
+  // Index of the first result. Default zero.
+  optional int32 offset = 1;
+
+  // Maximum number of results. Omitted means all; zero means count only;
+  // negative is InvalidArgument.
+  optional int32 limit = 2;
+
+  // CEL over `this` (a Model, proto field names) and `now` (server time),
+  // with cel-go's standard library plus its strings extension. Empty means all.
+  optional string filter = 3;
+
+  // Sort key. Empty means `id` ascending. Allowed: id, -id, metadata.name,
+  // -metadata.name. Any other value is InvalidArgument.
+  optional string order = 4;
+}
+
+message ModelsListResponse {
+  int32 size = 1;
+  int32 total = 2;
+  repeated Model items = 3;
+}
+
+message ModelsGetRequest {
+  // Model id (equals metadata.name).
+  string id = 1;
+}
+
+message ModelsGetResponse {
+  Model object = 1;
+}
+
+message ModelsCreateRequest {
+  // id / metadata.name and spec.model.uri are required. status is ignored.
+  Model object = 1;
+}
+
+message ModelsCreateResponse {
+  Model object = 1;
+}
+
+message ModelsUpdateRequest {
+  Model object = 1;
+  // Supported paths: metadata.labels, metadata.annotations, spec.model,
+  // spec.replicas, spec.base_refs, spec.runtime, spec.router, spec.main,
+  // spec.main.image, spec.main.env, spec.main.requests, spec.main.limits,
+  // spec.scaling, spec.placement and spec.rollout, each optionally prefixed
+  // with "object.". A path replaces that field as a whole. A path below
+  // metadata.labels, metadata.annotations, spec.model, spec.router,
+  // spec.main.env, spec.main.requests, spec.main.limits, spec.scaling,
+  // spec.placement or spec.rollout (for example metadata.labels.<key>) is
+  // accepted and replaces that whole field, not just the key. Any other path
+  // is InvalidArgument, and so is an empty mask. spec.replicas and
+  // spec.scaling are exclusive: setting one clears the other. The merged
+  // model is validated as on Create.
+  google.protobuf.FieldMask update_mask = 2;
+  // When true, update fails with Aborted unless metadata.version matches.
+  bool lock = 3;
+}
+
+message ModelsUpdateResponse {
+  Model object = 1;
+}
+
+message ModelsDeleteRequest {
+  string id = 1;
+  // Expected version: when set (non-zero), delete fails with Aborted unless
+  // it equals the stored metadata.version. Zero skips the check.
+  int32 resource_version = 2;
+}
+
+message ModelsDeleteResponse {}
+
+// Request of ListLocations (P7). Empty. ListLocations is deprecated: use
+// ListPlacementClusters.
+message ModelsListLocationsRequest {}
+
+// Response of ListLocations (P7). ListLocations is deprecated: use
+// ListPlacementClusters.
+message ModelsListLocationsResponse {
+  // Despite the name, cluster names, not `location` labels: the same list as
+  // ModelsListPlacementClustersResponse.clusters.
+  repeated string locations = 1;
+}
+
+// Request of ListPlacementClusters. Empty.
+message ModelsListPlacementClustersRequest {}
+
+// Response of ListPlacementClusters.
+message ModelsListPlacementClustersResponse {
+  // Unique sorted ManagedCluster names (metadata.name, which ACM also sets as
+  // the cluster's `name` label): the values a placement's `name In [...]`
+  // takes.
+  repeated string clusters = 1;
+}
+
+// Models manage LLMInferenceService deployments in the backend's Git catalog,
+// placed on clusters by name. Create also writes the ExternalModel and
+// MaaSModelRef that register the model on the ingress clusters.
+message ModelsSignalRequest {
+  option (cleanapi.message).private = true;
+  string id = 1;
+}
+
+message ModelsSignalResponse {
+  option (cleanapi.message).private = true;
+}
+
+service Models {
+  rpc List(ModelsListRequest) returns (ModelsListResponse) {
+    option (google.api.http) = {get: "/api/private/v1/models"};
+  }
+
+  rpc Get(ModelsGetRequest) returns (ModelsGetResponse) {
+    option (google.api.http) = {
+      get: "/api/private/v1/models/{id}"
+      response_body: "object"
+    };
+  }
+
+  // Creates (= deploys) a model: commits its LLMInferenceService to the
+  // placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
+  // ingress index, in the Git catalog.
+  rpc Create(ModelsCreateRequest) returns (ModelsCreateResponse) {
+    option (google.api.http) = {
+      post: "/api/private/v1/models"
+      body: "object"
+      response_body: "object"
+    };
+  }
+
+  rpc Update(ModelsUpdateRequest) returns (ModelsUpdateResponse) {
+    option (google.api.http) = {
+      patch: "/api/private/v1/models/{object.id}"
+      body: "object"
+      response_body: "object"
+    };
+  }
+
+  rpc Delete(ModelsDeleteRequest) returns (ModelsDeleteResponse) {
+    option (google.api.http) = {delete: "/api/private/v1/models/{id}"};
+  }
+
+  // Deprecated: use ListPlacementClusters, which answers the same list as
+  // `clusters`. Despite its name, this RPC answers cluster names, not values
+  // of the cluster's `location` label. It is removed once its clients have
+  // moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
+  rpc ListLocations(ModelsListLocationsRequest) returns (ModelsListLocationsResponse) {
+    option deprecated = true;
+    option (google.api.http) = {get: "/api/private/v1/models:listLocations"};
+  }
+
+  // Clusters a model can be placed on: unique sorted names of the
+  // ManagedClusters labelled ai-grid/enabled "true" and ai-grid/role
+  // inference or combined that are Available and Compliant with the ready
+  // Policy (AI_GRID_READY_POLICY). These are the values a placement's
+  // `name In [...]` takes.
+  rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
+    option (google.api.http) = {get: "/api/private/v1/models:listPlacementClusters"};
+  }
+
+  // Signals the model after an asynchronous operation changes its state.
+  rpc Signal(ModelsSignalRequest) returns (ModelsSignalResponse) {
+    option (cleanapi.method).private = true;
+  }
+}

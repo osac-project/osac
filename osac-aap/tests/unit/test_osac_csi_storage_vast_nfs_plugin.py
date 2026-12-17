@@ -191,6 +191,28 @@ def test_missing_plugin_and_block_tier_are_reported_in_one_failure(tmp_path):
     }
 
 
+def test_failed_pair_and_refused_tiers_are_all_reported(tmp_path, monkeypatch):
+    # The netapp pair runs first. Only its CSIDriver lookup finds nothing.
+    stub = K8S_STUB.replace(
+        'if params["kind"] == "CSIDriver":',
+        'lookups = Path(os.environ["OSAC_CAPTURE"]).read_text().count(\'"kind": "CSIDriver"\')\n'
+        'if params["kind"] == "CSIDriver" and lookups > 1:',
+    )
+    assert stub != K8S_STUB
+    monkeypatch.setitem(globals(), "K8S_STUB", stub)
+    outcome, classes, _ = run_ensure(tmp_path, [VAST_NFS, VAST_BLOCK, NETAPP])
+
+    assert classes == []
+    assert "netapp/be-netapp" in outcome["msg"]
+    assert "blkgold" in outcome["msg"]
+    assert "nfsgold" in outcome["msg"]
+    assert [(failure["reason"], failure["tiers"]) for failure in outcome["failures"]] == [
+        ("csi_driver_not_registered", ["bronze"]),
+        ("vast_block_unsupported_on_caas", ["blkgold"]),
+        ("vast_nfs_plugin_not_installed", ["nfsgold"]),
+    ]
+
+
 def test_installed_plugin_creates_the_nfs_tiers(tmp_path):
     outcome, classes, lookups = run_ensure(tmp_path, [VAST_NFS, VAST_NFS_2, NETAPP], plugin_installed=True)
 

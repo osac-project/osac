@@ -84,6 +84,7 @@ def failure_records(tmp_path, driver_registered):
                                     "vars": {
                                         "storage_provider_action": "ensure_storage_class",
                                         "storage_provider_csi_backends_enabled": False,
+                                        "storage_provider_provisioning_target": "caas",
                                         "storage_provider_tiers": [OSAC_CSI, NETAPP],
                                         "storage_provider_backend_connections": {},
                                     },
@@ -201,6 +202,7 @@ def test_healthy_pair_creates_and_reports_its_class_when_another_fails(tmp_path)
                     "vars": {
                         "storage_provider_action": "ensure_storage_class",
                         "storage_provider_csi_backends_enabled": False,
+                        "storage_provider_provisioning_target": "caas",
                         "storage_provider_tiers": [OSAC_CSI, NETAPP],
                         "storage_provider_backend_connections": {},
                     },

@@ -298,13 +298,13 @@ func (t *task) persistDiskRegistrationIntents(
 			continue
 		}
 
-		state := privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED
 		if _, hasVolume := volumeByKey[disk.diskKey]; hasVolume {
-			state = privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED
+			return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' already has a Volume ID without a Fulfillment registration intent",
+				current.GetId(), disk.diskKey)
 		}
 		registration = privatev1.ComputeInstanceVolumeRegistration_builder{
 			DiskKey: disk.diskKey,
-			State:   state,
+			State:   privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
 		}.Build()
 		registrations = append(registrations, registration)
 		registrationByKey[disk.diskKey] = registration
@@ -368,8 +368,14 @@ func validateDiskRegistrationKeys(
 			return fmt.Errorf("ComputeInstance '%s' has registration state for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
+	// Volume IDs from CSI feedback can belong to any declared disk, while
+	// Fulfillment's registration intents belong to the selected subset.
+	disks := make(map[string]bool)
+	for _, input := range diskRegistrationInputs(instance.GetSpec()) {
+		disks[input.key] = true
+	}
 	for diskKey := range volumes {
-		if !required[diskKey] {
+		if !disks[diskKey] {
 			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}

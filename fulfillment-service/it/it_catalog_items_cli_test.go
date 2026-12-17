@@ -92,6 +92,40 @@ var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), func() {
 		Entry("directly from a Template", false),
 	)
 
+	It("shows the boot volume minimum error for both VM launch sources", Label("area:vmaas"), func(ctx context.Context) {
+		home, err := tool.NewCLIHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.RemoveAll(home)).To(Succeed()) })
+		_, stderr, code := tool.LoginCLI(ctx, home, userUsername, usersPassword)
+		Expect(code).To(Equal(0), stderr)
+
+		network := createNetworkFixture(ctx, usersGroup, "")
+		image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+		template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
+		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Published: true,
+			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+				BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+					SizeGib: publicv1.Int32FieldPolicy_builder{Editable: publicv1.EditableInt32Field_builder{}.Build()}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+
+		for _, source := range []struct{ flag, id string }{
+			{flag: "--template", id: template},
+			{flag: "--catalog-item", id: item.GetId()},
+		} {
+			_, stderr, code = tool.RunCLI(ctx, home, "create", "computeinstance", source.flag, source.id,
+				"--name", resourceFixtureName(), "--boot-disk-size", "20", "--network-attachment",
+				"subnet="+network.subnetID+",security-groups="+network.securityGroupID)
+			Expect(code).NotTo(Equal(0), "launch with %s", source.flag)
+			Expect(stderr).To(ContainSubstring("Error: failed to create compute instance: rpc error: code = InvalidArgument desc = "+
+				"This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."), "launch with %s", source.flag)
+		}
+	})
+
 	It("creates a cluster with the CLI from a catalog item and writes a ClusterOrder", Label("area:caas"), func(ctx context.Context) {
 		home, err := tool.NewCLIHomeDir()
 		Expect(err).NotTo(HaveOccurred())

@@ -61,7 +61,7 @@ func (t *task) releaseFinalizerAfterVolumeCleanup(ctx context.Context, release f
 		if err != nil {
 			return t.retryVolumeCleanup(err)
 		}
-		if _, err := diskRegistrationsComplete(instance, prepared); err != nil {
+		if _, _, _, err := diskRegistrationProgress(instance, prepared); err != nil {
 			return t.retryVolumeCleanup(err)
 		}
 

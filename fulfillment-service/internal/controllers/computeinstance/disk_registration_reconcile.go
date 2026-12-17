@@ -577,29 +577,6 @@ func diskRegistrationRequestMatches(volume *privatev1.Volume, request *privatev1
 	return proto.Equal(volume.GetSpec(), expected.GetSpec())
 }
 
-func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, error) {
-	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
-	if err != nil {
-		return false, err
-	}
-	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
-	if err != nil {
-		return false, err
-	}
-	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
-		return false, err
-	}
-	for _, candidate := range prepared {
-		registration := registrations[candidate.diskKey]
-		volume := volumes[candidate.diskKey]
-		if registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED ||
-			volume == nil || volume.GetVolumeId() == "" {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 // diskRegistrationProgress describes only durable registration state. In
 // particular, a transport error is never included in the public condition.
 func diskRegistrationProgress(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, string, string, error) {

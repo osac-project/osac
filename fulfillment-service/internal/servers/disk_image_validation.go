@@ -88,64 +88,25 @@ func resolveDiskImage(
 }
 
 // resolveDiskImageReference finds the image named by a Catalog policy or resource.
-// If acme/apps and shared/apps both have "fedora", {name: "fedora"} prefers acme, while
-// {name: "fedora", tenant: "shared"} selects shared. The legacy shared selector remains
-// supported during the compatibility period. Use project when the selected image is in a
-// different project. An ID selects a caller-visible image directly.
+// An omitted tenant selects the owner tenant. To select a different tenant, set tenant
+// explicitly; use project when the selected image is in a different project. An ID selects
+// a caller-visible image directly, subject to the same tenant check.
 // The image must belong to the owner tenant or selected tenant; callers check its lifecycle
 // and fill the stored reference after this function returns.
 func resolveDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
-	var err error
-	var resolved *privatev1.DiskImage
-	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && !ref.GetShared() && ref.GetProject() == "" {
-		resolved, err = resolveDiskImage(
-			ctx, resourceDao, ref.GetName(), scope.tenant, source,
-		)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		resolved, err = resolveFullResourceReference(
-			ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
-		)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := validateDependencyOwnerScope(scope, resolved.GetMetadata(), ref.GetTenant(), "disk image", source); err != nil {
-		return nil, err
-	}
-	return resolved, nil
+	return resolveFullResourceReference(
+		ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
+	)
 }
 
 // resolveShareLockedDiskImageReference applies the same name and scope rules while holding
 // a shared lock on the selected image until the request transaction ends. This blocks image
 // deletion without conflicting with other readers that hold the subnet lock first.
 func resolveShareLockedDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
-	var err error
-	var resolved *privatev1.DiskImage
-	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && !ref.GetShared() && ref.GetProject() == "" {
-		resolved, err = resolveDiskImage(ctx, resourceDao, ref.GetName(), scope.tenant, source)
-		if err != nil {
-			return nil, err
-		}
-		resolved, err = getShareLockedReferenceResource(ctx, resourceDao, resolved.GetId())
-		if err != nil {
-			return nil, resourceLookupError(err, "disk image", ref.GetName(), source, grpccodes.NotFound)
-		}
-	} else {
-		resolved, err = resolveFullResourceReferenceWithGet(
-			ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
-			getShareLockedReferenceResource[*privatev1.DiskImage],
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := validateDependencyOwnerScope(scope, resolved.GetMetadata(), ref.GetTenant(), "disk image", source); err != nil {
-		return nil, err
-	}
-	return resolved, nil
+	return resolveFullResourceReferenceWithGet(
+		ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.DiskImage],
+	)
 }
 
 // validateResolvedDiskImage validates lifecycle state and returns any deprecation warning for an existing image.
@@ -174,8 +135,8 @@ func validateResolvedDiskImage(diskImage *privatev1.DiskImage, key, source strin
 }
 
 // resolvePreferredDiskImage chooses between visible images with the same name: first the
-// preferred tenant, then shared. If neither owns one, the name remains ambiguous. For example,
-// an admin who can see "fedora" in two unrelated tenants must use an ID rather than that name alone.
+// preferred tenant, then shared. An image in another visible tenant does not satisfy an
+// unqualified reference.
 func resolvePreferredDiskImage(
 	ctx context.Context,
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
@@ -209,6 +170,6 @@ func resolvePreferredDiskImage(
 		}
 	}
 
-	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
-		"there are multiple disk images with identifier or name '%s'%s", name, source)
+	return nil, grpcstatus.Errorf(grpccodes.NotFound,
+		"disk image '%s'%s not found", name, source)
 }

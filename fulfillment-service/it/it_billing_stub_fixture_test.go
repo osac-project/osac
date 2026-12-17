@@ -61,6 +61,7 @@ const (
 	billingStubToken               = "stub-token"
 	billingStubOwner               = "osac.openshift.io/it-billing-stub"
 	billingStubRequestTimeout      = 10 * time.Second
+	billingAPIReadyTimeout         = 2 * time.Minute
 	// billingPollRequestTimeout bounds each call made inside a polling loop, so Eventually can interrupt a stuck
 	// request instead of waiting for the outer spec context.
 	billingPollRequestTimeout = 30 * time.Second
@@ -140,7 +141,7 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 			object, err := billingStubStatus(ctx)
 			return err == nil && object.GetState() == privatev1.BillingProviderState_BILLING_PROVIDER_STATE_NOT_CONFIGURED, nil
 		})
-	}, NodeTimeout(6*time.Minute))
+	}, NodeTimeout(8*time.Minute))
 
 	current := &appsv1.Deployment{}
 	Expect(kube.Get(ctx, patch.target.key(), current)).To(Succeed())
@@ -384,7 +385,7 @@ func readBillingDeployment(ctx context.Context, kube crclient.Client, target bil
 // healthy. Capabilities.Get is also the integration tool's gRPC readiness probe.
 func waitBillingAPIsReady(ctx context.Context) {
 	GinkgoHelper()
-	readyCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	readyCtx, cancel := context.WithTimeout(ctx, billingAPIReadyTimeout)
 	defer cancel()
 	public := publicv1.NewCapabilitiesClient(tool.ExternalView().AdminConn())
 	private := privatev1.NewCapabilitiesClient(tool.InternalView().AdminConn())
@@ -475,7 +476,7 @@ func waitBillingAPIsReady(ctx context.Context) {
 		}
 		consecutive++
 		g.Expect(consecutive).To(BeNumerically(">=", billingIngressRefreshProbes))
-	}, time.Minute, time.Second).Should(Succeed())
+	}, billingAPIReadyTimeout, time.Second).Should(Succeed())
 	fmt.Fprintf(os.Stdout, "billing-stub-gate spec=%q elapsed=%s\n", CurrentSpecReport().FullText(),
 		time.Since(started).Round(time.Millisecond))
 }

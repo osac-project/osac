@@ -61,7 +61,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 				Id: id, Title: id, Metadata: privatev1.Metadata_builder{Name: id, Tenant: testTenant}.Build(),
 				Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: baremetalTemplate}.Build(),
 				Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
-					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{Locked: privatev1.DiskImageReference_builder{Id: image, Shared: true}.Build()}.Build(),
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{Locked: privatev1.DiskImageReference_builder{Id: image, Tenant: auth.SharedTenant}.Build()}.Build(),
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
@@ -95,7 +95,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 						Metadata: privatev1.Metadata_builder{Name: "image-cycle-catalog", Tenant: testTenant}.Build(), Title: "Image cycle catalog",
 						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "image-cycle-template"}.Build(),
 						Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
-							DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{Locked: privatev1.DiskImageReference_builder{Id: otherImage, Shared: true}.Build()}.Build(),
+							DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{Locked: privatev1.DiskImageReference_builder{Id: otherImage, Tenant: auth.SharedTenant}.Build()}.Build(),
 							NetworkAttachments: privatev1.ComputeNetworkAttachmentListFieldPolicy_builder{Locked: privatev1.ComputeNetworkAttachmentList_builder{Items: []*privatev1.ComputeNetworkAttachment{
 								privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: fixture.network.subnetID}.Build()}.Build(),
 							}}.Build()}.Build(),

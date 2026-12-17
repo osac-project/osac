@@ -216,7 +216,7 @@ func validateClusterCatalogItemVersionPolicy(
 		if ref == nil {
 			return nil, nil
 		}
-		resolved, resolveErr := resolveLockedFullResourceReference(ctx, clusterVersionsDao, scope, ref,
+		resolved, resolveErr := resolveLockedCatalogItemReference(ctx, clusterVersionsDao, scope, ref,
 			"cluster version", " in fields.version", grpccodes.InvalidArgument)
 		if resolveErr != nil {
 			return nil, resolveErr
@@ -411,7 +411,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
 			ref := node.GetVirtualMachine().GetInstanceType()
 			// OSAC-8315: share this lock with VM writes, which may lock networking afterward.
-			resolved, err := resolveFullResourceReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
+			resolved, err := resolveCatalogItemReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
 				"instance type", " in "+field, grpccodes.InvalidArgument, getShareLockedReferenceResource[*privatev1.InstanceType])
 			if err != nil {
 				return err
@@ -424,7 +424,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 		}
 		field := "fields.node_sets." + name + ".bare_metal.instance_type"
 		ref := node.GetBareMetal().GetInstanceType()
-		resolved, err := resolveLockedFullResourceReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
+		resolved, err := resolveLockedCatalogItemReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
 			"bare metal instance type", " in "+field, grpccodes.InvalidArgument)
 		if err != nil {
 			return err

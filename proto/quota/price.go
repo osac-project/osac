@@ -30,13 +30,10 @@ import (
 // annotation maps, such as a storage tier, fails the price, so callers must resolve
 // such references before the price runs and store both the id and the name.
 type TypeLookup interface {
-	// Type returns the message of the named kind of type the key points at, or nil when
-	// the lookup doesn't know it. A key is a reference's id when set, else its name:
-	// references are id-or-name with id winning, the way RefKeyStr reads them
-	// (fulfillment-service/internal/controllers/references.go). The tenant and project
-	// are the reference's own selectors when it carries them: the lookup resolves the
-	// row the reference points at, not any row of the same name.
-	Type(kind, key, tenant, project string) protoreflect.Message
+	// Type returns the message of the named kind of type the reference points at, or nil
+	// when the lookup doesn't know it. IDs take precedence over names. A reference's tenant
+	// selects the tenant for both lookups; project selects only name lookups.
+	Type(kind, id, name, tenant, project string) protoreflect.Message
 }
 
 // referenceScope reads a reference's own tenant and project selectors, which a full
@@ -297,17 +294,17 @@ func throughDimensions(
 	byName map[string]*Kind,
 	uncreated map[string]bool,
 ) (map[string]int64, error) {
-	key, err := referenceKey(reference)
+	id, name, err := referenceIDAndName(reference)
 	if err != nil {
-		if key == "" {
+		if id == "" && name == "" {
 			return map[string]int64{}, nil
 		}
 		return nil, fmt.Errorf("field '%s': %w", field.Path, err)
 	}
 	refTenant, refProject := referenceScope(reference)
-	typed := types.Type(field.Through, key, refTenant, refProject)
+	typed := types.Type(field.Through, id, name, refTenant, refProject)
 	if typed == nil {
-		return nil, fmt.Errorf("field '%s': no '%s' matches '%s'", field.Path, field.Through, key)
+		return nil, fmt.Errorf("field '%s': no '%s' matches '%s'", field.Path, field.Through, referenceKey(id, name))
 	}
 	if shortName(typed.Descriptor().FullName()) != field.Through {
 		return nil, fmt.Errorf(
@@ -655,24 +652,29 @@ func resolveDimension(template string, message protoreflect.Message) (string, er
 // the way RefKeyStr resolves references everywhere else in the service
 // (fulfillment-service/internal/controllers/references.go). The lookup resolves the key
 // however it stores its rows.
-func referenceKey(reference protoreflect.Message) (string, error) {
+func referenceIDAndName(reference protoreflect.Message) (id, name string, err error) {
 	if idField := reference.Descriptor().Fields().ByName("id"); idField != nil &&
 		idField.Kind() == protoreflect.StringKind {
-		if id := reference.Get(idField).String(); id != "" {
-			return id, nil
-		}
+		id = reference.Get(idField).String()
 	}
 	nameField := reference.Descriptor().Fields().ByName("name")
 	if nameField == nil || nameField.Kind() != protoreflect.StringKind {
-		return "", fmt.Errorf(
+		return id, "", fmt.Errorf(
 			"reference '%s' has no name", reference.Descriptor().FullName(),
 		)
 	}
-	name := reference.Get(nameField).String()
-	if name == "" {
-		return "", fmt.Errorf("reference '%s' names nothing", reference.Descriptor().FullName())
+	name = reference.Get(nameField).String()
+	if id == "" && name == "" {
+		return "", "", fmt.Errorf("reference '%s' names nothing", reference.Descriptor().FullName())
 	}
-	return name, nil
+	return id, name, nil
+}
+
+func referenceKey(id, name string) string {
+	if id != "" {
+		return id
+	}
+	return name
 }
 
 // referencedName resolves the value of a set path that reads the name of a reference
@@ -706,7 +708,7 @@ func referencedName(
 	// StorageTier from StorageTierReference.
 	kind := strings.TrimSuffix(shortName(message.Descriptor().FullName()), "Reference")
 	refTenant, refProject := referenceScope(message)
-	row := types.Type(kind, id, refTenant, refProject)
+	row := types.Type(kind, id, "", refTenant, refProject)
 	if row == nil {
 		return protoreflect.Value{}, nil, false, fmt.Errorf(
 			"set path '%s' references '%s' '%s', which the lookup doesn't know", path, kind, id,

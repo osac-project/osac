@@ -76,7 +76,10 @@ var _ = Describe("Compute instance type deletion concurrency", func() {
 
 		target := privatev1.InstanceTypeReference_builder{Id: targetID}.Build()
 		if targetByName {
-			target = privatev1.InstanceTypeReference_builder{Name: raceTypeName, Shared: targetShared}.Build()
+			target = privatev1.InstanceTypeReference_builder{Name: raceTypeName}.Build()
+		}
+		if targetShared {
+			target.SetTenant(auth.SharedTenant)
 		}
 		request := startConcurrentRequest(specCtx, func(requestCtx context.Context) (string, error) {
 			response, updateErr := fixture.instances.Update(requestCtx, privatev1.ComputeInstancesUpdateRequest_builder{

@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -481,6 +482,8 @@ var _ = Describe("Create cluster add-on operators", func() {
 		operators := request.GetObject().GetSpec().GetAddOnOperators()
 		Expect(operators).To(HaveLen(2))
 		Expect(operators[0].GetName()).To(Equal("cert-manager"))
+		Expect(operators[0].GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(operators[1].GetName()).To(Equal("gpu-operator"))
+		Expect(operators[1].GetTenant()).To(Equal(auth.SharedTenant))
 	})
 })

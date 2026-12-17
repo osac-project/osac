@@ -391,6 +391,7 @@ class OsacCLI:
         instance_type: str | None = None,
         ssh_key: str | None = None,
         disk_image: str | None = None,
+        disk_image_tenant: str | None = None,
         user_data: str | None = None,
         network_attachments: list[str] | None = None,
         external_ip_attachment: bool = False,
@@ -402,6 +403,8 @@ class OsacCLI:
             args.extend(["--ssh-key", ssh_key])
         if disk_image is not None:
             args.extend(["--disk-image", disk_image])
+            if disk_image_tenant is not None:
+                args.extend(["--set", f"disk_image.tenant={disk_image_tenant}"])
         if user_data is not None:
             args.extend(["--user-data", user_data])
         if external_ip_attachment:

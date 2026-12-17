@@ -173,6 +173,7 @@ type runnerContext struct {
 		pullSecret              string
 		sshKey                  string
 		version                 string
+		versionTenant           string
 		podCIDR                 string
 		serviceCIDR             string
 		networkAttachment       string
@@ -263,6 +264,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		c.args.version = version.GetMetadata().GetName()
+		c.args.versionTenant = version.GetMetadata().GetTenant()
 	}
 
 	if c.args.catalogItem != "" {
@@ -298,6 +300,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		spec := specBuilder.Build()
 		if err := fieldutil.ApplyFields(spec, c.args.setFields); err != nil {
 			return err
+		}
+		if fieldutil.WasFieldSet(c.args.setFields, "version.name") &&
+			!fieldutil.WasFieldSet(c.args.setFields, "version.tenant") && spec.GetVersion() != nil {
+			spec.GetVersion().SetTenant("")
 		}
 		return c.createCluster(ctx, spec)
 	}
@@ -360,7 +366,7 @@ func (c *runnerContext) applyOptionalSpecFields(
 		specBuilder.SshKey = sshKeyRef
 	}
 	if c.args.version != "" {
-		specBuilder.Version = &publicv1.ClusterVersionReference{Name: c.args.version}
+		specBuilder.Version = &publicv1.ClusterVersionReference{Name: c.args.version, Tenant: c.args.versionTenant}
 	}
 	if c.args.podCIDR != "" || c.args.serviceCIDR != "" {
 		networkBuilder := publicv1.ClusterNetwork_builder{}
@@ -391,7 +397,7 @@ func (c *runnerContext) applyOptionalSpecFields(
 				return fmt.Errorf("empty --add-on-operator value")
 			}
 			specBuilder.AddOnOperators = append(specBuilder.AddOnOperators,
-				publicv1.AddOnOperatorReference_builder{Name: operatorName}.Build())
+				publicv1.AddOnOperatorReference_builder{Name: operatorName, Tenant: auth.SharedTenant}.Build())
 		}
 	}
 	return nil
@@ -941,7 +947,7 @@ Example:
 `
 
 const addOnOperatorFlagHelp = `
-_NAME_ - Add-on operator name. The operator must be published to install it on the cluster.
+_NAME_ - Add-on operator name published for shared use on the cluster.
 Can be specified multiple times for multiple operators. Operator dependencies
 are added automatically by the service.
 Example:

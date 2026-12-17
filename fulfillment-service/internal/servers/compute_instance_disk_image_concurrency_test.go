@@ -107,9 +107,9 @@ func newComputeImageRaceFixture() *computeImageRaceFixture {
 }
 
 func (f *computeImageRaceFixture) createVM(requestCtx context.Context, name string, byName bool) (string, error) {
-	imageRef := privatev1.DiskImageReference_builder{Id: imageRaceID}.Build()
+	imageRef := privatev1.DiskImageReference_builder{Id: imageRaceID, Tenant: auth.SharedTenant}.Build()
 	if byName {
-		imageRef = privatev1.DiskImageReference_builder{Name: imageRaceName}.Build()
+		imageRef = privatev1.DiskImageReference_builder{Name: imageRaceName, Tenant: auth.SharedTenant}.Build()
 	}
 	response, err := f.instances.Create(requestCtx, privatev1.ComputeInstancesCreateRequest_builder{
 		Object: privatev1.ComputeInstance_builder{
@@ -398,7 +398,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: catalogTemplateID}.Build(),
 						Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
 							DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
-								Locked: privatev1.DiskImageReference_builder{Id: imageRaceID}.Build(),
+								Locked: privatev1.DiskImageReference_builder{Id: imageRaceID, Tenant: auth.SharedTenant}.Build(),
 							}.Build(),
 							NetworkAttachments: privatev1.ComputeNetworkAttachmentListFieldPolicy_builder{
 								Locked: privatev1.ComputeNetworkAttachmentList_builder{

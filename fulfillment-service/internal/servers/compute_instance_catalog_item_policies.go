@@ -176,7 +176,7 @@ func validateComputeInstanceCatalogItemInstanceTypePolicy(
 		ref = state.lockedValue
 	}
 	// OSAC-8315: share this lock with VM writes, which lock networking in the opposite order.
-	resolved, err := resolveFullResourceReferenceWithGet(ctx, resourceDao, scope, ref,
+	resolved, err := resolveCatalogItemReferenceWithGet(ctx, resourceDao, scope, ref,
 		"instance type", " in fields.instance_type", grpccodes.NotFound, getShareLockedReferenceResource[*privatev1.InstanceType])
 	if err != nil {
 		return nil, err

@@ -215,7 +215,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 			Id: "default-type", Tenant: "shared",
 		}.Build()
 		create.Spec.Template = privatev1.BareMetalInstanceTemplateReference_builder{Id: "caas-worker-template"}.Build()
-		create.Spec.DiskImage = privatev1.DiskImageReference_builder{Id: "caas-worker-disk-image"}.Build()
+		create.Spec.DiskImage = privatev1.DiskImageReference_builder{Id: "caas-worker-disk-image", Tenant: "shared"}.Build()
 		create.Spec.UserDataSource = privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build()
 		response, err := server.Create(controllerContext(ctx), privatev1.BareMetalInstancesCreateRequest_builder{
 			Object: create,
@@ -290,7 +290,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "standalone-template"}.Build(),
 					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "standalone-type", Tenant: "shared"}.Build(),
-					DiskImage:    privatev1.DiskImageReference_builder{Id: "standalone-disk-image"}.Build(),
+					DiskImage:    privatev1.DiskImageReference_builder{Id: "standalone-disk-image", Tenant: "shared"}.Build(),
 					UserDataSource: privatev1.UserDataSource_builder{
 						Inline: new("#cloud-config"),
 					}.Build(),

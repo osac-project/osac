@@ -140,7 +140,7 @@ if "-w" in args:
                 self.assertEqual(disk["spec"]["architecture"], ["ARCHITECTURE_ARM64"] if mac else ["ARCHITECTURE_AMD64", "ARCHITECTURE_ARM64"])
                 self.assertEqual(posts["compute_instance_templates"]["spec_defaults"]["disk_image"], {"name": name})
                 self.assertEqual(posts["compute_instance_catalog_items"]["fields"]["disk_image"], {
-                    "editable": {"default_value": {"name": name, "shared": True}},
+                    "editable": {"default_value": {"name": name, "tenant": "shared"}},
                 })
 
     def test_rerun_updates_only_catalog_disk_default_with_version_lock(self):
@@ -154,7 +154,7 @@ if "-w" in args:
         self.assertEqual(patches[0]["payload"], {
             "metadata": {"version": "9"},
             "fields": {"disk_image": {"editable": {"default_value": {
-                "name": "fedora-mac-arm64", "shared": True,
+                "name": "fedora-mac-arm64", "tenant": "shared",
             }}}},
         })
         self.assertNotIn("test-token", result.stdout + result.stderr)

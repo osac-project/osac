@@ -92,7 +92,7 @@ spec:
               {{ .diskImage.name | replace "'" "'\"'\"'" | squote }} \
               {{ dict "metadata" (dict "name" .diskImage.name "tenant" "shared") "spec" $diskSpec
                 | toJson | replace "'" "'\"'\"'" | squote }}
-            {{- $_ := set $spec "disk_image" (dict "name" .diskImage.name "shared" true) }}
+            {{- $_ := set $spec "disk_image" (dict "name" .diskImage.name "tenant" "shared") }}
             {{- end }}
             create_resource cluster_versions \
               {{ .version | replace "'" "'\"'\"'" | squote }} \

@@ -48,10 +48,12 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 			Expect(request.GetObject().GetMetadata().GetProject()).To(BeEmpty())
 			Expect(request.GetObject().GetSpec().GetStorageTier()).To(Equal("vm-boot"))
 			Expect(request.GetObject().GetSpec().GetSizeGib()).To(Equal(int64(40)))
+			Expect(request.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(diskRegistrationTestID))
 			Expect(request.GetObject().GetSpec().GetTopology().GetSegments()).To(Equal(map[string]string{
 				"osac.io/node": "osac-volume-registration-pending",
 			}))
 			volume := registrationTestVolume(request, "volume-boot", "system")
+			volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			return privatev1.VolumesCreateResponse_builder{Object: volume}.Build(), nil
 		}
 
@@ -328,6 +330,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				preparedDiskRegistrationForTest().request,
 			)))
 			volume := registrationTestVolume(request, "volume-existing", "system")
+			volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			return registrationTestListResponse([]*privatev1.Volume{volume}, 1), nil
 		}
 
@@ -385,6 +388,12 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		Entry("mismatched spec", func(volumes *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
 			return oneRegistrationVolumeResponse(func(volume *privatev1.Volume) {
 				volume.GetSpec().SetSizeGib(99)
+			})
+		}, false),
+		Entry("wrong ComputeInstance owner", func(_ *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			return oneRegistrationVolumeResponse(func(volume *privatev1.Volume) {
+				volume.GetSpec().GetComputeInstance().SetId("other-compute-instance")
+				volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			})
 		}, false),
 		Entry("mismatched topology", func(_ *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {

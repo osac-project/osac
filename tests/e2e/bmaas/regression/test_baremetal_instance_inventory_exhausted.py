@@ -22,7 +22,7 @@ from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-pytestmark = pytest.mark.serial
+pytestmark = [pytest.mark.regression, pytest.mark.requires_bmaas]
 
 logger = logging.getLogger(__name__)
 

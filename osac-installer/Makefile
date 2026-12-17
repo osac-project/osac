@@ -1800,6 +1800,28 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		helm template osac $(OSAC_CHART) \
 			--values $(OSAC_CHART)/ci/default-values.yaml > "$$default_operator_render"; \
 		! rg -q 'name: OSAC_VENDOR_CONTROLLERS' "$$default_operator_render"; \
+		assert_vendor_routes() { \
+			expected="$$1"; shift; \
+			helm template osac $(OSAC_CHART) --values $(OSAC_CHART)/ci/default-values.yaml \
+				--show-only charts/operator/templates/deployment.yaml "$$@" > "$$custom_render"; \
+			actual="$$(uv run --project .. python -c 'import sys, yaml; \
+				pod = yaml.safe_load(sys.stdin)["spec"]["template"]["spec"]; \
+				env = [e for c in pod["containers"] for e in c.get("env") or []]; \
+				print(next((e["value"] for e in env \
+					if e["name"] == "OSAC_VENDOR_CONTROLLERS"), ""))' < "$$custom_render")"; \
+			if [ "$$actual" != "$$expected" ]; then \
+				printf 'Expected vendor routes "%s", got "%s"\n' "$$expected" "$$actual" >&2; exit 1; \
+			fi; \
+		}; \
+		assert_vendor_routes 'lvms=none' --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true; \
+		assert_vendor_routes 'lvms=none,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=nfs.example.svc:1' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=nfs.example.svc:1; \
+		assert_vendor_routes '' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=null; \
 		test "$$(rg -c '^  OSAC_FULFILLMENT_ENDPOINT:' "$$default_operator_render")" -eq 1; \
 		assert_helm_failure 'operator[./]vendorControllers[./]lvms' \
 			helm template osac $(OSAC_CHART) \
@@ -1869,6 +1891,7 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--show-only templates/controller-deployment.yaml \
 			--set controller.clusterID=ci-cluster-id)"; \
 		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
+		rg -Fq -- '--tenant=ci-tenant' <<< "$$hub_render"; \
 		nfs_values="--set namespace=osac-csi --set mode=guestNode \
 			--set vendors.vast.enabled=true \
 			--set vendors.vast.protocols.nfs.enabled=true \
@@ -2008,6 +2031,7 @@ helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-ne
 .PHONY: helm-networking-test
 helm-networking-test: helm-deps ## Test global.networking values, validation, and networking manifests
 	uv run --project .. python scripts/test-networking-values.py
+	uv run --project .. python -m pytest -q scripts/test-caas-dns-settings.py
 	python3 scripts/test_it_networking_checks.py
 	uv run --with ansible-core --project .. python scripts/test-networking-provisioning-overlay.py
 

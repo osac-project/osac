@@ -598,15 +598,15 @@ func getComputeInstanceAtVersion(
 	return current, nil
 }
 
-// nextComputeInstanceRestartRequestedAt creates a restart signal later than the persisted signal.
+// nextComputeInstanceRestartRequestedAt advances past both the request and its acknowledgment,
+// which can still exist after Stop withdraws the request.
 func nextComputeInstanceRestartRequestedAt(
-	now time.Time, previous *timestamppb.Timestamp,
+	now time.Time, requested, acknowledged *timestamppb.Timestamp,
 ) *timestamppb.Timestamp {
 	next := now.UTC().Truncate(time.Second)
-	if previous != nil {
-		previousSecond := previous.AsTime().UTC().Truncate(time.Second)
-		if !next.After(previousSecond) {
-			next = previousSecond.Add(time.Second)
+	for _, previous := range []*timestamppb.Timestamp{requested, acknowledged} {
+		if previous != nil && !next.After(previous.AsTime()) {
+			next = previous.AsTime().UTC().Truncate(time.Second).Add(time.Second)
 		}
 	}
 	return timestamppb.New(next)
@@ -718,7 +718,7 @@ func handleRestartComputeInstance(
 		}
 
 		restartRequestedAt := nextComputeInstanceRestartRequestedAt(
-			time.Now().UTC(), current.GetSpec().GetRestartRequestedAt(),
+			time.Now(), current.GetSpec().GetRestartRequestedAt(), current.GetStatus().GetLastRestartedAt(),
 		)
 		response, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
 			Object: publicv1.ComputeInstance_builder{
@@ -732,6 +732,14 @@ func handleRestartComputeInstance(
 			Lock:       true,
 		}.Build())
 		if err != nil {
+			if status.Code(err) == codes.FailedPrecondition {
+				envelope := newToolError("conflict", "FailedPrecondition",
+					"The restart conflicts with the current compute instance state.", false)
+				envelope.Details = []string{
+					"If the desired run strategy is HALTED, start the instance before requesting a restart.",
+				}
+				return nil, RestartComputeInstanceOutput{}, envelope
+			}
 			return nil, RestartComputeInstanceOutput{}, safeComputeInstanceUpdateError(err)
 		}
 		updated := response.GetObject()

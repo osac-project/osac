@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -590,6 +591,55 @@ func TestDeleteVolumeVendorError(t *testing.T) {
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
 	}); err == nil {
 		t.Fatalf("expected vendor error to propagate, got nil")
+	}
+}
+
+// closedLocalEndpoint returns a loopback address nothing listens on.
+func closedLocalEndpoint(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	endpoint := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return endpoint
+}
+
+// An unreachable controller must surface as a plain Go error on every vendor
+// call, never as a gRPC status that reads like an answer from the vendor.
+func TestUnreachableVendorControllerIsAKnownFailure(t *testing.T) {
+	p, _ := newProvisionerWithEndpoints(t, &fakeCSIClient{}, fullSecret(),
+		map[string]string{"vast": closedLocalEndpoint(t)})
+	p.dial = dialVendorController
+	_, createErr := p.CreateVolume(t.Context(), blockCreateReq())
+	calls := map[string]error{
+		"CreateVolume": createErr,
+		"DeleteVolume": p.DeleteVolume(t.Context(), VendorDeleteVolumeRequest{
+			VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		}),
+		"CheckReachable": p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock),
+	}
+	for name, err := range calls {
+		if !errors.Is(err, ErrVendorControllerUnreachable) {
+			t.Errorf("%s: expected ErrVendorControllerUnreachable, got %v", name, err)
+		}
+		if _, isStatus := grpcstatus.FromError(err); isStatus {
+			t.Errorf("%s: an unreachable controller must not be reported as a gRPC status: %v", name, err)
+		}
+	}
+}
+
+func TestCheckReachableReportsMissingRoute(t *testing.T) {
+	p, _ := newProvisioner(t, &fakeCSIClient{}, fullSecret())
+	err := p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolNFS)
+	if !errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+		t.Fatalf("expected a missing-route error, got %v", err)
+	}
+	if err := p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock); err != nil {
+		t.Fatalf("expected a reachable controller, got %v", err)
 	}
 }
 

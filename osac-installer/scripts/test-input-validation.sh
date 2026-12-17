@@ -1456,6 +1456,36 @@ render_success maas-with-vmaas-without-caas \
   --set global.services.bmaas.enabled=false \
   --set global.services.maas.enabled=true
 
+# CaaS base domains: both empty keeps the playbook defaults. The shipped
+# caas-ci and full-ci profiles rely on that and patch the real domain into
+# the cluster-fulfillment ConfigMap after install, so the gate must not
+# require the values. An equal pair renders; a mismatched or half-set pair
+# breaks HostedCluster certificates and endpoint DNS and is rejected.
+render_success caas-domains-unset \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true
+
+render_success caas-domains-equal \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
+  --set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=clusters.example.test
+
+render_failure_matching \
+  caas-domains-mismatch \
+  'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
+  --set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=other.example.test
+
+render_failure_matching \
+  caas-domains-half-set \
+  'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test
+
 # Retry counts and POSIX IDs accept zero (no retries, root) but never
 # negative values. Minimum-constraint wording differs across Helm
 # versions: 3.18 prints "Must be greater than or equal to 0" while 3.22

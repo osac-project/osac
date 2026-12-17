@@ -55,7 +55,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 	}
 
 	It("preserves a populated ExternalIP across the upgrade", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 177)).To(Succeed())
+		Expect(tool.Migrate(ctx, 178)).To(Succeed())
 		seedPopulatedExternalIP(ctx)
 
 		beforeID, beforeTenant, beforeVersion, beforeData := snapshotExternalIP(ctx)
@@ -63,7 +63,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 		Expect(beforeTenant).To(Equal("system"))
 		Expect(beforeData).To(ContainSubstring("192.0.2.10"))
 
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 179)).To(Succeed())
 
 		afterID, afterTenant, afterVersion, afterData := snapshotExternalIP(ctx)
 		Expect(afterID).To(Equal(beforeID))
@@ -78,7 +78,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 	})
 
 	It("creates the external IP DNS claims table and its indexes", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 179)).To(Succeed())
 
 		for _, column := range []string{"id", "claim_key", "allocation_id", "tenant", "creation_timestamp"} {
 			var nullable string
@@ -118,7 +118,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 
 	DescribeTable("rejects DNS claim uniqueness collisions on the normalized key",
 		func(ctx context.Context, winnerKey, variantKey string) {
-			Expect(tool.Migrate(ctx, 178)).To(Succeed())
+			Expect(tool.Migrate(ctx, 179)).To(Succeed())
 
 			Expect(insertClaim(ctx, "claim-winner", winnerKey,
 				"eip-winner", "tenant-winner")).To(Succeed())
@@ -149,7 +149,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 	)
 
 	It("allows distinct DNS claim keys to coexist", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 179)).To(Succeed())
 
 		Expect(insertClaim(ctx, "claim-first", "payments.k4m7s.access.example.com",
 			"eip-first", "tenant-first")).To(Succeed())
@@ -162,7 +162,7 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 	})
 
 	It("frees a DNS claim key once its live claim row is removed", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 179)).To(Succeed())
 
 		Expect(insertClaim(ctx, "claim-live", "payments.k4m7s.access.example.com",
 			"eip-live", "tenant-live")).To(Succeed())

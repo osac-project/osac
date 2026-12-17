@@ -213,19 +213,6 @@ func (r *StorageReconciler) Reconcile(ctx context.Context, req mcreconcile.Reque
 	var err error
 	if tenant.ObjectMeta.DeletionTimestamp.IsZero() {
 		res, err = r.handleUpdate(ctx, tenant)
-		// SecretsService does not provide Kubernetes watch events to this
-		// controller. Poll while delegated VAST NFS preparation is missing so a
-		// newly created or corrected bundle is observed without an unrelated
-		// catalog change.
-		if err == nil && res.RequeueAfter <= 0 {
-			condition := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
-			if condition != nil && condition.Status == metav1.ConditionFalse && condition.Reason == tenantReasonVASTNFSPreparationNotReady {
-				res.RequeueAfter = r.StatusPollInterval
-				if res.RequeueAfter <= 0 {
-					res.RequeueAfter = 30 * time.Second
-				}
-			}
-		}
 	} else {
 		res, err = r.handleDelete(ctx, tenant)
 	}
@@ -425,7 +412,7 @@ func (r *StorageReconciler) handleBackendReadinessWithVASTNFS(
 
 // handleUpdate reconciles Tenant storage readiness and provisioning across the
 // VMaaS target cluster and any CaaS ClusterOrders owned by the Tenant.
-func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.Tenant) (ctrl.Result, error) {
+func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.Tenant) (result ctrl.Result, resultErr error) {
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
@@ -481,6 +468,11 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	vastNFSPreparations := resolveTenantVASTNFSPreparations(
 		ctx, tenantName, osacTiers, r.BackendsClient, r.VASTNFSSecretsClient,
 	)
+	defer func() {
+		if resultErr == nil {
+			result = r.pollVASTNFSPreparations(result, vastNFSPreparations)
+		}
+	}()
 	vmaasTiers := tiersWithoutDelegatedVASTNFS(osacTiers, vastNFSPreparations.DelegatedBackends)
 	caasTiers := tiersWithReadyVASTNFSPreparation(osacTiers, vastNFSPreparations.UnreadyBackends)
 	vmaasCtx := withStorageCatalogForTiers(
@@ -594,6 +586,20 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	// A cluster that waits or fails must not hold back the Tenant's own storage.
 	vmaasResult, vmaasErr = r.pollOrRetryVMaaSStorage(ctx, vmaasCtx, tenant, hubSecretReady, hasMissingTiers)
 	return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
+}
+
+// pollVASTNFSPreparations requeues the Tenant while it uses a VAST NFS backend
+// whose preparation is in SecretsService. SecretsService sends no events, so only
+// a poll notices that a preparation was created, corrected or deleted.
+func (r *StorageReconciler) pollVASTNFSPreparations(result ctrl.Result, preparations *tenantVASTNFSPreparationResolution) ctrl.Result {
+	if len(preparations.DelegatedBackends) == 0 {
+		return result
+	}
+	interval := r.StatusPollInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	return mergeReconcileResult(result, ctrl.Result{RequeueAfter: interval})
 }
 
 // pollOrRetryVMaaSStorage follows the Tenant's running class job, or retries

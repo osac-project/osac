@@ -122,21 +122,21 @@ var _ = Describe("Native resource cleanup observations", func() {
 		Entry("foreign Secret", &corev1.Secret{}, "working", false, false),
 		Entry("native Route", &routev1.Route{}, "working", true, true),
 		Entry("foreign Route", &routev1.Route{}, "working", false, false),
-		Entry("ownerless NodePool Secret", &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Entry("ownerless NodePool Secret", &corev1.Secret{
 			Annotations: map[string]string{"hypershift.openshift.io/nodePool": "hub/workers"},
-		}}, "working", false, true),
-		Entry("foreign owner API version", &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		}, "working", false, true),
+		Entry("foreign owner API version", &corev1.Secret{
 			OwnerReferences: []metav1.OwnerReference{
 				{APIVersion: "foreign.example/v1", Kind: "HostedControlPlane", Name: "cluster", UID: "hcp"},
 			},
-		}}, "working", false, false),
-		Entry("incomplete owner identity", &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		}, "working", false, false),
+		Entry("incomplete owner identity", &corev1.Secret{
 			OwnerReferences: []metav1.OwnerReference{
 				{APIVersion: hypershiftv1.GroupVersion.String(), Kind: "HostedControlPlane", Name: "cluster"},
 			},
-		}}, "working", false, false),
-		Entry("marker-only Service", &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		}, "working", false, false),
+		Entry("marker-only Service", &corev1.Service{
 			Labels: map[string]string{"app.kubernetes.io/managed-by": "osac-provider-simulator"},
-		}}, "working", false, false),
+		}, "working", false, false),
 	)
 })

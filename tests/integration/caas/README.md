@@ -11,7 +11,7 @@ connectivity, or billing correctness.
 
 ## Set up
 
-You need Go 1.26.10, Helm 3, Kind, a container runtime, `kubectl`, and `jq`,
+You need Go 1.27.4, Helm 3, Kind, a container runtime, `kubectl`, and `jq`,
 plus Git, Make, Bash, and Python 3. The examples use rootless Podman. See the
 [installer prerequisites](../../../osac-installer/README.md#prerequisites--setup)
 for additional host and installation requirements.

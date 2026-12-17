@@ -244,6 +244,23 @@ func TestGetAndDeleteVolumeMapIDs(t *testing.T) {
 	}
 }
 
+func TestGetVolumeMapsTenant(t *testing.T) {
+	vol := newTestVolume("vol-8", "pvc-t", privatev1.VolumeState_VOLUME_STATE_AVAILABLE,
+		"b", "vendor-8", privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK, 1)
+	vol.GetMetadata().SetTenant("acme")
+	getResp := &privatev1.VolumesGetResponse{}
+	getResp.SetObject(vol)
+	c := &grpcVolumeClient{client: &fakeVolumesClient{getResp: getResp}}
+
+	info, err := c.GetVolume(context.Background(), "vol-8")
+	if err != nil {
+		t.Fatalf("GetVolume error: %v", err)
+	}
+	if info.Tenant != "acme" {
+		t.Errorf("info.Tenant = %q, want acme", info.Tenant)
+	}
+}
+
 func TestGetVolumePropagatesNotFound(t *testing.T) {
 	fake := &fakeVolumesClient{getErr: status.Error(codes.NotFound, "missing")}
 	c := &grpcVolumeClient{client: fake}

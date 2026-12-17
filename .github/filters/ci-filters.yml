@@ -532,6 +532,14 @@ code:
 ui:
   - '{osac-ui/**,.github/workflows/tests.yml,.github/ci-tests.yml,.github/workflows/osac-ui-generated-types.yaml,.github/workflows/osac-ui-lint.yaml,.github/workflows/osac-ui-typecheck.yaml}'
 
+# Gates osac-ui-e2e-container.yaml, the startup check of the UI E2E runner image. The image's Containerfile and build
+# context are under osac-ui/, so a change outside these paths produces the same image. Markdown and docs cannot reach
+# the build. A change to the workflow itself is covered by `ci-config`, which runs every check.
+ui-e2e-container:
+  - '{osac-ui/**,.github/workflows/osac-ui-e2e-container.yaml}'
+  - '!**/*.md'
+  - '!**/docs/**'
+
 helm-osac-operator:
   - '{osac-operator/api/**,osac-operator/charts/**,osac-operator/config/crd/bases/**,osac-operator/hack/sync-helm-crds.py,osac-operator/Makefile,.github/workflows/helm-lint.yaml}'
 helm-bare-metal-fulfillment-operator:

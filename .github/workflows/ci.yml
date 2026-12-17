@@ -220,7 +220,8 @@ jobs:
       # Both builds use the same Containerfile. The integration build is counted by CI.
       build_image: ${{ needs.plan.outputs.bmf_tests == '[]' }}
 
-  # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. Its unit tests run in the matrix below.
+  # osac-ui: generated types, lint (the UI and its Go proxy), typecheck, and the startup check of the UI E2E runner
+  # image. Its unit tests run in the matrix below.
   osac-ui-generated-types:
     name: osac-ui generated types
     needs: plan
@@ -244,6 +245,15 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/osac-ui-typecheck.yaml
+
+  # The UI E2E runner image still builds and starts. It runs no flow and needs no deployment; see the workflow.
+  osac-ui-e2e-container:
+    name: osac-ui E2E container
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|ui-e2e-container|')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/osac-ui-e2e-container.yaml
 
   # One job per selected test run, including its repetition and Fulfillment group; BMF is handled below.
   # A suite that is not selected has no job on the pull request.
@@ -304,6 +314,7 @@ jobs:
       - osac-ui-generated-types
       - osac-ui-lint
       - osac-ui-typecheck
+      - osac-ui-e2e-container
       - tests
       - bmf-tests
     runs-on: ubuntu-latest

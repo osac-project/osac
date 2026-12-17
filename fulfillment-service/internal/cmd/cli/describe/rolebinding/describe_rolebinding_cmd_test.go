@@ -18,6 +18,7 @@ package rolebinding
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -56,4 +57,20 @@ func TestRenderRoleBinding(t *testing.T) {
 		MatchRegexp(`(?m)^State: +FAILED$`),
 		MatchRegexp(`(?m)^Message: +Binding could not be applied Try again$`),
 	))
+}
+
+func TestRenderRoleBindingReturnsFlushError(t *testing.T) {
+	g := NewWithT(t)
+	writeErr := errors.New("write failed")
+	binding := publicv1.RoleBinding_builder{}.Build()
+
+	g.Expect(renderBinding(failingWriter{err: writeErr}, binding)).To(MatchError(writeErr))
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, w.err
 }

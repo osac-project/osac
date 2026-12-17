@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 	"unicode"
 
 	"github.com/spf13/cobra"
@@ -78,7 +77,6 @@ func run(cmd *cobra.Command, args []string) error {
 }
 
 func renderBinding(w io.Writer, binding *publicv1.RoleBinding) error {
-	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	metadata := binding.GetMetadata()
 	spec := binding.GetSpec()
 	status := binding.GetStatus()
@@ -93,16 +91,17 @@ func renderBinding(w io.Writer, binding *publicv1.RoleBinding) error {
 		serviceAccounts = append(serviceAccounts, formatReference(account.GetName(), account.GetId()))
 	}
 
-	fmt.Fprintf(writer, "ID:\t%s\n", displayValue(binding.GetId()))
-	fmt.Fprintf(writer, "Name:\t%s\n", displayValue(metadata.GetName()))
-	fmt.Fprintf(writer, "Tenant:\t%s\n", displayValue(metadata.GetTenant()))
-	fmt.Fprintf(writer, "Project:\t%s\n", displayValue(metadata.GetProject()))
-	fmt.Fprintf(writer, "Role:\t%s\n", displayValue(formatReference(spec.GetRole().GetName(), spec.GetRole().GetId())))
-	fmt.Fprintf(writer, "Users:\t%s\n", displayValue(strings.Join(users, ", ")))
-	fmt.Fprintf(writer, "Service accounts:\t%s\n", displayValue(strings.Join(serviceAccounts, ", ")))
-	fmt.Fprintf(writer, "State:\t%s\n", state)
-	fmt.Fprintf(writer, "Message:\t%s\n", displayValue(status.GetMessage()))
-	return writer.Flush()
+	return terminal.WriteTable(w, []string{
+		"ID:\t" + displayValue(binding.GetId()),
+		"Name:\t" + displayValue(metadata.GetName()),
+		"Tenant:\t" + displayValue(metadata.GetTenant()),
+		"Project:\t" + displayValue(metadata.GetProject()),
+		"Role:\t" + displayValue(formatReference(spec.GetRole().GetName(), spec.GetRole().GetId())),
+		"Users:\t" + displayValue(strings.Join(users, ", ")),
+		"Service accounts:\t" + displayValue(strings.Join(serviceAccounts, ", ")),
+		"State:\t" + state,
+		"Message:\t" + displayValue(status.GetMessage()),
+	})
 }
 
 func formatReference(name, id string) string {

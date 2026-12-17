@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package role
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -37,5 +38,28 @@ func TestRenderRoleSanitizesText(t *testing.T) {
 		MatchRegexp(`(?m)^Title: +VM \[2J Reader$`),
 		MatchRegexp(`(?m)^Message: +Status message$`),
 		ContainSubstring("First line\nSecond  line\n"),
+		ContainSubstring("\nPermissions:\n  (none)\n"),
 	))
+}
+
+func TestRenderRoleStopsOnWriteError(t *testing.T) {
+	g := NewWithT(t)
+	writeErr := errors.New("write failed")
+	output := &failOnceWriter{err: writeErr}
+
+	g.Expect(renderRole(output, publicv1.Role_builder{}.Build())).To(MatchError(writeErr))
+	g.Expect(output.writes).To(Equal(1))
+}
+
+type failOnceWriter struct {
+	err    error
+	writes int
+}
+
+func (w *failOnceWriter) Write(data []byte) (int, error) {
+	w.writes++
+	if w.writes == 1 {
+		return 0, w.err
+	}
+	return len(data), nil
 }

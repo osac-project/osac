@@ -18,7 +18,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"text/tabwriter"
 	"unicode"
 
 	"github.com/spf13/cobra"
@@ -81,29 +80,31 @@ func run(cmd *cobra.Command, args []string) error {
 }
 
 func renderRole(output io.Writer, role *publicv1.Role) error {
-	writer := tabwriter.NewWriter(output, 0, 0, 2, ' ', 0)
 	metadata, spec, status := role.GetMetadata(), role.GetSpec(), role.GetStatus()
-	fmt.Fprintf(writer, "ID:\t%s\n", sanitizeText(role.GetId(), false))
-	fmt.Fprintf(writer, "Name:\t%s\n", sanitizeText(metadata.GetName(), false))
-	fmt.Fprintf(writer, "Tenant:\t%s\n", sanitizeText(metadata.GetTenant(), false))
-	fmt.Fprintf(writer, "Title:\t%s\n", sanitizeText(spec.GetTitle(), false))
 	state := strings.TrimPrefix(status.GetState().String(), "ROLE_STATE_")
-	fmt.Fprintf(writer, "State:\t%s\n", state)
+	lines := []string{
+		"ID:\t" + sanitizeText(role.GetId(), false),
+		"Name:\t" + sanitizeText(metadata.GetName(), false),
+		"Tenant:\t" + sanitizeText(metadata.GetTenant(), false),
+		"Title:\t" + sanitizeText(spec.GetTitle(), false),
+		"State:\t" + state,
+	}
 	if message := status.GetMessage(); message != "" {
-		fmt.Fprintf(writer, "Message:\t%s\n", sanitizeText(message, false))
+		lines = append(lines, "Message:\t"+sanitizeText(message, false))
 	}
 	if description := spec.GetDescription(); description != "" {
-		fmt.Fprintf(writer, "\nDescription:\n%s\n", sanitizeText(description, true))
+		lines = append(lines, "", "Description:", sanitizeText(description, true))
 	}
-	fmt.Fprintln(writer, "\nPermissions:")
+	lines = append(lines, "", "Permissions:")
 	if len(spec.GetPermissions()) == 0 {
-		fmt.Fprintln(writer, "  (none)")
+		lines = append(lines, "  (none)")
 	}
 	for _, rule := range spec.GetPermissions() {
-		fmt.Fprintf(writer, "  %s\t%s\n", sanitizeText(rule.GetService(), false),
-			sanitizeText(strings.Join(rule.GetMethods(), ", "), false))
+		service := sanitizeText(rule.GetService(), false)
+		methods := sanitizeText(strings.Join(rule.GetMethods(), ", "), false)
+		lines = append(lines, "  "+service+"\t"+methods)
 	}
-	return writer.Flush()
+	return terminal.WriteTable(output, lines)
 }
 
 // sanitizeText removes terminal controls and invisible formatting from role output.

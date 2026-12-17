@@ -32,3 +32,19 @@ spec:
   - name: metrics
     port: 8002
     targetPort: metrics
+---
+{{- /* ClusterIP VIP for clients that must not resolve pod IPs through DNS, such as the ingress proxy. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: fulfillment-grpc-server-lb
+  labels:
+    app: fulfillment-grpc-server-lb
+spec:
+  selector:
+    app: fulfillment-grpc-server
+  ports:
+  - name: grpc
+    port: 8000
+    targetPort: grpc

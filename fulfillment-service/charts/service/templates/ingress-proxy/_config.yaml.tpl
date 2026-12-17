@@ -336,6 +336,8 @@ static_resources:
                 address: 127.0.0.1
                 port_value: 9901
 
+  # This cluster connects to the grpc-server through its ClusterIP Service, so the DNS answer is a stable VIP and
+  # kube-proxy follows EndpointSlices. The headless Service would return pod IPs that DNS can keep stale.
   - name: grpc-server
     connect_timeout: 1s
     type: STRICT_DNS
@@ -352,7 +354,7 @@ static_resources:
         - endpoint:
             address:
               socket_address:
-                address: fulfillment-grpc-server
+                address: fulfillment-grpc-server-lb
                 port_value: 8000
     transport_socket:
       name: envoy.transport_sockets.tls

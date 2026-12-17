@@ -26,6 +26,8 @@ spec:
     metadata:
       labels:
         app: fulfillment-ingress-proxy
+      annotations:
+        checksum/config: {{ include "ingress-proxy.config.yaml" . | sha256sum }}
     spec:
       volumes:
       - name: config

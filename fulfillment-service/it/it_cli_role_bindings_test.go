@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -85,7 +86,8 @@ var _ = Describe("CLI role-binding lifecycle", Label("cli", "role-bindings", "ar
 		output, stderr, code = tool.RunCLI(ctx, homeDir, "describe", "rolebindings", name)
 		Expect(code).To(Equal(0), "RoleBinding describe failed: %s", stderr)
 		Expect(output).To(And(ContainSubstring(name), ContainSubstring(roleName),
-			ContainSubstring(identity.TenantID), ContainSubstring(savedProject), ContainSubstring(userID)))
+			ContainSubstring(identity.TenantID), ContainSubstring(savedProject),
+			MatchRegexp(`(?m)^Users: +`+regexp.QuoteMeta(userName)+`$`)))
 		_, stderr, code = tool.RunCLI(ctx, homeDir, "--project", explicitProject, "describe", "rolebinding", name)
 		Expect(code).NotTo(Equal(0), "override project should hide the binding")
 		Expect(stderr).To(ContainSubstring("not found"))

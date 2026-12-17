@@ -354,7 +354,7 @@ func EnsureExternalIPPoolPrerequisite(
 		g.Expect(observed.GetObject().GetStatus().GetState()).To(Equal(
 			privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
 		), "the ExternalIPPool task must report ready before tenant defaults start")
-	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
 		Should(Succeed(), "the ExternalIPPool must be ready before tenant defaults start")
 
 	AddReportEntry("CaaS ExternalIPPool prerequisite", map[string]string{

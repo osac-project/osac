@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import subprocess
 import time
@@ -10,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.e2e.core import failure_report, failure_snapshot, telemetry
+from tests.e2e.core import failure_report, failure_snapshot, flight_recorder, telemetry
 from tests.e2e.core.caas_versions import ensure_caas_cluster_version
+from tests.e2e.core.failures import Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, QUOTA_DEFAULT_VALUE, GRPCClient, _retry_transport
 from tests.e2e.core.helpers import (
     assert_no_default_external_access,
@@ -31,12 +33,14 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.metering import MeteringCollector
+from tests.e2e.core.metering import MeteringCollector, metering_source
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.setup import ensure_external_ip_pool, ensure_shared_bmi_instance_type
 from tests.e2e.storage.setup import ensure_storage_backend_and_tiers
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(scope="session")
@@ -129,12 +133,42 @@ def namespace() -> str:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def failure_snapshot_sources(private_grpc: GRPCClient, k8s_hub_client: K8sClient, namespace: str) -> Iterator[None]:
-    """Register the generic snapshot sources (API, Kubernetes, logs, fabric) for the failure reporter."""
+def failure_snapshot_sources(
+    request: pytest.FixtureRequest, private_grpc: GRPCClient, k8s_hub_client: K8sClient, namespace: str
+) -> Iterator[None]:
+    """Register the generic snapshot sources (API, Kubernetes, logs, fabric) and this worker's flight timeline.
+
+    The flight recorder starts once per worker and records state changes for the failure reporter. A recorder that
+    cannot start is logged and skipped: it never fails the session.
+    """
     names = failure_snapshot.register_generic_sources(
         failure_snapshot.SOURCES, private_grpc=private_grpc, k8s=k8s_hub_client, namespace=namespace
     )
+    reporter = failure_report.register(request.config)
+    try:
+        recorder = flight_recorder.start(
+            reporter.output_dir,
+            reporter.worker,
+            fulfillment_args=lambda: private_grpc.stream_args(service=flight_recorder.EVENTS_WATCH),
+            kubectl_args=lambda resource: [
+                *k8s_hub_client.base_args(),
+                "get",
+                resource,
+                "-n",
+                namespace,
+                "--watch",
+                "--output-watch-events",
+                "-o",
+                "json",
+            ],
+        )
+    except Exception:
+        logger.warning("The flight recorder could not start; failure snapshots will lack its timeline")
+    else:
+        failure_snapshot.SOURCES.register("flight", recorder.source())
+        names.append("flight")
     yield
+    flight_recorder.stop()
     for name in names:
         failure_snapshot.SOURCES.unregister(name)
 
@@ -814,7 +848,9 @@ def metering_adapter_url(namespace: str) -> str:
 
 
 @pytest.fixture
-def metering(metering_adapter_url: str, jwt_tenant: str) -> Iterator[MeteringCollector]:
+def metering(
+    metering_adapter_url: str, jwt_tenant: str, k8s_hub_client: K8sClient, namespace: str
+) -> Iterator[MeteringCollector]:
     """Composable metering verifier. Inject into any test to verify
     that lifecycle events appear via the test adapter HTTP API.
 
@@ -822,13 +858,18 @@ def metering(metering_adapter_url: str, jwt_tenant: str) -> Iterator[MeteringCol
     (including CloudEvent structure validation) on teardown. Every
     heartbeat must name the JWT user's tenant: the echo adapter
     aggregates every tenant's topics, so only the value catches an
-    event published to the wrong tenant.
+    event published to the wrong tenant. A billing failure snapshots
+    the heartbeats and metrics of its resources until the test ends.
     """
     collector = MeteringCollector(base_url=metering_adapter_url)
     collector.with_tenant(jwt_tenant)
     collector.start()
+    failure_snapshot.SOURCES.register(
+        "metering", metering_source(collector, k8s_hub_client, namespace), kinds=[Kind.METERING_NOT_STOPPED]
+    )
     yield collector
     try:
         collector.verify()
     finally:
+        failure_snapshot.SOURCES.unregister("metering")
         collector.stop()

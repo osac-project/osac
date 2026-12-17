@@ -1,10 +1,11 @@
 import { test } from '@playwright/test';
 
-import { createTenantSshKey } from '../../../../libs/osac-cli/src/secret';
 import { logout, openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openTenantsPage } from '../../../../libs/test-utils/src/main.page';
 import { createTenantAdminRoleBinding } from '../../../../libs/test-utils/src/role_bindings.page';
+import { createSshKey } from '../../../../libs/test-utils/src/secrets.page';
+import { withGeneratedSshKeyPair } from '../../../../libs/test-utils/src/ssh_key_pair';
 import {
   createTenant,
   expectDefaultTenants,
@@ -17,7 +18,7 @@ import {
   tenantCredentialsFilePath,
   tenantReplacementPassword,
 } from '../../../../libs/test-utils/src/tenants.page';
-import { readTenantRunState, writeTenantRunState } from '../shared/run_state';
+import { readTenantRunState, writeSshKeyRunState, writeTenantRunState } from '../shared/run_state';
 import {
   catalogTestRunId,
   storageTierTestData,
@@ -166,6 +167,15 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    () => createTenantSshKey(configuredTenantName),
+    () =>
+      withGeneratedSshKeyPair(({ publicKey }) =>
+        createSshKey(
+          page,
+          configuredTenantName,
+          `${configuredTenantName}-${catalogTestRunId}-ssh-key`,
+          publicKey,
+          (key) => writeSshKeyRunState(catalogTestRunId, key),
+        ),
+      ),
   );
 });

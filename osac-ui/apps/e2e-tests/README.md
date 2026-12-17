@@ -436,7 +436,23 @@ pnpm lint
 pnpm test
 ```
 
-The full flow verifies that the default tenants are `Synced`, then creates a
-tenant and reads its break-glass credentials from the tenant details page.
-Teardown uses the recorded tenant identity to clean up a tenant created by this
-run if credential setup fails.
+The full flow verifies that the default tenants are `Synced`, creates a tenant,
+and reads its break-glass credentials from the tenant details page. Test code
+generates an ephemeral Ed25519 pair and registers its public key through
+**Secrets → Create secret → SSH public key → Enter value**. This works around
+[OSAC-9073](https://redhat.atlassian.net/browse/OSAC-9073); newline-terminated file
+upload is not covered. Both local key files are removed in `finally`, even if
+browser setup fails. Guest SSH connectivity is not tested.
+
+VM creation selects that exact key in the same project and verifies the
+persisted VM reference and details-page link to its Secret ID. Teardown verifies
+recorded VM identities before deletion, waits for every tenant VM (including
+resize consumers) to disappear, then deletes the SSH-key Secret through the UI
+as the tenant admin before deleting the tenant as the provider admin.
+
+Keep the original run state for split create/delete invocations: alongside the
+tenant identity, per-run `.ssh-key` and `.vm-<name>` files under the system
+temporary directory contain identities only, never key material. Missing or
+mismatched ownership, failed lookups, incomplete VM cleanup, or partial tenant
+setup without a recorded key retain resources for verified manual recovery;
+tenant deletion cannot bypass the SSH-key cleanup guard.

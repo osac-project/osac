@@ -2,12 +2,15 @@ import { type Page } from '@playwright/test';
 
 import { expectComputeInstanceDeleted } from '../../../../../libs/osac-cli/src/compute_instance';
 import { logProgress, testStep } from '../../../../../libs/test-utils/src/general/test_progress';
+import { waitForVmConditionStatus } from '../../../../../libs/test-utils/src/vms.page';
 import {
-  deleteVmIfPresent,
-  waitForVmConditionStatus,
-} from '../../../../../libs/test-utils/src/vms.page';
-import { instanceTypeTestData, resizeVmTestName, tenantName } from '../../shared/test_data';
+  catalogTestRunId,
+  instanceTypeTestData,
+  resizeVmTestName,
+  tenantName,
+} from '../../shared/test_data';
 import { createVmFromCatalog } from '../create_vm_flow';
+import { deleteRunVm } from '../vm_run';
 
 /** Create the VM used by one resize scenario from the resize catalog blocks. */
 export const createResizeVm = async (page: Page, onCreationStarted?: () => void): Promise<void> => {
@@ -38,7 +41,7 @@ export const deleteResizeVm = async (page: Page): Promise<void> => {
     const deleted = await testStep(
       'resize-vm-delete',
       `Delete VM "${resizeVmTestName}" if present`,
-      () => deleteVmIfPresent(page, resizeVmTestName),
+      () => deleteRunVm(page, catalogTestRunId, resizeVmTestName, tenantName ?? ''),
     );
     if (!deleted) {
       logProgress('resize-vm-delete', `VM "${resizeVmTestName}" is already absent.`);

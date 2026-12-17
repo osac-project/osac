@@ -31,7 +31,7 @@ def test_normal_e2e_creates_missing_tenants() -> None:
 
 def test_effective_tenant_uses_tenant_list_without_user_directory_access() -> None:
     client = Mock(spec=GRPCClient)
-    client.call.return_value = {"items": [{"metadata": {"name": "tenant1"}}]}
+    client.call.return_value = {"items": [{"metadata": {"name": "shared"}}, {"metadata": {"name": "tenant1"}}]}
 
     assert _effective_tenant(client) == "tenant1"
     client.call.assert_called_once_with(service="osac.public.v1.Tenants/List", emit_defaults=True)

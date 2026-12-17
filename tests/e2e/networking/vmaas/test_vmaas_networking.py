@@ -355,8 +355,10 @@ def _effective_tenant(client: GRPCClient) -> str:
     response = client.call(service=f"{PUBLIC_API}.Tenants/List", emit_defaults=True)
     items = response.get("items", [])
     assert items, "the public client can see no tenants"
-    tenants = {item.get("metadata", {}).get("name", "") for item in items}
-    assert len(tenants) == 1, f"Tenants/List returned multiple tenants: {sorted(tenants)}"
+    tenants = {
+        item.get("metadata", {}).get("name", "") for item in items if item.get("metadata", {}).get("name") != "shared"
+    }
+    assert len(tenants) == 1, f"Tenants/List returned multiple non-shared tenants: {sorted(tenants)}"
     tenant = next(iter(tenants))
     assert tenant, "Tenants/List returned a tenant without metadata.name"
     return tenant

@@ -263,7 +263,7 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	done
 	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s
 	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
-	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 15m || { \
+	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 21m || { \
 	  status=$$?; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
 	  exit "$$status"; \

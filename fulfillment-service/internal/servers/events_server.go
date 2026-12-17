@@ -263,18 +263,25 @@ func (s *EventsServer) newSubscription(
 	ctx, cancel := context.WithCancel(stream.Context())
 	logger := s.logger.With(slog.String("subscription", uuid.New()))
 
-	tenant, err := s.tenancyLogic.DetermineDefaultTenant(ctx)
-	if err != nil || tenant == "" {
-		cancel()
-		logger.ErrorContext(ctx, "Failed to determine tenant", slog.Any("error", err))
-		err = grpcstatus.Error(grpccodes.Internal, "failed to determine tenant")
-		return
-	}
+	tenant := request.GetTenant()
 	visibility, err := s.tenancyLogic.DetermineVisibility(ctx)
 	if err != nil {
 		cancel()
 		logger.ErrorContext(ctx, "Failed to determine visibility", slog.Any("error", err))
 		err = grpcstatus.Error(grpccodes.Internal, "failed to determine visibility")
+		return
+	}
+	if tenant == "" {
+		tenant, err = s.tenancyLogic.DetermineDefaultTenant(ctx)
+		if err != nil || tenant == "" {
+			cancel()
+			logger.ErrorContext(ctx, "Failed to determine tenant", slog.Any("error", err))
+			err = grpcstatus.Error(grpccodes.Internal, "failed to determine tenant")
+			return
+		}
+	} else if !visibility.IsTotal() && !visibility.IsTenantVisible(tenant) {
+		cancel()
+		err = grpcstatus.Error(grpccodes.PermissionDenied, "you are not authorized to watch events for the specified tenant")
 		return
 	}
 

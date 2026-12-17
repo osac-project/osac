@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from posixpath import join, normpath
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,9 +15,20 @@ PROTECTED_ENV = MAKE_FLAGS | {"KIND_NODE_IMAGE"}
 ASSIGNMENT = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*([:+?!]*=)\s*(.*)")
 # Recognize only options that affect this check. Other Make flags need no interpretation.
 SHORT_PREFIX = r"-[bBmdeikLprRsSw]*"
-BLOCKED_MAKE_OPTION = re.compile(
-    rf"{SHORT_PREFIX}[Efhnoqtv]|"
-    r"--(?:eval|file|makefile|help|just-print|dry-run|recon|question|touch|version|old-file|assume-old)(?:=|$)"
+BLOCKED_SHORT_MAKE_OPTION = re.compile(rf"{SHORT_PREFIX}[Efhnoqtv]")
+BLOCKED_LONG_MAKE_OPTIONS = (
+    "eval",
+    "file",
+    "makefile",
+    "help",
+    "just-print",
+    "dry-run",
+    "recon",
+    "question",
+    "touch",
+    "version",
+    "old-file",
+    "assume-old",
 )
 DIRECTORY_OPTION = re.compile(rf"(?:{SHORT_PREFIX}C|--directory(?:=|$))(.*)")
 OTHER_OPTION_VALUE = re.compile(rf"{SHORT_PREFIX}[IW]|--(?:include-dir|what-if|new-file|assume-new)")
@@ -56,7 +68,13 @@ def _make_operands(arguments: list[str], directory: str) -> tuple[str, list[str]
     words = iter(arguments)
     operands = []
     for word in words:
-        assert not BLOCKED_MAKE_OPTION.match(word), f"Installer Make option changes recipe execution: {word}"
+        if word.startswith("--"):
+            name = word[2:].partition("=")[0]
+            # GNU Make accepts unambiguous prefixes. Reject any prefix of a blocked option.
+            blocked = bool(name) and any(option.startswith(name) for option in BLOCKED_LONG_MAKE_OPTIONS)
+        else:
+            blocked = BLOCKED_SHORT_MAKE_OPTION.match(word) is not None
+        assert not blocked, f"Installer Make option changes recipe execution: {word}"
         if option := DIRECTORY_OPTION.fullmatch(word):
             path = option[1] or ("" if word == "--directory=" else next(words, ""))
             assert path, "Make directory option needs a path"
@@ -67,6 +85,25 @@ def _make_operands(arguments: list[str], directory: str) -> tuple[str, list[str]
         elif not word.startswith("-"):
             operands.append(word)
     return directory, operands
+
+
+@pytest.mark.parametrize(
+    "option",
+    ["--dry-r", "--dry-run", "--just-p", "--just-print", "--makef=other.mk", "--makefile=other.mk", "--assume"],
+)
+def test_make_operands_rejects_recipe_changing_long_options(option: str) -> None:
+    with pytest.raises(AssertionError, match="Installer Make option changes recipe execution"):
+        _make_operands(["-C", "osac-installer", option, "install-infra"], ".")
+
+
+@pytest.mark.parametrize(
+    "options", [[], ["--debug=v", "--jobs=2", "--output-sync=line"], ["--what-if=--dry-r", "--assume-new=--makef"]]
+)
+def test_make_operands_accepts_ordinary_options(options: list[str]) -> None:
+    assert _make_operands(["-C", "osac-installer", *options, "install-infra"], ".") == (
+        "osac-installer",
+        ["install-infra"],
+    )
 
 
 def test_operator_infrastructure_uses_pinned_kind_image() -> None:

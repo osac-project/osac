@@ -60,7 +60,7 @@ vet: ## Run go vet against code.
 	go vet ./...
 
 # The unit-test command. CI replaces it with ginkgo wrapped in .github/scripts/quarantine_gate.py, so a failed spec
-# listed in .github/quarantine.yml does not fail the run (see .github/CI.md).
+# on the quarantine list of osac-test-infra does not fail the run (see .github/CI.md).
 GO_TEST ?= go test $$(go list ./... | grep -v /test/integration) -coverprofile cover.out
 
 .PHONY: test

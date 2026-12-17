@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import http.server
 import importlib.util
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 from pathlib import Path
 
 import pytest
@@ -23,8 +25,6 @@ gate = importlib.util.module_from_spec(_spec)
 sys.modules["quarantine_gate_under_test"] = gate
 _spec.loader.exec_module(gate)
 
-# Unit tests that run in the build workflow of their component, not as a suite of ci-tests.yml.
-UNIT_MODULES = {"go-unit:osac-operator", "go-unit:bare-metal-fulfillment-operator"}
 IT_SUITES = {"it-caas", "it-fulfillment-service", "it-osac-operator", "it-bare-metal-fulfillment-operator"}
 
 
@@ -57,13 +57,6 @@ def _write(tmp_path: Path, xml: str, name: str = "report.xml") -> Path:
 
 
 # --- the list -----------------------------------------------------------------------------------------------
-
-
-def test_the_checked_in_list_is_valid_and_names_known_suites() -> None:
-    entries = gate.load_entries(ROOT / ".github" / "quarantine.yml")
-    ci_tests = yaml.safe_load((ROOT / ".github" / "ci-tests.yml").read_text())
-    known = {f"go-unit:{suite['dir']}" for suite in ci_tests if suite["kind"] == "go-unit"} | UNIT_MODULES | IT_SUITES | {"e2e"}
-    assert [entry for entry in entries if entry.suite not in known] == []
 
 
 @pytest.mark.parametrize(
@@ -398,7 +391,8 @@ def test_e2e_quarantine_off_and_missing_list_do_nothing(tmp_path: Path, monkeypa
     monkeypatch.setenv("OSAC_QUARANTINE", "off")
     assert module.apply([_Item("a")], listing) == []
     monkeypatch.setenv("OSAC_QUARANTINE", "on")
-    assert module.apply([_Item("a")], tmp_path / "absent.yml") == []
+    with pytest.warns(UserWarning, match="no test is quarantined"):
+        assert module.apply([_Item("a")], tmp_path / "absent.yml") == []
 
 
 # --- the wiring ---------------------------------------------------------------------------------------------
@@ -459,10 +453,129 @@ def test_the_operator_unit_tests_run_through_ginkgo_and_the_gate(workflow: str, 
 def test_the_list_is_read_with_yq_when_pyyaml_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """CI runners may have no PyYAML for the system python3; the gate then falls back to yq."""
     monkeypatch.setitem(sys.modules, "yaml", None)
-    assert gate.load_entries(ROOT / ".github" / "quarantine.yml") == []
-    assert gate._load_yaml(ROOT / ".github" / "quarantine.yml")["version"] == 1
+    assert gate._load_yaml(LIST)["tests"][0]["suite"] == "it-caas"
+    assert gate.parse_entries(gate._load_yaml(LIST))[0].ticket == "OSAC-7"
 
 
-def test_the_quarantine_dates_are_not_in_the_future() -> None:
-    today = datetime.date.today()
-    assert [e for e in gate.load_entries(ROOT / ".github" / "quarantine.yml") if e.since > today] == []
+# --- where the list comes from ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def served_list(tmp_path: Path):
+    """Serve a quarantine list over http on a loopback port; the handler's `state` can fail or change the response."""
+    state = {"body": LIST.encode(), "status": 200, "hits": 0}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            state["hits"] += 1
+            self.send_response(state["status"])
+            self.end_headers()
+            self.wfile.write(state["body"])
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    state["url"] = f"http://127.0.0.1:{server.server_port}/quarantine.yml"
+    yield state
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_default_source_is_the_main_branch_of_osac_test_infra() -> None:
+    assert gate.DEFAULT_SOURCE == (
+        "https://raw.githubusercontent.com/osac-project/osac-test-infra/main/quarantine/quarantine.yml"
+    )
+    assert gate.list_source(None) == gate.DEFAULT_SOURCE or os.environ.get("OSAC_QUARANTINE_LIST")
+
+
+def test_the_list_source_can_be_replaced_by_the_argument_or_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OSAC_QUARANTINE_LIST", raising=False)
+    assert gate.list_source(None) == gate.DEFAULT_SOURCE
+    monkeypatch.setenv("OSAC_QUARANTINE_LIST", "/etc/list.yml")
+    assert gate.list_source(None) == "/etc/list.yml"
+    assert gate.list_source("/other.yml") == "/other.yml"
+
+
+def test_the_list_is_fetched_over_http_and_parsed(served_list: dict) -> None:
+    entries = gate.load_entries(served_list["url"])
+    assert [(e.suite, e.ticket) for e in entries] == [("it-caas", "OSAC-7")]
+
+
+def test_a_fetch_that_keeps_failing_is_retried_and_then_refused(served_list: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    served_list["status"] = 503
+    monkeypatch.setattr(gate, "FETCH_PAUSE", 0)
+    with pytest.raises(gate.QuarantineError, match="cannot fetch"):
+        gate.read_source(served_list["url"], attempts=3, pause=0)
+    assert served_list["hits"] == 3
+
+
+def test_plain_http_is_refused_except_for_loopback() -> None:
+    with pytest.raises(gate.QuarantineError, match="https"):
+        gate.read_source("http://example.com/quarantine.yml", attempts=1, pause=0)
+
+
+def test_an_oversized_list_is_refused(served_list: dict) -> None:
+    served_list["body"] = b"#" * (gate.MAX_LIST_BYTES + 10)
+    with pytest.raises(gate.QuarantineError, match="larger than"):
+        gate.read_source(served_list["url"], attempts=1, pause=0)
+
+
+def test_the_gate_fetches_the_list_only_when_the_command_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served_list: dict
+) -> None:
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    monkeypatch.setenv("OSAC_QUARANTINE_LIST", served_list["url"])
+    report = tmp_path / "junit.xml"
+    green = [*_program(report, _junit(("[It] ok", None), succeeded=True), 0, ONE_SUITE), f"--junit-report={report}"]
+    assert gate.main(["--suite", "it-caas", "--", *green]) == 0
+    assert served_list["hits"] == 0
+    red = [*_program(report, _junit(("[It] flaky one", "failure")), 1, ONE_SUITE), f"--junit-report={report}"]
+    assert gate.main(["--suite", "it-caas", "--", *red]) == 0
+    assert served_list["hits"] == 1
+
+
+def test_a_list_that_cannot_be_fetched_quarantines_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served_list: dict) -> None:
+    served_list["status"] = 500
+    monkeypatch.setattr(gate, "FETCH_PAUSE", 0)
+    monkeypatch.setattr(gate, "FETCH_ATTEMPTS", 1)
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    monkeypatch.setenv("OSAC_QUARANTINE_LIST", served_list["url"])
+    report = tmp_path / "junit.xml"
+    red = [*_program(report, _junit(("[It] flaky one", "failure")), 1, ONE_SUITE), f"--junit-report={report}"]
+    assert gate.main(["--suite", "it-caas", "--", *red]) == 1
+
+
+def test_a_list_that_does_not_validate_quarantines_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served_list: dict) -> None:
+    served_list["body"] = b"version: 1\ntests:\n  - {suite: it-caas, test: 'flaky *', ticket: nope, owner: a, since: 2026-12-01}\n"
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    monkeypatch.setenv("OSAC_QUARANTINE_LIST", served_list["url"])
+    report = tmp_path / "junit.xml"
+    red = [*_program(report, _junit(("[It] flaky one", "failure")), 1, ONE_SUITE), f"--junit-report={report}"]
+    assert gate.main(["--suite", "it-caas", "--", *red]) == 1
+
+
+def test_the_e2e_hook_warns_and_quarantines_nothing_when_the_list_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served_list: dict
+) -> None:
+    served_list["status"] = 500
+    module = _e2e_module()
+    monkeypatch.setattr(module._gate(), "FETCH_PAUSE", 0)
+    monkeypatch.setattr(module._gate(), "FETCH_ATTEMPTS", 1)
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    with pytest.warns(UserWarning, match="no test is quarantined"):
+        assert module.apply([_Item("a")], served_list["url"]) == []
+
+
+def test_the_e2e_hook_fetches_the_list_too(served_list: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    served_list["body"] = b"version: 1\ntests:\n  - {suite: e2e, test: 'a', ticket: OSAC-5, owner: t, since: 2026-12-01}\n"
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    item = _Item("a")
+    assert _e2e_module().apply([item], served_list["url"]) == [item]
+
+
+def test_the_summary_says_where_the_list_came_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    code = _run_gate(tmp_path, _junit(("[It] flaky one", "failure")), 1, monkeypatch)
+    assert code == 0
+    assert "List: " in capsys.readouterr().out

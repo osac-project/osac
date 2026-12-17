@@ -84,7 +84,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout }}
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
-      # The quarantine list (.github/quarantine.yml) applies to every run except flake detection, which must keep
+      # The quarantine list (quarantine/quarantine.yml of osac-test-infra) applies to every run except flake detection, which must keep
       # seeing the failures of quarantined tests.
       OSAC_QUARANTINE: ${{ github.workflow == 'Flake detection' && 'off' || 'on' }}
       QUARANTINE_GATE: python3 ${{ github.workspace }}/.github/scripts/quarantine_gate.py
@@ -142,7 +142,7 @@ jobs:
             exit 1
           fi
           read -r -a args <<<"${COMMAND}"
-          # A failed spec of .github/quarantine.yml does not fail the step: the gate judges the JUnit report that
+          # A failed spec of the quarantine list of osac-test-infra does not fail the step: the gate judges the JUnit report that
           # ginkgo writes (one file for all packages of a recursive run).
           report="${RUNNER_TEMP}/quarantine-junit.xml"
           # Bound the runner even when leaked child processes keep test output pipes open.

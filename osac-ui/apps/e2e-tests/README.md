@@ -446,9 +446,10 @@ browser setup fails. Guest SSH connectivity is not tested.
 
 VM creation selects that exact key in the same project and verifies the
 persisted VM reference and details-page link to its Secret ID. Teardown verifies
-recorded VM identities before deletion, waits for every tenant VM (including
-resize consumers) to disappear, then deletes the SSH-key Secret through the UI
-as the tenant admin before deleting the tenant as the provider admin.
+recorded VM identities before deletion. Before deleting the SSH-key Secret and
+tenant, it checks that no tenant VM remains, including resize consumers. If any
+VM is still present or terminating, cleanup retains the Secret and tenant for
+recovery rather than waiting for those VMs.
 
 Keep the original run state for split create/delete invocations: alongside the
 tenant identity, per-run `.ssh-key` and `.vm-<name>` files under the system

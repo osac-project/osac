@@ -23,8 +23,9 @@ export const withGeneratedSshKeyPair = async <T>(
   await mkdir(temporaryRoot, { recursive: true, mode: 0o700 });
   const temporaryDirectory = await mkdtemp(path.join(temporaryRoot, 'osac-tenant-ssh-'));
   const publicKeyFile = path.join(temporaryDirectory, 'id_ed25519.pub');
-  const privateKeyFile = path.join(temporaryDirectory, 'id_ed25519.pem');
+  const privateKeyFile = path.join(temporaryDirectory, 'id_ed25519.der');
   const failures: unknown[] = [];
+  let privateKey: Buffer | undefined;
 
   try {
     const pair = generateKeyPairSync('ed25519');
@@ -34,9 +35,8 @@ export const withGeneratedSshKeyPair = async <T>(
       encodeSshField(encodedPublicKey.subarray(encodedPublicKey.length - 32)),
     ]);
     const publicKey = `ssh-ed25519 ${publicKeyBlob.toString('base64')} osac-vm-flow-e2e`;
-    await writeFile(privateKeyFile, pair.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
-      mode: 0o600,
-    });
+    privateKey = pair.privateKey.export({ format: 'der', type: 'pkcs8' });
+    await writeFile(privateKeyFile, privateKey, { mode: 0o600 });
     await writeFile(publicKeyFile, `${publicKey}\n`, {
       mode: 0o600,
     });
@@ -45,6 +45,7 @@ export const withGeneratedSshKeyPair = async <T>(
     failures.push(error);
     throw error;
   } finally {
+    privateKey?.fill(0);
     await rm(temporaryDirectory, { force: true, recursive: true }).catch((error: unknown) => {
       throw new AggregateError([...failures, error], 'Failed to remove temporary SSH-key files.');
     });

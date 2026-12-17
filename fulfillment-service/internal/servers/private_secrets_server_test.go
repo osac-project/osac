@@ -48,6 +48,7 @@ type memorySecretStore struct {
 	data     map[string]map[string][]byte
 	versions map[string]int
 	stores   int
+	fetches  int
 }
 
 func newMemorySecretStore() *memorySecretStore {
@@ -90,9 +91,16 @@ func (s *memorySecretStore) storeCount() int {
 	return s.stores
 }
 
+func (s *memorySecretStore) fetchCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fetches
+}
+
 func (s *memorySecretStore) Fetch(_ context.Context, tenant, project, name string) (map[string][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.fetches++
 	return s.data[s.key(tenant, project, name)], nil
 }
 

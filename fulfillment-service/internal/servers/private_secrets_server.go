@@ -237,6 +237,9 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		if err := checkProtectedSecretTenant(candidateCtx, metadata); err != nil {
 			return err
 		}
+		if authErr := s.authorizeProtectedSecret(candidateCtx, candidate, true); authErr != nil {
+			return authErr
+		}
 		if metadata.GetTenant() != auth.SharedTenant ||
 			candidate.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
 			return nil
@@ -511,6 +514,13 @@ func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (
 	return s.canManagePlatformSecrets(ctx)
 }
 
+func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context) (bool, error) {
+	if auth.IsControllerServiceAccount(ctx) {
+		return true, nil
+	}
+	return s.canManagePlatformSecrets(ctx)
+}
+
 // filterProtectedSecrets removes all secret classes that ordinary callers must
 // not discover through List. The object-level authorization remains necessary
 // because callers can request a protected object directly by ID.
@@ -520,7 +530,11 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	if allowed {
+	canManageTenantSystem, err := s.canManageTenantSystemSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if allowed && canManageTenantSystem {
 		return request, nil
 	}
 
@@ -531,22 +545,33 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	}
 
 	request = proto.Clone(request).(*privatev1.SecretsListRequest)
-	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
-		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
-	)
-	subject, present := auth.SubjectFromContextOK(ctx)
-	if present {
-		var tenants []string
-		for _, tenant := range subject.TenantAdminTenants {
-			if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
-				tenants = append(tenants, fmt.Sprintf("%q", tenant))
+	filters := make([]string, 0, 2)
+	if !allowed {
+		protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
+			privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL,
+			privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+		)
+		subject, present := auth.SubjectFromContextOK(ctx)
+		if present {
+			var tenants []string
+			for _, tenant := range subject.TenantAdminTenants {
+				if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
+					tenants = append(tenants, fmt.Sprintf("%q", tenant))
+				}
+			}
+			if len(tenants) > 0 {
+				protectedFilter = fmt.Sprintf("(%s) || this.metadata.tenant in [%s]",
+					protectedFilter, strings.Join(tenants, ", "))
 			}
 		}
-		if len(tenants) > 0 {
-			protectedFilter = fmt.Sprintf("(%s) || this.metadata.tenant in [%s]",
-				protectedFilter, strings.Join(tenants, ", "))
-		}
+		filters = append(filters, protectedFilter)
 	}
+	if !canManageTenantSystem {
+		filters = append(filters, fmt.Sprintf("(this.metadata.tenant == '%s' || this.metadata.tenant == '%s' || (this.metadata.project != '%s' && !this.metadata.project.startsWith('%s.')))",
+			auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName, auth.SystemProjectName,
+		))
+	}
+	protectedFilter := strings.Join(filters, " && ")
 	if filter := request.GetFilter(); filter != "" {
 		protectedFilter = fmt.Sprintf("(%s) && (%s)", filter, protectedFilter)
 	}
@@ -556,6 +581,19 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 
 func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 	secret *privatev1.Secret, mutate bool) error {
+	if secret != nil && auth.IsInReservedSystemProjectScope(
+		secret.GetMetadata().GetTenant(), secret.GetMetadata().GetProject(),
+	) {
+		allowed, err := s.canManageTenantSystemSecrets(ctx)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"tenant system-project Secrets can only be read or managed by platform administrators and controllers")
+		}
+	}
+
 	if !isProtectedSecret(secret) {
 		return nil
 	}

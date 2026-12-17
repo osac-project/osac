@@ -544,7 +544,7 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 	return m0
 }
 
-// Response containing the subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and its managed AuthPolicy.
 type SubscriptionsCreateResponse struct {
 	state                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Object     *Subscription          `protobuf:"bytes,1,opt,name=object,proto3"`
@@ -626,7 +626,9 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// MaaSAuthPolicy created with the subscription (<id>-policy).
+	// Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
+	// desired policy before MaaS applies it. Its presence does not confirm that
+	// the entitlement is active.
 	AuthPolicy *AuthPolicy
 }
 

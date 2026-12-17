@@ -525,11 +525,13 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 	return m0
 }
 
-// Response containing the subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and its managed AuthPolicy.
 type SubscriptionsCreateResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
-	// MaaSAuthPolicy created with the subscription (<id>-policy).
+	// Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
+	// desired policy before MaaS applies it. Its presence does not confirm that
+	// the entitlement is active.
 	AuthPolicy    *AuthPolicy `protobuf:"bytes,2,opt,name=auth_policy,json=authPolicy,proto3" json:"auth_policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -608,7 +610,9 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// MaaSAuthPolicy created with the subscription (<id>-policy).
+	// Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
+	// desired policy before MaaS applies it. Its presence does not confirm that
+	// the entitlement is active.
 	AuthPolicy *AuthPolicy
 }
 

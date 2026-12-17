@@ -29,10 +29,13 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"google.golang.org/grpc"
@@ -400,28 +403,81 @@ func waitForOIDCIssuer(ctx context.Context, client *http.Client, endpoint, expec
 	}
 }
 
-// waitForKCRollout polls until the named Deployment has fully rolled out all replicas.
+// waitForKCRollout waits for the desired replicas to be available and the old pods to be gone.
 func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) error {
-	deadline := time.Now().Add(3 * time.Minute)
-	for time.Now().Before(deadline) {
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 		dep, err := t.kubeClientSet.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("get deployment %s/%s during rollout wait: %w", namespace, name, err)
+			return false, fmt.Errorf("get deployment: %w", err)
 		}
 		desired := int32(1)
 		if dep.Spec.Replicas != nil {
 			desired = *dep.Spec.Replicas
 		}
-		if dep.Status.ObservedGeneration >= dep.Generation &&
-			dep.Status.UpdatedReplicas == desired &&
-			dep.Status.ReadyReplicas == desired {
-			t.logger.InfoContext(ctx, "Keycloak rollout complete",
-				"namespace", namespace, "deployment", name)
-			return nil
+		status := dep.Status
+		if status.ObservedGeneration < dep.Generation || status.Replicas != desired ||
+			status.UpdatedReplicas != desired || status.ReadyReplicas != desired ||
+			status.AvailableReplicas != desired || status.UnavailableReplicas != 0 {
+			return false, nil
 		}
-		time.Sleep(5 * time.Second)
+		return t.keycloakRolloutPodsReady(ctx, dep, desired)
+	})
+	if err != nil {
+		return fmt.Errorf("wait for keycloak deployment %s/%s rollout: %w", namespace, name, err)
 	}
-	return fmt.Errorf("keycloak deployment %s/%s did not finish rollout within 3 minutes", namespace, name)
+	t.logger.InfoContext(ctx, "Keycloak rollout complete", "namespace", namespace, "deployment", name)
+	return nil
+}
+
+func (t *Tool) keycloakRolloutPodsReady(ctx context.Context, dep *appsv1.Deployment, desired int32) (bool, error) {
+	selector, err := metav1.LabelSelectorAsSelector(dep.Spec.Selector)
+	if err != nil {
+		return false, fmt.Errorf("parse deployment selector: %w", err)
+	}
+	if dep.Spec.Selector == nil || selector.Empty() {
+		return false, fmt.Errorf("deployment selector is empty")
+	}
+	options := metav1.ListOptions{LabelSelector: selector.String()}
+	replicaSets, err := t.kubeClientSet.AppsV1().ReplicaSets(dep.Namespace).List(ctx, options)
+	if err != nil {
+		return false, fmt.Errorf("list replica sets: %w", err)
+	}
+	pods, err := t.kubeClientSet.CoreV1().Pods(dep.Namespace).List(ctx, options)
+	if err != nil {
+		return false, fmt.Errorf("list pods: %w", err)
+	}
+
+	// Match templates the way the Deployment controller does, ignoring its generated hash.
+	template := dep.Spec.Template.DeepCopy()
+	delete(template.Labels, appsv1.DefaultDeploymentUniqueLabelKey)
+	currentByUID := make(map[k8stypes.UID]bool)
+	for i := range replicaSets.Items {
+		rs := &replicaSets.Items[i]
+		if metav1.IsControlledBy(rs, dep) {
+			rsTemplate := rs.Spec.Template.DeepCopy()
+			delete(rsTemplate.Labels, appsv1.DefaultDeploymentUniqueLabelKey)
+			currentByUID[rs.UID] = apiequality.Semantic.DeepEqual(template, rsTemplate)
+		}
+	}
+
+	// Deployment status counts can exclude terminating pods while they are still present.
+	var currentPods int32
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		owner := metav1.GetControllerOfNoCopy(pod)
+		if owner == nil {
+			continue
+		}
+		current, owned := currentByUID[owner.UID]
+		if !owned {
+			continue
+		}
+		if !current || pod.DeletionTimestamp != nil {
+			return false, nil
+		}
+		currentPods++
+	}
+	return currentPods == desired, nil
 }
 
 // Use the returned ID as the external subject when linking the user in the osac realm via

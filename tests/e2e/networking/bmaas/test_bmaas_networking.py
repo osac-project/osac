@@ -63,6 +63,27 @@ def _pool_external_ips(private_grpc: GRPCClient, pool_id: str) -> list[dict[str,
     ]
 
 
+def _remaining_suite_external_ips(private_grpc: GRPCClient, external_ip_ids: set[str]) -> list[dict[str, Any]]:
+    """ExternalIPs created by this suite that still exist, looked up one ID at a time.
+
+    List returns one page, while an adopted pool can have more unrelated allocations than that
+    page holds. Direct Get makes this check independent of list pagination and proves that every
+    object this suite created is gone.
+    """
+    remaining: list[dict[str, Any]] = []
+    for external_ip_id in sorted(external_ip_ids):
+        try:
+            item = private_grpc.get_private_external_ip(external_ip_id=external_ip_id).get("object", {})
+        except CommandFailed as exc:
+            output = f"{exc.stdout or ''}\n{exc.stderr or ''}".lower()
+            if "not found" not in output and "notfound" not in output:
+                raise
+            continue
+        if item:
+            remaining.append(item)
+    return remaining
+
+
 def _is_default_external_ip(item: dict[str, Any]) -> bool:
     return (item.get("metadata", {}).get("labels") or {}).get(_DEFAULT_LABEL) == "true"
 
@@ -477,6 +498,7 @@ class TestBmaasNetworking:
 
         eip_name = f"ingress-eip-{net_test_run_id}"
         eip_id = grpc.create_external_ip(name=eip_name, pool=self.state["pool_id"])
+        self.__class__.state.update(ingress_eip_id=eip_id, ingress_eip_name=eip_name)
         eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr)
         # The server accepts the attachment only once the API, not only the CR, says ALLOCATED.
@@ -486,6 +508,7 @@ class TestBmaasNetworking:
         attach_id = grpc.create_external_ip_attachment_bmi(
             name=attach_name, external_ip=eip_id, baremetal_instance=bmi1["id"]
         )
+        self.__class__.state.update(ingress_attach_id=attach_id, ingress_attach_name=attach_name)
         attach_cr = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=attach_id)
         wait_for_external_ip_attachment_ready(k8s=k8s_hub_client, name=attach_cr)
         poll_until(
@@ -533,10 +556,11 @@ class TestBmaasNetworking:
     # ── Phase 4: Teardown ───────────────────────────────────────────────
 
     def test_13_delete_external_ip_attachment(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
-        if "ingress_attach_id" not in self.state:
-            pytest.skip("No ExternalIPAttachment to delete")
+        if "ingress_attach_id" in self.state:
+            teardown_external_ip_attachment(grpc, k8s_hub_client, self.state["ingress_attach_id"], "ingress")
+        if "ingress_eip_id" not in self.state:
+            pytest.skip("No ExternalIP or ExternalIPAttachment to delete")
 
-        teardown_external_ip_attachment(grpc, k8s_hub_client, self.state["ingress_attach_id"], "ingress")
         teardown_external_ip(grpc, k8s_hub_client, self.state["ingress_eip_id"], "ingress")
 
     def test_14_delete_bmis(
@@ -602,22 +626,25 @@ class TestBmaasNetworking:
         print("Auto EIP and attachment garbage collected after BMI3 deletion")
 
     def test_15_delete_nat_gateway(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
-        if "nat_id" not in self.state:
-            pytest.skip("No NATGateway to delete")
+        if "nat_eip_id" not in self.state:
+            pytest.skip("No NAT ExternalIP to delete")
 
-        grpc.delete_nat_gateway(nat_gateway_id=self.state["nat_id"])
-        poll_until(
-            fn=lambda: (
-                self.state["nat_id"]
-                not in [item["id"] for item in grpc.call(service="osac.public.v1.NATGateways/List").get("items", [])]
-            ),
-            until=lambda gone: gone is True,
-            retries=60,
-            delay=5,
-            description=f"NATGateway {self.state['nat_name']} deletion",
-            resource_kind=WaitResourceKind.NAT_GATEWAY,
-            resource_id=self.state["nat_id"],
-        )
+        if "nat_id" in self.state:
+            grpc.delete_nat_gateway(nat_gateway_id=self.state["nat_id"])
+            poll_until(
+                fn=lambda: (
+                    self.state["nat_id"]
+                    not in [
+                        item["id"] for item in grpc.call(service="osac.public.v1.NATGateways/List").get("items", [])
+                    ]
+                ),
+                until=lambda gone: gone is True,
+                retries=60,
+                delay=5,
+                description=f"NATGateway {self.state['nat_name']} deletion",
+                resource_kind=WaitResourceKind.NAT_GATEWAY,
+                resource_id=self.state["nat_id"],
+            )
 
         teardown_external_ip(grpc, k8s_hub_client, self.state["nat_eip_id"], "NAT")
 
@@ -655,13 +682,20 @@ class TestBmaasNetworking:
         suite_eip_ids = {
             self.state[key] for key in ("nat_eip_id", "auto_eip_id", "ingress_eip_id") if self.state.get(key)
         }
-        holders = _pool_external_ips(private_grpc, pool_id)
-        remaining_suite_eips = [item for item in holders if item.get("id") in suite_eip_ids]
+        remaining_suite_eips = _remaining_suite_external_ips(private_grpc, suite_eip_ids)
         assert not remaining_suite_eips, (
-            f"ExternalIPs created by this suite still hold pool {pool_id}: "
+            f"ExternalIPs created by this suite still exist: "
             f"{', '.join(_describe_external_ip(item) for item in remaining_suite_eips)}"
         )
 
+        if not self.state.get("pool_owned"):
+            assert pool_id in private_grpc.list_external_ip_pool_ids(), (
+                f"ExternalIPPool {pool_id} disappeared; this suite adopted it and did not create it"
+            )
+            _LOG.info("Leaving adopted ExternalIPPool %s in place", pool_id)
+            return
+
+        holders = _pool_external_ips(private_grpc, pool_id)
         poll_until(
             fn=lambda: (
                 int(private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]["status"].get("allocated", 0)),
@@ -678,12 +712,6 @@ class TestBmaasNetworking:
         # Decide on the holders after the poll: a default ExternalIP can be
         # released or allocated while the allocation count settles.
         holders = _pool_external_ips(private_grpc, pool_id)
-        if not self.state.get("pool_owned"):
-            assert pool_id in private_grpc.list_external_ip_pool_ids(), (
-                f"ExternalIPPool {pool_id} disappeared; this suite adopted it and did not create it"
-            )
-            _LOG.info("Leaving adopted ExternalIPPool %s in place", pool_id)
-            return
         other_holders = [item for item in holders if not _is_default_external_ip(item)]
         assert not other_holders, (
             f"ExternalIPPool {pool_id} is still held by: "

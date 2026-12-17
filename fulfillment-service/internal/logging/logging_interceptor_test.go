@@ -211,11 +211,11 @@ var _ = Describe("Interceptor", func() {
 
 			It("Logs the object id of an Update without the object contents", func() {
 				method := "/osac.private.v1.Secrets/Update"
-				secretValue := "ssh-ed25519 AAAAsecret"
+				fixtureSecretValue := "ssh-ed25519 AAAAsecret"
 				request := privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
 						Id:   "secret-1",
-						Data: map[string][]byte{"public_key": []byte(secretValue)},
+						Data: map[string][]byte{"public_key": []byte(fixtureSecretValue)},
 					}.Build(),
 				}.Build()
 				_, err := infoInterceptor.UnaryServer(
@@ -232,7 +232,7 @@ var _ = Describe("Interceptor", func() {
 				Expect(messages).To(HaveLen(1))
 				Expect(messages[0]).To(HaveKeyWithValue("id", "secret-1"))
 				Expect(messages[0]).To(HaveKeyWithValue("code", "OK"))
-				Expect(buffer.String()).ToNot(ContainSubstring(secretValue))
+				Expect(buffer.String()).ToNot(ContainSubstring(fixtureSecretValue))
 			})
 
 			It("Logs nothing for private reads", func() {

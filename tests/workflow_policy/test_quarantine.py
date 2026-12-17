@@ -358,6 +358,19 @@ def test_a_parallel_run_prints_no_go_test_failure_and_is_judged_by_its_report(
     assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=printed + FAIL_LINE) == 1
 
 
+def test_a_succinct_parallel_run_is_recognised_as_parallel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With --succinct Ginkgo does not print "Running in parallel", only `- N procs` at the end of the suite line."""
+    succinct = "[1797538664] Toy suite - 5/5 specs - 2 procs \u2022\nGinkgo ran 1 suite in 1s\n"
+    assert gate.parse_summary(succinct).parallel
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=succinct) == 0
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=succinct + FAIL_LINE) == 1
+
+
+def test_a_serial_succinct_or_verbose_run_is_not_taken_for_a_parallel_one() -> None:
+    assert not gate.parse_summary("[1797538665] Toy suite - 5/5 specs \nGinkgo ran 1 suite in 1s\n").parallel
+    assert not gate.parse_summary("[1] Clusters - 2 procedures are slow - 3 specs\nGinkgo ran 1 suite\n").parallel
+
+
 def test_the_go_test_failures_are_counted_through_colour_codes() -> None:
     text = "\x1b[1m--- FAIL: TestA (0.00s)\x1b[0m\n--- FAIL: TestB (0.00s)\n    --- FAIL: TestB/x (0.00s)\nGinkgo ran 1 suite in 1s\n"
     assert gate.parse_summary(text).failed_tests == 2

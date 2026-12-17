@@ -74,8 +74,10 @@ def track_automatic(kind: str, item: dict[str, Any], *, workload_id: str) -> boo
         return True
     meta = item.get("metadata", {})
     labels = meta.get("labels", {})
-    if labels.get("osac.openshift.io/auto-created") != "true" or (
-        labels.get("osac.openshift.io/auto-created-for") != workload_id
+    if (
+        meta.get("creator") != "system"
+        or labels.get("osac.openshift.io/auto-created") != "true"
+        or labels.get("osac.openshift.io/auto-created-for") != workload_id
     ):
         return False
     identity = item["id"]

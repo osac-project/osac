@@ -10,7 +10,7 @@ import pytest
 
 from tests.conformance.cleaner import Cleaner
 from tests.conformance.model import ObjectState
-from tests.e2e.core.conformance import child_cleaner, mark_kept, track_create
+from tests.e2e.core.conformance import child_cleaner, mark_kept, track_automatic, track_create
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.teardown import wait_owned_gone
@@ -65,9 +65,9 @@ def test_accepted_delete_needs_both_api_and_cr_absence(
     assert reads == [identity, identity]
 
 
-@pytest.mark.parametrize("lost_kind", ["NetworkPolicy", "Pod"])
+@pytest.mark.parametrize(("lost_kind", "secret_replaced"), [("NetworkPolicy", False), ("Pod", False), ("Pod", True)])
 def test_partial_helper_create_only_deletes_confirmed_uids(
-    lost_kind: str, parent: Cleaner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lost_kind: str, secret_replaced: bool, parent: Cleaner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ssh_helper.reset_state()
     identity = tmp_path / "test-identity"
@@ -86,7 +86,11 @@ def test_partial_helper_create_only_deletes_confirmed_uids(
             return subprocess.CompletedProcess(args, 0, f"uid-{item['kind'].lower()}", "")
         if args[0] == "get":
             assert args[2].endswith("-testrun1")
-            return subprocess.CompletedProcess(args, 0, f"uid-{args[1]}", "")
+            if args[1] == "secret" and secret_replaced:
+                return subprocess.CompletedProcess(args, 0, "different-uid", "")
+            uid = f"uid-{args[1]}"
+            present = not any(deleted_uid == uid for _, deleted_uid in deletes)
+            return subprocess.CompletedProcess(args, 0, uid if present else "", "")
         if args[0] == "delete":
             deletes.append((args[2], json.loads(payload or "{}")["preconditions"]["uid"]))
         return subprocess.CompletedProcess(args, 0, "", "")
@@ -100,7 +104,10 @@ def test_partial_helper_create_only_deletes_confirmed_uids(
         "/apis/networking.k8s.io/v1/namespaces/test-namespace/networkpolicies/osac-e2e-ssh-helper-testrun1",
         "uid-networkpolicy",
     )
-    assert deletes == ([secret] if lost_kind == "NetworkPolicy" else [policy, secret])
+    expected = [policy] if lost_kind == "Pod" else []
+    if not secret_replaced:
+        expected.append(secret)
+    assert deletes == expected
     [leftover] = parent.run()
     assert leftover.object == f"Kubernetes/{lost_kind.lower()}"
     assert leftover.state is ObjectState.PENDING
@@ -118,6 +125,24 @@ def test_keep_and_rejected_create_distinguish_owned_objects(parent: Cleaner) -> 
     [leftover] = parent.run()
     assert leftover.api_id == "owned"
     assert leftover.state is ObjectState.KEPT
+
+
+def test_automatic_allocation_requires_controller_and_run_owned_workload(parent: Cleaner) -> None:
+    track_create("ComputeInstance", "owned-instance", lambda: "owned", str)
+    metadata = {
+        "name": "auto-ip",
+        "creator": "other",
+        "labels": {"osac.openshift.io/auto-created": "true", "osac.openshift.io/auto-created-for": "owned"},
+    }
+    allocation = {"id": "allocation", "metadata": metadata}
+
+    assert not track_automatic("ExternalIP", allocation, workload_id="owned")
+    metadata["creator"] = "system"
+    metadata["labels"]["osac.openshift.io/auto-created-for"] = "foreign"
+    assert not track_automatic("ExternalIP", allocation, workload_id="foreign")
+    metadata["labels"]["osac.openshift.io/auto-created-for"] = "owned"
+    assert track_automatic("ExternalIP", allocation, workload_id="owned")
+    assert [record.api_id for record in parent.records()] == ["owned", "allocation"]
 
 
 def test_ordinary_e2e_has_no_child_journal(monkeypatch: pytest.MonkeyPatch) -> None:

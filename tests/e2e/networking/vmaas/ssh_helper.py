@@ -28,6 +28,8 @@ from typing import Any
 from tests.conformance.model import ObjectState
 from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_create
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.runner import poll_until
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 log = logging.getLogger(__name__)
 
@@ -276,43 +278,40 @@ def remove_helper(namespace: str) -> None:
     _READY.discard(namespace)
     errors: list[str] = []
     for kind, name in (("pod", POD_NAME), ("networkpolicy", POLICY_NAME), ("secret", SECRET_NAME)):
-        name = _helper_name(name)
-        uid = None
         if child_cleaner() is not None:
             uid = _OWNED[namespace].get(kind)
             if uid is None:
                 continue
-            current = _kubectl(
-                ["get", kind, name, "-n", namespace, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}"], timeout=60
-            )
-            if current.returncode != 0 or current.stdout.strip() not in ("", uid):
+            try:
+                _delete_owned_helper(kind, namespace, _helper_name(name), uid)
+            except (RuntimeError, TimeoutError) as exc:
                 finish(f"Kubernetes/{kind}", uid, ObjectState.FAILED)
-                errors.append(f"{kind}: could not confirm ownership of {name}")
-                continue
-            if not current.stdout.strip():
+                errors.append(f"{kind}: {exc}")
+            else:
                 finish(f"Kubernetes/{kind}", uid)
                 del _OWNED[namespace][kind]
-                continue
-        result = (
-            _delete_owned_helper(kind, namespace, name, uid)
-            if uid is not None
-            else _kubectl(
-                ["delete", kind, name, "-n", namespace, "--ignore-not-found", "--wait=true", "--timeout=120s"],
-                timeout=180,
-            )
+            continue
+        result = _kubectl(
+            ["delete", kind, name, "-n", namespace, "--ignore-not-found", "--wait=true", "--timeout=120s"], timeout=180
         )
         if result.returncode != 0:
-            if uid is not None:
-                finish(f"Kubernetes/{kind}", uid, ObjectState.FAILED)
             errors.append(f"{kind}: {_scrub(result.stderr + result.stdout)}")
-        elif uid is not None:
-            finish(f"Kubernetes/{kind}", uid)
-            del _OWNED[namespace][kind]
     if errors:
         raise RuntimeError(f"could not remove the SSH helper in namespace {namespace}: " + "; ".join(errors))
 
 
-def _delete_owned_helper(kind: str, namespace: str, name: str, uid: str) -> subprocess.CompletedProcess[str]:
+def _delete_owned_helper(kind: str, namespace: str, name: str, uid: str) -> None:
+    def current_uid() -> str:
+        result = _kubectl(
+            ["get", kind, name, "-n", namespace, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}"], timeout=30
+        )
+        if result.returncode != 0:
+            raise HelperPodError(f"could not read {namespace}/{name}: {_scrub(result.stderr)}")
+        return result.stdout.strip()
+
+    if current_uid() != uid:
+        return
+
     api = "/apis/networking.k8s.io/v1" if kind == "networkpolicy" else "/api/v1"
     resources = "networkpolicies" if kind == "networkpolicy" else f"{kind}s"
     # With a UID precondition the API cannot delete a replacement created
@@ -322,9 +321,22 @@ def _delete_owned_helper(kind: str, namespace: str, name: str, uid: str) -> subp
         payload=json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}),
         timeout=60,
     )
-    if result.returncode != 0:
-        return result
-    return _kubectl(["wait", "--for=delete", f"{kind}/{name}", "-n", namespace, "--timeout=120s"], timeout=180)
+    if result.returncode != 0 and current_uid() == uid:
+        raise HelperPodError(f"could not delete {namespace}/{name}: {_scrub(result.stderr)}")
+    # Single-object GET is already granted on all three helper kinds.
+    poll_until(
+        fn=current_uid,
+        until=lambda current: current != uid,
+        retries=60,
+        delay=2,
+        description=f"{namespace}/{name} removed",
+        resource_kind={
+            "pod": WaitResourceKind.POD,
+            "networkpolicy": WaitResourceKind.NETWORK_POLICY,
+            "secret": WaitResourceKind.SECRET,
+        }[kind],
+        resource_id=uid,
+    )
 
 
 def keep_helpers_for(group: str) -> None:

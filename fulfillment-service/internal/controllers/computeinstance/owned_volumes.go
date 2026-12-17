@@ -18,12 +18,14 @@ package computeinstance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -87,36 +89,31 @@ func (t *task) listOwnedVolumeIDs(ctx context.Context) ([]string, error) {
 	metadata := instance.GetMetadata()
 	filter := fmt.Sprintf("this.spec.compute_instance.id == %q && this.metadata.tenant == %q && this.metadata.project == %q",
 		instance.GetId(), metadata.GetTenant(), metadata.GetProject())
-	var volumeIDs []string
-	for offset := int32(0); ; {
+	volumeIDs, err := dao.DrainPages(ctx, func(ctx context.Context, limit, offset int32) ([]string, int32, error) {
 		page, err := t.r.volumesClient.List(ctx, privatev1.VolumesListRequest_builder{
 			Filter: &filter,
+			Limit:  &limit,
 			Offset: &offset,
 		}.Build())
 		if err != nil {
-			return nil, fmt.Errorf("list volumes for ComputeInstance %q: %w", instance.GetId(), err)
+			return nil, 0, err
 		}
 		if page == nil {
-			return nil, fmt.Errorf("volume list returned no response for ComputeInstance %q", instance.GetId())
+			return nil, 0, errors.New("volume list returned no response")
 		}
+		ids := make([]string, 0, len(page.GetItems()))
 		for _, volume := range page.GetItems() {
 			md := volume.GetMetadata()
 			if volume.GetSpec().GetComputeInstance().GetId() != instance.GetId() ||
 				md.GetTenant() != metadata.GetTenant() || md.GetProject() != metadata.GetProject() || volume.GetId() == "" {
-				return nil, fmt.Errorf("unexpected Volume %q in inventory for ComputeInstance %q", volume.GetId(), instance.GetId())
+				return nil, 0, fmt.Errorf("unexpected Volume %q in inventory", volume.GetId())
 			}
-			volumeIDs = append(volumeIDs, volume.GetId())
+			ids = append(ids, volume.GetId())
 		}
-		count := page.GetSize()
-		if int(count) != len(page.GetItems()) {
-			return nil, fmt.Errorf("incorrect Volume page size for ComputeInstance %q", instance.GetId())
-		}
-		if offset >= page.GetTotal() || count >= page.GetTotal()-offset {
-			return volumeIDs, nil
-		}
-		if count == 0 {
-			return nil, fmt.Errorf("incomplete Volume list for ComputeInstance %q", instance.GetId())
-		}
-		offset += count
+		return ids, page.GetTotal(), nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list volumes for ComputeInstance %q: %w", instance.GetId(), err)
 	}
+	return volumeIDs, nil
 }

@@ -180,10 +180,12 @@ test stays quarantined until they do. The file explains each field and starts em
 - **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
   suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
   decides after the run from the JUnit report that Ginkgo writes: the job passes only when every failed spec is quarantined.
-  A compile error, a timeout, a failed `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
+  A compile error, a timeout (of the suite, or of a single spec), an interrupted or aborted spec, focused specs, a failed
+  `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
   reads Ginkgo's own list of failed suites, so a plain Go test package that fails next to a quarantined spec still fails the job,
   and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
-  `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes.
+  `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes. pytest applies that to every
+  phase of the test, so an error in one of its fixtures (set-up or tear-down) is ignored too.
 - **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the unit tests of
   osac-operator and bare-metal-fulfillment-operator (`go-unit:osac-operator`, `go-unit:bare-metal-fulfillment-operator`; their
   build workflows run them with `ginkgo run -r` through `make test GO_TEST=...`, while a plain `make test` is still `go test`),

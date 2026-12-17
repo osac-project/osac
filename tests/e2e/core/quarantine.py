@@ -1,7 +1,8 @@
 """Quarantined E2E tests: listed in .github/quarantine.yml, run as expected failures.
 
 A test of suite `e2e` in the list still runs, but its failure shows as xfailed and does not fail the run; when it passes
-it shows as xpassed. The list and its rules are described in .github/quarantine.yml. OSAC_QUARANTINE=off turns this off
+it shows as xpassed. An error in one of its fixtures (set-up or tear-down) is ignored as well: pytest turns a failure of any
+phase of an xfail test into xfailed. The list and its rules are described in .github/quarantine.yml. OSAC_QUARANTINE=off turns this off
 (flake detection uses it so it still sees the failures). The parsing is shared with the gate that does the same for the
 Go suites, .github/scripts/quarantine_gate.py.
 """
@@ -18,6 +19,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 GATE = ROOT / ".github" / "scripts" / "quarantine_gate.py"
+DEFAULT_LIST = ROOT / ".github" / "quarantine.yml"
 SUITE = "e2e"
 
 
@@ -44,11 +46,11 @@ def apply(items: list[pytest.Item], list_path: Path | None = None) -> list[pytes
     A list that cannot be read stops the run: a silent no-op would let a broken edit hide that nothing is quarantined."""
     if not enabled():
         return []
-    gate = _gate()
-    path = list_path or gate.DEFAULT_LIST
-    if not path.exists():
-        # A checkout without the CI files (the tests run from a copy): nothing is quarantined.
+    path = list_path or DEFAULT_LIST
+    if not path.exists() or not GATE.exists():
+        # A copy of the tests without the CI files: nothing is quarantined.
         return []
+    gate = _gate()
     entries = [entry for entry in gate.load_entries(path) if entry.suite == SUITE]
     marked: list[pytest.Item] = []
     for item in items:

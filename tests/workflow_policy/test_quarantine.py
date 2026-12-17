@@ -7,6 +7,7 @@ import importlib.util
 import os
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -241,19 +242,73 @@ def _failed_block(*suites: tuple[str, str]) -> str:
     return "There were failures detected in the following suites:\n" + "".join(f"  {n} {p}\n" for n, p in suites) + "\n"
 
 
+def _in(tmp_path: Path, package: str, xml: str = FLAKY) -> str:
+    """The report of a suite in `package` (relative to the run directory, which is tmp_path)."""
+    return xml.replace("<testsuite ", f'<testsuite package="{tmp_path / package}" ')
+
+
+def _recursive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, xml: str, printed: str) -> int:
+    monkeypatch.chdir(tmp_path)
+    return _run_gate(tmp_path, xml, 1, monkeypatch, printed=printed, extra=("-r", "--keep-going"))
+
+
 def test_a_plain_go_package_failing_next_to_a_quarantined_spec_is_not_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The plain package has no JUnit entry; only Ginkgo's own list of failed suites shows it."""
-    junit = _junit(("[It] flaky one", "failure")).replace("<testsuite ", '<testsuite package="/w/gk" ')
     printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"), ("plain", "./plain"))
-    assert _run_gate(tmp_path, junit, 1, monkeypatch, printed=printed, extra=("-r", "--keep-going")) == 1
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 1
 
 
 def test_several_suites_that_failed_only_on_quarantined_specs_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    junit = FLAKY.replace("<testsuite ", '<testsuite package="/w/gk" ')
     printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"))
-    assert _run_gate(tmp_path, junit, 1, monkeypatch, printed=printed, extra=("-r", "--keep-going")) == 0
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 0
+
+
+def test_a_compilation_failure_listed_after_a_quarantined_suite_is_not_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ginkgo prints a suite that did not build as a third-column annotated row."""
+    printed = (
+        "Ginkgo ran 2 suites in 1s\n\nThere were failures detected in the following suites:\n"
+        "  gk ./gk\n  broken ./broken [Compilation failure]\n\nTest Suite Failed\n"
+    )
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 1
+    summary = gate.parse_summary(printed)
+    assert summary.failed == ("./gk", "./broken") and summary.uncompiled == ("./broken",)
+
+
+def test_suites_are_matched_by_whole_path_not_by_suffix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A quarantined failure in bar/foo must not vouch for a plain failure in foo."""
+    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("foo", "./foo"), ("foo", "./bar/foo"))
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "bar/foo"), printed) == 1
+
+
+def test_the_root_package_is_judged_like_any_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ginkgo run -r .` lists a failed root package as `.`; it needs a failed spec in a report of its own."""
+    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("root", "."), ("gk", "./gk"))
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 1
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "."), "Ginkgo ran 1 suite in 1s\n\n" + _failed_block(("root", "."))) == 0
+
+
+def test_a_run_with_focused_specs_is_not_trusted(tmp_path: Path) -> None:
+    focused = _junit(("[It] flaky", "failure")).replace(
+        "<properties>", '<properties><property name="SuiteHasProgrammaticFocus" value="true"></property>'
+    )
+    verdict = gate.evaluate([_write(tmp_path, focused, "focused.xml")], _entries(_entry("flaky")), "it-fulfillment-service")
+    assert not verdict.passes and "focused" in verdict.problems[0]
+
+
+@pytest.mark.parametrize("kind", ["timedout", "interrupted", "aborted"])
+def test_a_spec_that_timed_out_was_interrupted_or_aborted_is_never_quarantined(tmp_path: Path, kind: str) -> None:
+    xml = _junit(("[It] flaky", "failure")).replace('type="failed"', f'type="{kind}"')
+    verdict = gate.evaluate([_write(tmp_path, xml)], _entries(_entry("flaky")), "it-fulfillment-service")
+    assert not verdict.passes and kind in verdict.problems[0]
+
+
+def test_a_panicked_spec_can_be_quarantined(tmp_path: Path) -> None:
+    xml = _junit(("[It] flaky", "error")).replace('type="failed"', 'type="panicked"')
+    assert gate.evaluate([_write(tmp_path, xml)], _entries(_entry("flaky")), "it-fulfillment-service").passes
 
 
 def test_a_recursive_run_without_keep_going_is_not_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,6 +365,30 @@ def test_listed_e2e_tests_become_non_strict_expected_failures(tmp_path: Path, mo
     assert marked == [flaky] and stable.markers == [] and other.markers == []
     marker = flaky.markers[0]
     assert marker.name == "xfail" and marker.kwargs["strict"] is False and "OSAC-5" in marker.kwargs["reason"]
+
+
+def test_a_copy_of_the_tests_without_the_gate_script_quarantines_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = tmp_path / "quarantine.yml"
+    listing.write_text("version: 1\ntests:\n  - {suite: e2e, test: 'a', ticket: OSAC-5, owner: t, since: 2026-12-01}\n")
+    module = _e2e_module()
+    monkeypatch.setattr(module, "GATE", tmp_path / "no-such-script.py")
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    assert module.apply([_Item("a")], listing) == []
+
+
+def test_an_xfail_test_also_hides_fixture_errors_which_the_docs_say(tmp_path: Path) -> None:
+    """Why CI.md says set-up and tear-down errors of a quarantined E2E test are ignored too."""
+    (tmp_path / "test_x.py").write_text(
+        "import pytest\n\n@pytest.fixture\ndef broken_teardown():\n    yield\n    raise RuntimeError('teardown')\n\n"
+        "@pytest.fixture\ndef broken_setup():\n    raise RuntimeError('setup')\n\n"
+        "@pytest.mark.xfail(strict=False)\ndef test_a(broken_teardown):\n    pass\n\n"
+        "@pytest.mark.xfail(strict=False)\ndef test_b(broken_setup):\n    pass\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=", "-q", str(tmp_path / "test_x.py")],
+        capture_output=True, text=True, cwd=tmp_path, check=False,
+    )
+    assert done.returncode == 0 and "2 xfailed" in done.stdout, done.stdout
 
 
 def test_e2e_quarantine_off_and_missing_list_do_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

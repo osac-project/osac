@@ -1097,16 +1097,48 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
 		}
 
-		// Feedback adds the CSI IDs to the inventory after provisioning.
-		observed := privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-csi"}.Build()
-		stored.object.GetStatus().SetVolumes(append(stored.object.GetStatus().GetVolumes(), observed))
+		// A Volume owned by the VM contributes its ID without an operator status update.
+		owner := privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build()
+		csiVolume := privatev1.Volume_builder{
+			Id:       "volume-csi",
+			Metadata: instance.GetMetadata(),
+			Spec:     privatev1.VolumeSpec_builder{ComputeInstance: owner}.Build(),
+		}.Build()
+		secondCSI := proto.Clone(csiVolume).(*privatev1.Volume)
+		secondCSI.SetId("volume-csi-2")
+		volumes.list = func(_ context.Context, request *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			Expect(request.GetFilter()).To(Equal(fmt.Sprintf(
+				"this.spec.compute_instance.id == %q && this.metadata.tenant == %q && this.metadata.project == %q",
+				instance.GetId(), instance.GetMetadata().GetTenant(), instance.GetMetadata().GetProject())))
+			items := []*privatev1.Volume{csiVolume, secondCSI}
+			if cspManaged || lvms {
+				items = append(items, registrationTestVolume(volumes.createRequests[0], "volume-boot", "system"))
+			}
+			offset := int(request.GetOffset())
+			Expect(offset).To(BeNumerically("<", len(items)))
+			return registrationTestListResponse(items[offset:offset+1], int32(len(items))), nil
+		}
+		volumeEntry := func(volume *privatev1.ComputeInstanceVolume) [2]string {
+			return [2]string{volume.GetDiskKey(), volume.GetVolumeId()}
+		}
+		observed := WithTransform(volumeEntry, Equal([2]string{"", "volume-csi"}))
+		secondObserved := WithTransform(volumeEntry, Equal([2]string{"", "volume-csi-2"}))
 		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
-		Expect(stored.object.GetStatus().GetVolumes()).To(ContainElement(observed))
 		if cspManaged || lvms {
+			Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(
+				WithTransform(volumeEntry, Equal([2]string{"boot", "volume-boot"})), observed, secondObserved,
+			))
 			Expect(volumes.createRequests).To(HaveLen(1))
 		} else {
+			Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(observed, secondObserved))
 			Expect(volumes.createRequests).To(BeEmpty())
 		}
+		volumes.list = func(_ context.Context, _ *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			return registrationTestListResponse(nil, 0), nil
+		}
+		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(stored.object.GetStatus().GetVolumes()).NotTo(ContainElement(observed))
+		Expect(stored.object.GetStatus().GetVolumes()).NotTo(ContainElement(secondObserved))
 	},
 		Entry("CSP-managed tier alongside OSAC CSI tiers", true, false),
 		Entry("LVMS tier alongside OSAC CSI tiers", false, true),
@@ -2005,7 +2037,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(f.run(context.Background(), instance)).To(Succeed())
 		Expect(patches).To(Equal(1))
 		Expect(volumesClient.createRequests).To(BeEmpty())
-		Expect(volumesClient.listRequests).To(BeEmpty())
+		Expect(volumesClient.listRequests).To(HaveLen(1))
 	})
 
 	It("holds an existing managed CR while its zero-ID intent remains uncertain", func() {
@@ -2454,6 +2486,7 @@ var _ = Describe("delete", func() {
 
 	It("deletes only the Fulfillment-owned record from a mixed VM inventory", func() {
 		disks := computeInstanceVolumesForTest("volume-boot", "volume-csi")
+		disks[1].SetDiskKey("")
 		t, _, volumes := newVolumeCleanupTask(disks, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",

@@ -50,6 +50,7 @@ var _ = Describe("ComputeInstance disk registration preparation", func() {
 			Expect(request.GetObject().GetMetadata().GetProject()).To(BeEmpty())
 			Expect(request.GetObject().GetSpec().GetStorageTier()).To(Equal(tier))
 			Expect(request.GetObject().GetSpec().GetSizeGib()).To(Equal(size))
+			Expect(request.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(diskRegistrationTestID))
 			Expect(request.GetObject().GetSpec().GetAccessMode()).To(
 				Equal(privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE))
 			Expect(request.GetObject().GetSpec().GetTopology().GetSegments()).To(Equal(map[string]string{

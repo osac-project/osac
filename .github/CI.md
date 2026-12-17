@@ -192,7 +192,8 @@ request in osac-test-infra runs no E2E suite.
   decides after the run from the JUnit report that Ginkgo writes: the job passes only when every failed spec is quarantined.
   A compile error, a timeout (of the suite, or of a single spec), an interrupted or aborted spec, focused specs, a failed
   `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
-  reads Ginkgo's own list of failed suites, so a plain Go test package that fails next to a quarantined spec still fails the job,
+  reads Ginkgo's own list of failed suites and counts the failed Go test functions, so a plain Go test that fails next to a
+  quarantined spec (in another package, or in the package of the suite) still fails the job,
   and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
   `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes. pytest applies that to every
   phase of the test, so an error in one of its fixtures (set-up or tear-down) is ignored too.

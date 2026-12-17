@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import http.client
 import http.server
 import importlib.util
 import os
@@ -147,7 +148,8 @@ LIST = textwrap.dedent(
 )
 
 
-ONE_SUITE = "Ginkgo ran 1 suite in 1s\n"
+FAIL_LINE = "--- FAIL: TestSuite (0.00s)\n"
+ONE_SUITE = FAIL_LINE + "Ginkgo ran 1 suite in 1s\n"
 
 
 @pytest.fixture(autouse=True)
@@ -249,12 +251,12 @@ def test_a_plain_go_package_failing_next_to_a_quarantined_spec_is_not_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The plain package has no JUnit entry; only Ginkgo's own list of failed suites shows it."""
-    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"), ("plain", "./plain"))
+    printed = FAIL_LINE + "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"), ("plain", "./plain"))
     assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 1
 
 
 def test_several_suites_that_failed_only_on_quarantined_specs_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"))
+    printed = FAIL_LINE + "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"))
     assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 0
 
 
@@ -279,9 +281,10 @@ def test_suites_are_matched_by_whole_path_not_by_suffix(tmp_path: Path, monkeypa
 
 def test_the_root_package_is_judged_like_any_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`ginkgo run -r .` lists a failed root package as `.`; it needs a failed spec in a report of its own."""
-    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("root", "."), ("gk", "./gk"))
+    printed = FAIL_LINE + "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("root", "."), ("gk", "./gk"))
     assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "gk"), printed) == 1
-    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "."), "Ginkgo ran 1 suite in 1s\n\n" + _failed_block(("root", "."))) == 0
+    only_root = FAIL_LINE + "Ginkgo ran 1 suite in 1s\n\n" + _failed_block(("root", "."))
+    assert _recursive(tmp_path, monkeypatch, _in(tmp_path, "."), only_root) == 0
 
 
 def test_a_run_with_focused_specs_is_not_trusted(tmp_path: Path) -> None:
@@ -323,6 +326,106 @@ def test_the_summary_is_read_through_colour_codes() -> None:
     text = "\x1b[1mGinkgo ran 3 suites in 1s\x1b[0m\n\nThere were failures detected in the following suites:\n  gk ./gk\n plain ./plain\n\nTest Suite Failed\n"
     summary = gate.parse_summary(text)
     assert summary.suites == 3 and summary.failed == ("./gk", "./plain")
+
+
+# --- a plain Go test in the package of a Ginkgo suite -----------------------------------------------------------
+
+
+def test_a_plain_go_test_failing_in_the_package_of_a_quarantined_spec_is_not_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The package has a Ginkgo suite whose spec is quarantined and a plain TestX that fails: two `--- FAIL:` lines,
+    one failing suite in the report, and the plain failure leaves no trace in the JUnit file."""
+    printed = FAIL_LINE + "--- FAIL: TestPlainInSamePackage (0.00s)\nGinkgo ran 1 suite in 1s\n"
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=printed) == 1
+
+
+def test_a_plain_test_with_failing_subtests_is_not_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    printed = FAIL_LINE + "--- FAIL: TestPlainSub (0.00s)\n    --- FAIL: TestPlainSub/a (0.00s)\nGinkgo ran 1 suite in 1s\n"
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=printed) == 1
+
+
+def test_a_serial_run_that_printed_no_go_test_failure_is_not_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failing Ginkgo suite always prints its `--- FAIL:` line; its absence means the output is not what we read."""
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed="Ginkgo ran 1 suite in 1s\n") == 1
+
+
+def test_a_parallel_run_prints_no_go_test_failure_and_is_judged_by_its_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    printed = "Running in parallel across 2 processes\nGinkgo ran 1 suite in 1s\n"
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=printed) == 0
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed=printed + FAIL_LINE) == 1
+
+
+def test_the_go_test_failures_are_counted_through_colour_codes() -> None:
+    text = "\x1b[1m--- FAIL: TestA (0.00s)\x1b[0m\n--- FAIL: TestB (0.00s)\n    --- FAIL: TestB/x (0.00s)\nGinkgo ran 1 suite in 1s\n"
+    assert gate.parse_summary(text).failed_tests == 2
+    assert not gate.parse_summary(text).parallel
+
+
+# --- a list that is broken in ways YAML allows ------------------------------------------------------------------
+
+
+def test_a_repeated_key_in_one_entry_is_refused_not_silently_overridden() -> None:
+    """`test: narrow` then `test: "*"` would quarantine every spec of the suite if the last one won."""
+    text = "version: 1\ntests:\n  - suite: e2e\n    test: narrow\n    test: '*'\n    ticket: OSAC-1\n    owner: a\n    since: 2026-12-01\n"
+    with pytest.raises(gate.QuarantineError, match="twice"):
+        gate.parse_entries(gate._load_yaml(text))
+
+
+@pytest.mark.skipif(shutil.which("yq") is None, reason="yq is not installed")
+def test_a_repeated_key_is_refused_by_the_yq_path_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    text = "version: 1\ntests:\n  - suite: e2e\n    test: narrow\n    test: '*'\n"
+    with pytest.raises(gate.QuarantineError, match="twice"):
+        gate._load_yaml(text)
+
+
+def test_an_impossible_date_is_a_quarantine_error_not_a_crash() -> None:
+    text = "version: 1\ntests:\n  - {suite: e2e, test: a, ticket: OSAC-1, owner: t, since: 2026-13-01}\n"
+    with pytest.raises(gate.QuarantineError):
+        gate._load_yaml(text)
+
+
+def test_a_non_string_key_is_a_quarantine_error_not_a_crash() -> None:
+    with pytest.raises(gate.QuarantineError, match="unknown keys"):
+        gate.parse_entries({"version": 1, "tests": [{123: "x", "suite": "e2e"}]})
+
+
+def test_a_truncated_response_is_retried_and_then_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def truncated(*args: object, **kwargs: object) -> None:
+        calls.append(1)
+        raise http.client.IncompleteRead(b"par")
+
+    monkeypatch.setattr(gate.urllib.request, "urlopen", truncated)
+    with pytest.raises(gate.QuarantineError, match="cannot fetch"):
+        gate.read_source("https://example.invalid/q.yml", attempts=3, pause=0)
+    assert len(calls) == 3
+
+
+def test_the_gate_keeps_the_exit_code_when_the_list_breaks_in_an_unexpected_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*args: object, **kwargs: object) -> list:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gate, "load_entries", explode)
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch) == 1
+
+
+def test_the_e2e_hook_warns_instead_of_stopping_on_an_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _e2e_module()
+
+    def explode(*args: object, **kwargs: object) -> list:
+        raise ValueError("not a QuarantineError")
+
+    monkeypatch.setattr(module._gate(), "load_entries", explode)
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    with pytest.warns(UserWarning, match="no test is quarantined"):
+        assert module.apply([_Item("a")], "unused") == []
 
 
 # --- the pytest hook ----------------------------------------------------------------------------------------

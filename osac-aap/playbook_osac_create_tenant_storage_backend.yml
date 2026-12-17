@@ -53,6 +53,18 @@
         osac_job_vars.storage_tier_definitions is mapping or
         osac_job_vars.storage_tier_definitions | length == 0
 
+    # Stage 1 is hub-side work: it never targets the remote cluster. The
+    # resolved fact only tells the CSI driver install below when to step
+    # aside; Stage 2's dispatch (playbook_osac_create_tenant_cluster_storage.yml)
+    # owns the remote workload-cluster install.
+    - name: Get configured remote cluster kubeconfig
+      tags: [always]
+      ansible.builtin.include_role:
+        name: osac.service.common
+        tasks_from: get_remote_cluster_kubeconfig.yaml
+        apply:
+          tags: [always]
+
   tasks:
     - name: Configure tenant storage backend
       ansible.builtin.include_role:
@@ -68,9 +80,13 @@
     # The umbrella installer owns the shared csi-backends controller Services under
     # OSAC-4252. AAP's csi_driver_install role consumes those Services and fails fast
     # if the umbrella has not provisioned the requested vendor yet.
-    # Gated by csi_driver_install_enabled (default false).
+    # Gated by csi_driver_install_enabled (default false) and skipped when a
+    # remote workload cluster is configured: the driver installs where the
+    # DataVolumes are created, and Stage 2's dispatch owns that target.
     - name: Install OSAC CSI driver (once per dispatch, regardless of provider count)
-      when: csi_driver_install_enabled | default(false) | bool
+      when:
+        - csi_driver_install_enabled | default(false) | bool
+        - remote_cluster_kubeconfig is not defined
       block:
         - name: Resolve the CSI installer target
           ansible.builtin.include_role:

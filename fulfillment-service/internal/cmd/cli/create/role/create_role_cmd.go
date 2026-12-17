@@ -126,11 +126,11 @@ func parsePermissions(values []string) ([]*publicv1.PermissionRule, error) {
 const shortHelp = `Create a role`
 
 const longHelp = `
-Create a role in the selected tenant. Roles are independent of the selected project.
+Create a role in the selected tenant.
 
 {{ bt 3 }}shell
-{{ binary }} create role --name vm-reader --title 'VM Reader' \
-  --permission osac.public.computeinstances=get,list
+{{ binary }} create role --name compute-operator --title 'Compute Operator' \
+  --permission osac.public.computeinstances=get,list,create,update
 {{ bt 3 }}
 `
 

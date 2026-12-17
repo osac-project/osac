@@ -16,7 +16,9 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
+	"unicode"
 )
 
 // WriteTable writes tab-separated lines with aligned columns.
@@ -28,4 +30,18 @@ func WriteTable(output io.Writer, lines []string) error {
 		}
 	}
 	return writer.Flush()
+}
+
+// SanitizeText replaces control and Unicode format characters with spaces.
+// It preserves newlines when multiline is true.
+func SanitizeText(text string, multiline bool) string {
+	return strings.Map(func(r rune) rune {
+		if multiline && r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, text)
 }

@@ -72,19 +72,20 @@ var _ = Describe("CLI role lifecycle", Label("cli", "role-cli", "area:core"), fu
 		}
 
 		name := "cli-role-" + resourceFixtureName()
-		cli("create", "role", "-n", name, "--title", "CLI role reader", "--description", "Reads VMs and projects",
-			"--permission", "osac.public.computeinstances=get,list", "--permission", "osac.public.projects=get")
+		cli("create", "role", "-n", name, "--title", "CLI role reader", "--description", "Reads VMs and clusters",
+			"--permission", "osac.public.computeinstances=get,list", "--permission", "osac.public.clusters=get")
 		role := fetchCreatedRole(name)
 		permissions := role.GetSpec().GetPermissions()
 		Expect(permissions).To(HaveLen(2))
 		Expect(permissions[0].GetService()).To(Equal("osac.public.computeinstances"))
 		Expect(permissions[0].GetMethods()).To(Equal([]string{"get", "list"}))
-		Expect(permissions[1].GetService()).To(Equal("osac.public.projects"))
+		Expect(permissions[1].GetService()).To(Equal("osac.public.clusters"))
 		Expect(permissions[1].GetMethods()).To(Equal([]string{"get"}))
 
 		description := cli("describe", "role", name)
 		Expect(description).To(And(ContainSubstring(role.GetId()), ContainSubstring(identity.TenantID),
-			ContainSubstring("Reads VMs and projects"), ContainSubstring("osac.public.computeinstances"),
+			ContainSubstring("Reads VMs and clusters"), ContainSubstring("osac.public.computeinstances"),
+			ContainSubstring("osac.public.clusters"),
 			ContainSubstring("get, list"), ContainSubstring("State:")))
 		Expect(cli("describe", "roles", role.GetId())).To(ContainSubstring(role.GetId()))
 		Expect(cli("describe", "role", "tenant-reader", "--tenant", "shared")).To(ContainSubstring("tenant-reader"))

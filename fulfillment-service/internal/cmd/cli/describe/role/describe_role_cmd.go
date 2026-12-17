@@ -18,7 +18,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -83,41 +82,28 @@ func renderRole(output io.Writer, role *publicv1.Role) error {
 	metadata, spec, status := role.GetMetadata(), role.GetSpec(), role.GetStatus()
 	state := strings.TrimPrefix(status.GetState().String(), "ROLE_STATE_")
 	lines := []string{
-		"ID:\t" + sanitizeText(role.GetId(), false),
-		"Name:\t" + sanitizeText(metadata.GetName(), false),
-		"Tenant:\t" + sanitizeText(metadata.GetTenant(), false),
-		"Title:\t" + sanitizeText(spec.GetTitle(), false),
+		"ID:\t" + terminal.SanitizeText(role.GetId(), false),
+		"Name:\t" + terminal.SanitizeText(metadata.GetName(), false),
+		"Tenant:\t" + terminal.SanitizeText(metadata.GetTenant(), false),
+		"Title:\t" + terminal.SanitizeText(spec.GetTitle(), false),
 		"State:\t" + state,
 	}
 	if message := status.GetMessage(); message != "" {
-		lines = append(lines, "Message:\t"+sanitizeText(message, false))
+		lines = append(lines, "Message:\t"+terminal.SanitizeText(message, false))
 	}
 	if description := spec.GetDescription(); description != "" {
-		lines = append(lines, "", "Description:", sanitizeText(description, true))
+		lines = append(lines, "", "Description:", terminal.SanitizeText(description, true))
 	}
 	lines = append(lines, "", "Permissions:")
 	if len(spec.GetPermissions()) == 0 {
 		lines = append(lines, "  (none)")
 	}
 	for _, rule := range spec.GetPermissions() {
-		service := sanitizeText(rule.GetService(), false)
-		methods := sanitizeText(strings.Join(rule.GetMethods(), ", "), false)
+		service := terminal.SanitizeText(rule.GetService(), false)
+		methods := terminal.SanitizeText(strings.Join(rule.GetMethods(), ", "), false)
 		lines = append(lines, "  "+service+"\t"+methods)
 	}
 	return terminal.WriteTable(output, lines)
-}
-
-// sanitizeText removes terminal controls and invisible formatting from role output.
-func sanitizeText(text string, multiline bool) string {
-	return strings.Map(func(r rune) rune {
-		if multiline && r == '\n' {
-			return r
-		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return ' '
-		}
-		return r
-	}, text)
 }
 
 const shortHelp = `Describe a role`

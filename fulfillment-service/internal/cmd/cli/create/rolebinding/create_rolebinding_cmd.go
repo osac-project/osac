@@ -125,11 +125,8 @@ const longHelp = `
 Grant a role to users or service accounts in a tenant. Fulfillment resolves the role
 and subjects and checks whether the caller can grant the role.
 
-The inherited {{ bt }}--tenant{{ bt }} and {{ bt }}--project{{ bt }} flags select the binding's
-metadata. The permissions granted by a role binding apply at the tenant level.
-
 {{ bt 3 }}shell
-{{ binary }} create rolebinding --name alice-reader --role tenant-reader --user alice
+{{ binary }} create rolebinding --name alice-ci-viewer --role compute-instance-viewer --user alice
 {{ bt 3 }}
 `
 

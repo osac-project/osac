@@ -39,6 +39,7 @@ func TestRenderRoleBinding(t *testing.T) {
 			},
 			ServiceAccounts: []*publicv1.ServiceAccountReference{
 				publicv1.ServiceAccountReference_builder{Id: "account-id", Name: "worker\x1b[2J"}.Build(),
+				publicv1.ServiceAccountReference_builder{Id: "id-only-account"}.Build(),
 			},
 		}.Build(),
 		Status: publicv1.RoleBindingStatus_builder{
@@ -51,9 +52,9 @@ func TestRenderRoleBinding(t *testing.T) {
 	g.Expect(output.String()).To(And(
 		MatchRegexp(`(?m)^Tenant: +tenant-a$`),
 		MatchRegexp(`(?m)^Project: +apps$`),
-		MatchRegexp(`(?m)^Role: +tenant-reader \(role-id\)$`),
-		MatchRegexp(`(?m)^Users: +alice \(user-id\), bob$`),
-		MatchRegexp(`(?m)^Service accounts: +worker \[2J \(account-id\)$`),
+		MatchRegexp(`(?m)^Role: +tenant-reader$`),
+		MatchRegexp(`(?m)^Users: +alice, bob$`),
+		MatchRegexp(`(?m)^Service accounts: +worker \[2J, id-only-account$`),
 		MatchRegexp(`(?m)^State: +FAILED$`),
 		MatchRegexp(`(?m)^Message: +Binding could not be applied Try again$`),
 	))

@@ -17,10 +17,10 @@ limitations under the License.
 package rolebinding
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -105,25 +105,11 @@ func renderBinding(w io.Writer, binding *publicv1.RoleBinding) error {
 }
 
 func formatReference(name, id string) string {
-	if name == "" {
-		return displayValue(id)
-	}
-	if id == "" {
-		return name
-	}
-	return fmt.Sprintf("%s (%s)", name, id)
+	return cmp.Or(name, id, "-")
 }
 
 func displayValue(value string) string {
-	if value == "" {
-		return "-"
-	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return ' '
-		}
-		return r
-	}, value)
+	return terminal.SanitizeText(cmp.Or(value, "-"), false)
 }
 
 const shortHelp = "Describe a role binding"

@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
@@ -27,7 +28,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -113,9 +113,10 @@ func TestTenantCleanupRetriesVaultNamespaceRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projects.EXPECT().List(gomock.Any(), gomock.Any()).Return(privatev1.ProjectsListResponse_builder{}.Build(), nil).Times(4)
+	projects.EXPECT().List(gomock.Any(), gomock.Any()).Return(privatev1.ProjectsListResponse_builder{}.Build(), nil).Times(6)
 	vaultErr := errors.New("namespace cleanup failed")
 	gomock.InOrder(
+		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(vault.ErrNamespaceCleanupPending),
 		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(vaultErr),
 		lifecycle.EXPECT().DeleteTenantNamespace(gomock.Any(), tenantName).Return(nil),
 		identity.EXPECT().DeleteTenant(gomock.Any(), tenantName).Return(nil),
@@ -143,11 +144,24 @@ func TestTenantCleanupRetriesVaultNamespaceRemoval(t *testing.T) {
 			Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
 		}.Build(),
 	}.Build()
-	if err := reconciler.Run(context.Background(), tenant); !errors.Is(err, vaultErr) || !controllers.IsRequeueable(err) {
-		t.Fatalf("expected a retryable namespace cleanup error, got %v", err)
-	}
-	if updates != 0 || !slices.Contains(tenant.GetMetadata().GetFinalizers(), finalizers.TenantLifecycle) {
-		t.Fatal("the lifecycle finalizer must remain after a failed cleanup")
+	for _, attempt := range []struct {
+		cause error
+		delay time.Duration
+	}{
+		{vault.ErrNamespaceCleanupPending, vaultNamespaceCleanupRetryInterval},
+		{vaultErr, defaultRetryTimeout},
+	} {
+		err := reconciler.Run(context.Background(), tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		if !errors.Is(err, attempt.cause) || !errors.As(err, &retryable) {
+			t.Fatalf("expected a retryable %v, got %v", attempt.cause, err)
+		}
+		if got := retryable.RequeueAfter(); got != attempt.delay {
+			t.Fatalf("expected %v to retry after %s, got %s", attempt.cause, attempt.delay, got)
+		}
+		if updates != 0 || !slices.Contains(tenant.GetMetadata().GetFinalizers(), finalizers.TenantLifecycle) {
+			t.Fatal("the lifecycle finalizer must remain until cleanup is complete")
+		}
 	}
 	if err := reconciler.Run(context.Background(), tenant); err != nil {
 		t.Fatal(err)

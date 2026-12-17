@@ -30,6 +30,16 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+type lifecycleTestTransport http.HandlerFunc
+
+func (transport lifecycleTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	transport(recorder, request)
+	response := recorder.Result()
+	response.Request = request
+	return response, nil
+}
+
 var _ = Describe("VaultLifecycleClient", func() {
 	var (
 		ctx context.Context
@@ -654,19 +664,29 @@ var _ = Describe("VaultLifecycleClient", func() {
 	})
 
 	Describe("DeleteTenantNamespace", func() {
+		newDeletionClient := func(handler http.HandlerFunc) *VaultLifecycleClient {
+			config := vaultapi.DefaultConfig()
+			config.Address = "http://vault.example"
+			config.HttpClient.Transport = lifecycleTestTransport(handler)
+			client, err := vaultapi.NewClient(config)
+			Expect(err).NotTo(HaveOccurred())
+			return &VaultLifecycleClient{
+				client:          client,
+				logger:          logger,
+				parentNamespace: "osac",
+				tokenSource:     newMockTokenSource("test-token"),
+			}
+		}
+
 		It("verifies removal in the parent namespace", func() {
-			var mu sync.Mutex
 			var requests []requestRecord
 
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				rec := requestRecord{
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, requestRecord{
 					method:    r.Method,
 					path:      r.URL.Path,
 					namespace: r.Header.Get("X-Vault-Namespace"),
-				}
-				mu.Lock()
-				requests = append(requests, rec)
-				mu.Unlock()
+				})
 				if r.Method == http.MethodGet {
 					w.WriteHeader(http.StatusNotFound)
 					return
@@ -676,8 +696,6 @@ var _ = Describe("VaultLifecycleClient", func() {
 
 			err := client.DeleteTenantNamespace(ctx, "tenant-a")
 			Expect(err).ToNot(HaveOccurred())
-			mu.Lock()
-			defer mu.Unlock()
 			Expect(requests).To(HaveLen(2))
 
 			Expect(requests[0].method).To(Equal(http.MethodDelete))
@@ -688,32 +706,46 @@ var _ = Describe("VaultLifecycleClient", func() {
 			}
 		})
 
-		It("reports asynchronous namespace deletion as incomplete until removal", func() {
-			var mu sync.Mutex
+		DescribeTable("waits for explicit confirmation of removal", func(status int, body string) {
 			reads := 0
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodDelete {
 					w.WriteHeader(http.StatusOK)
 					w.Write([]byte(`{"data":{"status":"in-progress"}}`))
 					return
 				}
-				mu.Lock()
-				defer mu.Unlock()
 				reads++
 				if reads == 1 {
-					w.WriteHeader(http.StatusOK)
-					w.Write([]byte(`{"data":{"path":"osac/tenant-a/","tainted":true}}`))
+					w.WriteHeader(status)
+					if body != "" {
+						w.Write([]byte(body))
+					}
 					return
 				}
 				w.WriteHeader(http.StatusNotFound)
 			})
 
-			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ContainSubstring("still present")))
 			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(Succeed())
+			Expect(reads).To(Equal(2))
+		},
+			Entry("namespace still tainted", http.StatusOK, `{"data":{"path":"osac/tenant-a/","tainted":true}}`),
+			Entry("empty success response", http.StatusNoContent, ""),
+		)
+
+		It("reports pending cleanup when the namespace is still present after polling", func() {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				w.Write([]byte(`{"data":{"path":"osac/tenant-a/","tainted":true}}`))
+			})
+
+			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ErrNamespaceCleanupPending))
 		})
 
 		It("returns an error when namespace removal cannot be verified", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
 					w.WriteHeader(http.StatusForbidden)
 					w.Write([]byte(`{"errors":["permission denied"]}`))
@@ -726,7 +758,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 		})
 
 		It("tolerates not-found errors", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusNotFound)
 				w.Write([]byte(`{"errors":["no namespace"]}`))
 			})
@@ -736,7 +768,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 		})
 
 		It("returns error on server failure", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusInternalServerError)
 				w.Write([]byte(`{"errors":["internal error"]}`))
 			})
@@ -747,7 +779,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 		})
 
 		It("returns error on permission denied", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusForbidden)
 				w.Write([]byte(`{"errors":["permission denied"]}`))
 			})
@@ -758,7 +790,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 		})
 
 		It("rejects invalid tenant names", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+			client := newDeletionClient(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(`{}`))
 			})

@@ -21,8 +21,10 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
@@ -33,7 +35,13 @@ const (
 	TenantAuthMountPath  = "jwt"
 	ServiceAuthRole      = "service-access"
 	TenantKVAccessPolicy = "tenant-kv-access"
+
+	namespaceCleanupPollInterval = 250 * time.Millisecond
+	namespaceCleanupPollTimeout  = 2 * time.Second
 )
+
+// ErrNamespaceCleanupPending indicates that the polling deadline elapsed before removal was confirmed.
+var ErrNamespaceCleanupPending = errors.New("vault namespace cleanup is still pending")
 
 // LifecycleClient manages tenant namespace lifecycle in a Vault-compatible secret store.
 // Implementations handle creating and configuring per-tenant namespaces with KV v2
@@ -46,7 +54,7 @@ type LifecycleClient interface {
 	EnsureTenantNamespace(ctx context.Context, tenantName string) error
 
 	// DeleteTenantNamespace requests deletion and returns success when the tenant namespace no longer exists.
-	// The operation is idempotent and can be retried while cleanup is pending.
+	// The operation is idempotent. An error wrapping ErrNamespaceCleanupPending means another check is needed.
 	DeleteTenantNamespace(ctx context.Context, tenantName string) error
 }
 
@@ -290,12 +298,23 @@ func (c *VaultLifecycleClient) DeleteTenantNamespace(ctx context.Context, tenant
 	}
 
 	// OpenBao can acknowledge DELETE while namespace cleanup is still running.
-	remaining, err := logical.ReadWithContext(ctx, namespacePath)
+	pollCtx, cancel := context.WithTimeoutCause(ctx, namespaceCleanupPollTimeout, ErrNamespaceCleanupPending)
+	defer cancel()
+	err = wait.PollUntilContextCancel(pollCtx, namespaceCleanupPollInterval, true,
+		func(ctx context.Context) (bool, error) {
+			response, err := logical.ReadRawWithContext(ctx, namespacePath)
+			remaining, err := logical.ParseRawResponseAndCloseBody(response, err)
+			if err != nil {
+				return false, err
+			}
+			return response.StatusCode == http.StatusNotFound && remaining == nil, nil
+		},
+	)
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(pollCtx), ErrNamespaceCleanupPending) {
+		return fmt.Errorf("namespace %q: %w", tenantName, ErrNamespaceCleanupPending)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to verify deletion of namespace %q: %w", tenantName, err)
-	}
-	if remaining != nil {
-		return fmt.Errorf("namespace %q is still present after delete", tenantName)
 	}
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace deleted",

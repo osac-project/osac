@@ -563,11 +563,23 @@ def run_fixtures(
     return statuses
 
 
-def render_chart(helm: str, chart: Path, name: str, destination: Path, values: Path | None = None) -> bool:
+def render_chart(
+    helm: str,
+    chart: Path,
+    name: str,
+    destination: Path,
+    values: Path | None = None,
+    *,
+    cwd: Path = ROOT,
+    extra_args: list[str] | None = None,
+    timeout: int = 300,
+) -> bool:
     command = [helm, "template", name, str(chart)]
+    if extra_args:
+        command.extend(extra_args)
     if values:
         command.extend(["--values", str(values)])
-    process = run_command(command, cwd=ROOT, timeout=300)
+    process = run_command(command, cwd=cwd, timeout=timeout)
     if process.returncode:
         print_output(f"helm template {name} failed", process.stdout)
         return False
@@ -590,20 +602,6 @@ def render_installer(helm: str, manifest_root: Path) -> bool:
         print(f"[{'OK' if ok else 'FAILED'}] {name}", flush=True)
         successful = successful and ok
 
-    def render_profile(profile: str, stem: str, values: list[str], sets: list[tuple[str, str]]) -> bool:
-        command = [helm, "template", stem, "charts/osac", *values]
-        for flag, value in sets:
-            command.extend([flag, value])
-        process = run_command(command, cwd=INSTALLER, timeout=600)
-        if process.returncode or not process.stdout.strip():
-            print_output(f"helm template installer profile {profile} ({stem}) failed", process.stdout)
-            return False
-        target = manifest_root / "installer" / f"profile-{profile}-{stem}.yaml"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(process.stdout, encoding="utf-8")
-        print(f"Rendered installer profile {profile} ({stem})", flush=True)
-        return True
-
     for directory in sorted(path for path in (INSTALLER / "values").glob("*/") if path.is_dir()):
         profile = directory.name
         base = "bmaas-ci" if profile == "bmaas-netbox-ci" else ""
@@ -615,14 +613,18 @@ def render_installer(helm: str, manifest_root: Path) -> bool:
         if (directory / "infra.yaml").is_file():
             infra_values.extend(["--values", f"values/{profile}/infra.yaml"])
             for stem, chart in (("osac-deps", "charts/osac-deps"), ("osac-infra", "charts/osac-infra")):
-                process = run_command([helm, "template", stem, chart, *infra_values], cwd=INSTALLER, timeout=600)
-                if process.returncode or not process.stdout.strip():
+                ok = render_chart(
+                    helm,
+                    Path(chart),
+                    stem,
+                    manifest_root / "installer" / f"profile-{profile}-{stem}.yaml",
+                    cwd=INSTALLER,
+                    extra_args=infra_values,
+                    timeout=600,
+                )
+                if not ok:
                     successful = False
-                    print_output(f"helm template installer profile {profile} ({stem}) failed", process.stdout)
                 else:
-                    target = manifest_root / "installer" / f"profile-{profile}-{stem}.yaml"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(process.stdout, encoding="utf-8")
                     print(f"Rendered installer profile {profile} ({stem})", flush=True)
         if (directory / "instance.yaml").is_file():
             instance_values.extend(["--values", f"values/{profile}/instance.yaml"])
@@ -648,8 +650,22 @@ def render_installer(helm: str, manifest_root: Path) -> bool:
                         ),
                     ]
                 )
-            if not render_profile(profile, "osac", instance_values, sets):
+            profile_args = instance_values.copy()
+            for flag, value in sets:
+                profile_args.extend([flag, value])
+            ok = render_chart(
+                helm,
+                Path("charts/osac"),
+                "osac",
+                manifest_root / "installer" / f"profile-{profile}-osac.yaml",
+                cwd=INSTALLER,
+                extra_args=profile_args,
+                timeout=600,
+            )
+            if not ok:
                 successful = False
+            else:
+                print(f"Rendered installer profile {profile} (osac)", flush=True)
     return successful
 
 

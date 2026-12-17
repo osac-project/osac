@@ -355,6 +355,9 @@ def test_management_attach_writes_host_rules_then_publishes_the_route(monkeypatc
     monkeypatch.setattr(
         external_ip, "_verify_management_forward_chain", lambda record: None
     )
+    monkeypatch.setattr(
+        external_ip, "verify_management_forward_hook_order", lambda: None
+    )
     monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: True)
     monkeypatch.setattr(
         external_ip,
@@ -473,6 +476,9 @@ def test_management_attach_retry_keeps_the_existing_route(monkeypatch):
     monkeypatch.setattr(
         external_ip, "_verify_management_forward_chain", lambda record: None
     )
+    monkeypatch.setattr(
+        external_ip, "verify_management_forward_hook_order", lambda: None
+    )
     monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: False)
     monkeypatch.setattr(external_ip, "_ensure_iptables_rule", lambda *args, **kwargs: False)
     monkeypatch.setattr(
@@ -525,6 +531,9 @@ def test_management_retirement_keeps_the_active_external_rules(monkeypatch):
     monkeypatch.setattr(external_ip, "_management_route_installed", lambda address: True)
     monkeypatch.setattr(
         external_ip, "_verify_management_forward_chain", lambda record: None
+    )
+    monkeypatch.setattr(
+        external_ip, "verify_management_forward_hook_order", lambda: None
     )
     monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: False)
     monkeypatch.setattr(
@@ -1086,6 +1095,68 @@ def test_management_chain_probe_failure_is_not_an_empty_chain(monkeypatch):
     )
 
 
+def test_management_chain_create_failure_requires_a_validated_existing_chain(
+    monkeypatch,
+):
+    commands = []
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        if command[-2:] == ["-S", external_ip.MANAGEMENT_FORWARD_CHAIN]:
+            if len(commands) == 1:
+                return SimpleNamespace(returncode=1, stdout="", stderr="no chain")
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "-A OSAC-MGMT-EXTERNAL -i eth0 -j ACCEPT\n"
+                    "-A OSAC-MGMT-EXTERNAL -j RETURN\n"
+                ),
+            )
+        if command[-2:] == ["-N", external_ip.MANAGEMENT_FORWARD_CHAIN]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="chain exists")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="no owner comment"
+    ):
+        external_ip._ensure_management_forward_chain()
+
+    assert not any(command[0] == "iptables-restore" for command in commands)
+    assert not any(
+        command[0] == "iptables" and "-I" in command for command in commands
+    )
+
+
+def test_management_chain_creation_installs_the_hook(monkeypatch):
+    chain_exists = False
+    commands = []
+
+    def run(command, check=True, input_text=None):
+        nonlocal chain_exists
+        commands.append(command)
+        if command[-2:] == ["-S", external_ip.MANAGEMENT_FORWARD_CHAIN]:
+            if not chain_exists:
+                return SimpleNamespace(returncode=1, stdout="", stderr="no chain")
+            return SimpleNamespace(
+                returncode=0,
+                stdout="-A OSAC-MGMT-EXTERNAL -j RETURN\n",
+            )
+        if command[-2:] == ["-N", external_ip.MANAGEMENT_FORWARD_CHAIN]:
+            chain_exists = True
+            return SimpleNamespace(returncode=0, stdout="")
+        return SimpleNamespace(returncode=0, stdout="-P FORWARD ACCEPT\n")
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    assert external_ip._ensure_management_forward_chain() is True
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "1",
+        "-j", external_ip.MANAGEMENT_FORWARD_CHAIN,
+    ] in commands
+
+
 def test_management_record_rejects_a_tenant_interface_wildcard():
     attachment = management_attachment()
     attachment["provider"]["tenant_interfaces"] = ["osacvn+"]
@@ -1254,6 +1325,9 @@ def test_management_attach_retry_requires_the_installed_route(monkeypatch):
     monkeypatch.setattr(external_ip, "_management_route_configured", lambda address: True)
     monkeypatch.setattr(external_ip, "_management_route_installed", lambda address: False)
     monkeypatch.setattr(external_ip, "_verify_management_forward_chain", lambda record: None)
+    monkeypatch.setattr(
+        external_ip, "verify_management_forward_hook_order", lambda: None
+    )
     monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: False)
     monkeypatch.setattr(external_ip, "_ensure_iptables_rule", lambda *args, **kwargs: False)
     monkeypatch.setattr(
@@ -1268,6 +1342,76 @@ def test_management_attach_retry_requires_the_installed_route(monkeypatch):
         external_ip.reconcile_management_external_ip_attachment(
             management_attachment()
         )
+
+
+def _reconcile_with_parent_rules(monkeypatch, parent_rules, published):
+    monkeypatch.setattr(external_ip, "_management_preflight", lambda record: None)
+    monkeypatch.setattr(external_ip, "_management_route_configured", lambda address: False)
+    monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: False)
+    monkeypatch.setattr(
+        external_ip, "_verify_management_forward_chain", lambda record: None
+    )
+    monkeypatch.setattr(external_ip, "_ensure_iptables_rule", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        external_ip,
+        "_ensure_management_route",
+        lambda address: published.append(address) or True,
+    )
+    monkeypatch.setattr(
+        external_ip,
+        "_run",
+        lambda command, check=True, input_text=None: SimpleNamespace(
+            returncode=0,
+            stdout="".join(f"{rule}\n" for rule in parent_rules),
+        ),
+    )
+
+
+def test_management_attach_does_not_publish_below_host_isolation(monkeypatch):
+    pattern = f"{network.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    published = []
+    _reconcile_with_parent_rules(
+        monkeypatch,
+        [
+            f"-A FORWARD -i {pattern} -j DROP",
+            f"-A FORWARD -o {pattern} -j DROP",
+            f"-A FORWARD -j {external_ip.NAT_GATEWAY_FORWARD_CHAIN}",
+            f"-A FORWARD -j {external_ip.MANAGEMENT_FORWARD_CHAIN}",
+        ],
+        published,
+    )
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="below host isolation"
+    ):
+        external_ip.reconcile_management_external_ip_attachment(
+            management_attachment()
+        )
+    assert published == []
+
+
+@pytest.mark.parametrize("with_drops", [True, False])
+def test_management_attach_publishes_a_reachable_management_hook(
+    monkeypatch, with_drops
+):
+    pattern = f"{network.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    published = []
+    parent_rules = [
+        f"-A FORWARD -j {external_ip.EXTERNAL_FORWARD_CHAIN}",
+        f"-A FORWARD -j {external_ip.NAT_GATEWAY_FORWARD_CHAIN}",
+        f"-A FORWARD -j {external_ip.MANAGEMENT_FORWARD_CHAIN}",
+    ]
+    if with_drops:
+        parent_rules += [
+            f"-A FORWARD -i {pattern} -j DROP",
+            f"-A FORWARD -o {pattern} -j DROP",
+        ]
+    _reconcile_with_parent_rules(monkeypatch, parent_rules, published)
+
+    assert external_ip.reconcile_management_external_ip_attachment(
+        management_attachment()
+    ) is True
+    assert published == [MANAGEMENT_EXTERNAL_IP]
 
 
 def test_management_detach_stops_before_cleanup_when_the_route_remains(

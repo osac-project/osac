@@ -506,6 +506,9 @@ def delete_external_ip_attachment(attachment: dict[str, Any]) -> bool:
 
 
 MANAGEMENT_FORWARD_CHAIN = "OSAC-MGMT-EXTERNAL"
+# The NATGateway hook is a shared FORWARD anchor. The NATGateway module
+# imports this one, so the chain name is repeated here instead.
+NAT_GATEWAY_FORWARD_CHAIN = "OSAC-SNAT-FORWARD"
 MANAGEMENT_ROUTE_TAG = 4242
 MANAGEMENT_PROVIDER_REQUIRED_KEYS = {
     "host_name",
@@ -943,26 +946,81 @@ def _verify_management_forward_chain(
         _verify_management_rule_grammar(rule, match)
 
 
+def _first_host_isolation_drop(rules: list[list[str]]) -> int | None:
+    """Return the earliest tenant-isolation DROP index in the parent chain."""
+    pattern = f"{network.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    indices = [
+        index
+        for index, rule in enumerate(rules)
+        if rule in (["-i", pattern, "-j", "DROP"], ["-o", pattern, "-j", "DROP"])
+    ]
+    return min(indices) if indices else None
+
+
+def verify_management_forward_hook_order(rules: list[list[str]] | None = None) -> None:
+    """Reject a management hook that tenant-isolation drops make unreachable.
+
+    ``ensure_shared_chain`` anchors the hook after any present allow-chain
+    hook, so a displaced anchor also places it below a drop that then filters
+    tenant hairpin traffic. A failed parent read must not pass as an empty
+    chain. The isolation drops need not exist: management attach can run
+    before any VirtualNetwork is created.
+    """
+    if rules is None:
+        rules = _chain_rules_for("FORWARD", checked=True)
+    hooks = [
+        ["-j", EXTERNAL_FORWARD_CHAIN],
+        ["-j", NAT_GATEWAY_FORWARD_CHAIN],
+        ["-j", MANAGEMENT_FORWARD_CHAIN],
+    ]
+    if rules.count(hooks[-1]) != 1:
+        raise ExternalIPProviderError(
+            "management forwarding chain must be hooked once in FORWARD"
+        )
+    present = [rules.index(hook) for hook in hooks if hook in rules]
+    if present != sorted(present):
+        raise ExternalIPProviderError(
+            "AgentlessNet forwarding chain hooks are out of order in FORWARD"
+        )
+    first_drop = _first_host_isolation_drop(rules)
+    if first_drop is not None and any(index > first_drop for index in present):
+        raise ExternalIPProviderError(
+            "AgentlessNet forwarding chain hook is below host isolation rules"
+        )
+
+
 def _ensure_management_forward_chain() -> bool:
     # Reject an existing invalid chain before the hook is installed or
     # promoted: a failed attach must not leave foreign or broad rules
-    # reachable above the tenant isolation drops. Only status 1 ("no such
-    # chain") may skip validation; any other probe failure must not read
-    # as an empty chain.
+    # reachable above the tenant isolation drops. A probe failure is only
+    # absence when a plain create succeeds; otherwise the chain may exist
+    # and must pass a checked read before it can be reached.
     probe = _run(
         ["iptables", "-w", "-t", "filter", "-S", MANAGEMENT_FORWARD_CHAIN],
         check=False,
     )
     if probe.returncode not in (0, 1):
         raise ExternalIPProviderError("could not read management forwarding chain")
+    created = False
     if probe.returncode == 0:
         # Checked read: a failure here must not pass as an empty chain.
         verify_management_forward_chain()
-    return _ensure_forward_chain(
+    else:
+        creation = _run(
+            ["iptables", "-w", "-t", "filter", "-N", MANAGEMENT_FORWARD_CHAIN],
+            check=False,
+        )
+        created = creation.returncode == 0
+        if not created:
+            # Creation failed because the chain exists, so it is not new:
+            # require a successful read and grammar validation.
+            verify_management_forward_chain()
+    changed = _ensure_forward_chain(
         MANAGEMENT_FORWARD_CHAIN,
-        ["OSAC-SNAT-FORWARD", EXTERNAL_FORWARD_CHAIN],
+        [NAT_GATEWAY_FORWARD_CHAIN, EXTERNAL_FORWARD_CHAIN],
         None,
     )
+    return changed or created
 
 
 def _cleanup_management_chain() -> bool:
@@ -1017,6 +1075,10 @@ def reconcile_management_external_ip_attachment(
             "filter", MANAGEMENT_FORWARD_CHAIN, rule, insert=True
         ) or changed
     _verify_management_forward_chain(record)
+    # Check the whole parent order before publishing: a valid child chain is
+    # still unreachable for tenant hairpin traffic when a displaced anchor
+    # placed its hook below the host isolation drops.
+    verify_management_forward_hook_order()
     if not route_configured:
         changed = _ensure_management_route(record["external_ip"]) or changed
     elif not _management_route_installed(record["external_ip"]):

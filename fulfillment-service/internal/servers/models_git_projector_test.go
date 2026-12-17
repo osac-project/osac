@@ -30,6 +30,49 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+type staleHeadWriter struct {
+	gitops.Writer
+	stale gitops.Snapshot
+}
+
+func (w *staleHeadWriter) Head(context.Context) (gitops.Snapshot, error) {
+	return w.stale, nil
+}
+
+func TestModelsGitProjectorDeletesProjectionMissingFromCachedHead(t *testing.T) {
+	ctx := context.Background()
+	writer := gitops.NewMemoryWriter(nil)
+	stale, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read cached head: %v", err)
+	}
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+	if _, err := backend.create(ctx, "", testBackendModel("granite-3b")); err != nil {
+		t.Fatalf("seed model projection: %v", err)
+	}
+	projector, err := NewModelsGitProjector(&staleHeadWriter{Writer: writer, stale: stale}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("create projector: %v", err)
+	}
+	model := privatev1.Model_builder{
+		Id: "granite-3b", Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
+	}.Build()
+	model.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
+	if _, err := projector.Reconcile(ctx, "", model); err != nil {
+		t.Fatalf("delete projection missing from cached head: %v", err)
+	}
+	head, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read Git head after deletion: %v", err)
+	}
+	if _, err := head.Read(modelDeploymentPath(model.GetId())); !errors.Is(err, gitops.ErrNotFound) {
+		t.Fatalf("deployment read error = %v, want ErrNotFound", err)
+	}
+	if _, err := projector.Reconcile(ctx, "", model); err != nil {
+		t.Fatalf("repeat deletion after confirmed absence: %v", err)
+	}
+}
+
 func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(nil)

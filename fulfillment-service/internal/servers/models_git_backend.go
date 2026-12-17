@@ -789,7 +789,7 @@ func mergeBackendModelUpdate(current, requested backendModel, paths []string) (b
 
 func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDeleteRequest) error {
 	err := gitops.RetryOnConflict(ctx, func() error {
-		head, err := b.writer.Head(ctx)
+		head, err := b.writer.FreshHead(ctx)
 		if err != nil {
 			return modelsGitError("delete", request.ID, err)
 		}

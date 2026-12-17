@@ -152,7 +152,15 @@ func (p *SubscriptionsGitProjector) delete(ctx context.Context, id string) error
 		return subscriptionGitError("delete", id, err)
 	}
 	if _, err := head.Read(subscriptionGitPath(id)); errors.Is(err, gitops.ErrNotFound) {
-		return nil
+		head, err = p.store.writer.FreshHead(ctx)
+		if err != nil {
+			return subscriptionGitError("delete", id, err)
+		}
+		if _, err := head.Read(subscriptionGitPath(id)); errors.Is(err, gitops.ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return subscriptionGitError("delete", id, err)
+		}
 	} else if err != nil {
 		return subscriptionGitError("delete", id, err)
 	}

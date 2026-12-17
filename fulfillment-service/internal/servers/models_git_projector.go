@@ -138,7 +138,15 @@ func (p *ModelsGitProjector) delete(ctx context.Context, id string) error {
 		return modelsGitError("delete", id, err)
 	}
 	if _, err := head.Read(modelDeploymentPath(id)); errors.Is(err, gitops.ErrNotFound) {
-		return nil
+		head, err = p.backend.writer.FreshHead(ctx)
+		if err != nil {
+			return modelsGitError("delete", id, err)
+		}
+		if _, err := head.Read(modelDeploymentPath(id)); errors.Is(err, gitops.ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return modelsGitError("delete", id, err)
+		}
 	} else if err != nil {
 		return modelsGitError("delete", id, err)
 	}

@@ -224,6 +224,42 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	}
 }
 
+func TestSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t *testing.T) {
+	ctx := context.Background()
+	writer := gitops.NewMemoryWriter(nil)
+	stale, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read cached head: %v", err)
+	}
+	subscription := testPrivateSubscription()
+	if _, err := writer.Commit(ctx, stale.Revision(), gitops.Change{
+		Put:     map[string][]byte{subscriptionGitPath(subscription.GetId()): []byte("kind: MaaSSubscription\n")},
+		Message: "seed subscription projection",
+	}); err != nil {
+		t.Fatalf("seed subscription projection: %v", err)
+	}
+	projector, err := NewSubscriptionsGitProjector(&staleHeadWriter{Writer: writer, stale: stale},
+		slog.New(slog.DiscardHandler), defaultSubscriptionNamespace,
+		func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
+	if err != nil {
+		t.Fatalf("create projector: %v", err)
+	}
+	subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
+	if err := projector.Reconcile(ctx, subscription); err != nil {
+		t.Fatalf("delete projection missing from cached head: %v", err)
+	}
+	head, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read Git head after deletion: %v", err)
+	}
+	if _, err := head.Read(subscriptionGitPath(subscription.GetId())); !errors.Is(err, gitops.ErrNotFound) {
+		t.Fatalf("subscription read error = %v, want ErrNotFound", err)
+	}
+	if err := projector.Reconcile(ctx, subscription); err != nil {
+		t.Fatalf("repeat deletion after confirmed absence: %v", err)
+	}
+}
+
 func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 	apps := []*privatev1.CatalogApplicationObservation{
 		privatev1.CatalogApplicationObservation_builder{

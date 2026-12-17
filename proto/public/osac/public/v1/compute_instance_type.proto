@@ -303,9 +303,6 @@ message ComputeInstanceStatus {
   // Without a running VMI, only MACs configured in the VM template are reported.
   // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
-
-  reserved 15, 16;
-  reserved "disk_storage", "disk_storage_routing";
 }
 
 // Addresses for one guest-facing VM interface.

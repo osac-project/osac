@@ -1113,7 +1113,8 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		if t.materializedSSHKey != "" {
 			spec.SSHKey = t.materializedSSHKey
 		} else {
-			publicKey, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, sshKeyRef)
+			publicKey, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, sshKeyRef,
+				t.computeInstance.GetMetadata().GetTenant())
 			if err != nil {
 				return err
 			}

@@ -598,6 +598,54 @@ var _ = Describe("registered SSH key resolution", func() {
 		Expect(spec.SSHKey).To(Equal(publicKey))
 	})
 
+	It("uses the consuming tenant when resolving a protected SSH key", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instanceTypesClient := NewMockInstanceTypesClient(ctrl)
+		instanceTypesClient.EXPECT().Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.InstanceTypesGetResponse_builder{
+				Object: privatev1.InstanceType_builder{}.Build(),
+			}.Build(), nil)
+		secretsClient := NewMockSecretsClient(ctrl)
+		listCall := secretsClient.EXPECT().List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+				Expect(request.GetFilter()).To(Equal(`this.metadata.tenant == "tenant-a" && this.metadata.project == "system" && this.metadata.name == "login"`))
+				return &privatev1.SecretsListResponse{
+					Size: 1, Total: 1,
+					Items: []*privatev1.Secret{privatev1.Secret_builder{
+						Id:       "secret-id",
+						Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+					}.Build()},
+				}, nil
+			})
+		getCall := secretsClient.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id: "secret-id", Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(publicKey)},
+			}.Build()}.Build(), nil)
+		gomock.InOrder(listCall, getCall)
+
+		task := &task{
+			r: &function{
+				logger:              logger,
+				instanceTypesClient: instanceTypesClient,
+				secretsClient:       secretsClient,
+			},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					InstanceType: privatev1.InstanceTypeReference_builder{Id: "type-id"}.Build(),
+					SshKey:       privatev1.SecretReference_builder{Name: "login", Project: "system"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		var spec osacv1alpha1.ComputeInstanceSpec
+		Expect(task.addExplicitFields(context.Background(), &spec)).To(Succeed())
+		Expect(spec.SSHKey).To(Equal(publicKey))
+	})
+
 	It("keeps a running VM healthy when its registered Secret is gone", func() {
 		const (
 			instanceID   = "running-vm-with-deleted-key"

@@ -68,9 +68,45 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 			}.Build()}.Build(), nil)
 
 		key, err := controllers.ResolveSSHKey(context.Background(), secrets,
-			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build())
+			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build(), "tenant-a")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(key).To(Equal(testSSHPublicKeyMaterial))
+	})
+
+	It("uses the consuming tenant when resolving a protected key", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		secrets := NewMockSecretsClient(ctrl)
+		listCall := secrets.EXPECT().List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+				Expect(request.GetFilter()).To(Equal(`this.metadata.tenant == "tenant-a" && this.metadata.project == "system" && this.metadata.name == "login"`))
+				return &privatev1.SecretsListResponse{
+					Size: 1, Total: 1,
+					Items: []*privatev1.Secret{privatev1.Secret_builder{
+						Id:       "secret-id",
+						Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+					}.Build()},
+				}, nil
+			})
+		getCall := secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id: "secret-id", Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-a", Project: "system"}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKeyMaterial)},
+			}.Build()}.Build(), nil)
+		gomock.InOrder(listCall, getCall)
+
+		instanceTask := &task{
+			r: &function{secretsClient: secrets},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					SshKey: privatev1.SecretReference_builder{Name: "login", Project: "system"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+		Expect(instanceTask.resolveSSHKey(context.Background(), nil)).To(Succeed())
+		Expect(instanceTask.sshPublicKey).To(Equal(testSSHPublicKeyMaterial))
 	})
 
 	DescribeTable("rejects unusable registered Secrets", func(secret *privatev1.Secret, expected string) {
@@ -80,7 +116,7 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 			Return(privatev1.SecretsGetResponse_builder{Object: secret}.Build(), nil)
 
 		_, err := controllers.ResolveSSHKey(context.Background(), secrets,
-			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build())
+			privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build(), "tenant-a")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(expected))
 	},
@@ -117,7 +153,7 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 
 	It("classifies a reference without a canonical ID as permanently invalid", func() {
 		_, err := controllers.ResolveSSHKey(context.Background(), nil,
-			privatev1.SecretReference_builder{Name: "login"}.Build())
+			privatev1.SecretReference_builder{Name: "login"}.Build(), "tenant-a")
 		var resolutionErr *controllers.SSHKeyResolutionError
 		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
 		Expect(resolutionErr.Reason).To(Equal("SecretInvalid"))

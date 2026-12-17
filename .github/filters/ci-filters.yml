@@ -394,7 +394,7 @@ unit-tests-osac-metering-schema:
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers.
 unit-tests-e2e-policy:
-  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/e2e/maas/**,tests/workflow_policy/**}'
+  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/e2e/maas/**,tests/workflow_policy/**,.github/quarantine.yml,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:

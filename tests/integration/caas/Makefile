@@ -34,6 +34,9 @@ export GINKGO_LABEL_FILTER TEST_SUITES
 # written only when the directory is set. CI passes it in and merges the files
 # into the run's single junit.xml log bundle.
 JUNIT_REPORT_DIR ?=
+# The ginkgo command of the cluster and networking suites. CI wraps it in .github/scripts/quarantine_gate.py so a failed
+# spec listed in .github/quarantine.yml does not fail the run. Needs the JUnit report above.
+GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 ifeq ($(origin PROJECT_URL),undefined)
 PROJECT_URL := $(or $(shell git -C "$(ROOT_DIR)" remote get-url origin 2>/dev/null),https://github.com/osac-project/osac.git)
@@ -164,7 +167,7 @@ endif
 	  report_args=(); \
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
 	  NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	    ginkgo run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
+	    $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
 	      --label-filter="$$GINKGO_LABEL_FILTER" ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 

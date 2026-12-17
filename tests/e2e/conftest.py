@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.e2e.core import failure_report, failure_snapshot, telemetry
+from tests.e2e.core import failure_report, failure_snapshot, quarantine, telemetry
 from tests.e2e.core.caas_versions import ensure_caas_cluster_version
 from tests.e2e.core.grpc_client import PRIVATE_API, QUOTA_DEFAULT_VALUE, GRPCClient, _retry_transport
 from tests.e2e.core.helpers import (
@@ -91,6 +91,11 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
     if hasattr(config.option, "tx"):
         config.option.tx = []
     return None
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Run the quarantined tests of .github/quarantine.yml as expected failures (see tests/e2e/core/quarantine.py)."""
+    quarantine.apply(items)
 
 
 def pytest_configure(config: pytest.Config) -> None:

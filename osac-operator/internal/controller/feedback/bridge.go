@@ -81,6 +81,10 @@ type Bridge[O clnt.Object, R proto.Message] struct {
 	// IsNotFound determines whether a Fetch error means the remote record
 	// does not exist. If nil, defaults to gRPC codes.NotFound.
 	IsNotFound func(error) bool
+
+	// RemoteLogValues optionally returns the key/value pairs of the remote record that the "Updating remote record"
+	// log line reports, such as the state being written. If nil, only the identifiers are logged.
+	RemoteLogValues func(remote R) []any
 }
 
 func (b *Bridge[O, R]) isNotFound(err error) bool {
@@ -158,7 +162,11 @@ func (b *Bridge[O, R]) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 
 	// Persist changes only if the remote record was modified.
 	if !proto.Equal(before, remote) {
-		log.Info("Updating remote record", "kind", b.Kind, b.IDKey, id)
+		values := []any{"kind", b.Kind, b.IDKey, id}
+		if b.RemoteLogValues != nil {
+			values = append(values, b.RemoteLogValues(remote)...)
+		}
+		log.Info("Updating remote record", values...)
 		if err := b.Save(ctx, remote); err != nil {
 			return result, err
 		}

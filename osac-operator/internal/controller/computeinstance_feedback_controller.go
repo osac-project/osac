@@ -121,6 +121,12 @@ func newComputeInstanceFeedbackBridge(hubClient clnt.Client, ciClient privatev1.
 		},
 		SyncUpdate: syncComputeInstanceUpdate,
 		SyncDelete: syncComputeInstanceDelete,
+		RemoteLogValues: func(ci *privatev1.ComputeInstance) []any {
+			return []any{
+				"state", ci.GetStatus().GetState().String(),
+				"stateTransitionTime", ci.GetStatus().GetStateTransitionTime().AsTime(),
+			}
+		},
 	}
 }
 
@@ -144,8 +150,9 @@ func syncComputeInstanceDelete(ctx context.Context, obj *ckv1alpha1.ComputeInsta
 	// at the deletion rather than at the stale phase's transition time.
 	if remote.GetStatus().GetState() != privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING {
 		remote.GetStatus().SetState(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING)
+		log := ctrllog.FromContext(ctx).WithValues("state", privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING.String())
 		remote.GetStatus().SetStateTransitionTime(
-			copyPhaseTransitionTime(ctrllog.FromContext(ctx), computeDeletionTransitionTime(obj), remote.GetStatus().GetStateTransitionTime()))
+			copyPhaseTransitionTime(log, computeDeletionTransitionTime(obj), remote.GetStatus().GetStateTransitionTime()))
 	}
 	return nil
 }
@@ -237,8 +244,9 @@ func syncCIPhase(ctx context.Context, obj *ckv1alpha1.ComputeInstance, remote *p
 		return
 	}
 	if remote.GetStatus().GetState() != state {
+		log := ctrllog.FromContext(ctx).WithValues("state", state.String())
 		remote.GetStatus().SetStateTransitionTime(copyPhaseTransitionTime(
-			ctrllog.FromContext(ctx), obj.Status.PhaseTransitionTime, remote.GetStatus().GetStateTransitionTime()))
+			log, obj.Status.PhaseTransitionTime, remote.GetStatus().GetStateTransitionTime()))
 	}
 	remote.GetStatus().SetState(state)
 }

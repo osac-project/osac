@@ -112,7 +112,7 @@ jobs:
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py tests/workflow_policy/test_preflight_kind_resilience.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1090,12 +1090,19 @@ jobs:
           version: ${{ inputs.kind == 'it-osac-installer-preflight-helm4' && 'v4.2.2' || inputs.kind == 'it-osac-installer-preflight-helm322' && 'v3.22.0' || 'v3.18.0' }}
       - uses: ./.github/actions/setup-python
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
-      - name: Create Kind cluster
+      - name: Install Kind
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
+          install_only: true
           version: v0.31.0
           kubectl_version: v1.35.0
+      # kind-action's one-shot create deletes the node on failure, taking the
+      # etcd and apiserver evidence with it; the script retries and keeps it
+      # (OSAC-9013).
+      - name: Create Kind cluster
+        if: startsWith(inputs.kind, 'it-osac-installer-preflight')
+        run: .github/scripts/create-kind-cluster.sh
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
       - name: Build chart dependencies
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
@@ -1105,3 +1112,16 @@ jobs:
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         working-directory: osac-installer
         run: uv run --script scripts/test-preflight-kind.py
+      - name: Upload Kind failure evidence
+        # cancelled() too: a leg killed by its own timeout-minutes ends as
+        # cancelled, and that is exactly the scenario whose evidence must
+        # survive (the retry loop can run long when kind is truly broken).
+        if: startsWith(inputs.kind, 'it-osac-installer-preflight') && (failure() || cancelled())
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          # kind plus the repetition suffix keep the name unique across the
+          # three preflight matrix variants and across flake reruns.
+          name: kind-create-failure-evidence-${{ inputs.kind }}${{ inputs.artifact_suffix }}
+          path: ${{ runner.temp }}/kind-create-evidence
+          retention-days: 1
+          if-no-files-found: ignore

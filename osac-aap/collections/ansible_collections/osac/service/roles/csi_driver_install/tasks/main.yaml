@@ -6,9 +6,22 @@
 # osac.service.storage_provider include — not from storage_provider's own
 # dispatcher, so that storage_provider/tests/test.yml's zero-live-I/O
 # validation guarantee stays intact. Never invoked for the CaaS/guest-cluster
-# call site, since this role always targets the hub's default kubeconfig
-# context. The Helm release remains alongside provider-specific CSI operators;
-# local LVMS StorageClasses are created only by the explicit opt-in below.
+# call site.
+#
+# The install target follows where the DataVolumes (PVCs) are created:
+# csi_driver_install_kubeconfig empty (the default) targets the AAP
+# execution environment's default context — the hub, the SNO topology where
+# hub and workload cluster are one. When the Stage 2 Tenant call site passes
+# the workload-cluster kubeconfig (resolved from OSAC_REMOTE_CLUSTER_KUBECONFIG),
+# the driver installs on that remote workload cluster instead, right next to
+# the PVCs it will serve. The credential and CA-bundle reads always stay on
+# the hub context: their sources only exist there. The vendor controller
+# Service read also stays hub-side — csi-backends Services run on the hub —
+# but the DNS names their ports are rendered into are only dialed by the
+# driver at attach time, which is future work (OSAC-3278); the lvms=none
+# route needs no dial at all. The Helm release remains alongside
+# provider-specific CSI operators; local LVMS StorageClasses are created only
+# by the explicit opt-in below.
 #
 # The driver core installs for every provider the chart serves — the
 # supported network vendors (vast, netapp, pure) plus the node-local lvms
@@ -186,6 +199,8 @@
 - name: Pre-create csi-driver namespace with PSA privileged labels
   kubernetes.core.k8s:
     state: present
+    kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
     definition:
       apiVersion: v1
       kind: Namespace
@@ -243,6 +258,8 @@
 - name: Copy the fulfillment credential Secret into the driver namespace
   kubernetes.core.k8s:
     state: present
+    kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
     definition:
       apiVersion: v1
       kind: Secret
@@ -258,6 +275,58 @@
     - _csi_driver_install_dispatched_servable | length > 0
   no_log: true
 
+# The CA bundle only needs carrying when the install target differs from the
+# hub: trust-manager (deployed by osac-deps) propagates ca-bundle into every
+# hub namespace, including the driver namespace, so the hub path relies on
+# it exactly as before. A remote target has no trust-manager, and without
+# the bundle the driver controller cannot verify the hub fulfillment
+# service's TLS and would not start. The read always uses the hub context —
+# the bundle's source — and the copy writes it into the driver namespace on
+# the target.
+- name: Read the trust-manager CA bundle from the platform namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ csi_driver_install_fulfillment_credentials_namespace }}"
+    name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+  register: _csi_driver_install_ca_bundle_info
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - csi_driver_install_kubeconfig | default('') | length > 0
+
+- name: Require the trust-manager CA bundle in the platform namespace
+  ansible.builtin.fail:
+    msg: >-
+      ConfigMap {{ csi_driver_install_fulfillment_ca_bundle_config_map }} not found in
+      namespace {{ csi_driver_install_fulfillment_credentials_namespace }}. The driver on
+      a remote target verifies the hub fulfillment service's TLS with this bundle;
+      trust-manager must have propagated it on the hub (or the fixture created it in
+      the integration harness).
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - csi_driver_install_kubeconfig | default('') | length > 0
+    - (_csi_driver_install_ca_bundle_info.resources | default([])) | length == 0
+
+- name: Copy the trust-manager CA bundle into the driver namespace on the target
+  kubernetes.core.k8s:
+    state: present
+    kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ csi_driver_install_fulfillment_ca_bundle_config_map }}"
+        namespace: "{{ csi_driver_install_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+      data: "{{ _csi_driver_install_ca_bundle_info.resources[0].data }}"
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - csi_driver_install_kubeconfig | default('') | length > 0
 
 # Convergence pre-check (lock-free). Read the currently-deployed csi-driver
 # release and decide whether this dispatch would change anything at all: same
@@ -296,6 +365,8 @@
       kubernetes.core.helm_info:
         name: csi-driver
         release_namespace: "{{ csi_driver_install_namespace }}"
+        kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+        validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
       register: _csi_driver_install_precheck_release_info
       failed_when: false
 
@@ -379,6 +450,8 @@
     kind: Deployment
     name: csi-driver-controller
     namespace: "{{ csi_driver_install_namespace }}"
+    kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
   register: _csi_driver_install_controller_for_rotation
   when:
     - csi_driver_install_enabled | default(false) | bool
@@ -408,6 +481,8 @@
 - name: Restart the controller when its recorded credential identity lags the source Secret
   kubernetes.core.k8s:
     state: patched
+    kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
     definition:
       apiVersion: apps/v1
       kind: Deployment
@@ -495,6 +570,8 @@
       kubernetes.core.helm_info:
         name: csi-driver
         release_namespace: "{{ csi_driver_install_namespace }}"
+        kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+        validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
       register: _csi_driver_install_release_info
 
     - name: Log installed csi-driver release chart version
@@ -639,6 +716,8 @@
         chart_ref: "{{ csi_driver_install_chart_registry }}/csi-driver"
         chart_version: "{{ csi_driver_install_chart_version }}"
         release_namespace: "{{ csi_driver_install_namespace }}"
+        kubeconfig: "{{ csi_driver_install_kubeconfig | default(omit, true) }}"
+        validate_certs: "{{ false if (csi_driver_install_kubeconfig_insecure | default(false) | bool) else omit }}"
         state: present
         reuse_values: true
         reset_values: false

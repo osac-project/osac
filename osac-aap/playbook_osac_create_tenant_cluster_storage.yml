@@ -46,6 +46,12 @@
     # The platform namespace holding the shared fulfillment credential Secret,
     # injected by the operator from its own namespace. Defaults to osac.
     csi_driver_install_fulfillment_credentials_namespace: "{{ osac_job_vars.fulfillment_credentials_namespace | default('osac') }}"
+    # The install target: the workload-cluster kubeconfig resolved by the
+    # pre_tasks above (Tenant remote-cluster path). Empty on SNO and on the
+    # ClusterOrder path — the role then targets the AAP execution
+    # environment's default context, the hub.
+    csi_driver_install_kubeconfig: "{{ _storage_target_kubeconfig | default('') }}"
+    csi_driver_install_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) | bool }}"
   pre_tasks:
     - name: Show resource metadata
       tags: [always]

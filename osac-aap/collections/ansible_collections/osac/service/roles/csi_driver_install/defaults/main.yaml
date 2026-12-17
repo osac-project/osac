@@ -84,9 +84,26 @@ csi_driver_install_fulfillment_credentials_client_id_key: "client-id"
 csi_driver_install_fulfillment_credentials_client_secret_key: "client-secret"
 
 # TLS: verify fulfillment and its token issuer with the trust-manager
-# ca-bundle ConfigMap, which osac-deps propagates into every namespace.
+# ca-bundle ConfigMap, which osac-deps propagates into every hub namespace.
 csi_driver_install_fulfillment_ca_bundle_config_map: "ca-bundle"
 csi_driver_install_fulfillment_ca_bundle_key: "bundle.pem"
+
+# Path to a kubeconfig file for the cluster the driver installs on — the
+# install target. Empty (the default) uses the AAP execution environment's
+# default context, the hub, so on an SNO the driver lands where the
+# DataVolumes are. The Stage 2 Tenant call site passes the workload-cluster
+# kubeconfig resolved from OSAC_REMOTE_CLUSTER_KUBECONFIG, so on a
+# multicluster deployment the driver lands on the remote workload cluster
+# where the DataVolumes are created. The credential and CA-bundle reads
+# always use the hub context: their sources (the platform namespace secret
+# and the trust-manager bundle) only exist there.
+csi_driver_install_kubeconfig: ""
+
+# Skip TLS verification of the target cluster's API server when its serving
+# certificate is not signed for the kubeconfig's address (the ClusterOrder
+# HostedControlPlane pattern). The Tenant remote-cluster kubeconfig normally
+# carries a matching CA, so the default false validates normally.
+csi_driver_install_kubeconfig_insecure: false
 
 # Local-tier StorageClass creation is independent of Helm installation and
 # network-vendor enablement: LVMS has no vendor controller Service.

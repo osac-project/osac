@@ -10,7 +10,9 @@
 # dispatch's validation failure does not disturb an already-installed, shared
 # release from an earlier dispatch. The fulfillment wiring (endpoint, issuer,
 # shared credential Secret copy, CA bundle) is exercised throughout with
-# fixtures, and asserted on the release values in Test 1.
+# fixtures, and asserted on the release values in Test 1. Test 4.10 runs a
+# converged dispatch through an explicit kubeconfig pointing at the same kind
+# cluster, proving the kubeconfig threading and the CA-bundle copy.
 #
 # Requires: kind cluster (provided by setup_test_env.sh) and the local TLS OCI registry
 # setup_test_env.sh stands up under STORAGE_TESTS_ENABLED. The registry packages the
@@ -833,6 +835,103 @@
           (servable={{ _csi_driver_install_dispatched_servable | default('undefined') }},
           vendors={{ _csi_driver_install_dispatched_vendors | default('undefined') }})
         success_msg: "Zero-servable dispatch correctly skipped the install block"
+
+# ── Test 4.10: An explicit kubeconfig dispatch targets the referenced
+# cluster: every module call accepts the kubeconfig, the converged
+# re-dispatch skips the Helm upgrade (revision unchanged), and the CA-bundle
+# copy carries the trust bundle from the platform namespace into the driver
+# namespace through the kubeconfig (proven by deleting the bundle from
+# osac-csi first and asserting the dispatch recreates it). The test
+# kubeconfig points at the same kind cluster — the AAP job's default
+# context — so this proves the kubeconfig threading mechanism without a
+# second cluster; the hub-vs-target context split is covered by the
+# credential/CA reads staying on the default context. ──
+- name: "CSI Driver Install - Explicit kubeconfig dispatch carries the CA bundle and converges"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    - name: Require the test kubeconfig environment
+      ansible.builtin.fail:
+        msg: "KUBECONFIG must point at the kind cluster (set by run_tests.sh / setup_test_env.sh)"
+      when: lookup('env', 'KUBECONFIG') | default('') | length == 0
+
+    - name: Read the csi-driver release revision before the kubeconfig dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_kubeconfig
+
+    - name: Ensure the CA bundle exists in the platform namespace (the read source)
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac
+          data:
+            bundle.pem: |
+              -----BEGIN CERTIFICATE-----
+              test-ca-bundle-fixture
+              -----END CERTIFICATE-----
+
+    - name: Delete the CA bundle from the driver namespace (so the copy must recreate it)
+      kubernetes.core.k8s:
+        state: absent
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ca-bundle
+            namespace: osac-csi
+
+    - name: Call csi_driver_install role with the explicit kubeconfig
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+
+    - name: Read the csi-driver release revision after the kubeconfig dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_kubeconfig
+
+    - name: Read the CA bundle the dispatch carried into the driver namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: ca-bundle
+        namespace: osac-csi
+      register: _ca_bundle_carried
+
+    - name: Assert the kubeconfig dispatch converged and carried the CA bundle
+      ansible.builtin.assert:
+        that:
+          - _driver_release_before_kubeconfig.status.revision == _driver_release_after_kubeconfig.status.revision
+          - "'0.1.1' in _driver_release_after_kubeconfig.status.chart"
+          - _ca_bundle_carried.resources | length == 1
+          - "'bundle.pem' in (_ca_bundle_carried.resources[0].data | default({}))"
+        fail_msg: >-
+          An explicit-kubeconfig dispatch must converge (revision unchanged) and carry the CA
+          bundle from the platform namespace into the driver namespace
+          (before={{ _driver_release_before_kubeconfig.status.revision | default('none') }},
+          after={{ _driver_release_after_kubeconfig.status.revision | default('none') }},
+          ca_bundle_found={{ _ca_bundle_carried.resources | default([]) | length }}).
+        success_msg: "Kubeconfig dispatch converged and carried the CA bundle"
+
+    - name: Reset the kubeconfig fact for subsequent scenarios
+      ansible.builtin.set_fact:
+        csi_driver_install_kubeconfig: ""
 
 # ── Test 5: A dispatched, chart-supported vendor with no live controller
 # Service on the hub -- fail-fast before the block (before any lock/Helm

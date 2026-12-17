@@ -33,33 +33,29 @@ func agentMachineRecoveryInputs() (
 	*capiv1.Machine, *agentv1.AgentMachine, *capiv1.Cluster, *hypershiftv1.HostedControlPlane,
 ) {
 	cluster := &capiv1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"},
+		Namespace: "cp", Name: "cluster", UID: "cluster",
 		Spec: capiv1.ClusterSpec{ControlPlaneRef: &corev1.ObjectReference{
 			APIVersion: hypershiftv1.GroupVersion.String(), Kind: "HostedControlPlane", Namespace: "cp", Name: "control-plane",
 		}},
 	}
 	cp := &hypershiftv1.HostedControlPlane{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "cp", Name: "control-plane",
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster"))},
-		},
+		Namespace: "cp", Name: "control-plane",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster"))},
 		Spec: hypershiftv1.HostedControlPlaneSpec{Platform: hypershiftv1.PlatformSpec{
 			Agent: &hypershiftv1.AgentPlatformSpec{AgentNamespace: "hub"},
 		}},
 	}
 	machine := &capiv1.Machine{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:  "cp",
-			Name:       "worker",
-			UID:        "machine",
-			Finalizers: []string{"machine.cluster.x-k8s.io"},
-		},
-		Spec: capiv1.MachineSpec{ClusterName: cluster.Name},
+		Namespace:  "cp",
+		Name:       "worker",
+		UID:        "machine",
+		Finalizers: []string{"machine.cluster.x-k8s.io"},
+		Spec:       capiv1.MachineSpec{ClusterName: cluster.Name},
 	}
-	consumer := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{
+	consumer := &agentv1.AgentMachine{
 		Namespace: "cp", Name: "worker", UID: "consumer",
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(machine, capiv1.GroupVersion.WithKind("Machine"))},
-	}}
+	}
 
 	return machine, consumer, cluster, cp
 }
@@ -67,8 +63,8 @@ func agentMachineRecoveryInputs() (
 // discoveredAgent supplies an approved and eligible host with installation pending.
 func discoveredAgent() *assistedv1.Agent {
 	agent := &assistedv1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "host", UID: "original-agent"},
-		Spec:       assistedv1.AgentSpec{Approved: true},
+		Namespace: "hub", Name: "host", UID: "original-agent",
+		Spec: assistedv1.AgentSpec{Approved: true},
 	}
 	for kind, status := range map[conditionsv1.ConditionType]corev1.ConditionStatus{
 		"Connected": corev1.ConditionTrue, "Validated": corev1.ConditionTrue,
@@ -208,13 +204,11 @@ var _ = Describe("AgentMachine claims and release", func() {
 			Name:       "infrastructure",
 		}
 		infra := &agentv1.AgentCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "infrastructure",
-				UID:       "original-infrastructure",
-				OwnerReferences: []metav1.OwnerReference{
-					*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
-				},
+			Namespace: "cp",
+			Name:      "infrastructure",
+			UID:       "original-infrastructure",
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
 			},
 			Status: agentv1.AgentClusterStatus{ClusterDeploymentRef: agentv1.ClusterDeploymentReference{
 				Name: "deployment", Namespace: "cp",
@@ -253,13 +247,11 @@ var _ = Describe("AgentMachine claims and release", func() {
 				Name:       "infrastructure",
 			}
 			infra := &agentv1.AgentCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: cluster.Namespace,
-					Name:      "infrastructure",
-					UID:       "infrastructure",
-					OwnerReferences: []metav1.OwnerReference{
-						*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
-					},
+				Namespace: cluster.Namespace,
+				Name:      "infrastructure",
+				UID:       "infrastructure",
+				OwnerReferences: []metav1.OwnerReference{
+					*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
 				},
 				Status: agentv1.AgentClusterStatus{
 					ClusterDeploymentRef: agentv1.ClusterDeploymentReference{Name: "deployment", Namespace: "cp"},
@@ -358,20 +350,18 @@ var _ = Describe("AgentMachine claims and release", func() {
 		}
 		machine.Spec.Bootstrap.DataSecretName = new("bootstrap")
 		infra := &agentv1.AgentCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "infrastructure",
-				UID:       "original-infrastructure",
-				OwnerReferences: []metav1.OwnerReference{
-					*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
-				},
+			Namespace: "cp",
+			Name:      "infrastructure",
+			UID:       "original-infrastructure",
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
 			},
 			Status: agentv1.AgentClusterStatus{ClusterDeploymentRef: agentv1.ClusterDeploymentReference{
 				Name: "deployment", Namespace: "cp",
 			}},
 		}
 		bootstrap := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "bootstrap", UID: "bootstrap"},
+			Namespace: "cp", Name: "bootstrap", UID: "bootstrap",
 			Data: map[string][]byte{"value": []byte(
 				`{"ignition":{"version":"3.2.0","config":{"merge":[` +
 					`{"source":"https://ignition.example.invalid/ignition/worker",` +
@@ -405,7 +395,7 @@ var _ = Describe("AgentMachine claims and release", func() {
 
 		By("recovering a deleted token while the unlabelled claim is still pending")
 
-		token := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: machine.Namespace, Name: "agent-bootstrap"}}
+		token := &corev1.Secret{Namespace: machine.Namespace, Name: "agent-bootstrap"}
 		Expect(c.Delete(ctx, token)).To(Succeed())
 
 		claimed.Labels = nil
@@ -445,13 +435,11 @@ var _ = Describe("AgentMachine claims and release", func() {
 				APIVersion: agentv1.GroupVersion.String(), Kind: "AgentCluster", Name: "infrastructure",
 			}
 			infra := &agentv1.AgentCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: cluster.Namespace,
-					Name:      "infrastructure",
-					UID:       "infrastructure",
-					OwnerReferences: []metav1.OwnerReference{
-						*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
-					},
+				Namespace: cluster.Namespace,
+				Name:      "infrastructure",
+				UID:       "infrastructure",
+				OwnerReferences: []metav1.OwnerReference{
+					*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
 				},
 				Status: agentv1.AgentClusterStatus{ClusterDeploymentRef: agentv1.ClusterDeploymentReference{
 					Name: "deployment", Namespace: "cp",

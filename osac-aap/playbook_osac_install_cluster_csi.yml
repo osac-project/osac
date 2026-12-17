@@ -1,0 +1,46 @@
+---
+# Installs the OSAC CSI driver for one ClusterOrder: the hub controller in the
+# hosted control plane namespace and the node half on the guest cluster. The
+# operator launches it with osac_job_vars.resource (the ClusterOrder) and
+# admin_kubeconfig (the guest cluster). It installs no storage vendor
+# component: the cluster storage job adds those from the tenant's tiers.
+- name: Install the OSAC CSI driver for one ClusterOrder
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    cluster_order: "{{ osac_job_vars.resource }}"
+    cluster_csi_install_guest_kubeconfig_content: >-
+      {{ admin_kubeconfig | default((osac_job_vars | default({})).get('admin_kubeconfig', ''), true) }}
+
+  pre_tasks:
+    - name: Validate the CSI install job inputs
+      ansible.builtin.assert:
+        that:
+          - osac_job_vars is defined
+          - osac_job_vars.resource is defined
+          - cluster_csi_install_guest_kubeconfig_content | length > 0
+        fail_msg: "osac_job_vars.resource and admin_kubeconfig are required"
+
+  tasks:
+    - name: Run the CSI install with an ephemeral guest kubeconfig
+      block:
+        - name: Materialize the guest cluster kubeconfig
+          ansible.builtin.set_fact:
+            cluster_csi_install_guest_kubeconfig: >-
+              {{ cluster_csi_install_guest_kubeconfig_content | osac.service.to_temp_file(suffix=".kubeconfig") }}
+          no_log: true
+
+        - name: Install the OSAC CSI driver for the ClusterOrder
+          ansible.builtin.include_role:
+            name: osac.service.cluster_csi_install
+      always:
+        - name: Remove the ephemeral guest kubeconfig
+          ansible.builtin.file:
+            path: "{{ cluster_csi_install_guest_kubeconfig }}"
+            state: absent
+          when:
+            - cluster_csi_install_guest_kubeconfig is defined
+            - cluster_csi_install_guest_kubeconfig | length > 0
+          no_log: true

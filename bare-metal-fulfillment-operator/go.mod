@@ -1,6 +1,6 @@
 module github.com/osac-project/osac/bare-metal-fulfillment-operator
 
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/NVIDIA/infra-controller/rest-api/sdk/standard v0.0.0-20261125154658-214110370749

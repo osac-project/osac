@@ -351,6 +351,33 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		Expect(collector.Events()[0].GetCluster().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
 	})
 
+	It("Filters WorkloadCluster events from public watchers", func() {
+		server, client := startServer(makeTenancy("tenant-a"))
+		collector, cancel := startWatch(server, client)
+		defer cancel()
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			WorkloadCluster: privatev1.WorkloadCluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+			}.Build(),
+		}.Build())
+
+		publicEventID := uuid.New()
+		sendEvent(privatev1.Event_builder{
+			Id:   publicEventID,
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+			}.Build(),
+		}.Build())
+
+		Eventually(collector.Events, 10*time.Second).Should(HaveLen(1))
+		Expect(collector.Events()[0].GetId()).To(Equal(publicEventID))
+	})
+
 	It("Consumes only the user and shared tenant topics", func() {
 		server, client := startServer(makeTenancy("tenant-a"))
 		_, cancel := startWatch(server, client)

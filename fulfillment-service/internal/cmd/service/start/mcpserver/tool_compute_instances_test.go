@@ -766,7 +766,7 @@ var _ = Describe("nextComputeInstanceRestartRequestedAt", func() {
 		now := time.Date(2026, time.November, 11, 12, 0, 0, 900_000_000, time.UTC)
 		previous := timestamppb.New(time.Date(2026, time.November, 11, 12, 0, 0, 100_000_000, time.UTC))
 
-		requestedAt := nextComputeInstanceRestartRequestedAt(now, previous)
+		requestedAt := nextComputeInstanceRestartRequestedAt(now, previous, nil)
 		Expect(requestedAt.AsTime()).To(Equal(time.Date(2026, time.November, 11, 12, 0, 1, 0, time.UTC)))
 	})
 })
@@ -1304,6 +1304,26 @@ var _ = Describe("handleSetComputeInstancePower", func() {
 		Expect(envelope.GRPCCode).To(Equal("Aborted"))
 	})
 
+	It("Preserves the existing precondition error for power updates", func() {
+		instances := instancesWithCurrent(7)
+		instances.updateFunc = func(
+			_ context.Context, _ *publicv1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ComputeInstancesUpdateResponse, error) {
+			return nil, status.Error(codes.FailedPrecondition, "private backend detail")
+		}
+
+		_, _, err := handleSetComputeInstancePower(createPrerequisiteClients(instances))(
+			context.Background(), requestWithToken(testRawBearerValue), SetComputeInstancePowerInput{
+				ID: "instance-1", Version: 7, Action: "start",
+			},
+		)
+		envelope := decodeToolError(err)
+		Expect(envelope.Category).To(Equal("conflict"))
+		Expect(envelope.GRPCCode).To(Equal("FailedPrecondition"))
+		Expect(envelope.Details).To(ConsistOf("Choose an available instance type with the same GPU configuration."))
+		Expect(err.Error()).ToNot(ContainSubstring("private backend detail"))
+	})
+
 	It("Rejects invalid input before the public API", func() {
 		instances := &mockComputeInstancesClient{}
 		handler := handleSetComputeInstancePower(createPrerequisiteClients(instances))
@@ -1385,15 +1405,19 @@ var _ = Describe("handleRestartComputeInstance", func() {
 		Expect(capturedRequest.GetObject().GetSpec().GetRestartRequestedAt().AsTime()).To(BeTemporally("~", acceptedAt))
 	})
 
-	It("Uses the current restart signal to choose a later whole-second timestamp", func() {
-		storedRestartRequest := time.Now().UTC().Add(time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
+	DescribeTable("chooses a whole-second timestamp later than persisted restart timing", func(acknowledged bool) {
+		stored := time.Now().UTC().Add(time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
+		current := currentComputeInstance(7)
+		if acknowledged {
+			current.SetStatus(publicv1.ComputeInstanceStatus_builder{LastRestartedAt: timestamppb.New(stored)}.Build())
+		} else {
+			current = currentComputeInstanceWithRestart(7, timestamppb.New(stored))
+		}
 		instances := instancesWithCurrent(7)
 		instances.getFunc = func(
 			_ context.Context, _ *publicv1.ComputeInstancesGetRequest, _ ...grpc.CallOption,
 		) (*publicv1.ComputeInstancesGetResponse, error) {
-			return publicv1.ComputeInstancesGetResponse_builder{
-				Object: currentComputeInstanceWithRestart(7, timestamppb.New(storedRestartRequest)),
-			}.Build(), nil
+			return publicv1.ComputeInstancesGetResponse_builder{Object: current}.Build(), nil
 		}
 		var capturedRestartRequest *timestamppb.Timestamp
 		instances.updateFunc = func(
@@ -1417,8 +1441,11 @@ var _ = Describe("handleRestartComputeInstance", func() {
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(capturedRestartRequest.AsTime()).To(Equal(storedRestartRequest.Truncate(time.Second).Add(time.Second)))
-	})
+		Expect(capturedRestartRequest.AsTime()).To(Equal(stored.Truncate(time.Second).Add(time.Second)))
+	},
+		Entry("pending request", false),
+		Entry("acknowledgment after Stop cleared the request", true),
+	)
 
 	It("Rejects a stale version before the public update", func() {
 		instances := instancesWithCurrent(7)
@@ -1455,6 +1482,31 @@ var _ = Describe("handleRestartComputeInstance", func() {
 		Expect(output).To(BeZero())
 		Expect(envelope.Category).To(Equal("conflict"))
 		Expect(envelope.GRPCCode).To(Equal("Aborted"))
+	})
+
+	It("Maps restart preconditions without resize advice or backend details", func() {
+		instances := instancesWithCurrent(7)
+		instances.updateFunc = func(
+			_ context.Context, _ *publicv1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ComputeInstancesUpdateResponse, error) {
+			return nil, status.Error(codes.FailedPrecondition, "private backend detail")
+		}
+
+		_, output, err := handleRestartComputeInstance(instances)(
+			context.Background(), requestWithToken(testRawBearerValue), RestartComputeInstanceInput{
+				ID: "instance-1", Version: 7,
+			},
+		)
+		envelope := decodeToolError(err)
+		Expect(output).To(BeZero())
+		Expect(envelope.Category).To(Equal("conflict"))
+		Expect(envelope.GRPCCode).To(Equal("FailedPrecondition"))
+		Expect(envelope.Retryable).To(BeFalse())
+		Expect(envelope.Details).To(ConsistOf(
+			"If the desired run strategy is HALTED, start the instance before requesting a restart.",
+		))
+		Expect(err.Error()).ToNot(ContainSubstring("GPU"))
+		Expect(err.Error()).ToNot(ContainSubstring("private backend detail"))
 	})
 
 	It("Rejects invalid input before the public API", func() {

@@ -66,6 +66,8 @@ func addKnownTypes(s *runtime.Scheme) error {
 		&NetworkAttachmentList{},
 		&Volume{},
 		&VolumeList{},
+		&WorkloadCluster{},
+		&WorkloadClusterList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil

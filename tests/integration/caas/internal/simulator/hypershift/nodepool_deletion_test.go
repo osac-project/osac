@@ -35,35 +35,43 @@ var _ = Describe("NodePool deletion", func() {
 
 	BeforeEach(func() {
 		pool = &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "hub", Name: "workers", UID: "pool", DeletionTimestamp: new(metav1.Now()),
-				Finalizers: []string{nodePoolFinalizer, "foreign.example/retain"},
-			},
+			Namespace: "hub", Name: "workers", UID: "pool", DeletionTimestamp: new(metav1.Now()),
+			Finalizers: []string{nodePoolFinalizer, "foreign.example/retain"},
 			Spec: hypershiftv1.NodePoolSpec{
 				ClusterName: "cluster", Platform: hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
 			},
 		}
-		cluster = &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+		cluster = &capiv1.Cluster{
 			Namespace: "hub-cluster", Name: "cluster", UID: "cluster",
-		}}
-		set = &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
+		}
+		set = &capiv1.MachineSet{
 			Namespace: cluster.Namespace, Name: pool.Name, UID: "set",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers", capiv1.PausedAnnotation: "true"},
 			Finalizers:  []string{"foreign.example/retain"},
-		}}
-		template = &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{
+		}
+		template = &agentv1.AgentMachineTemplate{
 			Namespace: cluster.Namespace, Name: pool.Name, UID: "template",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
 			Finalizers:  []string{"foreign.example/retain"},
-		}}
-		bootstrap = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: pool.Name + "-bootstrap", UID: "bootstrap",
-			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}, Data: map[string][]byte{"value": []byte("bootstrap input")}}
-		token = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: pool.Name + "-token", UID: "token",
-			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}, Data: map[string][]byte{"token": []byte("worker input")}}
+		}
+		bootstrap = &corev1.Secret{
+			Namespace: cluster.Namespace,
+			Name:      pool.Name + "-bootstrap",
+			UID:       "bootstrap",
+			Annotations: map[string]string{
+				kube.NodePoolAnnotation: "hub/workers",
+			},
+			Data: map[string][]byte{"value": []byte("bootstrap input")},
+		}
+		token = &corev1.Secret{
+			Namespace: cluster.Namespace,
+			Name:      pool.Name + "-token",
+			UID:       "token",
+			Annotations: map[string]string{
+				kube.NodePoolAnnotation: "hub/workers",
+			},
+			Data: map[string][]byte{"token": []byte("worker input")},
+		}
 		Expect(controllerutil.SetOwnerReference(cluster, set, hypershiftScheme())).To(Succeed())
 
 		for _, input := range []client.Object{template, bootstrap, token} {
@@ -74,10 +82,10 @@ var _ = Describe("NodePool deletion", func() {
 	DescribeTable("uses surviving native parents to bound orphan cleanup",
 		func(ctx SpecContext, variant string, retained bool, wantError string) {
 			cluster.Annotations = map[string]string{kube.HostedClusterAnnotation: "hub/cluster"}
-			cp := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			cp := &hypershiftv1.HostedControlPlane{
 				Namespace: cluster.Namespace, Name: "cluster", UID: "control-plane",
 				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			}}
+			}
 			cp.Spec.Platform = hypershiftv1.PlatformSpec{
 				Type: hypershiftv1.NonePlatform, Agent: &hypershiftv1.AgentPlatformSpec{AgentNamespace: "foreign"},
 			}
@@ -266,10 +274,10 @@ var _ = Describe("NodePool deletion", func() {
 		}, Entry("ordinary Secrets", false), Entry("Secrets with foreign finalizers", true))
 
 	DescribeTable("retains bootstrap inputs while associated Machines remain", func(ctx SpecContext, variant string) {
-		machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		machine := &capiv1.Machine{
 			Namespace: set.Namespace, Name: "worker", UID: "machine",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(set, machine, hypershiftScheme())).To(Succeed())
 
 		var sibling *capiv1.Machine
@@ -360,9 +368,9 @@ var _ = Describe("NodePool deletion", func() {
 			token.OwnerReferences[0].UID = "previous-cluster"
 		case "foreign controller":
 			set.OwnerReferences[0].Controller = nil
-			parent := &capiv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{
+			parent := &capiv1.MachineDeployment{
 				Namespace: set.Namespace, Name: "deployment", UID: "foreign-deployment",
-			}}
+			}
 			Expect(controllerutil.SetControllerReference(parent, set, hypershiftScheme())).To(Succeed())
 		default:
 			foreign.SetAnnotations(map[string]string{kube.NodePoolAnnotation: "hub/other"})
@@ -379,10 +387,10 @@ var _ = Describe("NodePool deletion", func() {
 		}
 
 		if foreign == set {
-			machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+			machine := &capiv1.Machine{
 				Namespace: set.Namespace, Name: "foreign-worker", UID: "foreign-machine",
 				Annotations: map[string]string{kube.NodePoolAnnotation: set.Annotations[kube.NodePoolAnnotation]},
-			}}
+			}
 			machine.Spec.Bootstrap.DataSecretName = new(bootstrap.Name)
 			if variant == "foreign controller" {
 				machine.Annotations = nil
@@ -435,9 +443,9 @@ var _ = Describe("NodePool deletion", func() {
 		Entry("pool-linked MachineSet with a foreign controller and unannotated worker", "foreign controller"))
 
 	DescribeTable("leaves unrelated Machines untouched", func(ctx SpecContext, variant string) {
-		machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		machine := &capiv1.Machine{
 			Namespace: set.Namespace, Name: "foreign-worker", UID: "foreign-machine",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(set, machine, hypershiftScheme())).To(Succeed())
 
 		switch variant {

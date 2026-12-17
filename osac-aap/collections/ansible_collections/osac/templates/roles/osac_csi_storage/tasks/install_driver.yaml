@@ -73,4 +73,36 @@
     wait: true
     wait_timeout: 5m
     values: "{{ _osac_csi_driver_helm_values }}"
+  # no_log keeps the caller's osac_csi_driver_extra_values out of the job log;
+  # the next task reports Helm's error output without them. failed_when is
+  # needed too: ansible-core 2.20 prints a failed task's error despite no_log,
+  # also with ignore_errors or a rescue.
   no_log: true
+  register: _osac_csi_driver_helm
+  failed_when: false
+
+# Helm and Kubernetes validation errors can quote a value they reject, so each
+# string of 4 or more characters from osac_csi_driver_extra_values is redacted
+# from stderr, longest first so a value inside another leaves no tail. Shorter
+# strings are left: replacing them everywhere would garble Helm's own text.
+- name: Fail with Helm's error when the OSAC CSI driver deploy failed
+  vars:
+    _osac_csi_helm_hidden: >-
+      {{ (osac_csi_driver_extra_values | default({}) | ansible.utils.to_paths).values()
+         | select('string') | select('match', '(?s).{4,}') | unique(case_sensitive=true) | list }}
+    _osac_csi_helm_stderr: >-
+      {%- set _ns = namespace(text=_osac_csi_driver_helm.stderr | default('', true)) -%}
+      {%- for _size in _osac_csi_helm_hidden | map('length') | unique | sort(reverse=true) -%}
+      {%- for _hidden in _osac_csi_helm_hidden if _hidden | length == _size -%}
+      {%- set _ns.text = _ns.text | replace(_hidden, '<redacted>') -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ _ns.text }}
+  ansible.builtin.fail:
+    msg: >-
+      Helm deploy of the OSAC CSI driver release '{{ osac_csi_driver_helm_release }}'
+      in namespace '{{ osac_csi_driver_namespace }}' failed:
+      {{ _osac_csi_helm_stderr
+         or 'no Helm error output; rerun with no_log disabled to see the module result' }}
+  # The Helm module returns status on every success and on no failure.
+  when: _osac_csi_driver_helm.status is not defined

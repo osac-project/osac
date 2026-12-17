@@ -441,6 +441,75 @@ var _ = Describe("ComputeInstance public retry projection", func() {
 		reconcileOK()
 	})
 
+	DescribeTable("reconciles Stop after withdrawing a restart", func(launchRestart, blockStop bool) {
+		fake.finish(computeInstanceProvisionTask, "successful", `{}`)
+		reconcileOK()
+		restart := metav1.NewTime(clock.Now().Add(time.Second))
+		instance.Spec.RunStrategy = osacv1alpha1.RunStrategyAlways
+		instance.Spec.RestartRequestedAt = &restart
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+
+		launches := 1
+		if launchRestart {
+			reconcileOK()
+			launches++
+			Expect(fake.tasks()).To(HaveLen(launches))
+			Expect(instance.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionRestartInProgress)).To(BeTrue())
+			fake.finish(computeInstanceProvisionTask, "running", "")
+		}
+
+		if blockStop {
+			tenant := &osacv1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: instance.Annotations[osacTenantKey], Namespace: "default"}, tenant)).To(Succeed())
+			tenant.Status.Phase = osacv1alpha1.TenantPhaseProgressing
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+		}
+
+		instance.Spec.RunStrategy = osacv1alpha1.RunStrategyHalted
+		instance.Spec.RestartRequestedAt = nil
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+		reconcileOK()
+		if blockStop {
+			expectReason(osacv1alpha1.ReasonTenantNotReady)
+			Expect(fake.tasks()).To(HaveLen(launches))
+			Expect(instance.IsStatusConditionFalse(osacv1alpha1.ComputeInstanceConditionRestartInProgress)).To(BeTrue())
+			Expect(instance.Status.LastRestartedAt).To(BeNil())
+			return
+		}
+		if launchRestart {
+			Expect(fake.tasks()).To(HaveLen(launches), "Stop must not overlap a running job")
+			Expect(instance.IsStatusConditionFalse(osacv1alpha1.ComputeInstanceConditionRestartInProgress)).To(BeTrue())
+			fake.finish(computeInstanceProvisionTask, "successful", `{}`)
+			reconcileOK()
+			reconcileOK()
+		} else {
+			Expect(instance.GetStatusCondition(osacv1alpha1.ComputeInstanceConditionRestartInProgress)).To(BeNil())
+		}
+		Expect(fake.tasks()).To(HaveLen(launches + 1))
+		Expect(fake.lastVars()["resource"]).To(HaveKeyWithValue("spec", And(
+			HaveKeyWithValue("runStrategy", "Halted"),
+			Not(HaveKey("restartRequestedAt")),
+		)))
+		Expect(instance.Status.LastRestartedAt).To(BeNil())
+		fake.finish(computeInstanceProvisionTask, "successful", `{}`)
+		reconcileOK()
+		Expect(instance.Status.LastRestartedAt).To(BeNil())
+
+		By("starting without replaying the withdrawn restart")
+		instance.Spec.RunStrategy = osacv1alpha1.RunStrategyAlways
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+		reconcileOK()
+		Expect(fake.tasks()).To(HaveLen(launches + 2))
+		Expect(fake.lastVars()["resource"]).To(HaveKeyWithValue("spec", And(
+			HaveKeyWithValue("runStrategy", "Always"),
+			Not(HaveKey("restartRequestedAt")),
+		)))
+	},
+		Entry("before restart launch", false, false),
+		Entry("while restart runs", true, false),
+		Entry("while restart runs and the tenant is not ready", true, true),
+	)
+
 	DescribeTable("suppresses saved retry progress in manual mode and resumes in managed mode", func(running bool) {
 		fake.finish(computeInstanceProvisionTask, "failed", `{"osac_error":{"message":"private-provider-text","retryable":true}}`)
 		result := reconcileOK()

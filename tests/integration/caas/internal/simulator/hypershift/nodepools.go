@@ -204,10 +204,10 @@ func (r *NodePoolReconciler) inputs(
 func (r *NodePoolReconciler) ensureTemplate(
 	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster,
 ) error {
-	desired := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{
+	desired := &agentv1.AgentMachineTemplate{
 		Namespace: cluster.Namespace, Name: pool.Name,
 		Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
-	}}
+	}
 	if pool.Spec.Platform.Agent != nil {
 		desired.Spec.Template.Spec.AgentLabelSelector = pool.Spec.Platform.Agent.AgentLabelSelector.DeepCopy()
 	}
@@ -256,11 +256,9 @@ func (r *NodePoolReconciler) ensureBootstrap(
 	}
 
 	desired := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: pool.Name + "-bootstrap",
-			Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
-		},
-		Data: map[string][]byte{"value": data},
+		Namespace: cluster.Namespace, Name: pool.Name + "-bootstrap",
+		Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
+		Data:        map[string][]byte{"value": data},
 	}
 	if err := controllerutil.SetControllerReference(cluster, desired, r.Client.Scheme()); err != nil {
 		return err
@@ -306,11 +304,9 @@ func (r *NodePoolReconciler) ensureWorkers(
 	ctx context.Context, pool *hypershiftv1.NodePool, cluster *capiv1.Cluster,
 ) (*capiv1.MachineSet, error) {
 	desired := &capiv1.MachineSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: cluster.Namespace, Name: pool.Name,
-			Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
-			Labels:      map[string]string{kube.ClusterLabel: cluster.Name},
-		},
+		Namespace: cluster.Namespace, Name: pool.Name,
+		Annotations: map[string]string{kube.NodePoolAnnotation: pool.Namespace + "/" + pool.Name},
+		Labels:      map[string]string{kube.ClusterLabel: cluster.Name},
 		Spec: capiv1.MachineSetSpec{
 			ClusterName: cluster.Name,
 			Selector:    metav1.LabelSelector{MatchLabels: map[string]string{"hypershift.openshift.io/nodePool": pool.Name}},
@@ -427,12 +423,12 @@ func (r *NodePoolReconciler) delete(
 	clusters := make(map[client.ObjectKey]*capiv1.Cluster)
 
 	namespace := pool.Namespace + "-" + pool.Spec.ClusterName
-	template := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: pool.Name}}
+	template := &agentv1.AgentMachineTemplate{Namespace: namespace, Name: pool.Name}
 	if _, err := r.deleteInput(ctx, pool, template, clusters); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: pool.Name}}
+	set := &capiv1.MachineSet{Namespace: namespace, Name: pool.Name}
 
 	association, err := r.deleteInput(ctx, pool, set, clusters)
 	if err != nil {
@@ -449,7 +445,7 @@ func (r *NodePoolReconciler) delete(
 	}
 
 	for _, name := range []string{pool.Name + "-bootstrap", pool.Name + "-token"} {
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+		secret := &corev1.Secret{Namespace: namespace, Name: name}
 		if _, err := r.deleteInput(ctx, pool, secret, clusters); err != nil {
 			return ctrl.Result{}, err
 		}

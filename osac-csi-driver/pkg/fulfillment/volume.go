@@ -18,6 +18,8 @@ type VolumeInfo struct {
 	ID    string
 	Name  string
 	State VolumeState
+	// Tenant is the tenant that owns the volume (metadata.tenant).
+	Tenant string
 	// Provider is the provider selected by server-side StorageTier resolution.
 	// Backend is the provider alias used by the osac.backend CSI routing key.
 	Provider string

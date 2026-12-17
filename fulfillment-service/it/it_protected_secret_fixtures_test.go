@@ -14,7 +14,10 @@ language governing permissions and limitations under the License.
 package it
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
@@ -22,6 +25,8 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -55,6 +60,43 @@ func openProtectedOffboardingVault(ctx context.Context) (*vaultapi.Client, *vaul
 	Expect(login.Auth.ClientToken).NotTo(BeEmpty())
 	parent.SetToken(login.Auth.ClientToken)
 	return parent, store
+}
+
+func waitForProtectedNamespaceDeleteDenial(ctx context.Context, tenantID string, deletionStarted time.Time) {
+	GinkgoHelper()
+	pods := tool.KubeClientSet().CoreV1().Pods("osac")
+	since := metav1.NewTime(deletionStarted)
+	Eventually(ctx, func(g Gomega) bool {
+		controllers, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app=fulfillment-controller"})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(controllers.Items).NotTo(BeEmpty(), "must find the deployed controller pods")
+		for _, pod := range controllers.Items {
+			if pod.Status.Phase != corev1.PodRunning {
+				continue
+			}
+			raw, err := pods.GetLogs(pod.Name, &corev1.PodLogOptions{
+				Container: "controller",
+				SinceTime: &since,
+			}).DoRaw(ctx)
+			g.Expect(err).NotTo(HaveOccurred(), "must collect logs from controller pod %s", pod.Name)
+			for line := range bytes.SplitSeq(raw, []byte("\n")) {
+				var entry struct {
+					Message  string `json:"msg"`
+					TenantID string `json:"tenant_id"`
+					Error    struct {
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				if json.Unmarshal(line, &entry) == nil &&
+					entry.Message == "Failed to delete vault namespace for tenant" && entry.TenantID == tenantID &&
+					strings.HasPrefix(entry.Error.Message, "failed to delete namespace ") &&
+					strings.Contains(entry.Error.Message, "Code: 403.") {
+					return true
+				}
+			}
+		}
+		return false
+	}, 5*time.Minute, 2*time.Second).Should(BeTrue(), "OpenBao must deny the controller's namespace deletion for tenant %s", tenantID)
 }
 
 func waitForProtectedTenantRemoval(ctx context.Context, tenants privatev1.TenantsClient, parent *vaultapi.Client, id, name string) {

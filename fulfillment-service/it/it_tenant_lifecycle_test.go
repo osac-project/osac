@@ -1002,6 +1002,11 @@ var _ = Describe("Protected Secret offboarding", Label("area:core"), func() {
 		name := "offboard-denial-" + uuid.New()
 		id := createTenant(ctx, tenants, name)
 		waitForTenantSyncedWithFinalizers(ctx, tenants, id)
+		projectPage, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.tenant == %q", name)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(projectPage.GetItems()).NotTo(BeEmpty())
 		Expect(store.Store(ctx, name, auth.SystemProjectName, "denial-fixture",
 			map[string][]byte{"value": []byte("protected fixture")})).To(Succeed())
 		namespacePath := "sys/namespaces/" + name
@@ -1015,17 +1020,16 @@ var _ = Describe("Protected Secret offboarding", Label("area:core"), func() {
 		})
 		deny := fmt.Sprintf("\npath %q { capabilities = [\"deny\"] }\n", namespacePath)
 		Expect(policyClient.Sys().PutPolicyWithContext(ctx, policyName, original+deny)).To(Succeed())
+		deletionStarted := time.Now()
 		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(func(g Gomega) {
-			page, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
-				Filter: new(fmt.Sprintf("this.metadata.tenant == %q", name)),
-			}.Build())
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(page.GetTotal()).To(BeZero())
+			for _, project := range projectPage.GetItems() {
+				_, err := projects.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: project.GetId()}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "project %s must be removed", project.GetId())
+			}
 		}, 5*time.Minute, time.Second).Should(Succeed())
-		_, err = parent.Logical().DeleteWithContext(ctx, namespacePath)
-		expectVaultAccessDenied(err)
+		waitForProtectedNamespaceDeleteDenial(ctx, id, deletionStarted)
 		Consistently(func(g Gomega) {
 			saved, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
 			g.Expect(err).NotTo(HaveOccurred())

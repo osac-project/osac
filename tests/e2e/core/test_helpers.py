@@ -10,6 +10,7 @@ from unittest.mock import Mock, call
 
 import pytest
 
+from tests.e2e.caas import deletion_diagnostics
 from tests.e2e.core import helpers, runner
 from tests.e2e.core import k8s_client as k8s_client_module
 from tests.e2e.core.k8s_client import K8sClient
@@ -556,6 +557,73 @@ def test_node_pool_ready_node_count_uses_node_versions() -> None:
     node_pool = {"status": {"nodesInfo": {"nodeVersions": [{"readyNodeCount": 1}, {"readyNodeCount": 2}]}}}
 
     assert helpers.node_pool_ready_node_count(node_pool) == 3
+
+
+def test_caas_deletion_diagnostics_are_scoped_bounded_and_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    k8s = K8sClient(namespace="hub", as_system_admin=False)
+    finalizers = ("machine.cluster.x-k8s.io", "agentmachine.agent-install.openshift.io/deprovision")
+    hook_condition = "PreTerminateDeleteHookSucceeded"
+    blocked = _node(name="private-marker", provider_id="private-marker")
+    blocked["metadata"].update(
+        deletionTimestamp="private-marker",
+        finalizers=[*finalizers, "private-marker"],
+        annotations={deletion_diagnostics._MACHINE_HOOK: "private-marker"},
+    )
+    blocked["spec"]["infrastructureRef"] = {"name": "private-marker"}
+    blocked["status"]["conditions"] = [
+        dict(type=hook_condition, status="False", reason="WaitingExternalHook", message="private-marker")
+    ]
+    machine = {**blocked, "metadata": {**blocked["metadata"], "name": "machine-private-marker"}}
+    active = {"spec": {"infrastructureRef": None}, "status": {"conditions": None}}
+    remaining = dict(type="NamespaceContentRemaining", status="True", reason="SomeResourcesRemain")
+    namespace = {
+        "spec": {"finalizers": ["private-marker"]},
+        "status": {
+            "phase": "Terminating",
+            "conditions": [
+                remaining,
+                dict(type=[], status="private-marker", reason="private-marker", message="private-marker"),
+            ]
+            * 20,
+        },
+    }
+    resources = ("machines.cluster.x-k8s.io", "agentmachines.capi-provider.agent-install.openshift.io")
+    fixtures = dict(zip(resources, ([active] * 8 + [machine], [blocked]), strict=True))
+    items = Mock(side_effect=lambda _, resource, scope: fixtures.get(resource, []))
+    read = Mock(return_value=namespace)
+    monkeypatch.setattr(deletion_diagnostics, "_items", items)
+    monkeypatch.setattr(deletion_diagnostics, "_read", read)
+    lines = deletion_diagnostics.snapshot_cluster_deletion(k8s, "order")
+    output = "\n".join(lines)
+    infrastructure_id = next(line for line in lines if line.startswith("agentmachine id=")).split()[1][3:]
+    for resource, label, finalizer, count in zip(
+        resources, ("machine", "agentmachine"), finalizers, (9, 1), strict=True
+    ):
+        items.assert_any_call(k8s, resource, "hub-order-order")
+        assert f"{label} count={count} terminating=1 preterminate_hook=1" in lines
+        details = [line for line in lines if line.startswith(f"{label} id=")]
+        assert len(details) == min(count, 8) and f"terminating=True finalizers=3 {finalizer}=True" in details[0]
+        assert len(infrastructure_id) == 12 and f"infrastructure_ref={infrastructure_id}" in details[0]
+        assert f"{label} deletion condition={hook_condition} status=False reason=WaitingExternalHook " in output
+    for label, target in (("hosted", "hub-order"), ("control-plane", "hub-order-order")):
+        read.assert_any_call(k8s, "namespaces", target, target)
+        assert f"namespace {label} present=True terminating=False finalizers=1 phase=Terminating" in lines
+        assert f"namespace {label} condition=NamespaceContentRemaining status=True reason=SomeResourcesRemain" in lines
+        assert f"namespace {label} condition=omitted status=omitted reason=omitted" in lines
+        assert sum(line.startswith(f"namespace {label} condition=") for line in lines) == 32
+    assert all(value not in output for value in ("private-marker", "message", "addresses", "providerID"))
+    items.side_effect = lambda *_: None
+    namespace["status"]["conditions"] = None
+    assert any(
+        line.startswith("namespace control-plane present=True")
+        for line in deletion_diagnostics.snapshot_cluster_deletion(k8s, "order")
+    )
+    read.return_value = None
+    unavailable = deletion_diagnostics.snapshot_cluster_deletion(k8s, "order")
+    assert all(
+        f"{label} unavailable" in unavailable
+        for label in ("machine", "agentmachine", "namespace hosted", "namespace control-plane")
+    )
 
 
 def test_node_pool_readiness_requires_replicas_to_match_ready_nodes() -> None:

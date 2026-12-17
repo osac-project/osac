@@ -1,11 +1,12 @@
 """Temporary read-only snapshots for diagnosing CaaS deletion.
 
-Only emit allowlisted metadata, never kubectl output, conditions, annotations or
-exception text: CI logs are uploaded as artifacts.
+Only emit allowlisted facts, never kubectl output, condition messages, annotation
+values or exception text: CI logs are uploaded as artifacts.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -18,6 +19,13 @@ from tests.e2e.core.runner import run_unchecked
 _HYPERSHIFT_FINALIZER = "hypershift.openshift.io/finalizer"
 _AGENTCLUSTER_FINALIZER = "agentclustercapi-provider.agent-install.openshift.io/deprovision"
 _MACHINE_HOOK = "pre-terminate.delete.hook.machine.cluster.x-k8s.io/agentmachine"
+_NAMESPACE_REASONS = {
+    "NamespaceDeletionDiscoveryFailure": ("ResourcesDiscovered", "DiscoveryFailed"),
+    "NamespaceDeletionGroupVersionParsingFailure": ("ParsedGroupVersions", "GroupVersionParsingFailed"),
+    "NamespaceDeletionContentFailure": ("ContentDeleted", "ContentDeletionFailed"),
+    "NamespaceContentRemaining": ("ContentRemoved", "SomeResourcesRemain"),
+    "NamespaceFinalizersRemaining": ("ContentHasNoFinalizers", "SomeFinalizersRemain"),
+}
 _SAFE_CONDITION_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
 _AGENT_STATES = frozenset(
     {
@@ -37,9 +45,10 @@ _MACHINE_DELETE_REASONS = frozenset(
     {
         "WaitingForPreTerminateHook",
         "WaitingForPreDrainHook",
-        "WaitingForNodeDrain",
+        "DrainingNode",
         "WaitingForVolumeDetach",
         "Deleting",
+        "WaitingExternalHook",
     }
 )
 
@@ -50,6 +59,15 @@ def _safe_condition_token(value: object) -> str:
 
 def _safe_generation(value: object) -> str:
     return str(value) if type(value) is int and value >= 0 else "unknown"
+
+
+def _correlation(value: object) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()[:12] if isinstance(value, str) and value else "unknown"
+
+
+def _conditions(item: dict[str, Any]) -> list[dict[str, Any]]:
+    conditions = (item.get("status") or {}).get("conditions")
+    return [c for c in conditions[:32] if isinstance(c, dict)] if isinstance(conditions, list) else []
 
 
 def _read(k8s: K8sClient, resource: str, namespace: str, name: str | None = None) -> dict[str, Any] | None:
@@ -148,26 +166,45 @@ def snapshot_cluster_deletion(k8s: K8sClient, name: str) -> list[str]:
                             f"status={state} reason={reason} observed={observed}"
                         )
 
-    machines = _items(k8s, "machines.cluster.x-k8s.io", cp_ns)
-    if machines is None:
-        lines.append("machine unavailable")
-    else:
+    for label, resource, finalizer in (
+        ("machine", "machines.cluster.x-k8s.io", "machine.cluster.x-k8s.io"),
+        (
+            "agentmachine",
+            "agentmachines.capi-provider.agent-install.openshift.io",
+            "agentmachine.agent-install.openshift.io/deprovision",
+        ),
+    ):
+        machines = _items(k8s, resource, cp_ns)
+        if machines is None:
+            lines.append(f"{label} unavailable")
+            continue
+        hooks = sum(_MACHINE_HOOK in (m.get("metadata", {}).get("annotations") or {}) for m in machines)
         lines.append(
-            f"machine count={len(machines)} terminating={sum(_terminating(m) for m in machines)} "
-            f"preterminate_hook={sum(_MACHINE_HOOK in m.get('metadata', {}).get('annotations', {}) for m in machines)}"
+            f"{label} count={len(machines)} terminating={sum(_terminating(m) for m in machines)} "
+            f"preterminate_hook={hooks}"
         )
-        for machine in machines[:8]:
-            conditions = machine.get("status", {}).get("conditions", [])
-            for condition_type in ("Deleting", "PreTerminateDeleteHookSucceeded"):
-                condition = next(
-                    (c for c in conditions if isinstance(c, dict) and c.get("type") == condition_type), None
-                )
+        for machine in sorted(machines, key=lambda item: not _terminating(item))[:8]:
+            metadata = machine.get("metadata", {})
+            identity = _correlation(metadata.get("name"))
+            finalizers = metadata.get("finalizers") or []
+            reference = (machine.get("spec") or {}).get("infrastructureRef") or {}
+            lines.append(
+                f"{label} id={identity} terminating={_terminating(machine)} finalizers={len(finalizers)} "
+                f"{finalizer}={finalizer in finalizers} "
+                f"preterminate_hook={_MACHINE_HOOK in (metadata.get('annotations') or {})} "
+                f"infrastructure_ref={_correlation(reference.get('name'))}"
+            )
+            conditions = _conditions(machine)
+            for condition_type in ("Deleting", "PreTerminateDeleteHookSucceeded", "Ready", "AgentReserved"):
+                condition = next((c for c in conditions if c.get("type") == condition_type), None)
                 if condition is not None:
                     state = condition.get("status")
                     state = state if state in ("True", "False", "Unknown") else "omitted"
                     reason = condition.get("reason")
                     reason = reason if isinstance(reason, str) and reason in _MACHINE_DELETE_REASONS else "omitted"
-                    lines.append(f"machine deletion condition={condition_type} status={state} reason={reason}")
+                    lines.append(
+                        f"{label} deletion condition={condition_type} status={state} reason={reason} id={identity}"
+                    )
 
     worker_agents = _items(k8s, "agents.agent-install.openshift.io", ns)
     if worker_agents is None:
@@ -195,8 +232,20 @@ def snapshot_cluster_deletion(k8s: K8sClient, name: str) -> list[str]:
         if data is None:
             lines.append(f"namespace {label} unavailable")
         else:
+            status = data.get("status") or {}
+            phase = status.get("phase")
+            phase = phase if phase in ("Active", "Terminating") else "omitted"
             lines.append(
                 f"namespace {label} present=True terminating={_terminating(data)} "
-                f"finalizers={len(data.get('spec', {}).get('finalizers') or [])}"
+                f"finalizers={len(data.get('spec', {}).get('finalizers') or [])} phase={phase}"
             )
+            for condition in _conditions(data):
+                condition_type = _safe_condition_token(condition.get("type"))
+                reasons = _NAMESPACE_REASONS.get(condition_type, ())
+                condition_type = condition_type if reasons else "omitted"
+                state = condition.get("status")
+                state = state if state in ("True", "False", "Unknown") else "omitted"
+                reason = condition.get("reason")
+                reason = reason if reason in reasons else "omitted"
+                lines.append(f"namespace {label} condition={condition_type} status={state} reason={reason}")
     return lines

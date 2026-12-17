@@ -122,9 +122,6 @@ message ModelsListPlacementClustersResponse {
   repeated string clusters = 1;
 }
 
-// Models manage LLMInferenceService deployments in the backend's Git catalog,
-// placed on clusters by name. Create also writes the ExternalModel and
-// MaaSModelRef that register the model on the ingress clusters.
 message ModelsSignalRequest {
   option (cleanapi.message).private = true;
   string id = 1;
@@ -134,6 +131,9 @@ message ModelsSignalResponse {
   option (cleanapi.message).private = true;
 }
 
+// Models persist desired LLMInferenceService deployments placed on clusters
+// by name. The fulfillment controller later projects those deployments and
+// the ExternalModel and MaaSModelRef registrations into the Git catalog.
 service Models {
   rpc List(ModelsListRequest) returns (ModelsListResponse) {
     option (google.api.http) = {get: "/api/private/v1/models"};
@@ -146,9 +146,11 @@ service Models {
     };
   }
 
-  // Creates (= deploys) a model: commits its LLMInferenceService to the
-  // placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
-  // ingress index, in the Git catalog.
+  // Persists desired state and returns a Pending Model. The fulfillment
+  // controller later commits its LLMInferenceService, ExternalModel, and
+  // MaaSModelRef manifests and indexes to the Git catalog. A successful
+  // response does not mean Git projection is complete; read Model status
+  // through Get or List for projection and rollout progress.
   rpc Create(ModelsCreateRequest) returns (ModelsCreateResponse) {
     option (google.api.http) = {
       post: "/api/private/v1/models"

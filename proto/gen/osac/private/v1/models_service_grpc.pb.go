@@ -48,12 +48,18 @@ const (
 // ModelsClient is the client API for Models service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Models persist desired LLMInferenceService deployments placed on clusters
+// by name. The fulfillment controller later projects those deployments and
+// the ExternalModel and MaaSModelRef registrations into the Git catalog.
 type ModelsClient interface {
 	List(ctx context.Context, in *ModelsListRequest, opts ...grpc.CallOption) (*ModelsListResponse, error)
 	Get(ctx context.Context, in *ModelsGetRequest, opts ...grpc.CallOption) (*ModelsGetResponse, error)
-	// Creates (= deploys) a model: commits its LLMInferenceService to the
-	// placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
-	// ingress index, in the Git catalog.
+	// Persists desired state and returns a Pending Model. The fulfillment
+	// controller later commits its LLMInferenceService, ExternalModel, and
+	// MaaSModelRef manifests and indexes to the Git catalog. A successful
+	// response does not mean Git projection is complete; read Model status
+	// through Get or List for projection and rollout progress.
 	Create(ctx context.Context, in *ModelsCreateRequest, opts ...grpc.CallOption) (*ModelsCreateResponse, error)
 	Update(ctx context.Context, in *ModelsUpdateRequest, opts ...grpc.CallOption) (*ModelsUpdateResponse, error)
 	Delete(ctx context.Context, in *ModelsDeleteRequest, opts ...grpc.CallOption) (*ModelsDeleteResponse, error)
@@ -165,12 +171,18 @@ func (c *modelsClient) Signal(ctx context.Context, in *ModelsSignalRequest, opts
 // ModelsServer is the server API for Models service.
 // All implementations must embed UnimplementedModelsServer
 // for forward compatibility.
+//
+// Models persist desired LLMInferenceService deployments placed on clusters
+// by name. The fulfillment controller later projects those deployments and
+// the ExternalModel and MaaSModelRef registrations into the Git catalog.
 type ModelsServer interface {
 	List(context.Context, *ModelsListRequest) (*ModelsListResponse, error)
 	Get(context.Context, *ModelsGetRequest) (*ModelsGetResponse, error)
-	// Creates (= deploys) a model: commits its LLMInferenceService to the
-	// placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
-	// ingress index, in the Git catalog.
+	// Persists desired state and returns a Pending Model. The fulfillment
+	// controller later commits its LLMInferenceService, ExternalModel, and
+	// MaaSModelRef manifests and indexes to the Git catalog. A successful
+	// response does not mean Git projection is complete; read Model status
+	// through Get or List for projection and rollout progress.
 	Create(context.Context, *ModelsCreateRequest) (*ModelsCreateResponse, error)
 	Update(context.Context, *ModelsUpdateRequest) (*ModelsUpdateResponse, error)
 	Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error)

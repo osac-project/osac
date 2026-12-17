@@ -1084,9 +1084,6 @@ func (b0 ModelsListPlacementClustersResponse_builder) Build() *ModelsListPlaceme
 	return m0
 }
 
-// Models manage LLMInferenceService deployments in the backend's Git catalog,
-// placed on clusters by name. Create also writes the ExternalModel and
-// MaaSModelRef that register the model on the ingress clusters.
 type ModelsSignalRequest struct {
 	state         protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Id string                 `protobuf:"bytes,1,opt,name=id,proto3"`

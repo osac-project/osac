@@ -201,9 +201,17 @@ jobs:
       id-token: write
     uses: ./.github/workflows/build-image.yaml
 
+  wiremock:
+    name: WireMock
+    needs: plan
+    if: >-
+      contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|') ||
+      needs.plan.outputs.bmf_tests != '[]'
+    uses: ./.github/workflows/wiremock-image.yml
+
   build-bare-metal-fulfillment-operator:
     name: bare-metal-fulfillment-operator
-    needs: plan
+    needs: [plan, wiremock]
     if: contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|')
     permissions:
       contents: read
@@ -213,6 +221,8 @@ jobs:
     with:
       # Both builds use the same Containerfile. The integration build is counted by CI.
       build_image: ${{ needs.plan.outputs.bmf_tests == '[]' }}
+      wiremock_image: ${{ needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
 
   # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. Its unit tests run in the matrix below.
   osac-ui-generated-types:
@@ -266,8 +276,9 @@ jobs:
 
   bmf-tests:
     name: ${{ matrix.id }}
-    needs: plan
-    if: needs.plan.outputs.bmf_tests != '[]'
+    needs: [plan, wiremock]
+    # Metal3 still runs if preparation fails. NetBox requires a prepared image.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.bmf_tests != '[]' }}
     strategy:
       fail-fast: false
       matrix:
@@ -278,6 +289,10 @@ jobs:
     with:
       timeout: ${{ matrix.timeout || 360 }}
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
+      wiremock_image: ${{ needs.wiremock.result == 'success' && needs.wiremock.outputs.image || '' }}
+      wiremock_artifact_id: ${{ needs.wiremock.result == 'success' && needs.wiremock.outputs.artifact || '' }}
+      # Ownership comes from selection. A failed unit job must not start a second Envtest run.
+      bmf_envtest: ${{ !contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|') && (matrix.repeat == null || matrix.repeat == 1) }}
 
   # The one required check. It also runs when a check failed, and fails then;
   # a check that was skipped because it did not apply does not count against it.
@@ -299,6 +314,7 @@ jobs:
       - osac-ui-lint
       - osac-ui-typecheck
       - tests
+      - wiremock
       - bmf-tests
     runs-on: ubuntu-latest
     permissions: {}
@@ -314,8 +330,14 @@ jobs:
             echo "::error::Plan did not succeed, so no check was selected"
             exit 1
           fi
-          if jq -e '(.plan.outputs.tests != "[]" and .tests.result == "skipped")
-            or (.plan.outputs.bmf_tests != "[]" and .["bmf-tests"].result == "skipped")' <<<"${RESULTS}" >/dev/null; then
+          if jq -e '
+            def bmf_unit: (.plan.outputs.changed // "") | contains("|build-bare-metal-fulfillment-operator|");
+            def bmf_integration: .plan.outputs.bmf_tests != "[]";
+            (.plan.outputs.tests != "[]" and .tests.result == "skipped")
+            or (bmf_unit and .["build-bare-metal-fulfillment-operator"].result == "skipped")
+            or (bmf_integration and .["bmf-tests"].result == "skipped")
+            or ((bmf_unit or bmf_integration) and .wiremock.result == "skipped")
+          ' <<<"${RESULTS}" >/dev/null; then
             echo "::error::Selected test runs were skipped"
             exit 1
           fi

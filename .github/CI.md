@@ -149,6 +149,44 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 
 The CaaS Kind integration test is separate from full-install `E2E`.
 
+## BMF WireMock test image
+
+PR and merge queue CI prepare one WireMock image for the BMF unit job and
+the NetBox and Secret API Kind fixtures. The unit job owns Envtest when
+selected. Otherwise the first NetBox repetition runs Envtest, including on
+scheduled, manual and nightly integration runs. Later repetitions run the
+Kind tests only. If WireMock preparation fails, Metal3 can still run and
+the run reports the missing NetBox coverage. Flake detection shares
+preparation across repetitions and uses the original setup for commits
+predating the resolver.
+
+The full SHA-256 tag in `quay.io/osac-project/wiremock` includes the recipe
+and Buildx settings, including the pinned Linux AMD64 base and checked JAR.
+Runtime fixtures and commit IDs are outside the key. A cache hit yields a
+validated digest. Only upstream `main` can publish a missing key. On an
+untrusted run, a confirmed manifest 404 yields one local build and a 30-day
+artifact. Other lookup errors fail preparation.
+
+### Publisher setup and first run
+
+Restrict the upstream GitHub Actions environment `wiremock-test-image` to
+`main`. Set its `WIREMOCK_QUAY_USERNAME` and `WIREMOCK_QUAY_TOKEN` secrets
+for a dedicated robot with write access solely to `osac-project/wiremock`.
+Keep existing content-addressed tags available for retries. The publisher
+rechecks its key under a same-key lock and reuses any digest already
+published. GitHub can cancel excess jobs when the 100-job queue fills.
+
+After merge, check **WireMock test image** on the upstream main push. On a
+new key, record the full key and verified digest from `Published WireMock`.
+Dispatch **Integration Tests** on main and verify the same digest is used by
+BMF Envtest and Kind. Retry a failed main publication from the desired main
+revision. Revert the recipe change to restore its previous key.
+
+**Re-run failed jobs** reuses the original artifact ID. If that artifact
+expired or was deleted, use **Re-run all jobs** to prepare the image again.
+For local diagnosis, use an explicit known-good digest.
+[Local BMF commands](../docs/testing/bare-metal-fulfillment-operator.md#wiremock-image-for-local-tests).
+
 ## A test suite that repeats on a pull request
 
 A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is

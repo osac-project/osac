@@ -12,6 +12,18 @@ on:  # yamllint disable-line rule:truthy
         description: Suffix for artifacts when repeating the suite
         type: string
         default: ""
+      wiremock_image:
+        description: Prepared image reference from CI
+        type: string
+        required: true
+      wiremock_artifact_id:
+        description: Same-run WireMock archive ID
+        type: string
+        default: ""
+      bmf_envtest:
+        description: Run Envtest in this repetition's NetBox job
+        type: boolean
+        required: true
 
 permissions:
   contents: read  # The build and test jobs check out the repository.
@@ -83,4 +95,7 @@ jobs:
       timeout: ${{ inputs.timeout }}
       bmf_suite: ${{ matrix.suite }}
       bmf_image_artifact_id: ${{ needs.images.outputs.artifact }}
+      wiremock_image: ${{ matrix.suite == 'bmf-netbox' && inputs.wiremock_image || '' }}
+      wiremock_artifact_id: ${{ matrix.suite == 'bmf-netbox' && inputs.wiremock_artifact_id || '' }}
+      bmf_envtest: ${{ matrix.suite == 'bmf-netbox' && inputs.bmf_envtest }}
       artifact_suffix: -${{ matrix.suite }}-attempt-${{ github.run_attempt }}${{ inputs.artifact_suffix }}

@@ -37,7 +37,7 @@ spec:
       containers:
         - name: wiremock
           image: "@WIREMOCK_IMAGE@"
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: "@WIREMOCK_PULL_POLICY@"
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

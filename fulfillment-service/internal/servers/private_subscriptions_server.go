@@ -114,6 +114,9 @@ func (s *PrivateSubscriptionsServer) List(ctx context.Context, request *privatev
 }
 
 func (s *PrivateSubscriptionsServer) Get(ctx context.Context, request *privatev1.SubscriptionsGetRequest) (*privatev1.SubscriptionsGetResponse, error) {
+	if err := validateSubscriptionID(request.GetId()); err != nil {
+		return nil, err
+	}
 	var response *privatev1.SubscriptionsGetResponse
 	if err := s.generic.Get(ctx, request, &response); err != nil {
 		return nil, err
@@ -151,6 +154,9 @@ func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privat
 }
 
 func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
+	if err := validateSubscriptionID(request.GetId()); err != nil {
+		return nil, err
+	}
 	if request.GetResourceVersion() != 0 {
 		// Keep the row lock through deletion so an update cannot land between this check and Delete.
 		current, err := s.generic.dao.Get().SetId(request.GetId()).SetLock(true).Do(ctx)

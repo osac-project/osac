@@ -18,6 +18,7 @@ package servers
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -78,6 +79,32 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 			SetTenantsServer(privateTenants).
 			SetModelsServer(privateModels).
 			Build()
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("enforces the managed policy name limit on private subscription IDs", func() {
+		validID := strings.Repeat("a", 56)
+		tooLongID := strings.Repeat("a", 57)
+
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription(validID),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(created.GetObject().GetId()).To(gomega.Equal(validID))
+
+		_, err = privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription(tooLongID),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		_, err = privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: validID}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		_, err = privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: tooLongID}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{Id: tooLongID}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{Id: validID}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	})
 

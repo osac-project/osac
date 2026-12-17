@@ -81,16 +81,23 @@
 /osac-aap/collections/ansible_collections/osac/workflows/playbooks/cluster/ @osac-project/wg-caas
 # Fulfillment service: cluster reconciler, servers, CLI and integration tests
 /fulfillment-service/internal/controllers/cluster/ @osac-project/wg-caas
-/fulfillment-service/internal/servers/*cluster*.go @osac-project/wg-caas
+/fulfillment-service/internal/servers/cluster_*.go @osac-project/wg-caas
+/fulfillment-service/internal/servers/clusters_*.go @osac-project/wg-caas
+/fulfillment-service/internal/servers/private_cluster_*.go @osac-project/wg-caas
+/fulfillment-service/internal/servers/private_clusters_*.go @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/create/cluster/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/create/clustercatalogitem/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/create/clusterversion/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/describe/cluster/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/describe/clusterversion/ @osac-project/wg-caas
-/fulfillment-service/it/*cluster*.go @osac-project/wg-caas
+/fulfillment-service/it/it_cluster_*.go @osac-project/wg-caas
+/fulfillment-service/it/it_private_cluster_*.go @osac-project/wg-caas
+/fulfillment-service/it/it_public_cluster_*.go @osac-project/wg-caas
+/fulfillment-service/it/it_public_clusters_*.go @osac-project/wg-caas
 /fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml @osac-project/wg-caas
 # API contracts
-/proto/*/osac/*/v1/*cluster*.proto @osac-project/wg-caas
+/proto/*/osac/*/v1/cluster_*.proto @osac-project/wg-caas
+/proto/*/osac/*/v1/clusters_*.proto @osac-project/wg-caas
 # Operator: ClusterOrder API, CRDs, controllers and tests
 /osac-operator/api/v1alpha1/clusterorder_*.go @osac-project/wg-caas
 /osac-operator/config/crd/bases/osac.openshift.io_clusterorders.yaml @osac-project/wg-caas

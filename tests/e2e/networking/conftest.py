@@ -29,7 +29,13 @@ def external_ip_pool_cidr() -> str:
 @pytest.fixture(scope="session")
 def auto_eip_catalog_item_name(private_grpc: GRPCClient, bmi_template: str) -> str:
     name = env("OSAC_BMI_AUTO_EIP_CATALOG_ITEM", "ci-bm-auto-eip")
-    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=True)
+    ensure_bmi_catalog_item(
+        private_grpc,
+        name=name,
+        template=bmi_template,
+        auto_external_ip=True,
+        require_existing=os.environ.get("OSAC_CONFORMANCE_TARGET") == "1",
+    )
     return name
 
 
@@ -98,7 +104,13 @@ def bmh_ssh_hosts() -> dict[str, str]:
 @pytest.fixture(scope="session")
 def catalog_item_name(private_grpc: GRPCClient, bmi_template: str) -> str:
     name = env("OSAC_BMI_CATALOG_ITEM", "ci-bm-default")
-    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=False)
+    ensure_bmi_catalog_item(
+        private_grpc,
+        name=name,
+        template=bmi_template,
+        auto_external_ip=False,
+        require_existing=os.environ.get("OSAC_CONFORMANCE_TARGET") == "1",
+    )
     return name
 
 

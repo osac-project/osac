@@ -148,6 +148,67 @@ def test_empty_plan_is_a_config_error(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "no tests" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("cleanup", "state"), [("removed", "deleted"), ("failed", "created"), ("lost", "pending")])
+def test_child_networking_fixture_cleanup_controls_verdict(tmp_path: Path, cleanup: str, state: str) -> None:
+    tree = _tree(tmp_path / "tree")
+    tree.joinpath("test_networking.py").write_text(
+        "import subprocess\n"
+        "import pytest\n"
+        "from tests.e2e.core.grpc_client import GRPCClient\n"
+        "from tests.e2e.networking.conftest import bmi_disk_image\n"
+        f"cleanup = {cleanup!r}\n"
+        "def call(*, service, data):\n"
+        "    match service.rsplit('/', 1)[1]:\n"
+        "        case 'Create':\n"
+        "            if cleanup == 'lost':\n"
+        "                raise TimeoutError('lost response')\n"
+        "            return {'object': {'id': 'test-disk-image'}}\n"
+        "        case 'Delete':\n"
+        "            if cleanup == 'failed':\n"
+        "                raise RuntimeError('backend refused the delete')\n"
+        "            return {}\n"
+        "        case 'Get':\n"
+        "            raise subprocess.CalledProcessError(1, ['grpcurl'], stderr='  Code: NotFound')\n"
+        "@pytest.fixture(scope='session')\n"
+        "def private_grpc():\n"
+        "    client = GRPCClient(address='example.test:443')\n"
+        "    client.call = call\n"
+        "    return client\n"
+        "@pytest.fixture(scope='session')\n"
+        "def net_test_run_id():\n"
+        "    return 'fixture-id'\n"
+        "@pytest.mark.conformance_generic\n"
+        "@pytest.mark.conformance_vmaas\n"
+        "def test_session_image(request):\n"
+        "    if cleanup == 'lost':\n"
+        "        with pytest.raises(TimeoutError):\n"
+        "            request.getfixturevalue('bmi_disk_image')\n"
+        "    else:\n"
+        "        assert request.getfixturevalue('bmi_disk_image') == 'e2e-netris-bmi-di-fixture-id'\n"
+    )
+    results = tmp_path / "results"
+    results.mkdir()
+    runtime = _runtime(tmp_path, results, tree)
+    assert main(["run"], runtime=runtime) == (0 if state == "deleted" else 1)
+    report = yaml.safe_load((results / "conformance-report.yaml").read_text())
+    check = next(check for check in report["checks"] if check["id"] == "no-leftovers")
+    assert all(test["result"] == "pass" for test in report["tests"])
+    journal = yaml.safe_load((results / "object-journal.yaml").read_text())
+    assert f"run {journal['runId']}:" in (results / "conformance.log").read_text()
+    [record] = journal["objects"]
+    assert record["creationPath"] == "e2e"
+    assert record["object"] == "DiskImage"
+    assert record["state"] == state
+    if state == "deleted":
+        assert check["result"] == "pass"
+        assert report["leftovers"] == []
+        assert report["result"] == "conformant"
+    else:
+        assert check["result"] == "fail"
+        assert report["leftovers"] == [record]
+        assert report["result"] == "in progress"
+
+
 def test_unknown_profile_is_a_config_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     token = tmp_path / "token"
     token.write_text("admin")

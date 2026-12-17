@@ -86,8 +86,17 @@ CATALOG_ITEM_TEXT: dict[bool, tuple[str, str]] = {
 }
 
 
-def ensure_bmi_catalog_item(private_grpc: GRPCClient, *, name: str, template: str, auto_external_ip: bool) -> None:
+def ensure_bmi_catalog_item(
+    private_grpc: GRPCClient, *, name: str, template: str, auto_external_ip: bool, require_existing: bool = False
+) -> None:
     """Create the shared BareMetalInstance catalog item ``name``, tolerating one that already exists."""
+    if require_existing:
+        items = private_grpc.list_with_filter(
+            service=f"{PRIVATE_API}.BareMetalInstanceCatalogItems/List", filter_expr=f"this.metadata.name == {name!r}"
+        )
+        if not any(item.get("metadata", {}).get("name") == name for item in items):
+            raise RuntimeError(f"conformance requires a pre-created BareMetalInstance catalog item {name!r}")
+        return
     fields: dict[str, Any] = {
         key: {"editable": {}} for key in ("ssh_key", "instance_type", "disk_image", "network_attachments")
     }

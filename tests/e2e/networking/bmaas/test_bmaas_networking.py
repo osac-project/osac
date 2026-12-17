@@ -3,10 +3,13 @@ from __future__ import annotations
 import logging
 import subprocess
 from collections.abc import Iterator
+from functools import partial
 from typing import Any, ClassVar
 
 import pytest
 
+from tests.conformance.model import CreationPath, ObjectState
+from tests.e2e.core.conformance import child_cleaner, track_automatic
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_bmh_available,
@@ -35,9 +38,11 @@ from tests.e2e.networking.bmaas import bmi_ssh, guest_ssh
 from tests.e2e.networking.teardown import (
     teardown_external_ip,
     teardown_external_ip_attachment,
+    teardown_nat,
     teardown_sg,
     teardown_subnets,
     teardown_vnet,
+    wait_owned_gone,
 )
 from tests.e2e.networking.vmaas import stack
 from tests.e2e.networking.vmaas.stack import resolve_external_ip_pool
@@ -122,6 +127,71 @@ def _guest_snapshot_source(k8s_hub_client: K8sClient, bmh_namespace: str) -> Ite
 class TestBmaasNetworking:
     state: ClassVar[dict[str, Any]] = {}
 
+    @pytest.fixture(scope="class", autouse=True)
+    def _cleanup_partial_conformance_run(self, request: pytest.FixtureRequest) -> Iterator[None]:
+        cleaner = child_cleaner()
+        if cleaner is not None:
+            self.state.clear()
+            grpc = request.getfixturevalue("grpc")
+            k8s = request.getfixturevalue("k8s_hub_client")
+            bmh_namespace = request.getfixturevalue("bmh_namespace")
+        yield
+        if cleaner is None:
+            return
+
+        # Earlier tests may have failed before reaching the ordered teardown.
+        # Retry only IDs from this suite's state that it has not confirmed gone.
+        live = {
+            record.api_id
+            for record in cleaner.records()
+            if record.creation_path is CreationPath.E2E and record.state in (ObjectState.CREATED, ObjectState.FAILED)
+        }
+        state = self.state
+        errors: list[str] = []
+        steps = [
+            (
+                "ingress_attach_id",
+                lambda: teardown_external_ip_attachment(grpc, k8s, state["ingress_attach_id"], "ingress"),
+            ),
+            ("ingress_eip_id", lambda: teardown_external_ip(grpc, k8s, state["ingress_eip_id"], "ingress")),
+        ]
+        for key, delete in steps:
+            if state.get(key) in live:
+                stack.run_stage([(key, delete)], errors)
+        if cli := state.get("bmi_cli"):
+            stack.run_stage(
+                [
+                    (bmi["id"], partial(self._delete_bmi, cli, grpc, k8s, bmh_namespace, bmi))
+                    for bmi in state.get("created_bmis", [])
+                    if bmi["id"] in live
+                ],
+                errors,
+            )
+        if live.intersection(state.get(key) for key in ("auto_attach_id", "auto_eip_id")):
+            stack.run_stage(
+                [("automatic ExternalIP", partial(self._confirm_auto_eip_garbage_collected, grpc, k8s))], errors
+            )
+        for label, keys, delete in (
+            ("NATGateway", ("nat_id",), partial(teardown_nat, grpc, k8s, state)),
+            ("NAT ExternalIP", ("nat_eip_id",), lambda: teardown_external_ip(grpc, k8s, state["nat_eip_id"], "NAT")),
+            ("SecurityGroup", ("sg_id",), partial(teardown_sg, grpc, k8s, state)),
+            (
+                "Subnets",
+                ("subnet_a_id", "subnet_b_id"),
+                partial(
+                    teardown_subnets,
+                    grpc,
+                    k8s,
+                    {"sub_a_id": state.get("subnet_a_id"), "sub_b_id": state.get("subnet_b_id")},
+                ),
+            ),
+            ("VirtualNetwork", ("vnet_id",), partial(teardown_vnet, grpc, k8s, state)),
+        ):
+            if live.intersection(state.get(key) for key in keys):
+                stack.run_stage([(label, delete)], errors)
+        if errors:
+            raise RuntimeError("BMaaS networking cleanup failed: " + "; ".join(errors))
+
     # ── Phase 0: External IP Pool ─────────────────────────────────────
 
     def test_00_resolve_external_ip_pool(
@@ -150,6 +220,8 @@ class TestBmaasNetworking:
     def test_01_create_virtual_network(self, grpc: GRPCClient, k8s_hub_client: K8sClient, net_test_run_id: str) -> None:
         name = f"net-{net_test_run_id}"
         vnet_id = grpc.create_virtual_network(name=name, ipv4_cidr="172.20.0.0/16")
+        if child_cleaner() is not None:
+            self.state.update(vnet_id=vnet_id, vnet_name=name)
         vnet_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vnet_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vnet_cr)
 
@@ -164,6 +236,8 @@ class TestBmaasNetworking:
         subnet_a_id = grpc.create_subnet(
             name=subnet_a_name, virtual_network=self.state["vnet_id"], ipv4_cidr="172.20.1.0/24"
         )
+        if child_cleaner() is not None:
+            self.state["subnet_a_id"] = subnet_a_id
         subnet_a_cr = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_a_id)
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_a_cr)
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_a_id)
@@ -172,6 +246,8 @@ class TestBmaasNetworking:
         subnet_b_id = grpc.create_subnet(
             name=subnet_b_name, virtual_network=self.state["vnet_id"], ipv4_cidr="172.20.2.0/24"
         )
+        if child_cleaner() is not None:
+            self.state["subnet_b_id"] = subnet_b_id
         subnet_b_cr = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_b_id)
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_b_cr)
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_b_id)
@@ -190,6 +266,8 @@ class TestBmaasNetworking:
             ingress=[{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
             egress=[{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
         )
+        if child_cleaner() is not None:
+            self.state["sg_id"] = sg_id
         sg_cr = wait_for_security_group_cr(k8s=k8s_hub_client, uuid=sg_id)
         wait_for_security_group_ready(k8s=k8s_hub_client, name=sg_cr)
 
@@ -266,6 +344,8 @@ class TestBmaasNetworking:
         sg = self.state["sg_id"]
 
         bmis: list[dict[str, str]] = []
+        if child_cleaner() is not None:
+            self.state["bmi_cli"] = cli
         for i, (name_suffix, subnet_id) in enumerate([("bmi1", subnet_a), ("bmi2", subnet_a), ("bmi3", subnet_b)]):
             bmi_name = f"{name_suffix}-{net_test_run_id}"
             is_auto_eip = i == 2
@@ -283,6 +363,8 @@ class TestBmaasNetworking:
             )
             print("Created BMI")
             bmi = {"name": bmi_name, "id": bmi_id, "cr": f"bmi-{bmi_id}", "subnet": "a" if i < 2 else "b"}
+            if is_auto_eip:
+                bmi["auto_external_ip"] = "true"
             self.__class__.state.setdefault("created_bmis", []).append(bmi)
             bmis.append(bmi)
 
@@ -382,6 +464,18 @@ class TestBmaasNetworking:
         )
 
         auto_attach_id = attachment["id"]
+        assert track_automatic("ExternalIPAttachment", attachment, workload_id=bmi3["id"]), (
+            "expected an ExternalIPAttachment owned by the workload controller"
+        )
+        if child_cleaner() is not None:
+            self.state["auto_attach_id"] = auto_attach_id
+            eip_id = attachment.get("spec", {}).get("externalIp", {}).get("id", "")
+            assert eip_id, "Auto-created attachment has no ExternalIP reference"
+            eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
+            assert track_automatic("ExternalIP", eip, workload_id=bmi3["id"]), (
+                "expected an ExternalIP owned by the workload controller"
+            )
+            self.state["auto_eip_id"] = eip_id
         auto_attach_cr = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=auto_attach_id)
         wait_for_external_ip_attachment_ready(k8s=k8s_hub_client, name=auto_attach_cr)
         auto_eip_ref = attachment.get("spec", {}).get("externalIp", {}).get("id", "")
@@ -566,6 +660,14 @@ class TestBmaasNetworking:
     def test_14_delete_bmis(
         self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str
     ) -> None:
+        self._delete_bmis(cli, grpc, k8s_hub_client, bmh_namespace)
+
+    def _delete_bmis(self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str) -> None:
+        if child_cleaner() is not None:
+            for bmi in self.state.get("created_bmis", []):
+                self._delete_bmi(cli, grpc, k8s_hub_client, bmh_namespace, bmi)
+            return
+
         bmis = self.state.get("created_bmis", [])
         for bmi in bmis:
             cr_name = bmi.get("cr", f"bmi-{bmi['id']}")
@@ -600,9 +702,47 @@ class TestBmaasNetworking:
             else:
                 print("BMI deprovisioned before a BMH was assigned")
 
-    def test_14b_verify_auto_eip_garbage_collected(self, grpc: GRPCClient) -> None:
+    @staticmethod
+    def _delete_bmi(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, bmh_namespace: str, bmi: dict[str, str]) -> None:
+        if bmi.get("deleted"):
+            return
+        identity = bmi["id"]
+        cr_name = bmi["cr"]
+        if not bmi.get("bmh"):
+            cr = k8s.get_json_optional(resource="baremetalinstances.osac.openshift.io", name=cr_name)
+            host_ref = (cr or {}).get("spec", {}).get("externalHostID", "")
+            if "/" in host_ref:
+                bmi["bmh"] = host_ref.split("/", 1)[1]
+
+        def dependents_gone() -> bool:
+            gone = k8s.is_absent_by_label(
+                resource="baremetalinstance", label=f"osac.openshift.io/baremetalinstance-uuid={identity}"
+            ) and (not bmi.get("auto_external_ip") or grpc.automatic_external_ips_absent(identity))
+            return gone and (
+                not bmi.get("bmh")
+                or k8s.get_bmh_provisioning_state(name=bmi["bmh"], bmh_namespace=bmh_namespace)
+                in ("available", "ready")
+            )
+
+        wait_owned_gone(
+            grpc=grpc,
+            description=f"BareMetalInstance {identity} gone",
+            api_gone=lambda: grpc.resource_absent("BareMetalInstance", identity),
+            cr_gone=dependents_gone,
+            delete=lambda: cli.delete_baremetal_instance(uuid=identity),
+            resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+            resource_id=identity,
+            retries=270,
+            delay=10,
+        )
+        bmi["deleted"] = "true"
+
+    def test_14b_verify_auto_eip_garbage_collected(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
         if "auto_attach_id" not in self.state:
             pytest.skip("No auto EIP to verify")
+        if child_cleaner() is not None:
+            self._confirm_auto_eip_garbage_collected(grpc, k8s_hub_client)
+            return
 
         poll_until(
             fn=lambda: self.state["auto_attach_id"] not in grpc.list_external_ip_attachment_ids(),
@@ -625,26 +765,48 @@ class TestBmaasNetworking:
         )
         print("Auto EIP and attachment garbage collected after BMI3 deletion")
 
+    def _confirm_auto_eip_garbage_collected(self, grpc: GRPCClient, k8s: K8sClient) -> None:
+        for key, kind in (
+            ("auto_attach_id", WaitResourceKind.EXTERNAL_IP_ATTACHMENT),
+            ("auto_eip_id", WaitResourceKind.EXTERNAL_IP),
+        ):
+            if not (identity := self.state.get(key)):
+                continue
+            resource = kind.lower()
+            wait_owned_gone(
+                grpc=grpc,
+                description=f"automatic {kind} {identity} garbage collection",
+                api_gone=partial(grpc.resource_absent, kind, identity),
+                cr_gone=partial(
+                    k8s.is_absent_by_label, resource=resource, label=f"osac.openshift.io/{resource}-uuid={identity}"
+                ),
+                resource_kind=kind,
+                resource_id=identity,
+            )
+
     def test_15_delete_nat_gateway(self, grpc: GRPCClient, k8s_hub_client: K8sClient) -> None:
         if "nat_eip_id" not in self.state:
             pytest.skip("No NAT ExternalIP to delete")
 
         if "nat_id" in self.state:
-            grpc.delete_nat_gateway(nat_gateway_id=self.state["nat_id"])
-            poll_until(
-                fn=lambda: (
-                    self.state["nat_id"]
-                    not in [
-                        item["id"] for item in grpc.call(service="osac.public.v1.NATGateways/List").get("items", [])
-                    ]
-                ),
-                until=lambda gone: gone is True,
-                retries=60,
-                delay=5,
-                description=f"NATGateway {self.state['nat_name']} deletion",
-                resource_kind=WaitResourceKind.NAT_GATEWAY,
-                resource_id=self.state["nat_id"],
-            )
+            if child_cleaner() is not None:
+                teardown_nat(grpc, k8s_hub_client, self.state)
+            else:
+                grpc.delete_nat_gateway(nat_gateway_id=self.state["nat_id"])
+                poll_until(
+                    fn=lambda: (
+                        self.state["nat_id"]
+                        not in [
+                            item["id"] for item in grpc.call(service="osac.public.v1.NATGateways/List").get("items", [])
+                        ]
+                    ),
+                    until=lambda gone: gone is True,
+                    retries=60,
+                    delay=5,
+                    description=f"NATGateway {self.state['nat_name']} deletion",
+                    resource_kind=WaitResourceKind.NAT_GATEWAY,
+                    resource_id=self.state["nat_id"],
+                )
 
         teardown_external_ip(grpc, k8s_hub_client, self.state["nat_eip_id"], "NAT")
 

@@ -326,6 +326,9 @@ def _run_plan(
             leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
             if error is not None:
                 raise error
+            # The Cleaner can fall back to its local records to perform deletes,
+            # but the verdict also needs the journal written by the pytest child.
+            cleaner.records()
             profiles = _derive_profiles(plan, outcomes, runtime.catalog)
             report = evaluate(
                 plan,

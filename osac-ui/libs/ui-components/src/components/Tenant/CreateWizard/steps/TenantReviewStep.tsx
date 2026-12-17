@@ -1,4 +1,5 @@
 import {
+  Alert,
   Content,
   DescriptionList,
   DescriptionListDescription,
@@ -10,21 +11,37 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import type { Tenant } from '@osac/types/private';
+import type { Tenant, TenantBillingAssignment } from '@osac/types/private';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
+import type { TenantBillingValidationMode } from '../validation';
 import { TenantValues, isBillingStepModified } from '../values';
 
 interface TenantReviewStepProps {
   tenant?: Tenant;
   initialValues: TenantValues;
+  billingMode?: TenantBillingValidationMode;
+  providerName?: string;
+  currentAssignment?: TenantBillingAssignment;
+  billingChoiceUnavailable?: boolean;
+  /** Set when the save must stay on this step because the billing ID was lost. */
+  billingLinkError?: string;
 }
 
-const TenantReviewStep = ({ tenant, initialValues }: TenantReviewStepProps) => {
+const TenantReviewStep = ({
+  tenant,
+  initialValues,
+  billingMode = 'legacy',
+  providerName,
+  currentAssignment,
+  billingChoiceUnavailable = false,
+  billingLinkError,
+}: TenantReviewStepProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<TenantValues>();
   const externalBillingId = values.externalBillingId;
   const additionalDomains = values.additionalDomains.filter(Boolean);
+  const linksBilling = billingMode === 'configured' && values.billingChoice === 'link';
 
   if (tenant) {
     const changes: Array<{ label: string; before: string; after: string }> = [];
@@ -48,15 +65,57 @@ const TenantReviewStep = ({ tenant, initialValues }: TenantReviewStepProps) => {
     }
 
     if (isBillingStepModified(values, initialValues)) {
-      changes.push({
-        label: t('External billing ID'),
-        before: initialValues.externalBillingId,
-        after: externalBillingId,
-      });
+      // Linking takes the ID from the provider, so this save removes the stored one.
+      if (linksBilling && initialValues.externalBillingId) {
+        changes.push({
+          label: t('External billing ID'),
+          before: initialValues.externalBillingId,
+          after: t('Removed (the billing account supplies it)'),
+        });
+      }
+      if (currentAssignment && values.billingAccountId !== initialValues.billingAccountId) {
+        changes.push({
+          label: t('Billing'),
+          before: `${providerName ?? ''} — ${initialValues.billingAccountName}`,
+          after: `${providerName ?? ''} — ${values.billingAccountName}`,
+        });
+      } else if (
+        !currentAssignment &&
+        values.externalBillingId !== initialValues.externalBillingId &&
+        (billingMode === 'legacy' || !linksBilling)
+      ) {
+        changes.push({
+          label: t('External billing ID'),
+          before: initialValues.externalBillingId,
+          after: externalBillingId,
+        });
+      } else if (
+        !currentAssignment &&
+        (values.billingChoice !== initialValues.billingChoice ||
+          values.billingAccountId !== initialValues.billingAccountId)
+      ) {
+        changes.push({
+          label: t('Billing'),
+          before:
+            initialValues.billingChoice === 'link'
+              ? t('Link a billing account now')
+              : t('Set up billing later'),
+          after: linksBilling
+            ? `${providerName ?? ''} — ${values.billingAccountName}`
+            : t('Set up billing later'),
+        });
+      }
     }
 
     return (
       <Stack hasGutter>
+        {billingLinkError && (
+          <StackItem>
+            <Alert variant="danger" isInline title={t('Billing account not linked')}>
+              {billingLinkError}
+            </Alert>
+          </StackItem>
+        )}
         <StackItem>
           <Content component="p">{t('Review your changes before saving.')}</Content>
         </StackItem>
@@ -90,6 +149,49 @@ const TenantReviewStep = ({ tenant, initialValues }: TenantReviewStepProps) => {
             </DescriptionList>
           )}
         </StackItem>
+        {billingMode !== 'legacy' && (
+          <>
+            <StackItem>
+              <Title headingLevel="h3" size="md">
+                {t('Billing')}
+              </Title>
+            </StackItem>
+            <StackItem>
+              <DescriptionList isHorizontal isCompact aria-label={t('Billing choice')}>
+                <DescriptionListGroup>
+                  <DescriptionListTerm>{t('Billing account')}</DescriptionListTerm>
+                  <DescriptionListDescription>
+                    {billingChoiceUnavailable ? (
+                      t('Billing setup could not be checked.')
+                    ) : currentAssignment ? (
+                      <>
+                        <span>{providerName}</span>
+                        {' — '}
+                        <span>{values.billingAccountName || t('Select a billing account')}</span>
+                      </>
+                    ) : linksBilling ? (
+                      <>
+                        <span>{providerName}</span>
+                        {' — '}
+                        <span>{values.billingAccountName || t('Select a billing account')}</span>
+                      </>
+                    ) : (
+                      <>
+                        {t('Set up billing later')}
+                        {externalBillingId && !billingChoiceUnavailable && (
+                          <>
+                            <br />
+                            {t('External billing ID')}: {externalBillingId}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </DescriptionListDescription>
+                </DescriptionListGroup>
+              </DescriptionList>
+            </StackItem>
+          </>
+        )}
       </Stack>
     );
   }
@@ -119,12 +221,30 @@ const TenantReviewStep = ({ tenant, initialValues }: TenantReviewStepProps) => {
               </DescriptionListDescription>
             </DescriptionListGroup>
           )}
-          <DescriptionListGroup>
-            <DescriptionListTerm>{t('External billing ID')}</DescriptionListTerm>
-            <DescriptionListDescription>
-              {externalBillingId || t('Not set — can add later')}
-            </DescriptionListDescription>
-          </DescriptionListGroup>
+          {billingMode !== 'legacy' && (
+            <DescriptionListGroup>
+              <DescriptionListTerm>{t('Billing')}</DescriptionListTerm>
+              <DescriptionListDescription>
+                {linksBilling ? (
+                  <>
+                    <span>{providerName}</span>
+                    {' — '}
+                    <span>{values.billingAccountName || t('Select a billing account')}</span>
+                  </>
+                ) : (
+                  t('Set up billing later')
+                )}
+              </DescriptionListDescription>
+            </DescriptionListGroup>
+          )}
+          {(billingMode === 'legacy' || (!linksBilling && externalBillingId)) && (
+            <DescriptionListGroup>
+              <DescriptionListTerm>{t('External billing ID')}</DescriptionListTerm>
+              <DescriptionListDescription>
+                {externalBillingId || t('Not set — can add later')}
+              </DescriptionListDescription>
+            </DescriptionListGroup>
+          )}
         </DescriptionList>
       </StackItem>
     </Stack>

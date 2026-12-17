@@ -9,15 +9,19 @@ import { SelectField } from './SelectField';
 const renderSelect = ({
   autoSelectSingleOption = false,
   initialValue = '',
+  isScrollable,
   isLoading = false,
+  maxMenuHeight,
 }: {
   autoSelectSingleOption?: boolean;
   initialValue?: string;
+  isScrollable?: boolean;
   isLoading?: boolean;
+  maxMenuHeight?: string;
 } = {}) => {
   let latestErrors: FormikErrors<{ kind: string }> = {};
 
-  render(
+  const view = render(
     <Formik
       initialValues={{ kind: initialValue }}
       validationSchema={yup.object({
@@ -33,7 +37,9 @@ const renderSelect = ({
             fieldId="kind"
             isRequired
             autoSelectSingleOption={autoSelectSingleOption}
+            isScrollable={isScrollable}
             isLoading={isLoading}
+            maxMenuHeight={maxMenuHeight}
             placeholder="Select a kind"
             options={[{ value: 'only-option', label: 'Only option label' }]}
           />
@@ -55,6 +61,7 @@ const renderSelect = ({
 
   return {
     getLatestErrors: () => latestErrors,
+    unmount: view.unmount,
   };
 };
 
@@ -194,5 +201,63 @@ describe('SelectField', () => {
       expect(screen.getByLabelText(/^Kind/)).toHaveTextContent('Large');
     });
     expect(screen.queryByText('Kind is required')).not.toBeInTheDocument();
+  });
+
+  it('keeps an aria-disabled option focusable and leaves the value unchanged when chosen', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <Formik initialValues={{ kind: '' }} onSubmit={() => undefined}>
+        {({ values }) => (
+          <>
+            <SelectField
+              name="kind"
+              label="Kind"
+              fieldId="kind"
+              placeholder="Select a kind"
+              options={[
+                { value: 'small', label: 'Small' },
+                {
+                  value: 'large',
+                  label: 'Large',
+                  isAriaDisabled: true,
+                  description: 'Already linked',
+                },
+              ]}
+            />
+            <output aria-label="formik-value">{values.kind || '(empty)'}</output>
+          </>
+        )}
+      </Formik>,
+    );
+
+    await user.click(screen.getByLabelText(/^Kind/));
+    const option = screen.getByRole('option', { name: /Large/ });
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    expect(option).not.toBeDisabled();
+
+    option.focus();
+    expect(option).toHaveFocus();
+
+    await user.click(option);
+    expect(screen.getByLabelText('formik-value')).toHaveTextContent('(empty)');
+  });
+
+  it('leaves menu scrolling off by default and applies the optional scroll settings', async () => {
+    const user = userEvent.setup();
+
+    const view = renderSelect();
+    await user.click(screen.getByRole('button', { name: 'Kind' }));
+    expect(screen.getByRole('listbox').closest('.pf-v6-c-menu')).not.toHaveClass('pf-m-scrollable');
+    view.unmount();
+
+    renderSelect({ isScrollable: true, maxMenuHeight: 'min(320px, 50vh)' });
+    await user.click(screen.getByRole('button', { name: 'Kind' }));
+    const menu = screen.getByRole('listbox');
+    const menuContainer = menu.closest('.pf-v6-c-menu');
+    expect(menuContainer).toHaveClass('pf-m-scrollable');
+    expect(menuContainer?.querySelector('.pf-v6-c-menu__content')?.getAttribute('style')).toContain(
+      'min(320px, 50vh)',
+    );
   });
 });

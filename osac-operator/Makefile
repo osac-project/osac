@@ -72,9 +72,13 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
+# The unit-test command. CI replaces it with ginkgo wrapped in .github/scripts/quarantine_gate.py, so a failed spec
+# listed in .github/quarantine.yml does not fail the run (see .github/CI.md).
+GO_TEST ?= go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
+
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
+	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" $(GO_TEST)
 
 .PHONY: helm-lint
 helm-lint: ## Lint Helm charts.

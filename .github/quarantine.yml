@@ -5,6 +5,7 @@
 #
 #   suite   which tests run it:
 #             go-unit:<dir>                      a Go unit suite of .github/ci-tests.yml, e.g. go-unit:fulfillment-service
+#                                                (also go-unit:osac-operator and go-unit:bare-metal-fulfillment-operator)
 #             it-fulfillment-service, it-osac-operator, it-bare-metal-fulfillment-operator, it-caas
 #                                                the Ginkgo integration suites
 #             e2e                                the Python tests under tests/e2e (every full-install suite)

@@ -237,6 +237,8 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
 def shared_storage(private_grpc: GRPCClient) -> None:
     """Register the storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
     __tracebackhide__ = True  # the frame's locals hold the password
+    if _conformance_target():
+        return
     endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
     if not endpoint:
         return
@@ -567,6 +569,8 @@ def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
     host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
     if not name or not host_label:
         return None
+    if _conformance_target():
+        return None  # The networking fixture resolves configured types read-only.
     ensure_shared_bmi_instance_type(
         private_grpc,
         name=name,
@@ -673,6 +677,8 @@ def _wait_for_default_networking_ready(
 @pytest.fixture(scope="session", autouse=True)
 def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
     """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
+    if _conformance_target():
+        return
     for username, tenant in [
         ("tenant1_admin", "tenant1"),
         ("tenant1_user", "tenant1"),
@@ -754,14 +760,12 @@ def setup_organization_memberships(ensure_tenants: None) -> None:
     This runs after ensure_tenants creates the Tenant resources, which the
     tenant controller syncs to Keycloak as organizations.
 
-    A conformance run that supplies both ``target.publicTokenFile`` and
-    ``target.tenant2TokenFile`` already provides the two distinct identities
-    the networking profiles use, so it does not need Keycloak admin access.
-    When either identity still comes from Keycloak, this step prepares its
-    organization membership. See the conformance running guide's "Networking
-    identity and Keycloak prerequisites".
+    Conformance uses identities and organization memberships provisioned on
+    the target. These shared records can also be used by another run.
     """
-    if _conformance_public_token_file() is not None and _conformance_tenant2_token_file() is not None:
+    if _conformance_target() or (
+        _conformance_public_token_file() is not None and _conformance_tenant2_token_file() is not None
+    ):
         return
     keycloak_url = _keycloak_url()
     keycloak_admin_password = env("OSAC_KEYCLOAK_ADMIN_PASSWORD", "admin")
@@ -1012,8 +1016,9 @@ def _expose_metering_adapter_route(namespace: str) -> str:
     )
     if rc != 0 or not service:
         raise RuntimeError(f"no echo-adapter Service found in namespace {namespace}")
-    # Exposing an existing route fails; the route itself is what matters.
-    run_unchecked("oc", "expose", "svc", service, "-n", namespace, "--name=metering-test-adapter")
+    if not _conformance_target():
+        # Exposing an existing route fails; the route itself is what matters.
+        run_unchecked("oc", "expose", "svc", service, "-n", namespace, "--name=metering-test-adapter")
     host, rc = run_unchecked(
         "oc", "get", "route", "metering-test-adapter", "-n", namespace, "-o", "jsonpath={.spec.host}"
     )

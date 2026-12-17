@@ -458,3 +458,11 @@ def note_namespace(group: str, vm_namespace: str) -> None:
 def remove_helpers_for(group: str) -> None:
     """Delete the helpers of every namespace recorded for a VirtualNetwork ID."""
     ssh_helper.remove_helpers_for(group)
+
+
+def keep_helpers_for(group: str) -> None:
+    ssh_helper.keep_helpers_for(group)
+
+
+def namespaces_gone(group: str) -> bool:
+    return ssh_helper.namespaces_gone(group)

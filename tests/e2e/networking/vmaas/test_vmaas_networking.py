@@ -31,6 +31,7 @@ from uuid import uuid4
 import pytest
 
 from tests.e2e.core import failure_report
+from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_automatic
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
@@ -200,6 +201,19 @@ def _cleanup_tenants(
 ) -> None:
     """What a finalizer removes of both tenants: VMs, then Secrets and the DiskImage, then networks."""
     if stack.keep_resources():
+        for tenant in tenants.values():
+            mark_kept(
+                [item["id"] for item in tenant["instances"]]
+                + [tenant.get("disk_image_id", "")]
+                + [
+                    network.get(key, "")
+                    for network in tenant["networks"]
+                    for key in ("vnet_id", "sub_a_id", "sg_id", "restricted_sg_id")
+                ],
+                secret_names=[tenant["key_secret"]],
+            )
+            for network in tenant["networks"]:
+                guest_ssh.keep_helpers_for(network["vnet_id"])
         _LOG.warning(
             "%s is true: leaving the tenant resources in place, delete them by hand: VMs %s, networks %s",
             stack.KEEP_RESOURCES_ENV,
@@ -529,9 +543,12 @@ def _teardown_ingress_record(record: dict[str, Any], k8s_hub_client: K8sClient) 
         if record.get("eip_id"):
             eip_id = record["eip_id"]
             wait_owned_gone(
+                grpc=client,
                 description=f"{record['label']} ExternalIP gone",
                 api_gone=lambda: eip_id not in client.list_external_ip_ids(),
-                cr_gone=lambda: k8s_hub_client.get_external_ip_name(uuid=eip_id, checked=False) == "",
+                cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+                    resource="externalip", label=f"osac.openshift.io/externalip-uuid={eip_id}"
+                ),
                 delete=lambda: client.delete_external_ip(external_ip_id=eip_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP,
                 resource_id=eip_id,
@@ -542,9 +559,13 @@ def _teardown_ingress_record(record: dict[str, Any], k8s_hub_client: K8sClient) 
         if record.get("attachment_id"):
             attachment_id = record["attachment_id"]
             wait_owned_gone(
+                grpc=client,
                 description=f"{record['label']} ExternalIPAttachment gone",
                 api_gone=lambda: attachment_id not in client.list_external_ip_attachment_ids(),
-                cr_gone=lambda: k8s_hub_client.get_external_ip_attachment_name(uuid=attachment_id, checked=False) == "",
+                cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+                    resource="externalipattachment",
+                    label=f"osac.openshift.io/externalipattachment-uuid={attachment_id}",
+                ),
                 delete=lambda: client.delete_external_ip_attachment(attachment_id=attachment_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
                 resource_id=attachment_id,
@@ -636,6 +657,14 @@ def _cleanup_external_path(
 ) -> None:
     """What the finalizer removes: ExternalIPs, then NATGateways, then their ExternalIPs, then an owned pool."""
     if stack.keep_resources():
+        mark_kept(
+            [record.get(key, "") for record in external["ingress"] for key in ("attachment_id", "eip_id")]
+            + [
+                network.get(key, "")
+                for network, _ in _nat_targets(external, grpc, tenant2_grpc)
+                for key in ("nat_id", "nat_eip_id")
+            ]
+        )
         _LOG.warning(
             "%s is true: leaving the ExternalIPs, NATGateways and any owned pool in place, delete them by hand",
             stack.KEEP_RESOURCES_ENV,
@@ -903,10 +932,9 @@ def _create_nat(
     """Allocate an ExternalIP and bind a NATGateway to the VirtualNetwork; records every ID first."""
     assert not network.get("nat_id") and not network.get("nat_eip_id"), "Previous NAT resources still need cleanup"
     eip_name = f"netris-vm-nat-eip-{key}-{run_id}"
-    eip_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
-    )["object"]["id"]
+    eip_id = client.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
+    )
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
     network.update(nat_eip_id=eip_id, nat_eip_name=eip_name)
     with _diagnose(f"ExternalIP {eip_name} allocation"):
@@ -919,15 +947,15 @@ def _create_nat(
         f"NAT ExternalIP {address} is outside the pool {pool['cidr']}"
     )
 
-    nat_id = client.call(
-        service=f"{PUBLIC_API}.NATGateways/Create",
+    nat_id = client.create_resource(
+        "NATGateway",
         data={
             "object": {
                 "metadata": {"name": f"netris-vm-nat-{key}-{run_id}"},
                 "spec": {"virtual_network": {"id": network["vnet_id"]}, "external_ip": {"id": eip_id}},
             }
         },
-    )["object"]["id"]
+    )
     network["nat_id"] = nat_id
     nat_cr = stack.poll_or_fail(
         hint=H,
@@ -1096,10 +1124,9 @@ def _attach_external_ip(
     """Create an ExternalIP and attach it to `vm`; the record joins `external['ingress']` before any wait."""
     pool = external["pool"]
     eip_name = f"netris-vm-{label}-eip-{run_id}"
-    eip_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPs/Create",
-        data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}},
-    )["object"]["id"]
+    eip_id = client.create_resource(
+        "ExternalIP", data={"object": {"metadata": {"name": eip_name}, "spec": {"pool": {"id": pool["id"]}}}}
+    )
     record: dict[str, Any] = {"label": label, "client": client, "eip_id": eip_id, "vm": vm}
     external["ingress"].append(record)
     pool.setdefault("suite_eip_ids", set()).add(eip_id)
@@ -1109,15 +1136,15 @@ def _attach_external_ip(
     # The attachment needs its ExternalIP ALLOCATED in the API too, not only in the CR.
     stack.wait_for_grpc_external_ip_allocated(client, eip_id)
     _assert_reference_id(client.get_external_ip(external_ip_id=eip_id)["object"]["spec"], "pool", pool["id"])
-    attachment_id = client.call(
-        service=f"{PUBLIC_API}.ExternalIPAttachments/Create",
+    attachment_id = client.create_resource(
+        "ExternalIPAttachment",
         data={
             "object": {
                 "metadata": {"name": f"netris-vm-{label}-attachment-{run_id}"},
                 "spec": {"external_ip": {"id": eip_id}, "compute_instance": {"id": vm["id"]}},
             }
         },
-    )["object"]["id"]
+    )
     record["attachment_id"] = attachment_id
     with _diagnose(f"ExternalIPAttachment {label} readiness"):
         record["attachment_cr"] = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=attachment_id)
@@ -1208,13 +1235,15 @@ def _wait_gone(
     description: str,
     check: Callable[[], bool],
     *,
+    client: GRPCClient,
     resource_kind: WaitResourceKind,
     resource_id: str,
     retries: int = 30,
     delay: int = 5,
 ) -> None:
+    conformance = child_cleaner() is not None
     poll_until(
-        fn=check,
+        fn=lambda: client.resource_absent(resource_kind, resource_id) if conformance else check(),
         until=bool,
         retries=retries,
         delay=delay,
@@ -1222,6 +1251,7 @@ def _wait_gone(
         resource_kind=resource_kind,
         resource_id=resource_id,
     )
+    finish(resource_kind, resource_id)
 
 
 def _assert_auto_external_ip_lifecycle(
@@ -1276,10 +1306,19 @@ def _assert_auto_external_ip_lifecycle(
         attachment_id = attachment["id"]
         eip_id = attachment.get("spec", {}).get("externalIp", {}).get("id", "")
         # Record before asserting, so broken garbage collection cannot leak these into the pool finalizer.
-        record = {"label": f"auto-{label}", "client": client, "attachment_id": attachment_id, "eip_id": eip_id}
+        assert track_automatic("ExternalIPAttachment", attachment, workload_id=vm["id"]), (
+            "expected an ExternalIPAttachment owned by the workload controller"
+        )
+        record = {"label": f"auto-{label}", "client": client, "attachment_id": attachment_id}
         external["ingress"].append(record)
-        pool.setdefault("suite_eip_ids", set()).add(eip_id)
         assert eip_id, "Auto-created ExternalIPAttachment has no ExternalIP reference"
+        if child_cleaner() is not None:
+            auto_eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
+            assert track_automatic("ExternalIP", auto_eip, workload_id=vm["id"]), (
+                "expected an ExternalIP owned by the workload controller"
+            )
+        record["eip_id"] = eip_id
+        pool.setdefault("suite_eip_ids", set()).add(eip_id)
         with _diagnose(f"auto ExternalIPAttachment {attachment_id} readiness"):
             attachment_cr = wait_for_external_ip_attachment_cr(k8s=k8s_hub_client, uuid=attachment_id)
             wait_for_external_ip_attachment_ready(k8s=k8s_hub_client, name=attachment_cr)
@@ -1301,6 +1340,7 @@ def _assert_auto_external_ip_lifecycle(
         _wait_gone(
             f"auto ExternalIPAttachment {attachment_id} garbage collection",
             lambda: attachment_id not in client.list_external_ip_attachment_ids(),
+            client=client,
             resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
             resource_id=attachment_id,
         )
@@ -1308,6 +1348,7 @@ def _assert_auto_external_ip_lifecycle(
         _wait_gone(
             f"auto ExternalIP {eip_id} garbage collection",
             lambda: eip_id not in client.list_external_ip_ids(),
+            client=client,
             resource_kind=WaitResourceKind.EXTERNAL_IP,
             resource_id=eip_id,
         )
@@ -1737,6 +1778,7 @@ class TestVmaasNetworking:
         _wait_gone(
             f"ExternalIPAttachment {attachment_id} API deletion",
             lambda: attachment_id not in grpc.list_external_ip_attachment_ids(),
+            client=grpc,
             resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
             resource_id=attachment_id,
         )
@@ -1763,6 +1805,7 @@ class TestVmaasNetworking:
         _wait_gone(
             f"ExternalIP {eip_id} API deletion",
             lambda: eip_id not in grpc.list_external_ip_ids(),
+            client=grpc,
             resource_kind=WaitResourceKind.EXTERNAL_IP,
             resource_id=eip_id,
         )

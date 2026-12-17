@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -412,6 +413,8 @@ def create_vm(
         "vnet_id": network["vnet_id"],
     }
     instances.append(instance)
+    if external_ip_attachment:
+        instance["auto_external_ip"] = "true"
     instance["cr"] = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
     return instance
 
@@ -444,12 +447,19 @@ def wait_for_vm(
 
 def delete_vm(*, client: GRPCClient, k8s_hub_client: K8sClient, instance: dict[str, str]) -> None:
     """Delete a ComputeInstance through the owning tenant's client; safe when it is already gone."""
+
+    def cr_gone() -> bool:
+        if is_conformance_target():
+            return k8s_hub_client.is_absent_by_label(
+                resource="computeinstance", label=f"osac.openshift.io/computeinstance-uuid={instance['id']}"
+            ) and (not instance.get("auto_external_ip") or client.automatic_external_ips_absent(instance["id"]))
+        return not instance.get("cr") or not k8s_hub_client.is_present(resource="computeinstance", name=instance["cr"])
+
     wait_owned_gone(
+        grpc=client,
         description=f"ComputeInstance {instance['name']} gone",
         api_gone=lambda: instance["id"] not in client.list_compute_instance_ids(),
-        cr_gone=lambda: (
-            not instance.get("cr") or not k8s_hub_client.is_present(resource="computeinstance", name=instance["cr"])
-        ),
+        cr_gone=cr_gone,
         delete=lambda: client.delete_compute_instance(ci_id=instance["id"]),
         retries=120,
         delay=5,
@@ -470,7 +480,12 @@ def delete_network(*, client: GRPCClient, k8s_hub_client: K8sClient, network: di
         teardown_sg(client, k8s_hub_client, {"sg_id": network["restricted_sg_id"], "vnet_name": network["vnet_name"]})
     teardown_sg(client, k8s_hub_client, network)
     teardown_subnets(client, k8s_hub_client, network)
-    teardown_vnet(client, k8s_hub_client, network)
+    teardown_vnet(
+        client,
+        k8s_hub_client,
+        network,
+        namespaces_gone=partial(guest_ssh.namespaces_gone, network["vnet_id"]) if is_conformance_target() else None,
+    )
     if helper_error is not None:
         raise helper_error
 

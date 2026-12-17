@@ -93,9 +93,9 @@ You need:
   [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles):
   a tenant-1 public API token (or tenant-1 JWT credentials) and a separate
   tenant-2 token (or tenant-2 Keycloak credentials). Supplying both token
-  files makes Keycloak optional; a Keycloak-backed identity also needs the
-  Keycloak URL and admin credentials the suite uses to prepare its
-  organization membership.
+  files makes Keycloak optional. A Keycloak-backed identity needs the Keycloak
+  URL, an existing user, and membership in its tenant's organization and
+  `/members` group.
 
 The image runs as UID 1001 by default. Rootless Podman with
 `--userns=keep-id:uid=1001,gid=1001` maps that UID to you, so you can read the
@@ -563,8 +563,10 @@ Notes:
 | `run` | Computes the plan and runs it. Use `list` first when you want the plan written to a file. Stops with exit code `2` when the plan holds no tests. |
 | `run --plan <file>` | Runs the tests a plan names, after checking that each test exists and the run's profiles select it. |
 
-`run --keep` is accepted but has no effect in this release: the suite's tests
-delete the resources they create.
+`run --keep` applies to resources managed by the parent runner. The shipped
+networking fixtures perform their own teardown. VMaaS debugging runs can set
+`OSAC_E2E_KEEP_RESOURCES=true` to retain the VMaaS lab resources identified in
+the log and the journal.
 
 ### Exit codes
 
@@ -592,7 +594,7 @@ report has exactly these top-level keys:
 | `profiles[]` | Each profile in the plan: `id`, `selectors`, `required`, and `result` (`pass`, `fail`, or `skip`). |
 | `tests[]` | Each test: `id`, `name`, `profiles`, `classification` (`blocking` or `non_blocking`), `result`, `durationSeconds`, and `message`. |
 | `checks[]` | The named checks described below. |
-| `leftovers[]` | Always empty: leftover detection is not implemented in this release. Profiles whose tests create resources can still leave resources behind; in this release the networking profiles do. See [Leftovers](#8-leftovers). |
+| `leftovers[]` | Recorded resources whose cleanup is unconfirmed. See [Leftovers](#8-leftovers). |
 | `complete` | `true` when the plan held every test the selected profiles' selectors select. `false` for a focused run. |
 | `result` | `conformant`, `in progress`, or `unverified` (the release check was skipped). |
 
@@ -604,7 +606,7 @@ remedy, and a short message that says what it found.
 | Check | Rule | What to do when it fails |
 |---|---|---|
 | `all-blocking-tests-pass` | Every blocking test in the plan passed. | Open the failed test in `tests[]`, then read its evidence. |
-| `no-leftovers` | `leftovers[]` is empty. Leftover detection is not implemented in this release, so this check cannot fail. | See [Leftovers](#8-leftovers). |
+| `no-leftovers` | `leftovers[]` is empty. | See [Leftovers](#8-leftovers). |
 | `complete-plan` | `complete` is `true`. | Run without `--plan`, or rerun the full plan `list` prints. |
 
 The report is `conformant` only when every check passes. Otherwise it is
@@ -634,6 +636,7 @@ The results directory holds:
 | `conformance-report.yaml` | The report described in [Read the report](#6-read-the-report). |
 | `junit.xml` | The same results in CI format. |
 | `conformance.log` | The timestamped live log. Its first line is `run <run ID>: <n> tests`, where the run ID is eight lowercase alphanumeric characters. |
+| `object-journal.yaml` | Resource create attempts and confirmed teardown states for this run. |
 | `tests/<id>/test.log` | For a test that ran: its captured stdout, stderr, and log output. `<id>` is an opaque 16-character digest of the test ID. |
 | `diagnostics/osac-state.yaml` | The OSAC namespace's pods, deployments, and events. |
 | `diagnostics/pod-logs.txt` | The OSAC namespace's pod logs, from pods labeled `app.kubernetes.io/part-of=osac`. |
@@ -659,22 +662,16 @@ result and exit code.
 
 ## 8. Leftovers
 
-`leftovers[]` is meant to list objects the suite could not delete. Leftover
-detection is not implemented in this release, so `leftovers[]` is always empty
-and the `no-leftovers` check cannot fail.
+The networking tests record the resources they create in `object-journal.yaml`.
+The report's `leftovers[]` includes create attempts with an unknown outcome,
+failed or unconfirmed deletes, and resources retained for debugging. Any of
+those entries fails the `no-leftovers` check. A pending record can have only the
+requested name if the create response was lost.
 
-This matters for any profile whose tests create resources. In this release
-those are the networking profiles (`networking`, `vm`, `baremetal`), which
-create and delete VNets, Subnets, SecurityGroups, NAT gateways, ExternalIPs,
-BareMetalInstances, and DiskImages in the target installation. A full run
-deletes what it created during teardown. A focused `run --plan`, or a run that
-is interrupted, can stop before teardown and leave resources behind. A
-teardown delete can also fail in a full run, and those resources are not
-recorded in `leftovers[]` either. The DiskImage cleanup logs a warning
-instead of failing teardown, so a full run can leave one silently.
-
-Inspect the target installation after every full run, after a focused or
-interrupted run, and after any teardown error, and delete anything it left.
+Use the journal to identify which resources to inspect after an interruption
+or teardown error. Verify ownership before deleting a resource. The suite
+checks the resources recorded by its fixtures and leaves shared installation
+resources, such as the configured ExternalIPPool, in place.
 
 ## 9. Share the report and state support
 
@@ -795,22 +792,15 @@ The suite derives the tenant used by its default-networking and
 ExternalIP-ownership checks from it, even though it no longer authenticates
 the token-file clients.
 
-When either identity comes from Keycloak, the session also prepares Keycloak
-organizations. It logs in to the Keycloak admin API with
-`OSAC_KEYCLOAK_ADMIN_PASSWORD` (username `admin`) and adds the test users
-(`tenant1_user`, `tenant1_admin`, `tenant2_user`, `tenant2_admin`) to their
-Tenants' organizations; without that a JWT can lack its tenant claim and the
-tenant-scoped reads return nothing. Supplying both token files skips that
-step, so no Keycloak admin access is required. When a Keycloak-backed identity
-is used, the lab needs:
+When either identity comes from Keycloak, provision its OSAC user and add the
+Keycloak user to the tenant's organization and its `/members` group before the
+run. These memberships supply the tenant claim used by the networking tests.
+For Keycloak authentication, set:
 
 - `OSAC_KEYCLOAK_URL` set to the Keycloak base URL. Do not rely on the
   suite's cluster-domain fallback: it reads an OpenShift ingress with the
   read-only kubeconfig and is not granted there;
-- `OSAC_KEYCLOAK_ADMIN_PASSWORD` for the realm's `admin` user;
-- the test users above, or the private-API access that `target.tokenFile`
-  grants to create them, and a password matching `OSAC_JWT_PASSWORD` for each
-  user the suite logs in as.
+- `OSAC_JWT_PASSWORD` to the password of each user the suite logs in as.
 
 Set the Keycloak settings in the `environment:` map, for example:
 
@@ -819,7 +809,6 @@ environment:
   OSAC_KEYCLOAK_URL: https://keycloak-keycloak.apps.example.com
   OSAC_JWT_USERNAME: tenant1_admin
   OSAC_JWT_PASSWORD: change-me
-  OSAC_KEYCLOAK_ADMIN_PASSWORD: change-me
 ```
 
 `OSAC_JWT_PASSWORD` defaults to `foobar` in the test code. Any Keycloak-backed
@@ -847,6 +836,10 @@ different names or ranges: `OSAC_BMI_CATALOG_ITEM`,
 `OSAC_BMI_AUTO_EIP_CATALOG_ITEM`, `OSAC_EXTERNAL_IP_POOL`,
 `OSAC_EXTERNAL_IP_POOL_CIDR`, `OSAC_BMI_TEMPLATE`, `OSAC_BMI_INSTANCE_TYPE`,
 `OSAC_BMH_NAMESPACE`, `OSAC_VM_TEMPLATE`, and `OSAC_VM_SSH_USER`.
+Provision the two BMaaS catalog items and any configured instance type before
+the run. The catalog items need editable SSH key, instance type, disk image
+and network attachment fields. The auto-EIP item also needs an editable
+automatic ExternalIP attachment field.
 
 #### BMaaS SSH keys
 

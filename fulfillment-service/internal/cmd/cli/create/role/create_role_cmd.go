@@ -15,6 +15,7 @@ package role
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -72,7 +74,15 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LoggerFromContext(ctx).ErrorContext(
+				ctx,
+				"Failed to close gRPC connection",
+				slog.Any("error", closeErr),
+			)
+		}
+	}()
 
 	role := publicv1.Role_builder{
 		Metadata: metautil.ForTenantCreate(ctx, c.args.name).Build(),

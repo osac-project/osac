@@ -16,6 +16,7 @@ package role
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"text/tabwriter"
 	"unicode"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -51,7 +53,15 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LoggerFromContext(ctx).ErrorContext(
+				ctx,
+				"Failed to close gRPC connection",
+				slog.Any("error", closeErr),
+			)
+		}
+	}()
 
 	client := publicv1.NewRolesClient(conn)
 	role, err := lookup.FindScoped(ctx, args[0], "role", func(filter string, limit int32) ([]*publicv1.Role, error) {

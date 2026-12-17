@@ -134,6 +134,7 @@ func (i *Interceptor) UnaryServer(ctx context.Context, request any, info *grpc.U
 	// The processing here is expensive, so better if we avoid it completely when debug is disabled:
 	if !i.logger.Enabled(ctx, slog.LevelDebug) {
 		response, err = handler(ctx, request)
+		i.logPrivateMutation(ctx, info.FullMethod, request, err)
 		return
 	}
 
@@ -201,6 +202,7 @@ func (i *Interceptor) UnaryServer(ctx context.Context, request any, info *grpc.U
 		responseFields = append(responseFields, errField)
 	}
 	i.logger.DebugContext(ctx, "Sent unary response", responseFields...)
+	i.logPrivateMutation(ctx, info.FullMethod, request, err)
 
 	return
 }
@@ -378,6 +380,56 @@ func isCatalogItemsMethod(method string) bool {
 
 func isComputeInstancesListMethod(method string) bool {
 	return strings.HasSuffix(method, "ComputeInstances/List")
+}
+
+// isPrivateMutationMethod reports whether a method is a mutating call of the private API, which is always logged at
+// INFO.
+func isPrivateMutationMethod(method string) bool {
+	if !strings.HasPrefix(method, "/osac.private.v1.") {
+		return false
+	}
+	return strings.HasSuffix(method, "/Delete") || strings.HasSuffix(method, "/Update") ||
+		strings.HasSuffix(method, "/Signal")
+}
+
+// logPrivateMutation writes the method, object identifier and result code of a mutating private API call at INFO. It
+// logs nothing else from the request, so request bodies never reach the log.
+func (i *Interceptor) logPrivateMutation(ctx context.Context, method string, request any, err error) {
+	if !isPrivateMutationMethod(method) {
+		return
+	}
+	i.logger.InfoContext(ctx, "Processed private mutation",
+		slog.String("method", method),
+		slog.String("id", requestObjectID(request)),
+		slog.String("code", grpcstatus.Code(err).String()),
+	)
+}
+
+// requestObjectID returns the identifier of the object a request refers to: the id of a Delete or Signal request, or
+// the id of the object carried by an Update request. It returns an empty string when the request has neither.
+func requestObjectID(request any) string {
+	message, ok := request.(proto.Message)
+	if !ok {
+		return ""
+	}
+	fields := message.ProtoReflect()
+	if id := messageID(fields); id != "" {
+		return id
+	}
+	objectField := fields.Descriptor().Fields().ByName("object")
+	if objectField == nil || objectField.Kind() != protoreflect.MessageKind || !fields.Has(objectField) {
+		return ""
+	}
+	return messageID(fields.Get(objectField).Message())
+}
+
+// messageID returns the value of the string field named id of a message, or an empty string if it has none.
+func messageID(message protoreflect.Message) string {
+	field := message.Descriptor().Fields().ByName("id")
+	if field == nil || field.Kind() != protoreflect.StringKind {
+		return ""
+	}
+	return message.Get(field).String()
 }
 
 // StreamClient is the stream client interceptor function.

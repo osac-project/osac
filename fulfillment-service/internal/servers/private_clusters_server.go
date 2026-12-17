@@ -345,6 +345,7 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		secretStore:               b.secretStore,
 	}
 	result.lifecycle = newExternalIPLifecycle(
+		b.logger,
 		externalIPDao,
 		externalIPAttachmentDao,
 		nil,

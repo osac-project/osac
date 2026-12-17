@@ -206,7 +206,7 @@ func (s *PrivateSubnetsServer) Delete(ctx context.Context,
 		func([]*privatev1.SecurityGroupLocalReference) bool { return false }); err != nil {
 		return
 	}
-	if err = markDeleting(ctx, s.generic.dao, subnet); err != nil {
+	if err = markDeleting(ctx, s.logger, s.generic.dao, subnet); err != nil {
 		return
 	}
 	object, err := s.generic.deleteObject(ctx, request)

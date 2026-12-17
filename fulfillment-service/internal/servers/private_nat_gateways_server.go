@@ -159,6 +159,7 @@ func (b *PrivateNATGatewaysServerBuilder) Build() (result *PrivateNATGatewaysSer
 		networkClassesDao:  networkClassesDao,
 	}
 	result.lifecycle = newExternalIPLifecycle(
+		b.logger,
 		externalIPDao,
 		externalIPAttachmentDao,
 		generic.dao,
@@ -340,7 +341,7 @@ func (s *PrivateNATGatewaysServer) Delete(ctx context.Context,
 	if err = s.rejectDeleteIfClustersUseVirtualNetwork(ctx, natGateway); err != nil {
 		return
 	}
-	if err = markDeleting(ctx, s.generic.dao, natGateway); err != nil {
+	if err = markDeleting(ctx, s.logger, s.generic.dao, natGateway); err != nil {
 		return
 	}
 	deletedNATGateway, lifecycleErr := s.lifecycle.deleteLockedNATGateway(ctx, natGateway)

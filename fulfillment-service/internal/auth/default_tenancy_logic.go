@@ -115,7 +115,9 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 	// Start by adding the shared tenant and the tenants from the subject. Tenants from the subject are visible even
 	// when the user has no project memberships in them; memberships only grant additional projects.
 	builder := NewVisibility().SetSystemProjectsHidden(hideSystemProjects)
-	builder.AddVisibleTenant(SharedTenant)
+	if !subject.RestrictSharedVisibility || ctx.Value(mutationTargetContextKey) != true {
+		builder.AddVisibleTenant(SharedTenant)
+	}
 	builder.AddVisibleTenants(subject.Tenants.Inclusions()...)
 	if subject.ManagedServiceAccount {
 		for _, tenant := range subject.Tenants.Inclusions() {
@@ -125,9 +127,8 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 		return
 	}
 
-	// Check if the user has the tenant-admin role. If so, grant full access to all projects in their tenants.
-	if IsTenantAdmin(ctx) {
-		for _, tenant := range subject.Tenants.Inclusions() {
+	for _, tenant := range subject.Tenants.Inclusions() {
+		if IsTenantAdmin(ctx, tenant) {
 			builder.SetTotalProjectVisibility(tenant)
 		}
 	}
@@ -135,7 +136,7 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 	// Add the projects that the user has access to according to the Keycloak groups in the JWT token.
 	// This ensures that users who are added to project manager/viewer groups via the project reconciler
 	// can see those projects even if no ProjectMembership object exists yet.
-	p.addProjectsFromToken(ctx, builder)
+	p.addProjectsFromToken(ctx, builder, subject.Tenants)
 
 	// Add the projects that the user has access to according to the project membership table:
 	tx, err := database.TxFromContext(ctx)
@@ -180,7 +181,7 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 }
 
 // addProjectsFromToken extracts project visibility from Keycloak groups in the JWT token.
-func (p *DefaultTenancyLogic) addProjectsFromToken(ctx context.Context, builder *VisibilityBuilder) {
+func (p *DefaultTenancyLogic) addProjectsFromToken(ctx context.Context, builder *VisibilityBuilder, tenants collections.Set[string]) {
 	token := TokenFromContext(ctx)
 	if token == nil {
 		return
@@ -198,7 +199,9 @@ func (p *DefaultTenancyLogic) addProjectsFromToken(ctx context.Context, builder 
 	}
 
 	for tenant, value := range orgMap {
-		p.addProjectsFromTenantGroups(tenant, value, builder)
+		if tenants.Contains(tenant) {
+			p.addProjectsFromTenantGroups(tenant, value, builder)
+		}
 	}
 }
 

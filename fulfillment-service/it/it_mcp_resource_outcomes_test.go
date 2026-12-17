@@ -33,7 +33,7 @@ var _ = Describe("MCP normalized outcomes", Label("area:ai-sdlc"), func() {
 	})
 
 	It("reconstructs the same public Project outcome from replacement servers and fresh sessions", func() {
-		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam")
+		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam", "engineering")
 
 		adamConn, err := tool.MakeUserConnection(ctx, "adam", usersPassword)
 		Expect(err).ToNot(HaveOccurred())

@@ -18,7 +18,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +28,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -43,8 +43,8 @@ var _ = Describe("MCP authorized discovery", Label("area:ai-sdlc"), func() {
 	})
 
 	It("returns caller-scoped Projects and reference-only Secret metadata", func() {
-		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam")
-		revokeBenTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "ben")
+		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam", "engineering")
+		revokeBenTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "ben", "development")
 
 		adamProjectConn, err := tool.MakeUserConnection(ctx, "adam", usersPassword)
 		Expect(err).ToNot(HaveOccurred())
@@ -206,45 +206,45 @@ var _ = Describe("MCP authorized discovery", Label("area:ai-sdlc"), func() {
 	})
 })
 
-func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(context.Context) {
+func grantMCPDiscoveryTenantAdmin(ctx context.Context, username, tenant string) func(context.Context) {
 	GinkgoHelper()
 
-	role := getOrCreateKeycloakTenantAdminRole(ctx)
-	roleID, ok := role["id"].(string)
-	Expect(ok).To(BeTrue())
-	Expect(roleID).ToNot(BeEmpty())
+	conn := tool.InternalView().AdminConn()
+	userID, err := tool.ensureUser(ctx, conn, tenant, username)
+	Expect(err).NotTo(HaveOccurred())
+	waitForUserKeycloakID(ctx, privatev1.NewUsersClient(conn), userID, 2*time.Minute)
 
-	keycloakUserID, err := tool.keycloakEnsureUserReady(ctx, username)
-	Expect(err).ToNot(HaveOccurred())
-	mappingPath := fmt.Sprintf("/users/%s/role-mappings/realm", keycloakUserID)
-	mappingStatus, mappingBody, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, mappingPath, nil)
-	Expect(err).ToNot(HaveOccurred())
-	Expect(mappingStatus).To(Equal(http.StatusOK))
+	// Discovery must run without tenant-admin access after revoking the temporary grant.
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.deletion_timestamp == null && "+
+		"this.spec.role.name == %q && this.spec.users.exists(u, u.id == %q)", tenant, auth.TenantAdminRole, userID)
+	page, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{
+		Filter: &filter,
+		Limit:  new(int32(1)),
+	}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(page.GetItems()).To(BeEmpty(), "user %q already has a tenant-admin grant in tenant %q", username, tenant)
 
-	var mappings []map[string]any
-	Expect(json.Unmarshal(mappingBody, &mappings)).To(Succeed())
-	for _, mapping := range mappings {
-		mappingID, ok := mapping["id"].(string)
-		if ok && mappingID == roleID {
-			return func(context.Context) {}
-		}
-	}
-
-	code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPost, mappingPath, []map[string]any{role})
-	Expect(err).ToNot(HaveOccurred())
-	Expect(code).To(Equal(http.StatusNoContent))
+	name := fmt.Sprintf("it-mcp-discovery-%s-%s-tenant-admin", tenant, username)
+	id, err := createUserRoleBinding(ctx, conn, tenant, userID, auth.TenantAdminRole, name)
+	Expect(err).NotTo(HaveOccurred())
 
 	var revoked bool
 	revoke := func(ctx context.Context) {
 		if revoked {
 			return
 		}
+		_, err := bindings.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
 		revoked = true
-		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodDelete, mappingPath, []map[string]any{role})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(http.StatusNoContent))
 	}
-	DeferCleanup(revoke)
+	DeferCleanup(func(cleanupCtx context.Context) {
+		revoke(cleanupCtx)
+		Eventually(func() codes.Code {
+			_, err := bindings.Get(cleanupCtx, privatev1.RoleBindingsGetRequest_builder{Id: id}.Build())
+			return status.Code(err)
+		}, time.Minute, time.Second).Should(Equal(codes.NotFound))
+	})
 	return revoke
 }
 

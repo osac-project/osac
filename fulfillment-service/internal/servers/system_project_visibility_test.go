@@ -41,16 +41,16 @@ var _ = Describe("System project visibility", func() {
 		hiddenProject, hiddenSecret, ordinarySecret string
 	)
 	tenantActor := func(tenant string, isAdmin, managed bool) context.Context {
-		actor := auth.ContextWithSubject(ctx, &auth.Subject{
+		subject := &auth.Subject{
 			User: "tenant-caller", Tenant: tenant, Tenants: collections.NewSet(tenant), ManagedServiceAccount: managed,
-		})
+		}
 		claims := jwt.MapClaims{"organization": map[string]any{
 			tenant: map[string]any{"groups": []any{"/work/system:viewers", "/system/system:managers"}},
 		}}
 		if isAdmin {
-			claims["realm_access"] = map[string]any{"roles": []any{"tenant-admin"}}
+			subject.TenantAdminTenants = []string{tenant}
 		}
-		return auth.ContextWithToken(actor, &jwt.Token{Claims: claims})
+		return auth.ContextWithToken(auth.ContextWithSubject(ctx, subject), &jwt.Token{Claims: claims})
 	}
 	createSecret := func(actor context.Context, tenant, project, name string, typ privatev1.SecretType) (*privatev1.SecretsCreateResponse, error) {
 		return privateSecrets.Create(actor, privatev1.SecretsCreateRequest_builder{

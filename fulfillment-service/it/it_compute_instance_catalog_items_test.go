@@ -867,7 +867,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 				Object:     publicv1.ComputeInstanceCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())

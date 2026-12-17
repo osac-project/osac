@@ -1023,7 +1023,7 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	getResponse, err := s.dao.Get().
 		SetId(requestId).
 		SetLock(true).
-		Do(ctx)
+		Do(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		var notFoundErr *dao.ErrNotFound
 		if errors.As(err, &notFoundErr) {

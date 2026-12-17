@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -158,49 +159,8 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 		return nil, status.Error(codes.Internal, "failed to process authentication")
 	}
 
-	// Determine the tenant that would be assigned, using the same logic as GenericServer.
-	// This ensures SelfSubjectAccessReview accurately reflects what would happen in a real operation.
-	requestedTenant := ""
-	if metadata := review.GetMetadata(); metadata != nil {
-		requestedTenant = metadata.GetTenant()
-	}
-
-	// For Get, List, and Delete methods, use the requested tenant directly without validation
-	// For other methods (Create, Update, etc.), use shared tenant determination logic
-	method := spec.GetMethod()
-	var determinedTenant string
-	var tenantDenial error
-	if method == "Get" || method == "List" || method == "Delete" {
-		determinedTenant = requestedTenant
-	} else {
-		// Use shared tenant determination logic (same as GenericServer)
-		// Note: currentTenant is "" because SelfSubjectAccessReview is always a hypothetical "create" check
-		var err error
-		determinedTenant, err = auth.DetermineTenantForOperation(ctx, s.tenancyLogic, requestedTenant, "")
-		if err != nil {
-			if !isTenantAssignmentDenial(err) {
-				return nil, convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
-			}
-			// The reviewed RPC may have wider tenant visibility than the review RPC.
-			determinedTenant = requestedTenant
-			tenantDenial = err
-		}
-
-		// For Create method, reject empty determinedTenant
-		if method == "Create" && determinedTenant == "" && tenantDenial == nil {
-			return &privatev1.SelfSubjectAccessReviewsCreateResponse{
-				Object: &privatev1.SelfSubjectAccessReview{
-					Metadata: review.Metadata,
-					Spec:     review.Spec,
-					Status: &privatev1.SelfSubjectAccessReviewStatus{
-						Allowed: false,
-						Reason:  "there is no default tenant",
-					},
-				},
-			}, nil
-		}
-	}
-	authContext.Tenant = determinedTenant
+	requestedTenant := review.GetMetadata().GetTenant()
+	authContext.Tenant = requestedTenant
 	if metadata := review.GetMetadata(); metadata != nil {
 		switch methodPath {
 		case "/osac.public.v1.Projects/Get",
@@ -225,20 +185,29 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 	if decision == nil {
 		decision = &auth.AuthzDecision{Allowed: false}
 	}
-	if tenantDenial != nil {
-		if subject, present := auth.SubjectPresent(ctx); present && decision.Allowed && slices.Contains(decision.SubjectTenants, "*") {
-			reviewedSubject := *subject
-			reviewedSubject.Tenant = decision.SubjectTenant
-			reviewedSubject.Tenants = auth.AllTenants
-			reviewedContext := auth.ContextWithSubject(ctx, &reviewedSubject)
-			tenantDenial = auth.ValidateTenantAssignment(reviewedContext, s.tenancyLogic, requestedTenant)
-		}
-		if tenantDenial != nil {
-			grpcErr := convertTenantErrorToGRPC(ctx, tenantDenial, s.logger, requestedTenant)
-			if !isTenantAssignmentDenial(tenantDenial) {
-				return nil, grpcErr
+	switch spec.GetMethod() {
+	case "Create", "Update":
+		if decision.Allowed {
+			tenants := collections.NewSet(decision.SubjectTenants...)
+			if slices.Contains(decision.SubjectTenants, "*") {
+				tenants = auth.AllTenants
 			}
-			decision = &auth.AuthzDecision{Reason: status.Convert(grpcErr).Message()}
+			reviewedContext := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: decision.SubjectUser, Tenant: decision.SubjectTenant, Tenants: tenants,
+			})
+			if requestedTenant == "" && tenants.Empty() {
+				decision.Allowed = false
+				decision.Reason = "there is no default tenant"
+			} else if _, err := auth.DetermineTenantForOperation(reviewedContext, s.tenancyLogic, requestedTenant, ""); err != nil {
+				grpcErr := convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
+				if !isTenantAssignmentDenial(err) {
+					return nil, grpcErr
+				}
+				decision.Allowed = false
+				decision.Reason = "permission denied"
+			}
+		} else if decision.Reason == "" {
+			decision.Reason = "permission denied"
 		}
 	}
 

@@ -495,11 +495,11 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 	return assignable.Universal(), nil
 }
 
-func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (bool, error) {
+func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
 	if auth.IsAAPSecretReader(ctx) {
 		return false, nil
 	}
-	if auth.IsTenantAdmin(ctx) || auth.IsControllerServiceAccount(ctx) {
+	if auth.IsControllerServiceAccount(ctx) {
 		return true, nil
 	}
 	return s.canManagePlatformSecrets(ctx)
@@ -510,7 +510,7 @@ func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (boo
 // because callers can request a protected object directly by ID.
 func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	request *privatev1.SecretsListRequest) (*privatev1.SecretsListRequest, error) {
-	allowed, err := s.canReadProtectedSecrets(ctx)
+	allowed, err := s.canReadAllProtectedSecrets(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -528,6 +528,19 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
 		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 	)
+	subject, present := auth.SubjectPresent(ctx)
+	if present {
+		var tenants []string
+		for _, tenant := range subject.TenantAdminTenants {
+			if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
+				tenants = append(tenants, fmt.Sprintf("%q", tenant))
+			}
+		}
+		if len(tenants) > 0 {
+			protectedFilter = fmt.Sprintf("(%s) || this.metadata.tenant in [%s]",
+				protectedFilter, strings.Join(tenants, ", "))
+		}
+	}
 	if filter := request.GetFilter(); filter != "" {
 		protectedFilter = fmt.Sprintf("(%s) && (%s)", filter, protectedFilter)
 	}
@@ -542,7 +555,10 @@ func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 	}
 
 	if !mutate {
-		allowed, err := s.canReadProtectedSecrets(ctx)
+		if !auth.IsAAPSecretReader(ctx) && auth.IsTenantAdmin(ctx, secret.GetMetadata().GetTenant()) {
+			return nil
+		}
+		allowed, err := s.canReadAllProtectedSecrets(ctx)
 		if err != nil {
 			return err
 		}

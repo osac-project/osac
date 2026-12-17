@@ -124,10 +124,19 @@ func newComputeInstanceFeedbackBridge(hubClient clnt.Client, ciClient privatev1.
 		RemoteLogValues: func(ci *privatev1.ComputeInstance) []any {
 			return []any{
 				"state", ci.GetStatus().GetState().String(),
-				"stateTransitionTime", ci.GetStatus().GetStateTransitionTime().AsTime(),
+				"stateTransitionTime", stateTransitionTimeForLog(ci.GetStatus().GetStateTransitionTime()),
 			}
 		},
 	}
+}
+
+// stateTransitionTimeForLog renders a ComputeInstance state transition time for logs. A nil
+// timestamp means no transition was recorded, which AsTime would report as the Unix epoch.
+func stateTransitionTimeForLog(at *timestamppb.Timestamp) any {
+	if at == nil {
+		return "unset"
+	}
+	return at.AsTime()
 }
 
 func syncComputeInstanceUpdate(ctx context.Context, obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) error {

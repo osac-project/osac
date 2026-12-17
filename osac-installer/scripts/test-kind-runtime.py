@@ -695,7 +695,7 @@ fi
     def test_direct_podman_create_and_reuse_raise_and_verify_pid_limits(self):
         self.assert_direct_podman_create_and_reuse()
 
-    def test_kind_cluster_creation_honors_node_image_override(self):
+    def test_kind_cluster_creation_honors_node_image_override(self) -> None:
         image = "registry.example.test/kind-node:v1.35.0@sha256:" + "a" * 64
         self.env.update(CONTAINER_TOOL="docker", KIND_EXPERIMENTAL_PROVIDER="docker", MOCK_KIND_NODES="")
         for create in (self.run_direct_infra, self.run_create_cluster):

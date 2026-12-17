@@ -12,17 +12,18 @@
     - name: List Operating Systems at the Machine's site
       ansible.builtin.include_tasks: read_nico_list.yaml
       vars:
-        nico_os_list_url: >-
+        nico_list_url: >-
           {{ nico_os_definitions_url }}?{{ {
             'query': nico_os_name,
             'siteId': nico_os_site_id,
             'orderBy': 'NAME_ASC'
           } | urlencode }}
-        nico_os_list_timeout: 10
+        nico_list_headers: "{{ nico_os_headers }}"
+        nico_list_timeout: 10
 
     - name: Read the selected Operating System's site association
       vars:
-        nico_os_polled: "{{ nico_os_list_items | selectattr('id', 'equalto', nico_os_candidate.id) | first | default({}) }}"
+        nico_os_polled: "{{ nico_list_items | selectattr('id', 'equalto', nico_os_candidate.id) | first | default({}) }}"
       ansible.builtin.set_fact:
         nico_os_target_associations: >-
           {{ nico_os_polled.siteAssociations | default([], true) | selectattr('site.id', 'equalto', nico_os_site_id) | list }}

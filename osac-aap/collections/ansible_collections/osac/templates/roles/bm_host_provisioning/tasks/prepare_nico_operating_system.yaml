@@ -104,12 +104,14 @@
     - name: Find iPXE templates at the Machine's site
       ansible.builtin.include_tasks: read_nico_list.yaml
       vars:
-        nico_os_list_url: "{{ nico_os_api_root }}/ipxe-template?{{ {'siteId': nico_os_site_id} | urlencode }}"
+        nico_list_url: "{{ nico_os_api_root }}/ipxe-template?{{ {'siteId': nico_os_site_id} | urlencode }}"
+        nico_list_headers: "{{ nico_os_headers }}"
+        nico_list_timeout: "{{ nico_os_request_timeout }}"
 
     - name: Select site templates named qcow-image
       ansible.builtin.set_fact:
         nico_os_template_matches: >-
-          {{ nico_os_list_items | selectattr('name', 'equalto', 'qcow-image') | list }}
+          {{ nico_list_items | selectattr('name', 'equalto', 'qcow-image') | list }}
 
     - name: Verify the site image template
       ansible.builtin.assert:
@@ -120,12 +122,14 @@
     - name: Find Operating Systems matching the BMI name
       ansible.builtin.include_tasks: read_nico_list.yaml
       vars:
-        nico_os_list_url: "{{ nico_os_definitions_url }}?{{ {'query': nico_os_name} | urlencode }}"
+        nico_list_url: "{{ nico_os_definitions_url }}?{{ {'query': nico_os_name} | urlencode }}"
+        nico_list_headers: "{{ nico_os_headers }}"
+        nico_list_timeout: "{{ nico_os_request_timeout }}"
 
     - name: Select Operating Systems with the exact BMI name
       ansible.builtin.set_fact:
         nico_os_matches: >-
-          {{ nico_os_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
+          {{ nico_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
 
     - name: Initialize the Operating System match
       ansible.builtin.set_fact:

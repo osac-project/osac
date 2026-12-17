@@ -1,26 +1,26 @@
 ---
 - name: Read the first page from NICo
   ansible.builtin.uri:
-    url: "{{ nico_os_list_url }}&pageSize=100&pageNumber=1"
-    headers: "{{ nico_os_headers }}"
-    timeout: "{{ nico_os_list_timeout | default(nico_os_request_timeout) }}"
-  register: nico_os_list_first
+    url: "{{ nico_list_url }}&pageSize=100&pageNumber=1"
+    headers: "{{ nico_list_headers }}"
+    timeout: "{{ nico_list_timeout }}"
+  register: nico_list_first
 
 - name: Read the remaining pages from NICo
   vars:
-    nico_os_pagination: "{{ nico_os_list_first.x_pagination | default('{}') | from_json }}"
-    nico_os_page_size: "{{ nico_os_pagination.pageSize | default(100) }}"
-    nico_os_last_page: "{{ (nico_os_pagination.total | default(0) + nico_os_page_size - 1) // nico_os_page_size }}"
+    nico_list_pagination: "{{ nico_list_first.x_pagination | default('{}') | from_json }}"
+    nico_list_page_size: "{{ nico_list_pagination.pageSize | default(100) }}"
+    nico_list_last_page: "{{ (nico_list_pagination.total | default(0) + nico_list_page_size - 1) // nico_list_page_size }}"
   ansible.builtin.uri:
-    url: "{{ nico_os_list_url }}&pageSize={{ nico_os_page_size }}&pageNumber={{ nico_os_page }}"
-    headers: "{{ nico_os_headers }}"
-    timeout: "{{ nico_os_list_timeout | default(nico_os_request_timeout) }}"
-  loop: "{{ range(2, nico_os_last_page + 1) | list }}"
+    url: "{{ nico_list_url }}&pageSize={{ nico_list_page_size }}&pageNumber={{ nico_list_page }}"
+    headers: "{{ nico_list_headers }}"
+    timeout: "{{ nico_list_timeout }}"
+  loop: "{{ range(2, nico_list_last_page + 1) | list }}"
   loop_control:
-    loop_var: nico_os_page
-  register: nico_os_list_remaining
+    loop_var: nico_list_page
+  register: nico_list_remaining
 
 - name: Collect the items from all pages
   ansible.builtin.set_fact:
-    nico_os_list_items: >-
-      {{ ([nico_os_list_first.json] + (nico_os_list_remaining.results | map(attribute='json') | list)) | sum(start=[]) }}
+    nico_list_items: >-
+      {{ ([nico_list_first.json] + (nico_list_remaining.results | map(attribute='json') | list)) | sum(start=[]) }}

@@ -21,12 +21,11 @@ and VM API objects are real. Only the template's wait/annotate step is replaced
 with a no-op. No AAP server, operator, CDI/KubeVirt controllers, LVMS provisioner,
 Trident, NetApp, PVC binding or guest I/O is exercised.
 
-`volume_id_annotations` checks the tenant annotation on the persisted VM,
-its VMI template and each DataVolume. The test creates the DataVolumes without
-preassigned Volume IDs.
-`volume_id_validation` rejects missing or empty tenant annotations before
-resource creation without contacting Kubernetes. The fixture has a tenant
-annotation; these targets do not create a VMI or verify PVC propagation.
+`tenant_annotations` checks the tenant annotation on the persisted VM, its
+VMI template and each DataVolume. It also checks each DataVolume's StorageClass,
+source, size and access mode. `tenant_annotation_validation` verifies that
+resource creation rejects missing or empty tenant annotations before contacting
+Kubernetes.
 
 `user_data_sources` runs the VM role against Kind for inline and
 Fulfillment-backed Linux and Windows user data. Synthetic HTTPS Keycloak and

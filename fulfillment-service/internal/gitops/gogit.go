@@ -73,12 +73,27 @@ const fetchTimeout = time.Minute
 // A Commit that builds on a head the remote branch has since left, because
 // another writer pushed or someone reset it, can't land: the push requires
 // the remote branch to be at the commit's parent, so it is refused, and
-// Commit answers ErrConflict and forgets the head. The caller's rerun (RetryOnConflict) reads a fetched
-// head. A Create then costs one push when nothing raced it, and a push, a
-// fetch and a push when something did. With ReadMaxAge zero every Head and
-// every Commit fetches first, as before.
+// Commit answers ErrConflict and forgets the head. The caller's rerun
+// (RetryOnConflict) reads a fetched head. A Create then costs one push when
+// nothing raced it, and a push, a fetch and a push when something did. With
+// ReadMaxAge zero every Head and every Commit fetches first, as before.
 //
-// Locking, outermost first:
+// Nothing here assumes a single writer. Any number of RepoWriters, in one
+// process or in several replicas, may commit to the same branch: each keeps
+// its own clone, and the remote, not a lock, decides between them. Every
+// push is a compare-and-swap on the commit's parent, which git's
+// receive-pack (GitHub's included) enforces when it updates the ref, so of
+// two writers that build on the same head one lands and the other gets
+// ErrConflict and reruns on a fetched head. Another writer costs freshness,
+// not correctness: its commits show in this RepoWriter's Head within about
+// ReadMaxAge, while this RepoWriter's own show at once. The exception is a
+// file:// repository: go-git's own server, which serves it here, doesn't
+// check the swap when it updates the ref, so two pushes that race past the
+// advertisement can both land and the later one drops the earlier commit.
+// Give a file:// repository (Kind, make dev-fake) one writer.
+//
+// The locks below coordinate only the goroutines that share this
+// RepoWriter's clone; they play no part between writers. Outermost first:
 //
 //   - op, the operation lock, serializes the operations that change the
 //     clone's references, index and worktree: every fetch and every Commit.

@@ -84,6 +84,7 @@ def failure_records(tmp_path, driver_registered):
                                     "vars": {
                                         "storage_provider_action": "ensure_storage_class",
                                         "storage_provider_csi_backends_enabled": False,
+                                        "storage_provider_provisioning_target": "caas",
                                         "storage_provider_tiers": [OSAC_CSI, NETAPP],
                                         "storage_provider_backend_connections": {},
                                     },
@@ -97,7 +98,15 @@ def failure_records(tmp_path, driver_registered):
                                         "mode": "0600",
                                         "content": "{{ osac_storage_provider_failures | to_json }}",
                                     },
-                                }
+                                },
+                                {
+                                    "name": "Write the failure message",
+                                    "ansible.builtin.copy": {
+                                        "dest": str(tmp_path / "message.txt"),
+                                        "mode": "0600",
+                                        "content": "{{ ansible_failed_result.msg }}",
+                                    },
+                                },
                             ],
                         }
                     ],
@@ -145,6 +154,10 @@ def test_every_failed_pairs_record_is_kept(tmp_path, driver_registered, expected
     ]
     assert {record["reason"] for record in fact} == {"csi_driver_not_registered"}
     assert stats == fact
+    # Both pairs failed, so the message must not say that other pairs ran.
+    message = (tmp_path / "message.txt").read_text()
+    assert "2 of 2" in message
+    assert "other pairs" not in message
 
 
 # Fails only the netapp pair's StorageClass and records every class written.
@@ -201,6 +214,7 @@ def test_healthy_pair_creates_and_reports_its_class_when_another_fails(tmp_path)
                     "vars": {
                         "storage_provider_action": "ensure_storage_class",
                         "storage_provider_csi_backends_enabled": False,
+                        "storage_provider_provisioning_target": "caas",
                         "storage_provider_tiers": [OSAC_CSI, NETAPP],
                         "storage_provider_backend_connections": {},
                     },
@@ -247,5 +261,6 @@ def test_healthy_pair_creates_and_reports_its_class_when_another_fails(tmp_path)
     assert run["names"] == ["osac-acme-gold"]
     assert run["task"].startswith("Fail naming each failed pair")
     assert "1 of 2" in run["msg"]
+    assert "The other pairs still ran." in run["msg"]
     assert "netapp/be-netapp" in run["msg"]
     assert "osac_csi/be-csi" not in run["msg"]

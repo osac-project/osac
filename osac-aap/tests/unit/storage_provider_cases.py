@@ -14,8 +14,17 @@ from .storage_runner import FIXTURES, OSAC_AAP, run_tasks
 ROLES = OSAC_AAP / "collections/ansible_collections/osac/templates/roles"
 SERVICE = OSAC_AAP / "collections/ansible_collections/osac/service/roles"
 CONTRACTS = yaml.safe_load((FIXTURES / "providers.yaml").read_text())
-DISPATCH = yaml.safe_load((SERVICE / "storage_provider/tasks/_dispatch_provider.yaml").read_text())
-DISPATCH_NAME = next(task for task in DISPATCH if "block" in task)["block"][0]["ansible.builtin.include_role"]["name"]
+RESOLVER = yaml.safe_load((SERVICE / "storage_provider/tasks/_resolve_provider_role.yaml").read_text())
+# The dispatcher includes osac.templates.<_dispatch_role>; this is the expression that picks it.
+DISPATCH_NAME = next(task for task in RESOLVER if "ansible.builtin.set_fact" in task)[
+    "ansible.builtin.set_fact"]["_dispatch_role"]
+DEFAULTS = yaml.safe_load((SERVICE / "storage_provider/defaults/main.yaml").read_text())
+CSI_DEFAULTS = yaml.safe_load((ROLES / "osac_csi_storage/defaults/main.yaml").read_text())
+TARGETS = ("vmaas", "caas")
+
+
+def _base(provider):
+    return provider.replace("-", "_").removesuffix("_storage")
 
 
 @dataclass(frozen=True)
@@ -24,10 +33,24 @@ class ProviderCase:
     role: str
     mode: str = "default"
     protocols: tuple[str, ...] = ("block",)
+    target: str = "vmaas"
+    # Set only for a role no production route reaches: the vmaas provider
+    # allowlist the case opens so the real dispatcher still runs it.
+    vmaas_providers: tuple[str, ...] | None = None
 
     @property
     def id(self):
-        return f"{self.provider}-{self.mode}"
+        return f"{self.provider}-{self.target}-{self.mode}"
+
+
+def route(dispatch_name, provider, target):
+    templar = Templar(loader=DataLoader(), variables={
+        "_current_provider": provider.replace("-", "_"),
+        "storage_provider_provisioning_target": target,
+        "_dispatch_action": "ensure_storage_class",
+        "storage_provider_guest_native_providers": DEFAULTS["storage_provider_guest_native_providers"],
+    })
+    return templar.template(dispatch_name).strip().split(".")[-1]
 
 
 def discover_cases(roles=ROLES, contracts=CONTRACTS, dispatch_name=DISPATCH_NAME):
@@ -56,18 +79,34 @@ def discover_cases(roles=ROLES, contracts=CONTRACTS, dispatch_name=DISPATCH_NAME
         for alias in (role.name, role.name.removesuffix("_storage")):
             candidates.add(alias.replace("_", "-"))
     assert provider_roles == set(contracts), "Stale or missing storage provider fixture contracts"
+    supported = [_base(provider) for provider in DEFAULTS["storage_provider_vmaas_supported_providers"]]
     cases = []
-    for provider in sorted(candidates):
-        templar = Templar(loader=DataLoader(), variables={"_current_provider": provider.replace("-", "_")})
-        dispatched = templar.template(dispatch_name).strip().split(".")[-1]
-        assert (roles / dispatched).exists(), f"Uncovered dispatch target: {provider} -> {dispatched}"
-        canonical = (roles / dispatched).resolve().name
-        assert canonical in contracts, f"Uncovered dispatch provider: {provider} -> {canonical}"
-        assert "provisioner" in contracts[canonical], f"Missing emitted-class contract: {canonical}"
-        protocols = tuple(contracts[canonical]["protocols"])
-        if "nfs" in protocols:
-            assert "nfs_parameters" in contracts[canonical], f"Missing NFS fixture contract: {canonical}"
-        cases.extend(ProviderCase(provider, canonical, mode, protocols) for mode in contracts[canonical]["modes"])
+    refused = []
+    for target in TARGETS:
+        for provider in sorted(candidates):
+            dispatched = route(dispatch_name, provider, target)
+            assert (roles / dispatched).exists(), f"Uncovered dispatch target: {provider} -> {dispatched}"
+            canonical = (roles / dispatched).resolve().name
+            assert canonical in contracts, f"Uncovered dispatch provider: {provider} -> {canonical}"
+            assert "provisioner" in contracts[canonical], f"Missing emitted-class contract: {canonical}"
+            refused_protocols = contracts[canonical].get("refused_protocols", {}).get(_base(provider), [])
+            protocols = tuple(p for p in contracts[canonical]["protocols"] if p not in refused_protocols)
+            if not protocols:
+                continue
+            if "nfs" in protocols:
+                assert "nfs_parameters" in contracts[canonical], f"Missing NFS fixture contract: {canonical}"
+            found = [ProviderCase(provider, canonical, mode, protocols, target)
+                     for mode in contracts[canonical]["modes"]]
+            # vmaas refuses cluster storage for providers outside the allowlist
+            # before any provider role runs.
+            if target == "vmaas" and _base(provider) not in supported:
+                refused.extend(found)
+            else:
+                cases.extend(found)
+    routed = {case.role for case in cases}
+    cases.extend(ProviderCase(case.provider, case.role, case.mode, case.protocols, case.target,
+                              tuple(supported) + (_base(case.provider),))
+                 for case in refused if case.role not in routed)
     return cases
 
 
@@ -102,8 +141,11 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
         "storage_provider_backend_connections": {"fixture": connection},
         "vast_storage_config_namespace": "osac-system", "vast_storage_validate_certs": False,
         "netapp_storage_validate_certs": False, "_cluster_name": "fixture-cluster",
+        "storage_provider_provisioning_target": case.target,
         **(overrides or {}),
     }
+    if case.vmaas_providers:
+        variables["storage_provider_vmaas_supported_providers"] = list(case.vmaas_providers)
     if case.role == "pure_storage":
         realm = {
             "api_token": "fixture-only", "mgmt_endpoint": "https://fixture.invalid",
@@ -117,6 +159,11 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
     if case.role in ("pure_storage", "osac_csi_storage"):
         objects.append({"kind": "CSIDriver", "metadata": {"name": CONTRACTS[case.role]["provisioner"]}})
     if case.role == "osac_csi_storage":
+        # The VAST NFS node plugin a CLaaS cluster needs for VAST NFS tiers.
+        key, _, value = CSI_DEFAULTS["osac_csi_vast_nfs_node_label"].partition("=")
+        objects.append({"kind": "DaemonSet", "metadata": {
+            "name": "fixture-vast-node-nfs", "namespace": CSI_DEFAULTS["osac_csi_driver_namespace"],
+            "labels": {key: value}}})
         variables["_remote_kubeconfig"] = "/fixture/guest"
         variables["fulfillment_endpoint"] = "https://fulfillment.invalid"
         variables["fulfillment_issuer_url"] = "https://issuer.invalid"

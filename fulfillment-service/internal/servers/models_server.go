@@ -558,8 +558,8 @@ func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
 				dst.GetSpec().SetScaling(nil)
 			} else {
 				dst.GetSpec().SetScaling(proto.Clone(src.GetSpec().GetScaling()).(*publicv1.ModelScaling))
+				dst.GetSpec().ClearReplicas()
 			}
-			dst.GetSpec().ClearReplicas()
 		case "spec.placement":
 			dst.GetSpec().SetPlacement(cloneModelPlacement(src.GetSpec().GetPlacement()))
 		case "spec.rollout":

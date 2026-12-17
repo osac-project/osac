@@ -100,3 +100,21 @@ func TestNormalizeAndApplyModelUpdateMask(t *testing.T) {
 		t.Fatalf("masked labels = %#v, want replacement map", dst.GetMetadata().GetLabels())
 	}
 }
+
+func TestApplyModelUpdateClearsScalingAndSetsReplicasInEitherMaskOrder(t *testing.T) {
+	src := publicv1.Model_builder{Spec: publicv1.ModelSpec_builder{Replicas: proto.Int32(3)}.Build()}.Build()
+	for _, paths := range [][]string{
+		{"spec.replicas", "spec.scaling"},
+		{"spec.scaling", "spec.replicas"},
+	} {
+		t.Run(strings.Join(paths, " then "), func(t *testing.T) {
+			dst := publicv1.Model_builder{Spec: publicv1.ModelSpec_builder{Scaling: &publicv1.ModelScaling{}}.Build()}.Build()
+			if err := applyModelUpdate(dst, src, paths); err != nil {
+				t.Fatalf("applyModelUpdate: %v", err)
+			}
+			if !dst.GetSpec().HasReplicas() || dst.GetSpec().GetReplicas() != 3 || dst.GetSpec().GetScaling() != nil {
+				t.Errorf("updated spec = %v, want replicas=3 and scaling cleared", dst.GetSpec())
+			}
+		})
+	}
+}

@@ -115,14 +115,6 @@
           - nico_os_template_matches | length == 1
           - nico_os_template_matches[0].id | default('', true) | length > 0
 
-    - name: Resolve the configured tenant
-      ansible.builtin.uri:
-        url: "{{ nico_os_api_root }}/tenant/current"
-        headers: "{{ nico_os_headers }}"
-      register: nico_os_tenant
-      failed_when: >-
-        nico_os_tenant.status != 200 or nico_os_tenant.json.id | default('', true) | length == 0
-
     - name: Find Operating Systems matching the BMI name
       ansible.builtin.include_tasks: read_nico_list.yaml
       vars:
@@ -133,13 +125,16 @@
         nico_os_matches: >-
           {{ nico_os_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
 
-    - name: Select the configured tenant's Operating System
+    - name: Select the requested Operating System definition
       ansible.builtin.set_fact:
         nico_os_existing: >-
-          {{ nico_os_matches | selectattr('tenantId', 'defined')
-             | selectattr('tenantId', 'equalto', nico_os_tenant.json.id) | first | default({}) }}
+          {{ nico_os_matches
+             | selectattr('ipxeTemplateId', 'equalto', nico_os_template_matches[0].id)
+             | selectattr('allowOverride', 'equalto', true)
+             | selectattr('ipxeTemplateParameters', 'equalto', nico_os_parameters)
+             | first | default({}) }}
 
-    - name: Verify the Operating System definition belongs to the configured tenant
+    - name: Verify the Operating System definition matches the requested image
       ansible.builtin.assert:
         that: nico_os_matches | length == 0 or nico_os_existing | length > 0
 
@@ -169,7 +164,6 @@
         that:
           - nico_os_candidate.id | default('', true) | length > 0
           - nico_os_candidate.name == nico_os_name
-          - nico_os_candidate.tenantId == nico_os_tenant.json.id
           - nico_os_candidate.ipxeTemplateId == nico_os_template_matches[0].id
           - nico_os_candidate.allowOverride is true
           - >-
@@ -181,12 +175,21 @@
 
     - name: Wait for the Operating System site association
       vars:
+        nico_os_poll_matches: >-
+          {{ nico_os_polled.json | selectattr('id', 'equalto', nico_os_candidate.id) | list }}
         nico_os_target_associations: >-
-          {{ nico_os_polled.json.siteAssociations | default([], true)
+          {{ (nico_os_poll_matches | first | default({})).siteAssociations | default([], true)
              | selectattr('site.id', 'equalto', nico_os_site_id) | list }}
         nico_os_target_status: "{{ (nico_os_target_associations | first | default({})).status | default('') }}"
       ansible.builtin.uri:
-        url: "{{ nico_os_definitions_url }}/{{ nico_os_candidate.id | urlencode | replace('/', '%2F') }}"
+        url: >-
+          {{ nico_os_definitions_url }}?{{ {
+            'query': nico_os_name,
+            'siteId': nico_os_site_id,
+            'pageSize': 100,
+            'pageNumber': 1,
+            'orderBy': 'NAME_ASC'
+          } | urlencode }}
         headers: "{{ nico_os_headers }}"
         timeout: 10
       register: nico_os_polled

@@ -45,13 +45,12 @@ def test_prepares_the_selected_image_at_the_claimed_site(tmp_path, nico):
     assert result.returncode == 0, result.stdout
     assert os_id == nico.definitions[0]["id"]
     assert [(method, path) for method, path, _, _ in nico.calls[:4]] == [
-        ("POST", "/oauth/token"), ("GET", MACHINE_PATH), ("GET", TEMPLATE_PATH),
-        ("GET", f"{API_PATH}/tenant/current"),
+        ("POST", "/oauth/token"), ("GET", MACHINE_PATH), ("GET", TEMPLATE_PATH), ("GET", OS_PATH),
     ]
     assert nico.calls[1][2] == {"id": [MACHINE]}
     assert nico.calls[2][2]["siteId"] == [SITE]
     assert nico.writes == [("POST", OS_PATH, {}, expected_payload())]
-    assert sum(path == f"{OS_PATH}/{os_id}" for _, path, _, _ in nico.calls) == 3
+    assert sum(path == OS_PATH for _, path, _, _ in nico.calls) == 5
 
 
 @pytest.mark.parametrize("params", [
@@ -97,8 +96,7 @@ def test_unusable_site_sync_fails(tmp_path, nico, associations, reads):
     nico.poll_associations = [associations] * 3
     result, os_id = run_preparation(tmp_path / "job", nico)
     assert_failed(result, os_id, "Wait for the Operating System site association")
-    item_path = f"{OS_PATH}/{nico.definitions[0]['id']}"
-    assert sum(path == item_path for _, path, _, _ in nico.calls) == reads
+    assert sum(path == OS_PATH for _, path, _, _ in nico.calls) == reads + 2
 
 
 def test_reuses_a_definition_on_retry_and_isolates_equal_images(tmp_path, nico):
@@ -128,7 +126,7 @@ def test_reuses_a_definition_and_template_found_on_later_pages(tmp_path, nico):
 
 
 @pytest.mark.parametrize("overrides", [
-    {"tenantId": None}, {"ipxeTemplateId": "foreign-template"}, {"allowOverride": False},
+    {"ipxeTemplateId": "foreign-template"}, {"allowOverride": False},
     {"siteAssociations": [site_association(OTHER_SITE, "Synced")]},
     {"ipxeTemplateParameters": [{"name": "image_sha", "value": "0" * 64}]},
 ])
@@ -139,7 +137,18 @@ def test_refuses_to_modify_a_conflicting_definition(tmp_path, nico, overrides):
     assert nico.writes == []
 
 
-def test_reuses_an_owned_definition_when_the_name_has_multiple_matches(tmp_path, nico):
+def test_reuses_a_provider_owned_definition(tmp_path, nico):
+    provider_owned = definition(expected_payload(), tenantId=None)
+    nico.definitions = [provider_owned]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert result.returncode == 0, result.stdout
+    assert os_id == provider_owned["id"]
+    assert nico.writes == []
+
+
+def test_reuses_a_definition_when_the_name_has_multiple_matches(tmp_path, nico):
     nico.definitions = [definition(expected_payload()), definition(expected_payload())]
     result, os_id = run_preparation(tmp_path / "job", nico)
 

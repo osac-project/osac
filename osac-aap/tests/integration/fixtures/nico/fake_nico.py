@@ -96,7 +96,23 @@ class FakeNico:
             return 200, {"id": TENANT, "org": "test-org"}
         if method == "GET" and path == f"{API_PATH}/operating-system":
             search = query.get("query", [""])[0]
-            return 200, [item for item in self.definitions if search in item["name"]]
+            items = [item for item in self.definitions if search in item["name"]]
+            if query.get("orderBy", [""])[0] == "NAME_ASC":
+                items = sorted(items, key=lambda item: item["name"])
+            site_ids = query.get("siteId", [])
+            if site_ids:
+                items = [
+                    item for item in items
+                    if any(
+                        association["site"]["id"] in site_ids
+                        for association in item.get("siteAssociations", [])
+                    )
+                ]
+                if self.poll_associations and items:
+                    polled = copy.deepcopy(items[0])
+                    polled["siteAssociations"] = self.poll_associations.pop(0)
+                    return 200, [polled]
+            return 200, items
         if method == "POST" and path == f"{API_PATH}/operating-system":
             if self.fail_create == "before":
                 return 500, {"message": self.error_detail}

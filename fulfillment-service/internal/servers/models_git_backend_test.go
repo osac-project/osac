@@ -152,6 +152,21 @@ func TestApplyBackendModelStatus(t *testing.T) {
 			wantDeployment: "MODEL_DEPLOYMENT_STATE_FAILED",
 			wantMaas:       "MODEL_MAAS_STATE_UNSPECIFIED",
 		},
+		{
+			name:  "failed sync does not count as ready",
+			model: testBackendModel("granite-3b"),
+			inference: ObjectReports{"site-a": {"granite-3b": {
+				State: StateReady, Sync: SyncFailed, Live: LiveReady,
+			}}},
+			refs:            ObjectReports{"site-a": {"granite-3b": {State: StateReady}}},
+			externals:       ObjectReports{"site-a": {"granite-3b": {State: StateReady}}},
+			ingressClusters: []string{"site-a"},
+			wantPhase:       "MODEL_PHASE_FAILED",
+			wantReason:      "Failed",
+			wantState:       "MODEL_STATE_FAILED",
+			wantDeployment:  "MODEL_DEPLOYMENT_STATE_FAILED",
+			wantMaas:        "MODEL_MAAS_STATE_UNAVAILABLE",
+		},
 	}
 
 	for _, test := range tests {
@@ -179,6 +194,33 @@ func TestApplyBackendModelStatus(t *testing.T) {
 				t.Errorf("MaaS state = %q, want %q", got, test.wantMaas)
 			}
 		})
+	}
+}
+
+func TestApplyBackendModelStatusPartiallyAvailableWithFailedCluster(t *testing.T) {
+	model := testBackendModel("granite-3b")
+	model.Status.Placement = &backendPlacementStatus{SelectedClusters: []string{"site-a", "site-b"}}
+	inference := ObjectReports{
+		"site-a": {"granite-3b": {State: StateReady, Sync: SyncSynced, Live: LiveReady}},
+		"site-b": {"granite-3b": {State: StateFailed, Sync: SyncFailed, Live: LiveFailed, Message: "failed to sync"}},
+	}
+	refs := ObjectReports{"site-a": {"granite-3b": {State: StateReady}}}
+	externals := ObjectReports{"site-a": {"granite-3b": {State: StateReady}}}
+
+	applyBackendModelStatus(&model, inference, refs, externals, []string{"site-a"})
+
+	if model.Status.Phase != "MODEL_PHASE_PARTIALLY_AVAILABLE" || model.Status.Reason != "PartiallyAvailable" {
+		t.Errorf("phase=%q reason=%q, want PARTIALLY_AVAILABLE/PartiallyAvailable", model.Status.Phase, model.Status.Reason)
+	}
+	if model.Status.State != "MODEL_STATE_PARTIALLY_READY" || model.Status.Deployment != "MODEL_DEPLOYMENT_STATE_FAILED" {
+		t.Errorf("state=%q deployment=%q, want PARTIALLY_READY/FAILED", model.Status.State, model.Status.Deployment)
+	}
+	if len(model.Status.Clusters) != 2 || model.Status.Clusters[1].Cluster != "site-b" ||
+		model.Status.Clusters[1].Phase != "MODEL_PHASE_FAILED" || model.Status.Clusters[1].Message != "failed to sync" {
+		t.Errorf("failed cluster details = %#v", model.Status.Clusters)
+	}
+	if !strings.Contains(model.Status.Message, "site-b: failed to sync") {
+		t.Errorf("aggregate message = %q, want failed cluster detail", model.Status.Message)
 	}
 }
 

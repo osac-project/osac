@@ -379,7 +379,7 @@ func collectBackendModelDeployments(
 			continue
 		}
 		summary.reported = true
-		if report.State == StateReady {
+		if projection.cluster.Phase == "MODEL_PHASE_READY" {
 			summary.ready++
 		}
 		summary.failed = summary.failed || projection.failed
@@ -511,11 +511,6 @@ func setBackendModelDeploymentStatus(
 	deployment backendModelDeploymentSummary, ingress backendModelIngressSummary,
 ) {
 	switch {
-	case deployment.failed || ingress.failed:
-		statusValue.Phase = "MODEL_PHASE_FAILED"
-		statusValue.Reason = "Failed"
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
-		statusValue.State = "MODEL_STATE_FAILED"
 	case deployment.ready == placedCount && ingressCount > 0 && ingress.ready == ingressCount:
 		statusValue.Phase = "MODEL_PHASE_READY"
 		statusValue.Reason = "Ready"
@@ -526,6 +521,11 @@ func setBackendModelDeploymentStatus(
 		statusValue.Reason = "PartiallyAvailable"
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_PARTIALLY_READY"
+	case deployment.failed || ingress.failed:
+		statusValue.Phase = "MODEL_PHASE_FAILED"
+		statusValue.Reason = "Failed"
+		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
+		statusValue.State = "MODEL_STATE_FAILED"
 	default:
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_STARTING"
@@ -535,7 +535,9 @@ func setBackendModelDeploymentStatus(
 	}
 	if deployment.failed {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
-		statusValue.State = "MODEL_STATE_FAILED"
+		if statusValue.Phase != "MODEL_PHASE_PARTIALLY_AVAILABLE" {
+			statusValue.State = "MODEL_STATE_FAILED"
+		}
 	} else if deployment.reported && deployment.liveStopped == placedCount {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STOPPED"
 		statusValue.State = "MODEL_STATE_STOPPED"

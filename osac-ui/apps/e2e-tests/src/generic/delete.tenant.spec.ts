@@ -4,7 +4,7 @@ import { access } from 'node:fs/promises';
 import { logout, openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openTenantsPage } from '../../../../libs/test-utils/src/main.page';
-import { deleteSshKey } from '../../../../libs/test-utils/src/secrets.page';
+import { deleteSshKey, expectTenantVmsDeleted } from '../../../../libs/test-utils/src/secrets.page';
 import {
   deleteTenant,
   expectTenantNotToExist,
@@ -15,7 +15,7 @@ import {
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
-  readSshKeyRunState,
+  getTenantSshKeyForCleanup,
   readTenantRunState,
   removeSshKeyRunState,
   removeTenantRunState,
@@ -85,33 +85,36 @@ test('deletes the requested tenant', async ({ page }) => {
     `Verify tenant "${configuredTenantName}" exists before deletion`,
     () => expectTenantToExist(page, configuredTenantName),
   );
-  const sshKey = await readSshKeyRunState(catalogTestRunId);
-  if (!sshKey || sshKey.tenant !== configuredTenantName) {
-    throw new Error('SSH-key ownership is unavailable; retaining the key and tenant.');
-  }
-  const credentials = await readTenantCredentials(credentialsFile);
-  await testStep('tenant-delete', 'Log in as the tenant admin for SSH-key cleanup', async () => {
-    await logout(page);
-    await openAndLogin(page, '/', credentials.username, credentials.password, 'tenant_admin');
-  });
-  await testStep('tenant-delete', 'Delete the run-owned SSH key after all VMs are absent', () =>
-    deleteSshKey(page, sshKey),
-  );
-  await testStep('tenant-delete', 'Return to the provider admin for tenant cleanup', async () => {
-    await logout(page);
-    await openAndLogin(
-      page,
-      '/',
-      process.env.OSAC_ADMIN_USERNAME ?? '',
-      process.env.OSAC_ADMIN_PASSWORD ?? '',
-      'admin',
+  const sshKey = await getTenantSshKeyForCleanup(catalogTestRunId, createdTenant);
+  if (sshKey) {
+    const credentials = await readTenantCredentials(credentialsFile);
+    await testStep('tenant-delete', 'Log in as the tenant admin for SSH-key cleanup', async () => {
+      await logout(page);
+      await openAndLogin(page, '/', credentials.username, credentials.password, 'tenant_admin');
+    });
+    await testStep('tenant-delete', 'Delete the run-owned SSH key after all VMs are absent', () =>
+      deleteSshKey(page, sshKey),
     );
-    await openTenantsPage(page);
-    const current = await getTenantFromBrowser(page, configuredTenantName);
-    if (!current || current.creationTimestamp !== createdTenant.creationTimestamp) {
-      throw new Error('Tenant identity changed during SSH-key cleanup; refusing deletion.');
-    }
-  });
+    await testStep('tenant-delete', 'Return to the provider admin for tenant cleanup', async () => {
+      await logout(page);
+      await openAndLogin(
+        page,
+        '/',
+        process.env.OSAC_ADMIN_USERNAME ?? '',
+        process.env.OSAC_ADMIN_PASSWORD ?? '',
+        'admin',
+      );
+      await openTenantsPage(page);
+      const current = await getTenantFromBrowser(page, configuredTenantName);
+      if (!current || current.creationTimestamp !== createdTenant.creationTimestamp) {
+        throw new Error('Tenant identity changed during SSH-key cleanup; refusing deletion.');
+      }
+    });
+  } else {
+    await testStep('tenant-delete', 'Verify no tenant VMs exist before cleanup', () =>
+      expectTenantVmsDeleted(page, configuredTenantName),
+    );
+  }
   await testStep('tenant-delete', `Delete tenant "${configuredTenantName}"`, () =>
     deleteTenant(page, configuredTenantName),
   );

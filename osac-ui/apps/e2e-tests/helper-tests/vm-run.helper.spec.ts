@@ -62,14 +62,20 @@ test('persists key and VM identities across split create/delete runs', async () 
   expect(await readVmRunState(runId, vm.name)).toBeUndefined();
 });
 
-test('records VM ownership before a post-create browser failure', async () => {
+test('records VM ownership before a post-create browser failure', async ({ page }) => {
   const runId = randomBytes(8).toString('hex');
-  const page = {
-    waitForResponse: () => Promise.resolve(apiResponse(200, { object })),
-    getByRole: () => ({ click: async () => {}, toString: () => 'simulated details failure' }),
-  } as unknown as Page;
+  await page.route('**/vms', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<button onclick="fetch('/api/fulfillment/osac.public.v1.ComputeInstances/Create', {method: 'POST'})">Create</button>`,
+    }),
+  );
+  await page.route('**/osac.public.v1.ComputeInstances/Create', (route) =>
+    route.fulfill({ json: { object } }),
+  );
   try {
-    await expect(submitRunVm(page, runId, vm.name, key)).rejects.toThrow();
+    await page.goto('/vms');
+    await expect(submitRunVm(page, runId, vm.name, key)).rejects.toThrow('toHaveURL');
     expect(await readVmRunState(runId, vm.name)).toEqual(vm);
   } finally {
     await removeVmRunState(runId, vm.name);

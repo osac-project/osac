@@ -11,6 +11,8 @@ export interface SshKeyIdentity extends ResourceIdentity {
 
 const secretsApi = '/api/fulfillment/osac.public.v1.Secrets';
 
+class RetryableSshKeyLookupError extends Error {}
+
 const readSshKeyIdentity = async (
   response: APIResponse | Response,
   projectName: string,
@@ -36,11 +38,20 @@ export const getOwnedSshKey = async (
   page: Page,
   owned: SshKeyIdentity,
 ): Promise<SshKeyIdentity | undefined> => {
-  const response = await page.request.post(new URL(`${secretsApi}/Get`, page.url()).href, {
-    data: { id: owned.id },
-    headers: { 'Connect-Protocol-Version': '1' },
-  });
+  const response = await page.request
+    .post(new URL(`${secretsApi}/Get`, page.url()).href, {
+      data: { id: owned.id },
+      headers: { 'Connect-Protocol-Version': '1' },
+    })
+    .catch((error: unknown) => {
+      throw new RetryableSshKeyLookupError('SSH-key lookup failed due to a network error.', {
+        cause: error,
+      });
+    });
   try {
+    if (response.status() >= 500 && response.status() < 600) {
+      throw new RetryableSshKeyLookupError(`SSH-key lookup failed (HTTP ${response.status()}).`);
+    }
     if (response.status() === 404) {
       const body = (await response.json()) as { code?: string };
       if (body.code === 'not_found') {
@@ -74,7 +85,7 @@ export const createSshKey = async (
   await openMainPageOption(page, 'secrets');
   await expect(page.getByRole(...SecretsPage.title)).toBeVisible();
   await page.getByRole(...SecretsPage.create).click();
-  const projectName = await selectOption(page, SecretsPage.project, /.*/);
+  const projectName = await selectOption(page, SecretsPage.project, 'Root', 0, true);
   await page.getByLabel(...SecretsPage.name).fill(name);
   await page.getByRole(...SecretsPage.next).click();
   await page.getByText(...SecretsPage.sshType).click();
@@ -99,6 +110,10 @@ export const createSshKey = async (
     throw new Error('The created SSH key belongs to an unexpected name or tenant.');
   }
   await onCreated(key);
+  // The VM wizard sends a name-only key reference, which resolves in Root (OSAC-6931).
+  if (key.project !== '') {
+    throw new Error('The SSH key must belong to the default project.');
+  }
   await expect(page).toHaveURL((url) => url.pathname === `/secrets/${key.id}`);
   await page.reload();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
@@ -177,11 +192,23 @@ export const deleteSshKey = async (
   }
   await expect(page).toHaveURL((url) => url.pathname === '/secrets');
   await expect
-    .poll(() => getOwnedSshKey(page, owned), {
-      message: 'Wait for the run-owned SSH key to be deleted',
-      timeout,
-      intervals: [500, 1_000, 2_000],
-    })
+    .poll(
+      async () => {
+        try {
+          return await getOwnedSshKey(page, owned);
+        } catch (error) {
+          if (error instanceof RetryableSshKeyLookupError) {
+            return error.message;
+          }
+          throw error;
+        }
+      },
+      {
+        message: 'Wait for the run-owned SSH key to be deleted',
+        timeout,
+        intervals: [500, 1_000, 2_000],
+      },
+    )
     .toBeUndefined();
   await page.reload();
   await expect(page.getByRole(...SecretsPage.title)).toBeVisible();

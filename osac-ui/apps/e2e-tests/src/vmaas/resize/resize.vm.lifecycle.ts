@@ -38,10 +38,14 @@ export const createResizeVm = async (page: Page, onCreationStarted?: () => void)
 export const deleteResizeVm = async (page: Page): Promise<void> => {
   const errors: unknown[] = [];
   try {
+    const currentTenant = tenantName;
+    if (!currentTenant) {
+      throw new Error('A tenant is required to delete the run-owned VM.');
+    }
     const deleted = await testStep(
       'resize-vm-delete',
       `Delete VM "${resizeVmTestName}" if present`,
-      () => deleteRunVm(page, catalogTestRunId, resizeVmTestName, tenantName ?? ''),
+      () => deleteRunVm(page, catalogTestRunId, resizeVmTestName, currentTenant),
     );
     if (!deleted) {
       logProgress('resize-vm-delete', `VM "${resizeVmTestName}" is already absent.`);

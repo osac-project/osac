@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 export interface TestSshKeyPair {
@@ -19,9 +19,7 @@ const encodeSshField = (value: Buffer): Buffer => {
 export const withGeneratedSshKeyPair = async <T>(
   action: (pair: TestSshKeyPair) => Promise<T>,
 ): Promise<T> => {
-  const temporaryRoot = path.join(homedir(), 'tmp');
-  await mkdir(temporaryRoot, { recursive: true, mode: 0o700 });
-  const temporaryDirectory = await mkdtemp(path.join(temporaryRoot, 'osac-tenant-ssh-'));
+  const temporaryDirectory = await mkdtemp(path.join(tmpdir(), 'osac-tenant-ssh-'));
   const publicKeyFile = path.join(temporaryDirectory, 'id_ed25519.pub');
   const privateKeyFile = path.join(temporaryDirectory, 'id_ed25519.der');
   const failures: unknown[] = [];

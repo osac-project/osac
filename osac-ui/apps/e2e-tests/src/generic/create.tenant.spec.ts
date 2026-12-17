@@ -18,7 +18,12 @@ import {
   tenantCredentialsFilePath,
   tenantReplacementPassword,
 } from '../../../../libs/test-utils/src/tenants.page';
-import { readTenantRunState, writeSshKeyRunState, writeTenantRunState } from '../shared/run_state';
+import {
+  markSshKeyCreationStarted,
+  readTenantRunState,
+  writeSshKeyRunState,
+  writeTenantRunState,
+} from '../shared/run_state';
 import {
   catalogTestRunId,
   storageTierTestData,
@@ -167,8 +172,9 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    () =>
-      withGeneratedSshKeyPair(({ publicKey }) =>
+    async () => {
+      await markSshKeyCreationStarted(catalogTestRunId);
+      await withGeneratedSshKeyPair(({ publicKey }) =>
         createSshKey(
           page,
           configuredTenantName,
@@ -176,6 +182,7 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
           publicKey,
           (key) => writeSshKeyRunState(catalogTestRunId, key),
         ),
-      ),
+      );
+    },
   );
 });

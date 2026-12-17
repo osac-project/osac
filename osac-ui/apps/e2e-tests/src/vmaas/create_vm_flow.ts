@@ -72,6 +72,9 @@ export const createVmFromCatalog = async (
   if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
     throw new Error('VM creation requires the SSH key recorded by this run.');
   }
+  if (sshKey.project !== '') {
+    throw new Error('VM creation requires an SSH key in the default project.');
+  }
   await testStep(progressLabel, 'Open the tenant Catalog', () => openCatalogPage(page));
   await testStep(progressLabel, `Open catalog item "${catalogTestData.name}"`, () =>
     openCatalogItemDetails(page, catalogTestData.name),

@@ -14,8 +14,8 @@ const owned: SshKeyIdentity = {
   id: 'secret-owned',
   name: 'run-ssh-key',
   tenant: 'tenant-owned',
-  project: 'project-owned',
-  projectName: 'Project owned',
+  project: '',
+  projectName: 'Root',
   creationTimestamp: '2026-01-01T00:00:00Z',
 };
 const object = {
@@ -71,6 +71,15 @@ test('only a typed NotFound means the key is absent', async () => {
   }
 });
 
+test('retains the cause of an SSH-key network lookup failure', async () => {
+  const cause = new Error('connection failed');
+  const page = {
+    url: () => 'http://example.test/secrets',
+    request: { post: () => Promise.reject(cause) },
+  } as unknown as Page;
+  await expect(getOwnedSshKey(page, owned)).rejects.toMatchObject({ cause });
+});
+
 test('VM-removal gate includes all consumers, deleting VMs, and hidden later pages', async () => {
   for (const body of [
     [],
@@ -119,6 +128,9 @@ test('creates through Enter value, persists identity, and deletes through the UI
   let present = false;
   let vmPresent = true;
   let deleteCalls = 0;
+  let project = '';
+  let transientLookups = 0;
+  let retriedLookups = 0;
   const order: string[] = [];
   const server = createServer((request, response) => {
     const url = request.url ?? '';
@@ -127,18 +139,34 @@ test('creates through Enter value, persists identity, and deletes through the UI
       order.push('check-vms');
       response.end(JSON.stringify(vmPresent ? { total: 1, items: [{ id: 'resize-vm' }] } : {}));
     } else if (url.endsWith('Secrets/Get')) {
+      if (transientLookups > 0) {
+        transientLookups -= 1;
+        retriedLookups += 1;
+        response.statusCode = 503;
+        response.end('{}');
+        return;
+      }
       if (!present) {
         response.statusCode = 404;
       }
-      response.end(JSON.stringify(present ? { object } : { code: 'not_found' }));
+      response.end(
+        JSON.stringify(
+          present
+            ? { object: { ...object, metadata: { ...object.metadata, project } } }
+            : { code: 'not_found' },
+        ),
+      );
     } else if (url.endsWith('Secrets/Create')) {
       present = true;
       order.push('create-key');
-      response.end(JSON.stringify({ object }));
+      response.end(
+        JSON.stringify({ object: { ...object, metadata: { ...object.metadata, project } } }),
+      );
     } else if (url.endsWith('Secrets/Delete')) {
       deleteCalls += 1;
       order.push('delete-key');
       present = false;
+      transientLookups = 1;
       response.end('{}');
     } else {
       response.statusCode = 404;
@@ -162,7 +190,7 @@ test('creates through Enter value, persists identity, and deletes through the UI
       contentType: 'text/html',
       body: `
       <button id="metadata.project" onclick="document.getElementById('projects').hidden=false">Project</button>
-      <div id="projects" hidden><button role="option" onclick="this.parentElement.hidden=true">Project owned</button></div>
+      <div id="projects" hidden><button role="option" onclick="this.parentElement.hidden=true">Other project</button><button role="option" onclick="this.parentElement.hidden=true">Root</button></div>
       <label>Name<input id="name"></label><button id="next">Next</button>
       <section id="type" hidden><button onclick="document.getElementById('value').hidden=false">SSH public key</button></section>
       <section id="value" hidden><label><input type="radio">Enter value</label><textarea aria-label="SSH public key"></textarea></section>
@@ -215,9 +243,20 @@ test('creates through Enter value, persists identity, and deletes through the UI
     vmPresent = false;
     await deleteSshKey(page, owned);
     expect(deleteCalls).toBe(1);
+    expect(retriedLookups).toBe(1);
     expect(order.slice(-3)).toEqual(['check-vms', 'check-vms', 'delete-key']);
     await deleteSshKey(page, owned);
     expect(deleteCalls).toBe(1);
+
+    project = 'unexpected';
+    let wrongProject: SshKeyIdentity | undefined;
+    await expect(
+      createSshKey(page, owned.tenant, owned.name, publicKey, (key) => {
+        wrongProject = key;
+        return Promise.resolve();
+      }),
+    ).rejects.toThrow('default project');
+    expect(wrongProject?.project).toBe('unexpected');
   } finally {
     await context.close();
     await new Promise<void>((resolve, reject) =>

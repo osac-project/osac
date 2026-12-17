@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { access, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { withGeneratedSshKeyPair } from '../../../libs/test-utils/src/ssh_key_pair';
@@ -10,6 +11,7 @@ for (const fail of [false, true]) {
     let directory = '';
     const action = withGeneratedSshKeyPair(async (pair) => {
       directory = path.dirname(pair.privateKeyFile);
+      expect(path.dirname(directory)).toBe(tmpdir());
       expect((await stat(directory)).mode & 0o777).toBe(0o700);
       expect((await stat(pair.privateKeyFile)).mode & 0o777).toBe(0o600);
       const privateKey = await readFile(pair.privateKeyFile);

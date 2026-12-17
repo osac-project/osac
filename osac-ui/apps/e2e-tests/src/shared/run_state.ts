@@ -9,6 +9,10 @@ import type { TenantIdentity } from '../../../../libs/test-utils/src/tenants.pag
 
 export type VmIdentity = ResourceIdentity;
 
+export interface TenantRunState extends TenantIdentity {
+  sshKeyCreationStarted?: boolean;
+}
+
 export interface VmaasFullFlowRunState {
   catalogTestRunId: string;
   diskImageTestRunId: string;
@@ -32,16 +36,19 @@ const tenantRunStateFile = (runId: string): string => {
 
 /** Record the identity returned by the successful browser Create request. */
 export const writeTenantRunState = async (runId: string, tenant: TenantIdentity): Promise<void> => {
-  await writeFile(tenantRunStateFile(runId), `${JSON.stringify(tenant)}\n`, { mode: 0o600 });
+  const state: TenantRunState = { ...tenant, sshKeyCreationStarted: false };
+  await writeFile(tenantRunStateFile(runId), `${JSON.stringify(state)}\n`, { mode: 0o600 });
 };
 
-export const readTenantRunState = async (runId: string): Promise<TenantIdentity | undefined> => {
+export const readTenantRunState = async (runId: string): Promise<TenantRunState | undefined> => {
   try {
-    const tenant = JSON.parse(await readFile(tenantRunStateFile(runId), 'utf8')) as TenantIdentity;
+    const tenant = JSON.parse(await readFile(tenantRunStateFile(runId), 'utf8')) as TenantRunState;
     if (
       typeof tenant?.id !== 'string' ||
       typeof tenant.creationTimestamp !== 'string' ||
-      !Number.isFinite(Date.parse(tenant.creationTimestamp))
+      !Number.isFinite(Date.parse(tenant.creationTimestamp)) ||
+      (tenant.sshKeyCreationStarted !== undefined &&
+        typeof tenant.sshKeyCreationStarted !== 'boolean')
     ) {
       throw new Error('Invalid VMaaS tenant run state.');
     }
@@ -52,6 +59,19 @@ export const readTenantRunState = async (runId: string): Promise<TenantIdentity 
     }
     throw error;
   }
+};
+
+/** Mark the attempt before any key can be submitted, so missing identity remains unsafe. */
+export const markSshKeyCreationStarted = async (runId: string): Promise<void> => {
+  const tenant = await readTenantRunState(runId);
+  if (!tenant) {
+    throw new Error('SSH-key creation requires the run-owned tenant identity.');
+  }
+  await writeFile(
+    tenantRunStateFile(runId),
+    `${JSON.stringify({ ...tenant, sshKeyCreationStarted: true })}\n`,
+    { mode: 0o600 },
+  );
 };
 
 export const removeTenantRunState = (runId: string): Promise<void> =>
@@ -88,6 +108,18 @@ export const readSshKeyRunState = async (runId: string): Promise<SshKeyIdentity 
 
 export const removeSshKeyRunState = (runId: string): Promise<void> =>
   rm(sshKeyRunStateFile(runId), { force: true });
+
+/** Missing or legacy state is not evidence that no key was created. */
+export const getTenantSshKeyForCleanup = async (
+  runId: string,
+  tenant: TenantRunState,
+): Promise<SshKeyIdentity | undefined> => {
+  const key = await readSshKeyRunState(runId);
+  if (key ? key.tenant !== tenant.id : tenant.sshKeyCreationStarted !== false) {
+    throw new Error('SSH-key ownership is unavailable; retaining the key and tenant.');
+  }
+  return key;
+};
 
 const vmRunStateFile = (runId: string, name: string): string => {
   if (!/^[a-zA-Z0-9._-]+$/.test(name)) {

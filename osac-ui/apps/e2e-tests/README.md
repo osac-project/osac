@@ -386,7 +386,7 @@ pnpm --filter @osac/e2e-tests exec playwright install chromium
 pnpm --filter @osac/e2e-tests run test:helpers
 ```
 
-These tests do not replace the deployed UI journeys below.
+These helper tests are not run in CI and do not replace the deployed UI journeys below.
 
 Run the container and runner support tests from `osac-ui/` without a cluster:
 
@@ -444,8 +444,9 @@ generates an ephemeral Ed25519 pair and registers its public key through
 upload is not covered. Both local key files are removed in `finally`, even if
 browser setup fails. Guest SSH connectivity is not tested.
 
-VM creation selects that exact key in the same project and verifies the
-persisted VM reference and details-page link to its Secret ID. Teardown verifies
+VM creation selects the key in the default project. The wizard sends a name-only
+reference; the test verifies the persisted VM reference and details-page link to
+its Secret ID. Teardown verifies
 recorded VM identities before deletion. Before deleting the SSH-key Secret and
 tenant, it checks that no tenant VM remains, including resize consumers. If any
 VM is still present or terminating, cleanup retains the Secret and tenant for
@@ -454,6 +455,8 @@ recovery rather than waiting for those VMs.
 Keep the original run state for split create/delete invocations: alongside the
 tenant identity, per-run `.ssh-key` and `.vm-<name>` files under the system
 temporary directory contain identities only, never key material. Missing or
-mismatched ownership, failed lookups, incomplete VM cleanup, or partial tenant
-setup without a recorded key retain resources for verified manual recovery;
-tenant deletion cannot bypass the SSH-key cleanup guard.
+mismatched ownership, failed lookups, incomplete VM cleanup, or an attempted key
+creation without a recorded key retain resources for verified manual recovery.
+When run state proves key creation never started, tenant cleanup can proceed
+after verifying that no tenant VMs exist. Legacy state without this marker is
+treated as unknown and retains the tenant.

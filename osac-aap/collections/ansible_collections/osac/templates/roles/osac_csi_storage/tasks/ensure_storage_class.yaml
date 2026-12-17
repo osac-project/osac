@@ -157,17 +157,10 @@
       metadata:
         name: "{{ item.name }}"
         labels:
-          app.kubernetes.io/managed-by: osac-aap
           osac.openshift.io/managed-by: osac-csi-driver
-          osac.openshift.io/tenant: "{{ tenant_name }}"
-          osac.openshift.io/storage-tier: "{{ item.tier }}"
-          osac.openshift.io/storage-protocol: "{{ item.protocol }}"
       provisioner: "{{ osac_csi_driver_name }}"
       parameters:
-        tier: "{{ item.tier }}"
-        tenant: "{{ tenant_name }}"
-        osac.openshift.io/tenant: "{{ tenant_name }}"
-        osac.openshift.io/storage-tier: "{{ item.tier }}"
+        osac.tier: "{{ item.tier }}"
       reclaimPolicy: "{{ osac_csi_driver_reclaim_policy }}"
       volumeBindingMode: "{{ osac_csi_driver_volume_binding_mode }}"
       allowVolumeExpansion: false

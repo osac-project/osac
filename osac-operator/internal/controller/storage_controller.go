@@ -874,7 +874,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			return ctrl.Result{}, fmt.Errorf("build CaaS client for ClusterOrder %s: %w", co.Name, err)
 		}
 
-		scResult, err := getTenantStorageClasses(ctx, caasClient, tenantName)
+		scResult, err := getCaaSStorageClasses(ctx, caasClient, tenantName)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("get StorageClasses on CaaS cluster %s: %w", co.Name, err)
 		}

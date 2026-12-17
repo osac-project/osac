@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -48,6 +49,32 @@ var _ = ginkgo.Describe("Private models server", func() {
 			SetTenancyLogic(sharedTenancy).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects an empty update mask while accepting a status update", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "granite-3b", Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Placement: privatev1.ModelPlacement_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		model := created.GetObject()
+		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: model, UpdateMask: &fieldmaskpb.FieldMask{},
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		model.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "SavedToGit"})
+		updated, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: model, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(updated.GetObject().GetStatus().GetReason()).To(gomega.Equal("SavedToGit"))
 	})
 
 	ginkgo.It("rejects new models without Git projection while preserving deletion cleanup", func() {

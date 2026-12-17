@@ -175,6 +175,9 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 }
 
 func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.ModelsUpdateRequest) (*privatev1.ModelsUpdateResponse, error) {
+	if request.HasUpdateMask() && len(request.GetUpdateMask().GetPaths()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "update_mask must contain at least one path")
+	}
 	var response *privatev1.ModelsUpdateResponse
 	err := s.generic.Update(ctx, request, &response)
 	return response, err

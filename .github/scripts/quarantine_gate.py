@@ -157,8 +157,14 @@ def _strict_loader(yaml_module: object) -> type:
                 return
             validated.add(node)
             seen: set = set()
+            merged = False
             for key_node, value_node in node.value:
                 if key_node.tag == merge_tag:
+                    # One merge key per mapping, with a sequence for several sources: PyYAML would merge a second one
+                    # too, and the later source would silently replace the earlier.
+                    if merged:
+                        raise QuarantineError("the merge key << appears twice in one mapping")
+                    merged = True
                     sources = value_node.value if isinstance(value_node, yaml_module.SequenceNode) else [value_node]
                     for source in sources:
                         if isinstance(source, yaml_module.MappingNode):

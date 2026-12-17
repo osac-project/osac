@@ -420,6 +420,15 @@ def test_a_repeated_key_inside_a_merge_source_is_refused(tests: str) -> None:
         gate._load_yaml("version: 1\ntests:\n" + tests)
 
 
+def test_a_second_merge_key_in_one_mapping_is_refused() -> None:
+    """PyYAML merges both and the later source silently replaces the earlier: test narrow became test star."""
+    text = "version: 1\ntests:\n  - <<: {test: narrow, suite: e2e}\n    <<: {test: '*'}\n"
+    with pytest.raises(gate.QuarantineError, match="merge key"):
+        gate._load_yaml(text)
+    one_key = "version: 1\nbase: &b {test: narrow}\ntests:\n  - <<: [*b, {suite: e2e}]\n    test: '*'\n"
+    assert gate._load_yaml(one_key)["tests"][0] == {"test": "*", "suite": "e2e"}
+
+
 def test_a_merge_source_that_merges_another_and_is_reused_with_overrides_is_accepted() -> None:
     """Merged pairs are not explicit keys: owner is set by the base, overridden by the middle one, then by the entry."""
     text = (

@@ -12,6 +12,31 @@
           "type": "string",
           "description": "OpenShift cluster ingress domain (e.g. apps.mycluster.example.com). Backs the tpl-templated defaults for service.auth.issuerUrl, service.idp.url, and service.vault.keycloakIssuerUrl. Set via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}'). Leave empty on platforms (e.g. kind) that set those three values explicitly instead."
         },
+        "ingressDriver": {
+          "type": "string",
+          "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
+          "enum": ["", "envoy", "gatewayapi"],
+          "default": ""
+        },
+        "gatewayapi": {
+          "type": "object",
+          "description": "Gateway identity for the gatewayapi driver, mirrored from service.ingress.gatewayapi so subcharts outside the fulfillment tree (the UI) can derive the Gateway Service dial address",
+          "additionalProperties": false,
+          "properties": {
+            "gatewayNamespace": {
+              "type": "string",
+              "description": "Namespace of the CIO-managed Gateway; must match service.ingress.gatewayapi.gatewayNamespace"
+            },
+            "gatewayClassName": {
+              "type": "string",
+              "description": "GatewayClass name; must match service.ingress.gatewayapi.gatewayClassName"
+            },
+            "gatewayName": {
+              "type": "string",
+              "description": "Name of the CIO-managed Gateway; empty defaults to osac-gateway-<release-namespace>, matching the service chart's default"
+            }
+          }
+        },
         "fulfillment": {
           "type": "object",
           "description": "Resolved external fulfillment configuration shared with operator trust sync and tenant-cluster CSI provisioning",

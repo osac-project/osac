@@ -14,10 +14,13 @@ spec:
   replicas: 1
   template:
     metadata:
-      {{- if .Values.plugins }}
       annotations:
+        {{- if .Values.plugins }}
         checksum/plugins: {{ toYaml .Values.plugins | sha256sum }}
-      {{- end }}
+        {{- end }}
+        # Derived URL changes must roll the pod, not just the ConfigMap
+        # (OSAC-9197); uses the same helper as osac-ui configmap.yaml.
+        checksum/fulfillment-url: {{ include "osac-ui.fulfillmentApiUrl" . | sha256sum }}
       labels:
         app: osac-ui
     spec:

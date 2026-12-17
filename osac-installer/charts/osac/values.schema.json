@@ -1252,6 +1252,32 @@
           "description": "Enable debug mode for the fulfillment service (subchart default)",
           "default": false
         },
+        "grpcServer": {
+          "type": "object",
+          "description": "gRPC server configuration (subchart default)",
+          "properties": {
+            "shutdown": {
+              "type": "object",
+              "description": "gRPC server shutdown timing (subchart default)",
+              "properties": {
+                "drainDelaySeconds": {
+                  "type": "integer",
+                  "description": "Seconds the gRPC server reports not serving while it keeps accepting connections",
+                  "minimum": 0,
+                  "default": 15
+                },
+                "stopTimeoutSeconds": {
+                  "type": "integer",
+                  "description": "Seconds the gRPC server waits for pending RPCs and streams before cancelling them",
+                  "minimum": 1,
+                  "default": 10
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"

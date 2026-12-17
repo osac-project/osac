@@ -272,6 +272,41 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 		})
 	})
 
+	Context("remote record log values", func() {
+		bridge := newComputeInstanceFeedbackBridge(nil, nil)
+
+		It("reports the state and transition time being written", func() {
+			at := time.Now().Add(-time.Hour).UTC()
+			ci := privatev1.ComputeInstance_builder{
+				Status: privatev1.ComputeInstanceStatus_builder{
+					State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
+					StateTransitionTime: timestamppb.New(at),
+				}.Build(),
+			}.Build()
+
+			values := bridge.RemoteLogValues(ci)
+
+			Expect(values).To(HaveLen(4))
+			Expect(values[0]).To(Equal("state"))
+			Expect(values[1]).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING.String()))
+			Expect(values[2]).To(Equal("stateTransitionTime"))
+			Expect(values[3]).To(BeTemporally("==", at))
+		})
+
+		It("reports an absent transition time instead of the Unix epoch", func() {
+			ci := privatev1.ComputeInstance_builder{
+				Status: privatev1.ComputeInstanceStatus_builder{
+					State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+				}.Build(),
+			}.Build()
+
+			values := bridge.RemoteLogValues(ci)
+
+			Expect(values).To(HaveLen(4))
+			Expect(values[3]).To(Equal("unset"))
+		})
+	})
+
 	Context("delete path feedback", func() {
 		remoteWithState := func(state privatev1.ComputeInstanceState, transitionTime *timestamppb.Timestamp) *privatev1.ComputeInstance {
 			return privatev1.ComputeInstance_builder{

@@ -175,21 +175,25 @@
             success_msg: "ensure_storage_class refused an unregistered driver"
 
         # The dispatcher loops over (provider, backend_id) pairs sorted by provider
-        # (netapp before osac_csi) and the first dispatch fails the run, so the
-        # record describes the netapp pair only: the osac-csi pair is never reached.
-        - name: Assert the structured failure record
+        # (netapp before osac_csi) and tries every pair, so both failures are
+        # recorded, in that order.
+        - name: Assert the structured failure records
           ansible.builtin.assert:
             that:
               - osac_storage_provider_failures is defined
-              - osac_storage_provider_failures | length == 1
+              - osac_storage_provider_failures | length == 2
               - osac_storage_provider_failures[0].reason == 'csi_driver_not_registered'
               - osac_storage_provider_failures[0].tiers == ['silver']
               - osac_storage_provider_failures[0].backend_ids == ['be-sc-netapp']
               - "'not registered' in osac_storage_provider_failures[0].message"
+              - osac_storage_provider_failures[1].reason == 'csi_driver_not_registered'
+              - osac_storage_provider_failures[1].tiers == ['gold']
+              - osac_storage_provider_failures[1].backend_ids == ['be-sc-test']
+              - "'not registered' in osac_storage_provider_failures[1].message"
             fail_msg: >-
               Unexpected osac_storage_provider_failures:
               {{ osac_storage_provider_failures | default('undefined') | to_json }}
-            success_msg: "csi_driver_not_registered recorded for tier silver and backend be-sc-netapp"
+            success_msg: "csi_driver_not_registered recorded for both failed pairs"
 
     - name: List this tenant's labelled Secrets in all namespaces (unreg_after)
       kubernetes.core.k8s_info:

@@ -702,6 +702,21 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		Expect(user.GetObject().GetSpec().GetEnabled()).To(BeTrue())
 		Expect(user.GetObject().GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
 
+		By("Waiting for the break-glass role binding to be READY with the user synced")
+		Eventually(func(g Gomega) {
+			current, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(current.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY),
+			)
+
+			syncedUserIDs := make([]string, 0, len(current.GetObject().GetStatus().GetUsers()))
+			for _, syncedUser := range current.GetObject().GetStatus().GetUsers() {
+				syncedUserIDs = append(syncedUserIDs, syncedUser.GetId())
+			}
+			g.Expect(syncedUserIDs).To(ContainElement(userID))
+		}, time.Minute, time.Second).Should(Succeed())
+
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)
 

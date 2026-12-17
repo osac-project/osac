@@ -1956,6 +1956,51 @@
               {{ osac_storage_provider_failures | default('undefined') }}
             success_msg: "Structured failure artifact recorded the unsupported StorageClass request"
 
+# One failing backend must not stop the others: ensure_storage_class tries every
+# provider backend pair, then fails once, naming each pair that failed. Both pairs
+# here fail without a cluster: pure on its first Kubernetes call, and vast on its
+# refusal without admin credentials. The pairs run sorted by provider, so pure
+# runs first; if its failure ended the loop, the vast pair would never be named.
+- name: Test storage_provider -- ensure_storage_class tries every backend before failing
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Run ensure_storage_class with two failing backends
+      block:
+        - name: Attempt ensure_storage_class for a pure and a vast backend
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            storage_provider_tiers:
+              - name: fast
+                protocol: nfs
+                provider: pure
+                backend_id: be-pure-iso
+              - name: gold
+                protocol: nfs
+                provider: vast
+                backend_id: be-vast-iso
+            storage_provider_backend_connections:
+              be-vast-iso:
+                endpoint: "vast.invalid:443"
+            storage_provider_action: ensure_storage_class
+            tenant_name: "tenant-iso"
+            tenant_namespace: "osac-tenants"
+
+        - name: Fail test if ensure_storage_class succeeded
+          ansible.builtin.fail:
+            msg: "ensure_storage_class must fail when its backends fail"
+
+      rescue:
+        - name: Verify the failure names every failed backend
+          ansible.builtin.assert:
+            that:
+              - "'be-pure-iso' in (ansible_failed_result.msg | default(''))"
+              - "'be-vast-iso' in (ansible_failed_result.msg | default(''))"
+            fail_msg: "A failed backend stopped the others: {{ ansible_failed_result.msg | default('unknown') }}"
+            success_msg: "ensure_storage_class tried both backends and named both failures"
+
 # Admin-mode guard: with full credentials ensure_storage_class still takes its
 # existing path and does not hit the new refusal. Where it fails afterwards
 # depends on whether a cluster is reachable, so only the refusal is excluded.

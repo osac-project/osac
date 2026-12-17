@@ -44,18 +44,17 @@ var _ = Describe("Control-plane responses", func() {
 		"follows native Boolean and timestamp pause semantics",
 		func(ctx SpecContext, value *string, paused bool, reason, message string) {
 			cp := &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original", Generation: 7},
+				Namespace: "cp", Name: "cluster", UID: "original", Generation: 7,
 				Spec: hypershiftv1.HostedControlPlaneSpec{
 					PausedUntil: value,
 					Services: []hypershiftv1.ServicePublishingStrategyMapping{
 						{
-							Service:                   hypershiftv1.APIServer,
-							ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{Type: hypershiftv1.LoadBalancer},
+							Service: hypershiftv1.APIServer,
+							Type:    hypershiftv1.LoadBalancer,
 						},
 						{
-							Service: hypershiftv1.Ignition, ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-								Type: hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
-							},
+							Service: hypershiftv1.Ignition,
+							Type:    hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
 						},
 					},
 					Platform: hypershiftv1.PlatformSpec{
@@ -112,7 +111,7 @@ var _ = Describe("Control-plane responses", func() {
 	DescribeTable("refreshes pause diagnostics before an output ownership failure",
 		func(ctx SpecContext, value *string, reason, message string) {
 			cp := &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original", Generation: 7},
+				Namespace: "cp", Name: "cluster", UID: "original", Generation: 7,
 				Spec: hypershiftv1.HostedControlPlaneSpec{
 					PausedUntil: new("true"),
 					Platform: hypershiftv1.PlatformSpec{
@@ -127,9 +126,9 @@ var _ = Describe("Control-plane responses", func() {
 				LastTransitionTime: metav1.NewTime(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.Local)),
 			})
 			retained := *meta.FindStatusCondition(cp.Status.Conditions, "Available")
-			service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+			service := &corev1.Service{
 				Namespace: cp.Namespace, Name: "kube-apiserver", UID: "foreign-service",
-			}}
+			}
 			patches, observations := 0, 0
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, service).WithStatusSubresource(cp).
 				WithInterceptorFuncs(interceptor.Funcs{SubResourcePatch: func(
@@ -187,9 +186,7 @@ var _ = Describe("Control-plane responses", func() {
 
 	It("returns a diagnostic status conflict before creating outputs", func(ctx SpecContext) {
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "cluster", UID: "original", Finalizers: []string{controlPlaneFinalizer},
-			},
+			Namespace: "cp", Name: "cluster", UID: "original", Finalizers: []string{controlPlaneFinalizer},
 			Spec: hypershiftv1.HostedControlPlaneSpec{Platform: hypershiftv1.PlatformSpec{
 				Type: hypershiftv1.NonePlatform, Agent: &hypershiftv1.AgentPlatformSpec{AgentNamespace: "hub"},
 			}},
@@ -231,13 +228,18 @@ var _ = Describe("Control-plane responses", func() {
 
 	It("keeps a valid signing pair across retries and recovery", func(ctx SpecContext) {
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original"},
+			Namespace: "cp", Name: "cluster", UID: "original",
 		}
-		ca := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Namespace: cp.Namespace, Name: "ignition-server-ca-cert", UID: "original-ca",
-			Labels:      map[string]string{"native.example/retained": "yes"},
-			Annotations: map[string]string{"native.example/retained": "yes"},
-		}, Data: map[string][]byte{"retained": []byte("unrelated")}}
+		ca := &corev1.Secret{
+			Namespace: cp.Namespace,
+			Name:      "ignition-server-ca-cert",
+			UID:       "original-ca",
+			Labels:    map[string]string{"native.example/retained": "yes"},
+			Annotations: map[string]string{
+				"native.example/retained": "yes",
+			},
+			Data: map[string][]byte{"retained": []byte("unrelated")},
+		}
 		Expect(controllerutil.SetControllerReference(cp, ca, scheme)).To(Succeed())
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, ca).Build()
 		r := &HostedControlPlaneReconciler{Client: c, APIReader: c}
@@ -284,12 +286,12 @@ var _ = Describe("Control-plane responses", func() {
 	DescribeTable(
 		"follows the pinned CA helper's entry-presence behavior",
 		func(ctx SpecContext, data map[string][]byte, generate bool) {
-			cp := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			cp := &hypershiftv1.HostedControlPlane{
 				Namespace: "cp", Name: "cluster", UID: "original",
-			}}
-			ca := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-				Namespace: cp.Namespace, Name: "ignition-server-ca-cert", UID: "original-ca",
-			}, Data: data}
+			}
+			ca := &corev1.Secret{
+				Namespace: cp.Namespace, Name: "ignition-server-ca-cert", UID: "original-ca", Data: data,
+			}
 			Expect(controllerutil.SetControllerReference(cp, ca, scheme)).To(Succeed())
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, ca).Build()
 			r := &HostedControlPlaneReconciler{Client: c, APIReader: c}
@@ -336,20 +338,17 @@ var _ = Describe("Control-plane responses", func() {
 			By("preparing a held control plane with an independent guest condition")
 
 			controlPlane := &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "control-plane", Name: "cluster", UID: "original-control-plane", Generation: 7,
-				},
+				Namespace: "control-plane", Name: "cluster", UID: "original-control-plane", Generation: 7,
 				Spec: hypershiftv1.HostedControlPlaneSpec{
 					KubeConfig: &hypershiftv1.KubeconfigSecretRef{Name: "access", Key: "client-config"},
 					Services: []hypershiftv1.ServicePublishingStrategyMapping{
 						{
-							Service:                   hypershiftv1.APIServer,
-							ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{Type: hypershiftv1.LoadBalancer},
+							Service: hypershiftv1.APIServer,
+							Type:    hypershiftv1.LoadBalancer,
 						},
 						{
-							Service: hypershiftv1.Ignition, ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-								Type: hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
-							},
+							Service: hypershiftv1.Ignition,
+							Type:    hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
 						},
 					},
 					Platform: hypershiftv1.PlatformSpec{
@@ -577,13 +576,13 @@ var _ = Describe("Control-plane responses", func() {
 
 	It("keeps an older control plane's Service and Secret unchanged", func(ctx SpecContext) {
 		current := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "new"},
+			Namespace: "cp", Name: "cluster", UID: "new",
 		}
 		previous := current.DeepCopy()
 		previous.UID = "old"
 
-		service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "kube-apiserver"}}
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "admin-kubeconfig"}}
+		service := &corev1.Service{Namespace: "cp", Name: "kube-apiserver"}
+		secret := &corev1.Secret{Namespace: "cp", Name: "admin-kubeconfig"}
 
 		Expect(controllerutil.SetControllerReference(previous, service, scheme)).To(Succeed())
 		Expect(controllerutil.SetControllerReference(previous, secret, scheme)).To(Succeed())
@@ -594,9 +593,8 @@ var _ = Describe("Control-plane responses", func() {
 		Expect(err).To(MatchError(ContainSubstring("another control plane")))
 
 		current.Spec.Services = []hypershiftv1.ServicePublishingStrategyMapping{{
-			Service: hypershiftv1.APIServer, ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-				Type: hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.10"},
-			},
+			Service: hypershiftv1.APIServer,
+			Type:    hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.10"},
 		}}
 		endpointService := service.DeepCopy()
 		endpointService.Spec.Ports = []corev1.ServicePort{{Port: 6443, NodePort: 31443}}
@@ -616,7 +614,7 @@ var _ = Describe("Control-plane responses", func() {
 		"converges native API publication while retaining Service allocations",
 		func(ctx SpecContext, kind hypershiftv1.PublishingStrategyType) {
 			cp := &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original"},
+				Namespace: "cp", Name: "cluster", UID: "original",
 			}
 
 			strategy := hypershiftv1.ServicePublishingStrategy{Type: kind}
@@ -631,12 +629,10 @@ var _ = Describe("Control-plane responses", func() {
 				{Service: hypershiftv1.APIServer, ServicePublishingStrategy: strategy},
 			}
 			service := &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace:  "cp",
-					Name:       "kube-apiserver",
-					UID:        "original-service",
-					Finalizers: []string{"foreign.example/cleanup"},
-				},
+				Namespace:  "cp",
+				Name:       "kube-apiserver",
+				UID:        "original-service",
+				Finalizers: []string{"foreign.example/cleanup"},
 				Spec: corev1.ServiceSpec{
 					ClusterIP:  "10.0.0.10",
 					ClusterIPs: []string{"10.0.0.10"},
@@ -692,9 +688,7 @@ var _ = Describe("Control-plane responses", func() {
 
 	DescribeTable("publishes HCP-owned ignition Services and retains allocation", func(ctx SpecContext, requested int32) {
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "cluster", UID: "original",
-			},
+			Namespace: "cp", Name: "cluster", UID: "original",
 			Spec: hypershiftv1.HostedControlPlaneSpec{
 				Platform: hypershiftv1.PlatformSpec{
 					Type:  hypershiftv1.NonePlatform,
@@ -702,25 +696,25 @@ var _ = Describe("Control-plane responses", func() {
 				},
 				Services: []hypershiftv1.ServicePublishingStrategyMapping{
 					{
-						Service:                   hypershiftv1.APIServer,
-						ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{Type: hypershiftv1.LoadBalancer},
+						Service: hypershiftv1.APIServer,
+						Type:    hypershiftv1.LoadBalancer,
 					},
 					{
-						Service: hypershiftv1.Ignition,
-						ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-							Type:     hypershiftv1.NodePort,
-							NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.5", Port: requested},
-						},
+						Service:  hypershiftv1.Ignition,
+						Type:     hypershiftv1.NodePort,
+						NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.5", Port: requested},
 					},
 				},
 			},
 		}
 		backend := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: cp.Namespace, Name: "ignition-server", UID: "original-backend",
-				Annotations: map[string]string{"retained": "yes"},
+			Namespace:   cp.Namespace,
+			Name:        "ignition-server",
+			UID:         "original-backend",
+			Annotations: map[string]string{"retained": "yes"},
+			Spec: corev1.ServiceSpec{
+				Ports: []corev1.ServicePort{{Name: "metrics", Port: 9091}, {Name: "https", Port: 443}},
 			},
-			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "metrics", Port: 9091}, {Name: "https", Port: 443}}},
 		}
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, backend).WithStatusSubresource(cp).Build()
 		r := &HostedControlPlaneReconciler{
@@ -787,18 +781,17 @@ var _ = Describe("Control-plane responses", func() {
 
 	DescribeTable("preserves conflicting ignition Services", func(ctx SpecContext, name, owner string) {
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "current"},
+			Namespace: "cp", Name: "cluster", UID: "current",
 			Spec: hypershiftv1.HostedControlPlaneSpec{Services: []hypershiftv1.ServicePublishingStrategyMapping{
-				{Service: hypershiftv1.Ignition, ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-					Type: hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{Port: 30443},
-				}},
+				{
+					Service: hypershiftv1.Ignition,
+					Type:    hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{Port: 30443},
+				},
 			}},
 		}
 		service := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: cp.Namespace, Name: name, UID: "original-service",
-				Annotations: map[string]string{"retained": "yes"}, Finalizers: []string{"foreign.example/cleanup"},
-			},
+			Namespace: cp.Namespace, Name: name, UID: "original-service",
+			Annotations: map[string]string{"retained": "yes"}, Finalizers: []string{"foreign.example/cleanup"},
 			Spec: corev1.ServiceSpec{
 				Type: corev1.ServiceTypeLoadBalancer, Selector: map[string]string{"app": "foreign"},
 				Ports: []corev1.ServicePort{{Name: "foreign", Port: 80, NodePort: 31999}},
@@ -809,7 +802,7 @@ var _ = Describe("Control-plane responses", func() {
 
 		switch owner {
 		case "foreign":
-			foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "other", UID: "other"}}
+			foreign := &corev1.Secret{Namespace: cp.Namespace, Name: "other", UID: "other"}
 			Expect(controllerutil.SetControllerReference(foreign, service, scheme)).To(Succeed())
 		case "previous":
 			Expect(controllerutil.SetControllerReference(previous, service, scheme)).To(Succeed())
@@ -835,22 +828,19 @@ var _ = Describe("Control-plane responses", func() {
 
 	It("releases only its None-platform cleanup barrier after a restart", func(ctx SpecContext) {
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:  "cp",
-				Name:       "cluster",
-				UID:        "original",
-				Finalizers: []string{"foreign.example/cleanup"},
-			},
+			Namespace:  "cp",
+			Name:       "cluster",
+			UID:        "original",
+			Finalizers: []string{"foreign.example/cleanup"},
 			Spec: hypershiftv1.HostedControlPlaneSpec{
 				Services: []hypershiftv1.ServicePublishingStrategyMapping{
 					{
-						Service:                   hypershiftv1.APIServer,
-						ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{Type: hypershiftv1.LoadBalancer},
+						Service: hypershiftv1.APIServer,
+						Type:    hypershiftv1.LoadBalancer,
 					},
 					{
-						Service: hypershiftv1.Ignition, ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-							Type: hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
-						},
+						Service: hypershiftv1.Ignition,
+						Type:    hypershiftv1.NodePort, NodePort: &hypershiftv1.NodePortPublishingStrategy{},
 					},
 				},
 				Platform: hypershiftv1.PlatformSpec{

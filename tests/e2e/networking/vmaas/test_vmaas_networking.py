@@ -349,15 +349,16 @@ def _effective_tenant(client: GRPCClient) -> str:
 
     Conformance can supply two distinct token files that still resolve to the same tenant. Ask the
     public API before provisioning so the cross-tenant checks cannot be satisfied by two isolated
-    networks in one tenant.
+    networks in one tenant. Tenant users can list their own Tenant, but they need not be able to
+    list the tenant's users, so Tenants/List is the least-privilege preflight.
     """
-    response = client.call(service=f"{PUBLIC_API}.Users/List", emit_defaults=True)
+    response = client.call(service=f"{PUBLIC_API}.Tenants/List", emit_defaults=True)
     items = response.get("items", [])
-    assert items, "the public client can see no users in its tenant"
-    tenants = {item.get("metadata", {}).get("tenant", "") for item in items}
-    assert len(tenants) == 1, f"Users/List returned multiple tenants: {sorted(tenants)}"
+    assert items, "the public client can see no tenants"
+    tenants = {item.get("metadata", {}).get("name", "") for item in items}
+    assert len(tenants) == 1, f"Tenants/List returned multiple tenants: {sorted(tenants)}"
     tenant = next(iter(tenants))
-    assert tenant, "Users/List returned a user without metadata.tenant"
+    assert tenant, "Tenants/List returned a tenant without metadata.name"
     return tenant
 
 

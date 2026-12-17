@@ -75,11 +75,12 @@ You need:
   [Grant the service account read access](#grant-the-service-account-read-access);
   the networking profiles (`networking`, `vm`, `baremetal`) also read the OSAC
   resources their tests create and need the additional rules documented there;
-- a service-account token for the fulfillment API and the internal API URL.
-  The configuration requires both. Profiles whose tests use the fulfillment
-  API need them; in this release the networking profiles create resources
-  through the API and read the target installation's hub through the
-  kubeconfig;
+- a short-lived `admin` service-account token for Fulfillment's private API,
+  the private API URL, and a separate short-lived token for the read-only hub
+  kubeconfig. The configuration requires the private-API credential and URL.
+  Profiles whose tests use the fulfillment API need them; in this release the
+  networking profiles create resources through the API and read the target
+  installation's hub through the kubeconfig;
 - the install namespace's Tenant and the `shared` Tenant already present in
   the target installation. The suite reads them at session start and does not
   create them with the read-only kubeconfig; an administrator must apply them
@@ -118,7 +119,7 @@ target:
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
   publicApiURL: https://fulfillment-api-osac.example.com
-  tokenFile: /config/suite-token       # service-account token for the API
+  tokenFile: /config/private-api-token  # short-lived Fulfillment admin token
   publicTokenFile: /config/suite-public-token  # optional tenant-1 token for E2E public-API tests
   tenant2TokenFile: /config/suite-tenant2-token  # optional tenant-2 token for isolation tests
 environment:                            # optional, domain-specific E2E settings
@@ -139,7 +140,7 @@ file.
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
 | `target.apiURL` | An absolute HTTPS URL for the target installation's internal fulfillment API. The private-API fixtures use this address. |
 | `target.publicApiURL` | An absolute HTTPS URL for the tenant-facing public fulfillment API. Required for the `vm`, `baremetal`, and `networking` profiles so the public-API fixtures exercise the route tenants use. Other profiles default this key to `target.apiURL`. |
-| `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
+| `target.tokenFile` | A file holding a short-lived `admin` service-account token for Fulfillment's private API. This is not the hub-reader Kubernetes token used by `target.kubeconfig`. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
 | `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. For the networking profiles it must be a tenant-1 token. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
 | `target.tenant2TokenFile` | Optional file holding the tenant-2 token for the networking profiles' cross-tenant isolation checks. It must be a different identity from `target.publicTokenFile`. When both token files are supplied, the suite does not call the Keycloak admin API; when this file is omitted, the networking profiles log in as the `tenant2_admin` Keycloak user. See [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles). |
 | `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API addresses and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. `KUBECONFIG`, `OSAC_NAMESPACE`, `OSAC_FULFILLMENT_ADDRESS`, and `OSAC_FULFILLMENT_PRIVATE_ADDRESS` are also rejected: set `target.kubeconfig`, `target.namespace`, `target.publicApiURL`, and `target.apiURL` instead, so the tests cannot run against a different hub, namespace, or API than the release check verified. |
@@ -262,8 +263,9 @@ Write `config/conformance.yaml` as shown in
 set -e
 umask 077
 TARGET_KUBECONFIG="$HOME/.kube/target-hub.kubeconfig"  # replace with the target hub kubeconfig
-SERVICE_ACCOUNT="osac-conformance"                    # replace with your service account
-NAMESPACE="osac"                                      # replace with the OSAC namespace
+HUB_SERVICE_ACCOUNT="osac-conformance"                 # replace with your hub-reader service account
+FULFILLMENT_SERVICE_ACCOUNT="admin"                    # Fulfillment private-API service account
+NAMESPACE="osac"                                       # replace with the OSAC namespace
 ADMIN_KUBECONFIG=$(mktemp)
 
 cleanup() {
@@ -271,11 +273,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-rm -f config/hub.kubeconfig config/suite-token
+rm -f config/hub.kubeconfig config/hub-token config/private-api-token
 kubectl --kubeconfig "$TARGET_KUBECONFIG" config view \
   --flatten --minify --raw > "$ADMIN_KUBECONFIG"
 kubectl --kubeconfig "$ADMIN_KUBECONFIG" create token \
-  "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/suite-token
+  "$HUB_SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/hub-token
+kubectl --kubeconfig "$ADMIN_KUBECONFIG" create token \
+  "$FULFILLMENT_SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/private-api-token
 
 server=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify \
   -o jsonpath='{.clusters[0].cluster.server}')
@@ -283,7 +287,7 @@ ca=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify --raw \
   -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 tls_server_name=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify \
   -o jsonpath='{.clusters[0].cluster.tls-server-name}')
-suite_token=$(cat config/suite-token)
+hub_token=$(cat config/hub-token)
 
 ca_line=""
 if [ -n "$ca" ]; then
@@ -306,7 +310,7 @@ ${ca_line}
 ${tls_line}users:
 - name: conformance
   user:
-    token: "$suite_token"
+    token: "$hub_token"
 contexts:
 - name: conformance
   context:
@@ -315,15 +319,18 @@ contexts:
 current-context: conformance
 EOF
 
-unset suite_token
-chmod 600 config/hub.kubeconfig config/suite-token
+unset hub_token
+chmod 600 config/hub.kubeconfig config/hub-token config/private-api-token
 )
 ```
 
 The administrator kubeconfig is written to a temporary file, used only to
-create the token, and removed when the block exits. `config/hub.kubeconfig` is
-rebuilt with the service-account token, so the suite never receives the
-administrator credentials. The staged kubeconfig is self-contained:
+create the two service-account tokens, and removed when the block exits.
+`config/hub-token` is embedded in `config/hub.kubeconfig` and grants only the
+hub-reader permissions documented below. `config/private-api-token` is the
+separate `admin` credential named by `target.tokenFile`; it authorizes the
+private API and is not placed in the hub kubeconfig. The staged kubeconfig is
+self-contained:
 `--flatten` embeds the certificate data, and static bearer-token credentials
 mean the suite container does not need a host-only exec plugin. The block
 preserves the cluster's `tls-server-name` when the administrator kubeconfig
@@ -484,10 +491,11 @@ by this loop.
 When the run collects a test Tenant's resources, the diagnostics bundle runs
 `kubectl get all -A` with the tenant label and needs cluster-wide read access.
 
-Create a token long enough for a full run. At the end of the run, delete both
-`config/suite-token` and `config/hub.kubeconfig`; both contain the token.
-Deleting the files does not revoke the token, so revoke it from the cluster
-when your policy requires that.
+Create tokens long enough for a full run. At the end of the run, delete
+`config/hub-token`, `config/private-api-token`, `config/hub.kubeconfig`, and
+any public or tenant token files staged for the run. `config/hub.kubeconfig`
+embeds the hub token. Deleting the files does not revoke the tokens, so revoke
+them from the cluster when your policy requires that.
 
 ### Run the container
 

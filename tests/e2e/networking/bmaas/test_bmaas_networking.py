@@ -179,6 +179,7 @@ class TestBmaasNetworking:
 
         nat_eip_name = f"nat-eip-{net_test_run_id}"
         nat_eip_id = grpc.create_external_ip(name=nat_eip_name, pool=self.state["pool_id"])
+        self.__class__.state.update(nat_eip_id=nat_eip_id, nat_eip_name=nat_eip_name)
         nat_eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=nat_eip_id)
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=nat_eip_cr)
         # The server accepts the NATGateway only once the API, not only the CR, says ALLOCATED.
@@ -188,6 +189,7 @@ class TestBmaasNetworking:
         nat_id = grpc.create_nat_gateway(
             name=nat_name, virtual_network_id=self.state["vnet_id"], external_ip_id=nat_eip_id
         )
+        self.__class__.state.update(nat_id=nat_id, nat_name=nat_name)
         poll_until(
             fn=lambda: (
                 grpc.call(service="osac.public.v1.NATGateways/Get", data={"id": nat_id})
@@ -676,17 +678,17 @@ class TestBmaasNetworking:
         # Decide on the holders after the poll: a default ExternalIP can be
         # released or allocated while the allocation count settles.
         holders = _pool_external_ips(private_grpc, pool_id)
-        other_holders = [item for item in holders if not _is_default_external_ip(item)]
-        assert not other_holders, (
-            f"ExternalIPPool {pool_id} is still held by: "
-            f"{', '.join(_describe_external_ip(item) for item in other_holders)}"
-        )
         if not self.state.get("pool_owned"):
             assert pool_id in private_grpc.list_external_ip_pool_ids(), (
                 f"ExternalIPPool {pool_id} disappeared; this suite adopted it and did not create it"
             )
             _LOG.info("Leaving adopted ExternalIPPool %s in place", pool_id)
             return
+        other_holders = [item for item in holders if not _is_default_external_ip(item)]
+        assert not other_holders, (
+            f"ExternalIPPool {pool_id} is still held by: "
+            f"{', '.join(_describe_external_ip(item) for item in other_holders)}"
+        )
         if holders:
             assert pool_id in private_grpc.list_external_ip_pool_ids(), (
                 f"ExternalIPPool {pool_id} disappeared while tenant default ExternalIPs still use it"

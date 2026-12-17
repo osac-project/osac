@@ -78,13 +78,16 @@ def _metadata(*, name: str, tenant: str | None = None, project: str | None = Non
 
 
 class GRPCClient:
-    _TOKEN_TTL: float = 60.0
-
-    def __init__(self, *, address: str, token: str = "", token_factory: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self, *, address: str, token: str = "", token_factory: Callable[[], str] | None = None, token_ttl: float = 60.0
+    ) -> None:
+        if token_ttl < 0:
+            raise ValueError("token_ttl must not be negative")
         register_endpoint(address)
         self.address: str = address
         self._static_token: str = token
         self._token_factory: Callable[[], str] | None = token_factory
+        self._token_ttl: float = token_ttl
         self._cached_token: str = ""
         self._cached_at: float = 0.0
 
@@ -92,7 +95,7 @@ class GRPCClient:
     def token(self) -> str:
         if self._token_factory is not None:
             now = time.monotonic()
-            if not self._cached_token or (now - self._cached_at) >= self._TOKEN_TTL:
+            if not self._cached_token or (now - self._cached_at) >= self._token_ttl:
                 self._cached_token = self._token_factory()
                 self._cached_at = now
             return self._cached_token
@@ -180,9 +183,7 @@ class GRPCClient:
 
     def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
         response = _retry_transport(
-            lambda: self.call(
-                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
-            ),
+            lambda: self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}),
             "list WorkloadClusters",
         )
         return next(iter(response.get("items", [])), None)

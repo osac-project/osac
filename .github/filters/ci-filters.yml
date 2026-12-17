@@ -12,7 +12,7 @@
 # as separate alternatives: four disjoint full patterns as separate entries
 # would require a single file to satisfy all of them, which no real file does.
 
-# CI wiring changes run all checks except proto-check, which needs its own match.
+# CI wiring changes run all checks except the proto checks, which need their own match.
 ci-config:
   - '{.github/workflows/ci.yml,.github/filters/ci-filters.yml}'
 
@@ -446,3 +446,7 @@ integration-tests-osac-aap:
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).
 integration-tests-osac-installer-preflight:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+
+# Report-only Buf compatibility and path-scoped CSI validation wiring.
+advisory-buf:
+  - '{.github/workflows/advisory-buf.yaml,tools/advisory-buf-breaking.sh}'

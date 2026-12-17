@@ -79,5 +79,6 @@ jobs:
       kind: ${{ matrix.kind }}
       dir: ${{ matrix.dir || '' }}
       cmd: ${{ matrix.cmd || '' }}
+      advisory: ${{ matrix.advisory == true }}
       timeout: ${{ matrix.timeout || 360 }}
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}

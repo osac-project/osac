@@ -20,6 +20,21 @@ type failingWorkloadClustersLister struct {
 	err error
 }
 
+type conflictingModelsWriter struct {
+	gitops.Writer
+	conflictsRemaining int
+	commits            int
+}
+
+func (w *conflictingModelsWriter) Commit(ctx context.Context, base string, change gitops.Change) (string, error) {
+	w.commits++
+	if w.conflictsRemaining > 0 {
+		w.conflictsRemaining--
+		return "", gitops.ErrConflict
+	}
+	return w.Writer.Commit(ctx, base, change)
+}
+
 func (l failingWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
 	return nil, l.err
 }
@@ -258,6 +273,53 @@ func TestGitModelsBackendCRUD(t *testing.T) {
 	}
 	if listed.Total != 0 || len(listed.Items) != 0 {
 		t.Fatalf("List after delete returned %#v", listed)
+	}
+}
+
+func TestGitModelsBackendRetriesCommitConflicts(t *testing.T) {
+	ctx := context.Background()
+	for _, operation := range []string{"create", "update", "delete"} {
+		t.Run(operation, func(t *testing.T) {
+			writer := &conflictingModelsWriter{Writer: gitops.NewMemoryWriter(nil)}
+			backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+			model := testBackendModel("granite-3b")
+			if operation != "create" {
+				var err error
+				model, err = backend.create(ctx, "hub-id", model)
+				if err != nil {
+					t.Fatalf("seed model: %v", err)
+				}
+			}
+			writer.conflictsRemaining = 1
+			before := writer.commits
+			var err error
+			switch operation {
+			case "create":
+				_, err = backend.create(ctx, "hub-id", model)
+			case "update":
+				model.Spec.Replicas = modelsInt32Ptr(2)
+				_, err = backend.update(ctx, backendModelsUpdateRequest{Object: model, Lock: true})
+			case "delete":
+				err = backend.delete(ctx, backendModelsDeleteRequest{ID: model.ID, ResourceVersion: model.Metadata.Version})
+			}
+			if err != nil {
+				t.Fatalf("%s after conflict: %v", operation, err)
+			}
+			if got := writer.commits - before; got != 2 {
+				t.Fatalf("%s made %d commits, want two attempts", operation, got)
+			}
+		})
+	}
+}
+
+func TestGitModelsBackendConvertsExhaustedConflict(t *testing.T) {
+	writer := &conflictingModelsWriter{
+		Writer: gitops.NewMemoryWriter(nil), conflictsRemaining: gitops.ConflictAttempts,
+	}
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+	_, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b"))
+	if status.Code(err) != codes.Aborted || writer.commits != gitops.ConflictAttempts {
+		t.Fatalf("create error = %v after %d attempts, want Aborted after %d attempts", err, writer.commits, gitops.ConflictAttempts)
 	}
 }
 

@@ -668,7 +668,7 @@ func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model b
 	if err == nil {
 		created = b.withCatalogStatus(ctx, maasHubID, created)
 	}
-	return created, err
+	return created, modelsGitWriteError("create", id, err)
 }
 
 // checkModelObjectsAvailable rejects Model creates whose Git objects would
@@ -750,7 +750,7 @@ func (b *gitModelsBackend) update(ctx context.Context, request backendModelsUpda
 		updated = model
 		return nil
 	})
-	return updated, err
+	return updated, modelsGitWriteError("update", id, err)
 }
 
 func backendModelUpdatePaths(mask string) ([]string, error) {
@@ -788,7 +788,7 @@ func mergeBackendModelUpdate(current, requested backendModel, paths []string) (b
 }
 
 func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDeleteRequest) error {
-	return gitops.RetryOnConflict(ctx, func() error {
+	err := gitops.RetryOnConflict(ctx, func() error {
 		head, err := b.writer.Head(ctx)
 		if err != nil {
 			return modelsGitError("delete", request.ID, err)
@@ -838,10 +838,11 @@ func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDele
 			}
 		}
 		if _, err := b.writer.Commit(ctx, head.Revision(), change); err != nil {
-			return modelsGitError("delete", request.ID, err)
+			return err
 		}
 		return nil
 	})
+	return modelsGitWriteError("delete", request.ID, err)
 }
 
 func ensureModelNotSubscribed(head gitops.Snapshot, id, subscriptionNamespace string) error {
@@ -923,7 +924,7 @@ func (b *gitModelsBackend) commitModel(ctx context.Context, head gitops.Snapshot
 		}
 	}
 	if _, err := b.writer.Commit(ctx, head.Revision(), change); err != nil {
-		return modelsGitError(operation, id, err)
+		return err
 	}
 	return nil
 }
@@ -1255,6 +1256,18 @@ func modelsGitError(operation, id string, err error) error {
 	default:
 		return status.Errorf(codes.Unavailable, "AI Grid model catalog %s failed for model %q: %v", operation, id, err)
 	}
+}
+
+// modelsGitWriteError converts writer errors after RetryOnConflict has seen
+// ErrConflict, while preserving gRPC errors from validation and version checks.
+func modelsGitWriteError(operation, id string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return modelsGitError(operation, id, err)
 }
 
 func modelDeploymentPath(id string) string {

@@ -70,7 +70,7 @@ fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-repo
 # description, so the phase file names carry which phase ran which specs.
 JUNIT_REPORT_DIR ?=
 # The ginkgo command of every integration phase. CI sets it to .github/scripts/quarantine_gate.py wrapped around
-# ginkgo, so a failed spec listed in .github/quarantine.yml does not fail the phase. Needs the JUnit report above.
+# ginkgo, so a failed spec on the quarantine list of osac-test-infra does not fail the phase. Needs the JUnit report above.
 GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 

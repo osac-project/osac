@@ -173,9 +173,19 @@ A rule that a change must also add or change tests is not enforced: `CI` checks 
 
 ## Quarantining a flaky test
 
-A test that fails at random can be quarantined without touching its code: add an entry to `.github/quarantine.yml` in a pull
-request (a wg-infra code owner approves it). The entry names the suite, the test, a ticket and the team that fixes it; the
-test stays quarantined until they do. The file explains each field and starts empty.
+A test that fails at random can be quarantined without touching its code or this repository: add an entry to
+`quarantine/quarantine.yml` of osac-test-infra in a pull request there. The entry names the suite, the test, a ticket and the
+team that fixes it; the test stays quarantined until they do. The file explains each field and starts empty. The list is not
+in this repository on purpose: a change to it would need a pull request here with a full CI and E2E run, could not be fast
+tracked (`.github/` never is), and merging it would make the merge queue rebuild every entry behind it. A list-only pull
+request in osac-test-infra runs no E2E suite.
+
+- **How the list is read.** The Go gate fetches it from the main branch of osac-test-infra only after a suite has failed (a
+  green run makes no request), and the E2E tests fetch it when they start; a change takes effect when its pull request merges,
+  plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
+  an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
+  keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
+  (a file or an https URL) replaces the source, for a trial.
 
 - **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
   suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
@@ -194,7 +204,6 @@ test stays quarantined until they do. The file explains each field and starts em
 - **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
   it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
 - **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
-
 
 ## What you see on a pull request
 

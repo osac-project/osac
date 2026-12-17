@@ -2,7 +2,7 @@
 
 Usage: quarantine_gate.py --suite <suite id> -- ginkgo run --junit-report=/abs/report.xml ...
 
-The quarantine list (.github/quarantine.yml) names flaky specs that still run but must not fail the
+The quarantine list (quarantine/quarantine.yml of osac-test-infra, fetched from its main branch) names flaky specs that still run but must not fail the
 check. Ginkgo has no non-blocking mode, so the verdict is taken after the run from the JUnit report the
 command itself writes (its --junit-report argument). The exit code of the command is kept unless ALL of
 these hold, in which case the gate exits 0 and writes the ignored failures to the job summary:
@@ -17,8 +17,9 @@ these hold, in which case the gate exits 0 and writes the ignored failures to th
     fails next to a quarantined spec is not hidden. A recursive run (-r) must say --keep-going,
     because without it Ginkgo stops at the first failing suite and the rest never runs.
 
-A missing, stale or unreadable report, or a list that does not validate, returns the command's own exit
-code: the gate fails closed. OSAC_QUARANTINE=off turns the gate into a plain pass-through, which flake
+A missing, stale or unreadable report, or a list that cannot be fetched or does not validate, returns the
+command's own exit code: the gate fails closed. The list is fetched only after a failure, so a green run
+makes no request. OSAC_QUARANTINE=off turns the gate into a plain pass-through, which flake
 detection uses so it still sees the real failures.
 """
 
@@ -33,11 +34,21 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_LIST = Path(__file__).resolve().parents[1] / "quarantine.yml"
+# The list lives in osac-test-infra, not here: a change to it then needs no osac pull request and no osac merge queue.
+# GitHub's raw file cache keeps a changed list for up to about five minutes. OSAC_QUARANTINE_LIST (a file or an https URL)
+# replaces it, for a trial or an emergency copy.
+DEFAULT_SOURCE = "https://raw.githubusercontent.com/osac-project/osac-test-infra/main/quarantine/quarantine.yml"
+MAX_LIST_BYTES = 256 * 1024
+FETCH_ATTEMPTS = 3
+FETCH_TIMEOUT = 10.0
+FETCH_PAUSE = 2.0
 TICKET = re.compile(r"^OSAC-\d+$")
 REQUIRED = ("suite", "test", "ticket", "owner", "since")
 # Ginkgo labels a spec "[It] <container text> <spec text> [label, label]".
@@ -75,21 +86,63 @@ class Verdict:
         return bool(self.quarantined) and not self.problems
 
 
-def _load_yaml(path: Path) -> object:
+def list_source(explicit: str | os.PathLike[str] | None = None) -> str:
+    """Where the list comes from: the argument, else OSAC_QUARANTINE_LIST, else the osac-test-infra default."""
+    return str(explicit or os.environ.get("OSAC_QUARANTINE_LIST") or DEFAULT_SOURCE)
+
+
+def _is_url(source: str) -> bool:
+    return urllib.parse.urlparse(source).scheme in {"http", "https"}
+
+
+def read_source(source: str, *, attempts: int | None = None, pause: float | None = None) -> str:
+    """The text of the list: a file, or an https URL fetched with a timeout, a few retries and a size cap.
+
+    Plain http is accepted only for a loopback address (the tests serve the list from one)."""
+    if not _is_url(source):
+        try:
+            return Path(source).read_text()
+        except OSError as error:
+            raise QuarantineError(f"cannot read {source}: {error}") from error
+    parsed = urllib.parse.urlparse(source)
+    if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise QuarantineError(f"the quarantine list must be fetched over https, not {parsed.scheme}")
+    attempts = FETCH_ATTEMPTS if attempts is None else attempts
+    pause = FETCH_PAUSE if pause is None else pause
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(source, timeout=FETCH_TIMEOUT) as response:  # noqa: S310 (scheme checked above)
+                body = response.read(MAX_LIST_BYTES + 1)
+            if len(body) > MAX_LIST_BYTES:
+                raise QuarantineError(f"the quarantine list at {source} is larger than {MAX_LIST_BYTES} bytes")
+            return body.decode("utf-8")
+        except QuarantineError:
+            raise
+        except (urllib.error.URLError, OSError, UnicodeDecodeError, TimeoutError) as error:
+            last = error
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            if attempt < attempts:
+                time.sleep(pause)
+    raise QuarantineError(f"cannot fetch the quarantine list from {source}: {last}")
+
+
+def _load_yaml(text: str, source: str = "the quarantine list") -> object:
     try:
         import yaml  # type: ignore[import-untyped]
     except ImportError:
         yq = shutil.which("yq")
         if not yq:
             raise QuarantineError("neither PyYAML nor yq is available to read the quarantine list") from None
-        done = subprocess.run([yq, "-o=json", ".", str(path)], capture_output=True, text=True, check=False)
+        done = subprocess.run([yq, "-o=json", ".", "-"], input=text, capture_output=True, text=True, check=False)
         if done.returncode != 0:
-            raise QuarantineError(f"yq could not read {path}: {done.stderr.strip()}")
+            raise QuarantineError(f"yq could not read {source}: {done.stderr.strip()}")
         return json.loads(done.stdout)
     try:
-        return yaml.safe_load(path.read_text())
-    except (OSError, yaml.YAMLError) as error:
-        raise QuarantineError(f"cannot read {path}: {error}") from error
+        return yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise QuarantineError(f"cannot read {source}: {error}") from error
 
 
 def parse_entries(document: object) -> list[Entry]:
@@ -138,8 +191,10 @@ def parse_entries(document: object) -> list[Entry]:
     return entries
 
 
-def load_entries(path: Path = DEFAULT_LIST) -> list[Entry]:
-    return parse_entries(_load_yaml(path))
+def load_entries(source: str | os.PathLike[str] | None = None) -> list[Entry]:
+    """The entries of the list at `source` (default: see list_source); raises QuarantineError when it cannot be used."""
+    where = list_source(source)
+    return parse_entries(_load_yaml(read_source(where), where))
 
 
 def name_candidates(case_name: str) -> list[str]:
@@ -316,8 +371,8 @@ def run_and_capture(command: list[str]) -> tuple[int, str]:
     return process.returncode, "".join(lines)
 
 
-def summary_table(verdict: Verdict, suite: str, today: datetime.date) -> str:
-    rows = ["", f"### Quarantined failures ignored in `{suite}`", "", "| Test | Ticket | Owner | Age (days) |", "|---|---|---|---|"]
+def summary_table(verdict: Verdict, suite: str, today: datetime.date, source: str = "") -> str:
+    rows = ["", f"### Quarantined failures ignored in `{suite}`", "", f"List: {source}" if source else "", "", "| Test | Ticket | Owner | Age (days) |", "|---|---|---|---|"]
     seen: set[str] = set()
     for name, entry in verdict.quarantined:
         if name in seen:
@@ -332,12 +387,12 @@ def summary_table(verdict: Verdict, suite: str, today: datetime.date) -> str:
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if "--" not in arguments:
-        print("usage: quarantine_gate.py --suite <id> [--list <file>] -- <command...>", file=sys.stderr)
+        print("usage: quarantine_gate.py --suite <id> [--list <file or URL>] -- <command...>", file=sys.stderr)
         return 2
     split = arguments.index("--")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--suite", required=True)
-    parser.add_argument("--list", type=Path, default=DEFAULT_LIST)
+    parser.add_argument("--list", default=None, help="a file or https URL instead of the osac-test-infra list")
     options = parser.parse_args(arguments[:split])
     command = arguments[split + 1 :]
     if not command:
@@ -374,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"quarantine gate: keeping exit code {code}", file=sys.stderr)
         return code
 
-    table = summary_table(verdict, options.suite, datetime.date.today())
+    table = summary_table(verdict, options.suite, datetime.date.today(), list_source(options.list))
     print(table)
     print(f"::warning title=Quarantined failures::{len({n for n, _ in verdict.quarantined})} failed spec(s) of {options.suite} are quarantined and were ignored")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

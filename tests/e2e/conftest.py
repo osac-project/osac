@@ -94,7 +94,7 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Run the quarantined tests of .github/quarantine.yml as expected failures (see tests/e2e/core/quarantine.py)."""
+    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py)."""
     quarantine.apply(items)
 
 

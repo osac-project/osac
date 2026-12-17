@@ -35,7 +35,7 @@ export GINKGO_LABEL_FILTER TEST_SUITES
 # into the run's single junit.xml log bundle.
 JUNIT_REPORT_DIR ?=
 # The ginkgo command of the cluster and networking suites. CI wraps it in .github/scripts/quarantine_gate.py so a failed
-# spec listed in .github/quarantine.yml does not fail the run. Needs the JUnit report above.
+# spec on the quarantine list of osac-test-infra does not fail the run. Needs the JUnit report above.
 GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 ifeq ($(origin PROJECT_URL),undefined)

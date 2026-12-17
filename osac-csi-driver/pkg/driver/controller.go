@@ -330,6 +330,10 @@ func withRouteKeys(resp *csi.ControllerPublishVolumeResponse, volumeContext map[
 		// An empty resolved value that the volume context contradicts is
 		// returned too: an empty protocol routes to the bare backend key.
 		current := volumeContext[key]
+		if key == vendorVolumeIDContextKey {
+			// The node uses the topolvm alias before osac.volume-id.
+			current = resolveVendorVolumeID("", volumeContext)
+		}
 		if current == value || (key == protocolContextKey && strings.EqualFold(current, value)) {
 			continue
 		}

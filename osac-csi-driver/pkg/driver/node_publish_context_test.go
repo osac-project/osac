@@ -73,6 +73,15 @@ func TestNodeRoutesByPublishContext(t *testing.T) {
 			wantNFS:        false,
 		},
 		{
+			name: "volume id in publish context beats the topolvm alias",
+			volumeContext: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",
+				"osac.topolvm-volume-id": "alias-x",
+			},
+			publishContext: map[string]string{"osac.volume-id": "pvc-n"},
+			wantNFS:        true,
+		},
+		{
 			name: "volume context used when publish context has no key",
 			volumeContext: map[string]string{
 				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",

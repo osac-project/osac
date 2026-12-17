@@ -82,6 +82,16 @@ func TestControllerPublishVolume_PublishContextCarriesMissingRoute(t *testing.T)
 			want:     map[string]string{"osac.protocol": ""},
 		},
 		{
+			name:   "tenant controller, edited topolvm alias",
+			tenant: true,
+			volumeContext: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "vendor-vol-1",
+				"osac.topolvm-volume-id": "vendor-vol-2",
+			},
+			recorded: "nfs",
+			want:     map[string]string{"osac.volume-id": "vendor-vol-1"},
+		},
+		{
 			name:   "tenant controller, matching context adds nothing",
 			tenant: true,
 			volumeContext: map[string]string{

@@ -496,6 +496,10 @@ func routeContext(volumeContext, publishContext map[string]string) map[string]st
 			merged[key] = value
 		}
 	}
+	if value, ok := publishContext[vendorVolumeIDContextKey]; ok {
+		// resolveVendorVolumeID reads the topolvm alias first.
+		merged[topolvmVolumeIDContextKey] = value
+	}
 	return merged
 }
 

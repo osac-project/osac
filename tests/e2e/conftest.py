@@ -307,7 +307,7 @@ def _private_grpc_for_hooks() -> GRPCClient:
             "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
         )
         return GRPCClient(address=address, token=token)
-    return GRPCClient(address=address, token_factory=_file_token_factory(token_file))
+    return GRPCClient(address=address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
 def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
@@ -495,7 +495,7 @@ def jwt_tenant(jwt_username: str) -> str:
 def grpc(fulfillment_address: str) -> GRPCClient:
     token_file = _conformance_public_token_file()
     if token_file is not None:
-        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file))
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
     # Resolve the token endpoint once per session: GRPCClient re-invokes the
     # factory whenever its 60-second token cache expires.
     keycloak_url = _keycloak_url()
@@ -520,7 +520,7 @@ def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient
             "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
         )
         return GRPCClient(address=fulfillment_private_address, token=token)
-    return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file))
+    return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 
 @pytest.fixture(scope="session")
@@ -548,7 +548,12 @@ def shared_external_ip_pool(private_grpc: GRPCClient) -> str | None:
     cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
     if not cidr:
         return None
-    return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+    return ensure_external_ip_pool(
+        private_grpc,
+        name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"),
+        cidr=cidr,
+        require_existing=_conformance_target(),
+    )
 
 
 @pytest.fixture(scope="session")
@@ -934,7 +939,7 @@ def jwt_cli_tenant2_admin(namespace: str, fulfillment_address: str) -> Iterator[
 def jwt_grpc_tenant2_admin(fulfillment_address: str) -> GRPCClient:
     token_file = _conformance_tenant2_token_file()
     if token_file is not None:
-        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file))
+        return GRPCClient(address=fulfillment_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
     # Resolve the token endpoint once per session: GRPCClient re-invokes the
     # factory whenever its 60-second token cache expires.
     keycloak_url = _keycloak_url()

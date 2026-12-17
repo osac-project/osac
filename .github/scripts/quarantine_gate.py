@@ -150,6 +150,9 @@ def _strict_loader(yaml_module: object) -> type:
         def construct_mapping(self, node, deep=False):  # type: ignore[no-untyped-def]
             seen: set = set()
             for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    # `<<: *anchor` is merged by the loader itself, and an explicit key may override a merged one.
+                    continue
                 try:
                     key = self.construct_object(key_node, deep=True)
                     if key in seen:

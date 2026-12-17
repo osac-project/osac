@@ -395,6 +395,22 @@ def test_a_repeated_key_is_refused_by_the_yq_path_too(monkeypatch: pytest.Monkey
         gate._load_yaml(text)
 
 
+def test_a_yaml_merge_key_is_accepted_and_an_explicit_key_overrides_it() -> None:
+    """`<<: *anchor` is plain YAML; the strict loader must not mistake it for a repeated key."""
+    text = (
+        "version: 1\nbase: &b {suite: e2e, ticket: OSAC-1, owner: a, since: 2026-12-01}\ntests:\n"
+        "  - {<<: *b, test: x}\n  - {<<: *b, test: y, owner: override}\n"
+    )
+    entries = gate.parse_entries(gate._load_yaml(text))
+    assert [(e.test, e.owner) for e in entries] == [("x", "a"), ("y", "override")]
+
+
+def test_a_repeated_explicit_key_next_to_a_merge_key_is_still_refused() -> None:
+    text = "version: 1\nbase: &b {suite: e2e}\ntests:\n  - {<<: *b, test: x, test: y}\n"
+    with pytest.raises(gate.QuarantineError, match="twice"):
+        gate._load_yaml(text)
+
+
 def test_an_impossible_date_is_a_quarantine_error_not_a_crash() -> None:
     text = "version: 1\ntests:\n  - {suite: e2e, test: a, ticket: OSAC-1, owner: t, since: 2026-13-01}\n"
     with pytest.raises(gate.QuarantineError):

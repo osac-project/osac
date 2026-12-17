@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ import pytest
 from tests.e2e.caas.readiness_diagnostics import snapshot_cluster_readiness
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.metering import parse_time
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import StuckState, poll_until, run_unchecked
 from tests.e2e.core.sanitize import sanitize_obj, sanitize_text
@@ -336,6 +338,46 @@ def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
     )
+
+
+def wait_for_fulfillment_transition(
+    *,
+    read: Callable[[], dict[str, Any]],
+    state: str,
+    resource_kind: WaitResourceKind,
+    resource_id: str,
+    description: str,
+    retries: int = 60,
+    delay: int = 1,
+) -> datetime:
+    """Poll a fulfillment record until it reports state; return that state's transition time.
+
+    A transient read error is retried. Fulfillment archives the record once the
+    teardown finishes, so a NotFound read fails at once and names the record:
+    the transition was not read in time, which is not a transient error.
+    """
+
+    def observe() -> dict[str, Any]:
+        try:
+            return read()
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+                raise AssertionError(
+                    f"{resource_id} was archived before its {state} transition was read: {description}"
+                ) from None
+            raise
+
+    instance = poll_until(
+        fn=observe,
+        until=lambda inst: inst.get("object", {}).get("status", {}).get("state") == state,
+        retries=retries,
+        delay=delay,
+        description=description,
+        retry_on_error=True,
+        resource_kind=resource_kind,
+        resource_id=resource_id,
+    )
+    return parse_time(instance["object"]["status"]["stateTransitionTime"])
 
 
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:

@@ -144,14 +144,25 @@ def _no_duplicate_keys(pairs: list[tuple[object, object]]) -> dict:
 
 def _strict_loader(yaml_module: object) -> type:
     """A safe YAML loader that refuses a key repeated in one mapping: PyYAML would silently keep the last one, so
-    `test: narrow` followed by `test: "*"` would quarantine every spec."""
+    `test: narrow` followed by `test: "*"` would quarantine every spec.
+
+    Every original mapping is checked once, merge sources included (`<<: {..}`, `<<: [{..}, {..}]`, `<<: *anchor`), and
+    before PyYAML flattens it: flattening moves the merged pairs into the using mapping, and those must never be taken
+    for explicit keys (an explicit key may override a merged one)."""
+    merge_tag = "tag:yaml.org,2002:merge"
 
     class Strict(yaml_module.SafeLoader):  # type: ignore[name-defined]
-        def construct_mapping(self, node, deep=False):  # type: ignore[no-untyped-def]
+        def _check_keys(self, node, validated):  # type: ignore[no-untyped-def]
+            if node in validated:
+                return
+            validated.add(node)
             seen: set = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    # `<<: *anchor` is merged by the loader itself, and an explicit key may override a merged one.
+            for key_node, value_node in node.value:
+                if key_node.tag == merge_tag:
+                    sources = value_node.value if isinstance(value_node, yaml_module.SequenceNode) else [value_node]
+                    for source in sources:
+                        if isinstance(source, yaml_module.MappingNode):
+                            self._check_keys(source, validated)
                     continue
                 try:
                     key = self.construct_object(key_node, deep=True)
@@ -160,6 +171,9 @@ def _strict_loader(yaml_module: object) -> type:
                     seen.add(key)
                 except TypeError:
                     raise QuarantineError("a mapping key is not a plain scalar") from None
+
+        def construct_mapping(self, node, deep=False):  # type: ignore[no-untyped-def]
+            self._check_keys(node, self.__dict__.setdefault("_validated_nodes", set()))
             return super().construct_mapping(node, deep)
 
     return Strict

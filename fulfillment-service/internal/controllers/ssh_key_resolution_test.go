@@ -65,6 +65,27 @@ var _ = Describe("ResolveSSHKey", func() {
 		Entry("internal", codes.Internal, controllers.SSHKeyResolutionReasonInternalError, false),
 	)
 
+	It("classifies invalid SSH key material through the common resolution error path", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		secretsClient := controllers.NewMockSecretsClient(ctrl)
+		secretsClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:   "secret-id",
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte("not an SSH public key")},
+			}.Build()}.Build(), nil)
+
+		_, err := controllers.ResolveSSHKey(context.Background(), secretsClient,
+			privatev1.SecretReference_builder{Id: "secret-id"}.Build(), "tenant-a")
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		var resolutionErr *controllers.SSHKeyResolutionError
+		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
+		Expect(resolutionErr.Reason).To(Equal(controllers.SSHKeyResolutionReasonSecretInvalid))
+	})
+
 	It("lists a protected SSH key in the consuming tenant before getting its value by ID", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
@@ -105,6 +126,40 @@ var _ = Describe("ResolveSSHKey", func() {
 		Expect(key).To(Equal(testSSHPublicKey))
 	})
 
+	It("rejects a Secret whose metadata changes between the owner-scoped List and Get", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		secretsClient := controllers.NewMockSecretsClient(ctrl)
+		secretsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			Return(&privatev1.SecretsListResponse{
+				Size:  1,
+				Total: 1,
+				Items: []*privatev1.Secret{privatev1.Secret_builder{
+					Id: "secret-id",
+					Metadata: privatev1.Metadata_builder{
+						Name: "login", Tenant: "tenant-a", Project: "system",
+					}.Build(),
+				}.Build()},
+			}, nil)
+		secretsClient.EXPECT().
+			Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:       "secret-id",
+				Metadata: privatev1.Metadata_builder{Name: "login", Tenant: "tenant-b", Project: "system"}.Build(),
+				Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data:     map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+			}.Build()}.Build(), nil)
+
+		_, err := controllers.ResolveSSHKey(context.Background(), secretsClient,
+			privatev1.SecretReference_builder{Id: "secret-id", Name: "login", Project: "system"}.Build(), "tenant-a")
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		var resolutionErr *controllers.SSHKeyResolutionError
+		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
+		Expect(resolutionErr.Reason).To(Equal(controllers.SSHKeyResolutionReasonSecretNotFound))
+	})
+
 	DescribeTable("rejects a conflicting protected reference before listing", func(reference *privatev1.SecretReference, ownerTenant string) {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
@@ -126,7 +181,7 @@ var _ = Describe("ResolveSSHKey", func() {
 			Id: "secret-id", Project: "system",
 		}.Build(), "tenant-a"),
 		Entry("missing owner", privatev1.SecretReference_builder{
-			Name: "login", Project: "system",
+			Id: "secret-id", Name: "login", Project: "system",
 		}.Build(), ""),
 	)
 

@@ -141,16 +141,24 @@ var _ = Describe("Protected tenant system Secrets", Label("secrets", "ssh-keys",
 		By("materializing the protected key through the deployed ComputeInstance controller")
 		network := createNetworkFixture(ctx, usersGroup, "")
 		templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-		adminInstances := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
-		createdInstance, err := adminInstances.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
-			Object: publicv1.ComputeInstance_builder{
-				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
-				Spec: publicv1.ComputeInstanceSpec_builder{
-					Template: publicv1.ComputeInstanceTemplateReference_builder{
+		adminInstances := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn())
+		privateAttachment := privatev1.ComputeNetworkAttachment_builder{
+			Subnet: privatev1.SubnetLocalReference_builder{Id: network.subnetID}.Build(),
+		}.Build()
+		if network.securityGroupID != "" {
+			privateAttachment.SetSecurityGroups([]*privatev1.SecurityGroupLocalReference{
+				privatev1.SecurityGroupLocalReference_builder{Id: network.securityGroupID}.Build(),
+			})
+		}
+		createdInstance, err := adminInstances.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+			Object: privatev1.ComputeInstance_builder{
+				Metadata: privatev1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					Template: privatev1.ComputeInstanceTemplateReference_builder{
 						Id: templateID, Tenant: auth.SharedTenant,
 					}.Build(),
-					NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
-					SshKey: publicv1.SecretReference_builder{
+					NetworkAttachments: []*privatev1.ComputeNetworkAttachment{privateAttachment},
+					SshKey: privatev1.SecretReference_builder{
 						Id: ownerSecret.GetId(), Name: name, Project: auth.SystemProjectName,
 					}.Build(),
 				}.Build(),
@@ -187,8 +195,11 @@ var _ = Describe("Protected tenant system Secrets", Label("secrets", "ssh-keys",
 					Metadata: publicv1.Metadata_builder{
 						Labels: map[string]string{"protected-secret-update": "preserve"},
 					}.Build(),
+					Spec: publicv1.ComputeInstanceSpec_builder{
+						SshKey: publicv1.SecretReference_builder{}.Build(),
+					}.Build(),
 				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels", "spec.ssh_key"}},
 			}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		storedInstance, err := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn()).Get(ctx,

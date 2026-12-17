@@ -347,6 +347,11 @@ func (s *PrivateBareMetalInstancesServer) Create(ctx context.Context, request *p
 // published Catalog Item or a direct Template, applies Catalog rules and Template defaults,
 // then checks the resulting image, network, and other required inputs.
 func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.BareMetalInstance) (warnings []string, err error) {
+	inheritedCluster, err := s.lockCaaSWorkerClusterForCreate(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
+
 	template, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return nil, err
@@ -357,28 +362,12 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err = s.validateAndResolveUserDataSecret(ctx, candidate.GetSpec(), true); err != nil {
 		return
 	}
-	if err = s.validateAndResolveSshKey(ctx, candidate); err != nil {
+	if err = s.validateAndResolveSshKeyFromCluster(ctx, candidate, inheritedCluster); err != nil {
 		return
 	}
 
 	if err = s.validateSpec(candidate); err != nil {
 		return
-	}
-	// A CaaS worker create must acquire its owning Cluster row before any
-	// network-attachment resolution can lock the Subnet. Cluster deletion uses
-	// the same Cluster -> Subnet order; keeping it here prevents the inverse
-	// worker-create order from deadlocking teardown.
-	if clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]; clusterID != "" {
-		if !auth.IsControllerServiceAccount(ctx) {
-			return nil, grpcstatus.Error(grpccodes.InvalidArgument,
-				"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
-		}
-		if _, err = lockRecord(ctx, s.clustersDao, clusterID); err != nil {
-			if grpcstatus.Code(err) == grpccodes.NotFound {
-				return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
-			}
-			return nil, err
-		}
 	}
 	ref := candidate.GetSpec().GetInstanceType()
 	if ref == nil {
@@ -464,6 +453,34 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	}
 
 	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "disk_image is mandatory")
+}
+
+func (s *PrivateBareMetalInstancesServer) lockCaaSWorkerClusterForCreate(
+	ctx context.Context,
+	candidate *privatev1.BareMetalInstance,
+) (*privatev1.Cluster, error) {
+	clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+	if clusterID == "" {
+		return nil, nil
+	}
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
+	}
+	// Cluster rows must be locked before Secrets or Subnets, matching deletion's
+	// resource order while validating trusted worker inheritance.
+	cluster, err := lockRecord(ctx, s.clustersDao, clusterID)
+	if err != nil {
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
+		}
+		return nil, err
+	}
+	if candidate.GetMetadata().GetTenant() == "" ||
+		cluster.GetMetadata().GetTenant() != candidate.GetMetadata().GetTenant() {
+		return nil, grpcstatus.Error(grpccodes.NotFound, "Cluster does not exist in the BareMetalInstance tenant")
+	}
+	return cluster, nil
 }
 
 // validateAttachmentSecurityGroups resolves and validates the SecurityGroups of
@@ -593,7 +610,34 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 	ctx context.Context,
 	bmi *privatev1.BareMetalInstance,
 ) error {
+	return s.validateAndResolveSshKeyFromCluster(ctx, bmi, nil)
+}
+
+func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromCluster(
+	ctx context.Context,
+	bmi *privatev1.BareMetalInstance,
+	inheritedCluster *privatev1.Cluster,
+) error {
 	if bmi == nil {
+		return nil
+	}
+	if inheritedCluster != nil {
+		resolved, err := resolveTenantScopedSSHKeyInheritedFromCluster(
+			ctx,
+			s.logger,
+			s.secretsDao,
+			s.secretStore,
+			bmi.GetMetadata().GetTenant(),
+			bmi.GetSpec().GetSshKey(),
+			"spec.ssh_key",
+			inheritedCluster,
+		)
+		if err != nil {
+			return err
+		}
+		if resolved != nil {
+			bmi.GetSpec().SetSshKey(resolved.reference)
+		}
 		return nil
 	}
 	canonical, err := resolveAndCanonicalizeSSHKeyReference(

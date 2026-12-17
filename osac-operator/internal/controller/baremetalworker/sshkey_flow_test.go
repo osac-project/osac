@@ -197,6 +197,16 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				"the worker create must identify its owning Cluster so Fulfillment validates it")
 		})
 
+		It("rejects a worker tenant that differs from the stored Cluster tenant", func() {
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id", Name: "key-name", Project: "system"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+
+			_, err := r.buildBMICreateRequest(co, "another-tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).To(MatchError(ContainSubstring("does not belong to tenant")))
+		})
+
 		It("omits the reference when the Cluster has none", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 

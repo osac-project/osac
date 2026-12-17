@@ -162,32 +162,83 @@ func resolveTenantScopedSSHKey(
 	if reference == nil {
 		return nil, nil
 	}
+	return resolveTenantScopedSSHKeyWithAuthorization(
+		ctx, logger, secretsDao, secretStore, tenant, reference, field,
+		func() error {
+			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, reference.GetProject())
+		},
+	)
+}
+
+func resolveTenantScopedSSHKeyInheritedFromCluster(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	tenant string,
+	reference *privatev1.SecretReference,
+	field string,
+	cluster *privatev1.Cluster,
+) (*resolvedTenantSSHKey, error) {
+	if !auth.IsControllerServiceAccount(ctx) || cluster == nil ||
+		cluster.GetMetadata().GetTenant() != tenant ||
+		!proto.Equal(reference, cluster.GetSpec().GetSshKey()) {
+		return nil, grpcstatus.Error(grpccodes.PermissionDenied,
+			"controller SSH key must match the stored Cluster reference in the same tenant")
+	}
+	if reference == nil {
+		return nil, nil
+	}
+	return resolveTenantScopedSSHKeyWithAuthorization(
+		ctx, logger, secretsDao, secretStore, tenant, reference, field, func() error { return nil },
+	)
+}
+
+func resolveSSHKeySecretMetadata(
+	ctx context.Context,
+	tenant string,
+	reference *privatev1.SecretReference,
+	field string,
+	authorizeProtected func() error,
+	lookup func() (*privatev1.Secret, error),
+) (*privatev1.Secret, error) {
 	if err := validateTenantScopedSSHKeyReference(reference, tenant); err != nil {
 		return nil, err
 	}
-	if err := authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, reference.GetProject()); err != nil {
+	if err := authorizeProtected(); err != nil {
 		return nil, err
 	}
-
-	secret, err := resolveResourceInScope(
-		ctx,
-		secretsDao,
-		referenceScope{tenant: tenant, project: reference.GetProject()},
-		reference.GetId(),
-		reference.GetName(),
-		"secret",
-		"",
-		grpccodes.NotFound,
-	)
+	secret, err := lookup()
 	if err != nil {
 		return nil, err
 	}
 	if err := validateResolvedSecretLifecycleAndType(
-		secret,
-		refKey(reference),
-		field,
-		privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+		secret, refKey(reference), field, privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 	); err != nil {
+		return nil, err
+	}
+	return secret, nil
+}
+
+func resolveTenantScopedSSHKeyWithAuthorization(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	tenant string,
+	reference *privatev1.SecretReference,
+	field string,
+	authorizeProtected func() error,
+) (*resolvedTenantSSHKey, error) {
+	secret, err := resolveSSHKeySecretMetadata(
+		ctx, tenant, reference, field, authorizeProtected, func() (*privatev1.Secret, error) {
+			return resolveResourceInScope(
+				ctx, secretsDao, referenceScope{tenant: tenant, project: reference.GetProject()},
+				reference.GetId(), reference.GetName(), "secret", "", grpccodes.NotFound,
+			)
+		},
+	)
+	if err != nil {
 		return nil, err
 	}
 

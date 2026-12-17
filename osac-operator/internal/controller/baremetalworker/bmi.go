@@ -127,6 +127,9 @@ func (r *Reconciler) buildBMICreateRequest(
 	co *v1alpha1.ClusterOrder, tenant string, cluster *privatev1.Cluster, nodeSet v1alpha1.NodeRequest,
 	workerName string, image *privatev1.DiskImageReference, ignitionRaw string,
 ) (*privatev1.BareMetalInstance, error) {
+	if tenant == "" || cluster.GetMetadata().GetTenant() != tenant {
+		return nil, fmt.Errorf("stored Cluster does not belong to tenant %q", tenant)
+	}
 	labels := map[string]string{clusterOrderLabel: co.Name}
 	annotations := map[string]string{
 		ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name),

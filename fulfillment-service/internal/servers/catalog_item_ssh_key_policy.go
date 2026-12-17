@@ -49,35 +49,29 @@ func validateCatalogItemSSHKeyPolicy(
 		if ref == nil {
 			return nil, nil
 		}
-		if err := validateTenantScopedSSHKeyReference(ref, scope.tenant); err != nil {
-			return nil, err
-		}
-		if err := authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject()); err != nil {
-			return nil, err
-		}
-		resolved, resolveErr := resolveLockedResourceInScope(
-			ctx,
-			secretsDao,
-			referenceScope{tenant: scope.tenant, project: ref.GetProject()},
-			ref.GetId(),
-			ref.GetName(),
-			"secret",
-			" in fields.ssh_key",
-			grpccodes.NotFound,
+		resolved, resolveErr := resolveSSHKeySecretMetadata(
+			ctx, scope.tenant, ref, "fields.ssh_key",
+			func() error {
+				return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject())
+			},
+			func() (*privatev1.Secret, error) {
+				return resolveLockedResourceInScope(
+					ctx,
+					secretsDao,
+					referenceScope{tenant: scope.tenant, project: ref.GetProject()},
+					ref.GetId(),
+					ref.GetName(),
+					"secret",
+					" in fields.ssh_key",
+					grpccodes.NotFound,
+				)
+			},
 		)
 		if resolveErr != nil {
 			if grpcstatus.Code(resolveErr) == grpccodes.NotFound {
 				return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
 			}
 			return nil, resolveErr
-		}
-		if err := validateResolvedSecretLifecycleAndType(
-			resolved,
-			refKey(ref),
-			"fields.ssh_key",
-			privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-		); err != nil {
-			return nil, err
 		}
 		return canonicalSSHKeySecretReference(resolved), nil
 	}

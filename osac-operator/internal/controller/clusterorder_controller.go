@@ -23,10 +23,12 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -98,8 +100,13 @@ type ClusterOrderReconciler struct {
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
-	SecretsClient SecretsClient
+	SecretsClient clusterOrderSSHKeySecretsClient
 	now           func() time.Time
+}
+
+type clusterOrderSSHKeySecretsClient interface {
+	List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error)
+	Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error)
 }
 
 const (
@@ -1782,6 +1789,8 @@ func (r *ClusterOrderReconciler) handleProvisioning(ctx context.Context, instanc
 // retry loop; this delay only prevents a hot loop.
 const sshKeyResolutionRetry = time.Minute
 
+const sshKeySystemProjectName = "system"
+
 // prepareSSHKeyLaunch resolves the Cluster's registered SSH-key Secret only
 // when a new provisioning job is about to be launched. The resolved material
 // is supplied as a trigger-only AAP variable and never persisted. A nil or
@@ -1790,27 +1799,103 @@ const sshKeyResolutionRetry = time.Minute
 // condition; the message identifies the Secret by ID only.
 func (r *ClusterOrderReconciler) prepareSSHKeyLaunch(ctx context.Context, instance *v1alpha1.ClusterOrder) provisioning.PrepareTriggerFunc {
 	return func() (map[string]any, bool, time.Duration) {
-		ref := instance.Spec.SSHKey
-		if ref == nil || ref.ID == "" {
+		orderReference := instance.Spec.SSHKey
+		if orderReference == nil || orderReference.ID == "" {
 			return nil, true, 0
 		}
 		if r.SecretsClient == nil {
 			r.setSSHKeyResolutionPending(instance, "ssh key secret resolution is not configured")
 			return nil, false, sshKeyResolutionRetry
 		}
-		response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.ID}.Build())
+		cluster, err := r.lookupFulfillmentCluster(ctx, instance, nil)
+		if err != nil {
+			r.setSSHKeyResolutionPending(instance, fmt.Sprintf("failed to load the owning Cluster: %v", err))
+			return nil, false, sshKeyResolutionRetry
+		}
+		if cluster == nil {
+			r.setSSHKeyResolutionPending(instance, "the owning Cluster is unavailable")
+			return nil, false, sshKeyResolutionRetry
+		}
+		if cluster.GetId() != instance.GetLabels()[osacClusterOrderIDLabel] {
+			r.setSSHKeyResolutionPending(instance, "the resolved Cluster does not match the ClusterOrder owner")
+			return nil, false, sshKeyResolutionRetry
+		}
+		tenant := instance.GetAnnotations()[networktask.TenantAnnotation]
+		clusterMetadata := cluster.GetMetadata()
+		if tenant == "" || clusterMetadata.GetTenant() != tenant {
+			r.setSSHKeyResolutionPending(instance, "the owning Cluster does not belong to the ClusterOrder tenant")
+			return nil, false, sshKeyResolutionRetry
+		}
+		ref := cluster.GetSpec().GetSshKey()
+		if ref == nil || ref.GetId() == "" || ref.GetId() != orderReference.ID {
+			r.setSSHKeyResolutionPending(instance, "the ClusterOrder SSH key does not match the stored Cluster reference")
+			return nil, false, sshKeyResolutionRetry
+		}
+		secret, err := r.resolveClusterOrderSSHKey(ctx, tenant, ref)
 		if err != nil {
 			r.setSSHKeyResolutionPending(instance, err.Error())
 			return nil, false, sshKeyResolutionRetry
 		}
-		key := string(response.GetObject().GetData()["public_key"])
+		key := string(secret.GetData()["public_key"])
 		if key == "" {
 			r.setSSHKeyResolutionPending(instance,
-				fmt.Sprintf("SSH key Secret %q has no public_key data", ref.ID))
+				fmt.Sprintf("SSH key Secret %q has no public_key data", ref.GetId()))
 			return nil, false, sshKeyResolutionRetry
 		}
 		return map[string]any{"ssh_public_key": key}, true, 0
 	}
+}
+
+func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
+	ctx context.Context,
+	tenant string,
+	reference *privatev1.SecretReference,
+) (*privatev1.Secret, error) {
+	if (reference.GetTenant() != "" && reference.GetTenant() != tenant) || reference.GetShared() {
+		return nil, fmt.Errorf("SSH key Secret %q does not select the Cluster tenant", reference.GetId())
+	}
+	project := reference.GetProject()
+	protected := project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
+	id := reference.GetId()
+	if protected {
+		if reference.GetName() == "" {
+			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", id)
+		}
+		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
+			tenant, project, reference.GetName())
+		listed, err := r.SecretsClient.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
+		if err != nil {
+			return nil, fmt.Errorf("failed to list SSH key Secret %q in its owner scope: %w", id, err)
+		}
+		if listed == nil || listed.GetSize() != 1 || listed.GetTotal() != 1 || len(listed.GetItems()) != 1 {
+			return nil, fmt.Errorf("SSH key Secret %q was not found in the Cluster tenant's system project", id)
+		}
+		candidate := listed.GetItems()[0]
+		if candidate.GetId() != id || !matchesClusterSSHKeySecret(candidate, tenant, project, reference.GetName()) {
+			return nil, fmt.Errorf("SSH key Secret %q was not found in the Cluster tenant's system project", id)
+		}
+	}
+	response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
+	if err != nil {
+		return nil, fmt.Errorf("failed to get SSH key Secret %q: %w", id, err)
+	}
+	if response == nil || response.GetObject() == nil {
+		return nil, fmt.Errorf("SSH key Secret %q was not found", id)
+	}
+	secret := response.GetObject()
+	if secret.GetId() != id || !matchesClusterSSHKeySecret(secret, tenant, project, reference.GetName()) {
+		return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", id)
+	}
+	if secret.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
+		return nil, fmt.Errorf("secret %q is not an SSH public key", id)
+	}
+	return secret, nil
+}
+
+func matchesClusterSSHKeySecret(secret *privatev1.Secret, tenant, project, name string) bool {
+	metadata := secret.GetMetadata()
+	return metadata != nil && metadata.GetTenant() == tenant && metadata.GetProject() == project &&
+		(name == "" || metadata.GetName() == name)
 }
 
 // setSSHKeyResolutionPending records a recoverable SSH-key resolution failure

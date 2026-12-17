@@ -83,30 +83,33 @@ func classifySSHKeyResolutionError(err error) *SSHKeyResolutionError {
 	return &SSHKeyResolutionError{Reason: reason, Err: err}
 }
 
-func invalidSSHKeyReference(message string) error {
-	return &SSHKeyResolutionError{
-		Reason: SSHKeyResolutionReasonSecretInvalid,
-		Err:    status.Error(codes.InvalidArgument, message),
-	}
+type protectedSSHKeyScope struct {
+	tenant  string
+	project string
+	name    string
 }
 
-func resolveProtectedSSHKey(
+func matchesProtectedSSHKeyMetadata(secret *privatev1.Secret, scope protectedSSHKeyScope) bool {
+	metadata := secret.GetMetadata()
+	return metadata != nil && metadata.GetTenant() == scope.tenant &&
+		metadata.GetProject() == scope.project && metadata.GetName() == scope.name
+}
+
+func resolveProtectedSSHKeyID(
 	ctx context.Context,
 	secretsClient privatev1.SecretsClient,
 	reference *privatev1.SecretReference,
 	ownerTenant string,
 ) (string, error) {
-	if ownerTenant == "" {
-		return "", invalidSSHKeyReference("SSH key owner tenant is required for system-project references")
-	}
 	if (reference.GetTenant() != "" && reference.GetTenant() != ownerTenant) || reference.GetShared() {
-		return "", invalidSSHKeyReference("SSH key reference must select the consuming resource's tenant")
+		return "", status.Error(codes.InvalidArgument, "SSH key reference must select the consuming resource's tenant")
 	}
 	if reference.GetName() == "" {
-		return "", invalidSSHKeyReference("SSH key system-project reference has no name")
+		return "", status.Error(codes.InvalidArgument, "SSH key system-project reference has no name")
 	}
 
 	project := reference.GetProject()
+	scope := protectedSSHKeyScope{tenant: ownerTenant, project: project, name: reference.GetName()}
 	filter := fmt.Sprintf(
 		"this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
 		ownerTenant,
@@ -115,57 +118,35 @@ func resolveProtectedSSHKey(
 	)
 	listResponse, err := secretsClient.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
 	if err != nil {
-		return "", classifySSHKeyResolutionError(err)
+		return "", err
 	}
 	if listResponse == nil {
-		return "", classifySSHKeyResolutionError(status.Error(codes.Internal, "SSH key Secret List returned no response"))
+		return "", status.Error(codes.Internal, "SSH key Secret List returned no response")
 	}
 	items := listResponse.GetItems()
 	if listResponse.GetSize() != 1 || listResponse.GetTotal() != 1 || len(items) != 1 {
-		return "", classifySSHKeyResolutionError(status.Error(codes.NotFound,
-			"SSH key Secret was not found in the consuming tenant's system project"))
+		return "", status.Error(codes.NotFound,
+			"SSH key Secret was not found in the consuming tenant's system project")
 	}
 	listedSecret := items[0]
-	listedMetadata := listedSecret.GetMetadata()
-	if listedSecret.GetId() == "" || listedMetadata == nil ||
-		listedMetadata.GetTenant() != ownerTenant || listedMetadata.GetProject() != project ||
-		listedMetadata.GetName() != reference.GetName() {
-		return "", classifySSHKeyResolutionError(status.Error(codes.NotFound,
-			"SSH key Secret was not found in the consuming tenant's system project"))
+	if listedSecret.GetId() == "" || !matchesProtectedSSHKeyMetadata(listedSecret, scope) {
+		return "", status.Error(codes.NotFound,
+			"SSH key Secret was not found in the consuming tenant's system project")
 	}
 	if reference.GetId() != "" && reference.GetId() != listedSecret.GetId() {
-		return "", invalidSSHKeyReference("SSH key Secret reference ID and name do not match")
+		return "", status.Error(codes.InvalidArgument, "SSH key Secret reference ID and name do not match")
 	}
-
-	getResponse, err := secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: listedSecret.GetId()}.Build())
-	if err != nil {
-		return "", classifySSHKeyResolutionError(err)
-	}
-	if getResponse == nil || getResponse.GetObject() == nil {
-		return "", classifySSHKeyResolutionError(status.Error(codes.Internal, "SSH key Secret Get returned no object"))
-	}
-	secret := getResponse.GetObject()
-	metadata := secret.GetMetadata()
-	if secret.GetId() != listedSecret.GetId() || metadata == nil ||
-		metadata.GetTenant() != ownerTenant || metadata.GetProject() != project ||
-		metadata.GetName() != reference.GetName() {
-		return "", classifySSHKeyResolutionError(status.Error(codes.NotFound,
-			"SSH key Secret was not found in the consuming tenant's system project"))
-	}
-	return validateResolvedSSHKey(listedSecret.GetId(), secret)
+	return listedSecret.GetId(), nil
 }
 
 func validateResolvedSSHKey(identifier string, secret *privatev1.Secret) (string, error) {
 	if err := sshkey.ValidateSSHKeySecretData(secret.GetType(), secret.GetData()); err != nil {
-		return "", &SSHKeyResolutionError{
-			Reason: SSHKeyResolutionReasonSecretInvalid,
-			Err: status.Errorf(
-				codes.InvalidArgument,
-				"SSH key Secret %q is invalid: %v",
-				identifier,
-				err,
-			),
-		}
+		return "", status.Errorf(
+			codes.InvalidArgument,
+			"SSH key Secret %q is invalid: %v",
+			identifier,
+			err,
+		)
 	}
 	return string(secret.GetData()["public_key"]), nil
 }
@@ -181,28 +162,44 @@ func ResolveSSHKey(
 	if reference == nil {
 		return "", nil
 	}
+	fail := func(err error) (string, error) {
+		return "", classifySSHKeyResolutionError(err)
+	}
 	project := reference.GetProject()
-	if project == auth.SystemProjectName || strings.HasPrefix(project, auth.SystemProjectName+".") {
-		if ownerTenant == "" {
-			return "", invalidSSHKeyReference("SSH key owner tenant is required for system-project references")
+	if (project == auth.SystemProjectName || strings.HasPrefix(project, auth.SystemProjectName+".")) && ownerTenant == "" {
+		return fail(status.Error(codes.InvalidArgument, "SSH key owner tenant is required for system-project references"))
+	}
+	protected := auth.IsInReservedSystemProjectScope(ownerTenant, project)
+	id := reference.GetId()
+	var scope protectedSSHKeyScope
+	if protected {
+		var err error
+		id, err = resolveProtectedSSHKeyID(ctx, secretsClient, reference, ownerTenant)
+		if err != nil {
+			return fail(err)
 		}
-	}
-	if auth.IsInReservedSystemProjectScope(ownerTenant, project) {
-		return resolveProtectedSSHKey(ctx, secretsClient, reference, ownerTenant)
-	}
-	if reference.GetId() == "" {
-		return "", invalidSSHKeyReference("SSH key Secret reference has no id")
+		scope = protectedSSHKeyScope{tenant: ownerTenant, project: project, name: reference.GetName()}
+	} else if id == "" {
+		return fail(status.Error(codes.InvalidArgument, "SSH key Secret reference has no id"))
 	}
 
 	response, err := secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{
-		Id: reference.GetId(),
+		Id: id,
 	}.Build())
 	if err != nil {
-		return "", classifySSHKeyResolutionError(err)
+		return fail(err)
+	}
+	if response == nil || response.GetObject() == nil {
+		return fail(status.Error(codes.Internal, "SSH key Secret Get returned no object"))
 	}
 	secret := response.GetObject()
-	if secret == nil {
-		return "", classifySSHKeyResolutionError(status.Error(codes.Internal, "SSH key Secret Get returned no object"))
+	if protected && (secret.GetId() != id || !matchesProtectedSSHKeyMetadata(secret, scope)) {
+		return fail(status.Error(codes.NotFound,
+			"SSH key Secret was not found in the consuming tenant's system project"))
 	}
-	return validateResolvedSSHKey(reference.GetId(), secret)
+	key, err := validateResolvedSSHKey(id, secret)
+	if err != nil {
+		return fail(err)
+	}
+	return key, nil
 }

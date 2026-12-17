@@ -5,6 +5,7 @@ set -uo pipefail
 
 BASE_SHA="${1:-}"
 GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+PINNED_BREAKING_RULE="FILE"
 if [[ ! "${BASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "**State: INCOMPLETE** — the event did not provide a full base SHA." >> "$GITHUB_STEP_SUMMARY"
   echo "::warning title=advisory-buf-breaking::INCOMPLETE: no explicit base SHA was available."
@@ -19,6 +20,13 @@ if ! fixture_dir=$(mktemp -d); then
 fi
 trap 'rm -rf "${fixture_dir}"' EXIT
 
+breaking_policy_supported() {
+  local config=$1 policy expected
+  policy=$(yq -o=json '.breaking // {}' "${config}" | jq -cS .) || return 1
+  expected=$(jq -cn --arg rule "${PINNED_BREAKING_RULE}" '{use: [$rule]}' | jq -cS .) || return 1
+  [[ "${policy}" == "${expected}" ]]
+}
+
 compare_public_api() (
   local deadline=$1 sha=$2 snapshot side
   local paths=(proto/buf.yaml proto/public)
@@ -32,10 +40,10 @@ compare_public_api() (
   if [[ -f proto/buf.lock ]]; then
     cp proto/buf.lock "${snapshot}/current/proto/" || return 2
   fi
-  # Preserve dependency pins and breaking rules from each side.
+  # Use the same pinned compatibility rule on both sides and in the fixture.
   # The workspace's local plugin supplies lint rules only.
   for side in base current; do
-    yq -i 'del(.lint, .plugins) | .modules |= map(select(.path == "public"))' \
+    PINNED_BREAKING_RULE="${PINNED_BREAKING_RULE}" yq -i 'del(.lint, .plugins) | .modules |= map(select(.path == "public")) | .breaking = {"use": [strenv(PINNED_BREAKING_RULE)]}' \
       "${snapshot}/${side}/proto/buf.yaml" || return 2
     yq -e '.modules | length == 1' "${snapshot}/${side}/proto/buf.yaml" >/dev/null || return 2
   done
@@ -45,13 +53,13 @@ compare_public_api() (
 
 fixture_repo="${fixture_dir}/repo"
 mkdir -p "${fixture_repo}/proto/public"
-cat > "${fixture_repo}/proto/buf.yaml" <<'YAML'
+cat > "${fixture_repo}/proto/buf.yaml" <<YAML
 version: v2
 modules:
   - path: public
 breaking:
   use:
-    - FILE
+    - ${PINNED_BREAKING_RULE}
 YAML
 cat > "${fixture_repo}/proto/public/sample.proto" <<'PROTO'
 syntax = "proto3";
@@ -67,6 +75,21 @@ git -C "${fixture_repo}" add proto
 git -C "${fixture_repo}" commit --quiet -m "fixture baseline"
 fixture_sha=$(git -C "${fixture_repo}" rev-parse HEAD)
 fixture_ok=true
+if ! breaking_policy_supported "${fixture_repo}/proto/buf.yaml"; then
+  fixture_ok=false
+fi
+sed -i 's/- FILE/- PACKAGE/' "${fixture_repo}/proto/buf.yaml"
+if breaking_policy_supported "${fixture_repo}/proto/buf.yaml"; then
+  fixture_ok=false
+fi
+cat > "${fixture_repo}/proto/buf.yaml" <<YAML
+version: v2
+modules:
+  - path: public
+breaking:
+  use:
+    - ${PINNED_BREAKING_RULE}
+YAML
 if ! (cd "${fixture_repo}" && compare_public_api 1m "${fixture_sha}") > "${fixture_dir}/clean.json" 2>&1; then
   fixture_ok=false
 fi
@@ -80,11 +103,22 @@ echo "Buf clean fixture output:"
 cat "${fixture_dir}/clean.json"
 echo "Buf known-bad fixture output:"
 cat "${fixture_dir}/bad.json"
+if [[ "${fixture_ok}" == true ]]; then
+  echo "Buf policy fixture: pinned FILE policy accepted; changed PACKAGE policy rejected."
+else
+  echo "Buf policy fixture: pinned policy enforcement did not behave as expected."
+fi
 if [[ "${fixture_ok}" != true ]]; then
-  echo "**Fixture state: INCOMPLETE** — Buf did not accept the clean sample and flag the intentional field type change." >> "$GITHUB_STEP_SUMMARY"
+  echo "**Fixture state: INCOMPLETE** — check the pinned FILE policy assertion and clean/breaking sample behavior." >> "$GITHUB_STEP_SUMMARY"
   echo "::warning title=advisory-buf-breaking::INCOMPLETE: fixture behavior was not verified."
 else
-  echo "**Fixture state: verified** — clean sample accepted; intentional field type change detected." >> "$GITHUB_STEP_SUMMARY"
+  echo "**Fixture state: verified** — pinned FILE policy accepted, PACKAGE policy change rejected, clean sample accepted, and intentional field type change detected." >> "$GITHUB_STEP_SUMMARY"
+fi
+
+if ! breaking_policy_supported proto/buf.yaml; then
+  echo "**State: UNVERIFIED** — proto/buf.yaml changes the pinned FILE compatibility policy; no clean result is claimed." >> "$GITHUB_STEP_SUMMARY"
+  echo "::warning title=advisory-buf-breaking::UNVERIFIED: proposed Buf breaking policy differs from pinned FILE policy."
+  exit 0
 fi
 
 echo "Comparing public protobuf API against ${BASE_SHA}."

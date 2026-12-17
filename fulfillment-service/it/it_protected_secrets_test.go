@@ -1,0 +1,246 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package it
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	kuberneteslabels "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+)
+
+var _ = Describe("Protected tenant system Secrets", Label("secrets", "ssh-keys", "area:core"), func() {
+	It("isolates same-name keys and resolves the consuming tenant's key", func(ctx context.Context) {
+		controllerTokenSource, err := tool.makeControllerTokenSource()
+		Expect(err).NotTo(HaveOccurred())
+		controllerHTTP := tool.makeHttpClient(internalServiceAddr, controllerTokenSource)
+		DeferCleanup(controllerHTTP.CloseIdleConnections)
+
+		name := "protected-ssh-key-" + uuid.New()[24:32]
+		ownerKey := protectedSSHKeyWithComment("users-owner")
+		otherTenantKey := protectedSSHKeyWithComment("development-owner")
+		updatedOwnerKey := protectedSSHKeyWithComment("users-owner-updated")
+		deletedSecretIDs := make(map[string]bool)
+
+		createSecret := func(tenant string, value string) *privatev1.Secret {
+			GinkgoHelper()
+			created := &privatev1.Secret{}
+			requestProtectedSecretREST(ctx, controllerHTTP, http.MethodPost, "/api/private/v1/secrets",
+				privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: name, Tenant: tenant, Project: auth.SystemProjectName,
+					}.Build(),
+					Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data: map[string][]byte{"public_key": []byte(value)},
+				}.Build(), created, http.StatusOK)
+			Expect(created.GetId()).NotTo(BeEmpty())
+			Expect(created.GetMetadata().GetTenant()).To(Equal(tenant))
+			Expect(created.GetMetadata().GetProject()).To(Equal(auth.SystemProjectName))
+			DeferCleanup(func(cleanupCtx SpecContext) {
+				if deletedSecretIDs[created.GetId()] {
+					return
+				}
+				deleted := &privatev1.Secret{}
+				requestProtectedSecretREST(cleanupCtx, controllerHTTP, http.MethodDelete,
+					"/api/private/v1/secrets/"+created.GetId(), nil, deleted, http.StatusOK)
+			})
+			return created
+		}
+
+		ownerSecret := createSecret(usersGroup, ownerKey)
+		otherSecret := createSecret("development", otherTenantKey)
+		Expect(ownerSecret.GetId()).NotTo(Equal(otherSecret.GetId()))
+
+		listByOwner := func(tenant string) *privatev1.SecretsListResponse {
+			GinkgoHelper()
+			filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
+				tenant, auth.SystemProjectName, name)
+			query := url.Values{"filter": []string{filter}}
+			listed := &privatev1.SecretsListResponse{}
+			requestProtectedSecretREST(ctx, controllerHTTP, http.MethodGet,
+				"/api/private/v1/secrets?"+query.Encode(), nil, listed, http.StatusOK)
+			Expect(listed.GetSize()).To(Equal(int32(1)))
+			Expect(listed.GetTotal()).To(Equal(int32(1)))
+			Expect(listed.GetItems()).To(HaveLen(1))
+			Expect(listed.GetItems()[0].GetMetadata().GetTenant()).To(Equal(tenant))
+			Expect(listed.GetItems()[0].GetMetadata().GetProject()).To(Equal(auth.SystemProjectName))
+			Expect(listed.GetItems()[0].GetMetadata().GetName()).To(Equal(name))
+			Expect(listed.GetItems()[0].GetData()).To(BeEmpty(), "List must not return Secret values")
+			return listed
+		}
+
+		Expect(listByOwner(usersGroup).GetItems()[0].GetId()).To(Equal(ownerSecret.GetId()))
+		Expect(listByOwner("development").GetItems()[0].GetId()).To(Equal(otherSecret.GetId()))
+
+		getSecret := func(id string) *privatev1.Secret {
+			GinkgoHelper()
+			secret := &privatev1.Secret{}
+			requestProtectedSecretREST(ctx, controllerHTTP, http.MethodGet,
+				"/api/private/v1/secrets/"+id, nil, secret, http.StatusOK)
+			return secret
+		}
+		Expect(getSecret(ownerSecret.GetId()).GetData()).To(HaveKeyWithValue("public_key", []byte(ownerKey)))
+		Expect(getSecret(otherSecret.GetId()).GetData()).To(HaveKeyWithValue("public_key", []byte(otherTenantKey)))
+
+		By("updating one tenant's key without changing the same-name key in the other tenant")
+		updated := &privatev1.Secret{}
+		updatePath := "/api/private/v1/secrets/" + ownerSecret.GetId() + "?updateMask=" +
+			url.QueryEscape("data.public_key")
+		requestProtectedSecretREST(ctx, controllerHTTP, http.MethodPatch, updatePath,
+			privatev1.Secret_builder{
+				Id: ownerSecret.GetId(), Data: map[string][]byte{"public_key": []byte(updatedOwnerKey)},
+			}.Build(), updated, http.StatusOK)
+		Expect(getSecret(ownerSecret.GetId()).GetData()).To(HaveKeyWithValue("public_key", []byte(updatedOwnerKey)))
+		Expect(getSecret(otherSecret.GetId()).GetData()).To(HaveKeyWithValue("public_key", []byte(otherTenantKey)))
+
+		By("hiding protected Secret metadata and values from the public tenant API")
+		publicSecrets := publicv1.NewSecretsClient(tool.ExternalView().UserConn())
+		publicFilter := fmt.Sprintf("this.metadata.name == %q", name)
+		publicList, err := publicSecrets.List(ctx, publicv1.SecretsListRequest_builder{Filter: &publicFilter}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(publicList.GetItems()).To(BeEmpty())
+		for _, secret := range []*privatev1.Secret{ownerSecret, otherSecret} {
+			_, err = publicSecrets.Get(ctx, publicv1.SecretsGetRequest_builder{Id: secret.GetId()}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		}
+
+		By("materializing the protected key through the deployed ComputeInstance controller")
+		network := createNetworkFixture(ctx, usersGroup, "")
+		templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+		adminInstances := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+		createdInstance, err := adminInstances.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+			Object: publicv1.ComputeInstance_builder{
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Spec: publicv1.ComputeInstanceSpec_builder{
+					Template: publicv1.ComputeInstanceTemplateReference_builder{
+						Id: templateID, Tenant: auth.SharedTenant,
+					}.Build(),
+					NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
+					SshKey: publicv1.SecretReference_builder{
+						Id: ownerSecret.GetId(), Name: name, Project: auth.SystemProjectName,
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		instanceID := createdInstance.GetObject().GetId()
+		deferComputeInstanceDeletion(instanceID, tool.ExternalView().AdminConn())
+
+		Eventually(func(g Gomega) {
+			instances := &osacv1alpha1.ComputeInstanceList{}
+			g.Expect(tool.KubeClient().List(ctx, instances, client.InNamespace(hubNamespace),
+				client.MatchingLabels{kuberneteslabels.ComputeInstanceUuid: instanceID})).To(Succeed())
+			if len(instances.Items) != 1 {
+				g.Expect(instances.Items).To(HaveLen(1))
+				return
+			}
+			g.Expect(instances.Items[0].Spec.SSHKey).To(Equal(updatedOwnerKey))
+		}, 3*time.Minute, time.Second).Should(Succeed())
+
+		publicInstance, err := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()).Get(ctx,
+			publicv1.ComputeInstancesGetRequest_builder{Id: instanceID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		if reference := publicInstance.GetObject().GetSpec().GetSshKey(); reference != nil {
+			Expect(reference.GetId()).To(BeEmpty())
+			Expect(reference.GetName()).To(BeEmpty())
+			Expect(reference.GetProject()).To(BeEmpty())
+			Expect(reference.GetTenant()).To(BeEmpty())
+		}
+		_, err = publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()).Update(ctx,
+			publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id: instanceID,
+					Metadata: publicv1.Metadata_builder{
+						Labels: map[string]string{"protected-secret-update": "preserve"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		storedInstance, err := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn()).Get(ctx,
+			privatev1.ComputeInstancesGetRequest_builder{Id: instanceID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(storedInstance.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(ownerSecret.GetId()))
+		Expect(storedInstance.GetObject().GetSpec().GetSshKey().GetProject()).To(Equal(auth.SystemProjectName))
+
+		By("deleting the owner Secret without affecting the same-name Secret in the other tenant")
+		deleted := &privatev1.Secret{}
+		requestProtectedSecretREST(ctx, controllerHTTP, http.MethodDelete,
+			"/api/private/v1/secrets/"+ownerSecret.GetId(), nil, deleted, http.StatusOK)
+		deletedSecretIDs[ownerSecret.GetId()] = true
+		Expect(listByOwner("development").GetItems()[0].GetId()).To(Equal(otherSecret.GetId()))
+		Expect(getSecret(otherSecret.GetId()).GetData()).To(HaveKeyWithValue("public_key", []byte(otherTenantKey)))
+	})
+})
+
+func requestProtectedSecretREST(
+	ctx context.Context,
+	client *http.Client,
+	method, path string,
+	requestMessage proto.Message,
+	responseMessage proto.Message,
+	wantStatus int,
+) {
+	GinkgoHelper()
+	var body io.Reader
+	if requestMessage != nil {
+		encoded, err := protojson.Marshal(requestMessage)
+		Expect(err).NotTo(HaveOccurred())
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, path, body)
+	Expect(err).NotTo(HaveOccurred())
+	if requestMessage != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := client.Do(request)
+	Expect(err).NotTo(HaveOccurred())
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(response.StatusCode).To(Equal(wantStatus),
+		"private Secret REST %s %s returned HTTP %d with %d response bytes",
+		method, strings.Split(path, "?")[0], response.StatusCode, len(responseBody))
+	if responseMessage != nil {
+		Expect(protojson.Unmarshal(responseBody, responseMessage)).To(Succeed())
+	}
+}
+
+func protectedSSHKeyWithComment(comment string) string {
+	key := strings.Fields(catalogItemFixtureSSHPublicKey)
+	return fmt.Sprintf("%s %s %s", key[0], key[1], comment)
+}

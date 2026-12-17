@@ -22,6 +22,7 @@ from typing import Any
 
 import yaml
 from installer_profile_renders import profile_renders
+from yaml_input_preflight import preflight_manifest_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "osac-installer"
@@ -465,6 +466,26 @@ def run_fixtures(
 ) -> dict[str, bool]:
     statuses: dict[str, bool] = {}
     fixture_root = scratch / "fixtures"
+    with tempfile.TemporaryDirectory(prefix="advisory-yaml-preflight-fixture-") as temp:
+        fixture_dir = Path(temp)
+        write_fixture(
+            fixture_dir,
+            "duplicate.yaml",
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: first\n  name: overwritten\n",
+        )
+        duplicate_files, duplicate_issues = preflight_manifest_tree(fixture_dir)
+    duplicate_rejected = duplicate_files == 1 and any(
+        "duplicate YAML key 'name'" in issue for issue in duplicate_issues
+    )
+    print_output("Duplicate YAML key preflight fixture", "\n".join(duplicate_issues) or "no duplicate key detected")
+    statuses["duplicate YAML keys"] = duplicate_rejected
+    report.add(
+        "Duplicate YAML key preflight fixture",
+        "clean" if duplicate_rejected else "incomplete",
+        "duplicate key rejected before schema or workload scanners"
+        if duplicate_rejected
+        else "shared preflight did not reject the duplicate-key fixture",
+    )
 
     if helm:
         started = time.monotonic()
@@ -625,6 +646,7 @@ def report_kubeconform(
     handoff_gvks: tuple[str, ...] = (),
     fallback_schemas: tuple[str, ...] = (),
     inputs_complete: bool = True,
+    input_preflight_complete: bool = True,
     fixtures_complete: bool = True,
 ) -> None:
     started = time.monotonic()
@@ -687,11 +709,13 @@ def report_kubeconform(
             detail = (
                 f"{summary['valid']} valid; no invalid resources or schema errors; {len(expected_skipped)} handoff(s)"
             )
-        if not inputs_complete or not fixtures_complete:
+        if not inputs_complete or not input_preflight_complete or not fixtures_complete:
             state = "incomplete"
             reasons = []
             if not inputs_complete:
                 reasons.append("one or more expected Helm renders are missing")
+            if not input_preflight_complete:
+                reasons.append("one or more rendered YAML files failed the shared duplicate-key/parse preflight")
             if not fixtures_complete:
                 reasons.append("a known-clean/known-bad schema fixture did not verify")
             detail = f"PARTIAL/UNVERIFIED; underlying result: {detail}; " + "; ".join(reasons)
@@ -763,6 +787,15 @@ def render_and_validate(
 
     installer_ok = render_installer(helm, manifests)
     renders_ok = renders_ok and installer_ok
+    preflight_files, preflight_issues = preflight_manifest_tree(manifests)
+    for issue in preflight_issues:
+        print(f"Rendered YAML preflight: {issue}", flush=True)
+    input_preflight_complete = preflight_files > 0 and not preflight_issues
+    report.add(
+        "Rendered YAML input preflight",
+        "clean" if input_preflight_complete else "incomplete",
+        f"checked {preflight_files} YAML/JSON file(s); {len(preflight_issues)} malformed or duplicate-key issue(s)",
+    )
     component_files, component_objects = count_manifest_objects(component_manifests)
     all_files, all_objects = count_manifest_objects(manifests)
     report.add(
@@ -786,7 +819,11 @@ def render_and_validate(
             report,
             handoff_gvks=KUBERNETES_HANDOFF_GVKS,
             inputs_complete=renders_ok,
-            fixtures_complete=all(fixture_status.get(key, False) for key in ("Kubernetes", "CRD", "handoff")),
+            input_preflight_complete=input_preflight_complete,
+            fixtures_complete=all(
+                fixture_status.get(key, False)
+                for key in ("Kubernetes", "CRD", "handoff", "duplicate YAML keys")
+            ),
         )
         if openshift_schema:
             report_kubeconform(
@@ -799,8 +836,10 @@ def render_and_validate(
                 report,
                 fallback_schemas=(OPENSHIFT_KUBERNETES_FALLBACK_SCHEMA,),
                 inputs_complete=renders_ok,
+                input_preflight_complete=input_preflight_complete,
                 fixtures_complete=all(
-                    fixture_status.get(key, False) for key in ("OpenShift", "OpenShift Kubernetes fallback")
+                    fixture_status.get(key, False)
+                    for key in ("OpenShift", "OpenShift Kubernetes fallback", "duplicate YAML keys")
                 ),
             )
         else:

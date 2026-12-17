@@ -41,7 +41,14 @@ if (!/^[0-9]+$/.test(testInstance)) {
   throw new Error('OSAC_E2E_INSTANCE must be a non-negative integer.');
 }
 
-const ownershipFile = path.join(tmpdir(), `osac-provisioning-vm-ownership-${testInstance}.json`);
+/**
+ * Resolved per call so a test can point every read, write and removal at its own
+ * store. Without the override the helper tests would rewrite and delete the
+ * record a real run keeps for its teardown.
+ */
+const ownershipFile = (): string =>
+  process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE ??
+  path.join(tmpdir(), `osac-provisioning-vm-ownership-${testInstance}.json`);
 
 const isOwnership = (value: unknown): value is ProvisioningVmOwnership => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -62,7 +69,7 @@ const isOwnership = (value: unknown): value is ProvisioningVmOwnership => {
 export const writeProvisioningVmOwnership = async (
   ownership: ProvisioningVmOwnership,
 ): Promise<void> => {
-  await writeFile(ownershipFile, `${JSON.stringify(ownership)}\n`, {
+  await writeFile(ownershipFile(), `${JSON.stringify(ownership)}\n`, {
     encoding: 'utf8',
     mode: 0o600,
   });
@@ -73,9 +80,9 @@ export const readProvisioningVmOwnership = async (): Promise<
   ProvisioningVmOwnership | undefined
 > => {
   try {
-    const value: unknown = JSON.parse(await readFile(ownershipFile, 'utf8'));
+    const value: unknown = JSON.parse(await readFile(ownershipFile(), 'utf8'));
     if (!isOwnership(value)) {
-      throw new Error(`Invalid provisioning VM ownership state in ${ownershipFile}.`);
+      throw new Error(`Invalid provisioning VM ownership state in ${ownershipFile()}.`);
     }
     return value;
   } catch (error) {
@@ -87,7 +94,7 @@ export const readProvisioningVmOwnership = async (): Promise<
 };
 
 export const removeProvisioningVmOwnership = (): Promise<void> =>
-  rm(ownershipFile, { force: true });
+  rm(ownershipFile(), { force: true });
 
 /** Report whether the instance the tenant holds is the one this run created. */
 export const isOwnedProvisioningVm = (

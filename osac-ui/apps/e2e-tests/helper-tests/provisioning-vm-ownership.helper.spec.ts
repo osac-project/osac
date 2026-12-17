@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -35,17 +38,22 @@ const ownership: ProvisioningVmOwnership = {
 
 const inheritedCliPath = process.env.OSAC_CLI_PATH;
 const inheritedCliConfig = process.env.OSAC_CLI_CONFIG;
+const inheritedOwnershipFile = process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE;
+
+// Each test writes to its own store, so the helper suite can never rewrite or
+// delete the record a real run keeps for its teardown.
+let ownershipDirectory = '';
 
 test.beforeEach(async () => {
   delete process.env.OSAC_CLI_CONFIG;
   delete process.env.OSAC_CLI_TEST_OUTPUT;
   delete process.env.OSAC_CLI_TEST_FAIL;
   process.env.OSAC_CLI_PATH = fileURLToPath(new URL('./mock-osac.sh', import.meta.url));
-  await removeProvisioningVmOwnership();
+  ownershipDirectory = await mkdtemp(path.join(tmpdir(), 'osac-ownership-helper-'));
+  process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE = path.join(ownershipDirectory, 'ownership.json');
 });
 
 test.afterEach(async () => {
-  await removeProvisioningVmOwnership();
   if (inheritedCliPath === undefined) {
     delete process.env.OSAC_CLI_PATH;
   } else {
@@ -54,8 +62,17 @@ test.afterEach(async () => {
   if (inheritedCliConfig !== undefined) {
     process.env.OSAC_CLI_CONFIG = inheritedCliConfig;
   }
+  if (inheritedOwnershipFile === undefined) {
+    delete process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE;
+  } else {
+    process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE = inheritedOwnershipFile;
+  }
   delete process.env.OSAC_CLI_TEST_OUTPUT;
   delete process.env.OSAC_CLI_TEST_FAIL;
+  if (ownershipDirectory) {
+    await rm(ownershipDirectory, { force: true, recursive: true });
+    ownershipDirectory = '';
+  }
 });
 
 test('records and clears the instance the run created', async () => {

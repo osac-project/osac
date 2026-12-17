@@ -178,7 +178,11 @@ spec:
         - --idp-url={{ $idpUrl }}
         - --idp-client-id-file=/etc/fulfillment-controller/idp/client-id
         - --idp-client-secret-file=/etc/fulfillment-controller/idp/client-secret
+        {{- if eq .Values.ingress.driver "gatewayapi" }}
+        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
+        {{- end }}
         - --grpc-keep-alive=5m
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-controller/tls/tls.crt

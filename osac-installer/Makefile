@@ -234,8 +234,11 @@ GATEWAY_CLASS_NAME ?= openshift-default
 # input-validation gate: the driver is ALWAYS passed so an instance-values
 # overlay cannot silently select a different one than the installer acts on
 # (the bridge only runs for INGRESS_DRIVER=gatewayapi). The Gateway identity
-# is set together with a gatewayapi selection, from these variables only.
-INGRESS_DRIVER_HELM_ARGS := --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+# is set together with a gatewayapi selection, from these variables only --
+# once under service.ingress.gatewayapi (the fulfillment subchart) and once
+# under global.gatewayapi (the UI subchart, which cannot see the service
+# subchart's values).
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
 # Exact comparison, not filter: filter of an empty value returns an empty
 # string that compares equal to it, and a multiword value matches both
 # words, so both slipped through to --set service.ingress.driver=.

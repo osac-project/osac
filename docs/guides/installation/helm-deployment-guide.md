@@ -766,8 +766,11 @@ The default ingress driver is the bundled Envoy proxy. As an alternative,
 `INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
 Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
 `openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
-to the Gateway's Service. OpenShift only — on Kind/dev the Envoy Gateway
-above stays.
+to the Gateway's Service. Internal callers (the fulfillment controller,
+REST gateway, MCP server and UI proxy) dial the Gateway's own Service
+directly (OSAC-9197) — the CIO reconciles its endpoints on Pod
+replacement, so those callers need no bridge. OpenShift only — on Kind/dev
+the Envoy Gateway above stays.
 
 Prerequisites beyond the usual `oc`, Helm and git:
 

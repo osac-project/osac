@@ -9,7 +9,7 @@
     hosted_cluster_name: test
     hosted_cluster_namespace: test-work
     hosted_cluster_default_cluster_order_label:
-      osac.openshift.io/clusterorder: test
+      osac.openshift.io/cluster-order: test
     hosted_cluster_node_requests:
       - nodeSet: compute
         numberOfNodes: 2
@@ -43,8 +43,8 @@
           - nodepool_definitions[1].metadata.labels['osac.openshift.io/instance_type'] == 'bm.large'
           - nodepool_definitions[0].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/node-set'] == 'compute'
           - nodepool_definitions[1].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/node-set'] == 'batch'
-          - nodepool_definitions[0].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/clusterorder'] == 'test'
-          - nodepool_definitions[1].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/clusterorder'] == 'test'
+          - nodepool_definitions[0].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/cluster-order'] == 'test'
+          - nodepool_definitions[1].spec.platform.agent.agentLabelSelector.matchLabels['osac.openshift.io/cluster-order'] == 'test'
 
     - name: Reset definitions before independently scaling compute
       ansible.builtin.set_fact:

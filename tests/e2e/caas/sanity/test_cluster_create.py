@@ -267,7 +267,7 @@ def _assert_guest_workers_ready(
             (
                 item
                 for item in node_pools
-                if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+                if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
                 and item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/node-set") == worker_node_set
             ),
             None,
@@ -304,7 +304,7 @@ def _assert_guest_workers_ready(
     assert "osac.openshift.io/resource_class" not in labels
     selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
     assert selector.get("matchLabels", {}) == {
-        "osac.openshift.io/clusterorder": co_name,
+        "osac.openshift.io/cluster-order": co_name,
         "osac.openshift.io/node-set": worker_node_set,
     }
 
@@ -918,7 +918,7 @@ def _assert_installed_agents_by_node_set(
         items = k8s.list_json(resource="agents.agent-install.openshift.io", namespace=k8s.namespace).get("items", [])
         for item in items:
             labels = item.get("metadata", {}).get("labels", {})
-            if labels.get("osac.openshift.io/clusterorder") != co_name:
+            if labels.get("osac.openshift.io/cluster-order") != co_name:
                 continue
             node_set = labels.get("osac.openshift.io/node-set")
             if node_set in expected_replicas:
@@ -964,7 +964,7 @@ def _assert_isolated_node_pools(
         return {
             item.get("metadata", {}).get("labels", {}).get(node_set_label, ""): item
             for item in items
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
             and item.get("metadata", {}).get("labels", {}).get(node_set_label) in expected_replicas
         }
 
@@ -989,7 +989,7 @@ def _assert_isolated_node_pools(
         assert labels.get(instance_type_label) == instance_types[node_set]
         assert old_label not in labels
         selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
-        assert selector.get("matchLabels", {}) == {"osac.openshift.io/clusterorder": co_name, node_set_label: node_set}
+        assert selector.get("matchLabels", {}) == {"osac.openshift.io/cluster-order": co_name, node_set_label: node_set}
 
 
 def _assert_owned_workers_for_node_sets(

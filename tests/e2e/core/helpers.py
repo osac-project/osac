@@ -1458,7 +1458,7 @@ def _force_cleanup_agentcluster_finalizers(*, k8s: K8sClient, name: str) -> None
 
 def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
     agent_ns = "hardware-inventory"
-    clusterorder_label = "osac.openshift.io/clusterorder"
+    clusterorder_label = "osac.openshift.io/cluster-order"
     clusterdeployment_ns_label = "agent-install.openshift.io/clusterdeployment-namespace"
     base_args = [*k8s._base(), "--as", "system:admin"]
     output, rc = run_unchecked(

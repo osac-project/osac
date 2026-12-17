@@ -73,7 +73,11 @@ spec:
         {{- range .Values.httpCorsAllowedOrigins }}
         - --http-cors-allowed-origins={{ . }}
         {{- end }}
+        {{- if eq .Values.ingress.driver "gatewayapi" }}
+        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
+        {{- end }}
         - --grpc-keep-alive=5m
         - --metrics-listener-address=0.0.0.0:8002
         - --enable-caas={{ include "fulfillment-service.serviceEnabled" (list . "caas") }}

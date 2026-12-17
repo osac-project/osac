@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from installer_profile_renders import profile_renders
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "osac-installer"
@@ -602,70 +603,20 @@ def render_installer(helm: str, manifest_root: Path) -> bool:
         print(f"[{'OK' if ok else 'FAILED'}] {name}", flush=True)
         successful = successful and ok
 
-    for directory in sorted(path for path in (INSTALLER / "values").glob("*/") if path.is_dir()):
-        profile = directory.name
-        base = "bmaas-ci" if profile == "bmaas-netbox-ci" else ""
-        infra_values: list[str] = []
-        instance_values: list[str] = []
-        if base:
-            infra_values.extend(["--values", f"values/{base}/infra.yaml"])
-            instance_values.extend(["--values", f"values/{base}/instance.yaml"])
-        if (directory / "infra.yaml").is_file():
-            infra_values.extend(["--values", f"values/{profile}/infra.yaml"])
-            for stem, chart in (("osac-deps", "charts/osac-deps"), ("osac-infra", "charts/osac-infra")):
-                ok = render_chart(
-                    helm,
-                    Path(chart),
-                    stem,
-                    manifest_root / "installer" / f"profile-{profile}-{stem}.yaml",
-                    cwd=INSTALLER,
-                    extra_args=infra_values,
-                    timeout=600,
-                )
-                if not ok:
-                    successful = False
-                else:
-                    print(f"Rendered installer profile {profile} ({stem})", flush=True)
-        if (directory / "instance.yaml").is_file():
-            instance_values.extend(["--values", f"values/{profile}/instance.yaml"])
-            sets = [
-                ("--set", "service.externalHostname=fulfillment-api.example.com"),
-                ("--set", "service.internalHostname=fulfillment-internal-api.example.com"),
-                ("--set", "global.clusterDomain=example.com"),
-                ("--set-string", "global.osacDeploymentId=ci/osac"),
-                ("--set", "ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac"),
-            ]
-            if profile == "bmaas-netbox-ci":
-                sets.append(("--set", "bmf.netbox.tokenValue=ci-render-placeholder"))
-            if profile in {"caas-ci", "full-ci"}:
-                sets.extend(
-                    [
-                        (
-                            "--set",
-                            "aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com",
-                        ),
-                        (
-                            "--set",
-                            "aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com",
-                        ),
-                    ]
-                )
-            profile_args = instance_values.copy()
-            for flag, value in sets:
-                profile_args.extend([flag, value])
-            ok = render_chart(
-                helm,
-                Path("charts/osac"),
-                "osac",
-                manifest_root / "installer" / f"profile-{profile}-osac.yaml",
-                cwd=INSTALLER,
-                extra_args=profile_args,
-                timeout=600,
-            )
-            if not ok:
-                successful = False
-            else:
-                print(f"Rendered installer profile {profile} (osac)", flush=True)
+    for render in profile_renders(INSTALLER):
+        ok = render_chart(
+            helm,
+            Path(render.chart),
+            render.release,
+            manifest_root / "installer" / f"profile-{render.profile}-{render.release}.yaml",
+            cwd=INSTALLER,
+            extra_args=list(render.args),
+            timeout=600,
+        )
+        if not ok:
+            successful = False
+        else:
+            print(f"Rendered installer profile {render.profile} ({render.release})", flush=True)
     return successful
 
 

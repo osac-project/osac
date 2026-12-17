@@ -1,0 +1,357 @@
+"""The flaky-test quarantine: the list, the Go gate, the pytest hook and their wiring in CI."""
+
+from __future__ import annotations
+
+import datetime
+import importlib.util
+import os
+import re
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+GATE_PATH = ROOT / ".github" / "scripts" / "quarantine_gate.py"
+_spec = importlib.util.spec_from_file_location("quarantine_gate_under_test", GATE_PATH)
+assert _spec and _spec.loader
+gate = importlib.util.module_from_spec(_spec)
+sys.modules["quarantine_gate_under_test"] = gate
+_spec.loader.exec_module(gate)
+
+IT_SUITES = {"it-caas", "it-fulfillment-service", "it-osac-operator", "it-bare-metal-fulfillment-operator"}
+
+
+def _entry(test: str, suite: str = "it-fulfillment-service", **extra: object) -> dict:
+    return {"suite": suite, "test": test, "ticket": "OSAC-1", "owner": "team-a", "since": "2026-12-01", **extra}
+
+
+def _entries(*tests: dict) -> list:
+    return gate.parse_entries({"version": 1, "tests": list(tests)})
+
+
+def _junit(*cases: tuple[str, str | None], reason: str = "", succeeded: bool = False) -> str:
+    """A Ginkgo-shaped JUnit report; each case is (name, None | "failure" | "error")."""
+    body = ""
+    for name, outcome in cases:
+        inner = f'<{outcome} message="boom" type="failed"></{outcome}>' if outcome else ""
+        body += f'<testcase name="{name}" classname="Suite" status="x">{inner}</testcase>'
+    return (
+        '<?xml version="1.0"?><testsuites><testsuite name="Suite" tests="1">'
+        f'<properties><property name="SuiteSucceeded" value="{str(succeeded).lower()}"></property>'
+        f'<property name="SpecialSuiteFailureReason" value="{reason}"></property></properties>'
+        f"{body}</testsuite></testsuites>"
+    )
+
+
+def _write(tmp_path: Path, xml: str, name: str = "report.xml") -> Path:
+    path = tmp_path / name
+    path.write_text(xml)
+    return path
+
+
+# --- the list -----------------------------------------------------------------------------------------------
+
+
+def test_the_checked_in_list_is_valid_and_names_known_suites() -> None:
+    entries = gate.load_entries(ROOT / ".github" / "quarantine.yml")
+    ci_tests = yaml.safe_load((ROOT / ".github" / "ci-tests.yml").read_text())
+    known = {f"go-unit:{suite['dir']}" for suite in ci_tests if suite["kind"] == "go-unit"} | IT_SUITES | {"e2e"}
+    assert [entry for entry in entries if entry.suite not in known] == []
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        ({"version": 2, "tests": []}, "version: 1"),
+        ({"version": 1, "tests": "x"}, "must be a list"),
+        ({"version": 1, "tests": [{"suite": "e2e"}]}, "missing"),
+        ({"version": 1, "tests": [_entry("a", ticket="1234")]}, "OSAC-1234"),
+        ({"version": 1, "tests": [_entry("a", since="12/01/2026")]}, "YYYY-MM-DD"),
+        ({"version": 1, "tests": [_entry("a", extra=1)]}, "unknown keys"),
+        ({"version": 1, "tests": [_entry("a"), _entry("a")]}, "repeats"),
+    ],
+)
+def test_a_malformed_list_is_refused(document: dict, message: str) -> None:
+    with pytest.raises(gate.QuarantineError, match=message):
+        gate.parse_entries(document)
+
+
+def test_an_entry_matches_a_name_with_or_without_the_node_type_and_labels() -> None:
+    entry = _entries(_entry("Clusters create rejects a duplicate name"))[0]
+    name = "[It] Clusters create rejects a duplicate name [area:core, billing]"
+    assert entry.matches(gate.name_candidates(name))
+    assert not entry.matches(gate.name_candidates("[It] Clusters create rejects a duplicate"))
+
+
+def test_only_star_is_a_wildcard_so_brackets_in_a_test_id_match_literally() -> None:
+    node = "tests/e2e/a.py::test_x[param-1]"
+    assert _entries(_entry(node, suite="e2e"))[0].matches([node])
+    assert _entries(_entry("tests/e2e/a.py::test_x[*]", suite="e2e"))[0].matches([node])
+    assert not _entries(_entry("tests/e2e/a.py::test_x[param-2]", suite="e2e"))[0].matches([node])
+
+
+# --- the verdict --------------------------------------------------------------------------------------------
+
+
+def test_failures_that_are_all_quarantined_pass(tmp_path: Path) -> None:
+    report = _write(tmp_path, _junit(("[It] Clusters flaky one", "failure"), ("[It] Clusters stable", None)))
+    verdict = gate.evaluate([report], _entries(_entry("Clusters flaky one")), "it-fulfillment-service")
+    assert verdict.passes and len(verdict.quarantined) == 1
+
+
+def test_one_failure_outside_the_list_fails(tmp_path: Path) -> None:
+    report = _write(tmp_path, _junit(("[It] flaky", "failure"), ("[It] real bug", "error")))
+    verdict = gate.evaluate([report], _entries(_entry("flaky")), "it-fulfillment-service")
+    assert not verdict.passes and "real bug" in verdict.problems[0]
+
+
+def test_an_entry_of_another_suite_does_not_apply(tmp_path: Path) -> None:
+    report = _write(tmp_path, _junit(("[It] flaky", "failure")))
+    assert not gate.evaluate([report], _entries(_entry("flaky", suite="it-caas")), "it-fulfillment-service").passes
+
+
+@pytest.mark.parametrize("node", ["BeforeSuite", "SynchronizedBeforeSuite", "AfterSuite", "ReportAfterSuite"])
+def test_a_failed_setup_or_teardown_node_is_never_quarantined(tmp_path: Path, node: str) -> None:
+    report = _write(tmp_path, _junit((f"[{node}]", "failure"), ("[It] flaky", "failure")))
+    assert not gate.evaluate([report], _entries(_entry("flaky"), _entry(f"[{node}]")), "it-fulfillment-service").passes
+
+
+def test_a_suite_level_failure_is_never_quarantined(tmp_path: Path) -> None:
+    report = _write(tmp_path, _junit(("[It] flaky", "failure"), reason="Suite Timeout Elapsed"))
+    verdict = gate.evaluate([report], _entries(_entry("flaky")), "it-fulfillment-service")
+    assert not verdict.passes and "Suite Timeout" in verdict.problems[0]
+
+
+def test_a_failed_suite_without_a_failed_spec_fails(tmp_path: Path) -> None:
+    report = _write(tmp_path, _junit(("[It] fine", None)))
+    assert not gate.evaluate([report], _entries(_entry("flaky")), "it-fulfillment-service").passes
+
+
+def test_an_unreadable_report_fails(tmp_path: Path) -> None:
+    report = _write(tmp_path, "<testsuites><testsuite")
+    assert not gate.evaluate([report], _entries(_entry("flaky")), "it-fulfillment-service").passes
+
+
+# --- the command --------------------------------------------------------------------------------------------
+
+LIST = textwrap.dedent(
+    """\
+    version: 1
+    tests:
+      - suite: it-caas
+        test: "flaky *"
+        ticket: OSAC-7
+        owner: team-caas
+        since: 2026-12-01
+    """
+)
+
+
+ONE_SUITE = "Ginkgo ran 1 suite in 1s\n"
+
+
+@pytest.fixture(autouse=True)
+def _no_ci_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
+def _program(report: Path, xml: str | None, exit_code: int, printed: str) -> list[str]:
+    write = f"pathlib.Path({str(report)!r}).write_text({xml!r}); " if xml is not None else ""
+    return [sys.executable, "-c", f"import pathlib, sys; {write}sys.stdout.write({printed!r}); sys.exit({exit_code})"]
+
+
+def _run_gate(tmp_path: Path, xml: str | None, exit_code: int, monkeypatch: pytest.MonkeyPatch, *, listing: str = LIST,
+              off: bool = False, printed: str = ONE_SUITE, extra: tuple[str, ...] = ()) -> int:
+    report = tmp_path / "junit.xml"
+    listfile = tmp_path / "quarantine.yml"
+    listfile.write_text(listing)
+    monkeypatch.setenv("OSAC_QUARANTINE", "off" if off else "on")
+    command = [*_program(report, xml, exit_code, printed), f"--junit-report={report}", *extra]
+    return gate.main(["--suite", "it-caas", "--list", str(listfile), "--", *command])
+
+
+def test_a_green_command_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, _junit(("[It] ok", None), succeeded=True), 0, monkeypatch) == 0
+
+
+def test_a_command_failing_only_on_quarantined_specs_passes_and_is_summarised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    code = _run_gate(tmp_path, _junit(("[It] flaky one", "failure")), 1, monkeypatch)
+    assert code == 0
+    assert "flaky one" in summary.read_text() and "OSAC-7" in summary.read_text()
+    assert "Quarantined failures" in capsys.readouterr().out
+
+
+def test_the_exit_code_is_kept_when_a_failure_is_not_quarantined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, _junit(("[It] real", "failure")), 3, monkeypatch) == 3
+
+
+def test_a_command_that_fails_after_a_green_report_keeps_its_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ginkgo passed, but something else in the command failed (a timeout kill, a wrapper): not a test flake."""
+    assert _run_gate(tmp_path, _junit(("[It] ok", None), succeeded=True), 124, monkeypatch) == 124
+
+
+def test_the_exit_code_is_kept_without_a_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, None, 1, monkeypatch) == 1
+
+
+def test_a_report_older_than_the_command_is_not_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = tmp_path / "junit.xml"
+    report.write_text(_junit(("[It] flaky one", "failure")))
+    old = report.stat().st_mtime - 3600
+    os.utime(report, (old, old))
+    listfile = tmp_path / "quarantine.yml"
+    listfile.write_text(LIST)
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    code = gate.main(["--suite", "it-caas", "--list", str(listfile), "--", *_program(report, None, 1, ONE_SUITE), f"--junit-report={report}"])
+    assert code == 1
+
+
+def test_a_malformed_list_keeps_the_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, _junit(("[It] flaky one", "failure")), 1, monkeypatch, listing="version: 9\n") == 1
+
+
+def test_quarantine_off_is_a_plain_pass_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, _junit(("[It] flaky one", "failure")), 1, monkeypatch, off=True) == 1
+
+
+def test_the_report_path_is_read_from_the_command() -> None:
+    assert gate.report_paths(["ginkgo", "run", "--junit-report=/a/b.xml"]) == [Path("/a/b.xml")]
+    assert gate.report_paths(["ginkgo", "--output-dir", "/out", "--junit-report", "r.xml"]) == [Path("/out/r.xml")]
+    assert gate.report_paths(["ginkgo", "run"]) == []
+
+
+# --- what Ginkgo says about the whole run ---------------------------------------------------------------------
+
+FLAKY = _junit(("[It] flaky one", "failure"))
+
+
+def _failed_block(*suites: tuple[str, str]) -> str:
+    return "There were failures detected in the following suites:\n" + "".join(f"  {n} {p}\n" for n, p in suites) + "\n"
+
+
+def test_a_plain_go_package_failing_next_to_a_quarantined_spec_is_not_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plain package has no JUnit entry; only Ginkgo's own list of failed suites shows it."""
+    junit = _junit(("[It] flaky one", "failure")).replace("<testsuite ", '<testsuite package="/w/gk" ')
+    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"), ("plain", "./plain"))
+    assert _run_gate(tmp_path, junit, 1, monkeypatch, printed=printed, extra=("-r", "--keep-going")) == 1
+
+
+def test_several_suites_that_failed_only_on_quarantined_specs_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    junit = FLAKY.replace("<testsuite ", '<testsuite package="/w/gk" ')
+    printed = "Ginkgo ran 2 suites in 1s\n\n" + _failed_block(("gk", "./gk"))
+    assert _run_gate(tmp_path, junit, 1, monkeypatch, printed=printed, extra=("-r", "--keep-going")) == 0
+
+
+def test_a_recursive_run_without_keep_going_is_not_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without --keep-going Ginkgo stops at the first failing suite and the rest never runs."""
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, extra=("-r",)) == 1
+
+
+def test_a_run_that_never_printed_the_ginkgo_summary_is_not_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed="") == 1
+
+
+def test_several_suites_without_a_list_of_the_failed_ones_are_not_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _run_gate(tmp_path, FLAKY, 1, monkeypatch, printed="Ginkgo ran 3 suites in 1s\n", extra=("-r", "--keep-going")) == 1
+
+
+def test_the_summary_is_read_through_colour_codes() -> None:
+    text = "\x1b[1mGinkgo ran 3 suites in 1s\x1b[0m\n\nThere were failures detected in the following suites:\n  gk ./gk\n plain ./plain\n\nTest Suite Failed\n"
+    summary = gate.parse_summary(text)
+    assert summary.suites == 3 and summary.failed == ("./gk", "./plain")
+
+
+# --- the pytest hook ----------------------------------------------------------------------------------------
+
+
+class _Item:
+    def __init__(self, nodeid: str) -> None:
+        self.nodeid = nodeid
+        self.markers: list = []
+
+    def add_marker(self, marker: object) -> None:
+        self.markers.append(marker)
+
+
+def _e2e_module():
+    spec = importlib.util.spec_from_file_location("e2e_quarantine_under_test", ROOT / "tests" / "e2e" / "core" / "quarantine.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_listed_e2e_tests_become_non_strict_expected_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = tmp_path / "quarantine.yml"
+    listing.write_text(
+        "version: 1\ntests:\n"
+        "  - {suite: e2e, test: 'tests/e2e/a.py::test_flaky[*]', ticket: OSAC-5, owner: t, since: 2026-12-01}\n"
+        "  - {suite: it-caas, test: 'tests/e2e/a.py::test_other', ticket: OSAC-6, owner: t, since: 2026-12-01}\n"
+    )
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    flaky, stable, other = _Item("tests/e2e/a.py::test_flaky[x]"), _Item("tests/e2e/a.py::test_stable"), _Item("tests/e2e/a.py::test_other")
+    marked = _e2e_module().apply([flaky, stable, other], listing)
+    assert marked == [flaky] and stable.markers == [] and other.markers == []
+    marker = flaky.markers[0]
+    assert marker.name == "xfail" and marker.kwargs["strict"] is False and "OSAC-5" in marker.kwargs["reason"]
+
+
+def test_e2e_quarantine_off_and_missing_list_do_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = tmp_path / "quarantine.yml"
+    listing.write_text("version: 1\ntests:\n  - {suite: e2e, test: 'a', ticket: OSAC-5, owner: t, since: 2026-12-01}\n")
+    module = _e2e_module()
+    monkeypatch.setenv("OSAC_QUARANTINE", "off")
+    assert module.apply([_Item("a")], listing) == []
+    monkeypatch.setenv("OSAC_QUARANTINE", "on")
+    assert module.apply([_Item("a")], tmp_path / "absent.yml") == []
+
+
+# --- the wiring ---------------------------------------------------------------------------------------------
+
+
+def test_every_ginkgo_phase_of_the_integration_suites_goes_through_the_gate_variable() -> None:
+    for path in ("osac-installer/Makefile", "tests/integration/caas/Makefile"):
+        text = (ROOT / path).read_text()
+        assert re.search(r"^GINKGO \?= ginkgo$", text, re.M), path
+    installer = (ROOT / "osac-installer/Makefile").read_text()
+    bare = [line for line in installer.splitlines() if re.search(r"(^|[\s;&])ginkgo run", line) and not line.lstrip().startswith("#")]
+    assert bare == [], "integration phases must use $(GINKGO) so the quarantine gate can wrap them"
+
+
+def test_the_workflow_wraps_each_integration_suite_in_the_gate_and_flake_detection_turns_it_off() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
+    job = workflow["jobs"]["run"]
+    assert job["env"]["OSAC_QUARANTINE"] == "${{ github.workflow == 'Flake detection' && 'off' || 'on' }}"
+    assert yaml.safe_load((ROOT / ".github/workflows/flake-detection.yml").read_text())["name"] == "Flake detection"
+    suites = set()
+    for step in job["steps"]:
+        wrapped = (step.get("env") or {}).get("GINKGO")
+        if wrapped:
+            match = re.search(r"--suite (\S+) -- ginkgo", wrapped)
+            assert match and "QUARANTINE_GATE" in wrapped, wrapped
+            suites.add(match.group(1))
+    assert suites == IT_SUITES
+
+
+def test_the_go_unit_step_runs_through_the_gate_with_keep_going() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
+    step = next(s for s in workflow["jobs"]["run"]["steps"] if "go-unit" in str(s.get("if", "")) and "COMMAND" in str(s.get("env", "")))
+    assert "quarantine_gate.py" in step["run"] and "--keep-going" in step["run"] and "--junit-report" in step["run"]
+
+
+def test_the_quarantine_dates_are_not_in_the_future() -> None:
+    today = datetime.date.today()
+    assert [e for e in gate.load_entries(ROOT / ".github" / "quarantine.yml") if e.since > today] == []

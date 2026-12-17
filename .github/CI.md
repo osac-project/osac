@@ -171,6 +171,27 @@ phase's local default. Ginkgo deadlines include compilation and suite setup/clea
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
 
+## Quarantining a flaky test
+
+A test that fails at random can be quarantined without touching its code: add an entry to `.github/quarantine.yml` in a pull
+request (a wg-infra code owner approves it). The entry names the suite, the test, a ticket and the team that fixes it; the
+test stays quarantined until they do. The file explains each field and starts empty.
+
+- **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
+  suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
+  decides after the run from the JUnit report that Ginkgo writes: the job passes only when every failed spec is quarantined.
+  A compile error, a timeout, a failed `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
+  reads Ginkgo's own list of failed suites, so a plain Go test package that fails next to a quarantined spec still fails the job,
+  and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
+  `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes.
+- **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the Ginkgo
+  integration suites (`it-fulfillment-service`, `it-osac-operator`, `it-bare-metal-fulfillment-operator`, `it-caas`) and every
+  full-install suite of `tests/e2e` (`e2e`). Not covered: the Helm, shell and metering-contract tests.
+- **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
+  it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
+- **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
+
+
 ## What you see on a pull request
 
 `CI` is one check. Open it to see which parts ran: a part your change does not touch shows as skipped inside that run,

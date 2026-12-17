@@ -171,27 +171,20 @@ func resolveLabeledStorageClasses(
 }
 
 // getCaaSStorageClasses discovers OSAC-managed StorageClasses on a single-tenant
-// CaaS guest cluster. It matches classes labeled osac.openshift.io/managed-by=osac-csi-driver
-// as well as legacy tenant-labeled classes, deduplicated by name, and reads the
-// tier from parameters["osac.tier"] (falling back to parameters["tier"] and the
-// osac.openshift.io/storage-tier label).
+// CaaS guest cluster with a single List call. It matches classes labeled
+// osac.openshift.io/managed-by=osac-csi-driver as well as legacy tenant-labeled
+// classes, and reads the tier from parameters["osac.tier"] (falling back to
+// parameters["tier"] and the osac.openshift.io/storage-tier label).
 func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenantName string) (tierResolutionResult, error) {
-	seen := make(map[string]struct{})
-	var items []storagev1.StorageClass
+	scList := &storagev1.StorageClassList{}
+	if err := caasClient.List(ctx, scList); err != nil {
+		return tierResolutionResult{}, err
+	}
 
-	for _, selector := range []client.MatchingLabels{
-		{osacManagedByLabel: osacCSIDriverManagedByValue},
-		{osacTenantKey: tenantName},
-	} {
-		scList := &storagev1.StorageClassList{}
-		if err := caasClient.List(ctx, scList, selector); err != nil {
-			return tierResolutionResult{}, err
-		}
-		for _, sc := range scList.Items {
-			if _, exists := seen[sc.GetName()]; exists {
-				continue
-			}
-			seen[sc.GetName()] = struct{}{}
+	items := make([]storagev1.StorageClass, 0, len(scList.Items))
+	for _, sc := range scList.Items {
+		labels := sc.GetLabels()
+		if labels[osacManagedByLabel] == osacCSIDriverManagedByValue || (tenantName != "" && labels[osacTenantKey] == tenantName) {
 			items = append(items, sc)
 		}
 	}

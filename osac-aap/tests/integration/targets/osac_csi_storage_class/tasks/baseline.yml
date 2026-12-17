@@ -6,7 +6,7 @@
 # Contract under test: on a guest cluster the role only creates and deletes
 # per-tier StorageClasses. It requires the CSI driver to be registered already
 # (a CSIDriver object), it never creates the driver namespace or any Secret in it,
-# and teardown leaves the driver namespace, its contents and other tenants'
+# and teardown leaves the driver namespace, its contents and unmanaged
 # StorageClasses alone.
 #
 # The "guest" cluster is this same Kind cluster, reached through a kubeconfig path
@@ -414,7 +414,11 @@
         - silver
       vars:
         _sc_by_tier: >-
-          {{ dict(_sc_registered.resources | map(attribute='parameters') | map(attribute='osac.tier') | zip(_sc_registered.resources)) }}
+          {% set by_tier = {} -%}
+          {% for r in _sc_registered.resources -%}
+          {% set _ = by_tier.update({r.parameters['osac.tier']: r}) -%}
+          {% endfor -%}
+          {{ by_tier }}
 
     - name: Assert the accumulated StorageClass names cover both providers
       ansible.builtin.assert:
@@ -495,8 +499,8 @@
           {% endfor -%}
           {{ ns.v }}
 
-# ── Play 5: teardown leaves the install and other tenants alone ──
-- name: "OSAC CSI StorageClass - Teardown leaves the install and other tenants alone"
+# ── Play 5: teardown leaves the install and unmanaged StorageClasses alone ──
+- name: "OSAC CSI StorageClass - Teardown leaves the install and unmanaged StorageClasses alone"
   hosts: localhost
   gather_facts: false
   vars: *csi_sc_vars

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -26,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -134,6 +136,73 @@ func TestGetCaaSStorageClasses(t *testing.T) {
 			},
 			wantErrorNonEmpty: true,
 		},
+		{
+			name:       "osac.tier takes precedence over tier parameter and storage-tier label",
+			tenantName: "tenant-a",
+			objects: []client.Object{
+				makeSC("osac-tenant-a-gold",
+					map[string]string{
+						osacManagedByLabel:   osacCSIDriverManagedByValue,
+						osacStorageTierLabel: "bronze",
+					},
+					map[string]string{"osac.tier": "gold", "tier": "silver"}),
+			},
+			wantResolved: []v1alpha1.ResolvedStorageClass{
+				{Name: "osac-tenant-a-gold", Tier: "gold"},
+			},
+		},
+		{
+			name:       "mixed pared-down and legacy classes for the same tier are flagged ambiguous",
+			tenantName: "tenant-a",
+			objects: []client.Object{
+				makeSC("osac-tenant-a-gold-new",
+					map[string]string{osacManagedByLabel: osacCSIDriverManagedByValue},
+					map[string]string{"osac.tier": "gold"}),
+				makeSC("osac-tenant-a-gold-legacy",
+					map[string]string{
+						osacTenantKey:        "tenant-a",
+						osacStorageTierLabel: "gold",
+					},
+					nil),
+			},
+			wantAmbiguous:     []string{"gold"},
+			wantErrorNonEmpty: true,
+		},
+		{
+			name:       "uppercase osac.tier is normalized to lowercase",
+			tenantName: "tenant-a",
+			objects: []client.Object{
+				makeSC("osac-tenant-a-gold",
+					map[string]string{osacManagedByLabel: osacCSIDriverManagedByValue},
+					map[string]string{"osac.tier": "Gold"}),
+			},
+			wantResolved: []v1alpha1.ResolvedStorageClass{
+				{Name: "osac-tenant-a-gold", Tier: "gold"},
+			},
+		},
+		{
+			name:       "managed StorageClass with invalid or missing tier is ignored",
+			tenantName: "tenant-a",
+			objects: []client.Object{
+				makeSC("osac-tenant-a-missing",
+					map[string]string{osacManagedByLabel: osacCSIDriverManagedByValue},
+					nil),
+				makeSC("osac-tenant-a-invalid",
+					map[string]string{osacManagedByLabel: osacCSIDriverManagedByValue},
+					map[string]string{"osac.tier": "invalid/tier!"}),
+			},
+			wantErrorNonEmpty: true,
+		},
+		{
+			name:       "unmanaged StorageClass is ignored even when tenantName is empty",
+			tenantName: "",
+			objects: []client.Object{
+				makeSC("user-custom-sc",
+					nil,
+					map[string]string{"osac.tier": "gold"}),
+			},
+			wantErrorNonEmpty: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -156,5 +225,27 @@ func TestGetCaaSStorageClasses(t *testing.T) {
 				t.Errorf("unexpected errorMessages: %v", got.errorMessages)
 			}
 		})
+	}
+}
+
+func TestGetCaaSStorageClasses_ListError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := storagev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add storagev1 to scheme: %v", err)
+	}
+
+	wantErr := errors.New("guest apiserver unreachable")
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+				return wantErr
+			},
+		}).
+		Build()
+
+	_, err := getCaaSStorageClasses(context.Background(), fakeClient, "tenant-a")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
 }

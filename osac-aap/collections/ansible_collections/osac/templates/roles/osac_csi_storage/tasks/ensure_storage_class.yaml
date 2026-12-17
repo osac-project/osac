@@ -29,7 +29,8 @@
 # the job before dispatch for a tier without a protocol, and the operator sends
 # only nfs or block from the API's StorageProtocol enum.
 #
-# Idempotent: re-applying updates mutable fields (for example allowVolumeExpansion).
+# Idempotent: existing StorageClasses are left untouched (with a warning) so
+# immutable parameters on pre-existing classes are never patched.
 
 - name: Assert _provider_tiers is defined and non-empty
   ansible.builtin.assert:
@@ -146,7 +147,35 @@
     - _osac_csi_vast_nfs_tiers | length > 0
     - _osac_csi_vast_nfs_node.resources | length == 0
 
-- name: Create per-tier OSAC CSI StorageClasses on guest cluster
+- name: Check existing OSAC CSI StorageClasses on guest cluster
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _remote_kubeconfig }}"
+    validate_certs: "{{ false if (_remote_kubeconfig_insecure | default(false) | bool) else omit }}"
+    api_version: storage.k8s.io/v1
+    kind: StorageClass
+    name: "{{ item.name }}"
+  loop: "{{ _osac_csi_expected_sc_entries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _osac_csi_sc_check
+
+- name: Compute existing OSAC CSI StorageClass names
+  ansible.builtin.set_fact:
+    _osac_csi_existing_sc_names: >-
+      {{ _osac_csi_sc_check.results | default([])
+         | selectattr('resources', 'defined')
+         | selectattr('resources', 'truthy')
+         | map(attribute='item.name')
+         | list }}
+
+- name: Warn when OSAC CSI StorageClasses already exist
+  ansible.builtin.debug:
+    msg: >-
+      Skipping existing StorageClass(es) on guest cluster (left untouched):
+      {{ _osac_csi_existing_sc_names | join(', ') }}
+  when: _osac_csi_existing_sc_names | length > 0
+
+- name: Create missing per-tier OSAC CSI StorageClasses on guest cluster
   kubernetes.core.k8s:
     kubeconfig: "{{ _remote_kubeconfig }}"
     validate_certs: "{{ false if (_remote_kubeconfig_insecure | default(false) | bool) else omit }}"
@@ -164,7 +193,7 @@
       reclaimPolicy: "{{ osac_csi_driver_reclaim_policy }}"
       volumeBindingMode: "{{ osac_csi_driver_volume_binding_mode }}"
       allowVolumeExpansion: false
-  loop: "{{ _osac_csi_expected_sc_entries }}"
+  loop: "{{ _osac_csi_expected_sc_entries | rejectattr('name', 'in', _osac_csi_existing_sc_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
 

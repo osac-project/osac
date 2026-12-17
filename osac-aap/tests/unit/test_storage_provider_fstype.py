@@ -414,10 +414,11 @@ def test_file_policy_routes_preserve_baseline_reapplication(tmp_path, case, file
         entry["metadata"]["labels"][managed_by_label] = "stale"
     result, calls = run_provider(tmp_path / "reapply", case, existing=objects, overrides=variables)
     assert_success(result)
-    assert created_classes(calls) == expected
     assert not [call for call in calls if call.get("state") == "absent"]
-    if case != LOCAL:
-        assert not [call for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"]
+    if case == LOCAL:
+        assert created_classes(calls) == expected
+    else:
+        assert created_classes(calls) == []
 
 
 @pytest.mark.parametrize("field", ["osac.tier", FSTYPE])

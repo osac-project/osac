@@ -117,6 +117,41 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		}))
 	})
 
+	DescribeTable("does not dispatch Create if registration persistence fails", func(failOnUpdate int) {
+		computeClient, volumesClient := registrationTestClients()
+		writeErr := status.Error(codes.Internal, "database write failed")
+		computeClient.failBeforeUpdateCalls = map[int]error{failOnUpdate: writeErr}
+
+		err := ReconcileDiskRegistrations(context.Background(), computeClient, volumesClient, diskRegistrationTestID)
+		Expect(err).To(MatchError(writeErr))
+		Expect(volumesClient.createRequests).To(BeEmpty())
+	},
+		Entry("intent write", 1),
+		Entry("attempted marker write", 2),
+	)
+
+	It("dispatches Create once when two attempts claim the same version", func() {
+		computeClient, volumesClient := registrationTestClients()
+		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
+			privatev1.ComputeInstanceVolumeRegistration_builder{
+				DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
+			}.Build(),
+		})
+		snapshot := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
+		prepared, err := prepareDiskRegistrations(snapshot)
+		Expect(err).NotTo(HaveOccurred())
+		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
+		}
+
+		for range 2 {
+			Expect(createDiskRegistration(context.Background(), computeClient, volumesClient,
+				diskRegistrationTestID, snapshot, prepared[0])).To(Succeed())
+		}
+		Expect(volumesClient.createRequests).To(HaveLen(1))
+		Expect(registrationStates(computeClient.object)["boot"]).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
+	})
+
 	It("recovers a committed Create after a lost response and restart", func() {
 		computeClient, volumesClient := registrationTestClients()
 		var committed *privatev1.Volume

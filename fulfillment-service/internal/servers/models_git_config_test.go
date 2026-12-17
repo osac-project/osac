@@ -7,8 +7,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 )
+
+func setModelsGitURLForSpec(value string) {
+	previous, existed := os.LookupEnv("AI_GRID_GIT_URL")
+	gomega.Expect(os.Setenv("AI_GRID_GIT_URL", value)).To(gomega.Succeed())
+	ginkgo.DeferCleanup(func() error {
+		if existed {
+			return os.Setenv("AI_GRID_GIT_URL", previous)
+		}
+		return os.Unsetenv("AI_GRID_GIT_URL")
+	})
+}
 
 func TestNewModelsGitWriterFromEnvUnconfigured(t *testing.T) {
 	t.Setenv("AI_GRID_GIT_URL", "")

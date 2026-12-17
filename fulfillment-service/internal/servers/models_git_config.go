@@ -31,6 +31,12 @@ import (
 
 const defaultModelsGitReadMaxAge = 10 * time.Second
 
+// ModelsGitProjectionEnabled reports whether the Git catalog is configured.
+// The API admission paths and controller startup must use the same gate.
+func ModelsGitProjectionEnabled() bool {
+	return os.Getenv("AI_GRID_GIT_URL") != ""
+}
+
 func newModelsGitWriterFromEnv() (gitops.Writer, error) {
 	config := gitops.RepoConfig{
 		URL:         os.Getenv("AI_GRID_GIT_URL"),

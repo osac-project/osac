@@ -1380,7 +1380,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Models are persisted by the public/private API and projected to the AI
 	// Grid GitOps catalog by the fulfillment controller.
-	if os.Getenv("AI_GRID_GIT_URL") != "" {
+	if servers.ModelsGitProjectionEnabled() {
 		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
 		gitWriter, err := servers.NewModelsGitWriterFromEnv()
 		if err != nil {

@@ -43,6 +43,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 	)
 
 	ginkgo.BeforeEach(func() {
+		setModelsGitURLForSpec("https://example.test/catalog.git")
 		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
 		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
 		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
@@ -78,6 +79,26 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 			SetModelsServer(privateModels).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects new subscriptions without Git projection while preserving deletion cleanup", func() {
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		setModelsGitURLForSpec("")
+		_, err = privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-b-access"),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		stored, err := privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
 	})
 
 	ginkgo.It("persists Subscription intent, signals it, and retains it until Git cleanup", func() {

@@ -126,6 +126,9 @@ func (s *PrivateSubscriptionsServer) Get(ctx context.Context, request *privatev1
 }
 
 func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privatev1.SubscriptionsCreateRequest) (*privatev1.SubscriptionsCreateResponse, error) {
+	if !ModelsGitProjectionEnabled() {
+		return nil, status.Error(codes.FailedPrecondition, "AI Grid subscription catalog is not configured; set AI_GRID_GIT_URL")
+	}
 	var response *privatev1.SubscriptionsCreateResponse
 	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, _, candidate *privatev1.Subscription) error {
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {

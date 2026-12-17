@@ -22,6 +22,8 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -33,6 +35,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 	var server *PrivateModelsServer
 
 	ginkgo.BeforeEach(func() {
+		setModelsGitURLForSpec("https://example.test/catalog.git")
 		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
 		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
 		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
@@ -45,6 +48,35 @@ var _ = ginkgo.Describe("Private models server", func() {
 			SetTenancyLogic(sharedTenancy).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects new models without Git projection while preserving deletion cleanup", func() {
+		request := privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "granite-3b", Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Placement: privatev1.ModelPlacement_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		created, err := server.Create(ctx, request)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		setModelsGitURLForSpec("")
+		_, err = server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "granite-8b", Metadata: privatev1.Metadata_builder{Name: "granite-8b"}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+
+		_, err = server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(ModelGitFinalizer))
 	})
 
 	ginkgo.It("persists model intent, signals it, and retains it until Git cleanup", func() {

@@ -155,6 +155,9 @@ func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.Models
 }
 
 func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.ModelsCreateRequest) (*privatev1.ModelsCreateResponse, error) {
+	if !ModelsGitProjectionEnabled() {
+		return nil, status.Error(codes.FailedPrecondition, "AI Grid model catalog is not configured; set AI_GRID_GIT_URL")
+	}
 	var response *privatev1.ModelsCreateResponse
 	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, _, candidate *privatev1.Model) error {
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {

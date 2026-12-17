@@ -116,6 +116,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				Expect(observed.GetObject().GetMetadata().GetName()).To(Equal(volumeName))
 				Expect(observed.GetObject().GetMetadata().GetTenant()).To(Equal(parent.GetMetadata().GetTenant()))
 				Expect(observed.GetObject().GetMetadata().GetProject()).To(Equal(parent.GetMetadata().GetProject()))
+				Expect(observed.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(parent.GetId()))
 				Expect(observed.GetObject().GetSpec().GetStorageTier()).To(Equal(storageTierName))
 				Expect(observed.GetObject().GetSpec().GetSizeGib()).To(Equal(int64(30)))
 				Expect(observed.GetObject().GetSpec().GetTopology().GetSegments()).To(Equal(
@@ -955,9 +956,10 @@ func diskRegistrationVolumeRequest(
 				Project: instance.GetMetadata().GetProject(),
 			}.Build(),
 			Spec: privatev1.VolumeSpec_builder{
-				StorageTier: storageTier,
-				SizeGib:     sizeGib,
-				AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				StorageTier:     storageTier,
+				SizeGib:         sizeGib,
+				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build(),
 				Topology: privatev1.VolumeTopology_builder{
 					Segments: map[string]string{"osac.io/node": diskRegistrationPlaceholderNode},
 				}.Build(),

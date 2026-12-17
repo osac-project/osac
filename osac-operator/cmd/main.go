@@ -729,7 +729,7 @@ func setupComputeInstanceControllers(
 			localMgr.GetClient(),
 			grpcConn,
 			computeInstanceNamespace,
-		)).SetupWithManager(mgr, targetCluster, statusPollInterval); err != nil {
+		)).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("computeinstance feedback controller: %w", err)
 		}
 	}

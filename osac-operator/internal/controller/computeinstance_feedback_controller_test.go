@@ -31,11 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -43,117 +39,6 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
-
-var _ = Describe("ComputeInstance CSI Volume IDs", func() {
-	const (
-		vmName      = "vm-feedback"
-		vmNamespace = "workload"
-		instanceID  = "instance-1"
-		tenant      = "tenant-a"
-	)
-	var instance *osacv1alpha1.ComputeInstance
-	var remote *privatev1.ComputeInstance
-	var pvc *corev1.PersistentVolumeClaim
-	var pv *corev1.PersistentVolume
-	var dv *unstructured.Unstructured
-	var scheme *runtime.Scheme
-
-	BeforeEach(func() {
-		scheme = runtime.NewScheme()
-		Expect(corev1.AddToScheme(scheme)).To(Succeed())
-		instance = &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: vmName, Labels: map[string]string{osacComputeInstanceIDLabel: instanceID},
-				Annotations: map[string]string{osacTenantKey: tenant},
-			},
-			Status: osacv1alpha1.ComputeInstanceStatus{
-				VirtualMachineReference: &osacv1alpha1.VirtualMachineReferenceType{Namespace: vmNamespace},
-			},
-		}
-		remote = privatev1.ComputeInstance_builder{
-			Spec: privatev1.ComputeInstanceSpec_builder{
-				BootDisk: &privatev1.ComputeInstanceDisk{},
-				AdditionalDisks: privatev1.ComputeInstanceDiskList_builder{
-					Items: []*privatev1.ComputeInstanceDisk{{}},
-				}.Build(),
-			}.Build(),
-			Status: privatev1.ComputeInstanceStatus_builder{
-				Volumes: []*privatev1.ComputeInstanceVolume{{DiskKey: "boot", VolumeId: "direct-volume"}},
-				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
-					privatev1.ComputeInstanceVolumeRegistration_builder{
-						DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		diskName := vmName + "-disk-1"
-		dv = &unstructured.Unstructured{}
-		dv.SetAPIVersion("cdi.kubevirt.io/v1beta1")
-		dv.SetKind("DataVolume")
-		dv.SetName(diskName)
-		dv.SetNamespace(vmNamespace)
-		dv.SetUID("dv-uid")
-		dv.SetAnnotations(map[string]string{osacTenantKey: tenant})
-		dv.SetLabels(map[string]string{computeInstanceIDVMLabel: instanceID})
-		pvc = &corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: diskName, Namespace: vmNamespace, UID: "pvc-uid",
-				OwnerReferences: []metav1.OwnerReference{
-					{APIVersion: dv.GetAPIVersion(), Kind: dv.GetKind(), Name: diskName, UID: dv.GetUID(), Controller: new(true)},
-				},
-			},
-			Spec:   corev1.PersistentVolumeClaimSpec{VolumeName: "disk-pv"},
-			Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
-		}
-		pv = &corev1.PersistentVolume{
-			ObjectMeta: metav1.ObjectMeta{Name: pvc.Spec.VolumeName},
-			Spec: corev1.PersistentVolumeSpec{
-				ClaimRef: &corev1.ObjectReference{UID: pvc.UID, Name: pvc.Name, Namespace: pvc.Namespace},
-				PersistentVolumeSource: corev1.PersistentVolumeSource{
-					CSI: &corev1.CSIPersistentVolumeSource{Driver: osacCSIProvisioner, VolumeHandle: "csi-volume"},
-				},
-			},
-		}
-	})
-
-	It("reports a CSI ID after binding and preserves the Fulfillment-owned ID and intent", func() {
-		ctx := context.Background()
-		workload := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dv, pvc).Build()
-		r := &ComputeInstanceFeedbackReconciler{bridge: newComputeInstanceFeedbackBridge(nil, &mockComputeInstancesClient{})}
-		r.configureCSIVolumeFeedback(func(context.Context) (client.Reader, error) { return workload, nil }, time.Second)
-		Expect(r.bridge.SyncUpdate(ctx, instance, remote)).To(Succeed())
-		Expect(r.bridge.ResultForUpdate(instance, remote).RequeueAfter).To(Equal(time.Second))
-		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(1))
-
-		Expect(workload.Create(ctx, pv)).To(Succeed())
-		Expect(r.bridge.SyncUpdate(ctx, instance, remote)).To(Succeed())
-		Expect(r.bridge.ResultForUpdate(instance, remote).RequeueAfter).To(BeZero())
-		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(2))
-		Expect(remote.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("direct-volume"))
-		Expect(remote.GetStatus().GetVolumes()[1].GetDiskKey()).To(Equal("disk-1"))
-		Expect(remote.GetStatus().GetVolumes()[1].GetVolumeId()).To(Equal("csi-volume"))
-		Expect(remote.GetStatus().GetVolumeRegistration()).To(HaveLen(1))
-		Expect(remote.GetStatus().GetVolumeRegistration()[0].GetDiskKey()).To(Equal("boot"))
-		Expect(r.bridge.SyncUpdate(ctx, instance, remote)).To(Succeed())
-		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(2))
-	})
-
-	It("rejects a PV bound to a different claim UID", func() {
-		pv.Spec.ClaimRef.UID = "unrelated-claim"
-		workload := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dv, pvc, pv).Build()
-		id, err := readComputeInstanceCSIVolumeID(context.Background(), workload, instance, client.ObjectKeyFromObject(pvc))
-		Expect(err).To(MatchError(ContainSubstring("is not bound to PVC")))
-		Expect(id).To(BeEmpty())
-	})
-
-	It("rejects a DataVolume owned by another tenant", func() {
-		dv.SetAnnotations(map[string]string{osacTenantKey: "another-tenant"})
-		workload := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dv, pvc, pv).Build()
-		id, err := readComputeInstanceCSIVolumeID(context.Background(), workload, instance, client.ObjectKeyFromObject(pvc))
-		Expect(err).To(MatchError(ContainSubstring("is not owned by this ComputeInstance's DataVolume")))
-		Expect(id).To(BeEmpty())
-	})
-})
 
 // mockComputeInstancesClient is a mock implementation of ComputeInstancesClient for testing.
 type mockComputeInstancesClient struct {

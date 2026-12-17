@@ -155,9 +155,10 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 				Project: metadata.GetProject(),
 			}.Build(),
 			Spec: privatev1.VolumeSpec_builder{
-				StorageTier: input.disk.GetStorageTier().GetName(),
-				SizeGib:     int64(input.disk.GetSizeGib()),
-				AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				StorageTier:     input.disk.GetStorageTier().GetName(),
+				SizeGib:         int64(input.disk.GetSizeGib()),
+				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build(),
 				// LVMS requires a node in the Volume API before AAP selects placement.
 				// This is not the VM/DataVolume node; keep it stable for exact-spec recovery.
 				Topology: privatev1.VolumeTopology_builder{
@@ -471,11 +472,8 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 	byKey := make(map[string]*privatev1.ComputeInstanceVolume, len(volumes))
 	seenIDs := make(map[string]bool, len(volumes))
 	for _, volume := range volumes {
-		if volume == nil || volume.GetDiskKey() == "" {
+		if volume == nil || (volume.GetDiskKey() == "" && volume.GetVolumeId() == "") {
 			return nil, fmt.Errorf("ComputeInstance has an invalid disk Volume entry")
-		}
-		if _, exists := byKey[volume.GetDiskKey()]; exists {
-			return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", volume.GetDiskKey())
 		}
 		if id := volume.GetVolumeId(); id != "" {
 			if seenIDs[id] {
@@ -483,7 +481,14 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 			}
 			seenIDs[id] = true
 		}
-		byKey[volume.GetDiskKey()] = volume
+		// Volume API ownership identifies the VM. Only direct registrations
+		// also have a persisted association with a specific disk.
+		if key := volume.GetDiskKey(); key != "" {
+			if _, exists := byKey[key]; exists {
+				return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", key)
+			}
+			byKey[key] = volume
+		}
 	}
 	return byKey, nil
 }

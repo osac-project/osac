@@ -352,6 +352,7 @@ func (t *task) update(ctx context.Context) error {
 	if !ready {
 		return nil
 	}
+	workloadExists := object != nil
 
 	// Prepare the changes to the spec:
 	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
@@ -440,6 +441,11 @@ func (t *task) update(ctx context.Context) error {
 	if err := t.ensureUserDataSecret(ctx, object); err != nil {
 		t.userDataSecretFailed = true
 		return err
+	}
+	if workloadExists {
+		if err := t.syncOwnedVolumeIDs(ctx); err != nil {
+			return controllers.RequeueAfter(err, time.Second)
+		}
 	}
 
 	return nil

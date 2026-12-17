@@ -13,7 +13,7 @@ name: CI
 # (helm-lint.yaml, build-image.yaml, ...); the unit and integration tests are selected from .github/ci-tests.yml.
 # BMF uses a separate matrix so its inventory suites can share an image build. Reusable workflows hold no path gating.
 # To add a check, create or extend its workflow, add a filter to ci-filters.yml,
-# and add a job here. Required jobs go in the `needs` of `CI`.
+# and add a job here. Required jobs also go in the `needs` of `CI`.
 #
 # E2E is a separate required check, `E2E`, handled by e2e-pr.yml (pull
 # requests) and e2e-queue.yml (merge queue). It starts after this workflow has
@@ -197,14 +197,6 @@ jobs:
     with:
       changed: ${{ needs.plan.outputs.changed }}
 
-  advisory-buf:
-    name: Advisory public API
-    needs: plan
-    if: contains(needs.plan.outputs.changed, '|proto-check|') || contains(needs.plan.outputs.changed, '|advisory-buf|')
-    permissions:
-      contents: read  # checkout and Git base comparison
-    uses: ./.github/workflows/advisory-buf.yaml
-
   # The two image workflows also build and push images on main. Called from
   # here they run the unit tests and a build that is not pushed. The called
   # jobs declare packages: write / id-token: write, so this caller has to grant
@@ -361,3 +353,12 @@ jobs:
             exit 1
           fi
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"${RESULTS}" >> "$GITHUB_STEP_SUMMARY"
+
+  # Kept after the required aggregate to avoid colliding with other advisory wiring.
+  advisory-buf:
+    name: Advisory public API
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|proto-check|') || contains(needs.plan.outputs.changed, '|advisory-buf|')
+    permissions:
+      contents: read  # checkout and Git base comparison
+    uses: ./.github/workflows/advisory-buf.yaml

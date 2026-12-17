@@ -690,9 +690,15 @@ var _ = Describe("Shutdown sequence", func() {
 			healthServer := health.NewServer()
 			server := grpc.NewServer()
 			healthv1.RegisterHealthServer(server, healthServer)
+			serveDone := make(chan struct{})
 			go func() {
+				defer close(serveDone)
 				server.Serve(listener)
 			}()
+			DeferCleanup(func() {
+				server.Stop()
+				Eventually(serveDone).Should(BeClosed())
+			})
 
 			// Create a client that checks the health of the server:
 			conn, err := grpc.NewClient(
@@ -751,9 +757,15 @@ var _ = Describe("Shutdown sequence", func() {
 			healthServer := health.NewServer()
 			server := grpc.NewServer()
 			healthv1.RegisterHealthServer(server, healthServer)
+			serveDone := make(chan struct{})
 			go func() {
+				defer close(serveDone)
 				server.Serve(listener)
 			}()
+			DeferCleanup(func() {
+				server.Stop()
+				Eventually(serveDone).Should(BeClosed())
+			})
 
 			// Create a client and open a streaming call that remains open, because the status doesn't change:
 			conn, err := grpc.NewClient(

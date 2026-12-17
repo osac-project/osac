@@ -493,59 +493,60 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 		resp = *response
 	} else {
-		resp, err = provisioner.CreateVolume(ctx, request)
-	}
-	if err != nil {
-		if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
-			// This attempt sent nothing, but a VAST NFS create only runs after its
-			// checkpoint, and an earlier attempt under that checkpoint may have
-			// reached VAST. Keep the recorded condition and retry.
-			log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
-			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-		}
-		if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
-			if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
+		response, err := provisioner.CreateVolume(ctx, request)
+		if err != nil {
+			if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
+				// This attempt sent nothing, but a VAST NFS create only runs after its
+				// checkpoint, and an earlier attempt under that checkpoint may have
+				// reached VAST. Keep the recorded condition and retry.
+				log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
-			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
-			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-		}
-		if vastNFSConfig != nil {
-			if vastNFSCreateOutcomeUncertain(err) || errors.Is(err, ErrVendorCreateOutcomeUnknown) {
-				log.Info("VAST NFS create outcome is uncertain; retrying with the same volume identity",
-					"grpcCode", grpcstatus.Code(err).String())
+			if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+				if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
+					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
-			if vastNFSCreateOutcomeIsUnresolved(vol) {
-				log.Info("VAST NFS create remains unresolved after a retry")
-				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			if vastNFSConfig != nil {
+				if vastNFSCreateOutcomeUncertain(err) || errors.Is(err, ErrVendorCreateOutcomeUnknown) {
+					log.Info("VAST NFS create outcome is uncertain; retrying with the same volume identity",
+						"grpcCode", grpcstatus.Code(err).String())
+					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
+				if vastNFSCreateOutcomeIsUnresolved(vol) {
+					log.Info("VAST NFS create remains unresolved after a retry")
+					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
+				log.Info("VAST NFS create failed", "grpcCode", grpcstatus.Code(err).String())
+				vol.Status.Phase = v1alpha1.VolumePhaseFailed
+				now := metav1.Now()
+				vol.Status.StateTransitionTime = &now
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+					"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
+				return ctrl.Result{}, nil
 			}
-			log.Info("VAST NFS create failed", "grpcCode", grpcstatus.Code(err).String())
+			log.Error(err, "vendor provisioning failed")
 			vol.Status.Phase = v1alpha1.VolumePhaseFailed
 			now := metav1.Now()
 			vol.Status.StateTransitionTime = &now
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProvisioningFailed", err.Error())
 			return ctrl.Result{}, nil
 		}
-		log.Error(err, "vendor provisioning failed")
-		vol.Status.Phase = v1alpha1.VolumePhaseFailed
-		now := metav1.Now()
-		vol.Status.StateTransitionTime = &now
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProvisioningFailed", err.Error())
-		return ctrl.Result{}, nil
+		resp = response
 	}
 	vol.Status.VendorContext = resp.VendorContext
 	if resp.Pending {

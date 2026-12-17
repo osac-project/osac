@@ -2,7 +2,8 @@
 
 import re
 import shlex
-from itertools import pairwise, takewhile
+from argparse import ArgumentError, ArgumentParser
+from itertools import takewhile
 from pathlib import Path
 
 import yaml
@@ -34,20 +35,52 @@ def test_operator_infrastructure_uses_pinned_kind_image() -> None:
     command = list(takewhile(lambda arg: not re.fullmatch(r"[;&|]+", arg), lexer))
     if command[:1] == ["env"]:
         command = command[1:]
-    assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-    make = next((index for index, arg in enumerate(command) if not assignment.match(arg)), len(command))
+    shell_assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+    make = next((index for index, arg in enumerate(command) if not shell_assignment.match(arg)), len(command))
     assert command[make : make + 1] == ["make"]
-    make_args = command[make + 1 :]
-    assert "install-infra" in make_args
-    assert (
-        "-Cosac-installer" in make_args
-        or "--directory=osac-installer" in make_args
-        or any(
-            option in {"-C", "--directory"} and Path(directory) == Path("osac-installer")
-            for option, directory in pairwise(make_args)
-        )
+
+    # Consume Make options with file or directory operands before checking the goal.
+    parser = ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("-C", "--directory", type=Path, action="append", default=[])
+    parser.add_argument("-I", "--include-dir", "-W", "--what-if", "--new-file", "--assume-new")
+    parser.add_argument("-o", "--old-file", "--assume-old", action="append", default=[])
+    parser.add_argument("-f", "--file", "--makefile", "-E", "--eval", dest="recipe_override")
+    parser.add_argument("-B", "-d", "-e", "-i", "-k", "-L", "-p", "-r", "-R", "-s", "-S", "-w", action="store_true")
+    parser.add_argument(
+        "-n",
+        "--just-print",
+        "--dry-run",
+        "--recon",
+        "-q",
+        "--question",
+        "-t",
+        "--touch",
+        "-h",
+        "--help",
+        "-v",
+        "--version",
+        dest="skip_recipes",
+        action="store_true",
     )
-    values = dict(arg.split("=", 1) for arg in command if assignment.match(arg))
+    try:
+        options, operands = parser.parse_known_args(command[make + 1 :])
+    except ArgumentError as exc:
+        raise AssertionError("Expected a valid installer Make invocation") from exc
+
+    assert options.recipe_override is None and not options.skip_recipes
+    assert options.directory == [Path("osac-installer")]
+    assert "install-infra" in operands and "install-infra" not in options.old_file
+
+    make_assignment = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*([:+?!]*=)\s*(.*)")
+    values = {}
+    for arg in [*command[:make], *operands]:
+        match = make_assignment.fullmatch(arg)
+        if match:
+            name, operator, value = match.groups()
+            assert name != "KIND_NODE_IMAGE", "Kind must receive the pin from the workflow step environment"
+            if name in {"PLATFORM", "PROFILE"}:
+                assert operator in {"=", ":=", "::=", ":::="}
+                values[name] = value
     assert values.get("PLATFORM") == "kind"
     assert values.get("PROFILE") == "dev"
 

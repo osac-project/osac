@@ -28,8 +28,8 @@ global:
 operator:
   image:
     repository: ghcr.io/osac-project/osac-operator
-    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-    tag: sha-a48f36e
+    # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+    tag: sha-9c92a89
     pullPolicy: IfNotPresent
   provisioning:
     provider: "aap"
@@ -67,8 +67,8 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-      tag: sha-a48f36e
+      # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+      tag: sha-9c92a89
       pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -141,8 +141,8 @@ service:
 ui:
   enabled: true
   images:
-    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-    ui: ghcr.io/osac-project/osac-ui:sha-a48f36e
+    # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+    ui: ghcr.io/osac-project/osac-ui:sha-9c92a89
   api:
     fulfillment:
       certs:
@@ -161,16 +161,15 @@ aap:
       name: "osac-aap"
   bootstrap:
     enabled: true
-    # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136
-    # branch); not part of the 0.5.0-rc.1 release.
-    # Pinned by digest so a re-tag of the mutable dns-rfc2136 tag cannot
-    # change what runs in staging (CodeRabbit, PR #2238).
+    # Custom EE with the dns.rfc2136 collection; not part of the 0.5.0-rc.2
+    # release. Pinned by digest so a re-tag cannot change what runs in
+    # staging (CodeRabbit, PR #2238).
     image: quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962
     backoffLimit: 15
   configAsCode:
     manifestSecret: "config-as-code-manifest-ig"
     secret: "config-as-code-ig"
-    # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136 branch).
+    # Custom EE with the dns.rfc2136 collection.
     # Digest-pinned; see the bootstrap image comment above.
     eeImage: "quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962"
     # The project must carry the release-0.5 playbooks (e.g. bare-metal-pool,
@@ -201,6 +200,8 @@ aap:
         EXTERNAL_ACCESS_BASE_DOMAIN: ""           # set in values/stg/instance-secrets.yaml
         HOSTED_CLUSTER_BASE_DOMAIN: ""            # set in values/stg/instance-secrets.yaml
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: "" # set in values/stg/instance-secrets.yaml
+        # Internal network data: set in values/stg/instance-secrets.yaml.
+        CI_GUEST_INGRESS_IP_RANGE: ""             # set in values/stg/instance-secrets.yaml
     networkFulfillment:
       enabled: true
     storageFulfillment:
@@ -218,8 +219,8 @@ hubAccess:
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-    tag: sha-a48f36e
+    # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+    tag: sha-9c92a89
     pullPolicy: IfNotPresent
   env:
     aapUrl: "http://osac-aap/api/controller"
@@ -249,8 +250,8 @@ clusterVersions:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-    tag: sha-a48f36e
+    # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+    tag: sha-9c92a89
     pullPolicy: IfNotPresent
   database:
     connection:
@@ -272,8 +273,8 @@ metering:
     enabled: true
     image:
       repository: ghcr.io/osac-project/metering-echo-adapter
-      # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
-      tag: sha-a48f36e
+      # 0.5.0-rc.2 release-pinned image tag (matches osac-chart-v0.5.0-rc.2)
+      tag: sha-9c92a89
       pullPolicy: IfNotPresent
   m360Adapter:
     enabled: false

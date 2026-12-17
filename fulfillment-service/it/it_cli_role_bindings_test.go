@@ -77,7 +77,7 @@ var _ = Describe("CLI role-binding lifecycle", Label("cli", "role-bindings", "ar
 		binding := findBinding(name)
 		Expect(output).To(ContainSubstring(binding.GetId()))
 		Expect(binding.GetMetadata().GetTenant()).To(Equal(identity.TenantID))
-		Expect(binding.GetMetadata().GetProject()).To(Equal(savedProject))
+		Expect(binding.GetMetadata().GetProject()).To(BeEmpty())
 		Expect(binding.GetSpec().GetRole().GetName()).To(Equal(roleName))
 		Expect(binding.GetSpec().GetRole().GetTenant()).To(Equal("shared"))
 		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
@@ -86,11 +86,11 @@ var _ = Describe("CLI role-binding lifecycle", Label("cli", "role-bindings", "ar
 		output, stderr, code = tool.RunCLI(ctx, homeDir, "describe", "rolebindings", name)
 		Expect(code).To(Equal(0), "RoleBinding describe failed: %s", stderr)
 		Expect(output).To(And(ContainSubstring(name), ContainSubstring(roleName),
-			ContainSubstring(identity.TenantID), ContainSubstring(savedProject),
+			ContainSubstring(identity.TenantID),
 			MatchRegexp(`(?m)^Users: +`+regexp.QuoteMeta(userName)+`$`)))
-		_, stderr, code = tool.RunCLI(ctx, homeDir, "--project", explicitProject, "describe", "rolebinding", name)
-		Expect(code).NotTo(Equal(0), "override project should hide the binding")
-		Expect(stderr).To(ContainSubstring("not found"))
+		output, stderr, code = tool.RunCLI(ctx, homeDir, "--project", explicitProject, "describe", "rolebinding", name)
+		Expect(code).To(Equal(0), "project override must not hide tenant-scoped bindings: %s", stderr)
+		Expect(output).To(ContainSubstring(name))
 
 		foreignName := resourceFixtureName()
 		_, stderr, code = tool.RunCLI(ctx, homeDir, "--tenant", "development", "--project=", "create", "rolebinding",

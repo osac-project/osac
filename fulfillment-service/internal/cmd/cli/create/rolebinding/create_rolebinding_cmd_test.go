@@ -40,7 +40,7 @@ func TestRoleBindingFlagsMapToReferences(t *testing.T) {
 	binding := runner.binding(ctx)
 	g.Expect(binding.GetMetadata().GetName()).To(Equal("team-members"))
 	g.Expect(binding.GetMetadata().GetTenant()).To(Equal("tenant-a"))
-	g.Expect(binding.GetMetadata().GetProject()).To(Equal("team.apps"))
+	g.Expect(binding.GetMetadata().GetProject()).To(BeEmpty())
 	spec := binding.GetSpec()
 	g.Expect(spec.GetRole().GetName()).To(Equal("tenant-reader"))
 	g.Expect(spec.GetRole().GetId()).To(BeEmpty())

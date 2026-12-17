@@ -57,9 +57,6 @@ func run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewRoleBindingsClient(conn)
 	binding, err := lookup.FindScoped(ctx, args[0], "role binding", func(filter string, limit int32) ([]*publicv1.RoleBinding, error) {
-		if project := config.ProjectFromContext(ctx); project != "" {
-			filter = fmt.Sprintf("(%s) && this.metadata.project == %q", filter, project)
-		}
 		response, err := client.List(ctx, publicv1.RoleBindingsListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -95,7 +92,6 @@ func renderBinding(w io.Writer, binding *publicv1.RoleBinding) error {
 		"ID:\t" + displayValue(binding.GetId()),
 		"Name:\t" + displayValue(metadata.GetName()),
 		"Tenant:\t" + displayValue(metadata.GetTenant()),
-		"Project:\t" + displayValue(metadata.GetProject()),
 		"Role:\t" + displayValue(formatReference(spec.GetRole().GetName(), spec.GetRole().GetId())),
 		"Users:\t" + displayValue(strings.Join(users, ", ")),
 		"Service accounts:\t" + displayValue(strings.Join(serviceAccounts, ", ")),

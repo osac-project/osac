@@ -980,6 +980,9 @@ var _ = Describe("Reflection helper", func() {
 			Expect(helper.Lookup("computeinstance").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("project").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("serviceaccount").IsProjectScoped()).To(BeFalse())
+			// RoleBinding grants apply tenant-wide, so a selected project must
+			// not filter or stamp them.
+			Expect(helper.Lookup("rolebinding").IsProjectScoped()).To(BeFalse())
 		})
 
 		It("Reports platform-scoped types as not project-scoped", func() {

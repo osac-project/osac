@@ -30,7 +30,7 @@ func TestRenderRoleBinding(t *testing.T) {
 	g := NewWithT(t)
 	binding := publicv1.RoleBinding_builder{
 		Id:       "binding-id",
-		Metadata: publicv1.Metadata_builder{Name: "readers", Tenant: "tenant-a", Project: "apps"}.Build(),
+		Metadata: publicv1.Metadata_builder{Name: "readers", Tenant: "tenant-a"}.Build(),
 		Spec: publicv1.RoleBindingSpec_builder{
 			Role: publicv1.RoleReference_builder{Name: "tenant-reader", Id: "role-id"}.Build(),
 			Users: []*publicv1.UserReference{
@@ -51,7 +51,6 @@ func TestRenderRoleBinding(t *testing.T) {
 	g.Expect(renderBinding(&output, binding)).To(Succeed())
 	g.Expect(output.String()).To(And(
 		MatchRegexp(`(?m)^Tenant: +tenant-a$`),
-		MatchRegexp(`(?m)^Project: +apps$`),
 		MatchRegexp(`(?m)^Role: +tenant-reader$`),
 		MatchRegexp(`(?m)^Users: +alice, bob$`),
 		MatchRegexp(`(?m)^Service accounts: +worker \[2J, id-only-account$`),

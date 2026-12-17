@@ -110,7 +110,7 @@ func (c *runnerContext) binding(ctx context.Context) *publicv1.RoleBinding {
 	}
 
 	return publicv1.RoleBinding_builder{
-		Metadata: metautil.ForCreate(ctx, c.name).Build(),
+		Metadata: metautil.ForTenantCreate(ctx, c.name).Build(),
 		Spec: publicv1.RoleBindingSpec_builder{
 			Role:            publicv1.RoleReference_builder{Name: c.role, Id: c.roleID}.Build(),
 			Users:           users,

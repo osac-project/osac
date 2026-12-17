@@ -20,6 +20,7 @@ import (
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 const grpcAuthzDefaultNamespace = "osac"
@@ -280,6 +281,47 @@ type authorizationSubject struct {
 	globalTenantRole authz.RoleKey
 }
 
+// deniesSystemIdentityProviderCreate prevents a tenant-scoped IdP manager from
+// using a tenant-idp-manager grant to create a platform identity provider.
+// Provider-wide IdP managers are intentionally allowed through this check.
+func (s *authorizationSubject) deniesSystemIdentityProviderCreate(identity *AuthContext, method string) bool {
+	if method != publicv1.IdentityProviders_Create_FullMethodName {
+		return false
+	}
+
+	targetTenant := identity.Tenant
+	if targetTenant == "" {
+		targetTenant = defaultTenantForSubject(s.decision.SubjectTenants)
+	}
+	if targetTenant != SystemTenant {
+		return false
+	}
+
+	hasTenantIDPManager := false
+	hasProviderIDPManager := false
+	for _, role := range s.roles {
+		switch role.key.ID {
+		case humanRoleIDs["tenant-idp-manager"], humanRoleIDs["tenant-admin"], managedIDPManagerLimitID:
+			hasTenantIDPManager = true
+		case humanRoleIDs[CloudProviderIDPManagerRole]:
+			hasProviderIDPManager = true
+		}
+	}
+	return hasTenantIDPManager && !hasProviderIDPManager
+}
+
+func defaultTenantForSubject(tenants []string) string {
+	if slices.Contains(tenants, "*") {
+		return SharedTenant
+	}
+	if len(tenants) == 0 {
+		return ""
+	}
+	sorted := slices.Clone(tenants)
+	slices.Sort(sorted)
+	return sorted[0]
+}
+
 // allowsTargetTenant lets the handler check visibility for ID-based requests
 // against the stored object. Requests without an ID use the supplied tenant.
 func (s *authorizationSubject) allowsTargetTenant(identity *AuthContext) bool {
@@ -297,6 +339,9 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 		return nil, err
 	}
 	decision := &subject.decision
+	if subject.deniesSystemIdentityProviderCreate(identity, method) {
+		return decision, nil
+	}
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}

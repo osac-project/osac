@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -60,6 +61,24 @@ func seedRoleBindingTestReferences() {
 
 var _ = Describe("Private role bindings server", func() {
 	var roleBindingsServer *PrivateRoleBindingsServer
+
+	Describe("Cloud provider role delegation", func() {
+		It("allows platform administrators", func() {
+			Expect(canAssignCloudProviderRole(true, nil)).To(BeTrue())
+		})
+
+		It("allows the canonical provider IdP manager", func() {
+			Expect(canAssignCloudProviderRole(false, &authz.Grants{
+				Bindings: []authz.BindingGrant{{RoleID: auth.CloudProviderIDPManagerRoleID}},
+			})).To(BeTrue())
+		})
+
+		It("rejects tenant-scoped callers", func() {
+			Expect(canAssignCloudProviderRole(false, &authz.Grants{
+				Bindings: []authz.BindingGrant{{RoleID: "tenant-idp-manager"}},
+			})).To(BeFalse())
+		})
+	})
 
 	BeforeEach(func() {
 		var err error

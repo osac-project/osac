@@ -30,7 +30,7 @@ import (
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	_ "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	_ "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
@@ -295,6 +295,47 @@ var _ = Describe("Role authorization evaluator", func() {
 				AddEmergencyServiceAccounts([]string{"admin", "emergency-backup"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("denies tenant IdP managers from creating system-tenant identity providers", func(ctx context.Context) {
+			identity := &AuthContext{
+				Username:     "tenant-manager",
+				AuthMethod:   "jwt",
+				Organization: []any{SystemTenant},
+				Tenant:       SystemTenant,
+				RealmAccess:  map[string]any{"roles": []any{"tenant-idp-manager"}},
+			}
+
+			decision, err := evaluator.Evaluate(ctx, identity, publicv1.IdentityProviders_Create_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+		})
+
+		It("denies tenant admins when an omitted tenant defaults to system", func(ctx context.Context) {
+			identity := &AuthContext{
+				Username:     "tenant-admin",
+				AuthMethod:   "jwt",
+				Organization: []any{"tenant-a", SystemTenant},
+				RealmAccess:  map[string]any{"roles": []any{"tenant-admin"}},
+			}
+
+			decision, err := evaluator.Evaluate(ctx, identity, publicv1.IdentityProviders_Create_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+		})
+
+		It("allows the provider-wide IdP manager to create system-tenant identity providers", func(ctx context.Context) {
+			identity := &AuthContext{
+				Username:     "provider-manager",
+				AuthMethod:   "jwt",
+				Organization: []any{SystemTenant},
+				Tenant:       SystemTenant,
+				RealmAccess:  map[string]any{"roles": []any{CloudProviderIDPManagerRole}},
+			}
+
+			decision, err := evaluator.Evaluate(ctx, identity, publicv1.IdentityProviders_Create_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeTrue())
 		})
 
 		It("limits installation settings to administrators", func(ctx context.Context) {

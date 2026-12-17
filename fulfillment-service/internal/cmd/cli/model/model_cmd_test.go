@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,5 +80,28 @@ func TestEditAcceptsServerSupportedMaskPaths(t *testing.T) {
 	cmd.SetArgs([]string{"-f", filename, "--update-mask", " object.spec.replicas, metadata.labels.team "})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "there is no configuration") {
 		t.Fatalf("Edit error = %v, want connection setup after accepting both API mask paths", err)
+	}
+}
+
+func TestFinishConnectionPreservesCommandError(t *testing.T) {
+	commandErr := errors.New("update failed")
+	closeErr := errors.New("close failed")
+	for _, test := range []struct {
+		name    string
+		initial error
+	}{
+		{name: "successful command"},
+		{name: "failed command", initial: commandErr},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := test.initial
+			finishConnection(func() error { return closeErr }, &result)
+			if !errors.Is(result, closeErr) {
+				t.Errorf("result = %v, want close error", result)
+			}
+			if test.initial != nil && !errors.Is(result, test.initial) {
+				t.Errorf("result = %v, want original command error", result)
+			}
+		})
 	}
 }

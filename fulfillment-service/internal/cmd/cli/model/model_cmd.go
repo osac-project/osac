@@ -59,12 +59,12 @@ func listCmd() *cobra.Command {
 		Short:                 "List MaaS model deployments",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			request := publicv1.ModelsListRequest_builder{Offset: proto.Int32(offset)}
 			if cmd.Flags().Changed("limit") {
 				request.Limit = proto.Int32(limit)
@@ -87,12 +87,12 @@ func getCmd() *cobra.Command {
 		Short:                 "Get a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			response, err := client.Get(ctx, publicv1.ModelsGetRequest_builder{Id: args[0]}.Build())
 			if err != nil {
 				return fmt.Errorf("failed to get model %q: %w", args[0], err)
@@ -109,7 +109,7 @@ func createCmd() *cobra.Command {
 		Short:                 "Create a MaaS model deployment from a JSON object",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
 			if filename == "" {
 				return errors.New("--filename is required")
 			}
@@ -121,7 +121,7 @@ func createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			response, err := client.Create(ctx, publicv1.ModelsCreateRequest_builder{Object: model}.Build())
 			if err != nil {
 				return fmt.Errorf("failed to create model: %w", err)
@@ -141,7 +141,7 @@ func editCmd() *cobra.Command {
 		Short:                 "Edit supported settings on a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
 			if filename == "" {
 				return errors.New("--filename is required")
 			}
@@ -161,7 +161,7 @@ func editCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			response, err := client.Update(ctx, publicv1.ModelsUpdateRequest_builder{Object: model, UpdateMask: fieldMask, Lock: lock}.Build())
 			if err != nil {
 				return fmt.Errorf("failed to update model %q: %w", model.GetId(), err)
@@ -181,12 +181,12 @@ func deleteCmd() *cobra.Command {
 		Short:                 "Delete a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			if _, err := client.Delete(ctx, publicv1.ModelsDeleteRequest_builder{Id: args[0]}.Build()); err != nil {
 				return fmt.Errorf("failed to delete model %q: %w", args[0], err)
 			}
@@ -202,12 +202,12 @@ func placementClustersCmd() *cobra.Command {
 		Short:                 "List eligible AI Grid inference clusters",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
 				return err
 			}
-			defer done()
+			defer finishConnection(done, &runErr)
 			response, err := client.ListPlacementClusters(ctx, &publicv1.ModelsListPlacementClustersRequest{})
 			if err != nil {
 				return fmt.Errorf("failed to list placement clusters: %w", err)
@@ -222,7 +222,7 @@ func placementClustersCmd() *cobra.Command {
 	}
 }
 
-func connect(cmd *cobra.Command) (publicv1.ModelsClient, context.Context, func(), error) {
+func connect(cmd *cobra.Command) (publicv1.ModelsClient, context.Context, func() error, error) {
 	ctx := cmd.Context()
 	settings := config.SettingsFromContext(ctx)
 	if !settings.Armed() {
@@ -232,7 +232,13 @@ func connect(cmd *cobra.Command) (publicv1.ModelsClient, context.Context, func()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	return publicv1.NewModelsClient(connection), ctx, func() { _ = connection.Close() }, nil
+	return publicv1.NewModelsClient(connection), ctx, connection.Close, nil
+}
+
+func finishConnection(done func() error, runErr *error) {
+	if err := done(); err != nil {
+		*runErr = errors.Join(*runErr, fmt.Errorf("failed to close gRPC connection: %w", err))
+	}
 }
 
 func readModel(filename string, model *publicv1.Model) error {

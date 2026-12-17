@@ -717,7 +717,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				map[string]string{"osac.io/node": diskRegistrationPlaceholderNode}))
 		}
 
-		By("checking the managed CR receives both durable IDs")
+		By("checking that Fulfillment reconciles the managed ComputeInstance")
 		_, err = computeInstances.Signal(ctx,
 			privatev1.ComputeInstancesSignalRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -727,7 +727,6 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				crclient.MatchingLabels{labels.ComputeInstanceUuid: instance.GetId()},
 			)).To(Succeed())
 			g.Expect(objects.Items).To(HaveLen(1))
-			g.Expect(objects.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("keeping both records registered without provisioning hub Volumes")

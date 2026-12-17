@@ -1118,7 +1118,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		resources := &osacv1alpha1.ComputeInstanceList{}
 		Expect(hub.List(ctx, resources)).To(Succeed())
 		Expect(resources.Items).To(HaveLen(1))
-		Expect(resources.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
 		if cspManaged || lvms {
 			Expect(volumes.createRequests).To(HaveLen(1))
 			Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
@@ -1270,7 +1269,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		created := 0
 		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
 			Create: func(ctx context.Context, client clnt.WithWatch, object clnt.Object, options ...clnt.CreateOption) error {
-				if cr, ok := object.(*osacv1alpha1.ComputeInstance); ok {
+				if _, ok := object.(*osacv1alpha1.ComputeInstance); ok {
 					created++
 					Expect(computeClient.object.GetStatus().GetVolumes()).To(HaveLen(3))
 					Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
@@ -1281,7 +1280,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 						"disk-1": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
 						"disk-2": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
 					}))
-					Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
 				}
 				return client.Create(ctx, object, options...)
 			},
@@ -1974,7 +1972,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
 		Expect(hubClient.List(context.Background(), list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
-		Expect(list.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
 		Expect(computeClient.object.GetStatus().GetVolumes()).To(ContainElement(
 			WithTransform(func(volume *privatev1.ComputeInstanceVolume) string { return volume.GetVolumeId() }, Equal("volume-original")),
 		))

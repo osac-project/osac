@@ -93,22 +93,7 @@ The verifier requires an explicit `KUBECONFIG`, creates unique namespaces and
 StorageClasses, and removes only its own resources. It clears inherited
 Kubernetes module overrides before invoking the provisioning playbook.
 
-## Deferred Volume-ID coverage
-
-This target tests StorageClass selection independently of Volume-ID propagation
-and has no dependency on [PR #1907](https://github.com/osac-project/osac/pull/1907).
-It supplies fixed synthetic `diskVolumeIDs` for `boot`, `disk-1` and `disk-2`
-so it also works with consumers that require those inputs. No corresponding
-Volume records are created, and Volume-ID propagation is not asserted.
-
-The Volume-ID portion of [OSAC-6682](https://redhat.atlassian.net/browse/OSAC-6682)
-is deferred until after the Developer Preview, when the Volume API's ownership
-of DataVolume creation is established. Follow-up tests must verify per-disk
-Volume identity through that workflow, including boot/additional-disk mapping
-and retries. They should exercise the new owner rather than add conditional
-checks to this StorageClass target.
-
-When running the baseline, overrides, volume ID, sysprep, or GPU create
+When running the baseline, overrides, annotation, sysprep, or GPU create
 playbook directly, invoke it through
 `uv run python tests/integration/common/run_compute_instance_fixture.py`
 from `osac-aap/` and pass the normal playbook arguments. Use the test cluster

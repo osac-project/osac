@@ -62,6 +62,9 @@ func main() {
 			"(created with mode 0700; routes are kept in memory if empty)")
 	nodeOnly := flag.Bool("node-only", false,
 		"Serve only the Identity and Node services, without a fulfillment connection")
+	tenant := flag.String("tenant", "",
+		"The only tenant the controller acts for. When set, volumes are created for this tenant, "+
+			"a StorageClass naming another tenant is rejected, and volumes owned by other tenants are refused")
 
 	flag.Parse()
 
@@ -108,6 +111,10 @@ func main() {
 		driverOpts = append(driverOpts, driver.WithNodeStateDir(*nodeStateDir))
 	} else {
 		klog.Warning("--node-state-dir is empty: node volume routes are kept in memory and lost on restart")
+	}
+	if *tenant != "" {
+		klog.Infof("Controller restricted to tenant %q", *tenant)
+		driverOpts = append(driverOpts, driver.WithControllerTenant(*tenant))
 	}
 
 	var volumeClient fulfillment.VolumeClient

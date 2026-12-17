@@ -382,6 +382,69 @@ func verifyTenantRemovedFromKeycloak(ctx context.Context, name string) {
 	).Should(Succeed())
 }
 
+func findBreakGlassRoleBinding(ctx context.Context, bindings privatev1.RoleBindingsClient, tenantName string) *privatev1.RoleBinding {
+	GinkgoHelper()
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.deletion_timestamp == null", tenantName)
+	list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
+		role := binding.GetSpec().GetRole()
+		return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
+	})
+	Expect(matches).To(HaveLen(1), "tenant %q must have one live break-glass binding", tenantName)
+	return matches[0]
+}
+
+func waitForBreakGlassRoleBinding(
+	ctx context.Context, tenants privatev1.TenantsClient, bindings privatev1.RoleBindingsClient,
+	users privatev1.UsersClient, tenantName, tenantID string,
+) *privatev1.RoleBinding {
+	GinkgoHelper()
+	waitForTenantSynced(ctx, tenants, tenantID)
+	tenant, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	binding := findBreakGlassRoleBinding(ctx, bindings, tenantName)
+	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1), "break-glass binding %q must reference one user", binding.GetId())
+	userID := binding.GetSpec().GetUsers()[0].GetId()
+	userResponse, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	user := userResponse.GetObject()
+	Expect(user.GetMetadata().GetTenant()).To(Equal(tenantName))
+	Expect(user.GetSpec().GetEnabled()).To(BeTrue())
+	Expect(user.GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+
+	// The tenant controller marks SYNCED after creating the binding. Wait for
+	// Keycloak projection before the test client can acquire and cache a token.
+	waitCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	request := privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build()
+	Eventually(waitCtx, func() error {
+		response, err := bindings.Get(waitCtx, request)
+		if err != nil {
+			return StopTrying("could not read the break-glass binding").Wrap(err)
+		}
+		current := response.GetObject()
+		if current.GetMetadata().HasDeletionTimestamp() {
+			return StopTrying("break-glass binding is being deleted")
+		}
+		status := current.GetStatus()
+		state := status.GetState()
+		if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
+			return StopTrying(fmt.Sprintf("break-glass binding reconciliation failed: %s", status.GetMessage()))
+		}
+		synced := slices.ContainsFunc(status.GetUsers(), func(user *privatev1.UserReference) bool {
+			return user.GetId() == userID
+		})
+		if state != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY || !synced {
+			return fmt.Errorf("binding state=%s, expected user synced=%t, status message=%q", state, synced, status.GetMessage())
+		}
+		binding = current
+		return nil
+	}, time.Minute, time.Second).Should(Succeed(),
+		"tenant %q break-glass binding %q must be READY with user %q in status.users", tenantName, binding.GetId(), userID)
+	return binding
+}
+
 // loginAsBreakGlass creates a gRPC connection authenticated as the break-glass user
 // for the given tenant. It waits for the tenant to reach SYNCED, retrieves or sets
 // the break-glass password, clears the UPDATE_PASSWORD required action, and returns
@@ -673,37 +736,33 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, tenantsClient, name)
 
-		By("Verifying the break-glass identity and binding were created")
-		waitForTenantSynced(ctx, tenantsClient, id)
-		tenant, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
-		Expect(err).NotTo(HaveOccurred())
+		By("Waiting for the break-glass user's RoleBinding to sync to Keycloak")
 		admin := tool.InternalView().AdminConn()
 		bindings := privatev1.NewRoleBindingsClient(admin)
-		findBinding := func(tenantName string) *privatev1.RoleBinding {
-			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
-			list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
-				role := binding.GetSpec().GetRole()
-				return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
-			})
-			Expect(matches).To(HaveLen(1), "tenant %q must have one break-glass binding", tenantName)
-			return matches[0]
-		}
-		binding := findBinding(name)
-		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
-		userID := binding.GetSpec().GetUsers()[0].GetId()
 		users := privatev1.NewUsersClient(admin)
-		user, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(user.GetObject().GetSpec().GetEnabled()).To(BeTrue())
-		Expect(user.GetObject().GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+		binding := waitForBreakGlassRoleBinding(ctx, tenantsClient, bindings, users, name, id)
+		userID := binding.GetSpec().GetUsers()[0].GetId()
+
+		By("Waiting for the break-glass role binding to be READY with the user synced")
+		Eventually(func(g Gomega) {
+			current, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(current.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY),
+			)
+
+			syncedUserIDs := make([]string, 0, len(current.GetObject().GetStatus().GetUsers()))
+			for _, syncedUser := range current.GetObject().GetStatus().GetUsers() {
+				syncedUserIDs = append(syncedUserIDs, syncedUser.GetId())
+			}
+			g.Expect(syncedUserIDs).To(ContainElement(userID))
+		}, time.Minute, time.Second).Should(Succeed())
 
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)
 
 		By("Verifying the existing Keycloak grant still enables tenant identity provider access")
-		_, err = publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
+		_, err := publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
 		Expect(err).NotTo(HaveOccurred())
 
 		By("Verifying break-glass user cannot list orgs on private API")
@@ -718,7 +777,7 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		secondName := fmt.Sprintf("test-%s", uuid.New())
 		secondID := createTenant(ctx, tenantsClient, secondName)
 		waitForTenantSynced(ctx, tenantsClient, secondID)
-		secondBinding := findBinding(secondName)
+		secondBinding := findBreakGlassRoleBinding(ctx, bindings, secondName)
 		Expect(secondBinding.GetMetadata().GetName()).NotTo(Equal(binding.GetMetadata().GetName()))
 
 		By("Verifying tenant deletion archives the binding and User")
@@ -1028,11 +1087,17 @@ var _ = Describe("Tenant authorization boundaries", Label("area:core"), func() {
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
 	})
 
-	It("Break-glass JWT contains correct org membership", func() {
+	It("Break-glass JWT contains correct org membership", func(ctx context.Context) {
 		name := fmt.Sprintf("test-%s", uuid.New())
 
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, client, name)
+
+		By("Waiting for the break-glass user's RoleBinding to sync to Keycloak")
+		admin := tool.InternalView().AdminConn()
+		bindings := privatev1.NewRoleBindingsClient(admin)
+		users := privatev1.NewUsersClient(admin)
+		waitForBreakGlassRoleBinding(ctx, client, bindings, users, name, id)
 
 		By("Logging in as break-glass user")
 		_, tokenSource := loginAsBreakGlass(ctx, client, name, id)

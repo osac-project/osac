@@ -44,6 +44,10 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
 		roleBindingClient := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
 
+		// Keep an unrelated tenant alive for the duration of the authorization checks.
+		tenantsClient := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
+		otherTenantID := createTenant(ctx, tenantsClient, fmt.Sprintf("role-binding-auth-%s", uuid.New()))
+
 		roleResponse, err := rolesClient.List(ctx, privatev1.RolesListRequest_builder{
 			Filter: new("this.metadata.name == 'tenant-admin'"),
 		}.Build())
@@ -228,10 +232,14 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		groupMembershipAdded = true
 		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeTrue())
 
-		By("A fresh login with both grants can list every tenant")
+		By("A fresh login with both grants can list the user's own tenant and an unrelated tenant")
 		groupAdminConnection := newInternalUserConnection()
+		// Limit the list to stable fixtures so unrelated tenant cleanup cannot affect the result.
+		tenantFilter := fmt.Sprintf("this.id == %q || this.id == %q", usersGroup, otherTenantID)
 		groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
+			ctx, privatev1.TenantsListRequest_builder{
+				Filter: &tenantFilter,
+			}.Build(),
 		)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -267,19 +275,12 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 			}
 		}, time.Minute, time.Second).Should(Succeed())
 
-		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
-		)
-		Expect(err).ToNot(HaveOccurred())
-		platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
-		for _, tenant := range platformTenantResponse.GetItems() {
-			platformTenantIDs = append(platformTenantIDs, tenant.GetId())
-		}
+		// Both tenants must be visible in the elevated user's list.
 		groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
 		for _, tenant := range groupTenantResponse.GetItems() {
 			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
 		}
-		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
+		Expect(groupTenantIDs).To(ConsistOf(usersGroup, otherTenantID))
 
 		Eventually(func(g Gomega) {
 			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bootstrapBindingID}.Build())

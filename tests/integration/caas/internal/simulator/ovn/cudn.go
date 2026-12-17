@@ -276,12 +276,12 @@ func SetupWithManager(mgr ctrl.Manager, apiReader client.Reader) error {
 
 // CUDNObject returns a typed CUDN object for Kubernetes clients.
 func CUDNObject() *CUDN {
-	return &CUDN{TypeMeta: metav1.TypeMeta{APIVersion: cudnGVK.GroupVersion().String(), Kind: cudnKind}}
+	return &CUDN{APIVersion: cudnGVK.GroupVersion().String(), Kind: cudnKind}
 }
 
 // VTEPObject returns a typed VTEP object for Kubernetes clients.
 func VTEPObject() *VTEP {
-	return &VTEP{TypeMeta: metav1.TypeMeta{APIVersion: vtepGVK.GroupVersion().String(), Kind: vtepKind}}
+	return &VTEP{APIVersion: vtepGVK.GroupVersion().String(), Kind: vtepKind}
 }
 
 // condition keeps a stable transition timestamp while its status remains unchanged.

@@ -82,7 +82,9 @@ controller:
   # the sidecars' leader-election leases.
   guestNamespace: osac-csi
   # hubController mode only. The OSAC tenant that owns the guest cluster.
-  # Required in that mode.
+  # Required in that mode. Passed as --tenant: the controller creates volumes
+  # only for this tenant, rejects a StorageClass naming another one, and
+  # refuses volume IDs owned by other tenants.
   tenant: ""
   # Connection to the OSAC fulfillment-service (runs on the hub / control plane cluster).
   # The CSI driver runs on tenant clusters and authenticates to the

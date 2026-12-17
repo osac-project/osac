@@ -79,9 +79,11 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 		if !ok {
 			return "", errors.New("failed to resolve Secret reference metadata for public filter")
 		}
+		if errors.Is(result.err, errSecretReferenceOutsideVisibility) {
+			continue
+		}
 		if errors.Is(result.err, errSecretReferenceMetadataNotFound) ||
-			errors.Is(result.err, errSecretReferenceMetadataAmbiguous) ||
-			errors.Is(result.err, errSecretReferenceOutsideVisibility) {
+			errors.Is(result.err, errSecretReferenceMetadataAmbiguous) {
 			protectedIDs[request.id] = struct{}{}
 			continue
 		}
@@ -712,6 +714,11 @@ func reconcileSecretReferenceWithNotFoundMessage(
 ) (bool, error) {
 	currentHas := current != nil && current.IsValid() && !emptySecretReference(current)
 	candidateEmpty := emptySecretReference(candidate)
+	if currentHas && currentTenant == candidateTenant &&
+		!publicSecretReferenceInputWasSupplied(ctx, fieldPath) &&
+		proto.Equal(current.Interface(), candidate.Interface()) {
+		return false, nil
+	}
 	currentProtected := false
 	if currentHas {
 		var err error

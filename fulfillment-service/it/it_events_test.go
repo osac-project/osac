@@ -17,6 +17,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -203,6 +205,42 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 		_, err = secretsAdmin.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: globalSecretID}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
+		By("publishing visible resources with protected and ordinary ID-only Secret references")
+		templatesAdmin := privatev1.NewClusterTemplatesClient(adminConn)
+		referenceEvents := map[string]struct {
+			secretID  string
+			protected bool
+		}{}
+		for _, project := range []string{auth.SystemProjectName, ""} {
+			secret := createComputeInstanceSSHKeySecretFixture(ctx, tenantName, project, "watch-key-"+uuid.New()[24:])
+			name := "watch-template-" + uuid.New()[24:]
+			created, err := templatesAdmin.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id: name, Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenantName}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+			DeferCleanup(func(cleanupCtx context.Context) {
+				_, deleteErr := templatesAdmin.Delete(cleanupCtx, privatev1.ClusterTemplatesDeleteRequest_builder{Id: id}.Build())
+				if !isGRPCCode(deleteErr, grpccodes.NotFound) {
+					Expect(deleteErr).NotTo(HaveOccurred())
+				}
+			})
+			seedWatchTemplateIDOnlyReference(ctx, tenantName, id, secret.GetId())
+			stored, err := templatesAdmin.Get(ctx, privatev1.ClusterTemplatesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			storedRef := stored.GetObject().GetSpecDefaults().GetSshKey()
+			Expect(storedRef.GetId()).To(Equal(secret.GetId()))
+			Expect(storedRef.GetName()).To(BeEmpty())
+			Expect(storedRef.GetProject()).To(BeEmpty())
+			Expect(storedRef.GetTenant()).To(BeEmpty())
+			referenceEvents[id] = struct {
+				secretID  string
+				protected bool
+			}{secretID: secret.GetId(), protected: project == auth.SystemProjectName}
+		}
+
 		By("publishing a visible root Project event and public Secret controls")
 		controlProjectName := "watch-control-" + uuid.New()[24:]
 		controlProject, err := projectsAdmin.Create(ctx, privatev1.ProjectsCreateRequest_builder{
@@ -251,7 +289,7 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 		deadline := time.NewTimer(time.Until(lastVisibleOperation.Add(30 * time.Second)))
 		defer deadline.Stop()
 		controlIndex := 0
-		for controlIndex < len(controls) {
+		for controlIndex < len(controls) || len(referenceEvents) > 0 {
 			select {
 			case event := <-events:
 				Expect(event).NotTo(BeNil())
@@ -259,21 +297,38 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 					event, tenantName, systemProjectID, auth.SystemProjectName,
 					protectedSecretID, protectedSecretName, globalSecretID, globalSecretName,
 				)
-				if controlIndex < len(controls) && watchEventMatches(event, controls[controlIndex].id,
-					controls[controlIndex].kind) {
-					Expect(event.GetType()).To(Equal(controls[controlIndex].eventType))
-					controlIndex++
-					continue
+				if template := event.GetClusterTemplate(); template != nil &&
+					event.GetType() == publicv1.EventType_EVENT_TYPE_OBJECT_UPDATED {
+					if expected, ok := referenceEvents[template.GetId()]; ok {
+						ref := template.GetSpecDefaults().GetSshKey()
+						Expect(ref).NotTo(BeNil())
+						if expected.protected {
+							Expect(ref.GetId()).To(BeEmpty())
+							Expect(ref.GetName()).To(BeEmpty())
+							Expect(ref.GetProject()).To(BeEmpty())
+							Expect(ref.GetTenant()).To(BeEmpty())
+						} else {
+							Expect(ref.GetId()).To(Equal(expected.secretID))
+						}
+						delete(referenceEvents, template.GetId())
+					}
 				}
-				for _, later := range controls[controlIndex+1:] {
-					Expect(watchEventMatches(event, later.id, later.kind)).To(BeFalse(),
-						"visible Watch controls arrived out of broker order")
+				if controlIndex < len(controls) {
+					if watchEventMatches(event, controls[controlIndex].id, controls[controlIndex].kind) {
+						Expect(event.GetType()).To(Equal(controls[controlIndex].eventType))
+						controlIndex++
+						continue
+					}
+					for _, later := range controls[controlIndex+1:] {
+						Expect(watchEventMatches(event, later.id, later.kind)).To(BeFalse(),
+							"visible Watch controls arrived out of broker order")
+					}
 				}
 			case watchErr := <-watchErrors:
 				Fail(fmt.Sprintf("Watch ended before visible controls arrived: %v", watchErr))
 			case <-deadline.C:
-				Fail(fmt.Sprintf("visible Watch controls did not arrive within 30 seconds; received %d of %d",
-					controlIndex, len(controls)))
+				Fail(fmt.Sprintf("Watch controls did not arrive within 30 seconds; controls %d/%d, reference events remaining %d",
+					controlIndex, len(controls), len(referenceEvents)))
 			}
 		}
 
@@ -296,6 +351,25 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 		}
 	})
 })
+
+// API writes canonicalize references; this fixture exercises legacy ID-only storage
+// through the real database outbox, Kafka publisher, and deployed Watch metadata lookup.
+func seedWatchTemplateIDOnlyReference(ctx context.Context, tenant, id, secretID string) {
+	GinkgoHelper()
+	command := exec.CommandContext(ctx, kubectlCmd, "exec", "-i", "-n", "osac-infra", "deployment/postgres",
+		"-c", "server", "--", "psql", "-X", "-U", "postgres", "-d", "osac_service", "-Atq",
+		"-v", "ON_ERROR_STOP=1", "-v", "resource_id="+id, "-v", "tenant_name="+tenant, "-v", "secret_id="+secretID)
+	command.Stdin = strings.NewReader(`
+UPDATE cluster_templates
+SET data = jsonb_set(data, '{spec_defaults}',
+    jsonb_build_object('ssh_key', jsonb_build_object('id', :'secret_id'::text)))
+WHERE id = :'resource_id' AND tenant = :'tenant_name'
+RETURNING id;
+`)
+	output, err := command.CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), string(output))
+	Expect(strings.TrimSpace(string(output))).To(Equal(id))
+}
 
 func watchEventMatches(event *publicv1.Event, id, kind string) bool {
 	switch kind {

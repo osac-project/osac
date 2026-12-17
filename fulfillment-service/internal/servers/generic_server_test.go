@@ -19,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	grpcmetadata "google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -1032,6 +1033,7 @@ var _ = Describe("Generic server protected Secret references", func() {
 		ordinaryRef    *privatev1.SecretReference
 		protectedID    = "protected-secret-reference-id"
 		ordinaryID     = "ordinary-secret-reference-id"
+		hiddenID       = "hidden-ordinary-secret-reference-id"
 		systemID       = "system-tenant-secret-reference-id"
 		descendantID   = "reserved-descendant-secret-reference-id"
 		protectedName  = "protected-secret-reference-name"
@@ -1104,6 +1106,13 @@ var _ = Describe("Generic server protected Secret references", func() {
 				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
 			}.Build(),
 			privatev1.Secret_builder{
+				Id: hiddenID,
+				Metadata: privatev1.Metadata_builder{
+					Name: "hidden-ordinary-secret", Tenant: testTenant, Project: "apps",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build(),
+			privatev1.Secret_builder{
 				Id: ordinaryID,
 				Metadata: privatev1.Metadata_builder{
 					Name: "ordinary-secret-reference-name", Tenant: testTenant,
@@ -1128,6 +1137,103 @@ var _ = Describe("Generic server protected Secret references", func() {
 		ordinaryRef = privatev1.SecretReference_builder{
 			Id: ordinaryID, Name: "ordinary-secret-reference-name",
 		}.Build()
+	})
+
+	rootOnlyTenancy := func() *auth.MockTenancyLogic {
+		visibility, err := auth.NewVisibility().AddVisibleTenant(testTenant).Build()
+		Expect(err).ToNot(HaveOccurred())
+		limited := auth.NewMockTenancyLogic(gomock.NewController(GinkgoT()))
+		limited.EXPECT().DetermineVisibility(gomock.Any()).Return(visibility, nil).AnyTimes()
+		limited.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(testTenant, nil).AnyTimes()
+		limited.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
+		return limited
+	}
+
+	It("updates labels while preserving an omitted inaccessible or deleted Secret reference", func() {
+		limited, err := NewGenericServer[*privatev1.ClusterTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.ClusterTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(rootOnlyTenancy()).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		for _, referenceID := range []string{hiddenID, "deleted-secret-reference-id"} {
+			By(referenceID)
+			created, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+				Metadata: privatev1.Metadata_builder{Name: referenceID, Tenant: testTenant}.Build(),
+				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+					SshKey: privatev1.SecretReference_builder{Id: referenceID}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+			response := &privatev1.ClusterTemplatesUpdateResponse{}
+			err = limited.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Labels: map[string]string{"updated": "true"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build(), &response)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("updated", "true"))
+			Expect(response.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(referenceID))
+
+			By("still validating an explicitly supplied reference")
+			err = limited.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id: id, SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+						SshKey: privatev1.SecretReference_builder{Id: referenceID}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec_defaults.ssh_key"}},
+			}.Build(), &response)
+			Expect(status.Code(err)).To(Equal(codes.Internal))
+
+			By("still validating a tenant change")
+			err = limited.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.tenant"}},
+			}.Build(), &response)
+			Expect(err).To(HaveOccurred())
+			stored, err := server.dao.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
+			Expect(stored.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(referenceID))
+		}
+	})
+
+	It("lists visible resources by an ordinary Secret ID returned by Get outside Secret visibility", func() {
+		limited, err := NewClusterTemplatesServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(rootOnlyTenancy()).Build()
+		Expect(err).ToNot(HaveOccurred())
+		var visibleID string
+		for _, project := range []string{"", "apps"} {
+			created, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: "ordinary-secret-visibility", Tenant: testTenant, Project: project,
+				}.Build(),
+				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+					SshKey: privatev1.SecretReference_builder{Id: hiddenID}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			if project == "" {
+				visibleID = created.GetObject().GetId()
+			}
+		}
+		got, err := limited.Get(ctx, publicv1.ClusterTemplatesGetRequest_builder{Id: visibleID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(hiddenID))
+		filter := "this.spec_defaults.ssh_key.id == '" + got.GetObject().GetSpecDefaults().GetSshKey().GetId() + "'"
+		listed, err := limited.List(ctx, publicv1.ClusterTemplatesListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(listed.GetItems()).To(HaveLen(1))
+		Expect(listed.GetSize()).To(Equal(int32(1)))
+		Expect(listed.GetTotal()).To(Equal(int32(1)))
+		Expect(listed.GetItems()[0].GetId()).To(Equal(visibleID))
+		Expect(listed.GetItems()[0].GetSpecDefaults().GetSshKey().GetId()).To(Equal(hiddenID))
 	})
 
 	It("redacts protected Secret references and filters their IDs even with total caller visibility", func() {

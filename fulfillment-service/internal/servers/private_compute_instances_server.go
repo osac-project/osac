@@ -964,6 +964,7 @@ func (s *PrivateComputeInstancesServer) validateSshPublicKey(
 		s.logger,
 		s.secretsDao,
 		s.secretStore,
+		s.tenancyLogic,
 		ci.GetMetadata(),
 		spec.GetSshKey(),
 	)

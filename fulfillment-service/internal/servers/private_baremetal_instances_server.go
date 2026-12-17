@@ -601,6 +601,7 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 		s.logger,
 		s.secretsDao,
 		s.secretStore,
+		s.tenancyLogic,
 		bmi.GetMetadata(),
 		bmi.GetSpec().GetSshKey(),
 	)

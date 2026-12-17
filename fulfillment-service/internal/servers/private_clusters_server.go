@@ -528,7 +528,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		candidate.GetSpec().SetAutoExternalIpAttachment(true)
 	}
 	if spec.GetSshKey() != nil {
-		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao, s.secretStore,
+		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao, s.secretStore, s.tenancyLogic,
 			candidate.GetMetadata(), spec.GetSshKey())
 		if keyErr != nil {
 			return keyErr

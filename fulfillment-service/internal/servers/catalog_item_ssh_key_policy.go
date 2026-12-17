@@ -19,7 +19,9 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -28,6 +30,7 @@ import (
 // Item's tenant and reference project, then stores its canonical reference.
 func validateCatalogItemSSHKeyPolicy(
 	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
 	scope referenceScope,
 	policy *privatev1.FullSecretReferenceFieldPolicy,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -47,6 +50,9 @@ func validateCatalogItemSSHKeyPolicy(
 			return nil, nil
 		}
 		if err := validateTenantScopedSSHKeyReference(ref, scope.tenant); err != nil {
+			return nil, err
+		}
+		if err := authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject()); err != nil {
 			return nil, err
 		}
 		resolved, resolveErr := resolveLockedResourceInScope(
@@ -88,6 +94,30 @@ func validateCatalogItemSSHKeyPolicy(
 			return resolveErr
 		}
 		policy.GetEditable().SetDefaultValue(canonical)
+	}
+	return nil
+}
+
+// authorizeProtectedCatalogItemSSHKeyPolicyChange prevents tenant-scoped
+// callers from removing or replacing a previously configured protected key.
+// New protected references are authorized by validateCatalogItemSSHKeyPolicy.
+func authorizeProtectedCatalogItemSSHKeyPolicyChange(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	ownerTenant string,
+	current *privatev1.FullSecretReferenceFieldPolicy,
+	candidate *privatev1.FullSecretReferenceFieldPolicy,
+) error {
+	if current == nil || proto.Equal(current, candidate) {
+		return nil
+	}
+	for _, reference := range []*privatev1.SecretReference{
+		current.GetLocked(),
+		current.GetEditable().GetDefaultValue(),
+	} {
+		if reference != nil && auth.IsInReservedSystemProjectScope(ownerTenant, reference.GetProject()) {
+			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, ownerTenant, reference.GetProject())
+		}
 	}
 	return nil
 }

@@ -258,11 +258,17 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) prepareCatalogItemCandidate
 			return nil, nil
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return nil, err
+		}
+	}
 	template, err := s.validateAndCanonicalizeTemplate(ctx, current, candidate)
 	if err != nil {
 		return nil, err
 	}
-	return validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(ctx, s.generic.logger, candidate, template,
+	return validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(ctx, s.generic.logger, candidate, s.generic.tenancyLogic, template,
 		s.bareMetalInstanceTypesDao, s.diskImagesDao, s.secretsDao, s.subnetsDao,
 		s.virtualNetworksDao, s.networkClassesDao, s.securityGroupsDao)
 }

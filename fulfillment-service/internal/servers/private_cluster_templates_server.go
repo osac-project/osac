@@ -173,9 +173,13 @@ func (s *PrivateClusterTemplatesServer) Create(ctx context.Context,
 func (s *PrivateClusterTemplatesServer) Update(ctx context.Context,
 	request *privatev1.ClusterTemplatesUpdateRequest) (response *privatev1.ClusterTemplatesUpdateResponse, err error) {
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
-		func(ctx context.Context, _ *privatev1.ClusterTemplate, candidate *privatev1.ClusterTemplate) error {
+		func(ctx context.Context, current *privatev1.ClusterTemplate, candidate *privatev1.ClusterTemplate) error {
 			if !updateIncludesField(request.GetUpdateMask(), "spec_defaults") {
 				return nil
+			}
+			if err := authorizeProtectedSSHKeyReferenceChange(ctx, s.generic.tenancyLogic,
+				current.GetMetadata().GetTenant(), current.GetSpecDefaults().GetSshKey(), candidate.GetSpecDefaults().GetSshKey()); err != nil {
+				return err
 			}
 			return s.validateSpecDefaults(ctx, candidate)
 		})
@@ -220,7 +224,7 @@ func (s *PrivateClusterTemplatesServer) validateSpecDefaultsSSHKey(
 	if ref == nil {
 		return nil
 	}
-	resolved, err := resolveTenantScopedSSHKey(ctx, s.logger, s.secretsDao, s.secretStore,
+	resolved, err := resolveTenantScopedSSHKey(ctx, s.logger, s.secretsDao, s.secretStore, s.generic.tenancyLogic,
 		template.GetMetadata().GetTenant(), ref, "spec_defaults.ssh_key")
 	if err != nil {
 		return err

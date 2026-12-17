@@ -246,11 +246,17 @@ func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 			return nil, s.validateRetainedBootDiskMinimum(ctx, candidate)
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return nil, err
 	}
 	return validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
-		ctx, candidate, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
+		ctx, candidate, s.generic.tenancyLogic, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
 	)
 }
 

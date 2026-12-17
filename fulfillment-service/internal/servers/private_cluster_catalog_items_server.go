@@ -238,10 +238,16 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 			return nil
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return err
+		}
+	}
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return err
 	}
-	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
+	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.generic.tenancyLogic, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
 		return err
 	}
 	return nil

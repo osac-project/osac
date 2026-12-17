@@ -20,7 +20,9 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/sshkey"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
@@ -28,8 +30,9 @@ import (
 )
 
 const (
-	sshKeyTenantScopedMessage      = "SSH key reference must be tenant-scoped."
-	sshKeyReferenceNotFoundMessage = "SSH key Secret was not found or is not visible in the selected project."
+	sshKeyTenantScopedMessage           = "SSH key reference must be tenant-scoped."
+	sshKeyReferenceNotFoundMessage      = "SSH key Secret was not found or is not visible in the selected project."
+	sshKeyProtectedProjectAccessMessage = "platform administrator access is required to reference SSH keys in the system project."
 )
 
 // validateTenantScopedSSHKeyReference restricts SSH key Secrets to the owning tenant.
@@ -41,6 +44,53 @@ func validateTenantScopedSSHKeyReference(reference *privatev1.SecretReference, o
 		return grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
 	}
 	return nil
+}
+
+// authorizeProtectedSSHKeyReference requires a platform-wide writer grant when a
+// resource references its owner's reserved system project. Controllers may read
+// these Secrets during reconciliation, but cannot write references to them.
+func authorizeProtectedSSHKeyReference(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	ownerTenant string,
+	project string,
+) error {
+	if !auth.IsInReservedSystemProjectScope(ownerTenant, project) {
+		return nil
+	}
+	subject, hasSubject := auth.SubjectFromContextOK(ctx)
+	if !hasSubject || subject == nil || subject.ManagedServiceAccount ||
+		auth.IsControllerServiceAccount(ctx) || auth.IsAAPSecretReader(ctx) {
+		return grpcstatus.Error(grpccodes.PermissionDenied, sshKeyProtectedProjectAccessMessage)
+	}
+	assignable, err := tenancyLogic.DetermineAssignableTenants(ctx)
+	if err != nil {
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to determine SSH key reference authorization: %v", err)
+	}
+	if !assignable.Universal() {
+		return grpcstatus.Error(grpccodes.PermissionDenied, sshKeyProtectedProjectAccessMessage)
+	}
+	return nil
+}
+
+// authorizeProtectedSSHKeyReferenceChange protects removal or replacement of a
+// reference to the owner's reserved system project. A new protected reference is
+// checked by the normal resolution path before it is persisted.
+func authorizeProtectedSSHKeyReferenceChange(
+	ctx context.Context,
+	tenancyLogic auth.TenancyLogic,
+	ownerTenant string,
+	current *privatev1.SecretReference,
+	candidate *privatev1.SecretReference,
+) error {
+	if proto.Equal(current, candidate) || current == nil ||
+		!auth.IsInReservedSystemProjectScope(ownerTenant, current.GetProject()) {
+		return nil
+	}
+	if candidate != nil && auth.IsInReservedSystemProjectScope(ownerTenant, candidate.GetProject()) {
+		return nil
+	}
+	return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, ownerTenant, current.GetProject())
 }
 
 // canonicalSSHKeySecretReference builds a reference from a resolved Secret's ID, name, and project.
@@ -62,6 +112,7 @@ func resolveAndCanonicalizeSSHKeyReference(
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	secretStore vault.SecretStore,
+	tenancyLogic auth.TenancyLogic,
 	metadata *privatev1.Metadata,
 	reference *privatev1.SecretReference,
 ) (*privatev1.SecretReference, error) {
@@ -77,6 +128,7 @@ func resolveAndCanonicalizeSSHKeyReference(
 		logger,
 		secretsDao,
 		secretStore,
+		tenancyLogic,
 		metadata.GetTenant(),
 		reference,
 		"spec.ssh_key",
@@ -102,6 +154,7 @@ func resolveTenantScopedSSHKey(
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	secretStore vault.SecretStore,
+	tenancyLogic auth.TenancyLogic,
 	tenant string,
 	reference *privatev1.SecretReference,
 	field string,
@@ -110,6 +163,9 @@ func resolveTenantScopedSSHKey(
 		return nil, nil
 	}
 	if err := validateTenantScopedSSHKeyReference(reference, tenant); err != nil {
+		return nil, err
+	}
+	if err := authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, reference.GetProject()); err != nil {
 		return nil, err
 	}
 

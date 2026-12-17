@@ -23,6 +23,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -115,6 +117,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			logger,
 			server.secretsDao,
 			nil,
+			server.tenancyLogic,
 			testTenant,
 			privatev1.SecretReference_builder{Name: "reusable"}.Build(),
 			"ssh_key",
@@ -123,6 +126,131 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 		Expect(resolved.reference.GetId()).To(Equal("reusable-key"))
 		Expect(resolved.reference.GetName()).To(Equal("reusable"))
 		Expect(resolved.publicKey).To(Equal(publicKey))
+	})
+
+	It("denies a tenant-scoped writer access to a protected system-project SSH key", func() {
+		restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+		restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+			Return(collections.NewSet(testTenant), nil).AnyTimes()
+		restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+			Return(testTenant, nil).AnyTimes()
+		restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+			Return(auth.TotalVisibility(), nil).AnyTimes()
+
+		mockStore := vault.NewMockSecretStore(ctrl)
+		server, err := NewPrivateComputeInstancesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(restrictedTenancy).
+			SetSecretStore(mockStore).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		seedTenantProject(testTenant, "system")
+
+		_, err = server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id: "protected-ssh-key",
+			Metadata: privatev1.Metadata_builder{
+				Name:    "protected-ssh-key",
+				Tenant:  testTenant,
+				Project: "system",
+			}.Build(),
+			Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		instance := privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				SshKey: privatev1.SecretReference_builder{
+					Name: "protected-ssh-key", Project: "system",
+				}.Build(),
+			}.Build(),
+		}.Build()
+		err = server.validateSshPublicKey(ctx, instance, nil)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(instance.GetSpec().GetSshKey().GetId()).To(BeEmpty())
+		Expect(instance.GetSpec().GetSshKey().GetName()).To(Equal("protected-ssh-key"))
+		Expect(instance.GetSpec().GetSshKey().GetProject()).To(Equal("system"))
+	})
+
+	It("resolves a same-owner protected system-project SSH key for a platform writer", func() {
+		mockStore := vault.NewMockSecretStore(ctrl)
+		server, err := NewPrivateComputeInstancesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetSecretStore(mockStore).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		seedTenantProject(testTenant, "system")
+
+		_, err = server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id: "platform-protected-ssh-key",
+			Metadata: privatev1.Metadata_builder{
+				Name:    "platform-protected-ssh-key",
+				Tenant:  testTenant,
+				Project: "system",
+			}.Build(),
+			Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		mockStore.EXPECT().Fetch(gomock.Any(), testTenant, "system", "platform-protected-ssh-key").
+			Return(map[string][]byte{"public_key": []byte(testSSHPublicKey)}, nil)
+
+		instance := privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				SshKey: privatev1.SecretReference_builder{
+					Name: "platform-protected-ssh-key", Project: "system",
+				}.Build(),
+			}.Build(),
+		}.Build()
+		err = server.validateSshPublicKey(ctx, instance, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(instance.GetSpec().GetSshKey().GetId()).To(Equal("platform-protected-ssh-key"))
+		Expect(instance.GetSpec().GetSshKey().GetProject()).To(Equal("system"))
+	})
+
+	It("does not let a controller write a protected system-project SSH-key reference", func() {
+		server, err := NewPrivateComputeInstancesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetSecretStore(vault.NewMockSecretStore(ctrl)).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		seedTenantProject(testTenant, "system")
+
+		_, err = server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id: "controller-protected-ssh-key",
+			Metadata: privatev1.Metadata_builder{
+				Name:    "controller-protected-ssh-key",
+				Tenant:  testTenant,
+				Project: "system",
+			}.Build(),
+			Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		controllerCtx := auth.ContextWithSubject(ctx, &auth.Subject{
+			User: "service-account-osac-controller", Tenants: auth.AllTenants,
+		})
+		controllerCtx = auth.ContextWithAuthenticationMethod(controllerCtx, "serviceaccount")
+		instance := privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				SshKey: privatev1.SecretReference_builder{
+					Name: "controller-protected-ssh-key", Project: "system",
+				}.Build(),
+			}.Build(),
+		}.Build()
+
+		err = server.validateSshPublicKey(controllerCtx, instance, nil)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(instance.GetSpec().GetSshKey().GetId()).To(BeEmpty())
 	})
 
 	It("rejects SSH key data with invalid OpenSSH syntax", func() {
@@ -146,6 +274,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			logger,
 			server.secretsDao,
 			nil,
+			server.tenancyLogic,
 			testTenant,
 			privatev1.SecretReference_builder{Id: "invalid-key"}.Build(),
 			"ssh_key",
@@ -217,6 +346,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			logger,
 			server.secretsDao,
 			mockStore,
+			server.tenancyLogic,
 			testTenant,
 			privatev1.SecretReference_builder{Id: "vault-compute-key"}.Build(),
 			"ssh_key",

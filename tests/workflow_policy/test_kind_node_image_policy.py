@@ -2,13 +2,71 @@
 
 import re
 import shlex
-from argparse import ArgumentError, ArgumentParser
-from itertools import takewhile
+from collections.abc import Iterator
 from pathlib import Path
+from posixpath import join, normpath
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+MAKE_FLAGS = {"MAKEFLAGS", "GNUMAKEFLAGS"}
+PROTECTED_ENV = MAKE_FLAGS | {"KIND_NODE_IMAGE"}
+ASSIGNMENT = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*([:+?!]*=)\s*(.*)")
+# Recognize only options that affect this check. Other Make flags need no interpretation.
+SHORT_PREFIX = r"-[bBmdeikLprRsSw]*"
+BLOCKED_MAKE_OPTION = re.compile(
+    rf"{SHORT_PREFIX}[Efhnoqtv]|"
+    r"--(?:eval|file|makefile|help|just-print|dry-run|recon|question|touch|version|old-file|assume-old)(?:=|$)"
+)
+DIRECTORY_OPTION = re.compile(rf"(?:{SHORT_PREFIX}C|--directory(?:=|$))(.*)")
+OTHER_OPTION_VALUE = re.compile(rf"{SHORT_PREFIX}[IW]|--(?:include-dir|what-if|new-file|assume-new)")
+
+
+def _commands(script: str) -> Iterator[list[str]]:
+    """Read simple commands separated by newlines, semicolons or &&."""
+    for line in script.replace("\\\n", "").splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        words = []
+        for token in lexer:
+            if re.fullmatch(r"[;&|]+", token):
+                assert token in {";", "&&"}, "Expected a simple installer script"
+                if words:
+                    yield words
+                    words = []
+            else:
+                words.append(token)
+        if words:
+            yield words
+
+
+def _assignments(words: list[str]) -> dict[str, str]:
+    values = {}
+    for word in words:
+        if match := ASSIGNMENT.fullmatch(word):
+            name, operator, value = match.groups()
+            assert name not in PROTECTED_ENV, f"Installer command must not override {name}"
+            if name in {"PLATFORM", "PROFILE"}:
+                assert operator in {"=", ":=", "::=", ":::="}, f"Expected a literal {name} assignment"
+                values[name] = value
+    return values
+
+
+def _make_operands(arguments: list[str], directory: str) -> tuple[str, list[str]]:
+    words = iter(arguments)
+    operands = []
+    for word in words:
+        assert not BLOCKED_MAKE_OPTION.match(word), f"Installer Make option changes recipe execution: {word}"
+        if option := DIRECTORY_OPTION.fullmatch(word):
+            path = option[1] or ("" if word == "--directory=" else next(words, ""))
+            assert path, "Make directory option needs a path"
+            directory = normpath(join(directory, path))
+        elif OTHER_OPTION_VALUE.fullmatch(word):
+            # A file or include path named install-infra is not a goal.
+            next(words, None)
+        elif not word.startswith("-"):
+            operands.append(word)
+    return directory, operands
 
 
 def test_operator_infrastructure_uses_pinned_kind_image() -> None:
@@ -18,71 +76,49 @@ def test_operator_infrastructure_uses_pinned_kind_image() -> None:
         assert "KIND_NODE_IMAGE" not in (job.get("env") or {})
 
     pinned_steps = [
-        step
+        (job, step)
         for job in workflow["jobs"].values()
         for step in job.get("steps", [])
         if "KIND_NODE_IMAGE" in (step.get("env") or {})
     ]
     assert len(pinned_steps) == 1, "Only the operator infrastructure step should set KIND_NODE_IMAGE"
-    step = pinned_steps[0]
+    job, step = pinned_steps[0]
     assert step.get("if") == "inputs.kind == 'it-osac-operator'"
+    for scope in (workflow, job, step):
+        assert not MAKE_FLAGS.intersection(scope.get("env") or {}), "Installer must use the default Make flags"
 
-    # Check the Make invocation without taking arguments from subsequent shell commands.
-    script = (step.get("run") or "").replace("\\\n", "")
-    first_line = next((line for line in script.splitlines() if line.strip() and not line.lstrip().startswith("#")), "")
-    lexer = shlex.shlex(first_line, posix=True, punctuation_chars=";&|")
-    lexer.whitespace_split = True
-    command = list(takewhile(lambda arg: not re.fullmatch(r"[;&|]+", arg), lexer))
-    if command[:1] == ["env"]:
-        command = command[1:]
-    shell_assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-    make = next((index for index, arg in enumerate(command) if not shell_assignment.match(arg)), len(command))
-    assert command[make : make + 1] == ["make"]
-
-    # Consume Make options with file or directory operands before checking the goal.
-    parser = ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    parser.add_argument("-C", "--directory", type=Path, action="append", default=[])
-    parser.add_argument("-I", "--include-dir", "-W", "--what-if", "--new-file", "--assume-new")
-    parser.add_argument("-o", "--old-file", "--assume-old", action="append", default=[])
-    parser.add_argument("-f", "--file", "--makefile", "-E", "--eval", dest="recipe_override")
-    parser.add_argument("-B", "-d", "-e", "-i", "-k", "-L", "-p", "-r", "-R", "-s", "-S", "-w", action="store_true")
-    parser.add_argument(
-        "-n",
-        "--just-print",
-        "--dry-run",
-        "--recon",
-        "-q",
-        "--question",
-        "-t",
-        "--touch",
-        "-h",
-        "--help",
-        "-v",
-        "--version",
-        dest="skip_recipes",
-        action="store_true",
-    )
-    try:
-        options, operands = parser.parse_known_args(command[make + 1 :])
-    except ArgumentError as exc:
-        raise AssertionError("Expected a valid installer Make invocation") from exc
-
-    assert options.recipe_override is None and not options.skip_recipes
-    assert options.directory == [Path("osac-installer")]
-    assert "install-infra" in operands and "install-infra" not in options.old_file
-
-    make_assignment = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*([:+?!]*=)\s*(.*)")
-    values = {}
-    for arg in [*command[:make], *operands]:
-        match = make_assignment.fullmatch(arg)
-        if match:
-            name, operator, value = match.groups()
-            assert name != "KIND_NODE_IMAGE", "Kind must receive the pin from the workflow step environment"
-            if name in {"PLATFORM", "PROFILE"}:
-                assert operator in {"=", ":=", "::=", ":::="}
-                values[name] = value
-    assert values.get("PLATFORM") == "kind"
-    assert values.get("PROFILE") == "dev"
+    # Check literal commands and paths only. Shell control flow and expansions are outside this check.
+    directory = "."
+    for scope in (workflow, job):
+        run_defaults = (scope.get("defaults") or {}).get("run") or {}
+        directory = run_defaults.get("working-directory") or directory
+    directory = normpath(step.get("working-directory") or directory)
+    found = False
+    for words in _commands(step.get("run") or ""):
+        first = next(
+            (i for i, word in enumerate(words) if word != "env" and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word)),
+            len(words),
+        )
+        values = _assignments(words[:first])
+        if first == len(words):
+            continue
+        name, *args = words[first:]
+        if name in {"export", "readonly", "declare", "typeset"}:
+            _assignments(args)
+        elif name == "unset":
+            assert not PROTECTED_ENV.intersection(args)
+        elif name == "cd":
+            assert len(args) == 1, "Expected a literal installer directory"
+            directory = normpath(join(directory, args[0]))
+        elif name == "make":
+            make_dir, operands = _make_operands(args, directory)
+            values.update(_assignments(operands))
+            if "install-infra" in operands:
+                assert make_dir == "osac-installer"
+                assert values.get("PLATFORM") == "kind"
+                assert values.get("PROFILE") == "dev"
+                found = True
+    assert found, "Expected a Make install-infra invocation in osac-installer"
 
     image = step["env"]["KIND_NODE_IMAGE"]
     assert isinstance(image, str)

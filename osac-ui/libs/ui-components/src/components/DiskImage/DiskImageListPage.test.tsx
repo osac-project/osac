@@ -82,11 +82,22 @@ const mockDiskImagesListResource = (items: DiskImage[]) => {
   });
 };
 
-const getDiskImageListRequest = (): { filter?: string } | undefined => {
+const defaultListPagination = { limit: 20, offset: 0 };
+
+const getDiskImageListRequest = ():
+  | { filter?: string; limit?: number; offset?: number }
+  | undefined => {
   const listCalls = vi
     .mocked(useListResource)
     .mock.calls.filter(([service]) => service === DiskImages);
-  return listCalls.at(-1)?.[1] as { filter?: string } | undefined;
+  return listCalls.at(-1)?.[1] as { filter?: string; limit?: number; offset?: number } | undefined;
+};
+
+const expectDiskImageListRequest = (
+  filter: string | undefined,
+  pagination = defaultListPagination,
+) => {
+  expect(getDiskImageListRequest()).toEqual({ filter, ...pagination });
 };
 
 const renderPage = () => renderWithProviders(<DiskImageListPage />);
@@ -218,8 +229,8 @@ describe('DiskImageListPage', () => {
     });
     await user.click(clearFiltersButtons[0]);
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: undefined,
         architecture: [],
@@ -227,7 +238,7 @@ describe('DiskImageListPage', () => {
         showObsolete: false,
         scope: undefined,
       }),
-    });
+    );
   });
 
   it('uses the page-level error state when the query fails', () => {
@@ -277,6 +288,8 @@ describe('DiskImageListPage', () => {
           showObsolete: false,
           scope: undefined,
         }),
+        limit: 20,
+        offset: 0,
       });
     });
   });
@@ -288,8 +301,8 @@ describe('DiskImageListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Guest OS family' }));
     await user.click(screen.getByRole('option', { name: 'Linux' }));
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: 1,
         architecture: [],
@@ -297,7 +310,7 @@ describe('DiskImageListPage', () => {
         showObsolete: false,
         scope: undefined,
       }),
-    });
+    );
   });
 
   it('composes an architecture filter and re-queries', async () => {
@@ -307,8 +320,8 @@ describe('DiskImageListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Architecture' }));
     await user.click(screen.getByRole('checkbox', { name: 'amd64' }));
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: undefined,
         architecture: [Architecture.AMD64],
@@ -316,7 +329,7 @@ describe('DiskImageListPage', () => {
         showObsolete: false,
         scope: undefined,
       }),
-    });
+    );
   });
 
   it('composes a lifecycle filter and re-queries', async () => {
@@ -326,8 +339,8 @@ describe('DiskImageListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Lifecycle' }));
     await user.click(screen.getByRole('checkbox', { name: 'Available' }));
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: undefined,
         architecture: [],
@@ -335,7 +348,7 @@ describe('DiskImageListPage', () => {
         showObsolete: false,
         scope: undefined,
       }),
-    });
+    );
   });
 
   it('composes a scope filter and re-queries', async () => {
@@ -345,8 +358,8 @@ describe('DiskImageListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Scope' }));
     await user.click(screen.getByRole('option', { name: 'Global' }));
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: undefined,
         architecture: [],
@@ -354,7 +367,7 @@ describe('DiskImageListPage', () => {
         showObsolete: false,
         scope: 'global',
       }),
-    });
+    );
   });
 
   it('composes a show-obsolete filter and re-queries', async () => {
@@ -363,8 +376,8 @@ describe('DiskImageListPage', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Show obsolete' }));
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
+    expectDiskImageListRequest(
+      diskImageListRequestFilter({
         search: '',
         guestOsFamily: undefined,
         architecture: [],
@@ -372,7 +385,7 @@ describe('DiskImageListPage', () => {
         showObsolete: true,
         scope: undefined,
       }),
-    });
+    );
   });
 
   it('hides OBSOLETE disk images by default and reveals them when show-obsolete is toggled', async () => {

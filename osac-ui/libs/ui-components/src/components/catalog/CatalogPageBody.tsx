@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import type { DescMessage } from '@bufbuild/protobuf';
 import {
   EmptyState,
@@ -16,16 +15,18 @@ import {
 
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import { buildCatalogListFilter } from '@osac/ui-components/api/v1/catalog-item-list-filter';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -34,6 +35,7 @@ import CatalogItemCard from './CatalogItemCard';
 import {
   CATALOG_ITEMS_VIEW_KEY,
   type CatalogItemKind,
+  CatalogItemListResultData,
   PUBLISHED_FILTER_PARAM,
   TENANT_FILTER_PARAM,
   getCatalogItemRef,
@@ -45,6 +47,8 @@ import CatalogItemTable from './CatalogItemTable';
 import CatalogPublishedStatusFilter from './CatalogPublishedStatusFilter';
 import CatalogTenantFilter from './CatalogTenantFilter';
 
+const FILTER_PARAMS = [PUBLISHED_FILTER_PARAM, TENANT_FILTER_PARAM];
+
 interface CatalogPageProps {
   routeKind: CatalogItemKind;
 }
@@ -52,7 +56,7 @@ interface CatalogPageProps {
 const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
   const { t } = useTranslation();
   const { enabledServices, role } = useSession();
-  const [, setSearchParams] = useSearchParams();
+
   const [searchFilter, setSearchFilter] = usePageFilter(SEARCH_PARAM);
 
   const [publishedFilterParam, setPublishedFilterParam] = usePageFilter(PUBLISHED_FILTER_PARAM);
@@ -91,15 +95,23 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
     [publishedFilter, searchFilter, tenantFilters],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: isDataLoading,
     isPlaceholderData,
     error,
-  } = useListResource<DescMessage, DescMessage>(CatalogItems, { filter: filterCriteria });
+  } = useListResource<DescMessage, DescMessage>(CatalogItems, {
+    filter: filterCriteria,
+    limit: limit,
+    offset,
+  });
 
   const isLoading = isDataLoading || isPlaceholderData;
-  const items = isCatalogItemList(data) ? data.items : [];
+  const catalogList = isCatalogItemList(data) ? (data as CatalogItemListResultData) : undefined;
+  const items = catalogList?.items ?? [];
+  const total = catalogList?.total ?? 0;
 
   const shouldLoadResourceLookups =
     items.length > 0 && !isLoading && !error && (viewType === 'cards' || routeKind !== 'vm');
@@ -108,25 +120,10 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
     enabled: shouldLoadResourceLookups,
   });
 
-  // react-router's setSearchParams does not compose across synchronous calls;
-  // each updater receives the render-captured params. Clear every filter in one
-  // update so none of them is overwritten.
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(PUBLISHED_FILTER_PARAM);
-        next.delete(TENANT_FILTER_PARAM);
-        next.delete(SEARCH_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
 
   return (
-    <Stack hasGutter>
+    <Stack>
       <StackItem>
         <ListPageToolbar clearAllFilters={clearAllFilters}>
           <ToolbarContent>
@@ -166,7 +163,16 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
         </ListPageToolbar>
       </StackItem>
       <StackItem>
-        <ListPageBody isLoading={isLoading} error={error}>
+        <ListPagePaginatedBody
+          hidePagination={isLoading || !items?.length}
+          itemCount={total}
+          limit={limit}
+          page={page}
+          setPage={setPage}
+          setLimit={setLimit}
+          isLoading={isLoading}
+          error={error}
+        >
           {!items?.length ? (
             !isFiltered ? (
               <EmptyState titleText={t('No catalog items found')} headingLevel="h2">
@@ -196,7 +202,7 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
           ) : (
             <CatalogItemTable items={items} resourceLookups={resourceLookups} />
           )}
-        </ListPageBody>
+        </ListPagePaginatedBody>
       </StackItem>
     </Stack>
   );

@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import { PAGE_PARAM } from '@osac/ui-components/hooks/use-pagination-params';
+
 export const SEARCH_PARAM = 'search';
 
 /** Accept any non-empty URL segment; resource lists resolve labels only. */
@@ -62,6 +64,7 @@ export const useArrayPageFilter = <T extends string>(
           } else {
             next.set(filterKey, newVal);
           }
+          next.delete(PAGE_PARAM);
           return next;
         },
         { replace: true },
@@ -76,6 +79,7 @@ export const useArrayPageFilter = <T extends string>(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete(filterKey);
+        next.delete(PAGE_PARAM);
         return next;
       },
       { replace: true },
@@ -101,6 +105,7 @@ export const usePageFilter = (filterKey: string): [string, (filter: string) => v
           } else {
             next.set(filterKey, value);
           }
+          next.delete(PAGE_PARAM);
           return next;
         },
         { replace: true },

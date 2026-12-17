@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   EmptyState,
   EmptyStateBody,
@@ -20,7 +19,7 @@ import { useListResource } from '@osac/ui-components/api/use-resource';
 import { diskImageListRequestFilter } from '@osac/ui-components/api/v1/disk-image';
 import DiskImageFilter from '@osac/ui-components/components/DiskImage/DiskImageFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
@@ -34,12 +33,14 @@ import VmInstanceCard from '@osac/ui-components/components/vm/ListPage/VmInstanc
 import VmInstanceTypeFilter from '@osac/ui-components/components/vm/ListPage/VmInstanceTypeFilter';
 import VmPowerStateFilter from '@osac/ui-components/components/vm/ListPage/VmPowerStateFilter';
 import { VmTable } from '@osac/ui-components/components/vm/ListPage/VmTable';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -51,11 +52,17 @@ export const DISK_IMAGE_FILTER_PARAM = 'diskImage';
 
 const VM_LIST_VIEW_KEY = 'vm-list';
 
+const FILTER_PARAMS = [
+  PROJECT_FILTER_PARAM,
+  POWER_STATE_FILTER_PARAM,
+  INSTANCE_TYPE_FILTER_PARAM,
+  DISK_IMAGE_FILTER_PARAM,
+];
+
 const EMPTY_VMS: ComputeInstance[] = [];
 
 export const VmListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
@@ -100,6 +107,8 @@ export const VmListPage = () => {
     [diskImageFilters, instanceTypeFilter, powerStateFilter, search, projectFilter],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data: vmResponse,
     isLoading: dataLoading,
@@ -107,10 +116,13 @@ export const VmListPage = () => {
     error,
   } = useListResource(ComputeInstances, {
     filter: listFilter,
+    limit: limit,
+    offset,
   });
 
   const vms = vmResponse?.items ?? EMPTY_VMS;
   const isLoading = dataLoading || isPlaceholderData;
+  const total = vmResponse?.total ?? 0;
 
   const isFiltered = Boolean(
     search ||
@@ -121,24 +133,7 @@ export const VmListPage = () => {
   );
   const showEmptyState = !isLoading && !error && vms.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PROJECT_FILTER_PARAM);
-          next.delete(POWER_STATE_FILTER_PARAM);
-          next.delete(INSTANCE_TYPE_FILTER_PARAM);
-          next.delete(DISK_IMAGE_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey, setProjects);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No virtual machines found')} headingLevel="h2">
@@ -163,7 +158,7 @@ export const VmListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
@@ -213,7 +208,16 @@ export const VmListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -227,7 +231,7 @@ export const VmListPage = () => {
             ) : (
               <VmTable vms={vms} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

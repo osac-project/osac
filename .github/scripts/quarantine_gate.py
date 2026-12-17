@@ -251,7 +251,9 @@ FAILED_HEADER = re.compile(r"^There were failures detected in the following suit
 FAILED_ROW = re.compile(r"^\s*(\S+)\s+(\S+)(?:\s+(\S.*?))?\s*$")
 RECURSIVE = {"-r", "--r", "-recursive", "--recursive"}
 GO_TEST_FAILURE = re.compile(r"^--- FAIL: ", re.M)
-PARALLEL = re.compile(r"^Running in parallel across \d+ processes?", re.M)
+# Ginkgo says it either as a line of its own ("Running in parallel across 2 processes") or, with --succinct, at the end of the
+# suite line ("[1797538664] Toy suite - 5/5 specs - 2 procs").
+PARALLEL = re.compile(r"^(?:Running in parallel across \d+ processes?|\[\d+\] .*- \d+ procs?\b)", re.M)
 # What a spec can do wrong and still be a flake. A timed out, interrupted or aborted spec means the run itself had a
 # problem (a hung environment, a stop request, Abort()), which no list may hide.
 QUARANTINABLE_FAILURES = {"failed", "panicked"}

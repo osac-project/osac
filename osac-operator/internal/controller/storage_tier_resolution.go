@@ -172,9 +172,10 @@ func resolveLabeledStorageClasses(
 
 // getCaaSStorageClasses discovers OSAC-managed StorageClasses on a single-tenant
 // CaaS guest cluster with a single List call. It matches classes labeled
-// osac.openshift.io/managed-by=osac-csi-driver as well as legacy tenant-labeled
-// classes, and reads the tier from parameters["osac.tier"] (falling back to
-// parameters["tier"] and the osac.openshift.io/storage-tier label).
+// osac.openshift.io/managed-by=osac-csi-driver as well as tenant-labeled
+// classes (LVMS, VAST and OSAC CSI classes from earlier releases), and reads
+// the tier from parameters["osac.tier"] (falling back to parameters["tier"]
+// and the osac.openshift.io/storage-tier label).
 func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenantName string) (tierResolutionResult, error) {
 	scList := &storagev1.StorageClassList{}
 	if err := caasClient.List(ctx, scList); err != nil {

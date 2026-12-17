@@ -128,6 +128,10 @@ func TestIsEligibleModelPlacement(t *testing.T) {
 }
 
 func TestIsEligibleModelPlacementFallsBackToSpecWhenUnobserved(t *testing.T) {
+	saved := spokeSpecFallbackEnabled
+	spokeSpecFallbackEnabled = true
+	defer func() { spokeSpecFallbackEnabled = saved }()
+
 	conditions := []*privatev1.WorkloadClusterCondition{
 		privatev1.WorkloadClusterCondition_builder{Type: "Available", Status: "True"}.Build(),
 		privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
@@ -167,6 +171,11 @@ func TestIsEligibleModelPlacementFallsBackToSpecWhenUnobserved(t *testing.T) {
 			name: "explicitly observed disabled state wins over spec",
 			cluster: specCluster(map[string]string{"ai-grid/enabled": "true"}, inference,
 				privatev1.MaasSpokeObservation_builder{AiGridEnabled: false, AiGridRole: inference}.Build()),
+		},
+		{
+			name: "observed disabled state with unspecified role wins over spec",
+			cluster: specCluster(map[string]string{"ai-grid/enabled": "true"}, inference,
+				privatev1.MaasSpokeObservation_builder{AiGridEnabled: false}.Build()),
 		},
 		{
 			name: "observed enabled spoke ignores spec",

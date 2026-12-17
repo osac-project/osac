@@ -208,7 +208,7 @@ func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 	// enabled in the UI).
 	enabled := false
 	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
-	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil && (spoke.GetAiGridEnabled() || spoke.GetAiGridRole() != privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED) {
+	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil {
 		enabled = spoke.GetAiGridEnabled()
 		role = spoke.GetAiGridRole()
 	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil && spokeSpecFallbackEnabled {

@@ -237,6 +237,20 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	flags.DurationVar(
+		&runner.args.grpcDrainDelay,
+		"grpc-drain-delay",
+		15*time.Second,
+		"Time that the gRPC server keeps accepting connections after shutdown starts, while its health reports "+
+			"not serving, so that clients and load balancers stop sending it requests.",
+	)
+	flags.DurationVar(
+		&runner.args.grpcStopTimeout,
+		"grpc-stop-timeout",
+		10*time.Second,
+		"Time that the gRPC server waits for pending RPCs and streams to finish once the drain completes. "+
+			"Those still open after it are cancelled.",
+	)
 	billing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
@@ -274,6 +288,9 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+
+		grpcDrainDelay  time.Duration
+		grpcStopTimeout time.Duration
 	}
 }
 
@@ -283,6 +300,14 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.args.services.EnableAllIfNoneSet(cmd.Flags())
 	if err := c.args.services.Validate(); err != nil {
 		return fmt.Errorf("invalid service flags: %w", err)
+	}
+	if c.args.grpcDrainDelay < 0 {
+		return fmt.Errorf("invalid --grpc-drain-delay: must be greater than or equal to zero, but it is %s",
+			c.args.grpcDrainDelay)
+	}
+	if c.args.grpcStopTimeout <= 0 {
+		return fmt.Errorf("invalid --grpc-stop-timeout: must be greater than zero, but it is %s",
+			c.args.grpcStopTimeout)
 	}
 	aapSecretReaderIssuer, err := auth.ResolveAAPSecretReaderIssuer(
 		c.args.trustedTokenIssuers, c.args.aapSecretReaderIssuer,
@@ -342,10 +367,13 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// Prepare the metrics registerer:
 	metricsRegisterer := prometheus.DefaultRegisterer
 
-	// Create the shutdown sequence triggered by typical stop signals:
+	// Create the shutdown sequence triggered by typical stop signals. It drains the gRPC server, then stops it with a
+	// bounded wait, and keeps a margin for the rest of the shutdown within the timeout:
 	c.logger.InfoContext(ctx, "Creating shutdown sequence")
 	shutdown, err := shtdwn.NewSequence().
 		SetLogger(c.logger).
+		SetTimeout(c.args.grpcDrainDelay+c.args.grpcStopTimeout+grpcShutdownMargin).
+		SetGrpcStopTimeout(c.args.grpcStopTimeout).
 		AddSignals(syscall.SIGTERM, syscall.SIGINT).
 		AddContext("context", 0, cancel).
 		Build()
@@ -777,6 +805,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.logger.InfoContext(ctx, "Registering gRPC health server")
 	healthServer := health.NewServer()
 	healthv1.RegisterHealthServer(grpcServer, healthServer)
+	shutdown.AddGrpcDrain(network.GrpcListenerName, healthServer, c.args.grpcDrainDelay)
 
 	// Create the users DAO for user ID resolution in attribution:
 	c.logger.InfoContext(ctx, "Creating users DAO for attribution")
@@ -1132,6 +1161,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 }
 
 var anonymousMethodsRegex = catalog.AnonymousMethodRegex()
+
+// grpcShutdownMargin is the time that the shutdown sequence keeps after draining and stopping the gRPC server, for the
+// rest of the shutdown to complete before the process is killed.
+const grpcShutdownMargin = 5 * time.Second
 
 const shortHelp = `Starts the gRPC server`
 

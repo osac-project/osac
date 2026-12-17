@@ -171,6 +171,15 @@ auth:
   emergencyServiceAccounts:
   - admin
 
+# gRPC server shutdown configuration. When the pod terminates, the server first reports that it is not serving and
+# keeps accepting connections for drainDelaySeconds, so that the ingress stops sending it requests. It then stops
+# gracefully, and cancels the RPCs and streams, such as Watch, that are still open after stopTimeoutSeconds. The pod
+# termination grace period is derived from both values.
+grpcServer:
+  shutdown:
+    drainDelaySeconds: 15
+    stopTimeoutSeconds: 10
+
 # Logging configuration:
 log:
 

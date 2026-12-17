@@ -33,6 +33,8 @@ The following table lists the configurable parameters of the chart and their def
 | `mcp.externalHostname`     | Public DNS hostname of the MCP resource; Kind requires `mcp.<namespace>.localhost` | Empty; required when MCP is enabled                            |
 | `mcp.exchangeClientId`     | Confidential OAuth exchange client ID                                             | Empty; required when MCP is enabled                            |
 | `mcp.exchangeCredentialsSecret` | Secret in the release namespace containing `client-secret`                  | Empty; required when MCP is enabled                            |
+| `grpcServer.shutdown.drainDelaySeconds` | Seconds the gRPC server keeps accepting connections while not serving on shutdown | `15`                                                 |
+| `grpcServer.shutdown.stopTimeoutSeconds` | Seconds the gRPC server waits for open RPCs and streams before cancelling them  | `10`                                                 |
 | `log.level`                | Log level for all components (debug, info, warn, error)                           | `info`                                                         |
 | `log.headers`              | Enable logging of HTTP/gRPC headers                                               | `false`                                                        |
 | `log.bodies`               | Enable logging of HTTP/gRPC request and response bodies                           | `false`                                                        |

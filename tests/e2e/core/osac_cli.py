@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 from typing import Any
 
-from tests.e2e.core.conformance import child_cleaner, finish, track_create
+from tests.e2e.core.conformance import child_cleaner, finish, grpc_status, track_create
+from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.runner import run, run_unchecked
 
 
@@ -334,15 +335,21 @@ class OsacCLI:
             args.extend(["--managed-cluster-label", label])
         self._run(*args)
 
-    def delete_secret(self, *, name: str) -> None:
+    def delete_secret(self, *, name: str, grpc: GRPCClient | None = None) -> None:
         if child_cleaner() is None:
             self._run("delete", "secret", name)
             return
         identity = self._created_secrets.get(name)
         if identity is not None:
-            # Secret deletion commits both the database and backing secret
-            # store operations before the API returns.
-            self._run("delete", "secret", identity)
+            if grpc is None:
+                raise ValueError("conformance Secret cleanup requires the owning tenant's gRPC client")
+            # The generic CLI resolves both IDs and names. Delete this ID
+            # directly and use the public RPC, which redacts the response.
+            try:
+                grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": identity})
+            except subprocess.CalledProcessError as exc:
+                if not grpc_status(exc, "NotFound"):
+                    raise
             finish("Secret", identity)
             self._created_secrets.pop(name, None)
 

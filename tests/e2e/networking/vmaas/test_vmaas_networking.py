@@ -161,21 +161,21 @@ def _delete_networks(
 
 
 def _delete_secrets_and_images(
-    tenants: dict[str, dict[str, Any]], *, cli: OsacCLI, errors: list[str] | None = None
+    tenants: dict[str, dict[str, Any]], *, cli: OsacCLI, grpc: GRPCClient, errors: list[str] | None = None
 ) -> None:
     """Delete both Secrets and the tenant2 DiskImage at once."""
     t1, t2 = tenants["t1"], tenants["t2"]
 
-    def secret(state: dict[str, Any], client: OsacCLI) -> None:
-        client.delete_secret(name=state["key_secret"])
+    def secret(state: dict[str, Any], client: OsacCLI, owner: GRPCClient) -> None:
+        client.delete_secret(name=state["key_secret"], grpc=owner)
 
     items: list[tuple[str, Callable[[], object], Callable[[], object]]] = []
-    for who, state, client in (("", t1, cli), ("tenant2 ", t2, t2["cli"])):
+    for who, state, client, owner in (("", t1, cli, grpc), ("tenant2 ", t2, t2["cli"], t2["grpc"])):
         if state["secret_live"]:
             items.append(
                 (
                     f"{who}SSH key Secret {state['key_secret']}",
-                    partial(secret, state, client),
+                    partial(secret, state, client, owner),
                     partial(state.__setitem__, "secret_live", False),
                 )
             )
@@ -222,7 +222,7 @@ def _cleanup_tenants(
         )
         return
     _delete_instances(targets=_tenant_targets(tenants, grpc, "instances"), k8s_hub_client=k8s_hub_client, errors=errors)
-    _delete_secrets_and_images(tenants, cli=cli, errors=errors)
+    _delete_secrets_and_images(tenants, cli=cli, grpc=grpc, errors=errors)
     _delete_networks(targets=_tenant_targets(tenants, grpc, "networks"), k8s_hub_client=k8s_hub_client, errors=errors)
 
 
@@ -1493,7 +1493,7 @@ def _teardown_leaves_nothing(
     )
 
     # 5. Secrets and the DiskImage.
-    _delete_secrets_and_images(tenants, cli=cli)
+    _delete_secrets_and_images(tenants, cli=cli, grpc=grpc)
 
     # 6. The pool: the suite's addresses are back. An owned pool goes unless tenant default ExternalIPs hold it;
     # an adopted one stays.

@@ -158,15 +158,14 @@ class TestBmaasNetworking:
         for key, delete in steps:
             if state.get(key) in live:
                 stack.run_stage([(key, delete)], errors)
-        if cli := state.get("bmi_cli"):
-            stack.run_stage(
-                [
-                    (bmi["id"], partial(self._delete_bmi, cli, grpc, k8s, bmh_namespace, bmi))
-                    for bmi in state.get("created_bmis", [])
-                    if bmi["id"] in live
-                ],
-                errors,
-            )
+        stack.run_stage(
+            [
+                (bmi["id"], partial(self._delete_bmi, grpc, k8s, bmh_namespace, bmi))
+                for bmi in state.get("created_bmis", [])
+                if bmi["id"] in live
+            ],
+            errors,
+        )
         if live.intersection(state.get(key) for key in ("auto_attach_id", "auto_eip_id")):
             stack.run_stage(
                 [("automatic ExternalIP", partial(self._confirm_auto_eip_garbage_collected, grpc, k8s))], errors
@@ -344,8 +343,6 @@ class TestBmaasNetworking:
         sg = self.state["sg_id"]
 
         bmis: list[dict[str, str]] = []
-        if child_cleaner() is not None:
-            self.state["bmi_cli"] = cli
         for i, (name_suffix, subnet_id) in enumerate([("bmi1", subnet_a), ("bmi2", subnet_a), ("bmi3", subnet_b)]):
             bmi_name = f"{name_suffix}-{net_test_run_id}"
             is_auto_eip = i == 2
@@ -665,7 +662,7 @@ class TestBmaasNetworking:
     def _delete_bmis(self, cli: OsacCLI, grpc: GRPCClient, k8s_hub_client: K8sClient, bmh_namespace: str) -> None:
         if child_cleaner() is not None:
             for bmi in self.state.get("created_bmis", []):
-                self._delete_bmi(cli, grpc, k8s_hub_client, bmh_namespace, bmi)
+                self._delete_bmi(grpc, k8s_hub_client, bmh_namespace, bmi)
             return
 
         bmis = self.state.get("created_bmis", [])
@@ -703,7 +700,7 @@ class TestBmaasNetworking:
                 print("BMI deprovisioned before a BMH was assigned")
 
     @staticmethod
-    def _delete_bmi(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, bmh_namespace: str, bmi: dict[str, str]) -> None:
+    def _delete_bmi(grpc: GRPCClient, k8s: K8sClient, bmh_namespace: str, bmi: dict[str, str]) -> None:
         if bmi.get("deleted"):
             return
         identity = bmi["id"]
@@ -729,7 +726,7 @@ class TestBmaasNetworking:
             description=f"BareMetalInstance {identity} gone",
             api_gone=lambda: grpc.resource_absent("BareMetalInstance", identity),
             cr_gone=dependents_gone,
-            delete=lambda: cli.delete_baremetal_instance(uuid=identity),
+            delete=lambda: grpc.delete_baremetal_instance(bmi_id=identity),
             resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
             resource_id=identity,
             retries=270,

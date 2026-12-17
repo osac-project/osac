@@ -46,6 +46,7 @@ class Classification(StrEnum):
 class CreationPath(StrEnum):
     API = "api"
     JOB = "job"
+    E2E = "e2e"
 
 
 class ObjectState(StrEnum):

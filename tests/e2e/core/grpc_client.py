@@ -7,8 +7,11 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from tests.e2e.core.runner import run, run_unchecked
+from tests.conformance.model import ObjectState
+from tests.e2e.core.conformance import child_cleaner, finish, grpc_status, track_create
+from tests.e2e.core.runner import poll_until, run, run_unchecked
 from tests.e2e.core.sanitize import register_endpoint
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 PUBLIC_API: str = "osac.public.v1"
 PRIVATE_API: str = "osac.private.v1"
@@ -78,13 +81,16 @@ def _metadata(*, name: str, tenant: str | None = None, project: str | None = Non
 
 
 class GRPCClient:
-    _TOKEN_TTL: float = 60.0
-
-    def __init__(self, *, address: str, token: str = "", token_factory: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self, *, address: str, token: str = "", token_factory: Callable[[], str] | None = None, token_ttl: float = 60.0
+    ) -> None:
+        if token_ttl < 0:
+            raise ValueError("token_ttl must not be negative")
         register_endpoint(address)
         self.address: str = address
         self._static_token: str = token
         self._token_factory: Callable[[], str] | None = token_factory
+        self._token_ttl: float = token_ttl
         self._cached_token: str = ""
         self._cached_at: float = 0.0
 
@@ -92,7 +98,7 @@ class GRPCClient:
     def token(self) -> str:
         if self._token_factory is not None:
             now = time.monotonic()
-            if not self._cached_token or (now - self._cached_at) >= self._TOKEN_TTL:
+            if not self._cached_token or (now - self._cached_at) >= self._token_ttl:
                 self._cached_token = self._token_factory()
                 self._cached_at = now
             return self._cached_token
@@ -118,6 +124,56 @@ class GRPCClient:
         return json.loads(
             run(*self._build_args(service=service, data=data, emit_defaults=emit_defaults), timeout=timeout)
         )
+
+    def create_resource(self, kind: str, *, data: dict[str, Any], api: str = PUBLIC_API) -> str:
+        """Create a resource explicitly owned by an E2E fixture."""
+        name = data["object"].get("metadata", {}).get("name", kind)
+        return track_create(
+            kind,
+            name,
+            lambda: self.call(service=f"{api}.{kind}s/Create", data=data)["object"]["id"],
+            lambda value: value,
+        )
+
+    def resource_absent(self, kind: str, identity: str, *, api: str = PUBLIC_API) -> bool:
+        """Confirm absence by ID rather than assuming a List response is complete."""
+        try:
+            self.call(service=f"{api}.{kind}s/Get", data={"id": identity})
+        except subprocess.CalledProcessError as exc:
+            if grpc_status(exc, "NotFound"):
+                return True
+            raise
+        return False
+
+    def automatic_external_ips_absent(self, workload_id: str) -> bool:
+        """Check the controller's dependents by the exact ID of a workload we created."""
+        owner_filter = (
+            'this.metadata.creator == "system" && this.metadata.labels["osac.openshift.io/auto-created"] == "true" && '
+            f'this.metadata.labels["osac.openshift.io/auto-created-for"] == {json.dumps(workload_id)}'
+        )
+        return all(
+            not self.list_with_filter(service=f"{PUBLIC_API}.{kind}/List", filter_expr=owner_filter)
+            for kind in ("ExternalIPAttachments", "ExternalIPs")
+        )
+
+    def _confirm_deletion(self, kind: WaitResourceKind, identity: str, *, api: str = PUBLIC_API) -> None:
+        if child_cleaner() is None:
+            return
+        try:
+            poll_until(
+                fn=lambda: self.resource_absent(kind, identity, api=api),
+                until=bool,
+                retries=60,
+                delay=2,
+                description=f"{kind} {identity} API deletion",
+                resource_kind=kind,
+                resource_id=identity,
+                retry_on_error=True,
+            )
+        except TimeoutError:
+            finish(kind, identity, ObjectState.FAILED)
+            raise
+        finish(kind, identity)
 
     def create_compute_instance(
         self,
@@ -180,9 +236,7 @@ class GRPCClient:
 
     def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
         response = _retry_transport(
-            lambda: self.call(
-                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
-            ),
+            lambda: self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}),
             "list WorkloadClusters",
         )
         return next(iter(response.get("items", [])), None)
@@ -201,8 +255,8 @@ class GRPCClient:
     def create_virtual_network(
         self, *, name: str, ipv4_cidr: str, tenant: str | None = None, project: str | None = None
     ) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.VirtualNetworks/Create",
+        return self.create_resource(
+            "VirtualNetwork",
             data={
                 "object": {
                     "metadata": _metadata(name=name, tenant=tenant, project=project),
@@ -210,7 +264,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     def get_virtual_network(self, *, vn_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.VirtualNetworks/Get", data={"id": vn_id})
@@ -227,8 +280,8 @@ class GRPCClient:
     def create_subnet(
         self, *, name: str, virtual_network: str, ipv4_cidr: str, tenant: str | None = None, project: str | None = None
     ) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.Subnets/Create",
+        return self.create_resource(
+            "Subnet",
             data={
                 "object": {
                     "metadata": _metadata(name=name, tenant=tenant, project=project),
@@ -236,7 +289,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     def get_subnet(self, *, subnet_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.Subnets/Get", data={"id": subnet_id})
@@ -386,11 +438,10 @@ class GRPCClient:
             spec["ingress"] = ingress
         if egress is not None:
             spec["egress"] = egress
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.SecurityGroups/Create",
+        return self.create_resource(
+            "SecurityGroup",
             data={"object": {"metadata": _metadata(name=name, tenant=tenant, project=project), "spec": spec}},
         )
-        return response["object"]["id"]
 
     def update_security_group_rules(
         self, *, sg_id: str, ingress: list[dict[str, Any]], egress: list[dict[str, Any]]
@@ -495,8 +546,8 @@ class GRPCClient:
     # ExternalIP operations (public API)
 
     def create_external_ip(self, *, name: str, pool: str, tenant: str | None = None, project: str | None = None) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.ExternalIPs/Create",
+        return self.create_resource(
+            "ExternalIP",
             data={
                 "object": {
                     "metadata": _metadata(name=name, tenant=tenant, project=project),
@@ -504,7 +555,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     def get_external_ip(self, *, external_ip_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.ExternalIPs/Get", data={"id": external_ip_id})
@@ -526,8 +576,8 @@ class GRPCClient:
     # ExternalIPAttachment operations (public API)
 
     def create_external_ip_attachment(self, *, name: str, external_ip: str, compute_instance: str) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.ExternalIPAttachments/Create",
+        return self.create_resource(
+            "ExternalIPAttachment",
             data={
                 "object": {
                     "metadata": {"name": name},
@@ -535,7 +585,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     def get_external_ip_attachment(self, *, attachment_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.ExternalIPAttachments/Get", data={"id": attachment_id})
@@ -550,8 +599,8 @@ class GRPCClient:
     def create_external_ip_attachment_bmi(
         self, *, name: str, external_ip: str, baremetal_instance: str, tenant: str | None = None
     ) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.ExternalIPAttachments/Create",
+        return self.create_resource(
+            "ExternalIPAttachment",
             data={
                 "object": {
                     "metadata": _metadata(name=name, tenant=tenant),
@@ -559,7 +608,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     # ClusterCatalogItem operations
 
@@ -1032,8 +1080,7 @@ class GRPCClient:
         obj: dict[str, Any] = {"spec": spec}
         if name is not None:
             obj["metadata"] = {"name": name}
-        response: dict[str, Any] = self.call(service=f"{api}.DiskImages/Create", data={"object": obj})
-        return response["object"]["id"]
+        return self.create_resource("DiskImage", api=api, data={"object": obj})
 
     def get_disk_image(self, *, disk_image_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.DiskImages/Get", data={"id": disk_image_id})
@@ -1056,6 +1103,7 @@ class GRPCClient:
 
     def delete_disk_image(self, *, disk_image_id: str, api: str = PUBLIC_API) -> None:
         self.call(service=f"{api}.DiskImages/Delete", data={"id": disk_image_id})
+        self._confirm_deletion(WaitResourceKind.DISK_IMAGE, disk_image_id, api=api)
 
     # ComputeInstance creation with explicit DiskImage (public API)
 
@@ -1130,8 +1178,8 @@ class GRPCClient:
     def create_nat_gateway(
         self, *, name: str, virtual_network_id: str, external_ip_id: str, tenant: str | None = None
     ) -> str:
-        response: dict[str, Any] = self.call(
-            service=f"{PUBLIC_API}.NATGateways/Create",
+        return self.create_resource(
+            "NATGateway",
             data={
                 "object": {
                     "metadata": _metadata(name=name, tenant=tenant),
@@ -1139,7 +1187,6 @@ class GRPCClient:
                 }
             },
         )
-        return response["object"]["id"]
 
     def delete_nat_gateway(self, *, nat_gateway_id: str) -> None:
         self.call(service=f"{PUBLIC_API}.NATGateways/Delete", data={"id": nat_gateway_id})
@@ -1247,8 +1294,7 @@ class GRPCClient:
         obj: dict[str, Any] = {"metadata": {"name": name}}
         if parent_project_id is not None:
             obj["spec"] = {"parent_project": {"id": parent_project_id}}
-        response: dict[str, Any] = self.call(service=f"{PUBLIC_API}.Projects/Create", data={"object": obj})
-        return response["object"]["id"]
+        return self.create_resource("Project", data={"object": obj})
 
     def get_project(self, *, project_id: str) -> dict[str, Any]:
         return self.call(service=f"{PUBLIC_API}.Projects/Get", data={"id": project_id})
@@ -1259,3 +1305,4 @@ class GRPCClient:
 
     def delete_project(self, *, project_id: str) -> None:
         self.call(service=f"{PUBLIC_API}.Projects/Delete", data={"id": project_id})
+        self._confirm_deletion(WaitResourceKind.PROJECT, project_id)

@@ -147,7 +147,10 @@ class GRPCClient:
 
     def automatic_external_ips_absent(self, workload_id: str) -> bool:
         """Check the controller's dependents by the exact ID of a workload we created."""
-        owner_filter = f'this.metadata.labels["osac.openshift.io/auto-created-for"] == {json.dumps(workload_id)}'
+        owner_filter = (
+            'this.metadata.creator == "system" && this.metadata.labels["osac.openshift.io/auto-created"] == "true" && '
+            f'this.metadata.labels["osac.openshift.io/auto-created-for"] == {json.dumps(workload_id)}'
+        )
         return all(
             not self.list_with_filter(service=f"{PUBLIC_API}.{kind}/List", filter_expr=owner_filter)
             for kind in ("ExternalIPAttachments", "ExternalIPs")

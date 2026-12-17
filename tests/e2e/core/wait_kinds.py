@@ -43,6 +43,8 @@ class WaitResourceKind(StrEnum):
     BARE_METAL_INSTANCE = "BareMetalInstance"
     BARE_METAL_HOST = "BareMetalHost"
     NAMESPACE = "Namespace"
+    NETWORK_POLICY = "NetworkPolicy"
+    POD = "Pod"
     SERVICE = "Service"
     SECRET = "Secret"
     SUBSCRIPTION = "Subscription"

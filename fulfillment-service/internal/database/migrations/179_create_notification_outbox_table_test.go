@@ -25,7 +25,7 @@ import (
 
 var _ = DescribeMigration("Create notification_outbox table", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 179)).To(Succeed())
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
             values ('outbox-tenant', 'outbox-tenant', 'outbox-tenant', 'system', '{}')
             on conflict do nothing`)

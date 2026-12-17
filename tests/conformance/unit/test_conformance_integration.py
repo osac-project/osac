@@ -77,7 +77,7 @@ def _tree(path: Path) -> Path:
     return path
 
 
-def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
+def _runtime(tmp_path: Path, results: Path, tree_dir: Path, *, child_cwd: Path | None = None) -> Runtime:
     token = tmp_path / "token"
     token.write_text("admin")
     hub = tmp_path / "hub"
@@ -87,7 +87,7 @@ def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
     return Runtime(
         config=config,
         catalog=_catalog(),
-        tree=PytestTestTree(root=tree_dir),
+        tree=PytestTestTree(root=tree_dir, cwd=child_cwd),
         results=results,
         redactor=redactor,
         output=OutputSink(results, redactor),
@@ -149,7 +149,9 @@ def test_empty_plan_is_a_config_error(tmp_path: Path, capsys: pytest.CaptureFixt
 
 
 @pytest.mark.parametrize(("cleanup", "state"), [("removed", "deleted"), ("failed", "created"), ("lost", "pending")])
-def test_child_networking_fixture_cleanup_controls_verdict(tmp_path: Path, cleanup: str, state: str) -> None:
+def test_child_networking_fixture_cleanup_controls_verdict(
+    tmp_path: Path, cleanup: str, state: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tree = _tree(tmp_path / "tree")
     tree.joinpath("test_networking.py").write_text(
         "import subprocess\n"
@@ -186,14 +188,18 @@ def test_child_networking_fixture_cleanup_controls_verdict(tmp_path: Path, clean
         "    else:\n"
         "        assert request.getfixturevalue('bmi_disk_image') == 'e2e-netris-bmi-di-fixture-id'\n"
     )
-    results = tmp_path / "results"
+    monkeypatch.chdir(tmp_path)
+    child_cwd = tmp_path / "child"
+    child_cwd.mkdir()
+    results = Path("results")
     results.mkdir()
-    runtime = _runtime(tmp_path, results, tree)
+    runtime = _runtime(tmp_path, results, tree, child_cwd=child_cwd)
     assert main(["run"], runtime=runtime) == (0 if state == "deleted" else 1)
     report = yaml.safe_load((results / "conformance-report.yaml").read_text())
     check = next(check for check in report["checks"] if check["id"] == "no-leftovers")
     assert all(test["result"] == "pass" for test in report["tests"])
     journal = yaml.safe_load((results / "object-journal.yaml").read_text())
+    assert not (child_cwd / results).exists()
     assert f"run {journal['runId']}:" in (results / "conformance.log").read_text()
     [record] = journal["objects"]
     assert record["creationPath"] == "e2e"

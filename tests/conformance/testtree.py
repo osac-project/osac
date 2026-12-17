@@ -117,7 +117,8 @@ class PytestTestTree:
         env.update(_target_environment(context.config))
         env["OSAC_CONFORMANCE_RESULTS"] = str(results_path)
         env["OSAC_CONFORMANCE_RUN_ID"] = context.run_id
-        env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir)
+        # The pytest child can run from a different working directory.
+        env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir.resolve())
         env["OSAC_CONFORMANCE_CONFIG"] = str(context.config.path)
         if context.tenant:
             env["OSAC_CONFORMANCE_TENANT"] = context.tenant

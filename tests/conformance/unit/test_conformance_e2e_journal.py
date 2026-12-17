@@ -12,6 +12,7 @@ from tests.conformance.cleaner import Cleaner
 from tests.conformance.model import ObjectState
 from tests.e2e.core.conformance import child_cleaner, mark_kept, track_automatic, track_create
 from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.teardown import wait_owned_gone
 from tests.e2e.networking.vmaas import ssh_helper
@@ -150,3 +151,39 @@ def test_ordinary_e2e_has_no_child_journal(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.delenv("OSAC_CONFORMANCE_RESULTS_DIR", raising=False)
     assert child_cleaner() is None
     assert track_create("ExternalIP", "ordinary-e2e", lambda: "created", str) == "created"
+
+
+@pytest.mark.parametrize("delete_code", ["OK", "NotFound", "PermissionDenied"])
+def test_secret_teardown_uses_only_the_created_api_id(
+    parent: Cleaner, monkeypatch: pytest.MonkeyPatch, delete_code: str
+) -> None:
+    def run_cli(_client: OsacCLI, *args: str) -> str:
+        assert args[0] in {"login", "create"}
+        return "Created secret 'key' (ID: owned-secret)."
+
+    calls = []
+
+    def call(*, service: str, data: dict[str, str]) -> dict[str, object]:
+        calls.append((service, data))
+        if delete_code != "OK":
+            raise subprocess.CalledProcessError(1, ["grpcurl"], stderr=f"  Code: {delete_code}")
+        return {}
+
+    monkeypatch.setattr(OsacCLI, "_run", run_cli)
+    grpc = GRPCClient(address="example.test:443")
+    monkeypatch.setattr(grpc, "call", call)
+    cli = OsacCLI(binary="osac", address="example.test:443", token_script="", namespace="test")
+    try:
+        cli.delete_secret(name="adopted", grpc=grpc)
+        cli.create_secret(name="key", from_files={})
+        if delete_code == "PermissionDenied":
+            with pytest.raises(subprocess.CalledProcessError):
+                cli.delete_secret(name="key", grpc=grpc)
+            assert parent.run()[0].state is ObjectState.CREATED
+        else:
+            cli.delete_secret(name="key", grpc=grpc)
+            assert parent.run() == ()
+            assert parent.records()[0].state is ObjectState.DELETED
+    finally:
+        cli.close()
+    assert calls == [("osac.public.v1.Secrets/Delete", {"id": "owned-secret"})]

@@ -19,8 +19,9 @@
 #   reason  optional, one line.
 #
 # A quarantined Go spec that fails is listed in the job summary and the job stays green; a set-up failure (BeforeSuite),
-# a compile error, a timeout or any other failing spec still fails the job. A quarantined pytest test is run as an
-# expected failure: it shows as xfailed when it fails and xpassed when it passes. Flake detection ignores this file
+# a compile error, a timeout, an interrupted or aborted spec, focused specs or any other failing spec still fails the job.
+# A quarantined pytest test is run as an expected failure: it shows as xfailed when it fails (also when one of its fixtures
+# fails in set-up or tear-down) and xpassed when it passes. Flake detection ignores this file
 # (OSAC_QUARANTINE=off) so it keeps reporting the real failures. See .github/CI.md.
 version: 1
 tests: []

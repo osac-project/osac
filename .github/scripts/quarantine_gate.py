@@ -10,7 +10,8 @@ these hold, in which case the gate exits 0 and writes the ignored failures to th
   * the command failed and its JUnit report is fresh (written after the command started);
   * the report has at least one failed spec and no suite-level failure (compile error, timeout,
     interruption, focused specs) and no failed set-up or tear-down node (BeforeSuite and the like);
-  * every failed spec matches a quarantine entry of this suite;
+  * every failed spec matches a quarantine entry of this suite and merely failed or panicked: a spec that
+    timed out, was interrupted or aborted, and any run with focused specs, never passes;
   * nothing failed outside the report: Ginkgo's own summary ("Ginkgo ran N suites", "There were
     failures detected in the following suites") must agree with it, so a plain Go test package that
     fails next to a quarantined spec is not hidden. A recursive run (-r) must say --keep-going,
@@ -156,8 +157,12 @@ def name_candidates(case_name: str) -> list[str]:
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 RAN = re.compile(r"^Ginkgo ran (\d+) suites?\b", re.M)
-FAILED_BLOCK = re.compile(r"^There were failures detected in the following suites:\s*\n((?:[ \t]*\S+[ \t]+\S+[ \t]*\n)+)", re.M)
+FAILED_HEADER = re.compile(r"^There were failures detected in the following suites:[ \t]*$", re.M)
+FAILED_ROW = re.compile(r"^\s*(\S+)\s+(\S+)(?:\s+(\S.*?))?\s*$")
 RECURSIVE = {"-r", "--r", "-recursive", "--recursive"}
+# What a spec can do wrong and still be a flake. A timed out, interrupted or aborted spec means the run itself had a
+# problem (a hung environment, a stop request, Abort()), which no list may hide.
+QUARANTINABLE_FAILURES = {"failed", "panicked"}
 
 
 @dataclass(frozen=True)
@@ -166,14 +171,32 @@ class RunSummary:
 
     suites: int | None
     failed: tuple[str, ...]
+    # Paths of the suites Ginkgo could not compile; they have no usable report.
+    uncompiled: tuple[str, ...] = ()
 
 
 def parse_summary(output: str) -> RunSummary:
+    """Read "Ginkgo ran N suites" and the rows under "There were failures detected in the following suites:".
+
+    A row is `<package> <path>`, with a third `[Compilation failure]` column for a suite that did not build."""
     text = ANSI.sub("", output)
     ran = RAN.search(text)
-    block = FAILED_BLOCK.search(text)
-    failed = tuple(line.split()[1] for line in block.group(1).splitlines() if line.strip()) if block else ()
-    return RunSummary(int(ran.group(1)) if ran else None, failed)
+    failed: list[str] = []
+    uncompiled: list[str] = []
+    header = FAILED_HEADER.search(text)
+    if header:
+        for line in text[header.end() :].splitlines()[1:]:
+            if not line.strip():
+                if failed:
+                    break
+                continue
+            row = FAILED_ROW.match(line)
+            if not row:
+                break
+            failed.append(row.group(2))
+            if row.group(3) and "compilation" in row.group(3).lower():
+                uncompiled.append(row.group(2))
+    return RunSummary(int(ran.group(1)) if ran else None, tuple(failed), tuple(uncompiled))
 
 
 def check_summary(summary: RunSummary, command: list[str], suites: list[ET.Element]) -> list[str]:
@@ -186,16 +209,20 @@ def check_summary(summary: RunSummary, command: list[str], suites: list[ET.Eleme
         return problems
     if summary.suites > 1 and not summary.failed:
         problems.append(f"Ginkgo ran {summary.suites} suites but does not say which failed")
-    failing_dirs = [
-        (node.get("package") or "").rstrip("/")
+    # Ginkgo prints the suite paths relative to the directory it ran in, which is also the gate's; the reports hold
+    # absolute paths. Compare whole paths, never a suffix: ./foo and ./bar/foo are different suites.
+    failing_dirs = {
+        os.path.realpath(node.get("package") or "")
         for node in suites
-        if any(case.find("failure") is not None or case.find("error") is not None for case in node.iter("testcase"))
-    ]
+        if node.get("package")
+        and any(case.find("failure") is not None or case.find("error") is not None for case in node.iter("testcase"))
+    }
+    for path in summary.uncompiled:
+        problems.append(f"suite {path} did not compile")
     for path in summary.failed:
-        tail = os.path.normpath(path)
-        if tail == ".":
+        if path in summary.uncompiled:
             continue
-        if not any(directory == tail or directory.endswith("/" + tail) for directory in failing_dirs):
+        if os.path.realpath(path) not in failing_dirs:
             problems.append(f"suite {path} failed without failed specs in a JUnit report (plain Go tests, or a build failure)")
     return problems
 
@@ -223,6 +250,8 @@ def evaluate(
             }
             reason = (properties.get("SpecialSuiteFailureReason") or "").strip()
             suite_name = node.get("name") or report.name
+            if properties.get("SuiteHasProgrammaticFocus") == "true":
+                verdict.problems.append(f"{suite_name}: the suite has focused specs (FIt/FDescribe), so others did not run")
             if reason:
                 verdict.problems.append(f"{suite_name}: suite-level failure: {reason.splitlines()[0]}")
             failed = 0
@@ -233,6 +262,10 @@ def evaluate(
                 name = case.get("name") or ""
                 if not name.startswith("[It]"):
                     verdict.problems.append(f"{suite_name}: a set-up or tear-down node failed: {name}")
+                    continue
+                kind = (case.find("failure") if case.find("failure") is not None else case.find("error")).get("type")
+                if kind not in QUARANTINABLE_FAILURES:
+                    verdict.problems.append(f"{suite_name}: a {kind} spec is never quarantined: {name}")
                     continue
                 entry = next((e for e in mine if e.matches(name_candidates(name))), None)
                 if entry is None:

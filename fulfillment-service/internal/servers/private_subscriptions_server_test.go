@@ -18,6 +18,8 @@ package servers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -282,18 +284,16 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		deleteCtx, deleteTx := beginSubscriptionTestTransaction()
 		var deleteDone chan error
 		ginkgo.DeferCleanup(func() {
-			if createTx != nil {
-				_ = createTx.End(createCtx)
-			}
+			cleanupErrors := []error{endSubscriptionTestTransaction(createCtx, createTx, "create")}
 			if deleteDone != nil {
 				select {
 				case <-deleteDone:
 				case <-time.After(10 * time.Second):
+					cleanupErrors = append(cleanupErrors, errors.New("timed out waiting for model deletion during cleanup"))
 				}
 			}
-			if deleteTx != nil {
-				_ = deleteTx.End(deleteCtx)
-			}
+			cleanupErrors = append(cleanupErrors, endSubscriptionTestTransaction(deleteCtx, deleteTx, "delete"))
+			gomega.Expect(errors.Join(cleanupErrors...)).To(gomega.Succeed())
 		})
 
 		_, err = publicSubscriptions.Create(createCtx, publicv1.SubscriptionsCreateRequest_builder{
@@ -334,18 +334,16 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		createCtx, createTx := beginSubscriptionTestTransaction()
 		createDone := make(chan error, 1)
 		ginkgo.DeferCleanup(func() {
-			if deleteTx != nil {
-				_ = deleteTx.End(deleteCtx)
-			}
+			cleanupErrors := []error{endSubscriptionTestTransaction(deleteCtx, deleteTx, "delete")}
 			if createDone != nil {
 				select {
 				case <-createDone:
 				case <-time.After(10 * time.Second):
+					cleanupErrors = append(cleanupErrors, errors.New("timed out waiting for subscription creation during cleanup"))
 				}
 			}
-			if createTx != nil {
-				_ = createTx.End(createCtx)
-			}
+			cleanupErrors = append(cleanupErrors, endSubscriptionTestTransaction(createCtx, createTx, "create"))
+			gomega.Expect(errors.Join(cleanupErrors...)).To(gomega.Succeed())
 		})
 		go func() {
 			_, createErr := publicSubscriptions.Create(createCtx, publicv1.SubscriptionsCreateRequest_builder{
@@ -378,9 +376,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 
 		versionCtx, versionTx := beginSubscriptionTestTransaction()
 		ginkgo.DeferCleanup(func() {
-			if versionTx != nil {
-				_ = versionTx.End(versionCtx)
-			}
+			gomega.Expect(endSubscriptionTestTransaction(versionCtx, versionTx, "version")).To(gomega.Succeed())
 		})
 		current, err := privateSubscriptions.Get(versionCtx, privatev1.SubscriptionsGetRequest_builder{
 			Id: created.GetObject().GetId(),
@@ -403,18 +399,16 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		deleteCtx, deleteTx := beginSubscriptionTestTransaction()
 		var deleteDone chan error
 		ginkgo.DeferCleanup(func() {
-			if updateTx != nil {
-				_ = updateTx.End(updateCtx)
-			}
+			cleanupErrors := []error{endSubscriptionTestTransaction(updateCtx, updateTx, "update")}
 			if deleteDone != nil {
 				select {
 				case <-deleteDone:
 				case <-time.After(10 * time.Second):
+					cleanupErrors = append(cleanupErrors, errors.New("timed out waiting for subscription deletion during cleanup"))
 				}
 			}
-			if deleteTx != nil {
-				_ = deleteTx.End(deleteCtx)
-			}
+			cleanupErrors = append(cleanupErrors, endSubscriptionTestTransaction(deleteCtx, deleteTx, "delete"))
+			gomega.Expect(errors.Join(cleanupErrors...)).To(gomega.Succeed())
 		})
 
 		current, err = privateSubscriptions.Get(updateCtx, privatev1.SubscriptionsGetRequest_builder{
@@ -463,6 +457,16 @@ func beginSubscriptionTestTransaction() (context.Context, database.Tx) {
 	tx, err := tm.Begin(ctx)
 	gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	return database.TxIntoContext(ctx, tx), tx
+}
+
+func endSubscriptionTestTransaction(ctx context.Context, tx database.Tx, name string) error {
+	if tx == nil {
+		return nil
+	}
+	if err := tx.End(ctx); err != nil {
+		return fmt.Errorf("%s transaction cleanup: %w", name, err)
+	}
+	return nil
 }
 
 func expectPostgresRowLockWait() {

@@ -38,7 +38,11 @@
         "bundle_cacert_secret": {"type": "string"},
         "redis_mode": {"type": "string", "enum": ["standalone", "cluster"]},
         "route_tls_termination_mechanism": {"type": "string", "enum": ["Edge", "Reencrypt", "Passthrough"]},
-        "api": {"type": "object", "additionalProperties": true},
+        "api": {
+          "type": "object",
+          "properties": {"replicas": {"type": "integer"}},
+          "additionalProperties": true
+        },
         "redis": {"type": "object", "additionalProperties": true},
         "database": {"type": "object", "additionalProperties": true},
         "controller": {

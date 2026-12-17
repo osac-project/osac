@@ -93,6 +93,8 @@ def preflight_manifest_tree(root: Path) -> tuple[int, list[str]]:
             mark = getattr(error, "problem_mark", None)
             location = f" at line {mark.line + 1}" if mark else ""
             issues.append(f"{path.relative_to(root)}: invalid YAML{location}: {error}")
+        except (OverflowError, TypeError, ValueError) as error:
+            issues.append(f"{path.relative_to(root)}: invalid YAML value: {error}")
         finally:
             loader.dispose()
 

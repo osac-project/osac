@@ -58,7 +58,13 @@
                 "type": "object",
                 "required": ["openAPIV3Schema"],
                 "properties": {
-                  "openAPIV3Schema": {"type": "object", "additionalProperties": true}
+                  "openAPIV3Schema": {
+                    "type": "object",
+                    "properties": {
+                      "required": {"type": "array", "items": {"type": "string"}}
+                    },
+                    "additionalProperties": true
+                  }
                 },
                 "additionalProperties": false
               },

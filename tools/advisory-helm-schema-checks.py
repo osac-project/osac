@@ -46,10 +46,10 @@ CRD_SCHEMA = (
     "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
 AAP_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/aap.ansible.com/ansibleautomationplatform_v1alpha1.json"
-AAP_SCHEMA_SHA256 = "71fc21b99eb75fee685a93aa614fd620c559fd3b52a5d26b7961c046eb05f9d4"
+AAP_SCHEMA_SHA256 = "93496ee478f0a27f1f47ee72c6388fcd389a4248b9ac0d2769fcd42f980acebe"
 LOCAL_CRD_SCHEMA = str(ROOT / "tools/fixtures/kubeconform-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json")
 KUBERNETES_CRD_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/apiextensions.k8s.io/customresourcedefinition_v1.json"
-KUBERNETES_CRD_SCHEMA_SHA256 = "d83a3654cf6392f0c687784b9b8928e798574b80df3b74089a4526ac13480e3b"
+KUBERNETES_CRD_SCHEMA_SHA256 = "a67241524c6f05eb9d7e2755d1cf4755119b9bb8f5b5fd25075c9bdc7c33eb71"
 OPENSHIFT_SCHEMA_ASSETS = {
     "route-route-v1.json": (
         "https://openshiftjsonschema.dev/v4.17.0-standalone-strict/route-route-v1.json",
@@ -416,13 +416,20 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - displayName
 """
 BAD_CUSTOM_RESOURCE_DEFINITION = CUSTOM_RESOURCE_DEFINITION.replace("scope: Namespaced", "scope: Namespace")
+BAD_CRD_REQUIRED_FIELD = CUSTOM_RESOURCE_DEFINITION.replace(
+    "          required:\n            - displayName", "          required: true"
+)
 ANSIBLE_AUTOMATION_PLATFORM = """apiVersion: aap.ansible.com/v1alpha1
 kind: AnsibleAutomationPlatform
 metadata:
   name: advisory-aap-fixture
 spec:
+  api:
+    replicas: 1
   controller:
     disabled: false
   eda:
@@ -437,6 +444,7 @@ spec:
   route_tls_termination_mechanism: Edge
 """
 BAD_ANSIBLE_AUTOMATION_PLATFORM = ANSIBLE_AUTOMATION_PLATFORM.replace("no_log: true", 'no_log: "true"')
+BAD_AAP_API_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace("    replicas: 1", '    replicas: "1"')
 
 
 def check_schema_fixture(
@@ -524,6 +532,99 @@ def check_handoff_fixture(binary: Path, root: Path, cache: Path, report: Report)
         return False
 
 
+def check_yaml_scalar_construction_fixture(scratch: Path, report: Report) -> bool:
+    started = time.monotonic()
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="advisory-yaml-scalar-fixture-", dir=scratch) as temporary:
+            fixture_root = Path(temporary)
+            invalid_inputs = fixture_root / "invalid-inputs"
+            write_fixture(
+                invalid_inputs,
+                "00-invalid-date.yaml",
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: invalid-date\ndata:\n  created: 2024-13-01\n",
+            )
+            write_fixture(
+                invalid_inputs,
+                "10-later-duplicate.yaml",
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: first\n  name: second\n",
+            )
+            files, issues = preflight_manifest_tree(invalid_inputs)
+            date_diagnostic = any(
+                "00-invalid-date.yaml" in issue and "invalid YAML value" in issue for issue in issues
+            )
+            later_file_scanned = any(
+                "10-later-duplicate.yaml" in issue and "duplicate YAML key 'name'" in issue for issue in issues
+            )
+
+            clean_inputs = fixture_root / "clean-scan-inputs"
+            clean_manifest = write_fixture(clean_inputs, "configmap.yaml", CLEAN_CONFIGMAP)
+            payload = {
+                "resources": [
+                    {
+                        "filename": str(clean_manifest.resolve()),
+                        "kind": "ConfigMap",
+                        "name": "advisory-clean-fixture",
+                        "version": "v1",
+                        "status": "statusValid",
+                        "msg": "",
+                    }
+                ],
+                "summary": {"valid": 1, "invalid": 0, "errors": 0, "skipped": 0},
+            }
+            fake_kubeconform = write_fixture(
+                fixture_root,
+                "kubeconform-fixture",
+                f"#!/usr/bin/env python3\nprint({json.dumps(json.dumps(payload))})\n",
+            )
+            fake_kubeconform.chmod(0o755)
+
+            fixture_report = Report(None)
+            fixture_report.add("Prior schema fixture row", "clean", "must remain in the report")
+            preflight_complete = files > 0 and not issues
+            fixture_report.add(
+                "Rendered YAML input preflight",
+                "clean" if preflight_complete else "incomplete",
+                "; ".join(issues) or f"checked {files} file(s)",
+            )
+            report_kubeconform(
+                "Kubeconform scalar-construction fixture",
+                fake_kubeconform,
+                clean_inputs,
+                "unused-schema-location",
+                "1.30.0",
+                fixture_root / "schema-cache",
+                fixture_report,
+                inputs_complete=True,
+                input_preflight_complete=preflight_complete,
+                fixtures_complete=True,
+            )
+            final_scan_state = fixture_report.items[-1]["state"] if fixture_report.items else "missing"
+            prior_row_preserved = any(item["name"] == "Prior schema fixture row" for item in fixture_report.items)
+            passed = (
+                files == 2
+                and date_diagnostic
+                and later_file_scanned
+                and not preflight_complete
+                and final_scan_state == "incomplete"
+                and prior_row_preserved
+            )
+            detail = (
+                f"invalid calendar scalar diagnosed; later file scanned; final Kubeconform state {final_scan_state.upper()}; "
+                f"earlier report row {'preserved' if prior_row_preserved else 'missing'}"
+            )
+        report.add(
+            "YAML scalar construction fixture",
+            "clean" if passed else "incomplete",
+            detail if passed else f"fixture expectations failed: {detail}",
+            time.monotonic() - started,
+        )
+        return passed
+    except Exception as error:
+        report.add("YAML scalar construction fixture", "incomplete", str(error), time.monotonic() - started)
+        return False
+
+
 def run_fixtures(
     helm: str | None,
     kubeconform: Path | None,
@@ -566,6 +667,7 @@ def run_fixtures(
         if duplicate_rejected
         else "shared preflight did not match all duplicate-key fixture expectations",
     )
+    statuses["YAML scalar construction"] = check_yaml_scalar_construction_fixture(scratch, report)
 
     if helm:
         started = time.monotonic()
@@ -598,7 +700,8 @@ def run_fixtures(
     if not kubeconform:
         for name in (
             "Kubernetes", "OpenShift", "OpenShift Kubernetes fallback", "CRD",
-            "Kubernetes CustomResourceDefinition", "AnsibleAutomationPlatform", "handoff",
+            "Kubernetes CustomResourceDefinition", "Kubernetes CRD required field",
+            "AnsibleAutomationPlatform", "AnsibleAutomationPlatform API replicas", "handoff",
         ):
             statuses[name] = False
             report.add(f"Kubeconform {name} fixture", "incomplete", "pinned Kubeconform is unavailable")
@@ -638,6 +741,17 @@ def run_fixtures(
             cache,
             report,
         )
+        statuses["Kubernetes CRD required field"] = check_schema_fixture(
+            "Kubeconform Kubernetes JSONSchemaProps.required field",
+            kubeconform,
+            fixture_root / "kubernetes-crd-required-field",
+            CUSTOM_RESOURCE_DEFINITION,
+            BAD_CRD_REQUIRED_FIELD,
+            KUBERNETES_SCHEMA,
+            "1.30.0",
+            cache,
+            report,
+        )
         statuses["AnsibleAutomationPlatform"] = check_schema_fixture(
             "Kubeconform AnsibleAutomationPlatform aap.ansible.com/v1alpha1",
             kubeconform,
@@ -649,16 +763,39 @@ def run_fixtures(
             cache,
             report,
         )
+        statuses["AnsibleAutomationPlatform API replicas"] = check_schema_fixture(
+            "Kubeconform AnsibleAutomationPlatform spec.api.replicas field",
+            kubeconform,
+            fixture_root / "aap-api-replicas",
+            ANSIBLE_AUTOMATION_PLATFORM,
+            BAD_AAP_API_REPLICAS,
+            KUBERNETES_SCHEMA,
+            "1.30.0",
+            cache,
+            report,
+        )
     else:
         statuses["Kubernetes CustomResourceDefinition"] = False
+        statuses["Kubernetes CRD required field"] = False
         statuses["AnsibleAutomationPlatform"] = False
+        statuses["AnsibleAutomationPlatform API replicas"] = False
         report.add(
             "Kubeconform Kubernetes CustomResourceDefinition apiextensions.k8s.io/v1 fixture",
             "incomplete",
             "pinned local Kubernetes schema failed integrity verification",
         )
         report.add(
+            "Kubeconform Kubernetes JSONSchemaProps.required field fixture",
+            "incomplete",
+            "pinned local Kubernetes schema failed integrity verification",
+        )
+        report.add(
             "Kubeconform AnsibleAutomationPlatform aap.ansible.com/v1alpha1 fixture",
+            "incomplete",
+            "pinned local AnsibleAutomationPlatform schema failed integrity verification",
+        )
+        report.add(
+            "Kubeconform AnsibleAutomationPlatform spec.api.replicas field fixture",
             "incomplete",
             "pinned local AnsibleAutomationPlatform schema failed integrity verification",
         )
@@ -943,7 +1080,9 @@ def render_and_validate(
                 fixture_status.get(key, False)
                 for key in (
                     "Kubernetes", "CRD", "Kubernetes CustomResourceDefinition",
-                    "AnsibleAutomationPlatform", "handoff", "duplicate YAML keys",
+                    "Kubernetes CRD required field", "AnsibleAutomationPlatform",
+                    "AnsibleAutomationPlatform API replicas", "handoff", "duplicate YAML keys",
+                    "YAML scalar construction",
                 )
             ),
         )
@@ -963,7 +1102,9 @@ def render_and_validate(
                     fixture_status.get(key, False)
                     for key in (
                         "OpenShift", "OpenShift Kubernetes fallback", "Kubernetes CustomResourceDefinition",
-                        "AnsibleAutomationPlatform", "duplicate YAML keys",
+                        "Kubernetes CRD required field", "AnsibleAutomationPlatform",
+                        "AnsibleAutomationPlatform API replicas", "duplicate YAML keys",
+                        "YAML scalar construction",
                     )
                 ),
             )

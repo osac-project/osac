@@ -40,12 +40,13 @@ has no validation errors.
 | Kubeconform | 0.8.0; release archive SHA-256 `9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883` |
 | Kubernetes schemas | `yannh/kubernetes-json-schema` commit `9680ca44334f09af1a899226a45d7ec49946998c` |
 | OpenShift schemas | 4.17.0 standalone strict; Route SHA-256 `0fc3a2b26268d6e9e9a9ef36823a15cb30b58f4cb9286232d20cb4c83b7d8f63`; SecurityContextConstraints SHA-256 `39b5b6babdd2294a7c5f5d657561b3c736e4d428c702fa75ca70dc9da3acc06b` |
-| Kubernetes CustomResourceDefinition | `apiextensions.k8s.io/v1`; checked-in schema overlay for Kubernetes 1.30, SHA-256 `d83a3654cf6392f0c687784b9b8928e798574b80df3b74089a4526ac13480e3b` |
-| AnsibleAutomationPlatform | `aap.ansible.com/v1alpha1`; checked-in schema overlay based on the versioned [AAP 2.6 API reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_); SHA-256 `71fc21b99eb75fee685a93aa614fd620c559fd3b52a5d26b7961c046eb05f9d4` |
+| Kubernetes CustomResourceDefinition | `apiextensions.k8s.io/v1`; `JSONSchemaProps.required` from Kubernetes `v1.30.0` (`types_jsonschema.go`); SHA-256 `a67241524c6f05eb9d7e2755d1cf4755119b9bb8f5b5fd25075c9bdc7c33eb71` |
+| AnsibleAutomationPlatform | `aap.ansible.com/v1alpha1`; `spec.api.replicas` from the versioned [AAP 2.6 API reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_); SHA-256 `93496ee478f0a27f1f47ee72c6388fcd389a4248b9ac0d2769fcd42f980acebe` |
 | Other CRD schemas | `datreeio/CRDs-catalog` commit `d2e317b7e8745be8edec578f8fab731be1a4a345` |
 
-The Kubeconform release archive and OpenShift schema files are SHA-256 verified before use. Kubernetes and CRD schema
-URLs use immutable source commits.
+The Kubeconform release archive, OpenShift schema files, and local schema overlays are SHA-256 verified before use.
+Kubernetes and CRD schema URLs use immutable source commits; the CustomResourceDefinition nested field definition is
+based on the Kubernetes `v1.30.0` API type.
 
 ## Local commands
 
@@ -107,6 +108,8 @@ Per-file error counts are the same in each schema pass:
 Using the saved baseline render set above (no chart rerender was available in this local environment), Kubeconform 0.8.0
 accepted all 176 rendered `apiextensions.k8s.io/v1` CustomResourceDefinitions and all 10 rendered
 `aap.ansible.com/v1alpha1` resources with the new local overlays: 186 valid, 0 invalid, and 0 schema errors in about
-17 seconds. The two overlay fixtures each accepted their known-good resource and rejected a known-bad field in about
-0.04 seconds. The shared preflight fixtures rejected raw and loader-resolved duplicate keys and repeated merge keys,
-while accepting a single merge directive.
+17 seconds. The overlay fixtures accept their known-good resources and reject invalid scope, a boolean
+`openAPIV3Schema.required`, the wrong `no_log` type, and a string `spec.api.replicas`. Their upstream field types are
+pinned to Kubernetes `v1.30.0` and the versioned AAP 2.6 API reference. The shared preflight fixtures reject raw and
+loader-resolved duplicate keys, repeated merge keys, and invalid calendar scalars; the scalar fixture also verifies
+later inputs are scanned and the production Kubeconform report remains `INCOMPLETE` without losing earlier rows.

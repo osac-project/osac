@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
+import { submitRunVm } from './vm_run';
 import { VmCreatePage } from '../../../../libs/locators/vms';
 import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
 import {
@@ -11,6 +12,7 @@ import { selectOption } from '../../../../libs/test-utils/src/general/form_contr
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
+import { getOwnedSshKey } from '../../../../libs/test-utils/src/secrets.page';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
@@ -23,8 +25,10 @@ import {
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
+import { readSshKeyRunState } from '../shared/run_state';
 import {
   catalogTestData,
+  catalogTestRunId,
   instanceTypeTestData,
   storageTierTestData,
   tenantNameOrSkip,
@@ -64,6 +68,11 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
   );
 
+  const sshKey = await readSshKeyRunState(catalogTestRunId);
+  if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
+    throw new Error('VM creation requires the SSH key recorded by this run.');
+  }
+
   await testStep('catalog-launch', 'Open the tenant Catalog', () => openCatalogPage(page));
   await testStep(
     'catalog-launch',
@@ -75,7 +84,13 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   );
 
   const projectName = await testStep('catalog-launch', 'Set the project and VM name', async () => {
-    const selectedProject = await selectOption(page, VmCreatePage.project, /.*/);
+    const selectedProject = await selectOption(
+      page,
+      VmCreatePage.project,
+      sshKey.projectName,
+      0,
+      true,
+    );
     await page.locator(...VmCreatePage.vmName).fill(vmName);
     await page.getByRole(...VmCreatePage.next).click();
     return selectedProject;
@@ -115,12 +130,14 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
 
   const sshKeyName = await testStep(
     'catalog-launch',
-    'Select an SSH key and enter cloud-init user-data',
+    'Select the run-owned SSH key and enter cloud-init user-data',
     async () => {
       const selectedSshKey = await selectOption(
         page,
         VmCreatePage.sshPublicKey,
-        /^(?!No secret available$).+/,
+        sshKey.name,
+        0,
+        true,
       );
       await page.locator(...VmCreatePage.cloudInit).fill(cloudInit);
       await page.getByRole(...VmCreatePage.next).click();
@@ -154,8 +171,7 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   });
 
   await testStep('catalog-launch', `Submit the VM "${vmName}"`, async () => {
-    await page.getByRole(...VmCreatePage.create).click();
-    await expectVmDetailsPage(page, vmName);
+    await submitRunVm(page, catalogTestRunId, vmName, sshKey);
   });
 
   await testStep('catalog-launch', 'Verify the VM catalog reference', () =>

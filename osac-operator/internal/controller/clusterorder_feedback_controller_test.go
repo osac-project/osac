@@ -162,6 +162,33 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 		}
 	})
 
+	DescribeTable("syncs the console URL according to ingress ownership",
+		func(markerAware bool, phase osacv1alpha1.ClusterOrderPhaseType, consoleURL, expected string) {
+			order := &osacv1alpha1.ClusterOrder{Status: osacv1alpha1.ClusterOrderStatus{
+				Phase: phase, ConsoleURL: consoleURL,
+			}}
+			if markerAware {
+				order.Status.IngressDNS = &osacv1alpha1.ClusterEndpointDNSStatus{Phase: dnsPublished}
+			}
+			remote := newClusterGetResponse().GetObject()
+			remote.GetStatus().SetConsoleUrl("https://old-console.example.test")
+			hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Name: "guest"}}
+			hc.Spec.DNS.BaseDomain = "example.test"
+
+			syncClusterOrderURLs(order, remote, hc)
+
+			Expect(remote.GetStatus().GetConsoleUrl()).To(Equal(expected))
+		},
+		Entry("clears a withdrawn marker URL while Ready", true, osacv1alpha1.ClusterOrderPhaseReady, "", ""),
+		Entry("clears a withdrawn marker URL after leaving Ready", true, osacv1alpha1.ClusterOrderPhaseProgressing, "", ""),
+		Entry("copies an explicit marker URL", true, osacv1alpha1.ClusterOrderPhaseReady,
+			"https://published-console.example.test", "https://published-console.example.test"),
+		Entry("derives a legacy URL while Ready", false, osacv1alpha1.ClusterOrderPhaseReady,
+			"", "https://console-openshift-console.apps.guest.example.test"),
+		Entry("retains the legacy URL after leaving Ready", false, osacv1alpha1.ClusterOrderPhaseProgressing,
+			"", "https://old-console.example.test"),
+	)
+
 	Context("state transition time feedback", func() {
 		remoteWithState := func(state privatev1.ClusterState, transitionTime *timestamppb.Timestamp) *privatev1.Cluster {
 			return &privatev1.Cluster{

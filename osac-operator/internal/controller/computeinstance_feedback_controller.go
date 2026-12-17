@@ -30,7 +30,6 @@ import (
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
-	mc "sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/feedback"
@@ -52,23 +51,11 @@ func NewComputeInstanceFeedbackReconciler(hubClient clnt.Client, grpcConn grpc.C
 }
 
 // SetupWithManager adds the reconciler to the controller manager.
-func (r *ComputeInstanceFeedbackReconciler) SetupWithManager(
-	mgr mcmanager.Manager,
-	targetCluster mc.ClusterName,
-	pollInterval time.Duration,
-) error {
+func (r *ComputeInstanceFeedbackReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	localMgr := mgr.GetLocalManager()
 	if localMgr == nil {
 		return fmt.Errorf("local manager is nil")
 	}
-
-	r.configureCSIVolumeFeedback(func(ctx context.Context) (clnt.Reader, error) {
-		cluster, err := mgr.GetCluster(ctx, targetCluster)
-		if err != nil {
-			return nil, err
-		}
-		return cluster.GetAPIReader(), nil
-	}, pollInterval)
 
 	return ctrl.NewControllerManagedBy(localMgr).
 		Named("computeinstance-feedback").

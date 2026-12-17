@@ -148,6 +148,18 @@ def test_reuses_a_provider_owned_definition(tmp_path, nico):
     assert nico.writes == []
 
 
+def test_reuses_a_definition_with_reordered_parameters(tmp_path, nico):
+    payload = expected_payload()
+    existing = definition(payload, ipxeTemplateParameters=payload["ipxeTemplateParameters"][::-1])
+    nico.definitions = [existing]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert result.returncode == 0, result.stdout
+    assert os_id == existing["id"]
+    assert nico.writes == []
+
+
 def test_reuses_a_definition_when_the_name_has_multiple_matches(tmp_path, nico):
     nico.definitions = [definition(expected_payload()), definition(expected_payload())]
     result, os_id = run_preparation(tmp_path / "job", nico)

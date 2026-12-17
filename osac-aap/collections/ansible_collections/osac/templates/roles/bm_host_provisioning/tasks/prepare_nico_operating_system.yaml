@@ -35,6 +35,7 @@
         value: "{{ template_params.imageChecksum | lower }}"
       - name: ds
         value: 'nocloud-net;s=${tenant-cloudinit-url}'
+    nico_os_sorted_parameters: "{{ nico_os_parameters | sort(attribute='name') }}"
   module_defaults:
     ansible.builtin.uri:
       follow_redirects: none
@@ -125,14 +126,23 @@
         nico_os_matches: >-
           {{ nico_os_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
 
+    - name: Initialize the Operating System match
+      ansible.builtin.set_fact:
+        nico_os_existing: {}
+
     - name: Select the requested Operating System definition
       ansible.builtin.set_fact:
-        nico_os_existing: >-
-          {{ nico_os_matches
-             | selectattr('ipxeTemplateId', 'equalto', nico_os_template_matches[0].id)
-             | selectattr('allowOverride', 'equalto', true)
-             | selectattr('ipxeTemplateParameters', 'equalto', nico_os_parameters)
-             | first | default({}) }}
+        nico_os_existing: "{{ nico_os_definition }}"
+      loop: >-
+        {{ nico_os_matches
+           | selectattr('ipxeTemplateId', 'equalto', nico_os_template_matches[0].id)
+           | selectattr('allowOverride', 'equalto', true) | list }}
+      loop_control:
+        loop_var: nico_os_definition
+        break_when: nico_os_existing | length > 0
+      when: >-
+        (nico_os_definition.ipxeTemplateParameters | default([], true) | sort(attribute='name'))
+        == nico_os_sorted_parameters
 
     - name: Verify the Operating System definition matches the requested image
       ansible.builtin.assert:
@@ -168,7 +178,7 @@
           - nico_os_candidate.allowOverride is true
           - >-
             (nico_os_candidate.ipxeTemplateParameters | default([], true) | sort(attribute='name'))
-            == (nico_os_parameters | sort(attribute='name'))
+            == nico_os_sorted_parameters
           - >-
             nico_os_candidate.siteAssociations | default([], true)
             | selectattr('site.id', 'equalto', nico_os_site_id) | list | length == 1

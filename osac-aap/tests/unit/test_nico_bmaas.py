@@ -99,6 +99,42 @@ def test_unusable_site_sync_fails(tmp_path, nico, associations, reads):
     assert sum(path == OS_PATH for _, path, _, _ in nico.calls) == reads + 2
 
 
+@pytest.mark.parametrize("status", [None, 429, 503])
+def test_retries_a_transient_site_poll_failure(tmp_path, nico, status):
+    nico.poll_failures[1] = [status]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert result.returncode == 0, result.stdout
+    assert os_id == nico.definitions[0]["id"]
+    polls = [query for _, path, query, _ in nico.calls if path == OS_PATH and "siteId" in query]
+    assert [query["pageNumber"] for query in polls] == [["1"], ["1"]]
+
+
+def test_stops_after_a_permanent_failure_on_a_later_site_poll_page(tmp_path, nico):
+    payload = expected_payload()
+    nico.definitions = [definition(payload, name=f"other-{i}-{payload['name']}") for i in range(200)]
+    nico.definitions.append(definition(payload))
+    nico.poll_failures[2] = [403]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert_failed(result, os_id, "NICo poll status: 403")
+    polls = [query for _, path, query, _ in nico.calls if path == OS_PATH and "siteId" in query]
+    assert [query["pageNumber"] for query in polls] == [["1"], ["2"]]
+    assert all(value not in result.stdout for value in (nico.secret, nico.token, nico.error_detail))
+
+
+def test_reports_the_last_transient_failure_after_exhausting_site_polls(tmp_path, nico):
+    nico.poll_failures[1] = [429, 500, 503]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert_failed(result, os_id, "NICo poll status: 503")
+    assert sum(path == OS_PATH and "siteId" in query for _, path, query, _ in nico.calls) == 3
+    assert all(value not in result.stdout for value in (nico.secret, nico.token, nico.error_detail))
+
+
 def test_reuses_a_definition_on_retry_and_isolates_equal_images(tmp_path, nico):
     first = run_preparation(tmp_path / "first", nico)
     repeat = run_preparation(tmp_path / "retry", nico)
@@ -122,6 +158,19 @@ def test_reuses_a_definition_and_template_found_on_later_pages(tmp_path, nico):
 
     assert result.returncode == 0, result.stdout
     assert os_id == owned["id"]
+    assert nico.writes == []
+
+
+@pytest.mark.parametrize("pagination_header", [None, '{"pageSize": 100}'])
+def test_rejects_an_incomplete_definition_lookup_before_creating(tmp_path, nico, pagination_header):
+    payload = expected_payload()
+    nico.definitions = [definition(payload, name=f"other-{i}-{payload['name']}") for i in range(100)]
+    nico.definitions.append(definition(payload))
+    nico.pagination_headers[OS_PATH] = pagination_header
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert_failed(result, os_id, "Verify NICo X-Pagination metadata")
     assert nico.writes == []
 
 

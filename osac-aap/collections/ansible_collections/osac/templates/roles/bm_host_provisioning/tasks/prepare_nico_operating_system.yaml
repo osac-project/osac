@@ -44,6 +44,11 @@
       use_netrc: false
       timeout: "{{ nico_os_request_timeout }}"
   block:
+    - name: Initialize the Operating System site poll
+      ansible.builtin.set_fact:
+        nico_os_target_associations: []
+        nico_os_poll_failure: {}
+
     - name: NICo worker credentials are missing or invalid
       ansible.builtin.assert:
         that:
@@ -194,10 +199,6 @@
         nico_os_poll_finished: >-
           {{ nico_os_target_associations | length > 1 or nico_os_target_status in ['Synced', 'Error', 'Deleting'] }}
       block:
-        - name: Initialize the Operating System site poll
-          ansible.builtin.set_fact:
-            nico_os_target_associations: []
-
         - name: Poll the Operating System site association
           ansible.builtin.include_tasks: poll_nico_os_site.yaml
           loop: "{{ range((nico_os_sync_retries | int) + 1) | list }}"
@@ -217,5 +218,8 @@
   rescue:
     - name: Report the failed Operating System preparation step
       ansible.builtin.fail:
-        msg: "Bare-metal Operating System preparation failed at '{{ ansible_failed_task.name }}'"
+        msg: >-
+          Bare-metal Operating System preparation failed at '{{ nico_os_poll_failure.task | default(ansible_failed_task.name) }}'{{
+            ' (NICo poll status: ' ~ nico_os_poll_failure.status ~ ')' if nico_os_poll_failure.status | default(0) != 0 else ''
+          }}
       no_log: false

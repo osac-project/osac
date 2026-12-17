@@ -72,7 +72,9 @@ class FakeNico:
         self.templates = {SITE: [{"id": TEMPLATE, "name": "qcow-image"}]}
         self.definitions = []
         self.calls = []
+        self.pagination_headers = {}
         self.poll_associations = []
+        self.poll_failures = {}
         self.fail_create = None
 
     @property
@@ -101,6 +103,10 @@ class FakeNico:
                 items = sorted(items, key=lambda item: item["name"])
             site_ids = query.get("siteId", [])
             if site_ids:
+                page = int(query.get("pageNumber", ["1"])[0])
+                failures = self.poll_failures.get(page)
+                if failures:
+                    return failures.pop(0), {"message": self.error_detail}
                 items = [
                     item for item in items
                     if any(
@@ -168,13 +174,18 @@ def serve_nico(directory):
             status, response = nico.request(
                 self.command, url.path, query, self.headers.get("Authorization"), body,
             )
+            if status is None:
+                self.close_connection = True
+                return
             self.send_response(status)
             if isinstance(response, list):
                 page_number = int(query.get("pageNumber", ["1"])[0])
                 page_size = int(query.get("pageSize", ["20"])[0])
-                self.send_header("X-Pagination", json.dumps({
+                pagination_header = nico.pagination_headers.get(url.path, json.dumps({
                     "pageNumber": page_number, "pageSize": page_size, "total": len(response),
                 }))
+                if pagination_header is not None:
+                    self.send_header("X-Pagination", pagination_header)
                 start = (page_number - 1) * page_size
                 response = response[start:start + page_size]
             data = json.dumps(response).encode()

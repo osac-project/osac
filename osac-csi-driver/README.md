@@ -124,6 +124,7 @@ make image-push   # Push container image
 | `--tenant` | (empty, no restriction) | The only tenant the controller acts for: it creates volumes for this tenant, rejects a StorageClass naming another one, and refuses volumes other tenants own |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
+| `--cluster-id` | (empty) | Fulfillment Cluster id recorded as the owner of every volume this driver creates; empty creates volumes with no owner |
 
 The node DaemonSet supplies `NODE_NAME` from the Kubernetes downward API. The
 LVMS socket is routed through the existing vendor socket map and defaults to

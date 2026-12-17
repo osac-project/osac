@@ -21,8 +21,15 @@ fi
 trap 'rm -rf "${fixture_dir}"' EXIT
 
 breaking_policy_supported() {
-  local config=$1 policy expected
-  policy=$(yq -o=json '.breaking // {}' "${config}" | jq -cS .) || return 1
+  local config=$1 public_count module_policy policy expected
+  public_count=$(yq '.modules | map(select(.path == "public")) | length' "${config}") || return 1
+  [[ "${public_count}" == "1" ]] || return 1
+  module_policy=$(yq -o=json '[.modules[] | select(.path == "public") | (.breaking // {})] | .[0]' "${config}" | jq -cS .) || return 1
+  if [[ "${module_policy}" != "{}" ]]; then
+    policy=${module_policy}
+  else
+    policy=$(yq -o=json '.breaking // {}' "${config}" | jq -cS .) || return 1
+  fi
   expected=$(jq -cn --arg rule "${PINNED_BREAKING_RULE}" '{use: [$rule]}' | jq -cS .) || return 1
   [[ "${policy}" == "${expected}" ]]
 }
@@ -43,7 +50,7 @@ compare_public_api() (
   # Use the same pinned compatibility rule on both sides and in the fixture.
   # The workspace's local plugin supplies lint rules only.
   for side in base current; do
-    PINNED_BREAKING_RULE="${PINNED_BREAKING_RULE}" yq -i 'del(.lint, .plugins) | .modules |= map(select(.path == "public")) | .breaking = {"use": [strenv(PINNED_BREAKING_RULE)]}' \
+    PINNED_BREAKING_RULE="${PINNED_BREAKING_RULE}" yq -i 'del(.lint, .plugins) | .modules |= map(select(.path == "public")) | (.modules[] | select(.path == "public") | .breaking) = {"use": [strenv(PINNED_BREAKING_RULE)]} | .breaking = {"use": [strenv(PINNED_BREAKING_RULE)]}' \
       "${snapshot}/${side}/proto/buf.yaml" || return 2
     yq -e '.modules | length == 1' "${snapshot}/${side}/proto/buf.yaml" >/dev/null || return 2
   done
@@ -57,6 +64,9 @@ cat > "${fixture_repo}/proto/buf.yaml" <<YAML
 version: v2
 modules:
   - path: public
+    breaking:
+      use:
+        - PACKAGE
 breaking:
   use:
     - ${PINNED_BREAKING_RULE}
@@ -75,14 +85,7 @@ git -C "${fixture_repo}" add proto
 git -C "${fixture_repo}" commit --quiet -m "fixture baseline"
 fixture_sha=$(git -C "${fixture_repo}" rev-parse HEAD)
 fixture_ok=true
-if ! breaking_policy_supported "${fixture_repo}/proto/buf.yaml"; then
-  fixture_ok=false
-fi
-sed -i 's/- FILE/- PACKAGE/' "${fixture_repo}/proto/buf.yaml"
-if breaking_policy_supported "${fixture_repo}/proto/buf.yaml"; then
-  fixture_ok=false
-fi
-cat > "${fixture_repo}/proto/buf.yaml" <<YAML
+cat > "${fixture_dir}/top-level-policy.yaml" <<YAML
 version: v2
 modules:
   - path: public
@@ -90,6 +93,26 @@ breaking:
   use:
     - ${PINNED_BREAKING_RULE}
 YAML
+if ! breaking_policy_supported "${fixture_dir}/top-level-policy.yaml"; then
+  fixture_ok=false
+fi
+cat > "${fixture_dir}/module-policy.yaml" <<YAML
+version: v2
+modules:
+  - path: public
+    breaking:
+      use:
+        - ${PINNED_BREAKING_RULE}
+breaking:
+  use:
+    - PACKAGE
+YAML
+if ! breaking_policy_supported "${fixture_dir}/module-policy.yaml"; then
+  fixture_ok=false
+fi
+if breaking_policy_supported "${fixture_repo}/proto/buf.yaml"; then
+  fixture_ok=false
+fi
 if ! (cd "${fixture_repo}" && compare_public_api 1m "${fixture_sha}") > "${fixture_dir}/clean.json" 2>&1; then
   fixture_ok=false
 fi
@@ -104,15 +127,15 @@ cat "${fixture_dir}/clean.json"
 echo "Buf known-bad fixture output:"
 cat "${fixture_dir}/bad.json"
 if [[ "${fixture_ok}" == true ]]; then
-  echo "Buf policy fixture: pinned FILE policy accepted; changed PACKAGE policy rejected."
+  echo "Buf policy fixtures: top-level and module FILE accepted, weaker public-module override rejected, and both comparison snapshots normalized to FILE."
 else
-  echo "Buf policy fixture: pinned policy enforcement did not behave as expected."
+  echo "Buf policy fixtures: effective-policy validation or normalization did not behave as expected."
 fi
 if [[ "${fixture_ok}" != true ]]; then
-  echo "**Fixture state: INCOMPLETE** — check the pinned FILE policy assertion and clean/breaking sample behavior." >> "$GITHUB_STEP_SUMMARY"
+  echo "**Fixture state: INCOMPLETE** — check effective public-module policy validation and clean/breaking sample behavior." >> "$GITHUB_STEP_SUMMARY"
   echo "::warning title=advisory-buf-breaking::INCOMPLETE: fixture behavior was not verified."
 else
-  echo "**Fixture state: verified** — pinned FILE policy accepted, PACKAGE policy change rejected, clean sample accepted, and intentional field type change detected." >> "$GITHUB_STEP_SUMMARY"
+  echo "**Fixture state: verified** — top-level and module FILE accepted, weaker module override rejected, both snapshots normalized to FILE, clean sample accepted, and intentional field type change detected." >> "$GITHUB_STEP_SUMMARY"
 fi
 
 if ! breaking_policy_supported proto/buf.yaml; then

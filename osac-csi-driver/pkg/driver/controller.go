@@ -327,9 +327,10 @@ func withRouteKeys(resp *csi.ControllerPublishVolumeResponse, volumeContext map[
 		protocolContextKey:       target.protocol,
 		vendorVolumeIDContextKey: target.vendorVolumeID,
 	} {
+		// An empty resolved value that the volume context contradicts is
+		// returned too: an empty protocol routes to the bare backend key.
 		current := volumeContext[key]
-		if value == "" || current == value ||
-			(key == protocolContextKey && strings.EqualFold(current, value)) {
+		if current == value || (key == protocolContextKey && strings.EqualFold(current, value)) {
 			continue
 		}
 		if resp.PublishContext == nil {

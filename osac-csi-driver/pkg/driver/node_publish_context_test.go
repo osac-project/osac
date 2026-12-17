@@ -65,6 +65,14 @@ func TestNodeRoutesByPublishContext(t *testing.T) {
 			wantNFS:        true,
 		},
 		{
+			name: "empty protocol in publish context wins",
+			volumeContext: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",
+			},
+			publishContext: map[string]string{"osac.protocol": ""},
+			wantNFS:        false,
+		},
+		{
 			name: "volume context used when publish context has no key",
 			volumeContext: map[string]string{
 				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",

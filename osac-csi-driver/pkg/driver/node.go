@@ -484,16 +484,16 @@ func (n *NodeServer) routeFromContext(volumeID string, volumeContext map[string]
 var routeKeys = []string{backendContextKey, protocolContextKey, vendorVolumeIDContextKey}
 
 // routeContext returns the volume context with each route key the publish
-// context carries taken from there, so the node routes as attach did. Other
-// keys come from the volume context.
+// context carries taken from there, even an empty one, so the node routes as
+// attach did. Other keys come from the volume context.
 func routeContext(volumeContext, publishContext map[string]string) map[string]string {
 	merged := maps.Clone(volumeContext)
 	if merged == nil {
 		merged = map[string]string{}
 	}
 	for _, key := range routeKeys {
-		if publishContext[key] != "" {
-			merged[key] = publishContext[key]
+		if value, ok := publishContext[key]; ok {
+			merged[key] = value
 		}
 	}
 	return merged

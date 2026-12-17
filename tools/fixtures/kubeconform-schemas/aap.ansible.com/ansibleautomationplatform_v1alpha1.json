@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_",
+  "description": "AnsibleAutomationPlatform aap.ansible.com/v1alpha1 schema, pinned from the versioned AAP 2.6 API reference.",
+  "type": "object",
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": {"type": "string", "enum": ["aap.ansible.com/v1alpha1"]},
+    "kind": {"type": "string", "enum": ["AnsibleAutomationPlatform"]},
+    "metadata": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "namespace": {"type": "string"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "no_log": {"type": "boolean"},
+        "image_pull_policy": {"type": "string", "enum": ["Always", "Never", "IfNotPresent"]},
+        "image_pull_secrets": {
+          "type": "array",
+          "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}
+        },
+        "image": {"type": "string"},
+        "image_version": {"type": "string"},
+        "image_proxy": {"type": "string"},
+        "image_proxy_version": {"type": "string"},
+        "postgres_image": {"type": "string"},
+        "postgres_image_version": {"type": "string"},
+        "redis_image": {"type": "string"},
+        "redis_image_version": {"type": "string"},
+        "bundle_cacert_secret": {"type": "string"},
+        "redis_mode": {"type": "string", "enum": ["standalone", "cluster"]},
+        "route_tls_termination_mechanism": {"type": "string", "enum": ["Edge", "Reencrypt", "Passthrough"]},
+        "api": {"type": "object", "additionalProperties": true},
+        "redis": {"type": "object", "additionalProperties": true},
+        "database": {"type": "object", "additionalProperties": true},
+        "controller": {
+          "type": "object",
+          "properties": {"disabled": {"type": "boolean"}, "name": {"type": "string"}},
+          "additionalProperties": true
+        },
+        "eda": {
+          "type": "object",
+          "properties": {"disabled": {"type": "boolean"}, "name": {"type": "string"}},
+          "additionalProperties": true
+        },
+        "hub": {
+          "type": "object",
+          "properties": {"disabled": {"type": "boolean"}, "name": {"type": "string"}},
+          "additionalProperties": true
+        },
+        "lightspeed": {
+          "type": "object",
+          "properties": {"disabled": {"type": "boolean"}, "name": {"type": "string"}},
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

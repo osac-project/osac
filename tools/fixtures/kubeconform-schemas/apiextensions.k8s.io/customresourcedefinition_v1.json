@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://kubernetes.io/docs/reference/kubernetes-api/apiextensions/custom-resource-definition-v1/",
+  "description": "Kubernetes 1.30 apiextensions.k8s.io/v1 CustomResourceDefinition schema overlay for rendered resources.",
+  "type": "object",
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": {"type": "string", "enum": ["apiextensions.k8s.io/v1"]},
+    "kind": {"type": "string", "enum": ["CustomResourceDefinition"]},
+    "metadata": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "namespace": {"type": "string"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "finalizers": {"type": "array", "items": {"type": "string"}},
+        "generation": {"type": "integer"},
+        "creationTimestamp": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "spec": {
+      "type": "object",
+      "required": ["group", "names", "scope", "versions"],
+      "properties": {
+        "group": {"type": "string", "minLength": 1},
+        "names": {
+          "type": "object",
+          "required": ["kind", "plural"],
+          "properties": {
+            "categories": {"type": "array", "items": {"type": "string"}},
+            "kind": {"type": "string", "minLength": 1},
+            "listKind": {"type": "string"},
+            "plural": {"type": "string", "minLength": 1},
+            "shortNames": {"type": "array", "items": {"type": "string"}},
+            "singular": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "scope": {"type": "string", "enum": ["Namespaced", "Cluster"]},
+        "preserveUnknownFields": {"type": "boolean"},
+        "conversion": {"type": "object", "additionalProperties": true},
+        "versions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "served", "storage", "schema"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "served": {"type": "boolean"},
+              "storage": {"type": "boolean"},
+              "deprecated": {"type": "boolean"},
+              "deprecationWarning": {"type": "string"},
+              "schema": {
+                "type": "object",
+                "required": ["openAPIV3Schema"],
+                "properties": {
+                  "openAPIV3Schema": {"type": "object", "additionalProperties": true}
+                },
+                "additionalProperties": false
+              },
+              "subresources": {
+                "type": "object",
+                "properties": {
+                  "status": {"type": "object"},
+                  "scale": {
+                    "type": "object",
+                    "required": ["specReplicasPath", "statusReplicasPath"],
+                    "properties": {
+                      "specReplicasPath": {"type": "string"},
+                      "statusReplicasPath": {"type": "string"},
+                      "labelSelectorPath": {"type": "string"}
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "additionalPrinterColumns": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["jsonPath", "name", "type"],
+                  "properties": {
+                    "jsonPath": {"type": "string"},
+                    "name": {"type": "string"},
+                    "type": {"type": "string", "enum": ["integer", "number", "string", "date", "boolean"]},
+                    "description": {"type": "string"},
+                    "format": {"type": "string"},
+                    "priority": {"type": "integer"}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "selectableFields": {
+                "type": "array",
+                "items": {"type": "object", "required": ["jsonPath"], "properties": {"jsonPath": {"type": "string"}}}
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "status": {"type": "object", "additionalProperties": true}
+  },
+  "additionalProperties": false
+}

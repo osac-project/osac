@@ -45,6 +45,11 @@ CRD_SCHEMA = (
     "d2e317b7e8745be8edec578f8fab731be1a4a345/"
     "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
+AAP_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/aap.ansible.com/ansibleautomationplatform_v1alpha1.json"
+AAP_SCHEMA_SHA256 = "71fc21b99eb75fee685a93aa614fd620c559fd3b52a5d26b7961c046eb05f9d4"
+LOCAL_CRD_SCHEMA = str(ROOT / "tools/fixtures/kubeconform-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json")
+KUBERNETES_CRD_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/apiextensions.k8s.io/customresourcedefinition_v1.json"
+KUBERNETES_CRD_SCHEMA_SHA256 = "d83a3654cf6392f0c687784b9b8928e798574b80df3b74089a4526ac13480e3b"
 OPENSHIFT_SCHEMA_ASSETS = {
     "route-route-v1.json": (
         "https://openshiftjsonschema.dev/v4.17.0-standalone-strict/route-route-v1.json",
@@ -70,6 +75,28 @@ def component_charts() -> list[dict[str, str]]:
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def verify_schema_assets(report: Report) -> bool:
+    started = time.monotonic()
+    try:
+        for path, expected_sha in (
+            (AAP_SCHEMA_PATH, AAP_SCHEMA_SHA256),
+            (KUBERNETES_CRD_SCHEMA_PATH, KUBERNETES_CRD_SCHEMA_SHA256),
+        ):
+            actual = sha256(path.read_bytes())
+            if actual != expected_sha:
+                raise RuntimeError(f"SHA-256 mismatch for {path.name}: expected {expected_sha}, got {actual}")
+        report.add(
+            "Pinned local schema assets",
+            "clean",
+            "apiextensions.k8s.io/v1 and aap.ansible.com/v1alpha1 schema SHA-256 digests verified",
+            time.monotonic() - started,
+        )
+        return True
+    except Exception as error:
+        report.add("Pinned local schema assets", "incomplete", str(error), time.monotonic() - started)
+        return False
 
 
 def atomic_write(destination: Path, data: bytes, mode: int | None = None) -> None:
@@ -213,6 +240,8 @@ def run_kubeconform(
         "json",
         "-kubernetes-version",
         version,
+        "-schema-location",
+        LOCAL_CRD_SCHEMA,
         "-schema-location",
         schema,
     ]
@@ -369,6 +398,45 @@ spec:
 BAD_SERVICE_MONITOR = SERVICE_MONITOR.replace(
     "      interval: 60s", "      interval: 60s\n  sampleLimit: not-an-integer"
 )
+CUSTOM_RESOURCE_DEFINITION = """apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.advisory.example.com
+spec:
+  group: advisory.example.com
+  scope: Namespaced
+  names:
+    plural: widgets
+    singular: widget
+    kind: Widget
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+"""
+BAD_CUSTOM_RESOURCE_DEFINITION = CUSTOM_RESOURCE_DEFINITION.replace("scope: Namespaced", "scope: Namespace")
+ANSIBLE_AUTOMATION_PLATFORM = """apiVersion: aap.ansible.com/v1alpha1
+kind: AnsibleAutomationPlatform
+metadata:
+  name: advisory-aap-fixture
+spec:
+  controller:
+    disabled: false
+  eda:
+    disabled: true
+  hub:
+    disabled: true
+  lightspeed:
+    disabled: true
+  image_pull_policy: IfNotPresent
+  no_log: true
+  redis_mode: standalone
+  route_tls_termination_mechanism: Edge
+"""
+BAD_ANSIBLE_AUTOMATION_PLATFORM = ANSIBLE_AUTOMATION_PLATFORM.replace("no_log: true", 'no_log: "true"')
 
 
 def check_schema_fixture(
@@ -463,28 +531,40 @@ def run_fixtures(
     scratch: Path,
     cache: Path,
     report: Report,
+    schemas_ready: bool,
 ) -> dict[str, bool]:
     statuses: dict[str, bool] = {}
     fixture_root = scratch / "fixtures"
     with tempfile.TemporaryDirectory(prefix="advisory-yaml-preflight-fixture-") as temp:
         fixture_dir = Path(temp)
+        write_fixture(fixture_dir, "duplicate.yaml", "data:\n  name: first\n  name: overwritten\n")
+        write_fixture(fixture_dir, "resolved-duplicate.yaml", "data:\n  1: first\n  01: overwritten\n")
         write_fixture(
             fixture_dir,
-            "duplicate.yaml",
-            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: first\n  name: overwritten\n",
+            "repeated-merge.yaml",
+            "base: &base {name: first}\nitem:\n  <<: *base\n  <<: *base\n",
+        )
+        write_fixture(
+            fixture_dir,
+            "single-merge.yaml",
+            "base: &base {name: first}\nitem:\n  <<: *base\n  namespace: fixture\n",
         )
         duplicate_files, duplicate_issues = preflight_manifest_tree(fixture_dir)
-    duplicate_rejected = duplicate_files == 1 and any(
-        "duplicate YAML key 'name'" in issue for issue in duplicate_issues
+    duplicate_rejected = (
+        duplicate_files == 4
+        and any("duplicate YAML key 'name'" in issue for issue in duplicate_issues)
+        and any("duplicate YAML key '01'" in issue for issue in duplicate_issues)
+        and any("repeated YAML merge directive" in issue for issue in duplicate_issues)
+        and not any("single-merge.yaml" in issue for issue in duplicate_issues)
     )
-    print_output("Duplicate YAML key preflight fixture", "\n".join(duplicate_issues) or "no duplicate key detected")
+    print_output("Duplicate YAML key preflight fixtures", "\n".join(duplicate_issues) or "no duplicate key detected")
     statuses["duplicate YAML keys"] = duplicate_rejected
     report.add(
-        "Duplicate YAML key preflight fixture",
+        "Duplicate YAML key preflight fixtures",
         "clean" if duplicate_rejected else "incomplete",
-        "duplicate key rejected before schema or workload scanners"
+        "raw and loader-resolved scalar duplicates and repeated merge directives rejected; single merge accepted"
         if duplicate_rejected
-        else "shared preflight did not reject the duplicate-key fixture",
+        else "shared preflight did not match all duplicate-key fixture expectations",
     )
 
     if helm:
@@ -516,7 +596,10 @@ def run_fixtures(
         report.add("Helm known-bad fixture", "incomplete", "Helm is unavailable")
 
     if not kubeconform:
-        for name in ("Kubernetes", "OpenShift", "OpenShift Kubernetes fallback", "CRD", "handoff"):
+        for name in (
+            "Kubernetes", "OpenShift", "OpenShift Kubernetes fallback", "CRD",
+            "Kubernetes CustomResourceDefinition", "AnsibleAutomationPlatform", "handoff",
+        ):
             statuses[name] = False
             report.add(f"Kubeconform {name} fixture", "incomplete", "pinned Kubeconform is unavailable")
         return statuses
@@ -543,6 +626,42 @@ def run_fixtures(
         cache,
         report,
     )
+    if schemas_ready:
+        statuses["Kubernetes CustomResourceDefinition"] = check_schema_fixture(
+            "Kubeconform Kubernetes CustomResourceDefinition apiextensions.k8s.io/v1",
+            kubeconform,
+            fixture_root / "kubernetes-crd-v1",
+            CUSTOM_RESOURCE_DEFINITION,
+            BAD_CUSTOM_RESOURCE_DEFINITION,
+            KUBERNETES_SCHEMA,
+            "1.30.0",
+            cache,
+            report,
+        )
+        statuses["AnsibleAutomationPlatform"] = check_schema_fixture(
+            "Kubeconform AnsibleAutomationPlatform aap.ansible.com/v1alpha1",
+            kubeconform,
+            fixture_root / "aap-v1alpha1",
+            ANSIBLE_AUTOMATION_PLATFORM,
+            BAD_ANSIBLE_AUTOMATION_PLATFORM,
+            KUBERNETES_SCHEMA,
+            "1.30.0",
+            cache,
+            report,
+        )
+    else:
+        statuses["Kubernetes CustomResourceDefinition"] = False
+        statuses["AnsibleAutomationPlatform"] = False
+        report.add(
+            "Kubeconform Kubernetes CustomResourceDefinition apiextensions.k8s.io/v1 fixture",
+            "incomplete",
+            "pinned local Kubernetes schema failed integrity verification",
+        )
+        report.add(
+            "Kubeconform AnsibleAutomationPlatform aap.ansible.com/v1alpha1 fixture",
+            "incomplete",
+            "pinned local AnsibleAutomationPlatform schema failed integrity verification",
+        )
     statuses["handoff"] = check_handoff_fixture(kubeconform, fixture_root / "handoff", cache, report)
 
     if openshift_schema:
@@ -822,7 +941,10 @@ def render_and_validate(
             input_preflight_complete=input_preflight_complete,
             fixtures_complete=all(
                 fixture_status.get(key, False)
-                for key in ("Kubernetes", "CRD", "handoff", "duplicate YAML keys")
+                for key in (
+                    "Kubernetes", "CRD", "Kubernetes CustomResourceDefinition",
+                    "AnsibleAutomationPlatform", "handoff", "duplicate YAML keys",
+                )
             ),
         )
         if openshift_schema:
@@ -839,7 +961,10 @@ def render_and_validate(
                 input_preflight_complete=input_preflight_complete,
                 fixtures_complete=all(
                     fixture_status.get(key, False)
-                    for key in ("OpenShift", "OpenShift Kubernetes fallback", "duplicate YAML keys")
+                    for key in (
+                        "OpenShift", "OpenShift Kubernetes fallback", "Kubernetes CustomResourceDefinition",
+                        "AnsibleAutomationPlatform", "duplicate YAML keys",
+                    )
                 ),
             )
         else:
@@ -866,7 +991,16 @@ def main() -> int:
     helm = shutil.which("helm")
     kubeconform = install_kubeconform(cache, report)
     openshift_schema = prepare_openshift_schemas(cache, report)
-    fixture_status = run_fixtures(helm, kubeconform, openshift_schema, cache / "tests", cache / "schema-cache", report)
+    schemas_ready = verify_schema_assets(report)
+    fixture_status = run_fixtures(
+        helm,
+        kubeconform,
+        openshift_schema,
+        cache / "tests",
+        cache / "schema-cache",
+        report,
+        schemas_ready,
+    )
     if not args.self_test_only:
         render_and_validate(
             helm, kubeconform, openshift_schema, cache / f"run-{int(time.time())}", cache, report, fixture_status

@@ -16,10 +16,15 @@ or this guide changes. It:
 - Runs `kubeconform -strict` on the component and installer render set, using Kubernetes 1.30, OpenShift 4.17, and the
   pinned CRD catalog. The Kubernetes pass hands only Route and SecurityContextConstraints to the OpenShift pass; the
   OpenShift pass uses the pinned Kubernetes 1.30 schemas as fallback.
+- Supplies checksum-verified local schema overlays for the exact `apiextensions.k8s.io/v1` CustomResourceDefinition
+  and `aap.ansible.com/v1alpha1` GVKs. The CRD shape follows the Kubernetes 1.30 API reference; the AAP shape follows
+  the versioned Ansible Automation Platform 2.6 API reference. Both GVK lookups have clean and known-bad fixtures;
+  missing or changed schema assets keep the pass `INCOMPLETE`.
 - Preflights every rendered YAML input for parse errors and duplicate mapping keys before schema results can be reported
   as clean. The same preflight is available to the later workload-policy scanner.
-- Runs clean and known-bad fixtures for Helm lint, Kubernetes, OpenShift, CRD, and the exact Kubernetes-to-OpenShift
-  handoff, plus a duplicate-key preflight fixture. A failed fixture marks the scan `INCOMPLETE`.
+- Runs clean and known-bad fixtures for Helm lint, Kubernetes, OpenShift, ServiceMonitor, both explicit schema
+  overlays, and the exact Kubernetes-to-OpenShift handoff. YAML preflight fixtures cover raw and loader-resolved
+  duplicate keys, repeated merge directives, and a valid single merge. A failed fixture marks the scan `INCOMPLETE`.
 
 The existing required Helm lint and admission/integration coverage are unchanged. This job does not run KubeLinter or
 Checkov; workload-policy comparison is a later rollout step. No schema is globally skipped. Kubeconform's verbose empty
@@ -35,7 +40,9 @@ has no validation errors.
 | Kubeconform | 0.8.0; release archive SHA-256 `9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883` |
 | Kubernetes schemas | `yannh/kubernetes-json-schema` commit `9680ca44334f09af1a899226a45d7ec49946998c` |
 | OpenShift schemas | 4.17.0 standalone strict; Route SHA-256 `0fc3a2b26268d6e9e9a9ef36823a15cb30b58f4cb9286232d20cb4c83b7d8f63`; SecurityContextConstraints SHA-256 `39b5b6babdd2294a7c5f5d657561b3c736e4d428c702fa75ca70dc9da3acc06b` |
-| CRD schemas | `datreeio/CRDs-catalog` commit `d2e317b7e8745be8edec578f8fab731be1a4a345` |
+| Kubernetes CustomResourceDefinition | `apiextensions.k8s.io/v1`; checked-in schema overlay for Kubernetes 1.30, SHA-256 `d83a3654cf6392f0c687784b9b8928e798574b80df3b74089a4526ac13480e3b` |
+| AnsibleAutomationPlatform | `aap.ansible.com/v1alpha1`; checked-in schema overlay based on the versioned [AAP 2.6 API reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_); SHA-256 `71fc21b99eb75fee685a93aa614fd620c559fd3b52a5d26b7961c046eb05f9d4` |
+| Other CRD schemas | `datreeio/CRDs-catalog` commit `d2e317b7e8745be8edec578f8fab731be1a4a345` |
 
 The Kubeconform release archive and OpenShift schema files are SHA-256 verified before use. Kubernetes and CRD schema
 URLs use immutable source commits.
@@ -70,12 +77,11 @@ each schema pass; the wrapper reports both passes as `INCOMPLETE` because these 
 | Kubeconform OpenShift 4.17 | 2,540 valid, 0 invalid, 216 errors, 0 skipped | 14.16s |
 | Helm and schema fixtures | All 6 checks passed: malformed Helm chart rejected; clean/bad Kubernetes, OpenShift, and CRD fixtures behaved as expected; exact Route handoff verified | about 3s |
 
-The 216 errors in each schema pass comprise 10 resources with duplicate `apiVersion`/`kind` keys, 20 with duplicate
-`control-plane` keys, 10 `AnsibleAutomationPlatform` resources with no matching pinned schema, and 176
-`CustomResourceDefinition` resources with no matching pinned schema. The schema catalog does not provide schemas for
-those two kinds at these pins, so the wrapper records them as incomplete instead of treating them as validated. The
-shared preflight now also reports the duplicate-key inputs before either schema or workload-policy scans can report
-`CLEAN`.
+The baseline's 216 errors in each schema pass comprised 10 resources with duplicate `apiVersion`/`kind` keys, 20 with
+duplicate `control-plane` keys, 10 `AnsibleAutomationPlatform` resources, and 176 `CustomResourceDefinition`
+resources. The added versioned schemas cover the latter two groups. Duplicate-key inputs remain visible to schema and
+workload-policy scans through the shared loader-resolved preflight; any such input keeps the corresponding scan
+`INCOMPLETE`.
 
 Per-file error counts are the same in each schema pass:
 
@@ -95,3 +101,12 @@ Per-file error counts are the same in each schema pass:
 | `installer/profile-dev-osac.yaml` | 20 |
 | `installer/profile-full-ci-osac.yaml` | 20 |
 | `installer/profile-vmaas-ci-osac.yaml` | 17 |
+
+## Schema overlay verification
+
+Using the saved baseline render set above (no chart rerender was available in this local environment), Kubeconform 0.8.0
+accepted all 176 rendered `apiextensions.k8s.io/v1` CustomResourceDefinitions and all 10 rendered
+`aap.ansible.com/v1alpha1` resources with the new local overlays: 186 valid, 0 invalid, and 0 schema errors in about
+17 seconds. The two overlay fixtures each accepted their known-good resource and rejected a known-bad field in about
+0.04 seconds. The shared preflight fixtures rejected raw and loader-resolved duplicate keys and repeated merge keys,
+while accepting a single merge directive.

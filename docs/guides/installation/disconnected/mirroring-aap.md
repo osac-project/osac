@@ -37,11 +37,13 @@ is not proof that those images exist at the approved destination. The OSAC
 subchart configures the `AnsibleAutomationPlatform` operand, bootstrap and OSAC
 execution environment, but does not supply the vendor bundle or verify its images.
 
-### Operator-managed images (NOT controlled by Helm)
+### Operator-managed images
 
-The following images are managed by the AAP operator internally via
-environment variables on the operator deployment.  They are **not**
-configurable through OSAC Helm values:
+The following images are used by the AAP operator. The operator falls back to
+its bundle defaults when the OSAC chart values are empty, and those defaults are
+normally sufficient for a disconnected install because IDMS/ITMS maps their
+registry paths to the mirror. Set the chart values only when the operands must
+be pulled from a different reference:
 
 | Image | Purpose | Operator image-selection metadata |
 | ----- | ------- | --------------------------------- |
@@ -50,6 +52,16 @@ configurable through OSAC Helm values:
 | AAP Controller | Automation controller | AAP operator related image |
 | Default execution environment (awx-ee) | Default EE for AAP jobs | `RELATED_IMAGE_EE` AAP operator env var |
 | AAP Hub (galaxy-ng) | Automation content hub | AAP operator related image |
+
+The installer exposes the CR image fields as
+`aap.aap.instance.postgresImage`, `postgresImageVersion`, `redisImage`, and
+`redisImageVersion`; rendering the `osac-aap` chart standalone uses
+`aap.instance.postgresImage` and the same siblings. They are empty by default,
+so the operator bundle defaults apply; each version value accepts `<tag>` or
+`<tag>@sha256:<digest>`. Set each image and version as a pair; the chart fails
+to render if only one is set. The `kube-rbac-proxy` sidecar is operator-managed
+and has no CR field, so it must be covered by the mirror inventory and
+IDMS/ITMS.
 
 Selected OSAC execution-environment image to mirror: `ghcr.io/osac-project/osac-aap:0.6.0`.
 
@@ -102,6 +114,73 @@ automation must be mirrored separately:
     - name: "ghcr.io/osac-project/osac-aap:0.6.0"
 ```
 
+### AAP operand images to mirror explicitly
+
+The selected AAP operator bundle lists its operand images in
+`spec.relatedImages`. Catalog selection does not guarantee all of them. Three
+are outside the AAP 2.6 image prefix and must be added to the same single
+`mirror.additionalImages` list used by the other guides:
+
+- `registry.redhat.io/rhel9/redis-6`
+- `registry.redhat.io/rhel9/postgresql-15`
+- `registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9`
+
+Read the **pinned CSV's** `relatedImages` from the approved catalog's
+file-based catalog (FBC) and add each printed value to the ISC. The source
+channel can move past the release pin, so do not read `currentCSVDesc` from the
+channel head. The AAP operator does not need to be installed. Use the source
+catalog before mirroring or the mirrored catalog after the apply gate. Set
+`csv` to the pinned CSV from the product row; this release pins
+`aap-operator.v2.6.0-0.1787258256`.
+
+```bash
+(
+  set -euo pipefail
+  catalog='<approved-catalog-image>'
+  csv='aap-operator.v2.6.0-0.1787258256'
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  oc image extract "$catalog" \
+    --path="/configs/ansible-automation-platform-operator/catalog.json:$tmp" --confirm
+  images=$(jq -r --arg csv "$csv" '
+    select(.schema=="olm.bundle" and .name==$csv) | .relatedImages[].image
+  ' "$tmp"/catalog.json)
+
+  failed=0
+  if [[ -z "$images" ]]; then
+    echo "ERROR: no relatedImages found for ${csv}" >&2
+    failed=1
+  fi
+  for repo in \
+    registry.redhat.io/rhel9/redis-6 \
+    registry.redhat.io/rhel9/postgresql-15 \
+    registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9; do
+    if ! grep -qE "^${repo}(@|:)" <<< "$images"; then
+      echo "ERROR: no relatedImage for ${repo}" >&2
+      failed=1
+    fi
+  done
+  printf '%s\n' "$images" | grep -E '^registry\.redhat\.io/(rhel9/(redis-6|postgresql-15)|openshift4/ose-kube-rbac-proxy-rhel9)(@|:)'
+  (( failed == 0 ))
+)
+```
+
+The printed values already include the tag and digest:
+
+```yaml
+  additionalImages:
+    - name: registry.redhat.io/rhel9/redis-6:<tag>@sha256:<digest>
+    - name: registry.redhat.io/rhel9/postgresql-15:<tag>@sha256:<digest>
+    - name: registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9:<tag>@sha256:<digest>
+```
+
+Re-extract these whenever the AAP operator channel, CSV, or bundle changes;
+digests from a different build will not match.
+
+`oc-mirror` strips the registry host, so the mirror paths are
+`rhel9/redis-6`, `rhel9/postgresql-15`, and
+`openshift4/ose-kube-rbac-proxy-rhel9`.
+
 ## Execution Steps
 
 ### Step 1 — Verify IDMS/ITMS includes AAP image references
@@ -143,7 +222,7 @@ oc get packagemanifest ansible-automation-platform-operator \
 This command only proves that the package and the expected channel are present.
 Before handoff, compare the live catalog reference, selected channel, CSV and
 bundle digest with the approved evidence recorded before the mirror run (see
-[Operator-managed images](#operator-managed-images-not-controlled-by-helm)):
+[Operator-managed images](#operator-managed-images)):
 
 ```bash
 approved_rebuilt_catalog_digest='<approved rebuilt catalog index digest recorded after mirroring>'
@@ -186,14 +265,85 @@ evidence, not the handoff comparison value. If the live reference is tag-based,
 index digest, channel, CSV or bundle digest stops the handoff; do not infer the
 approved bundle identity from an installed CSV.
 
+### Step 3 — Verify all AAP relatedImages at the mirror
+
+Run this in bash after the mirror operation and before handoff. It reads the
+pinned CSV's `relatedImages` from the mirrored catalog's FBC, normalizes
+`tag@digest` to `repo@digest`, strips the source registry host, and fails closed
+if the CSV has no `relatedImages`, one of the three off-prefix repos is absent,
+or any image is missing at the approved mirror.
+
+```bash
+(
+  set -euo pipefail
+  mirror='<approved-mirror-authority>'
+  authfile='<approved-mirror-read-authfile>'
+  catalog='<approved-mirrored-catalog-image>'
+  csv='aap-operator.v2.6.0-0.1787258256'
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  oc image extract "$catalog" --registry-config "$authfile" \
+    --path="/configs/ansible-automation-platform-operator/catalog.json:$tmp" --confirm
+  images=$(jq -r --arg csv "$csv" '
+    select(.schema=="olm.bundle" and .name==$csv) | .relatedImages[].image
+  ' "$tmp"/catalog.json)
+  failed=0
+  if [[ -z "$images" ]]; then
+    echo "ERROR: no relatedImages found for ${csv}" >&2
+    failed=1
+  fi
+  for repo in \
+    registry.redhat.io/rhel9/redis-6 \
+    registry.redhat.io/rhel9/postgresql-15 \
+    registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9; do
+    if ! grep -qE "^${repo}(@|:)" <<< "$images"; then
+      echo "ERROR: no relatedImage for ${repo}" >&2
+      failed=1
+    fi
+  done
+
+  while IFS= read -r image; do
+    [[ -z "$image" ]] && continue
+    base=${image%%@*}
+    if [[ "$base" != "$image" ]]; then
+      if [[ "${base##*/}" == *:* ]]; then
+        repo=${base%:*}
+      else
+        repo=$base
+      fi
+      ref="${repo}@${image#*@}"
+    else
+      ref=$image
+    fi
+    if [[ "$ref" =~ ^[^/]+[.:][^/]*/(.+)$ ]]; then
+      path=${BASH_REMATCH[1]}
+    else
+      path=$ref
+    fi
+    if ! skopeo inspect --authfile "$authfile" \
+        "docker://${mirror}/${path}" >/dev/null; then
+      echo "MISSING: ${image}" >&2
+      failed=1
+    fi
+  done <<< "$images"
+
+  (( failed == 0 ))
+)
+```
+
+This checks the current mirror. Disconnected acceptance also requires a fresh
+mirror built only from the documented ISC; record that run separately.
+
 ## Known Gaps / Limitations
 
-1. **Operator-managed images not configurable via Helm** — The Redis and
-   PostgreSQL images used by the AAP operator are set via `RELATED_IMAGE_*`
-   environment variables on the operator deployment.  These are part of the
-   operator bundle and cannot be overridden through OSAC Helm values.
-   Validate applicable IDMS/ITMS rules and usable destination content; the
-   presence of a rule does not prove a pull will succeed.
+1. **Operator-managed images** — The AAP operator uses its `RELATED_IMAGE_*`
+   defaults when the CR image fields are empty. The installer exposes
+   `aap.aap.instance.postgresImage` / `postgresImageVersion` and
+   `redisImage` / `redisImageVersion` (standalone chart: `aap.instance.*`) for
+   cases where the operands must be pulled from a different reference; include
+   the three off-prefix images in `additionalImages` regardless. Validate
+   IDMS/ITMS rules and usable destination content; the presence of a rule does
+   not prove a pull will succeed.
 
 2. **Custom execution environments** — If OSAC playbooks require custom
    execution environment images beyond the default EE bundled with the

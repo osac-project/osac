@@ -30,7 +30,7 @@ def _render(expression: str, context: dict) -> str:
 def test_caas_external_access_uses_control_plane_namespace() -> None:
     context = {
         "cluster_working_namespace": "osac-order-gqfhb-control-plane",
-        "cluster_order_label": "osac.openshift.io/clusterorder",
+        "cluster_order_label": "osac.openshift.io/cluster-order",
         "cluster_order": {"metadata": {"name": "order-gqfhb", "namespace": "osac-order-gqfhb"}},
     }
     external_access_create_vars = _step_vars(CI_INSTALL, "Step - Configure external access")

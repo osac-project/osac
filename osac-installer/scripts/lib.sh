@@ -520,6 +520,7 @@ _LIB_OPEN_SCHEMA_MAPS=(
 # same reason: an integer there fails the object type check, not the rule
 # named after it.
 _LIB_SCHEMA_CONSTRAINTS=(
+    "aap.aap.instance|must be an object; unknown keys are not allowed; each image and version must be set as a pair"
     "aap.bootstrap.backoffLimit|must be an integer greater than or equal to 0"
     "bundledVault.podSecurityContext.runAsUser|must be an integer greater than or equal to 0"
     "bundledVault.podSecurityContext.runAsGroup|must be an integer greater than or equal to 0"

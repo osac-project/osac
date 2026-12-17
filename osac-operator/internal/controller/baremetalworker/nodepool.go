@@ -59,7 +59,7 @@ func (r *Reconciler) listNodePools(ctx context.Context, namespace, clusterOrderN
 	})
 	if err := r.List(ctx, nodePoolList,
 		client.InNamespace(namespace),
-		client.MatchingLabels{legacyClusterOrderLabel: clusterOrderName},
+		client.MatchingLabels{clusterOrderLabel: clusterOrderName},
 	); err != nil {
 		return nil, fmt.Errorf("listing nodepools for %s: %w", clusterOrderName, err)
 	}

@@ -1097,8 +1097,11 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
 		}
 
-		// Existing workloads keep their registration records on a later reconcile.
+		// Feedback adds the CSI IDs to the inventory after provisioning.
+		observed := privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-csi"}.Build()
+		stored.object.GetStatus().SetVolumes(append(stored.object.GetStatus().GetVolumes(), observed))
 		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(stored.object.GetStatus().GetVolumes()).To(ContainElement(observed))
 		if cspManaged || lvms {
 			Expect(volumes.createRequests).To(HaveLen(1))
 		} else {
@@ -2186,6 +2189,14 @@ func newVolumeCleanupTask(
 	instance.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
 	instance.GetStatus().SetHub("")
 	instance.GetStatus().SetVolumes(volumes)
+	if registrations == nil {
+		for _, volume := range volumes {
+			registrations = append(registrations, privatev1.ComputeInstanceVolumeRegistration_builder{
+				DiskKey: volume.GetDiskKey(),
+				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+			}.Build())
+		}
+	}
 	instance.GetStatus().SetVolumeRegistration(registrations)
 	computeInstancesClient := &registrationComputeInstancesClient{
 		object: proto.Clone(instance).(*privatev1.ComputeInstance),
@@ -2439,6 +2450,29 @@ var _ = Describe("delete", func() {
 		Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
 		Expect(volumes.getRequests).To(BeEmpty())
 		Expect(volumes.deleteRequests).To(BeEmpty())
+	})
+
+	It("deletes only the Fulfillment-owned record from a mixed VM inventory", func() {
+		disks := computeInstanceVolumesForTest("volume-boot", "volume-csi")
+		t, _, volumes := newVolumeCleanupTask(disks, []*privatev1.ComputeInstanceVolumeRegistration{
+			privatev1.ComputeInstanceVolumeRegistration_builder{
+				DiskKey: "boot",
+				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+			}.Build(),
+		})
+		volumes.get = volumeCleanupGetSequence(
+			volumeCleanupGetResult{volume: volumeCleanupRecordForTest(t.computeInstance, "volume-boot")},
+			volumeCleanupGetResult{err: status.Error(codes.NotFound, "deleted")},
+		)
+		volumes.delete = func(_ context.Context, request *privatev1.VolumesDeleteRequest) (*privatev1.VolumesDeleteResponse, error) {
+			Expect(request.GetId()).To(Equal("volume-boot"))
+			return privatev1.VolumesDeleteResponse_builder{}.Build(), nil
+		}
+
+		Expect(t.delete(ctx)).To(Succeed())
+		Expect(hasFinalizer(t.computeInstance)).To(BeFalse())
+		Expect(volumes.getRequests).To(HaveLen(2))
+		Expect(volumes.deleteRequests).To(HaveLen(1))
 	})
 
 	It("requires Get NotFound for every recorded Volume ID", func() {

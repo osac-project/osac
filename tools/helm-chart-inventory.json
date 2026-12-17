@@ -1,0 +1,11 @@
+[
+  {"component": "osac-operator", "chart": "operator-crds"},
+  {"component": "osac-operator", "chart": "operator"},
+  {"component": "bare-metal-fulfillment-operator", "chart": "operator-crds"},
+  {"component": "bare-metal-fulfillment-operator", "chart": "operator"},
+  {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
+  {"component": "osac-aap", "chart": "aap"},
+  {"component": "osac-csi-driver", "chart": "csi-driver"},
+  {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
+  {"component": "osac-metering", "chart": "osac-metering"}
+]

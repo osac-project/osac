@@ -60,17 +60,10 @@ KUBERNETES_HANDOFF_RESOURCES = {
     ("security.openshift.io/v1", "SecurityContextConstraints"),
 }
 KUBECONFORM_STATUSES = {"statusValid", "statusInvalid", "statusError", "statusSkipped"}
-COMPONENT_CHARTS = [
-    ("osac-operator", "operator-crds", None),
-    ("osac-operator", "operator", None),
-    ("bare-metal-fulfillment-operator", "operator-crds", None),
-    ("bare-metal-fulfillment-operator", "operator", None),
-    ("fulfillment-service", "service", "ci-values.yaml"),
-    ("osac-aap", "aap", None),
-    ("osac-csi-driver", "csi-driver", None),
-    ("osac-csi-driver", "csi-backends", "ci-values.yaml"),
-    ("osac-metering", "osac-metering", None),
-]
+
+
+def component_charts() -> list[dict[str, str]]:
+    return json.loads((ROOT / "tools/helm-chart-inventory.json").read_text(encoding="utf-8"))
 
 
 def sha256(data: bytes) -> str:
@@ -756,12 +749,15 @@ def render_and_validate(
     component_manifests = manifests / "components"
     renders_ok = check_ui_chart(helm, component_manifests, report)
 
-    for component, chart, values_filename in COMPONENT_CHARTS:
-        chart_dir = ROOT / component / "charts" / chart
+    for chart in component_charts():
+        component = chart["component"]
+        chart_name = chart["chart"]
+        values_filename = chart.get("values-file")
+        chart_dir = ROOT / component / "charts" / chart_name
         values = chart_dir / values_filename if values_filename else None
-        slug = f"{component.replace('/', '-')}-{chart}"
+        slug = f"{component.replace('/', '-')}-{chart_name}"
         rendered = render_chart(helm, chart_dir, slug, component_manifests / f"{slug}.yaml", values)
-        print(f"[{'OK' if rendered else 'FAILED'}] {component}/charts/{chart}", flush=True)
+        print(f"[{'OK' if rendered else 'FAILED'}] {component}/charts/{chart_name}", flush=True)
         renders_ok = renders_ok and rendered
 
     installer_ok = render_installer(helm, manifests)

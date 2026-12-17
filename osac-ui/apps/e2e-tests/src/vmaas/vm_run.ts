@@ -1,6 +1,7 @@
 import { type APIResponse, type Page, type Response, expect } from '@playwright/test';
 
 import { VmCreatePage } from '../../../../libs/locators/vms';
+import { parseResourceIdentity } from '../../../../libs/test-utils/src/resource_identity';
 import type { SshKeyIdentity } from '../../../../libs/test-utils/src/secrets.page';
 import { deleteVmIfPresent, expectVmDetailsPage } from '../../../../libs/test-utils/src/vms.page';
 import { type VmIdentity, readVmRunState, writeVmRunState } from '../shared/run_state';
@@ -11,38 +12,11 @@ const readVm = async (response: Response | APIResponse): Promise<VmIdentity> => 
   if (!response.ok()) {
     throw new Error(`VM identity lookup failed (HTTP ${response.status()}).`);
   }
-  const { object } = (await response.json()) as {
-    object?: {
-      id?: string;
-      metadata?: {
-        name?: string;
-        tenant?: string;
-        project?: string;
-        creationTimestamp?: string;
-      };
-    };
-  };
-  const metadata = object?.metadata;
-  if (
-    typeof object?.id !== 'string' ||
-    !object.id ||
-    typeof metadata?.name !== 'string' ||
-    !metadata.name ||
-    typeof metadata.tenant !== 'string' ||
-    !metadata.tenant ||
-    (metadata.project !== undefined && typeof metadata.project !== 'string') ||
-    typeof metadata.creationTimestamp !== 'string' ||
-    !Number.isFinite(Date.parse(metadata.creationTimestamp))
-  ) {
-    throw new Error('VM response did not contain a complete ownership identity.');
-  }
-  return {
-    id: object.id,
-    name: metadata.name,
-    tenant: metadata.tenant,
-    project: metadata.project ?? '',
-    creationTimestamp: metadata.creationTimestamp,
-  };
+  const { object } = (await response.json()) as { object?: unknown };
+  return parseResourceIdentity(
+    object,
+    'VM response did not contain a complete ownership identity.',
+  );
 };
 
 /** Record Create before assertions, so a later failure still allows verified cleanup. */

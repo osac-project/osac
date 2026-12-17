@@ -2,15 +2,11 @@ import { type APIResponse, type Page, type Response, expect } from '@playwright/
 
 import { selectOption } from './general/form_controls';
 import { openMainPageOption } from './main.page';
+import { type ResourceIdentity, parseResourceIdentity } from './resource_identity';
 import { SecretsPage } from '../../locators/secrets';
 
-export interface SshKeyIdentity {
-  id: string;
-  name: string;
-  tenant: string;
-  project: string;
+export interface SshKeyIdentity extends ResourceIdentity {
   projectName: string;
-  creationTimestamp: string;
 }
 
 const secretsApi = '/api/fulfillment/osac.public.v1.Secrets';
@@ -23,35 +19,16 @@ const readSshKeyIdentity = async (
     throw new Error(`SSH-key lookup failed (HTTP ${response.status()}).`);
   }
   const { object } = (await response.json()) as {
-    object?: {
-      id?: string;
-      type?: string;
-      metadata?: { name?: string; tenant?: string; project?: string; creationTimestamp?: string };
-    };
+    object?: { type?: string };
   };
-  const metadata = object?.metadata;
-  if (
-    typeof object?.id !== 'string' ||
-    !object.id ||
-    object.type !== 'SECRET_TYPE_SSH_PUBLIC_KEY' ||
-    typeof metadata?.name !== 'string' ||
-    !metadata.name ||
-    typeof metadata.tenant !== 'string' ||
-    !metadata.tenant ||
-    (metadata.project !== undefined && typeof metadata.project !== 'string') ||
-    typeof metadata.creationTimestamp !== 'string' ||
-    !Number.isFinite(Date.parse(metadata.creationTimestamp))
-  ) {
-    throw new Error('The Secrets API did not return an SSH-key identity.');
+  const invalidIdentityMessage = 'The Secrets API did not return an SSH-key identity.';
+  if (object?.type !== 'SECRET_TYPE_SSH_PUBLIC_KEY') {
+    throw new Error(invalidIdentityMessage);
   }
   // Never retain the Secret's data in run state or diagnostics.
   return {
-    id: object.id,
-    name: metadata.name,
-    tenant: metadata.tenant,
-    project: metadata.project ?? '',
+    ...parseResourceIdentity(object, invalidIdentityMessage),
     projectName,
-    creationTimestamp: metadata.creationTimestamp,
   };
 };
 

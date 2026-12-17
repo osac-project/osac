@@ -3,16 +3,11 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type { ResourceIdentity } from '../../../../libs/test-utils/src/resource_identity';
 import type { SshKeyIdentity } from '../../../../libs/test-utils/src/secrets.page';
 import type { TenantIdentity } from '../../../../libs/test-utils/src/tenants.page';
 
-export interface VmIdentity {
-  id: string;
-  name: string;
-  tenant: string;
-  project: string;
-  creationTimestamp: string;
-}
+export type VmIdentity = ResourceIdentity;
 
 export interface VmaasFullFlowRunState {
   catalogTestRunId: string;

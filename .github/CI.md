@@ -52,7 +52,7 @@ dependency review) do not stop an entry. When every suite passed, `result` write
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.
@@ -214,7 +214,7 @@ comes within about a quarter of an hour). Anything else gets a person.
 - A `manual_only` suite is never selected automatically and has no merge-queue job: it starts only from `/test <suite id>`
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
+  `e2e-pr-maas.yml`, `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
   `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
@@ -228,7 +228,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the nine suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -243,7 +243,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the nine `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same nine); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

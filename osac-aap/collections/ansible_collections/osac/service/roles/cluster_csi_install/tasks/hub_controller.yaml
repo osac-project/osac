@@ -1,0 +1,152 @@
+---
+# Installs the hub controller release in the hosted control plane namespace.
+# The controller authenticates to fulfillment with the shared osac-csi-driver
+# Keycloak client, copied into this namespace. It reaches fulfillment through
+# the hub-internal service (cluster_csi_install_fulfillment_endpoint) with the
+# issuer from the installer's fulfillment ConfigMap, and verifies both with a
+# copy of the hub CA bundle. Its sidecars reach the guest API through the
+# kubeconfig Secret written by guest_access.yaml.
+
+- name: Read the OSAC CSI driver Keycloak client secret on the hub
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ cluster_csi_install_keycloak_secret }}"
+    namespace: "{{ cluster_csi_install_keycloak_namespace }}"
+  register: _cluster_csi_install_keycloak
+  no_log: true
+
+- name: Fail when the Keycloak client secret is missing
+  ansible.builtin.fail:
+    msg: >-
+      Secret {{ cluster_csi_install_keycloak_namespace }}/{{ cluster_csi_install_keycloak_secret }}
+      has no key {{ cluster_csi_install_keycloak_secret_key }}.
+  when: >-
+    _cluster_csi_install_keycloak.resources | length == 0
+    or (_cluster_csi_install_keycloak.resources[0].data | default({}, true))[cluster_csi_install_keycloak_secret_key]
+       | default('') | length == 0
+
+- name: Write the fulfillment credentials Secret in the hosted control plane namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: Opaque
+      metadata:
+        name: "{{ cluster_csi_install_credentials_secret }}"
+        namespace: "{{ _cluster_csi_install_hcp_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/tenant: "{{ _cluster_csi_install_tenant }}"
+      data:
+        client-id: "{{ cluster_csi_install_keycloak_client_id | b64encode }}"
+        client-secret: >-
+          {{ _cluster_csi_install_keycloak.resources[0].data[cluster_csi_install_keycloak_secret_key] }}
+  no_log: true
+
+- name: Read the installer's fulfillment ConfigMap on the hub
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: "{{ cluster_csi_install_fulfillment_source_config_map }}"
+    namespace: "{{ cluster_csi_install_fulfillment_source_namespace }}"
+  register: _cluster_csi_install_fulfillment_source
+
+- name: Fail when the fulfillment issuer is missing
+  ansible.builtin.fail:
+    msg: >-
+      ConfigMap {{ cluster_csi_install_fulfillment_source_namespace }}/{{ cluster_csi_install_fulfillment_source_config_map }}
+      must set OSAC_FULFILLMENT_ISSUER_URL.
+  when: >-
+    _cluster_csi_install_fulfillment_source.resources | length == 0
+    or (_cluster_csi_install_fulfillment_source.resources[0].data | default({}, true)).OSAC_FULFILLMENT_ISSUER_URL
+       | default('') | length == 0
+
+- name: Write the fulfillment ConfigMap in the hosted control plane namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ cluster_csi_install_fulfillment_config_map }}"
+        namespace: "{{ _cluster_csi_install_hcp_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/tenant: "{{ _cluster_csi_install_tenant }}"
+      data:
+        OSAC_FULFILLMENT_ENDPOINT: "{{ cluster_csi_install_fulfillment_endpoint }}"
+        OSAC_FULFILLMENT_ISSUER_URL: "{{ _cluster_csi_install_fulfillment_source.resources[0].data.OSAC_FULFILLMENT_ISSUER_URL }}"
+
+- name: Read the hub CA bundle ConfigMap
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: "{{ cluster_csi_install_fulfillment_ca_source_config_map }}"
+    namespace: "{{ cluster_csi_install_fulfillment_source_namespace }}"
+  register: _cluster_csi_install_ca_source
+
+- name: Fail when the hub CA bundle is missing
+  ansible.builtin.fail:
+    msg: >-
+      CA ConfigMap {{ cluster_csi_install_fulfillment_source_namespace }}/{{ cluster_csi_install_fulfillment_ca_source_config_map }}
+      is missing or has no non-empty key {{ cluster_csi_install_fulfillment_ca_source_key }}.
+  when: >-
+    _cluster_csi_install_ca_source.resources | length == 0
+    or (_cluster_csi_install_ca_source.resources[0].data | default({}, true))[cluster_csi_install_fulfillment_ca_source_key]
+       | default('') | length == 0
+
+# The CA bundle is public material: it lives only in this ConfigMap, never in a
+# Secret and never next to the client credential, so these tasks need no no_log.
+- name: Write the fulfillment CA ConfigMap in the hosted control plane namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ cluster_csi_install_fulfillment_ca_config_map }}"
+        namespace: "{{ _cluster_csi_install_hcp_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/tenant: "{{ _cluster_csi_install_tenant }}"
+      data: >-
+        {{ {cluster_csi_install_fulfillment_ca_source_key:
+            _cluster_csi_install_ca_source.resources[0].data[cluster_csi_install_fulfillment_ca_source_key]} }}
+
+- name: Install the OSAC CSI hub controller release
+  kubernetes.core.helm:
+    release_name: "{{ cluster_csi_install_controller_release }}"
+    chart_ref: "{{ cluster_csi_install_chart_ref }}"
+    chart_version: "{{ cluster_csi_install_chart_version | default(omit, true) }}"
+    release_namespace: "{{ _cluster_csi_install_hcp_namespace }}"
+    create_namespace: false
+    wait: "{{ cluster_csi_install_controller_wait | bool }}"
+    wait_timeout: 5m
+    # The computed values win over cluster_csi_install_controller_extra_values,
+    # so extra values can set the image or resources but not the mode, tenant,
+    # Cluster id, guest access or fulfillment settings. The chart refuses insecureSkipVerify
+    # together with useCABundle.
+    values: >-
+      {{ cluster_csi_install_controller_extra_values | default({}, true)
+         | combine(_cluster_csi_install_controller_values, recursive=True) }}
+  vars:
+    _cluster_csi_install_controller_values:
+      mode: hubController
+      controller:
+        tenant: "{{ _cluster_csi_install_tenant }}"
+        clusterID: "{{ _cluster_csi_install_cluster_id }}"
+        guestKubeconfigSecret: "{{ cluster_csi_install_guest_kubeconfig_secret }}"
+        guestNamespace: "{{ cluster_csi_install_guest_namespace }}"
+        fulfillment:
+          configMap:
+            name: "{{ cluster_csi_install_fulfillment_config_map }}"
+          credentials:
+            secretName: "{{ cluster_csi_install_credentials_secret }}"
+          tls:
+            useCABundle: true
+            caBundle:
+              configMap: "{{ cluster_csi_install_fulfillment_ca_config_map }}"
+              key: "{{ cluster_csi_install_fulfillment_ca_source_key }}"
+          allowStub: false

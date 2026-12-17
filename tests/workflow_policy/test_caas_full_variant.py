@@ -16,7 +16,7 @@ FULL_MARKER = "sanity or regression or requires_caas or reference_common"
 SERVICES = {
     "vmaas": "sanity or regression or requires_vmaas or reference_common or reference_networking",
     "caas": FULL_MARKER,
-    "bmaas": "sanity or regression or serial or requires_bmaas or reference_common or reference_networking",
+    "bmaas": "sanity or regression or requires_bmaas or reference_common or reference_networking",
 }
 NETRIS_SUITES = {"bmaas-netris", "vmaas-netris"}
 AGENTLESS_PR_FILES = (

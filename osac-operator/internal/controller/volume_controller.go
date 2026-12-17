@@ -62,6 +62,9 @@ const (
 	vastNFSReasonPreparationMissingDuringDelete = "PreparationMissingDuringDelete"
 	vastNFSReasonVendorControllerNotConfigured  = "VendorControllerNotConfigured"
 	vastNFSReasonDeletionConfigInvalid          = "VendorNFSDeletionConfigInvalid"
+	vastNFSReasonVendorControllerUnreachable    = "VendorControllerUnreachable"
+
+	vastNFSVendorControllerUnreachableMessage = "The vendor controller is unreachable; provisioning will retry."
 )
 
 // statusStampPollInterval is the requeue delay when provider/protocol have not
@@ -85,6 +88,10 @@ type VendorProvisioner interface {
 
 type vendorRouteValidator interface {
 	ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error
+}
+
+type vendorReachabilityChecker interface {
+	CheckReachable(ctx context.Context, provider string, protocol v1alpha1.VolumeProtocol) error
 }
 
 // VendorCreateVolumeRequest carries the provider-neutral parameters needed to
@@ -425,6 +432,21 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
+			// The checkpoint is written only once the controller is known to be
+			// reachable. Any failure of the check sent nothing to VAST, so it is
+			// reported and retried and the Volume stays deletable.
+			if checker, ok := provisioner.(vendorReachabilityChecker); ok {
+				if reachErr := checker.CheckReachable(ctx, provider, vol.Status.Protocol); reachErr != nil {
+					reason, message := vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage
+					if errors.Is(reachErr, ErrVendorControllerEndpointNotConfigured) {
+						reason, message = vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry."
+					} else if !errors.Is(reachErr, ErrVendorControllerUnreachable) {
+						log.Error(reachErr, "VAST NFS vendor controller reachability check failed")
+					}
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
+			}
 			// Checkpoint intent in the existing VendorProvisioned condition before
 			// the CSI request. No new Volume status field is needed to make an
 			// interrupted create visible to deletion handling.
@@ -449,6 +471,14 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		VASTNFSConfig: vastNFSConfig,
 	})
 	if err != nil {
+		if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
+			// This attempt sent nothing, but a VAST NFS create only runs after its
+			// checkpoint, and an earlier attempt under that checkpoint may have
+			// reached VAST. Keep the recorded condition and retry.
+			log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+		}
 		if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
 			if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing

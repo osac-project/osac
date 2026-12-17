@@ -232,7 +232,14 @@ def parse_findings(tool, output):
     return data
 
 
+def linter_argument(path):
+    if not Path(path).is_absolute() and path.startswith("-"):
+        return "./{}".format(path)
+    return path
+
+
 def run_linter(tool, binary, files, shellcheck=None):
+    files = [linter_argument(path) for path in files]
     if tool == "ShellCheck":
         command = [str(binary), "--severity=warning", "--format=json", *files]
     elif tool == "actionlint":
@@ -286,6 +293,15 @@ def make_fixture(directory, name, content):
 def run_self_tests(binaries):
     reports = {}
     errors = []
+    if linter_argument("--example.sh") != "./--example.sh":
+        errors.append("linter paths beginning with '-' were not made option-safe")
+        reports["linter path option safety"] = {"findings": 0, "error": errors[-1]}
+    else:
+        reports["linter path option safety"] = {
+            "findings": 0,
+            "status": "option-like repository path is passed as a filename",
+            "seconds": 0.0,
+        }
     with tempfile.TemporaryDirectory(prefix="osac-advisory-lint-fixtures-") as temporary:
         directory = Path(temporary)
         shell_clean = make_fixture(

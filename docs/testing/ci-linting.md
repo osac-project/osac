@@ -16,10 +16,11 @@ check can finish before this job.
 Vendored or generated inputs are excluded: `osac-aap/vendor/`,
 `osac-aap/charts/`, and
 `osac-aap/execution-environment/ansible-builder-scripts/`. Hadolint scans
-first-party installer build files under `osac-installer/charts/`; the root
-`.pre-commit-config.yaml` exclusion keeps chart sources out of general hooks
-while allowing `Containerfile` and `Containerfile.*` paths through. There are
-no linter suppressions or rule allowlists in this advisory setup.
+first-party installer build files under `osac-installer/charts/`. The advisory
+runner enumerates tracked files directly, so its installer Containerfile
+coverage does not change the global `.pre-commit-config.yaml` exclusion or
+expand the required all-files pre-commit run. There are no linter suppressions
+or rule allowlists in this advisory setup.
 
 ## Pins and local commands
 

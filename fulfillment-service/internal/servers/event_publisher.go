@@ -1082,12 +1082,13 @@ func (p *EventPublisher) updateUnpublishedMetric(ctx context.Context) {
 	p.metrics.unpublishedCount.Set(float64(count))
 }
 
-// waitForTable blocks until the changes table exists. The table is created by database migrations that run only in the
-// gRPC server process. The publisher is a separate process, so it can start before those migrations have finished.
+// waitForTable blocks until the changes table and actor column exist. The table is created by database migrations that
+// run only in the gRPC server process. The publisher is a separate process, so it can start before those migrations
+// have finished.
 func (p *EventPublisher) waitForTable(ctx context.Context) error {
 	p.logger.InfoContext(
 		ctx,
-		"Waiting for changes table",
+		"Waiting for changes table and actor column",
 		slog.String("table", p.dbTable),
 	)
 	bo := backoff.NewExponentialBackOff()
@@ -1103,13 +1104,20 @@ func (p *EventPublisher) waitForTable(ctx context.Context) error {
 			if !exists {
 				return fmt.Errorf("changes table '%s' does not exist", p.dbTable)
 			}
+			actorExists, err := p.actorColumnExists(ctx)
+			if err != nil {
+				return err
+			}
+			if !actorExists {
+				return fmt.Errorf("actor column does not exist on changes table '%s'", p.dbTable)
+			}
 			return nil
 		},
 		backoff.WithContext(bo, ctx),
 		func(err error, delay time.Duration) {
 			p.logger.InfoContext(
 				ctx,
-				"Changes table is not ready yet",
+				"Changes table schema is not ready yet",
 				slog.String("table", p.dbTable),
 				slog.Any("error", err),
 				slog.Duration("retry_after", delay),
@@ -1121,7 +1129,7 @@ func (p *EventPublisher) waitForTable(ctx context.Context) error {
 	}
 	p.logger.InfoContext(
 		ctx,
-		"Changes table is ready",
+		"Changes table and actor column are ready",
 		slog.String("table", p.dbTable),
 	)
 	return nil
@@ -1130,6 +1138,20 @@ func (p *EventPublisher) waitForTable(ctx context.Context) error {
 // tableExists checks if the configured changes table exists.
 func (p *EventPublisher) tableExists(ctx context.Context) (exists bool, err error) {
 	err = p.dbPool.QueryRow(ctx, p.existsSQL).Scan(&exists)
+	return
+}
+
+// actorColumnExists checks whether the configured changes table has its actor column.
+func (p *EventPublisher) actorColumnExists(ctx context.Context) (exists bool, err error) {
+	err = p.dbPool.QueryRow(ctx, `
+		select exists (
+			select 1
+			from information_schema.columns
+			where table_schema = 'public'
+				and table_name = $1
+				and column_name = 'actor'
+		)
+	`, p.dbTable).Scan(&exists)
 	return
 }
 

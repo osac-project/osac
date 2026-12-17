@@ -36,6 +36,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	"github.com/osac-project/osac/fulfillment-service/internal/work"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -1102,6 +1103,20 @@ var _ = Describe("Event publisher", Ordered, func() {
 					"table" text not null,
 					op text not null,
 					data jsonb not null,
+					actor jsonb,
+					"timestamp" timestamptz not null default now()
+				)
+			`)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		createChangesTableWithoutActor := func() {
+			_, err := pool.Exec(waitCtx, `
+				create table changes (
+					id uuid primary key default uuidv7(),
+					"table" text not null,
+					op text not null,
+					data jsonb not null,
 					"timestamp" timestamptz not null default now()
 				)
 			`)
@@ -1137,6 +1152,41 @@ var _ = Describe("Event publisher", Ordered, func() {
 
 			events := collectKafkaEvents(client, topic, 1)
 			Expect(events[0].key).To(Equal("p-1"))
+		})
+
+		It("Waits for the actor column before starting publisher loops", func() {
+			tenant := "waitactor-" + uuid.New()
+			topic := DefaultEventTopicPrefix + tenant
+			_, err := pool.Exec(waitCtx, "drop table changes")
+			Expect(err).ToNot(HaveOccurred())
+			createChangesTableWithoutActor()
+			insertProjectChange(tenant, "p-1")
+
+			drainResults := make(chan error, 1)
+			pub.drainLoop, err = work.NewLoop().
+				SetLogger(logger).
+				SetName("test drain").
+				SetInterval(10 * time.Millisecond).
+				SetWorkFunc(func(ctx context.Context) error {
+					err := pub.drainWorkFunc(ctx)
+					select {
+					case drainResults <- err:
+					default:
+					}
+					return err
+				}).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+			Consistently(drainResults).WithTimeout(300 * time.Millisecond).ShouldNot(Receive())
+
+			_, err = pool.Exec(waitCtx, "alter table changes add column actor jsonb")
+			Expect(err).ToNot(HaveOccurred())
+			events := collectKafkaEvents(client, topic, 1)
+			Expect(events[0].key).To(Equal("p-1"))
+			Expect(events[0].event.GetActor()).To(BeNil())
 		})
 
 		It("Returns when the context is canceled", func() {

@@ -52,7 +52,7 @@ def apply(items: list[pytest.Item], source: str | os.PathLike[str] | None = None
     gate = _gate()
     try:
         entries = [entry for entry in gate.load_entries(source) if entry.suite == SUITE]
-    except gate.QuarantineError as error:
+    except Exception as error:  # noqa: BLE001 (whatever is wrong with the list must not stop the E2E run)
         warnings.warn(f"quarantine list not applied, no test is quarantined: {error}", stacklevel=2)
         return []
     marked: list[pytest.Item] = []

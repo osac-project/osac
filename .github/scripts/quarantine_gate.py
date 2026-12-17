@@ -12,6 +12,9 @@ these hold, in which case the gate exits 0 and writes the ignored failures to th
     interruption, focused specs) and no failed set-up or tear-down node (BeforeSuite and the like);
   * every failed spec matches a quarantine entry of this suite and merely failed or panicked: a spec that
     timed out, was interrupted or aborted, and any run with focused specs, never passes;
+  * no plain Go test failed: in a serial run every failing Ginkgo suite prints exactly one `--- FAIL:` line
+    (its Go test function), so more such lines than failing suites mean a plain test failed, also in the package
+    of a suite that failed on a quarantined spec (a parallel run prints none and does not run them);
   * nothing failed outside the report: Ginkgo's own summary ("Ginkgo ran N suites", "There were
     failures detected in the following suites") must agree with it, so a plain Go test package that
     fails next to a quarantined spec is not hidden. A recursive run (-r) must say --keep-going,
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
 import json
 import os
 import re
@@ -119,13 +123,43 @@ def read_source(source: str, *, attempts: int | None = None, pause: float | None
             return body.decode("utf-8")
         except QuarantineError:
             raise
-        except (urllib.error.URLError, OSError, UnicodeDecodeError, TimeoutError) as error:
+        except (urllib.error.URLError, OSError, UnicodeDecodeError, TimeoutError, http.client.HTTPException) as error:
             last = error
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
             if attempt < attempts:
                 time.sleep(pause)
     raise QuarantineError(f"cannot fetch the quarantine list from {source}: {last}")
+
+
+def _no_duplicate_keys(pairs: list[tuple[object, object]]) -> dict:
+    """json object hook that refuses a key repeated in one mapping (the json.loads default keeps the last)."""
+    result: dict = {}
+    for key, value in pairs:
+        if key in result:
+            raise QuarantineError(f"the key {key!r} appears twice in one mapping")
+        result[key] = value
+    return result
+
+
+def _strict_loader(yaml_module: object) -> type:
+    """A safe YAML loader that refuses a key repeated in one mapping: PyYAML would silently keep the last one, so
+    `test: narrow` followed by `test: "*"` would quarantine every spec."""
+
+    class Strict(yaml_module.SafeLoader):  # type: ignore[name-defined]
+        def construct_mapping(self, node, deep=False):  # type: ignore[no-untyped-def]
+            seen: set = set()
+            for key_node, _ in node.value:
+                try:
+                    key = self.construct_object(key_node, deep=True)
+                    if key in seen:
+                        raise QuarantineError(f"the key {key!r} appears twice in one mapping")
+                    seen.add(key)
+                except TypeError:
+                    raise QuarantineError("a mapping key is not a plain scalar") from None
+            return super().construct_mapping(node, deep)
+
+    return Strict
 
 
 def _load_yaml(text: str, source: str = "the quarantine list") -> object:
@@ -138,10 +172,11 @@ def _load_yaml(text: str, source: str = "the quarantine list") -> object:
         done = subprocess.run([yq, "-o=json", ".", "-"], input=text, capture_output=True, text=True, check=False)
         if done.returncode != 0:
             raise QuarantineError(f"yq could not read {source}: {done.stderr.strip()}")
-        return json.loads(done.stdout)
+        return json.loads(done.stdout, object_pairs_hook=_no_duplicate_keys)
     try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError as error:
+        return yaml.load(text, Loader=_strict_loader(yaml))  # noqa: S506 (a SafeLoader subclass)
+    except (yaml.YAMLError, ValueError) as error:
+        # ValueError: an unquoted date that does not exist, such as 2026-13-01.
         raise QuarantineError(f"cannot read {source}: {error}") from error
 
 
@@ -160,7 +195,7 @@ def parse_entries(document: object) -> list[Entry]:
             raise QuarantineError(f"{where} must be a mapping")
         unknown = set(item) - {*REQUIRED, "reason"}
         if unknown:
-            raise QuarantineError(f"{where} has unknown keys: {', '.join(sorted(unknown))}")
+            raise QuarantineError(f"{where} has unknown keys: {', '.join(sorted(str(key) for key in unknown))}")
         missing = [key for key in REQUIRED if not item.get(key)]
         if missing:
             raise QuarantineError(f"{where} is missing: {', '.join(missing)}")
@@ -215,6 +250,8 @@ RAN = re.compile(r"^Ginkgo ran (\d+) suites?\b", re.M)
 FAILED_HEADER = re.compile(r"^There were failures detected in the following suites:[ \t]*$", re.M)
 FAILED_ROW = re.compile(r"^\s*(\S+)\s+(\S+)(?:\s+(\S.*?))?\s*$")
 RECURSIVE = {"-r", "--r", "-recursive", "--recursive"}
+GO_TEST_FAILURE = re.compile(r"^--- FAIL: ", re.M)
+PARALLEL = re.compile(r"^Running in parallel across \d+ processes?", re.M)
 # What a spec can do wrong and still be a flake. A timed out, interrupted or aborted spec means the run itself had a
 # problem (a hung environment, a stop request, Abort()), which no list may hide.
 QUARANTINABLE_FAILURES = {"failed", "panicked"}
@@ -228,6 +265,9 @@ class RunSummary:
     failed: tuple[str, ...]
     # Paths of the suites Ginkgo could not compile; they have no usable report.
     uncompiled: tuple[str, ...] = ()
+    # Top-level `--- FAIL:` lines of go test: one per failing Ginkgo suite and one per failing plain test.
+    failed_tests: int = 0
+    parallel: bool = False
 
 
 def parse_summary(output: str) -> RunSummary:
@@ -251,7 +291,13 @@ def parse_summary(output: str) -> RunSummary:
             failed.append(row.group(2))
             if row.group(3) and "compilation" in row.group(3).lower():
                 uncompiled.append(row.group(2))
-    return RunSummary(int(ran.group(1)) if ran else None, tuple(failed), tuple(uncompiled))
+    return RunSummary(
+        int(ran.group(1)) if ran else None,
+        tuple(failed),
+        tuple(uncompiled),
+        len(GO_TEST_FAILURE.findall(text)),
+        bool(PARALLEL.search(text)),
+    )
 
 
 def check_summary(summary: RunSummary, command: list[str], suites: list[ET.Element]) -> list[str]:
@@ -272,6 +318,17 @@ def check_summary(summary: RunSummary, command: list[str], suites: list[ET.Eleme
         if node.get("package")
         and any(case.find("failure") is not None or case.find("error") is not None for case in node.iter("testcase"))
     }
+    failing_suites = sum(
+        1
+        for node in suites
+        if any(case.find("failure") is not None or case.find("error") is not None for case in node.iter("testcase"))
+    )
+    expected_lines = 0 if summary.parallel else failing_suites
+    if summary.failed_tests != expected_lines:
+        problems.append(
+            f"{summary.failed_tests} Go test functions failed but {failing_suites} Ginkgo suites have failed specs: "
+            "a plain Go test failed"
+        )
     for path in summary.uncompiled:
         problems.append(f"suite {path} did not compile")
     for path in summary.failed:
@@ -419,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return code
         verdict = evaluate(reports, entries, options.suite, parse_summary(output), command)
-    except QuarantineError as error:
+    except Exception as error:  # noqa: BLE001 (any trouble with the list or a report must keep the failing exit code)
         print(f"quarantine gate: keeping exit code {code}: {error}", file=sys.stderr)
         return code
 

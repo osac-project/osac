@@ -27,7 +27,6 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -63,8 +62,6 @@ const (
 	vastNFSReasonPreparationMissingDuringDelete = "PreparationMissingDuringDelete"
 	vastNFSReasonVendorControllerNotConfigured  = "VendorControllerNotConfigured"
 	vastNFSReasonDeletionConfigInvalid          = "VendorNFSDeletionConfigInvalid"
-	pureReasonConfigurationUnavailable          = "ConfigurationUnavailable"
-	pureReasonCreateStarted                     = "CreateStarted"
 )
 
 // statusStampPollInterval is the requeue delay when provider/protocol have not
@@ -88,15 +85,6 @@ type VendorProvisioner interface {
 
 type vendorRouteValidator interface {
 	ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error
-}
-
-// vendorTenantConfigValidator reads and validates a provider's per-tenant
-// configuration without contacting the vendor. The Volume controller calls it
-// before it commits a create-intent checkpoint, so a tenant that is simply
-// misconfigured fails terminally instead of leaving a checkpoint behind that
-// would block its own cleanup.
-type vendorTenantConfigValidator interface {
-	ValidateTenantConfig(ctx context.Context, tenant string) error
 }
 
 // VendorCreateVolumeRequest carries the provider-neutral parameters needed to
@@ -495,9 +483,6 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
-		if result, handled := r.handlePureCreateFailure(ctx, vol, err); handled {
-			return result, nil
-		}
 		if vastNFSConfig != nil {
 			if vastNFSCreateOutcomeUncertain(err) || errors.Is(err, ErrVendorCreateOutcomeUnknown) {
 				log.Info("VAST NFS create outcome is uncertain; retrying with the same volume identity",
@@ -521,6 +506,9 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
 				"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
 			return ctrl.Result{}, nil
+		}
+		if result, handled := r.handlePureCreateFailure(ctx, vol, err); handled {
+			return result, nil
 		}
 		log.Error(err, "vendor provisioning failed")
 		vol.Status.Phase = v1alpha1.VolumePhaseFailed
@@ -562,71 +550,6 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	)
 
 	return ctrl.Result{}, nil
-}
-
-// handlePureCreateFailure classifies a failed Pure CreateVolume. It reports
-// handled=true when the failure was resolved to a retry or a terminal phase.
-//
-// The controlling invariant is that an unresolved create checkpoint is never
-// downgraded. Once CreateStarted or CreateOutcomeUnknown is recorded, the array
-// may hold a filesystem the operator cannot see, and only a reason that
-// pureCreateMayHaveReachedVendor still accepts keeps deletion from dropping the
-// finalizer and orphaning it.
-func (r *VolumeReconciler) handlePureCreateFailure(ctx context.Context, vol *v1alpha1.Volume, err error) (ctrl.Result, bool) {
-	if !isPureVolume(vol) {
-		return ctrl.Result{}, false
-	}
-	log := ctrllog.FromContext(ctx)
-
-	// ErrVendorCreateOutcomeUnknown means the call succeeded without a volume
-	// id, and an ambiguous gRPC status does not prove the array rejected it.
-	// Both leave a filesystem possibly created, so keep the unresolved
-	// condition and retry instead of failing to a deletable phase.
-	if errors.Is(err, ErrVendorCreateOutcomeUnknown) || pureTransientCreateError(err) {
-		log.Info("Pure create outcome is not confirmed; retrying with the same volume identity",
-			"grpcCode", grpcstatus.Code(err).String())
-		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-			vastNFSReasonCreateOutcomeUnknown, "The Pure controller did not confirm CreateVolume; the operator will retry with the same volume name.")
-		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, true
-	}
-
-	if errors.Is(err, ErrPureTenantConfig) {
-		// Preflight failures happen before the CSI request, so they say nothing
-		// about an earlier attempt. Keep the recorded checkpoint rather than
-		// replacing it with a reason that no longer blocks cleanup.
-		if pureCreateMayHaveReachedVendor(vol) {
-			log.Info("Pure create outcome is not confirmed; retrying after a configuration failure")
-			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, true
-		}
-		if pureTransientConfigError(err) {
-			log.Info("Pure tenant configuration is temporarily unavailable; retrying")
-			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				pureReasonConfigurationUnavailable, "The Pure tenant configuration could not be read; provisioning will retry.")
-			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, true
-		}
-		return ctrl.Result{}, false
-	}
-
-	// A definitive rejection resolves only the attempt that produced it. When an
-	// earlier attempt already returned without a volume ID, the array may still
-	// hold the filesystem, so stop retrying but keep cleanup blocked instead of
-	// failing to a reason that lets deletion remove the finalizer.
-	if pureCreateOutcomeUnresolved(vol) {
-		log.Info("Pure create was rejected after an unconfirmed attempt; blocking cleanup",
-			"grpcCode", grpcstatus.Code(err).String())
-		vol.Status.Phase = v1alpha1.VolumePhaseFailed
-		now := metav1.Now()
-		vol.Status.StateTransitionTime = &now
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-			vastNFSReasonCleanupBlocked,
-			"An earlier Pure create did not return a volume ID and a later attempt was rejected. Verify the Pure controller and array state before removing this Volume.")
-		return ctrl.Result{}, true
-	}
-
-	return ctrl.Result{}, false
 }
 
 // handleNoVendorProvisioners keeps a Volume with no configured provisioner
@@ -819,76 +742,12 @@ func isVASTNFSVolume(vol *v1alpha1.Volume) bool {
 	return vol != nil && vol.Status.Provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolNFS
 }
 
-func isPureVolume(vol *v1alpha1.Volume) bool {
-	return vol != nil && vol.Status.Provider == storageProviderPure
-}
-
-// pureTransientCreateError reports whether a Pure CreateVolume failure is a
-// transport or availability failure worth retrying. CSI CreateVolume is
-// idempotent for a given volume name, so a retry after an ambiguous failure
-// returns an already-created volume instead of provisioning a second one.
-// Permanent request errors (for example InvalidArgument or PermissionDenied)
-// stay terminal.
-func pureTransientCreateError(err error) bool {
-	if _, ok := grpcstatus.FromError(err); !ok {
-		return false
-	}
-	switch grpcstatus.Code(err) {
-	// These codes do not prove the array rejected the request: the call may
-	// have created the filesystem and then lost or mangled its response.
-	// Treat them as unresolved so cleanup stays blocked until the array state
-	// is verified.
-	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable,
-		codes.Internal, codes.Unknown, codes.Aborted, codes.ResourceExhausted:
-		return true
-	default:
-		return false
-	}
-}
-
 // volumeCreateOutcomeOutstanding reports whether a vendor create may have
 // reached the array and has no definitive result yet, for any provider. Pure
 // and VAST record the same checkpoint reasons, so either predicate answers for
 // both.
 func volumeCreateOutcomeOutstanding(vol *v1alpha1.Volume) bool {
 	return pureCreateMayHaveReachedVendor(vol) || vastNFSCreateMayHaveReachedVendor(vol)
-}
-
-// pureCreateOutcomeUnresolved reports whether an earlier Pure create may have
-// reached the vendor and still needs to be reconciled with the same identity.
-func pureCreateOutcomeUnresolved(vol *v1alpha1.Volume) bool {
-	condition := apimeta.FindStatusCondition(
-		vol.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned),
-	)
-	return condition != nil && condition.Reason == vastNFSReasonCreateOutcomeUnknown
-}
-
-// pureCreateMayHaveReachedVendor reports whether a Pure create was started and
-// has no definitive result: the intent checkpoint, an unconfirmed response, or
-// a cleanup that is already blocked.
-func pureCreateMayHaveReachedVendor(vol *v1alpha1.Volume) bool {
-	condition := apimeta.FindStatusCondition(
-		vol.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned),
-	)
-	if condition == nil || condition.Status == metav1.ConditionTrue {
-		return false
-	}
-	switch condition.Reason {
-	case pureReasonCreateStarted, vastNFSReasonCreateOutcomeUnknown, vastNFSReasonCleanupBlocked:
-		return true
-	default:
-		return false
-	}
-}
-
-// pureTransientConfigError reports whether a failure before the CSI call is a
-// transient Kubernetes API or context error worth retrying. Validation errors
-// (missing annotation or Secret key, for example) stay terminal.
-func pureTransientConfigError(err error) bool {
-	return apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) ||
-		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err) ||
-		apierrors.IsConflict(err) || apierrors.IsInternalError(err) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 func setVASTNFSPreparationNotReady(vol *v1alpha1.Volume) {

@@ -766,6 +766,8 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 			c.logger.DebugContext(
 				ctx,
 				"Received event without the expected payload, will trigger a full sync",
+				slog.String("eventType", response.GetEvent().GetType().String()),
+				slog.String("objectId", eventObjectID(event)),
 			)
 			err = c.syncObjects(ctx)
 			if err != nil {
@@ -773,6 +775,25 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// eventObjectID returns the identifier of the object carried by the payload of an event, or an empty string when the
+// payload carries none.
+func eventObjectID(event protoreflect.Message) string {
+	oneof := event.Descriptor().Oneofs().ByName("payload")
+	if oneof == nil {
+		return ""
+	}
+	field := event.WhichOneof(oneof)
+	if field == nil {
+		return ""
+	}
+	payload := event.Get(field).Message()
+	idField := payload.Descriptor().Fields().ByName("id")
+	if idField == nil {
+		return ""
+	}
+	return payload.Get(idField).String()
 }
 
 func (c *Reconciler[O]) syncObjects(ctx context.Context) error {

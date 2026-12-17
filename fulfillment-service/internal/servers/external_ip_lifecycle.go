@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
@@ -62,6 +63,7 @@ var validExternalIPAttachmentTransitions = map[privatev1.ExternalIPAttachmentSta
 }
 
 type externalIPLifecycle struct {
+	logger                  *slog.Logger
 	externalIPDao           *dao.GenericDAO[*privatev1.ExternalIP]
 	externalIPAttachmentDao *dao.GenericDAO[*privatev1.ExternalIPAttachment]
 	natGatewayDao           *dao.GenericDAO[*privatev1.NATGateway]
@@ -73,6 +75,7 @@ type externalIPLifecycle struct {
 }
 
 func newExternalIPLifecycle(
+	logger *slog.Logger,
 	externalIPDao *dao.GenericDAO[*privatev1.ExternalIP],
 	externalIPAttachmentDao *dao.GenericDAO[*privatev1.ExternalIPAttachment],
 	natGatewayDao *dao.GenericDAO[*privatev1.NATGateway],
@@ -83,6 +86,7 @@ func newExternalIPLifecycle(
 	virtualNetworkDao *dao.GenericDAO[*privatev1.VirtualNetwork],
 ) *externalIPLifecycle {
 	return &externalIPLifecycle{
+		logger:                  logger,
 		externalIPDao:           externalIPDao,
 		externalIPAttachmentDao: externalIPAttachmentDao,
 		natGatewayDao:           natGatewayDao,
@@ -797,7 +801,7 @@ func (l *externalIPLifecycle) deleteExternalIP(ctx context.Context, id string) (
 // meter bills through DELETING until the physical deletion. Every delete path (the API, the workload cascades and the
 // attachment cascades) ends here, after its guards passed.
 func (l *externalIPLifecycle) deleteLockedExternalIP(ctx context.Context, externalIP *privatev1.ExternalIP) (*privatev1.ExternalIP, error) {
-	if err := markDeleting(ctx, l.externalIPDao, externalIP); err != nil {
+	if err := markDeleting(ctx, l.logger, l.externalIPDao, externalIP); err != nil {
 		return nil, err
 	}
 	deleteResponse, err := l.externalIPDao.Delete().SetId(externalIP.GetId()).Do(ctx)

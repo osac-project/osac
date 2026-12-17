@@ -170,6 +170,84 @@ var _ = Describe("Interceptor", func() {
 			Expect(messages[1]).ToNot(HaveKey("error"))
 			Expect(buffer.String()).ToNot(ContainSubstring(customerName))
 		})
+
+		Describe("Private mutations at info level", func() {
+			var infoInterceptor *Interceptor
+
+			BeforeEach(func() {
+				infoLogger, err := NewLogger().
+					SetLevel(slog.LevelInfo.String()).
+					SetOut(buffer).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				infoInterceptor, err = NewInterceptor().
+					SetLogger(infoLogger).
+					SetBodies(true).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("Logs the method, id and code of a Delete without the body", func() {
+				method := "/osac.private.v1.ComputeInstances/Delete"
+				_, err := infoInterceptor.UnaryServer(
+					ctx,
+					privatev1.ComputeInstancesDeleteRequest_builder{Id: "ci-1"}.Build(),
+					&grpc.UnaryServerInfo{FullMethod: method},
+					func(context.Context, any) (any, error) {
+						return nil, grpcstatus.Error(grpccodes.NotFound, "not found")
+					},
+				)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+
+				messages := Parse(buffer)
+				Expect(messages).To(HaveLen(1))
+				Expect(messages[0]).To(HaveKeyWithValue("msg", "Processed private mutation"))
+				Expect(messages[0]).To(HaveKeyWithValue("level", "INFO"))
+				Expect(messages[0]).To(HaveKeyWithValue("method", method))
+				Expect(messages[0]).To(HaveKeyWithValue("id", "ci-1"))
+				Expect(messages[0]).To(HaveKeyWithValue("code", "NotFound"))
+				Expect(messages[0]).ToNot(HaveKey("request"))
+			})
+
+			It("Logs the object id of an Update without the object contents", func() {
+				method := "/osac.private.v1.Secrets/Update"
+				secretValue := "ssh-ed25519 AAAAsecret"
+				request := privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   "secret-1",
+						Data: map[string][]byte{"public_key": []byte(secretValue)},
+					}.Build(),
+				}.Build()
+				_, err := infoInterceptor.UnaryServer(
+					ctx,
+					request,
+					&grpc.UnaryServerInfo{FullMethod: method},
+					func(context.Context, any) (any, error) {
+						return &privatev1.SecretsUpdateResponse{}, nil
+					},
+				)
+				Expect(err).ToNot(HaveOccurred())
+
+				messages := Parse(buffer)
+				Expect(messages).To(HaveLen(1))
+				Expect(messages[0]).To(HaveKeyWithValue("id", "secret-1"))
+				Expect(messages[0]).To(HaveKeyWithValue("code", "OK"))
+				Expect(buffer.String()).ToNot(ContainSubstring(secretValue))
+			})
+
+			It("Logs nothing for private reads", func() {
+				_, err := infoInterceptor.UnaryServer(
+					ctx,
+					privatev1.ComputeInstancesGetRequest_builder{Id: "ci-1"}.Build(),
+					&grpc.UnaryServerInfo{FullMethod: "/osac.private.v1.ComputeInstances/Get"},
+					func(context.Context, any) (any, error) {
+						return &privatev1.ComputeInstancesGetResponse{}, nil
+					},
+				)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(Parse(buffer)).To(BeEmpty())
+			})
+		})
 	})
 
 	Describe("Unary client", func() {

@@ -187,6 +187,7 @@ func (b *PrivateExternalIPsServerBuilder) Build() (result *PrivateExternalIPsSer
 		settings:          resolveNetworkingSettings(b.networkingSettings),
 	}
 	result.lifecycle = newExternalIPLifecycle(
+		b.logger,
 		generic.dao,
 		externalIPAttachmentDao,
 		natGatewayDao,

@@ -19,12 +19,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,7 +66,15 @@ func (w vastBlockStatusFaultWriter) Update(ctx context.Context, obj client.Objec
 var _ = Describe("VAST block controller recovery", func() {
 	DescribeTable("reconciles VAST block requests", func(failure string) {
 		ctx := context.Background()
-		fixture := startVASTBlockFixture(GinkgoT())
+		var fixture *vastBlockFixture
+		var renew, rotate func()
+		if failure == "escalation" {
+			fixture, renew, rotate = startRotatingVASTBlockFixture(GinkgoT())
+		} else {
+			fixture = startVASTBlockFixture(GinkgoT())
+		}
+		now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		checkpointTime := now
 		vol := &v1alpha1.Volume{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "pvc-1", Namespace: "default", Annotations: map[string]string{osacTenantKey: "acme"},
@@ -97,8 +107,26 @@ var _ = Describe("VAST block controller recovery", func() {
 		if failure == "malformed-tenant-id" {
 			primary.Data[secretKeyVASTTenantID] = []byte("invalid-fixture-value")
 		}
-		Expect(k8sClient.Create(ctx, primary)).To(Succeed())
-		DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, primary)) })
+		createSecret := func(secret *corev1.Secret) {
+			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+			DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, secret)) })
+		}
+		if failure != "missing-secret" {
+			createSecret(primary)
+		}
+		if failure == "missing-secret" {
+			alias := primary.DeepCopy()
+			alias.Name = "vast-tenant-config-acme"
+			createSecret(alias)
+			other := backendBlockSecret("be-002", fixture.host)
+			other.Namespace, other.UID = vol.Namespace, ""
+			createSecret(other)
+		}
+		if failure == "ambiguous-secret" {
+			duplicate := backendBlockSecret("be-001", fixture.host)
+			duplicate.Name, duplicate.Namespace, duplicate.UID = "duplicate-fixture", vol.Namespace, ""
+			createSecret(duplicate)
+		}
 
 		request := mcreconcile.Request{Request: reconcile.Request{NamespacedName: key}}
 		tier := privatev1.StorageTier_builder{
@@ -129,6 +157,9 @@ var _ = Describe("VAST block controller recovery", func() {
 				Expect(current.Status.VASTBlockCreate.TLSKey).To(MatchRegexp("^[a-f0-9]{64}$"))
 				Expect(current.Status.VendorVolumeID).To(BeEmpty())
 				Expect(current.Status.VendorContext).To(BeEmpty())
+				condition := apimeta.FindStatusCondition(current.Status.Conditions, vastBlockUnresolvedCondition)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.LastTransitionTime.Time.Equal(checkpointTime)).To(BeTrue())
 			},
 		}
 		writer := k8sClient
@@ -136,9 +167,11 @@ var _ = Describe("VAST block controller recovery", func() {
 		switch failure {
 		case "malformed-tenant-id":
 			localFailure = "VAST block hub Secret key vast_tenant_id must be a positive 64-bit integer"
+		case "ambiguous-secret":
+			localFailure = "multiple VAST block backend Secrets match the volume"
 		case "oversize":
 			localFailure = "requested capacity 8589934592 GiB is outside the supported range"
-		case "provider":
+		case "provider", "escalation":
 			first.createErr = grpcstatus.Error(codes.Unavailable, "fixture RPC result unavailable")
 		case "status", "pruned":
 			writer = vastBlockStatusFault{Client: k8sClient, dropPin: failure == "pruned"}
@@ -156,7 +189,27 @@ var _ = Describe("VAST block controller recovery", func() {
 			return &VolumeReconciler{
 				Client: c, mgr: testMcManager, TiersClient: tiers,
 				VendorProvisioners: VendorProvisionerRegistry{storageProviderVAST: provisioner},
+				vastBlockNow:       func() time.Time { return now },
 			}
+		}
+		if failure == "missing-secret" {
+			reconciler := newReconciler(writer, first, true)
+			for range 2 {
+				result, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(vastBlockLookupInterval))
+				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseProgressing))
+				Expect(current.Status.VASTBlockCreate).To(BeNil())
+				Expect(current.Status.VendorVolumeID).To(BeEmpty())
+				Expect(apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockSecretMissing"))
+			}
+			Expect(first.dials).To(BeZero())
+			Expect(first.createReq).To(BeNil())
+			Expect(fixture.authCalls.Load()).To(BeZero())
+			Expect(fixture.volumeGets.Load()).To(BeZero())
+			createSecret(primary)
 		}
 
 		if localFailure != "" {
@@ -232,6 +285,7 @@ var _ = Describe("VAST block controller recovery", func() {
 			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
 			Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
 			Expect(current.Status.VASTCreateBackendID).To(Equal("be-001"))
+			Expect(apimeta.FindStatusCondition(current.Status.Conditions, vastBlockUnresolvedCondition)).To(BeNil())
 			Expect(apimeta.FindStatusCondition(current.Status.Conditions,
 				string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockLookupBlocked"))
 			Expect(first.createReq).To(BeNil())
@@ -244,6 +298,17 @@ var _ = Describe("VAST block controller recovery", func() {
 		if failure == "pruned" {
 			Expect(err).To(MatchError(ContainSubstring("did not retain")))
 			Expect(first.createReq).To(BeNil())
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.VASTBlockCreate).To(BeNil())
+			stale := apimeta.FindStatusCondition(current.Status.Conditions, vastBlockUnresolvedCondition)
+			Expect(stale.LastTransitionTime.Time.Equal(checkpointTime)).To(BeTrue())
+			// A newer CRD can retain the first usable checkpoint. Its clock must
+			// start there even if the earlier status write left a condition.
+			now = checkpointTime.Add(2 * vastBlockInvestigationAfter)
+			checkpointTime = now
+			_, err = newReconciler(k8sClient, first, true).Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.createReq).NotTo(BeNil())
 			return
 		}
 		if failure == "status" {
@@ -253,16 +318,33 @@ var _ = Describe("VAST block controller recovery", func() {
 		}
 		Expect(first.createReq).NotTo(BeNil())
 
-		if failure == "success" {
+		if failure == "success" || failure == "missing-secret" {
 			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
 			Expect(current.Status.VendorVolumeID).To(Equal("pvc-1@fixture"))
 			Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseReady))
 			Expect(current.Status.VASTBlockCreate.BackendID).To(Equal("be-001"))
+			Expect(apimeta.FindStatusCondition(current.Status.Conditions, vastBlockUnresolvedCondition)).To(BeNil())
+			if failure == "missing-secret" {
+				Expect(k8sClient.Delete(ctx, primary)).To(Succeed())
+			}
 			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
 			reconciler := newReconciler(k8sClient, first, true)
 			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = reconciler.Reconcile(ctx, request)
+			if failure == "missing-secret" {
+				Expect(errors.Is(err, errVASTBlockSecretMissing)).To(BeTrue())
+				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseDeleting))
+				Expect(current.Status.VendorVolumeID).To(Equal("pvc-1@fixture"))
+				Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+				Expect(apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VendorDeleteFailed"))
+				Expect(first.dials).To(Equal(1))
+				Expect(first.deleteReq).To(BeNil())
+				Expect(fixture.authCalls.Load()).To(Equal(int32(1)))
+				return
+			}
 			Expect(err).NotTo(HaveOccurred())
 			Expect(first.deleteReq.GetVolumeId()).To(Equal("pvc-1@fixture"))
 			Expect(first.deleteReq.GetSecrets()["endpoint"]).To(Equal(fixture.host))
@@ -272,6 +354,42 @@ var _ = Describe("VAST block controller recovery", func() {
 			_, err = reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, current))).To(BeTrue())
+			return
+		}
+		if failure == "escalation" {
+			fixture.setVolumes("[]")
+			observer := &fakeCSIClient{}
+			assertObservation := func(lookupReason, unresolvedReason string) {
+				result, err := newReconciler(k8sClient, observer, true).Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(vastBlockLookupInterval))
+				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Status.VendorVolumeID).To(BeEmpty())
+				Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+				Expect(apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal(lookupReason))
+				condition := apimeta.FindStatusCondition(current.Status.Conditions, vastBlockUnresolvedCondition)
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+				Expect(condition.Reason).To(Equal(unresolvedReason))
+				Expect(condition.LastTransitionTime.Time.Equal(checkpointTime)).To(BeTrue())
+			}
+			now = checkpointTime.Add(vastBlockInvestigationAfter - time.Second)
+			assertObservation("VASTBlockNotObserved", "AwaitingCSIResult")
+			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+			_, err := newReconciler(k8sClient, observer, true).Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			now = checkpointTime.Add(vastBlockInvestigationAfter)
+			assertObservation("VASTBlockNotObserved", "ManualInvestigationRequired")
+			auth := fixture.authCalls.Load()
+			rotate()
+			assertObservation(vastBlockTLSKeyMismatchReason, "ManualInvestigationRequired")
+			Expect(fixture.authCalls.Load()).To(Equal(auth))
+			renew()
+			fixture.setVolumes("[" + vmsFixtureVolume + "]")
+			assertObservation("VASTBlockPresenceVerified", "AwaitingCSIResult")
+			Expect(observer.dials).To(BeZero())
+			Expect(observer.createReq).To(BeNil())
+			Expect(observer.deleteReq).To(BeNil())
 			return
 		}
 
@@ -321,6 +439,9 @@ var _ = Describe("VAST block controller recovery", func() {
 		Entry("when deletion starts before the original CSI call finishes", "in-flight"),
 		Entry("when an older checkpoint identifies only the backend", "legacy"),
 		Entry("when CSI returns a durable handle and the volume is deleted normally", "success"),
+		Entry("waits for a scoped Secret before create and retains bound deletion protection", "missing-secret"),
+		Entry("rejects ambiguous scoped Secrets before create", "ambiguous-secret"),
+		Entry("flags aged uncertainty across restarts and preserves late exact presence", "escalation"),
 		Entry("locally rejects a malformed tenant ID before create", "malformed-tenant-id"),
 		Entry("locally rejects capacity above the CSI byte conversion limit", "oversize"),
 	)

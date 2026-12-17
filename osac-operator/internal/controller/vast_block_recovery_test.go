@@ -18,11 +18,17 @@ package controller
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,11 +36,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -141,6 +152,31 @@ func TestVASTBlockBackendSelection(t *testing.T) {
 	}
 }
 
+func TestVASTBlockSecretListFailureIsNotAbsence(t *testing.T) {
+	resource := schema.GroupResource{Resource: "secrets"}
+	for name, listErr := range map[string]error{
+		"not found":    apierrors.NewNotFound(resource, "fixture"),
+		"forbidden":    apierrors.NewForbidden(resource, "fixture", errors.New("fixture denied")),
+		"unauthorized": apierrors.NewUnauthorized("fixture unauthorized"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return listErr },
+			}).Build()
+			p := &VastVendorProvisioner{reader: reader, configNamespace: "osac-system", endpoints: perProtocolEndpoints()}
+			vol := &v1alpha1.Volume{Status: v1alpha1.VolumeStatus{Phase: v1alpha1.VolumePhaseProgressing}}
+			response, result, err := (&VolumeReconciler{}).createVASTBlock(t.Context(), vol, vol.Status.DeepCopy(), p, blockCreateReq())
+			if response != nil || err != nil || result.RequeueAfter != 0 || vol.Status.Phase != v1alpha1.VolumePhaseFailed {
+				t.Fatal("Secret list failure was treated as retryable absence")
+			}
+			if len(vol.Status.Conditions) != 1 || vol.Status.Conditions[0].Reason != "ProvisioningFailed" ||
+				vol.Status.Conditions[0].Message != "could not list VAST block backend Secrets" {
+				t.Fatalf("unexpected failure condition: %v", vol.Status.Conditions)
+			}
+		})
+	}
+}
+
 type fixtureTest interface {
 	Helper()
 	Cleanup(func())
@@ -160,6 +196,10 @@ type vastBlockFixture struct {
 }
 
 func startVASTBlockFixture(t fixtureTest) *vastBlockFixture {
+	return startVASTBlockTLSFixture(t, nil, nil)
+}
+
+func startVASTBlockTLSFixture(t fixtureTest, tlsConfig *tls.Config, ca *x509.Certificate) *vastBlockFixture {
 	t.Helper()
 	f := &vastBlockFixture{}
 	f.setView(vmsFixtureView)
@@ -168,7 +208,7 @@ func startVASTBlockFixture(t fixtureTest) *vastBlockFixture {
 	f.volumeName.Store(&name)
 	f.authStatus.Store(http.StatusOK)
 	f.volumeStatus.Store(http.StatusOK)
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Tenant-Name") != "acme" {
 			t.Errorf("VMS fixture received wrong tenant")
 			http.Error(w, "tenant required", http.StatusForbidden)
@@ -214,17 +254,126 @@ func startVASTBlockFixture(t fixtureTest) *vastBlockFixture {
 			http.NotFound(w, r)
 		}
 	}))
+	server.TLS = tlsConfig
+	server.StartTLS()
 	t.Cleanup(server.Close)
 	f.host = strings.TrimPrefix(server.URL, "https://")
 	f.caFile = filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(f.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+	if ca == nil {
+		ca = server.Certificate()
+	}
+	if err := os.WriteFile(f.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600); err != nil {
 		t.Fatalf("write fixture CA: %v", err)
 	}
 	return f
 }
 
+func startRotatingVASTBlockFixture(t fixtureTest) (fixture *vastBlockFixture, renew, rotate func()) {
+	t.Helper()
+	newKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatalf("generate fixture key: %v", err)
+		}
+		return key
+	}
+	now := time.Now()
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caKey := newKey()
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create fixture CA: %v", err)
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse fixture CA: %v", err)
+	}
+	newLeaf := func(serial int64, key *ecdsa.PrivateKey) *tls.Certificate {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
+		if err != nil {
+			t.Fatalf("create fixture leaf: %v", err)
+		}
+		return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	key := newKey()
+	original, renewed, rotated := newLeaf(2, key), newLeaf(3, key), newLeaf(4, newKey())
+	var active atomic.Pointer[tls.Certificate]
+	active.Store(original)
+	config := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*active.Load()}}, nil
+		},
+	}
+	fixture = startVASTBlockTLSFixture(t, config, ca)
+	return fixture, func() { active.Store(renewed) }, func() { active.Store(rotated) }
+}
+
 func (f *vastBlockFixture) setVolumes(response string) { f.volumes.Store(&response) }
 func (f *vastBlockFixture) setView(response string)    { f.view.Store(&response) }
+
+func TestVASTBlockTLSLeafKeyPin(t *testing.T) {
+	fixture, renew, rotate := startRotatingVASTBlockFixture(t)
+	csiResponse := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pvc-1@fixture"}}
+	secret := fullSecret()
+	secret.Data[secretKeyVastEndpoint] = []byte(fixture.host)
+	secret.Data[secretKeyVASTTenantID] = []byte("42")
+	p, vendor := newProvisioner(t, &fakeCSIClient{createResp: csiResponse}, secret)
+	if err := p.ConfigureBlockRecovery("be-001="+fixture.host, fixture.caFile); err != nil {
+		t.Fatal(err)
+	}
+	var identity v1alpha1.VASTBlockCreateIdentity
+	request := blockCreateReq()
+	request.SizeGiB = 1
+	request.checkpointVASTBlock = func(binding v1alpha1.VASTBlockCreateIdentity) error {
+		identity = binding
+		return nil
+	}
+	if _, err := p.CreateVolume(t.Context(), request); err != nil {
+		t.Fatalf("checkpoint original leaf key: %v", err)
+	}
+	deleteRequest := VendorDeleteVolumeRequest{
+		VendorVolumeID: "pvc-1@fixture", Provider: "vast", Tenant: "acme", VASTBlockCreate: &identity,
+	}
+	renew()
+	if found, err := p.lookupVASTBlock(t.Context(), &identity); !found || err != nil {
+		t.Fatalf("same-key renewal blocked lookup: found=%v err=%v", found, err)
+	}
+	if err := p.DeleteVolume(t.Context(), deleteRequest); err != nil || vendor.deleteReq == nil {
+		t.Fatalf("same-key renewal blocked pinned CSI delete: %v", err)
+	}
+	vendor.deleteReq = nil
+	dials, auth, gets := vendor.dials, fixture.authCalls.Load(), fixture.volumeGets.Load()
+	original := identity
+	rotate()
+	if found, err := p.lookupVASTBlock(t.Context(), &identity); found || err != errVASTRecoveryTLSKeyMismatch {
+		t.Fatalf("trusted new key did not return a sanitized lookup error: found=%v err=%v", found, err)
+	}
+	if err := p.DeleteVolume(t.Context(), deleteRequest); err != errVASTRecoveryTLSKeyMismatch {
+		t.Fatalf("trusted new key did not block pinned delete: %v", err)
+	}
+	if reason, message := deleteFailureCondition(errVASTRecoveryTLSKeyMismatch); reason != vastBlockTLSKeyMismatchReason || message != vastBlockTLSKeyMismatchMessage {
+		t.Fatal("pinned delete does not surface the key-mismatch diagnostic")
+	}
+	p.blockRecovery.roots = x509.NewCertPool()
+	if _, err := p.lookupVASTBlock(t.Context(), &identity); err == nil || err.Error() != "VMS connection or TLS identity verification failed" {
+		t.Fatalf("untrusted leaf did not retain the generic TLS error: %v", err)
+	}
+	if err := p.DeleteVolume(t.Context(), deleteRequest); err == nil || err.Error() != "VMS connection or TLS identity verification failed" {
+		t.Fatalf("untrusted leaf did not retain the generic pinned-delete error: %v", err)
+	}
+	if fixture.authCalls.Load() != auth || fixture.volumeGets.Load() != gets || vendor.dials != dials || vendor.deleteReq != nil || identity != original {
+		t.Fatal("a rejected TLS peer reached VMS authentication, CSI delete, or changed the recorded identity")
+	}
+}
 
 func TestVASTBlockLookup(t *testing.T) {
 	fixture := startVASTBlockFixture(t)

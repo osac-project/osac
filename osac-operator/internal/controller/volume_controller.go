@@ -202,6 +202,7 @@ type VolumeReconciler struct {
 	TiersClient        StorageTiersLister
 	BackendsClient     StorageBackendsClient
 	SecretsClient      VASTNFSSecretsClient
+	vastBlockNow       func() time.Time
 }
 
 // NewVolumeReconciler creates a new reconciler for Volume resources. The
@@ -495,56 +496,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	} else {
 		response, err := provisioner.CreateVolume(ctx, request)
 		if err != nil {
-			if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
-				// This attempt sent nothing, but a VAST NFS create only runs after its
-				// checkpoint, and an earlier attempt under that checkpoint may have
-				// reached VAST. Keep the recorded condition and retry.
-				log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
-				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-			}
-			if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
-				if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
-					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
-					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-				}
-				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-			}
-			if vastNFSConfig != nil {
-				if vastNFSCreateOutcomeUncertain(err) || errors.Is(err, ErrVendorCreateOutcomeUnknown) {
-					log.Info("VAST NFS create outcome is uncertain; retrying with the same volume identity",
-						"grpcCode", grpcstatus.Code(err).String())
-					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
-					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-				}
-				if vastNFSCreateOutcomeIsUnresolved(vol) {
-					log.Info("VAST NFS create remains unresolved after a retry")
-					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
-					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-				}
-				log.Info("VAST NFS create failed", "grpcCode", grpcstatus.Code(err).String())
-				vol.Status.Phase = v1alpha1.VolumePhaseFailed
-				now := metav1.Now()
-				vol.Status.StateTransitionTime = &now
-				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
-				return ctrl.Result{}, nil
-			}
-			log.Error(err, "vendor provisioning failed")
-			vol.Status.Phase = v1alpha1.VolumePhaseFailed
-			now := metav1.Now()
-			vol.Status.StateTransitionTime = &now
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProvisioningFailed", err.Error())
-			return ctrl.Result{}, nil
+			return handleNonBlockCreateError(ctx, vol, vastNFSConfig != nil, err), nil
 		}
 		resp = response
 	}
@@ -567,6 +519,9 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	}
 
 	vol.Status.VendorVolumeID = resp.VendorVolumeID
+	if provider == storageProviderVAST && request.Protocol == v1alpha1.VolumeProtocolBlock {
+		apimeta.RemoveStatusCondition(&vol.Status.Conditions, vastBlockUnresolvedCondition)
+	}
 	vol.Status.Protocol = v1alpha1.VolumeProtocol(resp.Protocol)
 	vol.Status.ProvisionedSizeGiB = vol.Spec.SizeGiB
 	vol.Status.Phase = v1alpha1.VolumePhaseReady
@@ -581,6 +536,60 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	)
 
 	return ctrl.Result{}, nil
+}
+
+func handleNonBlockCreateError(ctx context.Context, vol *v1alpha1.Volume, hasVASTNFSConfig bool, err error) ctrl.Result {
+	log := ctrllog.FromContext(ctx)
+	if hasVASTNFSConfig && errors.Is(err, ErrVendorControllerUnreachable) {
+		// This attempt sent nothing, but a VAST NFS create only runs after its
+		// checkpoint, and an earlier attempt under that checkpoint may have
+		// reached VAST. Keep the recorded condition and retry.
+		log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+	}
+	if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+		if hasVASTNFSConfig && vastNFSCreateOutcomeIsUnresolved(vol) {
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+				vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+		}
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+			vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+	}
+	if hasVASTNFSConfig {
+		if vastNFSCreateOutcomeUncertain(err) || errors.Is(err, ErrVendorCreateOutcomeUnknown) {
+			log.Info("VAST NFS create outcome is uncertain; retrying with the same volume identity",
+				"grpcCode", grpcstatus.Code(err).String())
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+				vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+		}
+		if vastNFSCreateOutcomeIsUnresolved(vol) {
+			log.Info("VAST NFS create remains unresolved after a retry")
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+				vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+		}
+		log.Info("VAST NFS create failed", "grpcCode", grpcstatus.Code(err).String())
+		vol.Status.Phase = v1alpha1.VolumePhaseFailed
+		now := metav1.Now()
+		vol.Status.StateTransitionTime = &now
+		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+			"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
+		return ctrl.Result{}
+	}
+	log.Error(err, "vendor provisioning failed")
+	vol.Status.Phase = v1alpha1.VolumePhaseFailed
+	now := metav1.Now()
+	vol.Status.StateTransitionTime = &now
+	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProvisioningFailed", err.Error())
+	return ctrl.Result{}
 }
 
 func (r *VolumeReconciler) failProvisioning(vol *v1alpha1.Volume, message string) (ctrl.Result, error) {
@@ -881,6 +890,9 @@ func deleteFailureCondition(err error) (reason, message string) {
 	}
 	if errors.Is(err, errVASTRecoveryUnbound) {
 		return "VASTBlockOwnershipUnknown", "The original VAST block backend is unverified. Confirm volume ownership before cleanup."
+	}
+	if errors.Is(err, errVASTRecoveryTLSKeyMismatch) {
+		return vastBlockTLSKeyMismatchReason, vastBlockTLSKeyMismatchMessage
 	}
 	return "VendorDeleteFailed", "Vendor volume deletion failed; see operator logs"
 }

@@ -38,6 +38,7 @@ import (
 	"time"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -120,6 +121,11 @@ func (r *VolumeReconciler) createVASTBlock(
 			"CSI create did not return a durable result. The operator will check the original VAST target read-only.")
 		return nil, requeue, nil
 	}
+	if errors.Is(err, errVASTBlockSecretMissing) && vol.Status.VASTBlockCreate == nil && vol.Status.VASTCreateBackendID == "" {
+		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "VASTBlockSecretMissing",
+			"Waiting for an eligible VAST block backend Secret for this volume.")
+		return nil, requeue, nil
+	}
 	if errors.Is(err, errVASTBlockPrepare) || errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
 		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "VASTBlockTargetNotReady", err.Error())
 		return nil, requeue, nil
@@ -134,6 +140,10 @@ func (r *VolumeReconciler) createVASTBlock(
 func (r *VolumeReconciler) checkpointVASTBlock(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus, identity v1alpha1.VASTBlockCreateIdentity) error {
 	checkpoint := vol.DeepCopy()
 	checkpoint.Status.VASTBlockCreate = &identity
+	// A pruned or otherwise unretained checkpoint could leave its condition
+	// behind. Start the clock with this checkpoint, before sending CSI create.
+	apimeta.RemoveStatusCondition(&checkpoint.Status.Conditions, vastBlockUnresolvedCondition)
+	setVASTBlockUnresolvedCondition(checkpoint, r.vastBlockTime(), false)
 	if err := r.updateStatusWithConflictRetry(ctx, checkpoint, observedStatus); err != nil {
 		return err
 	}
@@ -155,6 +165,8 @@ func (r *VolumeReconciler) reconcileVASTBlockLookup(ctx context.Context, vol *v1
 		if provisioner, ok := r.VendorProvisioners[storageProviderVAST].(*VastVendorProvisioner); ok && provisioner != nil {
 			found, err := provisioner.lookupVASTBlock(ctx, identity)
 			switch {
+			case errors.Is(err, errVASTRecoveryTLSKeyMismatch):
+				reason, message = vastBlockTLSKeyMismatchReason, vastBlockTLSKeyMismatchMessage
 			case err != nil:
 				message = fmt.Sprintf("VAST block lookup blocked: %s. Confirm the original backend, VMS route, trust and tenant access before recovery.", err)
 			case found:
@@ -167,22 +179,57 @@ func (r *VolumeReconciler) reconcileVASTBlockLookup(ctx context.Context, vol *v1
 		}
 	}
 	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
+	if identity != nil {
+		setVASTBlockUnresolvedCondition(vol, r.vastBlockTime(), reason == "VASTBlockPresenceVerified")
+	}
 	return ctrl.Result{RequeueAfter: vastBlockLookupInterval}
+}
+
+func (r *VolumeReconciler) vastBlockTime() time.Time {
+	if r.vastBlockNow != nil {
+		return r.vastBlockNow()
+	}
+	return time.Now()
+}
+
+// The condition stays True while CSI completion is unresolved. Updating its
+// reason preserves LastTransitionTime, including across deletion and restart.
+func setVASTBlockUnresolvedCondition(vol *v1alpha1.Volume, now time.Time, found bool) {
+	reason := "AwaitingCSIResult"
+	message := "The original VAST block create has no durable CSI result."
+	prior := apimeta.FindStatusCondition(vol.Status.Conditions, vastBlockUnresolvedCondition)
+	if !found && prior != nil && prior.Status == metav1.ConditionTrue && !prior.LastTransitionTime.IsZero() &&
+		now.Sub(prior.LastTransitionTime.Time) >= vastBlockInvestigationAfter {
+		reason = "ManualInvestigationRequired"
+		message = "The original VAST block create is still unverified. Investigate the original CSI controller and VMS target."
+	}
+	apimeta.SetStatusCondition(&vol.Status.Conditions, metav1.Condition{
+		Type: vastBlockUnresolvedCondition, Status: metav1.ConditionTrue, Reason: reason, Message: message,
+		LastTransitionTime: metav1.NewTime(now),
+	})
 }
 
 const (
 	vastBlockLookupTimeout  = 10 * time.Second
 	vastBlockLookupInterval = 30 * time.Second
 	vastVMSResponseLimit    = 256 * 1024
+	// Give the original request and a transient outage time to clear. This
+	// threshold is only for diagnostics and does not change the retry interval.
+	vastBlockInvestigationAfter    = time.Hour
+	vastBlockUnresolvedCondition   = "VASTBlockCreateUnresolved"
+	vastBlockTLSKeyMismatchReason  = "VASTBlockTLSKeyMismatch"
+	vastBlockTLSKeyMismatchMessage = "The verified VMS TLS leaf public key differs from the recorded key. Confirm the certificate change with the storage administrator."
 )
 
 var (
-	errVASTBlockPrepare     = errors.New("VAST block target verification before create failed")
-	errVASTRecoveryUnbound  = errors.New("original VAST block target was not verified")
-	errVASTRecoveryRoute    = errors.New("no approved VMS route matches the original backend and endpoint")
-	errVASTRecoveryInvalid  = errors.New("VMS returned an invalid or incomplete lookup result")
-	errVASTRecoveryMultiple = errors.New("VMS returned multiple matching records")
-	errVASTRecoveryIdentity = errors.New("VMS record does not match the original block target")
+	errVASTBlockPrepare           = errors.New("VAST block target verification before create failed")
+	errVASTBlockSecretMissing     = errors.New("no VAST block backend Secret matches the volume")
+	errVASTRecoveryUnbound        = errors.New("original VAST block target was not verified")
+	errVASTRecoveryRoute          = errors.New("no approved VMS route matches the original backend and endpoint")
+	errVASTRecoveryInvalid        = errors.New("VMS returned an invalid or incomplete lookup result")
+	errVASTRecoveryMultiple       = errors.New("VMS returned multiple matching records")
+	errVASTRecoveryIdentity       = errors.New("VMS record does not match the original block target")
+	errVASTRecoveryTLSKeyMismatch = errors.New("VMS TLS leaf public key does not match the recorded key")
 )
 
 // ConfigureBlockRecovery enables direct VMS access only for administrator-approved
@@ -278,7 +325,7 @@ func (v *vastBlockVMS) session(ctx context.Context, identity *v1alpha1.VASTBlock
 				s.keyMu.Lock()
 				defer s.keyMu.Unlock()
 				if s.key != "" && s.key != key {
-					return errVASTRecoveryIdentity
+					return errVASTRecoveryTLSKeyMismatch
 				}
 				s.key = key
 				return nil
@@ -330,6 +377,9 @@ func (s *vastVMSSession) request(ctx context.Context, method, path string, body 
 	response, err := s.client.Do(req)
 	if err != nil {
 		// Do not propagate URLs, TLS peer details or remote error bodies.
+		if errors.Is(err, errVASTRecoveryTLSKeyMismatch) {
+			return errVASTRecoveryTLSKeyMismatch
+		}
 		return errors.New("VMS connection or TLS identity verification failed")
 	}
 	defer func() { _ = response.Body.Close() }()

@@ -168,6 +168,10 @@ with multiple associations is ambiguous. An older checkpoint with only the
 backend ID keeps the create and deletion guard. Cleanup of an older block
 Volume requires evidence of its original backend binding.
 
+Before the checkpoint, `VASTBlockSecretMissing` means the Volume is waiting
+for an eligible backend Secret and will retry every 30 seconds. Multiple
+matches and invalid Secret data fail provisioning.
+
 To enable direct VMS lookup for a backend, set
 `OSAC_VAST_BLOCK_RECOVERY_ROUTES` in the operator's existing configuration
 Secret to comma-separated `backend-id=host[:port]` entries. Use the VMS
@@ -193,6 +197,21 @@ bound tenant. The Volume keeps its finalizer and its CSI handle stays unset
 while the original create outcome is uncertain. An empty or incomplete
 lookup also retains the finalizer. Volumes created without a verified VMS
 target require manual investigation if their create outcome is uncertain.
+
+`VASTBlockCreateUnresolved` records when the operator checkpointed the create.
+For existing full checkpoints without that condition, the clock starts on the
+first lookup reconcile. Once one hour has elapsed, a lookup that cannot verify
+exact presence sets its reason to `ManualInvestigationRequired`. This
+allows time for the original request and temporary outages to clear. The
+threshold only changes the diagnostic. Retries continue every 30 seconds, and
+exact presence remains visible through `VASTBlockPresenceVerified`.
+
+For read-only triage, inspect the Volume conditions and correlate the original
+request with the CSI controller's logs and approved VMS inventory. A
+`VASTBlockTLSKeyMismatch` during lookup or pinned deletion means the trusted
+leaf presented a different public key. Ask the storage administrator to
+confirm the certificate change and original binding. Renewal with the same
+key remains valid. Keep Volume status and finalizers intact during triage.
 
 ### Namespaces
 

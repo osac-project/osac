@@ -631,7 +631,7 @@ func (p *VastVendorProvisioner) readBlockCreds(ctx context.Context, tenant, back
 		match = secret
 	}
 	if match == nil {
-		return tenantCreds{}, errors.New("no VAST block backend Secret matches the volume")
+		return tenantCreds{}, errVASTBlockSecretMissing
 	}
 	creds, err := readVASTSecret(match, v1alpha1.VolumeProtocolBlock)
 	if err != nil {

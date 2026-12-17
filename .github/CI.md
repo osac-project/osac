@@ -129,11 +129,17 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
 
 ## Which tests a directory needs
 
-A change under a directory runs the parts below, and a part that applies has to pass before `CI` does: there is no way
-to merge around it (only an organization admin bypassing the rule). Everything else shows as skipped inside the run. Every
-change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filters/ci-filters.yml` are the source.
+A change under a directory runs the required `CI` checks below; entries marked advisory report results without affecting
+`CI`. There is no way to merge around a required part that applies (only an organization admin bypassing the rule).
+Everything else shows as skipped inside the run. Every change also runs `pre-commit` and `dependency-review`.
+`ci-tests.yml` and `filters/ci-filters.yml` are the source.
+Proto changes also get report-only public API compatibility checking against
+the event's base SHA; CSI changes get the documented `make test` target as a
+path-scoped advisory test. Both stay outside the required `CI` dependency
+list. See the [advisory API and CSI guide](../docs/testing/advisory-api-csi.md)
+for scope, pins and local commands.
 
-| Directory | Required parts of `CI` |
+| Directory | `CI` checks (items marked advisory are non-blocking) |
 |---|---|
 | `fulfillment-service/` | Go and proto checks, Python checks, unit tests, integration test, Helm chart lint |
 | `osac-operator/` | unit tests and image build, integration test, Helm chart lint and CRD sync |
@@ -142,8 +148,8 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
 | `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
-| `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
-| `proto/` | generated-code check, and the tests of the components that use it |
+| `osac-csi-driver/` | Helm chart lint and Ginkgo suite; advisory `make -C osac-csi-driver test` |
+| `proto/` | generated-code check and consumer tests; advisory public API compatibility check |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
 | `tests/e2e/` and the E2E workflows | the `E2E` suites the change affects (`e2e-policy.yml`) |
 

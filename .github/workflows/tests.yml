@@ -18,7 +18,7 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          Which tests: go-unit, go-make-test, caas-unit, ui-unit, metering-contract, it-caas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
           helm-unit, python-unit or it-osac-installer-preflight-helm3/-helm322/-helm4
@@ -26,7 +26,7 @@ on:  # yamllint disable-line rule:truthy
         required: true
         type: string
       dir:
-        description: Directory of the module (go-unit only)
+        description: Directory of the module (go-unit and go-make-test)
         required: false
         type: string
         default: ""
@@ -73,6 +73,11 @@ on:  # yamllint disable-line rule:truthy
         required: false
         type: number
         default: 360
+      advisory:
+        description: Let this job report failure without failing its calling workflow
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +87,7 @@ jobs:
     name: "${{ inputs.dir || inputs.kind }}${{ inputs.fulfillment_group && format('-group-{0}', inputs.fulfillment_group) || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout }}
+    continue-on-error: ${{ inputs.advisory }}
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
     steps:
@@ -116,12 +122,12 @@ jobs:
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: inputs.kind == 'go-unit'
+        if: inputs.kind == 'go-unit' || inputs.kind == 'go-make-test'
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-go
-        if: inputs.kind == 'go-unit'
+        if: inputs.kind == 'go-unit' || inputs.kind == 'go-make-test'
         with:
           working-directory: ${{ inputs.dir }}
       - working-directory: ${{ inputs.dir }}
@@ -139,6 +145,43 @@ jobs:
           read -r -a args <<<"${COMMAND}"
           # Bound the runner even when leaked child processes keep test output pipes open.
           timeout --kill-after=30s 1h "${args[@]}"
+      - name: Run advisory CSI Make target
+        id: csi-make-test
+        if: inputs.kind == 'go-make-test'
+        working-directory: ${{ inputs.dir }}
+        run: |
+          started=$SECONDS
+          set +e
+          timeout --signal=TERM --kill-after=30s 90m make test
+          status=$?
+          echo "duration=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
+          if [[ "$status" == 124 || "$status" == 137 ]]; then
+            echo "result=timeout" >> "$GITHUB_OUTPUT"
+          elif [[ "$status" == 0 ]]; then
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      - name: Summarize advisory CSI Make target
+        if: always() && inputs.kind == 'go-make-test'
+        env:
+          RESULT: ${{ steps.csi-make-test.outcome }}
+          COMMAND_RESULT: ${{ steps.csi-make-test.outputs.result }}
+          DURATION: ${{ steps.csi-make-test.outputs.duration }}
+        run: |
+          if [[ "${COMMAND_RESULT}" == "success" && "${RESULT}" == "success" ]]; then
+            echo "**Advisory CSI make test: CLEAN** (${DURATION}s)" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${COMMAND_RESULT}" == "timeout" ]]; then
+            echo "**Advisory CSI make test: INCOMPLETE** — the bounded make target reached its 90-minute deadline (${DURATION:-unknown}s). This does not gate CI." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=advisory-csi-make-test::INCOMPLETE: make test reached its 90-minute deadline."
+          elif [[ "${RESULT}" == "failure" ]]; then
+            echo "**Advisory CSI make test: FAILURE** (${DURATION:-unknown}s); inspect the test log. This does not gate CI." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=advisory-csi-make-test::make test failed; advisory only."
+          else
+            echo "**Advisory CSI make test: INCOMPLETE** (result: ${RESULT:-unknown}); inspect setup logs. This does not gate CI." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=advisory-csi-make-test::INCOMPLETE; inspect setup logs."
+          fi
       # --- generated metering contract and the published-schema release gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'metering-contract'

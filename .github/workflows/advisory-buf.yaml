@@ -1,0 +1,40 @@
+name: Advisory public API
+
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+
+permissions:
+  contents: read  # checkout only
+
+jobs:
+  advisory-public-api-breaking:
+    name: Advisory public API compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+    - id: checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Buf
+      id: buf
+      uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3  # v1
+      with:
+        version: '1.50.0'
+        setup_only: true
+    - name: Compare public API to the event base SHA
+      if: always()
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+        BUF_SETUP_RESULT: ${{ steps.buf.outcome }}
+      run: |
+        set -uo pipefail
+        if [[ "${CHECKOUT_RESULT}" != success || "${BUF_SETUP_RESULT}" != success ]]; then
+          echo "**State: INCOMPLETE** — checkout or Buf setup did not complete." >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=advisory-buf-breaking::INCOMPLETE: checkout or Buf setup failed."
+          exit 0
+        fi
+        bash tools/advisory-buf-breaking.sh "${BASE_SHA}"

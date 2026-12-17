@@ -9,7 +9,9 @@
 # id              the suite's name, shown as the job name
 # group           unit | integration
 # kind            which steps of tests.yml run
-# dir/cmd         go-unit only: the module and the command run in it
+# dir             go-unit/go-make-test: module working directory
+# cmd             go-unit only: the command run in it
+# advisory        true: surface the result while excluding it from the caller's merge decision
 # timeout         minutes before the job is cancelled (default 360)
 # pr_repetitions  pull requests only: parallel repetitions of the suite (default 1). Other callers keep one execution.
 # fulfillment_group_count  Fulfillment only: area groups per execution, each running discovery independently.
@@ -39,6 +41,16 @@
   dir: osac-csi-driver
   cmd: ginkgo run -r .
   filters: [code, unit-tests-osac-csi-driver]
+# Exercise the component's documented Make target during the advisory rollout.
+# The existing Ginkgo suite remains the required test; this entry is surfaced
+# in the same path-scoped matrix but does not affect the aggregate CI result.
+- id: Advisory make test (osac-csi-driver)
+  group: unit
+  kind: go-make-test
+  dir: osac-csi-driver
+  timeout: 120  # Leaves a 30-minute summary/cleanup margin after the bounded make target.
+  filters: [code, unit-tests-osac-csi-driver]
+  advisory: true
 - id: Unit tests (osac-metering/adapters)
   group: unit
   kind: go-unit

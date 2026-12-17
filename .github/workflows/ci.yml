@@ -13,8 +13,7 @@ name: CI
 # (helm-lint.yaml, build-image.yaml, ...); the unit and integration tests are selected from .github/ci-tests.yml.
 # BMF uses a separate matrix so its inventory suites can share an image build. Reusable workflows hold no path gating.
 # To add a check, create or extend its workflow, add a filter to ci-filters.yml,
-# and add a job here and to
-# the `needs` of `CI`.
+# and add a job here. Required jobs go in the `needs` of `CI`.
 #
 # E2E is a separate required check, `E2E`, handled by e2e-pr.yml (pull
 # requests) and e2e-queue.yml (merge queue). It starts after this workflow has
@@ -44,12 +43,13 @@ jobs:
       checks: read  # the E2E check of the pull request, for a fast track
     outputs:
       # The filters that matched, as |name|name|. CI wiring changes enable all
-      # except proto-check unless it matched; the emergency override enables
+      # except the proto checks unless they matched; the emergency override enables
       # every filter. Tested with contains(changed, '|name|'). A fast-tracked pull request needs no check: nothing matched
       # (the emergency override wins: with CI_GATING_ENABLED == 'false' every check runs, fast-tracked or not).
       changed: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '||' || steps.pick.outputs.changed }}
       # The selected unit and integration test runs, as a JSON matrix (see .github/ci-tests.yml).
       tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.tests }}
+      advisory_tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.advisory_tests }}
       bmf_tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.bmf_tests }}
       # "login: reason" when a member of the fast-track team skipped every test of this pull request (osac-ci docs/CALLERS.md).
       fast-track: ${{ steps.fast.outputs.detail }}
@@ -76,9 +76,15 @@ jobs:
           set -euo pipefail
           if [[ "${GATING_OFF}" == "true" ]] || jq -e 'index("ci-config")' <<<"${MATCHED}" >/dev/null; then
             names=$(grep -oE '^[A-Za-z0-9_-]+:' .github/filters/ci-filters.yml | tr -d ':' | paste -sd'|')
-            # CI-only changes do not need proto generation; keep emergency run-all.
-            if [[ "${GATING_OFF}" != "true" ]] && ! jq -e 'index("proto-check")' <<<"${MATCHED}" >/dev/null; then
-              names=$(jq -Rr 'split("|") | map(select(. != "proto-check")) | join("|")' <<<"${names}")
+            # CI-only changes do not need proto generation or compatibility checks.
+            if [[ "${GATING_OFF}" != "true" ]]; then
+              names=$(jq -Rr --argjson matched "${MATCHED}" '
+                split("|")
+                | map(. as $name | select(
+                    ($name != "proto-check" and $name != "advisory-buf") or ($matched | index($name))
+                  ))
+                | join("|")
+              ' <<<"${names}")
             fi
           else
             names=$(jq -r 'join("|")' <<<"${MATCHED}")
@@ -110,7 +116,11 @@ jobs:
                 else . end ]')
           jq -r '
             def bmf: .kind == "it-bare-metal-fulfillment-operator";
-            {tests: map(select(bmf | not)), bmf_tests: map(select(bmf))}
+            {
+              tests: map(select((bmf | not) and .advisory != true)),
+              advisory_tests: map(select(.advisory == true)),
+              bmf_tests: map(select(bmf and .advisory != true))
+            }
             | to_entries[] | "\(.key)=\(.value | tojson)"
           ' <<< "$tests" >> "$GITHUB_OUTPUT"
           echo "Tests that run: $(jq -r 'map(.id) | join(", ") | if . == "" then "none" else . end' <<<"${tests}")" >> "$GITHUB_STEP_SUMMARY"
@@ -186,6 +196,14 @@ jobs:
     uses: ./.github/workflows/helm-lint.yaml
     with:
       changed: ${{ needs.plan.outputs.changed }}
+
+  advisory-buf:
+    name: Advisory public API
+    needs: plan
+    if: contains(needs.plan.outputs.changed, '|proto-check|') || contains(needs.plan.outputs.changed, '|advisory-buf|')
+    permissions:
+      contents: read  # checkout and Git base comparison
+    uses: ./.github/workflows/advisory-buf.yaml
 
   # The two image workflows also build and push images on main. Called from
   # here they run the unit tests and a build that is not pushed. The called
@@ -263,6 +281,23 @@ jobs:
       extra_values: ${{ matrix.extra_values || '' }}
       test_suites: ${{ matrix.test_suites || '' }}
       ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
+
+  advisory-tests:
+    name: ${{ matrix.id }}
+    needs: plan
+    if: needs.plan.outputs.advisory_tests != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.advisory_tests) }}
+    permissions:
+      contents: read  # checkout only
+    uses: ./.github/workflows/tests.yml
+    with:
+      kind: ${{ matrix.kind }}
+      dir: ${{ matrix.dir || '' }}
+      timeout: ${{ matrix.timeout || 360 }}
+      advisory: true
 
   bmf-tests:
     name: ${{ matrix.id }}

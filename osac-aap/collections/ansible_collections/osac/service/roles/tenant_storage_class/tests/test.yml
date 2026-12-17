@@ -248,13 +248,6 @@
     aap_test_root: "{{ (playbook_dir ~ '/../../../../../../../') | realpath }}"
     # The child playbook runs from aap_test_root and must load the mock first.
     synthetic_k8s_test_collections_path: tests/mocks/collections:collections:vendor
-    registered_vm_status:
-      tenantReference:
-        name: tenant-acme
-        namespace: default
-      conditions:
-        - type: DiskRegistrationReady
-          status: "True"
 
   tasks:
     - name: Run CSP-filtered multi-disk and playbook pre_tasks validation
@@ -314,7 +307,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
-                        "status": registered_vm_status,
+                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -364,7 +357,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
-                        "status": registered_vm_status,
+                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -415,7 +408,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
-                        "status": registered_vm_status,
+                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -467,7 +460,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
-                        "status": registered_vm_status,
+                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -518,7 +511,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
-                        "status": registered_vm_status,
+                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},

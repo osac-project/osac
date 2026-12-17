@@ -165,6 +165,11 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="additionalDisks is immutable"
 	AdditionalDisks []DiskSpec `json:"additionalDisks,omitempty"`
 
+	// DiskVolumeIDs maps stable disk keys to their returned Fulfillment Volume IDs.
+	// Keys are boot and disk-N.
+	// +kubebuilder:validation:Optional
+	DiskVolumeIDs map[string]string `json:"diskVolumeIDs,omitempty"`
+
 	// Gpu defines GPU passthrough configuration resolved from the InstanceType.
 	// +kubebuilder:validation:Optional
 	Gpu *GpuSpec `json:"gpu,omitempty"`
@@ -250,10 +255,6 @@ const (
 	// ComputeInstanceConditionReady means the compute instance is ready (KubeVirt VM readiness reflected on the CR).
 	ComputeInstanceConditionReady ComputeInstanceConditionType = "Ready"
 
-	// ComputeInstanceConditionDiskRegistrationReady is set by Fulfillment after
-	// it confirms the disk routes and publishes the direct-driver Volume IDs.
-	ComputeInstanceConditionDiskRegistrationReady ComputeInstanceConditionType = "DiskRegistrationReady"
-
 	// ComputeInstanceConditionRestartInProgress indicates a restart is in progress
 	ComputeInstanceConditionRestartInProgress ComputeInstanceConditionType = "RestartInProgress"
 
@@ -314,26 +315,8 @@ type ComputeInstanceProvisioningFailure struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
-// ComputeInstanceVolumeStatus describes the selected storage for a VM disk.
-type ComputeInstanceVolumeStatus struct {
-	// DiskKey is boot for the boot disk or disk-N for an additional disk.
-	// +kubebuilder:validation:Pattern=`^(boot|disk-[1-9][0-9]*)$`
-	DiskKey      string `json:"diskKey"`
-	StorageClass string `json:"storageClass"`
-	Provisioner  string `json:"provisioner"`
-	// VolumeID is the Fulfillment Volume ID once registration is known.
-	VolumeID string `json:"volumeID,omitempty"`
-}
-
-const OSACCSIProvisioner = "csi.osac.openshift.io"
-
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {
-	// Volumes describes the selected storage and registration of each disk.
-	// +listType=map
-	// +listMapKey=diskKey
-	Volumes []ComputeInstanceVolumeStatus `json:"volumes,omitempty"`
-
 	// LastProvisioningFailure retains the latest failure until success, deletion or a new configuration.
 	// +kubebuilder:validation:Optional
 	LastProvisioningFailure *ComputeInstanceProvisioningFailure `json:"lastProvisioningFailure,omitempty"`
@@ -403,12 +386,6 @@ type ComputeInstanceStatus struct {
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Format=date-time
 	RunningConfigSince *metav1.Time `json:"runningConfigSince,omitempty"`
-
-	// StoragePreparationConfigVersion records the desiredConfigVersion used by
-	// the latest prepare-storage attempt. A spec change allows a failed attempt
-	// to run again while the disks still need StorageClasses.
-	// +kubebuilder:validation:Optional
-	StoragePreparationConfigVersion string `json:"storagePreparationConfigVersion,omitempty"`
 
 	// ProvisionConfigVersion is the desiredConfigVersion the latest provision
 	// attempt ran with. The configuration is applied when the provision entry

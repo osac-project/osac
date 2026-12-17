@@ -51,11 +51,21 @@ func IsComputeInstanceVolumeInventory(
 	if !found || !diskRegistrationRequestMatches(volume, candidate.request) {
 		return false, nil
 	}
-	registrations, volumes, err := indexDiskRegistrationState(parent, prepared)
+	registrations, err := diskRegistrationByKey(parent.GetStatus().GetVolumeRegistration())
 	if err != nil {
 		return false, err
 	}
+	volumes, err := diskVolumesByKey(parent.GetStatus().GetVolumes())
+	if err != nil {
+		return false, err
+	}
+	if err := validateDiskRegistrationKeys(parent, prepared, registrations, volumes); err != nil {
+		return false, err
+	}
 	mapping := volumes[diskKey]
+	if mapping != nil && mapping.GetVolumeId() == "" {
+		return false, fmt.Errorf("disk inventory has an empty persisted Volume ID")
+	}
 	if mapping != nil && volume.GetId() == "" {
 		return false, nil
 	}

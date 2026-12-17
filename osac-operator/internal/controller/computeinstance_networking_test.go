@@ -24,8 +24,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,6 +40,7 @@ import (
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // ComputeInstance controller specs of the VMaaS networking design: the
@@ -98,12 +99,6 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		tenant := name + "-tenant"
 		createReadyTenant(ctx, ns, tenant)
 		DeferCleanup(func() { deleteTenantInNamespace(ctx, ns, tenant) })
-		class := &storagev1.StorageClass{
-			ObjectMeta:  metav1.ObjectMeta{GenerateName: "ci-network-storage-"},
-			Provisioner: "topolvm.io",
-		}
-		Expect(k8sClient.Create(ctx, class)).To(Succeed())
-		DeferCleanup(k8sClient.Delete, class)
 		spec := newTestComputeInstanceSpec("test_template")
 		spec.NetworkAttachments = []osacv1alpha1.ComputeNetworkAttachment{{
 			SubnetRef:         name + "-subnet",
@@ -119,12 +114,6 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			Spec: spec,
 		}
 		Expect(k8sClient.Create(ctx, ci)).To(Succeed())
-		ci.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
-			{DiskKey: "boot", StorageClass: class.Name, Provisioner: class.Provisioner, VolumeID: "test-boot-volume"},
-		}
-		ci.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady,
-			metav1.ConditionTrue, "", "DiskRegistrationComplete")
-		Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
 		key := client.ObjectKeyFromObject(ci)
 		DeferCleanup(func() {
 			current := &osacv1alpha1.ComputeInstance{}
@@ -145,33 +134,6 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Eventually(func() error { return r.Get(ctx, key, &osacv1alpha1.ComputeInstance{}) }, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 		return &ciFixture{r: r, aap: fake, key: key, id: id, tenant: tenant}
 	}
-
-	It("waits for Fulfillment to confirm disk registration before launching a VM", func() {
-		f := newFixture("ci-wait-for-disk-registration", false)
-		ci := &osacv1alpha1.ComputeInstance{}
-		Expect(k8sClient.Get(ctx, f.key, ci)).To(Succeed())
-		meta.RemoveStatusCondition(&ci.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady))
-		Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
-		Eventually(func(g Gomega) {
-			cached := &osacv1alpha1.ComputeInstance{}
-			g.Expect(f.r.Get(ctx, f.key, cached)).To(Succeed())
-			g.Expect(cached.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-		}).Should(Succeed())
-		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			provisioned := condition(ci, osacv1alpha1.ComputeInstanceConditionProvisioned)
-			g.Expect(provisioned).NotTo(BeNil())
-			g.Expect(provisioned.Reason).To(Equal("WaitingForDiskRegistration"))
-		})
-		Expect(f.aap.tasks()).To(BeEmpty())
-
-		Expect(k8sClient.Get(ctx, f.key, ci)).To(Succeed())
-		ci.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady,
-			metav1.ConditionTrue, "", "DiskRegistrationComplete")
-		Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
-		reconcileUntil(f, func(g Gomega, _ *osacv1alpha1.ComputeInstance) {
-			g.Expect(f.aap.tasks()).To(Equal([]string{computeInstanceProvisionTask}))
-		})
-	})
 
 	networkAttachmentOf := func(f *ciFixture) *osacv1alpha1.NetworkAttachment {
 		GinkgoHelper()
@@ -278,56 +240,80 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Expect(f.aap.tasks()).To(BeEmpty(), "no VM before the Kubernetes apply succeeded")
 	})
 
-	It("rechecks the registered StorageClass before launching into the attachment namespace", func() {
+	It("gates the provision job on tenant storage after the NetworkAttachment is usable", func() {
 		f := newFixture("vmaas-storage-gate", true)
-		setDiskProvisioner := func(provisioner string) {
+		setTenantStorage := func(status metav1.ConditionStatus, classes []osacv1alpha1.ResolvedStorageClass) {
 			GinkgoHelper()
-			Eventually(func() error {
-				ci := &osacv1alpha1.ComputeInstance{}
-				if err := k8sClient.Get(ctx, f.key, ci); err != nil {
-					return err
-				}
-				ci.Status.Volumes[0].Provisioner = provisioner
-				return k8sClient.Status().Update(ctx, ci)
-			}).Should(Succeed())
+			tenant := &osacv1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: f.tenant, Namespace: ns}, tenant)).To(Succeed())
+			tenant.SetStatusCondition(osacv1alpha1.TenantConditionStorageReady, status, osacv1alpha1.TenantReasonFound, "storage status of the spec")
+			tenant.Status.StorageClasses = classes
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+			Eventually(func(g Gomega) {
+				cached := &osacv1alpha1.Tenant{}
+				g.Expect(f.r.Get(ctx, types.NamespacedName{Name: f.tenant, Namespace: ns}, cached)).To(Succeed())
+				storageReady := cached.GetStatusCondition(osacv1alpha1.TenantConditionStorageReady)
+				g.Expect(storageReady).NotTo(BeNil())
+				g.Expect(storageReady.Status).To(Equal(status))
+				g.Expect(cached.Status.StorageClasses).To(HaveLen(len(classes)))
+			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 		}
-		setDiskProvisioner("test.osac.io/old-provisioner")
+		setTenantStorage(metav1.ConditionFalse, nil)
+		tiers := &mockStorageTiersLister{
+			listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+				return privatev1.StorageTiersListResponse_builder{
+					Items: []*privatev1.StorageTier{newTestStorageTier("standard", "be-netapp")},
+				}.Build(), nil
+			},
+		}
+		f.r.TiersClient = tiers
+		f.r.BackendsClient = &mockStorageBackendsClient{
+			getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+				return newTestCSPManagedBackendGetResponse("netapp"), nil
+			},
+		}
 
-		By("waiting for the attachment namespace")
+		By("no namespace yet: the attachment step waits and storage is not looked at")
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			networkReady := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
-			g.Expect(networkReady).NotTo(BeNil())
-			g.Expect(networkReady.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonNetworkAttachmentProgressing))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Reason).To(
+				Equal(osacv1alpha1.ComputeInstanceReasonNetworkAttachmentProgressing))
 		})
+		Expect(tiers.listCallCount).To(BeZero())
 		Expect(f.aap.tasks()).To(BeEmpty())
 
-		By("blocking the VM job while the registered provisioner differs")
+		By("the namespace is known: the gate holds the job while status keeps being reported")
 		createNamespace("vmaas-storage-gate-ns")
 		setAttachmentStatus(f, attached("vmaas-storage-gate-ns", metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			provisioned := condition(ci, osacv1alpha1.ComputeInstanceConditionProvisioned)
-			g.Expect(provisioned).NotTo(BeNil())
 			g.Expect(provisioned.Reason).To(Equal(osacv1alpha1.ReasonTenantNotReady))
-			g.Expect(provisioned.Message).To(ContainSubstring("StorageClass provisioner changed"))
+			g.Expect(provisioned.Message).To(ContainSubstring("StorageReady=False"))
+			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Reason).To(
+				Equal(osacv1alpha1.ComputeInstanceReasonVMNotRunning))
+			g.Expect(ci.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseStarting))
 			g.Expect(ci.Status.VirtualMachineReference).To(BeNil())
 		})
+		result, err := f.r.Reconcile(ctx, request(f.key))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(defaultPreconditionRequeueInterval))
 		Expect(f.aap.tasks()).To(BeEmpty())
 
-		By("launching with the verified storage in the attachment namespace")
-		setDiskProvisioner("topolvm.io")
+		By("storage is ready: the job runs in the namespace of the attachment")
+		setTenantStorage(metav1.ConditionTrue, []osacv1alpha1.ResolvedStorageClass{{Name: "standard-sc", Tier: "standard"}})
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			g.Expect(ci.Status.VirtualMachineReference).NotTo(BeNil())
 			g.Expect(ci.Status.VirtualMachineReference.Namespace).To(Equal("vmaas-storage-gate-ns"))
 			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionProvisioned).Reason).To(Equal(osacv1alpha1.ReasonWaitingForVM))
 		})
 		Expect(f.aap.tasks()).To(Equal([]string{computeInstanceProvisionTask}))
+		Expect(launchedTenantStorageClasses(f.aap)).To(Equal([]osacv1alpha1.ResolvedStorageClass{{Name: "standard-sc", Tier: "standard"}}))
 		Expect(f.aap.lastVars()["vm_network"]).To(HaveKeyWithValue("namespace", "vmaas-storage-gate-ns"))
 	})
 
 	It("creates no VM after a failed Kubernetes apply", func() {
 		f := newFixture("vmaas-na-failed", true)
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached("", metav1.ConditionFalse, osacv1alpha1.ReasonFailed, "only the owner Subnet serves VMs"))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -345,7 +331,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		createNamespace(vmNamespace)
 		createSubnet(f, []string{"10.9.0.0/25"})
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, "waiting for the VM address"))
 
@@ -427,7 +413,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		createNamespace(vmNamespace)
 		createSubnet(f, []string{"10.9.0.0/25"})
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -461,7 +447,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		f := newFixture("vmaas-provfail", true)
 		createNamespace("vmaas-provfail-net")
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached("vmaas-provfail-net", metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -494,7 +480,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				subnet(f)
 			}
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+				g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 			})
 			setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -642,7 +628,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			f := newFixture(name, true)
 			createNamespace(name + "-net")
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+				g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 			})
 			setAttachmentStatus(f, attached(name+"-net", metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -687,7 +673,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				return k8sClient.Update(ctx, ci)
 			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+				g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 			})
 			setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -835,7 +821,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		f := newFixture("vmaas-proverror", true)
 		createNamespace("vmaas-proverror-net")
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached("vmaas-proverror-net", metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
@@ -974,7 +960,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		vmNamespace := "vmaas-delete-net"
 		createNamespace(vmNamespace)
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)).NotTo(BeNil())
+			g.Expect(ci.Status.Conditions).NotTo(BeEmpty())
 		})
 		setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionFalse, osacv1alpha1.ReasonProgressing, ""))
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {

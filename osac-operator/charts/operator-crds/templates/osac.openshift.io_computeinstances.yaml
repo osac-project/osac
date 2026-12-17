@@ -116,6 +116,13 @@ spec:
                 x-kubernetes-validations:
                 - message: bootDisk is immutable
                   rule: self == oldSelf
+              diskVolumeIDs:
+                additionalProperties:
+                  type: string
+                description: |-
+                  DiskVolumeIDs maps stable disk keys to their returned Fulfillment Volume IDs.
+                  Keys are boot and disk-N.
+                type: object
               gpu:
                 description: Gpu defines GPU passthrough configuration resolved from
                   the InstanceType.
@@ -665,12 +672,6 @@ spec:
                   cores and memory hash to the same version, and a resize between them must still
                   move RunningConfigSince.
                 type: string
-              storagePreparationConfigVersion:
-                description: |-
-                  StoragePreparationConfigVersion records the desiredConfigVersion used by
-                  the latest prepare-storage attempt. A spec change allows a failed attempt
-                  to run again while the disks still need StorageClasses.
-                type: string
               tenantReference:
                 description: Reference to the tenant that contains the ComputeInstance
                   resources
@@ -698,35 +699,6 @@ spec:
                 - kubeVirtVirtualMachineName
                 - namespace
                 type: object
-              volumes:
-                description: Volumes describes the selected storage and registration
-                  of each disk.
-                items:
-                  description: ComputeInstanceVolumeStatus describes the selected
-                    storage for a VM disk.
-                  properties:
-                    diskKey:
-                      description: DiskKey is boot for the boot disk or disk-N for
-                        an additional disk.
-                      pattern: ^(boot|disk-[1-9][0-9]*)$
-                      type: string
-                    provisioner:
-                      type: string
-                    storageClass:
-                      type: string
-                    volumeID:
-                      description: VolumeID is the Fulfillment Volume ID once registration
-                        is known.
-                      type: string
-                  required:
-                  - diskKey
-                  - provisioner
-                  - storageClass
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - diskKey
-                x-kubernetes-list-type: map
             type: object
         required:
         - spec

@@ -132,63 +132,6 @@ func syncComputeInstanceUpdate(ctx context.Context, obj *ckv1alpha1.ComputeInsta
 	syncCILastRestartedAt(obj, remote)
 	syncCIRunningInstanceType(obj, remote)
 	syncCIProvisioningFailure(obj, remote)
-	return syncComputeInstanceVolumes(obj, remote)
-}
-
-func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) error {
-	if len(obj.Status.Volumes) == 0 {
-		return nil
-	}
-	status := remote.GetStatus()
-	volumes := status.GetVolumes()
-	byKey := make(map[string]*privatev1.ComputeInstanceVolume, len(volumes))
-	volumeOwners := make(map[string]string, len(volumes))
-	for _, volume := range volumes {
-		byKey[volume.GetDiskKey()] = volume
-		if id := volume.GetVolumeId(); id != "" {
-			volumeOwners[id] = volume.GetDiskKey()
-		}
-	}
-	registrationReady := obj.IsStatusConditionTrue(ckv1alpha1.ComputeInstanceConditionDiskRegistrationReady)
-	for _, disk := range obj.Status.Volumes {
-		key := disk.DiskKey
-		if disk.StorageClass == "" || disk.Provisioner == "" {
-			return fmt.Errorf("disk %q requires a StorageClass and provisioner", key)
-		}
-		volume := byKey[key]
-		if volume == nil {
-			volume = privatev1.ComputeInstanceVolume_builder{
-				DiskKey: key, StorageClass: disk.StorageClass, Provisioner: disk.Provisioner,
-			}.Build()
-			volumes = append(volumes, volume)
-		}
-		if err := syncComputeInstanceVolume(volume, disk, registrationReady, volumeOwners); err != nil {
-			return err
-		}
-	}
-	status.SetVolumes(volumes)
-	return nil
-}
-
-func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv1alpha1.ComputeInstanceVolumeStatus,
-	registrationReady bool, volumeOwners map[string]string) error {
-	key := disk.DiskKey
-	if volume.GetStorageClass() != disk.StorageClass || volume.GetProvisioner() != disk.Provisioner {
-		return fmt.Errorf("disk %q already has a different StorageClass or provisioner", key)
-	}
-	if id := disk.VolumeID; id != "" {
-		// Fulfillment already owns the record for direct-driver disks. Only IDs
-		// observed from OSAC CSI may populate an entry through feedback.
-		csi := registrationReady && disk.Provisioner == ckv1alpha1.OSACCSIProvisioner
-		if existing := volume.GetVolumeId(); existing != id && (existing != "" || !csi) {
-			return fmt.Errorf("disk %q does not match its Volume ID in Fulfillment", key)
-		}
-		if owner := volumeOwners[id]; owner != "" && owner != key {
-			return fmt.Errorf("disk %q has the same Volume ID as disk %q", key, owner)
-		}
-		volume.SetVolumeId(id)
-		volumeOwners[id] = key
-	}
 	return nil
 }
 

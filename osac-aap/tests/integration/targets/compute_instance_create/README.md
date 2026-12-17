@@ -22,7 +22,8 @@ with a no-op. No AAP server, operator, CDI/KubeVirt controllers, LVMS provisione
 Trident, NetApp, PVC binding or guest I/O is exercised.
 
 `volume_id_annotations` checks the tenant annotation on the persisted VM,
-its VMI template and each DataVolume, alongside disk Volume IDs and specs.
+its VMI template and each DataVolume. The test creates the DataVolumes without
+preassigned Volume IDs.
 `volume_id_validation` rejects missing or empty tenant annotations before
 resource creation without contacting Kubernetes. The fixture has a tenant
 annotation; these targets do not create a VMI or verify PVC propagation.
@@ -97,7 +98,7 @@ Kubernetes module overrides before invoking the provisioning playbook.
 
 This target tests StorageClass selection independently of Volume-ID propagation
 and has no dependency on [PR #1907](https://github.com/osac-project/osac/pull/1907).
-It supplies fixed synthetic `status.volumes` entries for `boot`, `disk-1` and `disk-2`
+It supplies fixed synthetic `diskVolumeIDs` for `boot`, `disk-1` and `disk-2`
 so it also works with consumers that require those inputs. No corresponding
 Volume records are created, and Volume-ID propagation is not asserted.
 

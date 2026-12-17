@@ -790,6 +790,10 @@ var _ = Describe("Generic DAO visibility", func() {
 			Expect(page.GetTotal()).To(Equal(int32(3)))
 			Expect(page.GetItems()).To(HaveLen(1))
 			Expect(page.GetItems()[0].GetId()).To(Equal(all.GetItems()[1].GetId()))
+			pastEnd, err := images.List().SetFilter(filter).SetOffset(3).SetLimit(1).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pastEnd.GetTotal()).To(Equal(int32(3)))
+			Expect(pastEnd.GetItems()).To(BeEmpty())
 
 			_, err = images.List().SetFilter(`0 in this.spec.architecture`).Do(ctx)
 			Expect(err).To(MatchError(ContainSubstring("does not support zero values stored as null")))

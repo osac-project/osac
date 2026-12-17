@@ -168,6 +168,25 @@ class GRPCClient:
     def get_hub(self, *, hub_id: str) -> dict[str, Any]:
         return self.call(service=f"{PRIVATE_API}.Hubs/Get", data={"id": hub_id})
 
+    def find_hub_by_name(self, *, name: str) -> dict[str, Any] | None:
+        response = _retry_transport(
+            lambda: self.call(
+                service=f"{PRIVATE_API}.Hubs/List",
+                data={"filter": f"this.metadata.name == {json.dumps(name)}", "limit": 1},
+            ),
+            f"list Hub '{name}'",
+        )
+        return next(iter(response.get("items", [])), None)
+
+    def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
+        response = _retry_transport(
+            lambda: self.call(
+                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
+            ),
+            "list WorkloadClusters",
+        )
+        return next(iter(response.get("items", [])), None)
+
     def update_restart(self, *, uuid: str, template: str, timestamp: str) -> dict[str, Any]:
         return self.call(
             service=f"{PUBLIC_API}.ComputeInstances/Update",
@@ -717,9 +736,7 @@ class GRPCClient:
         self.call(service=f"{PRIVATE_API}.ClusterVersions/Delete", data={"id": version_id})
 
     def ensure_cluster_version(self, *, version: str, image: str, disk_image: str | None = None) -> dict[str, str]:
-        """Create a ClusterVersion, tolerating AlreadyExists left behind by a prior failed run.
-
-        Returns {"id": ..., "name": ...} for the resolved ClusterVersion."""
+        """Create a cluster version or reuse one with the same release image and worker disk."""
         try:
             return self.create_cluster_version(version=version, image=image, disk_image=disk_image)
         except subprocess.CalledProcessError as e:
@@ -728,17 +745,22 @@ class GRPCClient:
                 raise RuntimeError(f"Failed to create cluster version '{version}': {output}") from e
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.ClusterVersions/List")
         for item in response.get("items", []):
-            if item.get("spec", {}).get("version") == version:
-                existing_disk_image = item.get("spec", {}).get("diskImage") or {}
-                if disk_image is not None and not (existing_disk_image.get("id") or existing_disk_image.get("name")):
-                    self.update_cluster_version(version_id=item["id"], disk_image={"id": disk_image})
+            spec = item.get("spec", {})
+            if spec.get("version") == version:
+                actual_disk_id = (spec.get("diskImage") or {}).get("id")
+                if actual_disk_id != disk_image or spec.get("image") != image:
+                    raise RuntimeError(f"Cluster version '{version}' has a different worker disk or release image")
                 return {"id": item["id"], "name": item["metadata"]["name"]}
         raise RuntimeError(f"Cluster version '{version}' reported AlreadyExists but not found in list")
 
-    def ensure_disk_image(self, *, name: str, source_ref: str) -> str:
-        """Create a DiskImage, tolerating AlreadyExists left behind by a prior run."""
+    def ensure_disk_image(
+        self, *, name: str, source_ref: str, source_type: str, sha256_digest: str | None = None
+    ) -> str:
+        """Create a disk image or reuse one with the same source and checksum."""
         try:
-            return self.create_disk_image(name=name, source_ref=source_ref)
+            return self.create_disk_image(
+                name=name, source_ref=source_ref, source_type=source_type, sha256_digest=sha256_digest
+            )
         except subprocess.CalledProcessError as e:
             output = (e.stdout or "") + (e.stderr or "")
             if not re.search(r"Code:\s*AlreadyExists", output):
@@ -746,6 +768,10 @@ class GRPCClient:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.DiskImages/List")
         for item in response.get("items", []):
             if item.get("metadata", {}).get("name") == name:
+                spec = item["spec"]
+                actual = (spec.get("sourceType"), spec.get("sourceRef"), spec.get("sha256Digest"))
+                if actual != (source_type, source_ref, sha256_digest):
+                    raise RuntimeError(f"Disk image '{name}' has a different source or checksum")
                 return item["id"]
         raise RuntimeError(f"DiskImage '{name}' reported AlreadyExists but not found in list")
 
@@ -1171,7 +1197,28 @@ class GRPCClient:
             raise ValueError(f"StorageTier '{name}' not found")
         return items[0]
 
-    def create_storage_tier(self, *, name: str, backend_id: str) -> str:
+    def list_storage_backends(self) -> list[dict[str, Any]]:
+        response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.StorageBackends/List")
+        return response.get("items", [])
+
+    def create_storage_backend(
+        self, *, name: str, provider: str, endpoint: str, username: str = "", password: str = ""
+    ) -> str:
+        """Register an OSAC-managed storage backend and return its id.
+
+        A failure here carries the password in the request grpcurl echoes, so callers that
+        report it must redact it (see tests.e2e.storage.setup.ensure_storage_backend_and_tiers).
+        """
+        __tracebackhide__ = True
+        spec: dict[str, Any] = {"provider": provider, "endpoint": endpoint}
+        if username or password:
+            spec["credentials"] = {"username": username, "password": password}
+        response: dict[str, Any] = self.call(
+            service=f"{PRIVATE_API}.StorageBackends/Create", data={"object": {"metadata": {"name": name}, "spec": spec}}
+        )
+        return response["object"]["id"]
+
+    def create_storage_tier(self, *, name: str, backend_id: str, protocol: str = "STORAGE_PROTOCOL_BLOCK") -> str:
         response: dict[str, Any] = self.call(
             service=f"{PRIVATE_API}.StorageTiers/Create",
             data={
@@ -1179,7 +1226,7 @@ class GRPCClient:
                     "metadata": {"name": name},
                     "spec": {
                         "description": "E2E test storage tier",
-                        "protocol": "STORAGE_PROTOCOL_BLOCK",
+                        "protocol": protocol,
                         "backends": [{"backend_id": backend_id}],
                     },
                 }

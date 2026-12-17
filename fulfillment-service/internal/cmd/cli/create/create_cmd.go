@@ -51,6 +51,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/virtualnetwork"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/workloadcluster"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -90,6 +91,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(help.MarkPrivateAPI(tenant.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagebackend.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagetier.Cmd()))
+	result.AddCommand(help.MarkPrivateAPI(workloadcluster.Cmd()))
 	flags := result.Flags()
 	flags.StringVarP(
 		&runner.args.file,

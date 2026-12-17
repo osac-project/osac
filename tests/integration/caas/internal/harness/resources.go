@@ -21,7 +21,7 @@ import (
 const (
 	HostedClusterAnnotation = "hypershift.openshift.io/cluster"
 	TenantAnnotation        = "osac.openshift.io/tenant"
-	OrderLabel              = "osac.openshift.io/clusterorder"
+	OrderLabel              = "osac.openshift.io/cluster-order"
 	WorkerLabel             = "osac.openshift.io/worker-name"
 )
 

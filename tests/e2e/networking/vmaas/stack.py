@@ -513,11 +513,11 @@ def route_uses_default(route_get: str, default_route: str) -> bool:
 
 
 def assert_pool_routed(pool_cidr: str) -> None:
-    """Fail unless the pytest host has a specific route for the pool, not just its default route."""
+    """Fail unless the runner has a specific route for the pool, not just its default route."""
     first_host = str(next(ipaddress.ip_network(pool_cidr, strict=False).hosts()))
     message = (
-        f"pytest host has no route for ExternalIP pool {pool_cidr}; run pytest on the lab host "
-        "or set OSAC_EXTERNAL_IP_POOL_CIDR to a routed range"
+        f"the runner has no specific route for ExternalIP pool {pool_cidr}; configure a route "
+        "from the direct lab host or conformance container, or set OSAC_EXTERNAL_IP_POOL_CIDR to a routed range"
     )
     outputs: list[str] = []
     for command in (["ip", "-o", "route", "get", first_host], ["ip", "-o", "route", "show", "default"]):
@@ -528,6 +528,8 @@ def assert_pool_routed(pool_cidr: str) -> None:
         if result.returncode != 0:
             pytest.fail(f"{message} (`{' '.join(command)}` exited {result.returncode}: {result.stderr.strip()})")
         outputs.append(result.stdout)
+    if not outputs[0].strip():
+        pytest.fail(message)
     if route_uses_default(outputs[0], outputs[1]):
         pytest.fail(message)
 

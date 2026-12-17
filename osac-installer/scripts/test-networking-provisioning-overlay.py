@@ -61,6 +61,16 @@ NO_BMF_PROFILE = "vmaas-ci"
 # Values only the lab knows. The role's overlay carries the networking contract.
 LAB_OVERRIDES = {
     "global": {"clusterDomain": "example.com"},
+    "aap": {
+        "instanceGroups": {
+            "clusterFulfillment": {
+                "config": {
+                    "EXTERNAL_ACCESS_BASE_DOMAIN": "example.com",
+                    "HOSTED_CLUSTER_BASE_DOMAIN": "example.com",
+                }
+            }
+        }
+    },
     "service": {"externalHostname": "api.example.com", "internalHostname": "internal-api.example.com"},
     "ui": {"auth": {"oidcIssuerURL": "https://keycloak.example.com/realms/osac"}},
 }

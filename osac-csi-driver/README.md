@@ -121,6 +121,7 @@ make image-push   # Push container image
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
 | `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs for node routing; keys may be `backend/protocol` |
 | `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach; keys may be `backend/protocol`, and `none` makes attach a no-op |
+| `--tenant` | (empty, no restriction) | The only tenant the controller acts for: it creates volumes for this tenant, rejects a StorageClass naming another one, and refuses volumes other tenants own |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 

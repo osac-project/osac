@@ -17,7 +17,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var errWorkerRegistryProbeCleanup = errors.New("worker registry probe cleanup pending")
 var errReplacementAgentPending = errors.New("replacement Agent association pending")
 var errConflictingAgentPending = errors.New("conflicting Agent association pending")
 
@@ -28,36 +27,19 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
 		return false, err
 	}
-	// A reservation has not authorized a BMI Create, but probe preparation runs
-	// before the Reserved -> Attempted journal write, and a rejected Create
-	// re-arms the slot to Reserved with its probe state intact. Remove a
-	// persisted probe before releasing the slot; a reservation that never
-	// prepared one keeps the fast path so unrelated guest/API errors cannot
-	// delay it.
+	// A reservation has not authorized a BMI Create. Confirm the slot is still
+	// the one this observation selected before releasing it.
 	if w.BareMetalInstance.ID == "" && w.BMICreateState == v1alpha1.WorkerBMICreateStateReserved {
 		recorded := workerByName(co.Status.Workers, w.Name)
 		if recorded == nil || recorded.BMICreateState != v1alpha1.WorkerBMICreateStateReserved ||
 			recorded.BareMetalInstance != w.BareMetalInstance || w.BareMetalInstance.Name == "" {
 			return false, errWorkerObservationChanged
 		}
-		if co.Spec.SupportsAutomaticCaaSEndpoints && w.RegistryProbePrepared {
-			if err := r.cleanupFailedWorkerRegistryProbe(ctx, co, *w); err != nil {
-				return false, fmt.Errorf("%w: cleaning worker %s registry probe: %v", errWorkerRegistryProbeCleanup, w.Name, err)
-			}
-		}
 		return true, nil
 	}
 	tenant, err := r.authoritativeWorkerTenant(ctx, co)
 	if err != nil {
 		return false, err
-	}
-	if co.Spec.SupportsAutomaticCaaSEndpoints && workerRegistryProbeMayExist(*w, r.NetworkingProvisioningEnabled) {
-		if err := r.cleanupFailedWorkerRegistryProbe(ctx, co, *w); err != nil {
-			return false, fmt.Errorf("%w: cleaning worker %s registry probe: %v", errWorkerRegistryProbeCleanup, w.Name, err)
-		}
-		w.RegistryProbePrepared = false
-		w.RegistryProbeImage = ""
-		w.AttemptStartedAt = nil
 	}
 	if w.BareMetalInstance.ID == "" {
 		return false, r.recoverCleanupBMI(ctx, co, tenant, w)
@@ -66,11 +48,21 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if err != nil {
 		return false, err
 	}
-	agent, err := r.cleanupAgent(ctx, co, *w, state.bmi)
+	agent, adopted, err := r.cleanupAgent(ctx, co, *w, state.bmi)
 	if err != nil {
 		return false, err
 	}
 	if agent != nil {
+		if adopted {
+			uid := string(agent.GetUID())
+			if uid == "" {
+				return false, fmt.Errorf("cleanup Agent %s has no UID for durable association", agent.GetName())
+			}
+			// A re-registered replacement is a different incarnation. Persist
+			// its identity before any detach or delete side effect.
+			w.Agent = &v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: uid}
+			return false, nil
+		}
 		if co.Spec.SupportsAutomaticCaaSEndpoints && w.Agent == nil {
 			uid := string(agent.GetUID())
 			if uid == "" {
@@ -129,79 +121,123 @@ func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.Cluster
 // Read the complete namespace through the uncached reader: selector/cache
 // omission cannot authorize infrastructure deletion. Association is strict and
 // includes unlabelled, not-yet-bound Agents matching the recorded BMI NICs.
-func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) (*unstructured.Unstructured, error) {
+// adopted reports a recorded identity that is confirmed gone and replaced by a
+// same-name, detached Agent, which must be recorded before it is acted on.
+func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) (*unstructured.Unstructured, bool, error) {
 	agents := &unstructured.UnstructuredList{}
 	agents.SetGroupVersionKind(agentGVK.GroupVersion().WithKind("AgentList"))
 	if err := r.apiReader.List(ctx, agents, client.InNamespace(co.Namespace)); err != nil {
-		return nil, fmt.Errorf("observing cleanup Agents: %w", err)
+		return nil, false, fmt.Errorf("observing cleanup Agents: %w", err)
 	}
 	var matched *unstructured.Unstructured
+	var matchErr error
 	for i := range agents.Items {
 		agent := &agents.Items[i]
 		replacementIdentity := w.Agent != nil && agent.GetName() == w.Agent.Name && string(agent.GetUID()) != w.Agent.UID
-		if w.Agent != nil {
-			if agent.GetName() == w.Agent.Name {
-				if string(agent.GetUID()) != w.Agent.UID {
-					// The recorded identity is gone, but this same-name object may
-					// be a replacement. Fall through to the independent association
-					// checks below; never adopt or delete it solely by name.
-				} else {
-					if err := verifyAgentBinding(agent, co, &w); err != nil {
-						return nil, err
-					}
-					if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
-						return nil, fmt.Errorf("agent %s belongs to another tenant", agent.GetName())
-					}
-					if matched != nil {
-						return nil, fmt.Errorf("ambiguous cleanup Agents for worker %s", w.Name)
-					}
-					matched = agent
-					continue
-				}
-			} else {
-				if cleanupAgentInScope(agent, co) {
-					if err := validateCleanupInventory(agent); err != nil {
-						if replacementIdentity {
-							return nil, fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
-						}
-						return nil, err
-					}
-				}
-				if agent.GetLabels()[workerNameLabel] == w.Name || macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
-					return nil, fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
-						errConflictingAgentPending, agent.GetName(), w.Name)
-				}
-				continue
+		if w.Agent != nil && agent.GetName() != w.Agent.Name {
+			if err := verifyForeignCleanupAgent(agent, co, w, bmi, replacementIdentity); err != nil {
+				return nil, false, err
 			}
+			continue
+		}
+		if w.Agent != nil && !replacementIdentity {
+			if err := verifyAgentCleanupBinding(agent, co, &w); err != nil {
+				return nil, false, err
+			}
+			if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
+				return nil, false, matchErr
+			}
+			continue
 		}
 		associated := agent.GetLabels()[workerNameLabel] == w.Name
 		if !associated && cleanupAgentInScope(agent, co) {
 			if err := validateCleanupInventory(agent); err != nil {
 				if replacementIdentity {
-					return nil, fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
+					return nil, false, fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
 				}
-				return nil, err
+				return nil, false, err
 			}
 		}
 		if !associated && !macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
 			continue
 		}
 		if replacementIdentity {
-			return nil, fmt.Errorf("%w: Agent %s with UID %s is associated with worker %s",
-				errReplacementAgentPending, agent.GetName(), agent.GetUID(), w.Name)
+			if err := verifyReplacementCleanupTarget(agent, co, w.Name); err != nil {
+				return nil, false, err
+			}
+			if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
+				return nil, false, matchErr
+			}
+			continue
 		}
-		if err := verifyAgentBinding(agent, co, &w); err != nil {
-			return nil, err
+		if err := verifyAgentCleanupBinding(agent, co, &w); err != nil {
+			return nil, false, err
 		}
-		if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
-			return nil, fmt.Errorf("agent %s belongs to another tenant", agent.GetName())
+		if matched, matchErr = recordCleanupMatch(matched, agent, w.Name); matchErr != nil {
+			return nil, false, matchErr
 		}
-		if matched != nil {
-			return nil, fmt.Errorf("ambiguous cleanup Agents for worker %s", w.Name)
-		}
-		matched = agent
 	}
-	return matched, nil
+	return matched, matched != nil && w.Agent != nil && string(matched.GetUID()) != w.Agent.UID, nil
+}
+
+// verifyAgentCleanupBinding rejects an Agent that belongs to another cluster,
+// worker or tenant; cleanup may only act on an unbound match.
+func verifyAgentCleanupBinding(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus) error {
+	if err := verifyAgentBinding(agent, co, w); err != nil {
+		return err
+	}
+	if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
+		return fmt.Errorf("agent %s belongs to another tenant", agent.GetName())
+	}
+	return nil
+}
+
+// verifyForeignCleanupAgent rejects an Agent that carries this worker's name
+// or BMI NICs without being the recorded identity: deleting it would act on
+// infrastructure this worker does not own.
+func verifyForeignCleanupAgent(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance, replacementIdentity bool) error {
+	if cleanupAgentInScope(agent, co) {
+		if err := validateCleanupInventory(agent); err != nil {
+			if replacementIdentity {
+				return fmt.Errorf("%w: replacement Agent %s inventory is unavailable", errReplacementAgentPending, agent.GetName())
+			}
+			return err
+		}
+	}
+	if agent.GetLabels()[workerNameLabel] == w.Name || macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
+		return fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
+			errConflictingAgentPending, agent.GetName(), w.Name)
+	}
+	return nil
+}
+
+// recordCleanupMatch keeps the single Agent cleanup may act on and rejects a
+// second match instead of picking one.
+func recordCleanupMatch(matched, agent *unstructured.Unstructured, workerName string) (*unstructured.Unstructured, error) {
+	if matched != nil {
+		return nil, fmt.Errorf("ambiguous cleanup Agents for worker %s", workerName)
+	}
+	return agent, nil
+}
+
+// A replacement incarnation must never authorize cleanup on its own. It is a
+// cleanup target only when Assisted reports it detached and unbound, and it
+// carries no other cluster, worker or tenant binding. The uncached list is
+// authoritative, so a same-name Agent with a different UID is a new
+// incarnation of a recorded identity that is confirmed gone.
+func verifyReplacementCleanupTarget(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, workerName string) error {
+	state, _, err := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")
+	if err != nil || state != agentStateKnownUnbound || !isDetachedKnownUnbound(agent, state) {
+		return fmt.Errorf("%w: replacement Agent %s with UID %s is bound to a cluster or machine",
+			errReplacementAgentPending, agent.GetName(), agent.GetUID())
+	}
+	if err := agentBindingConflict(agent, co, workerName); err != nil {
+		return fmt.Errorf("%w: %v", errReplacementAgentPending, err)
+	}
+	if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
+		return fmt.Errorf("%w: replacement Agent %s belongs to another tenant", errReplacementAgentPending, agent.GetName())
+	}
+	return nil
 }
 
 // Scoped inventory that cannot be interpreted is unknown association, never
@@ -233,7 +269,7 @@ func validateCleanupInventory(agent *unstructured.Unstructured) error {
 
 func cleanupAgentInScope(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder) bool {
 	labels := agent.GetLabels()
-	return labels[clusterOrderLabel] == co.Name || labels[legacyClusterOrderLabel] == co.Name || labels[infraEnvAgentLabel] == co.Name+infraEnvNameSuffix
+	return labels[clusterOrderLabel] == co.Name || labels[infraEnvAgentLabel] == co.Name+infraEnvNameSuffix
 }
 
 func (r *Reconciler) requestCleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus, agent *unstructured.Unstructured) error {
@@ -241,7 +277,7 @@ func (r *Reconciler) requestCleanupAgent(ctx context.Context, co *v1alpha1.Clust
 	if err != nil {
 		return fmt.Errorf("reading Agent %s detach state: %w", agent.GetName(), err)
 	}
-	if (state != agentUnbindingState && state != "known-unbound") || !isDetachedKnownUnbound(agent, "known-unbound") {
+	if (state != agentUnbindingState && state != agentStateKnownUnbound) || !isDetachedKnownUnbound(agent, agentStateKnownUnbound) {
 		if w.Phase != workerPhaseFailed {
 			r.checkUnbindingTimeout(co, w, agent, time.Now())
 		}

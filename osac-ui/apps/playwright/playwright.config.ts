@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { AUTH_FILE } from './src/auth-file';
+import '../../libs/test-utils/src/general/suppress_sensitive_snapshots';
 import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
@@ -250,7 +251,7 @@ export default defineConfig({
     {
       name: 'vmaas-resize',
       testDir: vmaasDir,
-      testMatch: /resize\/resize\.vm\.spec\.ts/,
+      testMatch: /resize\/resize\.(?:vm|gpu)\.spec\.ts/,
       fullyParallel: false,
       workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },

@@ -49,17 +49,11 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import env, poll_until, run
+from tests.e2e.core.runner import poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
 
-# Real OCP release image used to provision the ClusterVersion(s) created by these
-# tests. Fixed (not randomly generated) so repeated runs reuse the same
-# ClusterVersion via GRPCClient.ensure_cluster_version instead of accumulating
-# duplicates on the shared cluster.
-TEST_RELEASE_IMAGE = env("OSAC_TEST_RELEASE_IMAGE", "quay.io/openshift-release-dev/ocp-release:4.22.0-multi")
-RHCOS_IMAGE = env("OSAC_RHCOS_BMI_IMAGE", "oci://quay.io/osac-project/rhcos:4.22.0")
 _WORKER_METRICS = ("osac_caas_worker_desired", "osac_caas_worker_ready", "osac_caas_worker_provisioning_failures_total")
 _WORKER_LEVEL_METRICS = _WORKER_METRICS[:2]
 _WORKER_FAILURE_METRIC = _WORKER_METRICS[2]
@@ -273,7 +267,7 @@ def _assert_guest_workers_ready(
             (
                 item
                 for item in node_pools
-                if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+                if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
                 and item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/node-set") == worker_node_set
             ),
             None,
@@ -310,7 +304,7 @@ def _assert_guest_workers_ready(
     assert "osac.openshift.io/resource_class" not in labels
     selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
     assert selector.get("matchLabels", {}) == {
-        "osac.openshift.io/clusterorder": co_name,
+        "osac.openshift.io/cluster-order": co_name,
         "osac.openshift.io/node-set": worker_node_set,
     }
 
@@ -710,6 +704,7 @@ def test_cluster_create(
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     cluster_template: str,
+    caas_cluster_version: dict[str, str],
     pull_secret_name: str,
     ssh_key_secret: str,
     ssh_public_key_path: str,
@@ -730,12 +725,6 @@ def test_cluster_create(
     uuid = ""
     try:
         worker_instance_type_id = private_grpc.ensure_bare_metal_instance_type(name="ci-worker-bm")
-        logger.info("CaaS: ensuring DiskImage and ClusterVersion")
-        disk_image_id = private_grpc.ensure_disk_image(name="rhcos-4-22", source_ref=RHCOS_IMAGE)
-        version = private_grpc.ensure_cluster_version(
-            version="4.22.0-rhcos", image=TEST_RELEASE_IMAGE, disk_image=disk_image_id
-        )
-        logger.info("CaaS: ClusterVersion available")
         logger.info("CaaS: creating ClusterCatalogItem")
         # The shared offering locks every tenant-independent input (version, node sets, SSH
         # key, and add-on operators); the pull secret stays caller-supplied because a
@@ -744,7 +733,7 @@ def test_cluster_create(
             name=unique_name("e2e-caas-catalog"),
             template=cluster_template,
             fields={
-                "version": {"locked": {"id": version["id"]}},
+                "version": {"locked": {"id": caas_cluster_version["id"]}},
                 "ssh_key": {"editable": {}},
                 "pull_secret_secret": {"editable": {}},
                 "add_on_operators": {
@@ -789,7 +778,7 @@ def test_cluster_create(
             k8s=k8s_hub_client,
             metering=metering,
             uuid=uuid,
-            version_name=version["name"],
+            version_name=caas_cluster_version["name"],
             networking_provisioning_enabled=networking_provisioning_enabled,
             cluster_template=cluster_template,
             expected_ssh_key=Path(ssh_public_key_path).read_text().strip(),
@@ -815,7 +804,7 @@ def test_cluster_create(
                     "metadata": {"name": refused_name},
                     "spec": {
                         "template": {"name": cluster_template, "tenant": "shared"},
-                        "version": {"name": version["name"]},
+                        "version": {"name": caas_cluster_version["name"]},
                         "node_sets": {
                             "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
                         },
@@ -929,7 +918,7 @@ def _assert_installed_agents_by_node_set(
         items = k8s.list_json(resource="agents.agent-install.openshift.io", namespace=k8s.namespace).get("items", [])
         for item in items:
             labels = item.get("metadata", {}).get("labels", {})
-            if labels.get("osac.openshift.io/clusterorder") != co_name:
+            if labels.get("osac.openshift.io/cluster-order") != co_name:
                 continue
             node_set = labels.get("osac.openshift.io/node-set")
             if node_set in expected_replicas:
@@ -975,7 +964,7 @@ def _assert_isolated_node_pools(
         return {
             item.get("metadata", {}).get("labels", {}).get(node_set_label, ""): item
             for item in items
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
             and item.get("metadata", {}).get("labels", {}).get(node_set_label) in expected_replicas
         }
 
@@ -1000,7 +989,7 @@ def _assert_isolated_node_pools(
         assert labels.get(instance_type_label) == instance_types[node_set]
         assert old_label not in labels
         selector = node_pool.get("spec", {}).get("platform", {}).get("agent", {}).get("agentLabelSelector", {})
-        assert selector.get("matchLabels", {}) == {"osac.openshift.io/clusterorder": co_name, node_set_label: node_set}
+        assert selector.get("matchLabels", {}) == {"osac.openshift.io/cluster-order": co_name, node_set_label: node_set}
 
 
 def _assert_owned_workers_for_node_sets(

@@ -28,6 +28,8 @@ class WaitResourceKind(StrEnum):
     NAT_GATEWAY = "NATGateway"
     CLUSTER_ORDER = "ClusterOrder"
     CLUSTER = "Cluster"
+    WORKLOAD_CLUSTER = "WorkloadCluster"
+    NETWORK_CLASS = "NetworkClass"
     HOSTED_CONTROL_PLANE = "HostedControlPlane"
     MANAGED_CLUSTER = "ManagedCluster"
     NODE_POOL = "NodePool"

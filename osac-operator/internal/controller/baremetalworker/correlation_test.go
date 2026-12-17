@@ -332,7 +332,7 @@ var _ = Describe("reconcileNodePoolReplicas", func() {
 			np.SetName(name)
 			np.SetNamespace("workload")
 			np.SetLabels(map[string]string{"osac.openshift.io/node-set": nodeSet,
-				"osac.openshift.io/clusterorder":  co.Name,
+				"osac.openshift.io/cluster-order": co.Name,
 				"osac.openshift.io/instance_type": "bm-standard",
 			})
 			Expect(unstructured.SetNestedField(np.Object, int64(0), "spec", "replicas")).To(Succeed())
@@ -618,7 +618,7 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 			Expect(agent.GetLabels()).NotTo(HaveKey("osac.openshift.io/resource_class"))
 			Expect(agent.GetLabels()).To(HaveKeyWithValue(agentBareMetalRoleLabel, literalTrue))
 			Expect(agent.GetLabels()).To(HaveKeyWithValue(clusterOrderLabel, clusterOrderName))
-			Expect(agent.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/clusterorder", clusterOrderName))
+			Expect(agent.GetLabels()).NotTo(HaveKey("osac.openshift.io/clusterorder"))
 		}
 
 		assistedAgent := &unstructured.Unstructured{}

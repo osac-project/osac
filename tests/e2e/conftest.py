@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.e2e.core import failure_report, failure_snapshot, telemetry
-from tests.e2e.core.caas_versions import ensure_caas_disk_image_version
+from tests.e2e.core.caas_versions import ensure_caas_cluster_version
 from tests.e2e.core.grpc_client import PRIVATE_API, QUOTA_DEFAULT_VALUE, GRPCClient, _retry_transport
 from tests.e2e.core.helpers import (
     assert_no_default_external_access,
@@ -35,6 +35,8 @@ from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.setup import ensure_external_ip_pool, ensure_shared_bmi_instance_type
+from tests.e2e.storage.setup import ensure_storage_backend_and_tiers
 
 
 @pytest.fixture(scope="session")
@@ -50,15 +52,15 @@ def default_storage_tier() -> str:
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
-    CaaS, BMaaS serial/full, and enablement suites require ``-n 0``.
+    CaaS, BMaaS regression/full, and enablement suites require ``-n 0``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
     if not normalized:
         return False
     return any(
-        a.endswith("e2e/bmaas/serial")
-        or "/e2e/bmaas/serial/" in (a + "/")
+        a.endswith("e2e/bmaas/regression")
+        or "/e2e/bmaas/regression/" in (a + "/")
         or a.endswith("tests/e2e/bmaas")
         or a.endswith("/e2e/bmaas")
         or a == "e2e/bmaas"
@@ -107,9 +109,6 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")
     config.addinivalue_line("markers", "regression: broader/slower coverage, run on a schedule or on demand")
-    config.addinivalue_line(
-        "markers", "serial: must run alone, not in parallel with other tests (e.g. exhausts a shared resource)"
-    )
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)
@@ -178,8 +177,32 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
     )
 
 
+@pytest.fixture(scope="session")
+def shared_storage(private_grpc: GRPCClient) -> None:
+    """Register the storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
+    __tracebackhide__ = True  # the frame's locals hold the password
+    endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
+    if not endpoint:
+        return
+
+    def tier(var: str) -> str | None:
+        value = os.environ.get(var, "").strip()
+        return None if value in ("", "local") else value
+
+    ensure_storage_backend_and_tiers(
+        private_grpc,
+        backend_name=env("OSAC_STORAGE_BACKEND_NAME", "vast-lab"),
+        provider=env("OSAC_STORAGE_BACKEND_PROVIDER", "vast"),
+        endpoint=endpoint,
+        username=env("OSAC_STORAGE_BACKEND_USERNAME", ""),
+        password=env("OSAC_STORAGE_BACKEND_PASSWORD", ""),
+        nfs_tier=tier("OSAC_STORAGE_TIER"),
+        block_tier=tier("OSAC_STORAGE_BLOCK_TIER"),
+    )
+
+
 @pytest.fixture(scope="session", autouse=True)
-def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
+def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, shared_storage: None) -> None:
     """Set generous default quota limits before the suite creates anything.
 
     Quota is enforced in the request path when the deployment enables it: a
@@ -213,7 +236,10 @@ def _private_grpc_for_hooks() -> GRPCClient:
     namespace = env("OSAC_NAMESPACE", "osac-devel")
     service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
     cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    address = env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
     token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
     return GRPCClient(address=address, token=token)
 
@@ -310,14 +336,41 @@ def cluster_domain() -> str:
     return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
 
 
+def _in_cluster_gatewayapi(namespace: str) -> str | None:
+    """The CIO-managed Gateway's Service DNS, or None.
+
+    In gatewayapi mode the release-namespace fulfillment Services have no
+    Envoy selector and the Routes off-cluster remain the browser path, so an
+    in-cluster runner (KUBERNETES_SERVICE_HOST set) dials the Gateway's own
+    Service instead — the same address the deployed callers use, exercising
+    the direct path the E2E harness runs on. Off-cluster runners keep the
+    Route hostname defaults; an explicit OSAC_FULFILLMENT_*_ADDRESS wins in
+    both cases.
+    """
+    if env("OSAC_INGRESS_DRIVER", "envoy") != "gatewayapi":
+        return None
+    if not os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return None
+    gateway_name = env("OSAC_GATEWAY_NAME", f"osac-gateway-{namespace}")
+    class_name = env("OSAC_GATEWAY_CLASS_NAME", "openshift-default")
+    gateway_namespace = env("OSAC_GATEWAY_NAMESPACE", "openshift-ingress")
+    return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
+
+
 @pytest.fixture(scope="session")
 def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_ADDRESS", f"fulfillment-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")
 def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")
@@ -393,13 +446,45 @@ def provider_networking_disabled(networking_provisioning_enabled: bool) -> None:
 
 
 @pytest.fixture(scope="session")
-def caas_disk_image_version(private_grpc: GRPCClient) -> str:
-    """Explicit backed version for positive bare-metal CaaS scenarios."""
-    return ensure_caas_disk_image_version(private_grpc)
+def caas_cluster_version(private_grpc: GRPCClient) -> dict[str, str]:
+    """Cluster version with a worker disk image for CaaS tests."""
+    return ensure_caas_cluster_version(private_grpc)
+
+
+@pytest.fixture(scope="session")
+def shared_external_ip_pool(private_grpc: GRPCClient) -> str | None:
+    """Ensure the shared routed ExternalIPPool is READY; a no-op unless OSAC_EXTERNAL_IP_POOL_CIDR is set."""
+    cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
+    if not cidr:
+        return None
+    return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+
+
+@pytest.fixture(scope="session")
+def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
+    """Ensure the shared BareMetalInstanceType; a no-op unless the type name and its host label are both set.
+
+    The one creator of that type, so every suite that resolves it (bmaas, references, networking)
+    sees it whatever order the session runs them in.
+    """
+    name = os.environ.get("OSAC_BMI_INSTANCE_TYPE", "").strip() or os.environ.get("OSAC_BM_HOST_TYPE", "").strip()
+    host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
+    if not name or not host_label:
+        return None
+    ensure_shared_bmi_instance_type(
+        private_grpc,
+        name=name,
+        host_label=host_label,
+        cores=int(env("OSAC_BMI_INSTANCE_TYPE_CORES", "4")),
+        memory_gb=int(env("OSAC_BMI_INSTANCE_TYPE_MEMORY_GB", "8")),
+        network_interface=env("OSAC_BMI_NETWORK_INTERFACE"),
+    )
+    return name
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient) -> None:
+def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, shared_external_ip_pool: str | None) -> None:
+    # The pool must be READY before a tenant onboards: default NAT needs it.
     for name in ("tenant1", "tenant2"):
         private_grpc.ensure_tenant(name=name)
 

@@ -85,7 +85,10 @@ Install the published `osac` Helm chart into your namespace with
 `helm upgrade --install`. The chart deploys the OSAC Operator and its CRDs,
 the Fulfillment Service with an Envoy sidecar, an Ansible Automation
 Platform (AAP) instance and its bootstrap job, the OSAC web console, metering,
-and the Bare Metal Fulfillment Operator (BMaaS only).
+and the Bare Metal Fulfillment Operator (BMaaS only). On OpenShift, the
+APIs can alternatively be served through the cluster's own Gateway API
+instead of the bundled Envoy; see the
+[ingress drivers guide](ingress-drivers.md).
 
 The chart connects to the certificate issuer, CA bundle, Keycloak realm,
 PostgreSQL database, and Vault-compatible secret store supplied by your
@@ -427,11 +430,12 @@ Required for CaaS:
   `global.networking.provisioningEnabled: true` for the managed endpoint
   lifecycle. The NetworkClass address plan needs a non-empty `lbVip` share, and
   automatic API and ingress ExternalIP attachments need a `READY`
-  ExternalIPPool. The ClusterOrder controller reserves the guest ingress VIP,
-  waits for the automatic endpoint attachments, and then publishes DNS. With
-  provider networking disabled, it creates no ingress reservation, automatic
-  ExternalIP resources or attachments, or endpoint DNS. In that mode, configure
-  the routes and DNS records yourself.
+  ExternalIPPool. Fulfillment assigns the guest ingress VIP from the Subnet's
+  LB VIP range, the ClusterOrder waits for the automatic endpoint attachments,
+  and then publishes DNS. With provider networking disabled, it assigns no
+  guest ingress address, creates no automatic ExternalIP resources or
+  attachments and no endpoint DNS. In that mode, configure the routes and DNS
+  records yourself.
 - **Netris CaaS worker attachments.** If Netris is the Fabric Manager and
   workers use physical network attachments, set `NETRIS_BM_PROVISIONING_VNET`
   in `aap.instanceGroups.networkFulfillment.config` to the existing V-Net
@@ -738,7 +742,7 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | multicluster engine | `stable-2.17` | `v2.17.2` |
 | Streams for Apache Kafka | `stable` | `v3.2.1-10` |
 | trust-manager | `v0.20.0` (fixed) | `v0.20.0` |
-| Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` |
+| Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` (not deployed with `ingress.driver: gatewayapi`) |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
 | Keycloak | Not applicable | `26.6.4` |
 | Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.5.0`; confirm in `Chart.lock` | Release-specific |
@@ -1852,7 +1856,8 @@ Helm directly; the installation command in Section 4.3 supplies both.
 |---|---|
 | `service.externalHostname`, `service.internalHostname` | Public and internal API route host names. Set at installation. |
 | `service.variant` | `openshift` or `kind`. Use `openshift`. |
-| `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. |
+| `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. The Envoy image is unused with `ingress.driver: gatewayapi`. |
+| `service.ingress.driver` | Ingress driver: `envoy` (default, bundled proxy) or `gatewayapi` (the OpenShift CIO-managed Gateway API; OpenShift only). See the [ingress drivers guide](ingress-drivers.md). |
 | `service.certs.issuerRef.kind`, `service.certs.issuerRef.name` | cert-manager issuer for the service certificates. |
 | `service.certs.caBundle.configMap` | Name of the existing CA-bundle `ConfigMap` in the OSAC release namespace. OSAC components mount it, so it must contain the PEM bundle under the fixed `bundle.pem` key. This value does not create or rename the ConfigMap; the default name is `ca-bundle`. When using a custom name, set `operator.fulfillment.tls.caBundle.configMap`, `ui.api.fulfillment.certs.caBundle.configMap`, `ui.auth.certs.caBundle.configMap`, and `metering.certs.caBundle.configMap` to the same name. Include the Kafka broker CA and every other CA required by consumers of the bundle, including OSAC service connections and the OIDC/Keycloak endpoint. If BMaaS is enabled, also set `bmf.secretAPI.caBundle.configMap` to that name. Ask your platform administrators to make the bundle available under this name. See step 4 of [Section 7](#7-verifying-the-installation). |
 | `service.auth.issuerUrl` | OIDC issuer. Templated from `global.clusterDomain` by default. |
@@ -1871,6 +1876,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.aap.instance.controller.disabled`, `aap.aap.instance.hub.disabled`, `aap.aap.instance.lightspeed.disabled` | Turn off individual AAP components. |
 | `aap.aap.instance.redisMode` | `standalone` or `cluster`. |
 | `aap.aap.instance.routeTlsTerminationMechanism` | `Edge`, `Passthrough`, or `Reencrypt` for the AAP routes. |
+| `aap.aap.instance.postgresImage`, `aap.aap.instance.postgresImageVersion`, `aap.aap.instance.redisImage`, `aap.aap.instance.redisImageVersion` | Override the PostgreSQL and Redis operand images. Empty by default, which uses the AAP operator bundle defaults. Set each image and version as a pair; rendering fails if only one is set. |
 | `aap.bootstrap.enabled`, `aap.bootstrap.image`, `aap.bootstrap.backoffLimit` | The postinstallation bootstrap job that loads config-as-code. Disable the job when AAP is externally managed and bootstrap it separately. `aap.bootstrap.image` is also the base image that a provider builds its execution environment image on. |
 | `aap.bootstrap.skipWhenUnchanged` | Skip the config-as-code playbook when the inputs the last successful run applied are unchanged. The job is a `post-upgrade` hook, so it runs on every Helm upgrade; the playbook is idempotent but takes minutes. Only archive projects can be skipped, because a Git ref cannot be fingerprinted from inside the cluster. Replacing the subscription manifest Secret, the Fulfillment reader Secret or the Fulfillment reader ConfigMap also invalidates the skip state; configure applies their contents to the Controller credential. The fingerprint is stored in the `<fullname>-bootstrap-state` ConfigMap (`<release>-bootstrap-state` for the default release name; see `osac-aap.bootstrapStateName`); only the bootstrap job writes it, so a Helm rollback cannot restore a stale skip. The skip path is not yet verified in a deployed environment (tracked by OSAC-4843 and OSAC-4850). |
 | `aap.apiToken.create` | Creates an API token for Operator provisioning after chart-managed AAP is ready. Set to `false` for externally managed AAP and supply the token Secret yourself. |
@@ -1914,7 +1920,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `preflight.skip.<check_id>` | schema | Skips one preflight check. The value is the reason, which the report records. | `{}` |
 | `hubAccess.enabled` | schema | Creates hub-access resources and registers the local cluster as its own hub. Set to `true` before installation when the Fulfillment Service and hub run on the same cluster; see [Section 8.3](#83-registering-the-hub). | `false` |
 | `dbInit.host` | schema | Host that the `db-init` pre-installation hook connects to, to create the databases. Set it to your external PostgreSQL host for a production deployment. | Development default; override for production |
-| `clusterVersions.enabled`, `clusterVersions.versions[]` | schema | OpenShift Container Platform release images offered to hosted clusters. Each entry has `version`, `image`, and an optional `default`. A default entry also requires `diskImage.name` and `diskImage.sourceRef`, an OCI operating-system disk artifact. | `false` and `[]` |
+| `clusterVersions.enabled`, `clusterVersions.versions[]` | schema | OpenShift Container Platform release images offered to hosted clusters. Each entry has `version`, `image`, and an optional `default`. The default version requires a compatible Red Hat Enterprise Linux CoreOS (RHCOS) worker boot disk. Set `diskImage.name`, `diskImage.sourceType`, and `diskImage.sourceRef` for an OCI registry image or a direct HTTP(S) download. HTTP(S) downloads also require `diskImage.sha256Digest`. | `false` and `[]` |
 
 ### 5.1 Values set on the command line
 
@@ -2191,6 +2197,7 @@ configure endpoint routes and DNS outside OSAC.
          default: true
          diskImage:
            name: rhcos-4-22
+           sourceType: SOURCE_TYPE_REGISTRY
            sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
            architecture: [ARCHITECTURE_AMD64]
    aap:
@@ -2706,8 +2713,11 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
    Depending on the enabled services, expect the following pods:
 
    - Always: `fulfillment-grpc-server`, `fulfillment-rest-gateway`,
-     `fulfillment-controller`, `fulfillment-ingress-proxy`, `osac-operator`,
-     and `osac-operator-console-proxy`.
+     `fulfillment-controller`, `osac-operator`,
+     and `osac-operator-console-proxy`. With the default `envoy` ingress
+     driver, also `fulfillment-ingress-proxy` (not deployed with
+     `ingress.driver: gatewayapi`; see the
+     [ingress drivers guide](ingress-drivers.md)).
    - When `aap.aap.instance.enabled` is `true`: the `osac-aap-*` pods.
    - With `ui.enabled`: `osac-ui`.
    - Always: the `osac-metering` pods.
@@ -2889,9 +2899,10 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     attached ExternalIP, and recovery of a create that stayed PENDING while
     the backend was unreachable. If your fabric enforces SecurityGroups, also
     verify that a rule allows traffic, its absence denies it, and a rule
-    update takes effect. When standard CaaS is enabled, also create a cluster
-    and confirm its ingress reservation is stable across retries and is
-    released when the cluster is deleted, including a repeated release. When
+    update takes effect. When standard CaaS and provider networking are both
+    enabled, also create a cluster and confirm its assigned ingress address
+    stays the same across retries and is not handed to another cluster while it
+    exists. When
     VMaaS is disabled, the VM checks do not apply: for a CaaS-only
     installation, verify the cluster checks above and confirm the cluster's
     API and `*.apps` endpoints answer and pod egress uses the NATGateway.
@@ -3616,6 +3627,14 @@ rotating the Fulfillment reader credentials (the reader Secret or ConfigMap)
 also forces a run. The skip path is not yet verified in a
 deployed environment; the deployed-AAP boundary is tracked by OSAC-4843 and
 OSAC-4850.
+
+If AAP jobs fail with `Missing a revision to run due to failed project update`,
+the last sync of the AAP project failed and AAP refuses to run jobs until a sync
+succeeds. Fix the cause the failed project update shows, then sync again: run
+the Helm upgrade again (the bootstrap job forces a sync; with an archive
+project, delete the bootstrap fingerprint first, as shown above), or select **Sync** on
+the project in the AAP web console. These sync rules are not yet verified in a
+deployed environment (OSAC-4843, OSAC-4850).
 
 ### 11.9 The `osac-publish-templates` hook fails
 

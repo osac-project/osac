@@ -13,6 +13,14 @@ aap:
     redisMode: standalone
     routeTlsTerminationMechanism: Edge
     imagePullPolicy: IfNotPresent
+    # AAP operand image overrides. Empty means the AAP operator uses the
+    # related images from its own bundle. Set these when the operands must be
+    # pulled from an explicit reference, for example a fully qualified mirror
+    # path. The version value accepts "<tag>" or "<tag>@sha256:<digest>".
+    postgresImage: ""
+    postgresImageVersion: ""
+    redisImage: ""
+    redisImageVersion: ""
 
 bootstrap:
   enabled: true

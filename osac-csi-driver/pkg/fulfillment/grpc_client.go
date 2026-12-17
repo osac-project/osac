@@ -199,6 +199,7 @@ func volumeToInfo(v *privatev1.Volume) *VolumeInfo {
 	info := &VolumeInfo{
 		ID:            v.GetId(),
 		Name:          v.GetMetadata().GetName(),
+		Tenant:        v.GetMetadata().GetTenant(),
 		CapacityBytes: gibToBytes(v.GetSpec().GetSizeGib()),
 	}
 	if st := v.GetStatus(); st != nil {

@@ -1,6 +1,6 @@
 module github.com/osac/proxy
 
-go 1.26.3
+go 1.27.4
 
 require (
 	connectrpc.com/vanguard v0.4.0

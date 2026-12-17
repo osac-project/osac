@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -91,6 +92,48 @@ func (f *preparationTestSecrets) Get(_ context.Context, in *privatev1.SecretsGet
 		}
 	}
 	return nil, status.Error(codes.NotFound, "not found")
+}
+
+// deletableVASTNFSSecret serves one preparation Secret while exists is set, and
+// counts the reads. Unlike preparationTestSecrets it can be changed while a
+// manager runs.
+type deletableVASTNFSSecret struct {
+	name   string
+	exists atomic.Bool
+	reads  atomic.Int32
+}
+
+func (f *deletableVASTNFSSecret) current() *preparationTestSecrets {
+	f.reads.Add(1)
+	secrets := &preparationTestSecrets{}
+	if f.exists.Load() {
+		secrets.items = []*privatev1.Secret{{
+			Id:       "preparation",
+			Metadata: privatev1.Metadata_builder{Tenant: "system", Name: f.name}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+		}}
+	}
+	return secrets
+}
+
+func (f *deletableVASTNFSSecret) List(ctx context.Context, in *privatev1.SecretsListRequest, opts ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return f.current().List(ctx, in, opts...)
+}
+
+func (f *deletableVASTNFSSecret) Get(ctx context.Context, in *privatev1.SecretsGetRequest, opts ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	return f.current().Get(ctx, in, opts...)
+}
+
+// unavailableVASTNFSSecrets fails every SecretsService read, as during an
+// outage.
+type unavailableVASTNFSSecrets struct{}
+
+func (unavailableVASTNFSSecrets) List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
+}
+
+func (unavailableVASTNFSSecrets) Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
 }
 
 type preparationTestTiers struct {

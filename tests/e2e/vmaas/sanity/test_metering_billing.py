@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
+import shlex
 import time
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
-    delete_instance_type_if_present,
     unique_name,
     wait_for_cr,
     wait_for_deletion,
@@ -30,11 +31,20 @@ from tests.e2e.core.helpers import (
     wait_for_subnet_cr,
     wait_for_subnet_deletion,
     wait_for_subnet_ready,
+    wait_for_tenant_default_networking_ready,
+    wait_for_tenant_deletion,
     wait_for_virtual_network_cr,
     wait_for_virtual_network_deletion,
     wait_for_virtual_network_ready,
 )
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.keycloak import get_jwt
+from tests.e2e.core.keycloak_admin import (
+    delete_user_by_username,
+    get_admin_token,
+    provision_organization_password_user,
+    wait_for_organization,
+)
 from tests.e2e.core.metering import (
     HEARTBEAT_TYPE,
     MeteringCollector,
@@ -46,8 +56,12 @@ from tests.e2e.core.metering import (
     usage_interval,
 )
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import medium_instance_type as medium_instance_type
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import (
+    small_resize_instance_type as small_resize_instance_type,
+)
 
 pytestmark = pytest.mark.sanity
 
@@ -63,8 +77,7 @@ BILLING_END_TIMEOUT: int = 900
 # one second, like the stop test's net-usage tolerance.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
 
-RESIZE_IT_VCPUS: int = 4
-RESIZE_IT_MEMORY_GIB: int = 8
+MANUAL_BILLING_ID: str = "manual-e2e-billing-id"
 
 
 @pytest.fixture
@@ -177,35 +190,51 @@ def _wait_for_running_vm(k8s: K8sClient, *, uuid: str) -> str:
     return ci_name
 
 
-def _delete_vm(cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, ci_name: str | None) -> datetime | None:
-    """Delete the VM and return the deletion time the API server recorded.
+def _fulfillment_transition(
+    grpc: GRPCClient, *, uuid: str, state: str, description: str, retries: int, delay: int
+) -> datetime:
+    """Poll the fulfillment record until it reports state; return that state's transition time."""
+    instance = poll_until(
+        fn=lambda: grpc.get_compute_instance(ci_id=uuid),
+        until=lambda inst: inst.get("object", {}).get("status", {}).get("state") == state,
+        retries=retries,
+        delay=delay,
+        description=description,
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=uuid,
+    )
+    return parse_time(instance["object"]["status"]["stateTransitionTime"])
 
-    The operator's delete feedback dates the billing stop at the CR's deletion
-    timestamp, so the final interval ends at that value: anchoring the
-    assertions on the recorded time compares one clock, never the test
-    container's wall clock against the cluster's. None when the instance never
-    had a CR to read (the cleanup path); callers that assert on billing always
-    waited for the CR.
+
+def _delete_vm(
+    cli: OsacCLI, grpc: GRPCClient, k8s: K8sClient, *, uuid: str, ci_name: str | None, observe_stop: bool = False
+) -> datetime | None:
+    """Delete the VM and wait for its teardown.
+
+    With observe_stop, return the billing stop: the fulfillment DELETING
+    transition, which metering stops billing at. The CR's deletionTimestamp is
+    not used: the operator dates DELETING from the CR's phase time on one path
+    and from the deletion timestamp on another, so the CR stamp can disagree
+    with the billed end. The record is archived once the teardown finishes, so
+    the transition is read right after the delete request. Otherwise return None.
     """
     cli.delete_compute_instance(uuid=uuid)
-    deletion_recorded: datetime | None = None
-    if ci_name is not None:
-        deletion_recorded = parse_time(
-            poll_until(
-                fn=lambda: k8s.get_jsonpath(
-                    resource="computeinstance", name=ci_name, jsonpath="{.metadata.deletionTimestamp}"
-                ),
-                until=lambda stamp: bool(stamp),
-                retries=30,
-                delay=2,
-                description=f"deletion timestamp of {ci_name}",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=ci_name,
-            )
+    billing_stop = (
+        _fulfillment_transition(
+            grpc,
+            uuid=uuid,
+            state="COMPUTE_INSTANCE_STATE_DELETING",
+            description=f"ComputeInstance {uuid} DELETING state in fulfillment",
+            retries=60,
+            delay=1,
         )
+        if observe_stop
+        else None
+    )
+    if ci_name is not None:
         wait_for_deletion(k8s=k8s, name=ci_name)
     wait_for_grpc_removal(grpc=grpc, uuid=uuid)
-    return deletion_recorded
+    return billing_stop
 
 
 @pytest.mark.metering
@@ -326,18 +355,14 @@ def test_metering_stop_ends_billing(
             # CR's STOPPING phase, which precedes STOPPED: a VM stops billing when it
             # starts stopping. The watch was established before the halt, so a short
             # STOPPING phase cannot be missed.
-            instance = poll_until(
-                fn=lambda: grpc.get_compute_instance(ci_id=uuid),
-                until=lambda inst: (
-                    inst.get("object", {}).get("status", {}).get("state") == "COMPUTE_INSTANCE_STATE_STOPPED"
-                ),
+            fulfillment_stopped_at = _fulfillment_transition(
+                grpc,
+                uuid=uuid,
+                state="COMPUTE_INSTANCE_STATE_STOPPED",
+                description=f"{ci_name} instance STOPPED in fulfillment",
                 retries=30,
                 delay=5,
-                description=f"{ci_name} instance STOPPED in fulfillment",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=uuid,
             )
-            fulfillment_stopped_at = parse_time(instance["object"]["status"]["stateTransitionTime"])
             phase_stamps = poll_until(
                 fn=phase_snapshot,
                 until=lambda stamps: "Stopped" in stamps,
@@ -389,12 +414,13 @@ def test_metering_stop_ends_billing(
 def test_metering_resize_splits_dimensions(
     cli: OsacCLI,
     grpc: GRPCClient,
-    private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
     metering_network_attachment: dict[str, object],
     metering: MeteringCollector,
     metering_project: str,
+    small_resize_instance_type: str,
+    medium_instance_type: str,
 ) -> None:
     """A resize splits usage across the two instance_type dimensions.
 
@@ -402,16 +428,17 @@ def test_metering_resize_splits_dimensions(
     never overlap, and the gap between them is exactly the restart: the VM
     bills nothing while STOPPING, STOPPED, or STARTING.
     """
-    old_type = cli.default_instance_type
-    new_type = f"e2e-metering-resize-{uuid4().hex[:8]}"
-    private_grpc.create_instance_type(
-        name=new_type, vcpus=RESIZE_IT_VCPUS, memory_gib=RESIZE_IT_MEMORY_GIB, description="E2E metering resize target"
-    )
+    old_type = small_resize_instance_type
+    new_type = medium_instance_type
     uuid: str | None = None
     ci_name: str | None = None
     try:
         uuid = _create_vm(
-            cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
+            cli,
+            vm_template=vm_template,
+            network_attachment=metering_network_attachment,
+            instance_type=old_type,
+            project=metering_project,
         )
         ci_name = _wait_for_running_vm(k8s_hub_client, uuid=uuid)
         metering.heartbeat_with_dimensions(
@@ -539,7 +566,6 @@ def test_metering_resize_splits_dimensions(
         if uuid is not None:
             with contextlib.suppress(Exception):
                 _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
-        delete_instance_type_if_present(grpc=private_grpc, name=new_type)
 
 
 def _observe_phase_leaves_running(k8s: K8sClient, *, name: str) -> datetime | None:
@@ -572,8 +598,9 @@ def test_metering_delete_ends_billing(
 
     The billed life is internally consistent and complete: the typed heartbeats
     collapse into contiguous net intervals whose quantities equal their exact
-    lengths, the last interval reaches the recorded deletion (the final
-    partial interval is billed, not dropped), and nothing bills past it.
+    lengths, the last interval reaches the billing stop (the fulfillment DELETING
+    transition, so the final partial interval is billed, not dropped), and
+    nothing bills past it.
     """
     uuid = _create_vm(
         cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
@@ -592,16 +619,16 @@ def test_metering_delete_ends_billing(
         metering.verify_event(heartbeat, resource_id=uuid)
         running_since, _, _ = usage_interval(heartbeat)
 
-        deletion_recorded = _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
-        assert deletion_recorded is not None, "the running VM's CR vanished before its deletion timestamp was read"
+        billing_stop = _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name, observe_stop=True)
+        assert billing_stop is not None, "the VM's DELETING transition was not read before its record was archived"
 
         # A round skips its tick while the fold lags the event topic, so the final
-        # partial piece can land several rounds after the deletion. A round that
-        # ticked before the deletion was folded also sends a full interval whose
+        # partial piece can land several rounds after the billing stop. A round that
+        # ticked before the stop was folded also sends a full interval whose
         # negative correction lands later. The wait keeps polling while the net end
-        # is below the recorded deletion, so a late piece only delays the anchor;
-        # its quiet window starts once the end reaches it.
-        final_to = metering.wait_for_billing_end(uuid, deletion=deletion_recorded, timeout=BILLING_END_TIMEOUT)
+        # is below the billing stop, so a late piece only delays the anchor; its
+        # quiet window starts once the end reaches it.
+        final_to = metering.wait_for_billing_end(uuid, deletion=billing_stop, timeout=BILLING_END_TIMEOUT)
 
         # The billed life is exact: the typed heartbeats collapse into contiguous
         # net intervals, each billing exactly its length in seconds, so the total
@@ -623,25 +650,23 @@ def test_metering_delete_ends_billing(
         assert billed_total == interval_seconds(net[0][0], net[-1][1]), (
             f"the billed total {billed_total} does not equal the billed span {interval_seconds(net[0][0], net[-1][1])}"
         )
-        assert net[-1][1] >= deletion_recorded - CR_STAMP_TOLERANCE, (
-            f"the final interval ends at {net[-1][1]}, before the recorded deletion "
-            f"at {deletion_recorded}: the partial final interval was dropped"
+        assert net[-1][1] >= billing_stop - CR_STAMP_TOLERANCE, (
+            f"the final interval ends at {net[-1][1]}, before the billing stop "
+            f"at {billing_stop}: the partial final interval was dropped"
         )
         assert net[0][0] <= running_since, (
             f"billing starts at {net[0][0]}, after the first typed heartbeat at "
             f"{running_since}: the start of the billed life was dropped"
         )
 
-        # Nothing bills past the recorded deletion: the final interval ends at
-        # that timestamp, so the net usage past it is zero.
+        # Nothing bills past the billing stop: the final interval ends at that
+        # instant, so the net usage past it is zero.
         poll_until(
-            fn=lambda: net_usage_past_by_dimension(
-                metering.get_all_events(HEARTBEAT_TYPE, uuid), past=deletion_recorded
-            ),
+            fn=lambda: net_usage_past_by_dimension(metering.get_all_events(HEARTBEAT_TYPE, uuid), past=billing_stop),
             until=lambda nets: all(abs(net) <= 1 for net in nets.values()),
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
-            description=f"net billing of {uuid} to end at the recorded deletion",
+            description=f"net billing of {uuid} to end at the billing stop",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
             resource_id=uuid,
         )
@@ -668,12 +693,13 @@ def _tenant_object(private_grpc: GRPCClient, name: str) -> dict[str, Any]:
     return private_grpc.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
 
 
-def _set_external_billing_id(
+def _set_manual_external_billing_id(
     private_grpc: GRPCClient, tenant: dict[str, Any], billing_id: str | None
 ) -> dict[str, Any]:
-    """Set or clear only the tenant's billing id.
+    """Set or clear only the tenant's billing id by hand.
 
-    The update mask limits the write to that field, so domains, the break-glass
+    The API accepts this write only while the tenant has no assignment. The
+    update mask limits the write to that field, so domains, the break-glass
     secret reference and the finalizers stay as stored. A whole-object write
     would carry the finalizers read earlier, and the server rejects it with
     Aborted if a controller has changed them since.
@@ -683,6 +709,82 @@ def _set_external_billing_id(
         service=f"{PRIVATE_API}.Tenants/Update",
         data={"object": {"id": tenant["id"], "spec": spec}, "updateMask": {"paths": ["spec.external_billing_id"]}},
     )["object"]
+
+
+def _token_digest(token: str | None) -> str:
+    """Digest an attribution token for messages, so failure output never prints the live token."""
+    if token is None:
+        return "none"
+    return hashlib.sha256(token.encode()).hexdigest()[:12]
+
+
+def _linkable_billing_accounts(private_grpc: GRPCClient) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Two unbound ACTIVE accounts whose attribution tokens are unique across the inventory."""
+    provider = private_grpc.call(service=f"{PRIVATE_API}.BillingProviderStatuses/Get")["object"]
+    if provider.get("state") != "BILLING_PROVIDER_STATE_AVAILABLE":
+        pytest.skip(f"Prerequisite state missing: billing provider is {provider.get('state')}")
+    current = private_grpc.list_with_filter(
+        service=f"{PRIVATE_API}.TenantBillingAssignments/List", filter_expr="!has(this.status.effective_to_timestamp)"
+    )
+    bound = {item["spec"]["billingAccount"]["id"] for item in current}
+    accounts = private_grpc.list_with_filter(service=f"{PRIVATE_API}.BillingAccounts/List", filter_expr="")
+    # A shared token cannot name one account, and linking it fails as ambiguous:
+    # only tokens unique across every account, in any state, identify one.
+    token_counts = Counter(
+        account["status"]["externalBillingAccountId"]
+        for account in accounts
+        if account.get("status", {}).get("externalBillingAccountId")
+    )
+    candidates = [
+        account
+        for account in accounts
+        if account.get("status", {}).get("state") == "BILLING_ACCOUNT_STATE_ACTIVE"
+        and account.get("status", {}).get("externalBillingAccountId")
+        and token_counts[account["status"]["externalBillingAccountId"]] == 1
+        and account["id"] not in bound
+    ]
+    if len(candidates) < 2:
+        pytest.skip(
+            f"Prerequisite state missing: needs two unbound ACTIVE billing accounts with distinct "
+            f"attribution tokens, found {len(candidates)}"
+        )
+    return candidates[0], candidates[1]
+
+
+def _assign_billing_account(
+    private_grpc: GRPCClient, tenant: dict[str, Any], account: dict[str, Any], current: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Link the tenant to the account, or move its current assignment to it, and return the assignment.
+
+    Create and Update validate the provider-side match before they persist, so
+    an assignment that is not CONNECTED means the account cannot serve the tenant.
+    """
+    spec = {"billing_account": {"id": account["id"]}}
+    if current is None:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.TenantBillingAssignments/Create",
+            data={"object": {"metadata": {"name": unique_name("e2e-billing"), "tenant": tenant["id"]}, "spec": spec}},
+        )
+    else:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.TenantBillingAssignments/Update",
+            data={
+                "object": {
+                    "id": current["id"],
+                    "metadata": {"name": current["metadata"]["name"], "tenant": tenant["id"]},
+                    "spec": spec,
+                },
+                "updateMask": {"paths": ["spec.billing_account"]},
+            },
+        )
+    assignment: dict[str, Any] = response["object"]
+    status = assignment.get("status", {})
+    state = status.get("connectionState")
+    assert state == "TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED", (
+        f"assignment of tenant {tenant['id']} to account {account['id']} is {state!r}, want CONNECTED: "
+        f"{status.get('message', '')}"
+    )
+    return assignment
 
 
 def _accounts_by_event_id(metering: MeteringCollector, resource_id: str) -> dict[str, str | None]:
@@ -717,7 +819,7 @@ def _wait_for_billing_account(
         until=lambda event: event is not None,
         retries=timeout // 10,
         delay=10,
-        description=f"heartbeat of {resource_id} with external_billing_account_id={account!r}",
+        description=f"heartbeat of {resource_id} with external_billing_account_id digest {_token_digest(account)}",
         resource_kind=WaitResourceKind.HEARTBEAT,
         resource_id=resource_id,
     )
@@ -725,74 +827,210 @@ def _wait_for_billing_account(
 
 @pytest.mark.metering
 def test_metering_external_billing_account_on_heartbeats(
-    cli: OsacCLI,
-    grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
-    metering_network_attachment: dict[str, object],
     metering: MeteringCollector,
-    metering_project: str,
-    jwt_tenant: str,
+    fulfillment_address: str,
+    namespace: str,
+    keycloak_url: str,
+    keycloak_realm: str,
+    keycloak_client_id: str,
+    keycloak_admin_password: str,
+    jwt_password: str,
+    networking_provisioning_enabled: bool,
+    default_instance_type: str,
+    default_disk_image: str,
+    default_storage_tier: str,
 ) -> None:
-    """Heartbeats on the tenant topic carry the private tenant billing id.
+    """Heartbeats carry ``external_billing_account_id`` only for a CONNECTED assignment to an ACTIVE account.
 
-    The JWT tenant is already onboarded, so the test sets the field through
-    private Tenants/Update with an update mask on spec.external_billing_id, so
-    the rest of the tenant stays as stored. Three paths from the design test
-    plan:
+    The test creates a fresh tenant and JWT user, then links that tenant through
+    the billing account and tenant assignment API. Four paths:
 
-    - omit: a tenant without the field publishes heartbeats that omit the key
-    - present: setting the field makes later heartbeats carry it
-    - change: a further change shows on later heartbeats; earlier ones stay
+    - no link: a tenant without an assignment publishes heartbeats that omit ``external_billing_account_id``
+    - manual value: a billing id set by hand on the unlinked tenant is not sent
+    - linked: a CONNECTED assignment puts the account's token on later heartbeats
+    - reassigned: moving to another account changes later heartbeats; earlier ones stay
+
+    Tenant deletion closes the final assignment while retaining its billing
+    history, so every run can use a new tenant.
     """
-    original = _tenant_object(private_grpc, jwt_tenant)
+    first, second = _linkable_billing_accounts(private_grpc)
+    first_token: str = first["status"]["externalBillingAccountId"]
+    second_token: str = second["status"]["externalBillingAccountId"]
+
+    tenant_name = unique_name("e2e-metering-billing-tenant")
+    username = unique_name("e2e-metering-billing-user")
+    metering.with_tenant(tenant_name)
+
+    tenant_id: str | None = None
+    original: dict[str, Any] | None = None
+    tenant_grpc: GRPCClient | None = None
+    tenant_cli: OsacCLI | None = None
+    keycloak_user_may_exist = False
     uuid: str | None = None
     ci_name: str | None = None
+    assignment: dict[str, Any] | None = None
     try:
-        _set_external_billing_id(private_grpc, original, None)
-        uuid = _create_vm(
-            cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
+        private_grpc.ensure_tenant(name=tenant_name)
+        tenant_id = poll_until(
+            fn=lambda: private_grpc.find_tenant_id(name=tenant_name),
+            until=bool,
+            retries=24,
+            delay=2,
+            description=f"private tenant {tenant_name}",
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
         )
+        original = private_grpc.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
+        wait_for_tenant_default_networking_ready(
+            grpc=private_grpc,
+            tenant_name=tenant_name,
+            expected_reasons=None if networking_provisioning_enabled else {"ProvisioningDisabled"},
+        )
+
+        admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+        org_id = wait_for_organization(
+            keycloak_url=keycloak_url, admin_token=admin_token, org_name=tenant_name, timeout_seconds=120
+        )
+        keycloak_user_may_exist = True
+        provision_organization_password_user(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            org_id=org_id,
+            org_name=tenant_name,
+            username=username,
+            password=jwt_password,
+        )
+
+        tenant_grpc = GRPCClient(
+            address=fulfillment_address,
+            token_factory=lambda: get_jwt(
+                keycloak_url=keycloak_url,
+                realm=keycloak_realm,
+                client_id=keycloak_client_id,
+                username=username,
+                password=jwt_password,
+            ),
+        )
+        token_url = f"{keycloak_url.rstrip('/')}/realms/{keycloak_realm}/protocol/openid-connect/token"
+        token_script = (
+            f"curl -sk -X POST {shlex.quote(token_url)}"
+            f" -d grant_type=password -d client_id={shlex.quote(keycloak_client_id)}"
+            f" -d username={shlex.quote(username)} -d password={shlex.quote(jwt_password)}"
+            " -d 'scope=openid organization'"
+            " | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
+        )
+        tenant_cli = OsacCLI(
+            binary=env("OSAC_CLI_PATH", "osac"),
+            address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+            token_script=token_script,
+            namespace=namespace,
+            default_instance_type=default_instance_type,
+            default_disk_image=default_disk_image,
+            default_storage_tier=default_storage_tier,
+        )
+
+        subnet_ids: list[str] = poll_until(
+            fn=tenant_grpc.list_subnet_ids,
+            until=lambda ids: len(ids) > 0,
+            retries=60,
+            delay=2,
+            description=f"default subnet for {tenant_name}",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
+        )
+        for subnet_id in subnet_ids:
+            wait_for_grpc_subnet_ready(grpc=tenant_grpc, subnet_id=subnet_id)
+        security_group_ids: list[str] = poll_until(
+            fn=tenant_grpc.list_security_group_ids,
+            until=lambda ids: len(ids) > 0,
+            retries=60,
+            delay=2,
+            description=f"default security group for {tenant_name}",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
+        )
+        for sg_id in security_group_ids:
+            wait_for_grpc_security_group_ready(grpc=tenant_grpc, sg_id=sg_id)
+
+        network_attachment: dict[str, object] = {"subnet": subnet_ids[0], "security_groups": security_group_ids}
+        assert original is not None and tenant_cli is not None and tenant_grpc is not None
+
+        uuid = _create_vm(tenant_cli, vm_template=vm_template, network_attachment=network_attachment)
         ci_name = _wait_for_running_vm(k8s_hub_client, uuid=uuid)
         omitted = metering.heartbeat_with_dimensions(
             uuid,
-            {"instance_type": cli.default_instance_type},
+            {"instance_type": tenant_cli.default_instance_type},
             timeout=HEARTBEAT_TIMEOUT,
             resource_kind=WaitResourceKind.HEARTBEAT,
         )
         metering.verify_event(omitted, resource_id=uuid)
         assert billing_account_id(omitted) is None, (
-            f"heartbeat named billing account {billing_account_id(omitted)!r} before the tenant had one"
+            f"heartbeat named billing account digest {_token_digest(billing_account_id(omitted))} "
+            "before the tenant had one"
         )
 
         seen = _accounts_by_event_id(metering, uuid)
-        first_id = "acct-e2e-1"
-        current = _tenant_object(private_grpc, jwt_tenant)
-        _set_external_billing_id(private_grpc, current, first_id)
-        stored = _spec_billing_id(_tenant_object(private_grpc, jwt_tenant).get("spec") or {})
-        assert stored == first_id, f"private Get returned billing id {stored!r}, want {first_id!r}"
-        present = _wait_for_billing_account(metering, uuid, first_id, excluding=set(seen))
+        _set_manual_external_billing_id(private_grpc, original, MANUAL_BILLING_ID)
+        stored = _spec_billing_id(_tenant_object(private_grpc, tenant_name).get("spec") or {})
+        assert stored == MANUAL_BILLING_ID, f"private Get returned billing id {stored!r}, want {MANUAL_BILLING_ID!r}"
+        manual = _wait_for_billing_account(metering, uuid, None, excluding=set(seen))
+        metering.verify_event(manual, resource_id=uuid)
+        assert billing_account_id(manual) is None, (
+            f"heartbeat named billing account digest {_token_digest(billing_account_id(manual))} "
+            "for a tenant with no assignment"
+        )
+
+        seen = _accounts_by_event_id(metering, uuid)
+        assignment = _assign_billing_account(private_grpc, original, first)
+        present = _wait_for_billing_account(metering, uuid, first_token, excluding=set(seen))
         metering.verify_event(present, resource_id=uuid)
-        assert billing_account_id(present) == first_id
+        assert _token_digest(billing_account_id(present)) == _token_digest(first_token), (
+            "heartbeat did not name the first assigned billing account"
+        )
 
         published = _accounts_by_event_id(metering, uuid)
-        second_id = "acct-e2e-2"
-        current = _tenant_object(private_grpc, jwt_tenant)
-        _set_external_billing_id(private_grpc, current, second_id)
-        changed = _wait_for_billing_account(metering, uuid, second_id, excluding=set(published))
+        assignment = _assign_billing_account(private_grpc, original, second, current=assignment)
+        changed = _wait_for_billing_account(metering, uuid, second_token, excluding=set(published))
         metering.verify_event(changed, resource_id=uuid)
-        assert billing_account_id(changed) == second_id
+        assert _token_digest(billing_account_id(changed)) == _token_digest(second_token), (
+            "heartbeat did not name the reassigned billing account"
+        )
 
         still = _accounts_by_event_id(metering, uuid)
         for event_id, account in published.items():
             assert still.get(event_id) == account, (
-                f"heartbeat {event_id} changed from {account!r} to {still.get(event_id)!r} "
-                "after the tenant billing id was updated"
+                f"heartbeat {event_id} changed from digest {_token_digest(account)} "
+                f"to digest {_token_digest(still.get(event_id))} "
+                "after the tenant was reassigned"
             )
     finally:
         try:
-            _set_external_billing_id(private_grpc, original, _spec_billing_id(original.get("spec") or {}))
+            if assignment is None and original is not None:
+                _set_manual_external_billing_id(private_grpc, original, _spec_billing_id(original.get("spec") or {}))
         finally:
-            if uuid is not None:
-                _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
+            vm_removed = uuid is None
+            try:
+                if uuid is not None:
+                    assert tenant_cli is not None and tenant_grpc is not None
+                    _delete_vm(tenant_cli, tenant_grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
+                    vm_removed = True
+            finally:
+                if tenant_cli is not None:
+                    tenant_cli.close()
+                try:
+                    if keycloak_user_may_exist:
+                        cleanup_admin_token = get_admin_token(
+                            keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password
+                        )
+                        delete_user_by_username(
+                            keycloak_url=keycloak_url, admin_token=cleanup_admin_token, username=username
+                        )
+                finally:
+                    if tenant_id is not None and vm_removed:
+                        private_grpc.call(service=f"{PRIVATE_API}.Tenants/Delete", data={"id": tenant_id})
+                        wait_for_tenant_deletion(k8s=k8s_hub_client, name=tenant_name)

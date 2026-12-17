@@ -1,4 +1,5 @@
-{{- $nfsRouteConfigured := hasKey (.Values.vendorControllers | default dict) "vast/nfs" }}
+{{- $effectiveVendorControllers := include "osac-operator.vendorControllers" . | fromYaml }}
+{{- $nfsRouteConfigured := hasKey $effectiveVendorControllers "vast/nfs" }}
 {{- $vendorTLS := (.Values.vendorCSI | default dict).tls | default dict }}
 {{- $vendorCA := $vendorTLS.caBundle | default dict }}
 {{- $vendorCAName := $vendorCA.configMap | default "" }}
@@ -192,7 +193,7 @@ spec:
             value: {{ .Values.controllers.volume | quote }}
           - name: OSAC_PROVISIONING_ENABLED
             value: {{ dig "networking" "provisioningEnabled" true (.Values.global | default dict) | quote }}
-{{- with include "osac-operator.vendorControllers" . | fromYaml }}
+{{- with $effectiveVendorControllers }}
 {{- $pairs := list }}
 {{- range $k, $v := . }}
 {{- $pairs = append $pairs (printf "%s=%s" $k $v) }}

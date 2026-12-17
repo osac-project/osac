@@ -165,6 +165,21 @@ def check_operator() -> None:
         "items": [{"key": "service-ca.crt", "path": "ca.crt"}],
     }
 
+    default_route = render(OPERATOR, "csiInstall.enabled=true")
+    deployment = resource(default_route, "Deployment", deployment_name)
+    assert deployment["spec"]["template"]["metadata"]["labels"][NFS_CLIENT_LABEL] == "true"
+    manager = next(c for c in pod_spec(default_route)["containers"] if c["name"] == "manager")
+    assert {
+        "name": "OSAC_VENDOR_CONTROLLERS",
+        "value": "vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051",
+    } in manager["env"]
+    assert {
+        "name": "OSAC_VENDOR_CSI_CA_FILE",
+        "value": "/etc/vendor-csi-ca/ca.crt",
+    } in manager["env"]
+    assert any(r["kind"] == "ConfigMap" and r["metadata"]["name"] == ca_name for r in default_route)
+    assert any(m["name"] == volume_name for m in manager["volumeMounts"])
+
     supplied = render(
         OPERATOR,
         route,

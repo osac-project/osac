@@ -345,6 +345,7 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 
 	vendor := nfsVendorResponse()
 	vendor.Volume.VolumeContext["snapshot_base_path"] = ".snapshot/s1"
+	vendor.Volume.VolumeContext["vip_pool_fqdn_random_prefix"] = "true"
 	vendor.Volume.VolumeContext["vip_pool_name"] = "pool-a"
 	p, _ = newProvisionerWithEndpoints(t, &fakeCSIClient{createResp: vendor}, fullSecret(), perProtocolEndpoints())
 	resp, err = p.CreateVolume(context.Background(), nfsCreateReq())
@@ -353,6 +354,9 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 	}
 	if got := resp.VendorContext["snapshot_base_path"]; got != ".snapshot/s1" {
 		t.Errorf("snapshot_base_path = %q, want it kept", got)
+	}
+	if got := resp.VendorContext["vip_pool_fqdn_random_prefix"]; got != "true" {
+		t.Errorf("vip_pool_fqdn_random_prefix = %q, want it kept", got)
 	}
 	if _, ok := resp.VendorContext["vip_pool_name"]; ok {
 		t.Errorf("vip_pool_name must not reach VendorContext")

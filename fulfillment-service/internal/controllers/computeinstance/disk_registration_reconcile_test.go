@@ -669,7 +669,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 func diskRegistrationCompleteForTest(instance *privatev1.ComputeInstance) bool {
 	prepared, err := prepareDiskRegistrations(instance)
 	Expect(err).NotTo(HaveOccurred())
-	complete, err := diskRegistrationsComplete(instance, prepared)
+	complete, _, _, err := diskRegistrationProgress(instance, prepared)
 	Expect(err).NotTo(HaveOccurred())
 	return complete
 }

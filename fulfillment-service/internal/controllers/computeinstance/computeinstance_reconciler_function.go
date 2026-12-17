@@ -564,7 +564,7 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 		if err != nil {
 			return false, err
 		}
-		complete, err := diskRegistrationsComplete(t.computeInstance, selectDiskRegistrations(prepared, required))
+		complete, _, _, err := diskRegistrationProgress(t.computeInstance, selectDiskRegistrations(prepared, required))
 		if err != nil {
 			return false, err
 		}

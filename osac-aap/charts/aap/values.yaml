@@ -29,6 +29,8 @@ bootstrap:
 configAsCode:
   manifestSecret: "config-as-code-manifest-ig"
   secret: "config-as-code-ig"
+  # The OSAC parent chart renders this Secret from aap.configAsCode.nico.
+  nicoCredentialsSecretName: "aap-nico-credentials"
   # Maximum number of add-on operator jobs allowed to run concurrently.
   addonOperatorMaxConcurrentJobs: 50
   eeImage: ""

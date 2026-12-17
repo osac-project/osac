@@ -40,6 +40,27 @@
           are empty. Set both in the config-as-code environment before enabling
           the admin-only Pure Realm provisioning template.
 
+- name: Validate NICo credential configuration
+  when: aap_nico_enabled | bool
+  block:
+    - name: Check that the AAP NICo client secret is configured
+      ansible.builtin.set_fact:
+        aap_nico_client_secret_configured: "{{ aap_nico_client_secret | length > 0 }}"
+      no_log: true
+
+    - name: Require the complete NICo OAuth configuration
+      ansible.builtin.assert:
+        that:
+          - aap_nico_client_secret_configured
+          - aap_nico_api_url is match('^https://')
+          - aap_nico_org | length > 0
+          - aap_nico_token_url is match('^https://')
+          - aap_nico_client_id | length > 0
+        fail_msg: >-
+          OSAC_AAP_NICO_ENABLED is true but the AAP NICo configuration is incomplete.
+          Provide an HTTPS API URL and token URL, a non-empty organization and client ID,
+          and a client secret.
+
 - name: OSAC AAP
   ansible.builtin.include_role:
     name: infra.aap_configuration.dispatch

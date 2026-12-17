@@ -676,15 +676,15 @@ def check_nico_aap_secret() -> None:
         "--values",
         str(OSAC_DEFAULT_VALUES),
         "--set",
-        "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "global.services.bmaas.enabled=true,aap.configAsCode.nico.enabled=true,bmf.metal3.namespace=host-inventory",
         "--set",
-        "bmf.nico.url=https://nico.example,bmf.nico.org=osac",
+        "aap.configAsCode.nico.apiUrl=https://nico.example,aap.configAsCode.nico.org=osac",
         "--set",
-        "bmf.nico.credentials.tokenUrl=https://idp.example/token",
+        "aap.configAsCode.nico.tokenUrl=https://idp.example/token",
         "--set",
-        "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
-        "--set-string",
-        "bmf.nico.machinePoolSelector.pool=osac",
+        "aap.configAsCode.nico.clientId=aap,aap.configAsCode.nico.clientSecret=test",
+        "--set",
+        "bmf.metal3.enabled=true",
     )
     docs = render("osac", OSAC_CHART, *args)
     secret = resource(docs, "Secret", "aap-nico-credentials")
@@ -693,7 +693,7 @@ def check_nico_aap_secret() -> None:
         "OSAC_AAP_NICO_API_URL": "https://nico.example",
         "OSAC_AAP_NICO_ORG": "osac",
         "OSAC_AAP_NICO_TOKEN_URL": "https://idp.example/token",
-        "OSAC_AAP_NICO_CLIENT_ID": "bmf",
+        "OSAC_AAP_NICO_CLIENT_ID": "aap",
         "OSAC_AAP_NICO_CLIENT_SECRET": "test",
     }
 
@@ -715,7 +715,7 @@ def check_nico_aap_secret() -> None:
         "--values",
         str(OSAC_DEFAULT_VALUES),
         "--set",
-        "global.services.bmaas.enabled=true,bmf.nico.enabled=false",
+        "global.services.bmaas.enabled=true,aap.configAsCode.nico.enabled=false",
     )
     assert_resource_absent(disabled_docs, "Secret", "aap-nico-credentials")
 

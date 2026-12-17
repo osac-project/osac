@@ -1489,6 +1489,43 @@
               "description": "Secret name that carries the NICo OAuth configuration to AAP config-as-code.",
               "default": "aap-nico-credentials"
             },
+            "nico": {
+              "type": "object",
+              "description": "NICo OAuth identity used by AAP. This is independent of the BMF NICo inventory backend.",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Register the NICo credential in AAP",
+                  "default": false
+                },
+                "apiUrl": {
+                  "type": "string",
+                  "description": "HTTPS NICo API URL used by AAP",
+                  "default": ""
+                },
+                "org": {
+                  "type": "string",
+                  "description": "NICo organization used by AAP",
+                  "default": ""
+                },
+                "tokenUrl": {
+                  "type": "string",
+                  "description": "HTTPS OAuth token URL used by AAP",
+                  "default": ""
+                },
+                "clientId": {
+                  "type": "string",
+                  "description": "OAuth client ID used by AAP",
+                  "default": ""
+                },
+                "clientSecret": {
+                  "type": "string",
+                  "description": "OAuth client secret used by AAP",
+                  "default": ""
+                }
+              }
+            },
             "eeImagePull": {
               "type": "string",
               "description": "Execution environment image pull specification for config-as-code"

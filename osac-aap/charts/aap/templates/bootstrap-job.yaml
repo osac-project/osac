@@ -129,6 +129,9 @@ spec:
         envFrom:
         - secretRef:
             name: {{ .Values.configAsCode.secret }}
+        - secretRef:
+            name: {{ .Values.configAsCode.nicoCredentialsSecretName }}
+            optional: true
         - configMapRef:
             name: aap-fulfillment-secret-reader
             optional: true

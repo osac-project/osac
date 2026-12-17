@@ -410,8 +410,15 @@ aap:
   configAsCode:
     manifestSecret: "config-as-code-manifest-ig"
     secret: "config-as-code-ig"
-    # The parent chart renders this Secret from bmf.nico for AAP config-as-code.
+    # The parent chart renders this Secret from the AAP NICo identity below.
     nicoCredentialsSecretName: "aap-nico-credentials"
+    nico:
+      enabled: false
+      apiUrl: ""
+      org: ""
+      tokenUrl: ""
+      clientId: ""
+      clientSecret: ""
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
     eeImage: ""

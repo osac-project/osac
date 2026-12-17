@@ -27,13 +27,16 @@ aap_fulfillment_reader_credential_name: "{{ aap_prefix }}-fulfillment-secret-rea
 # template. Opt-in via aap_flashblade_admin_enabled (false by default in
 # roles/aap/defaults/main.yml), and kept out of every tenant storage template.
 aap_flashblade_admin_credential_name: "{{ aap_prefix }}-flashblade-admin"
+aap_nico_credential_name: "{{ aap_prefix }}-nico"
 controller_configuration_credentials_secure_logging: true # noqa: var-naming[no-role-prefix]
 controller_credential_types: >- # noqa: var-naming[no-role-prefix]
   {{ ([aap_fulfillment_reader_credential_type] if aap_fulfillment_reader_enabled | bool else [])
-     + ([aap_flashblade_admin_credential_type] if aap_flashblade_admin_enabled | bool else []) }}
+     + ([aap_flashblade_admin_credential_type] if aap_flashblade_admin_enabled | bool else [])
+     + ([aap_nico_credential_type] if aap_nico_enabled | bool else []) }}
 controller_credentials: >- # noqa: var-naming[no-role-prefix]
   {{ ([aap_fulfillment_reader_credential] if aap_fulfillment_reader_enabled | bool else [])
-     + ([aap_flashblade_admin_credential] if aap_flashblade_admin_enabled | bool else []) }}
+     + ([aap_flashblade_admin_credential] if aap_flashblade_admin_enabled | bool else [])
+     + ([aap_nico_credential] if aap_nico_enabled | bool else []) }}
 aap_fulfillment_reader_credential_type:
   name: "{{ aap_fulfillment_reader_credential_name }}"
   kind: cloud
@@ -104,6 +107,50 @@ aap_flashblade_admin_credential:
   inputs:
     api_token: "{{ aap_flashblade_admin_api_token }}"
     fb_url: "{{ aap_flashblade_admin_url }}"
+aap_nico_credential_type:
+  name: "{{ aap_nico_credential_name }}"
+  kind: cloud
+  inputs:
+    fields:
+      - id: api_url
+        label: NICo API URL
+        type: string
+      - id: organization
+        label: NICo organization
+        type: string
+      - id: token_url
+        label: OAuth token URL
+        type: string
+      - id: client_id
+        label: OAuth client ID
+        type: string
+      - id: client_secret
+        label: OAuth client secret
+        type: string
+        secret: true
+    required: [api_url, organization, token_url, client_id, client_secret]
+  injectors: >-
+    {
+      "file": {"template": "{  { client_secret }}"},
+      "env": {
+        "NVIDIA_NICO_API_URL": "{  { api_url }}",
+        "NVIDIA_NICO_ORG": "{  { organization }}",
+        "NVIDIA_NICO_TOKEN_URL": "{  { token_url }}",
+        "NVIDIA_NICO_CLIENT_ID": "{  { client_id }}",
+        "NVIDIA_NICO_CLIENT_SECRET_FILE": "{  { tower.filename }}"
+      }
+    }
+aap_nico_credential:
+  name: "{{ aap_nico_credential_name }}"
+  organization: "{{ aap_organization_name }}"
+  credential_type: "{{ aap_nico_credential_name }}"
+  update_secrets: true
+  inputs:
+    api_url: "{{ aap_nico_api_url }}"
+    organization: "{{ aap_nico_org }}"
+    token_url: "{{ aap_nico_token_url }}"
+    client_id: "{{ aap_nico_client_id }}"
+    client_secret: "{{ aap_nico_client_secret }}"
 
 # Create cluster-fulfillment templates and a config-as-code template
 controller_templates: # noqa: var-naming[no-role-prefix]
@@ -586,6 +633,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0
+    credentials: "{{ [aap_nico_credential_name] if aap_nico_enabled | bool else [] }}"
   - name: "{{ aap_prefix }}-delete-bare-metal-instance"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"
@@ -598,6 +646,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0
+    credentials: "{{ [aap_nico_credential_name] if aap_nico_enabled | bool else [] }}"
   # Storage operations use allow_simultaneous: false to prevent concurrent tenant
   # provisioning races on VAST resources. This serializes all tenant operations
   # through a single AAP worker. Acceptable for current scale; for high-volume

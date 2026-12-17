@@ -356,6 +356,14 @@ aap:
     secret: "config-as-code-ig"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+    nicoCredentialsSecretName: "aap-nico-credentials"
+    nico:
+      enabled: false
+      apiUrl: ""
+      org: ""
+      tokenUrl: ""
+      clientId: ""
+      clientSecret: ""
 
   # AAP instance groups.
   instanceGroups:

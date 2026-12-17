@@ -83,7 +83,7 @@ func diskRegistrationRecoveryNeeded(instance *privatev1.ComputeInstance) (bool, 
 	if err != nil {
 		return false, err
 	}
-	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
+	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +103,7 @@ func (t *task) reconcileVolumeRecordCleanup(
 	if _, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration()); err != nil {
 		return t.retryVolumeCleanup(err)
 	}
-	volumesByKey, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
+	volumesByKey, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
 	if err != nil {
 		return t.retryVolumeCleanup(err)
 	}
@@ -133,10 +133,7 @@ func (t *task) reconcileVolumeRecordCleanup(
 	if registrationPending {
 		return t.retryVolumeCleanup(errors.New("volume registration recovery is still pending"))
 	}
-	directVolumes := slices.DeleteFunc(slices.Clone(instance.GetStatus().GetVolumes()), func(volume *privatev1.ComputeInstanceVolume) bool {
-		return volume.GetVolumeId() == "" || computeInstanceUsesCSIDisk(volume)
-	})
-	if len(directVolumes) == 0 {
+	if len(volumesByKey) == 0 {
 		release()
 		return nil
 	}
@@ -148,8 +145,12 @@ func (t *task) reconcileVolumeRecordCleanup(
 	}
 
 	pending := false
-	for _, storedVolume := range directVolumes {
-		stillPresent, cleanupErr := t.deleteAndConfirmVolumeRecord(ctx, instance, storedVolume.GetDiskKey(), storedVolume.GetVolumeId())
+	for _, storedVolume := range instance.GetStatus().GetVolumes() {
+		volumeID := storedVolume.GetVolumeId()
+		if volumeID == "" {
+			return t.retryVolumeCleanup(fmt.Errorf("disk %q has an empty persisted Volume ID", storedVolume.GetDiskKey()))
+		}
+		stillPresent, cleanupErr := t.deleteAndConfirmVolumeRecord(ctx, instance, storedVolume.GetDiskKey(), volumeID)
 		if cleanupErr != nil {
 			return t.retryVolumeCleanup(cleanupErr)
 		}

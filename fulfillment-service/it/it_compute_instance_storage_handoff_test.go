@@ -63,12 +63,12 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		instance := fixture.createInstance(ctx)
 		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
-		expectComputeStorageLaunch(job, parent, ids, fixture)
+		expectComputeStorageLaunch(job, parent, fixture)
 
 		By("persisting the same IDs and provisioning job on the managed resource")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(computeStorageCRVolumeIDs(cr.Status.Volumes)).To(Equal(ids))
+			g.Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
 			g.Expect(cr.Status.Jobs).To(ContainElement(WithTransform(
 				func(item osacv1alpha1.NetworkJobStatus) string { return item.JobID },
 				Equal(strconv.Itoa(job.ID)),
@@ -137,31 +137,6 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		resolvedTier := instance.GetSpec().GetBootDisk().GetStorageTier()
 		Expect(resolvedTier.GetId()).To(Equal(fixture.tierIDs[0]))
 		Expect(resolvedTier.GetName()).To(Equal(fixture.tierNames[0]))
-	})
-
-	It("hands a mixed VM to provisioning with an ID only for the direct-driver disk", func(ctx context.Context) {
-		fixture.addClass(ctx, 0)
-		fixture.addClassWithProvisioner(ctx, 1, osacv1alpha1.OSACCSIProvisioner)
-		instance := fixture.createInstance(ctx)
-		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
-		vars := job.Payload.ExtraVars.JobVars
-		Expect(vars.Resource.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
-		Expect(vars.CSIDiskKeys).To(Equal([]string{"disk-1"}))
-		Expect(vars.Classes).To(ConsistOf(
-			osacv1alpha1.ResolvedStorageClass{Tier: fixture.tierNames[0], Name: fixture.classes[0].Name},
-			osacv1alpha1.ResolvedStorageClass{Tier: fixture.tierNames[1], Name: fixture.classes[1].Name},
-		))
-		instances := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
-		parent, err := getDiskRegistrationComputeInstance(ctx, instances, instance.GetId())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(parent.GetStatus().GetVolumes()).To(HaveLen(2))
-		Expect(parent.GetStatus().GetVolumes()).To(ContainElement(WithTransform(
-			func(volume *privatev1.ComputeInstanceVolume) string { return volume.GetProvisioner() },
-			Equal(osacv1alpha1.OSACCSIProvisioner),
-		)))
-		Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(Equal(computeStorageDiskIDs(parent)))
-		Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(HaveKey("boot"))
-		Expect(diskRegistrationState(parent, "disk-1")).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNSPECIFIED))
 	})
 
 	It("retains retry diagnostics through public feedback and clears them before infrastructure readiness", func(ctx context.Context) {
@@ -241,13 +216,12 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			fixture.addClass(ctx, 1)
 		}
 		instance := fixture.createInstance(ctx)
-		instances := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
+		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
 
 		By("waiting for the real operator to report the requested tier is not usable")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-			g.Expect(computeStorageCRVolumeIDs(cr.Status.Volumes)).To(BeEmpty())
+			g.Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
 			condition := meta.FindStatusCondition(cr.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionProvisioned))
 			g.Expect(condition).NotTo(BeNil())
 			g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
@@ -255,22 +229,19 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			g.Expect(condition.Message).To(ContainSubstring(fixture.tierNames[1]))
 			g.Expect(cr.Status.Jobs).To(BeEmpty())
 		}, opTimeout, time.Second).Should(Succeed())
-		Consistently(func(g Gomega) {
-			current, err := instances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(current.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
-			g.Expect(readComputeStorageCaptures(ctx).Jobs).To(BeEmpty())
-		}, 5*time.Second, time.Second).Should(Succeed())
+		Consistently(func() []computeStorageCapture {
+			return readComputeStorageCaptures(ctx).Jobs
+		}, 5*time.Second, time.Second).Should(BeEmpty())
+		expectComputeStorageRecordAttributes(ctx, parent, ids, fixture)
 
-		By("fixing the mapping and letting Fulfillment register both disks before VM provisioning")
+		By("fixing the mapping and letting the operator continue with the original Volume IDs")
 		if matches == 0 {
 			fixture.addClass(ctx, 1)
 		} else {
 			fixture.removeLastClass(ctx)
 		}
-		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
-		expectComputeStorageLaunch(job, parent, ids, fixture)
+		expectComputeStorageLaunch(job, parent, fixture)
 		expectComputeStorageRecordAttributes(ctx, parent, ids, fixture)
 	},
 		Entry("missing additional-disk class", 0),
@@ -286,22 +257,10 @@ func getComputeStorageInstance(ctx context.Context, g Gomega, id string) *osacv1
 	return &objects.Items[0]
 }
 
-func computeStorageCRVolumeIDs(volumes []osacv1alpha1.ComputeInstanceVolumeStatus) map[string]string {
-	ids := make(map[string]string)
-	for _, disk := range volumes {
-		if disk.VolumeID != "" {
-			ids[disk.DiskKey] = disk.VolumeID
-		}
-	}
-	return ids
-}
-
 func computeStorageDiskIDs(instance *privatev1.ComputeInstance) map[string]string {
 	ids := make(map[string]string)
 	for _, disk := range instance.GetStatus().GetVolumes() {
-		if id := disk.GetVolumeId(); id != "" {
-			ids[disk.GetDiskKey()] = id
-		}
+		ids[disk.GetDiskKey()] = disk.GetVolumeId()
 	}
 	return ids
 }
@@ -351,10 +310,10 @@ func waitComputeStorageLaunch(ctx context.Context, id, template string) computeS
 	return waitComputeStorageLaunchAfter(ctx, id, template, 0, opTimeout)
 }
 
-func expectComputeStorageLaunch(job computeStorageCapture, parent *privatev1.ComputeInstance, ids map[string]string, fixture *computeStorageFixture) {
+func expectComputeStorageLaunch(job computeStorageCapture, parent *privatev1.ComputeInstance, fixture *computeStorageFixture) {
 	GinkgoHelper()
 	vars := job.Payload.ExtraVars.JobVars
-	Expect(computeStorageCRVolumeIDs(vars.Resource.Status.Volumes)).To(Equal(ids))
+	Expect(vars.Resource.Spec.DiskVolumeIDs).To(BeEmpty())
 	Expect(vars.Resource.Annotations["osac.openshift.io/tenant"]).To(Equal(parent.GetMetadata().GetTenant()))
 	Expect(vars.Resource.Spec.BootDisk.StorageTier).To(Equal(fixture.tierNames[0]))
 	Expect(vars.Resource.Spec.AdditionalDisks).To(HaveLen(1))

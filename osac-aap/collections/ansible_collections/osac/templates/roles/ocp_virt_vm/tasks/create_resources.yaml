@@ -1,21 +1,4 @@
 ---
-- name: Require boot disk Volume ID
-  when: "'boot' not in (osac_job_vars.csi_disk_keys | default([]))"
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('boot', '') | default('', true) | length > 0
-    fail_msg: ComputeInstance boot disk has no Volume ID
-
-- name: Require additional disk Volume IDs
-  when: "('disk-' ~ (idx + 1)) not in (osac_job_vars.csi_disk_keys | default([]))"
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('disk-' ~ (idx + 1), '') | default('', true) | length > 0
-    fail_msg: ComputeInstance disk-{{ idx + 1 }} has no Volume ID
-  loop: "{{ vm_additional_disks | default([]) }}"
-  loop_control:
-    index_var: idx
-
 - name: Require ComputeInstance tenant annotation for VM resources
   ansible.builtin.assert:
     that:
@@ -69,12 +52,8 @@
         name: "{{ compute_instance_name }}-root-disk"
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
-        annotations: >-
-          {{
-            {'osac.openshift.io/tenant': compute_instance.metadata.annotations['osac.openshift.io/tenant']}
-            | combine({} if 'boot' in (osac_job_vars.csi_disk_keys | default([]))
-                      else {'osac.openshift.io/storage-volume-id': vm_disk_volume_ids['boot']})
-          }}
+        annotations:
+          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
       spec:
         source: "{{ vm_root_disk_source }}"
         pvc:
@@ -97,12 +76,8 @@
         name: "{{ compute_instance_name }}-disk-{{ idx + 1 }}"
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
-        annotations: >-
-          {{
-            {'osac.openshift.io/tenant': compute_instance.metadata.annotations['osac.openshift.io/tenant']}
-            | combine({} if ('disk-' ~ (idx + 1)) in (osac_job_vars.csi_disk_keys | default([]))
-                      else {'osac.openshift.io/storage-volume-id': vm_disk_volume_ids['disk-' ~ (idx + 1)]})
-          }}
+        annotations:
+          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
       spec:
         source:
           blank: {}

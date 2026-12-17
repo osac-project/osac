@@ -405,13 +405,6 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
-
-  // The class observed on the workload cluster. The private list can carry
-  // this and the provisioner before a Volume ID is assigned.
-  string storage_class = 3 [(cleanapi.field).private = true];
-
-  // The CSI provisioner of the resolved StorageClass.
-  string provisioner = 4 [(cleanapi.field).private = true];
 }
 
 // Stores the minimal private outcome needed to resume disk registration.

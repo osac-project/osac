@@ -63,7 +63,6 @@ class StorageMappingTests(unittest.TestCase):
             "metadata": {
                 "name": WORKLOAD_NAME,
                 "namespace": self.namespace,
-                "labels": {"osac.openshift.io/computeinstance-uuid": self.namespace},
                 "annotations": {
                     "osac.openshift.io/tenant": self.namespace,
                     "osac.openshift.io/subnet-target-namespace": self.namespace,
@@ -79,6 +78,12 @@ class StorageMappingTests(unittest.TestCase):
                     {"sizeGiB": 100, "storageTier": "balanced"},
                     {"sizeGiB": 250, "storageTier": "archive"},
                 ],
+                # Synthetic prerequisites; this target tests StorageClass mapping.
+                "diskVolumeIDs": {
+                    "boot": "00000000-0000-4000-8000-000000000001",
+                    "disk-1": "00000000-0000-4000-8000-000000000002",
+                    "disk-2": "00000000-0000-4000-8000-000000000003",
+                },
                 "image": {
                     "sourceType": "registry",
                     "sourceRef": "quay.io/containerdisks/fedora:latest",
@@ -86,26 +91,7 @@ class StorageMappingTests(unittest.TestCase):
                 "runStrategy": "Halted",
             },
             "status": {
-                "tenantReference": {"name": self.namespace, "namespace": self.namespace},
-                "conditions": [
-                    {
-                        "type": "DiskRegistrationReady",
-                        "status": "True",
-                        "reason": "DiskRegistrationComplete",
-                        "message": "Disk storage is ready for provisioning.",
-                        "lastTransitionTime": "2026-01-01T00:00:00Z",
-                    }
-                ],
-                # Synthetic prerequisites; this target tests StorageClass mapping.
-                "volumes": [
-                    {
-                        "diskKey": key,
-                        "storageClass": "fixture-storage-class",
-                        "provisioner": "kubernetes.io/no-provisioner",
-                        "volumeID": f"00000000-0000-4000-8000-00000000000{index}",
-                    }
-                    for index, key in enumerate(("boot", "disk-1", "disk-2"), start=1)
-                ],
+                "tenantReference": {"name": self.namespace, "namespace": self.namespace}
             },
         }
         self.custom.create_namespaced_custom_object(
@@ -148,14 +134,9 @@ class StorageMappingTests(unittest.TestCase):
         self,
         mapping: list[dict[str, str]] | None,
         definitions: list[dict[str, str]] | None = None,
-        *,
-        registration_ready: bool = True,
     ) -> subprocess.CompletedProcess[str]:
-        resource = copy.deepcopy(self.resource)
-        if not registration_ready:
-            resource["status"].pop("conditions")
         job = {
-            "resource": resource,
+            "resource": copy.deepcopy(self.resource),
             # As the operator sends it with provider networking disabled: the
             # default pod network with masquerade in the VM namespace.
             "vm_network": {
@@ -295,16 +276,6 @@ class StorageMappingTests(unittest.TestCase):
                 result = self._run_playbook(mapping)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("has no tenant_storage_classes", result.stdout)
-                self._assert_no_disks()
-
-    def test_missing_registration_condition_creates_no_disks(self) -> None:
-        for labeled in (True, False):
-            with self.subTest(labeled=labeled):
-                if not labeled:
-                    self.resource["metadata"].pop("labels")
-                result = self._run_playbook(self._mapping(), registration_ready=False)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("ComputeInstance storage is still being resolved", result.stdout)
                 self._assert_no_disks()
 
     def test_missing_boot_or_later_tier_creates_no_disks(self) -> None:

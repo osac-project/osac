@@ -335,30 +335,6 @@ func waitForTenantStorageClass(tenantName, tier string) {
 	}, readyTimeout, time.Second).Should(Succeed())
 }
 
-// The operator suite creates the CR directly. Stand in for Fulfillment only
-// after the operator reports the workload StorageClass and provisioner.
-func registerDisabledVMBootDisk(instanceName, tenantName string) {
-	Eventually(func(g Gomega) {
-		instance, err := getObject("ComputeInstance", instanceName)
-		g.Expect(err).NotTo(HaveOccurred())
-		volumes, _, err := unstructured.NestedSlice(instance.Object, "status", "volumes")
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(volumes).To(HaveLen(1))
-		g.Expect(volumes[0]).To(HaveKeyWithValue("diskKey", "boot"))
-		g.Expect(volumes[0]).To(HaveKeyWithValue("storageClass", tenantName+"-standard"))
-		g.Expect(volumes[0]).To(HaveKeyWithValue("provisioner", "kubernetes.io/no-provisioner"))
-		patch := fmt.Sprintf(`[
-            {"op":"test","path":"/metadata/resourceVersion","value":%q},
-            {"op":"add","path":"/status/volumes/0/volumeID","value":"boot-volume"},
-            {"op":"add","path":"/status/conditions/-","value":{
-                "type":"DiskRegistrationReady","status":"True","reason":"DiskRegistrationComplete",
-                "message":"Disk storage is ready for provisioning.","lastTransitionTime":%q}}
-        ]`, instance.GetResourceVersion(), time.Now().UTC().Format(time.RFC3339))
-		output, err := patchAs("", "ComputeInstance", instanceName, "json", patch, "status")
-		g.Expect(err).NotTo(HaveOccurred(), output)
-	}, readyTimeout, time.Second).Should(Succeed())
-}
-
 // createReadyTenantForDisabledVM creates a Tenant and waits for the operator's
 // tenant controller to mark it Ready.
 func createReadyTenantForDisabledVM(name string) {
@@ -412,7 +388,6 @@ var _ = Describe("ComputeInstance with provider networking disabled",
 			instance.SetAnnotations(map[string]string{tenantAnnotation: tenantName})
 			instance.SetLabels(map[string]string{computeInstanceIDLabel: instanceID})
 			mustCreate(instance)
-			registerDisabledVMBootDisk(instanceName, tenantName)
 		})
 
 		It("provisions and deprovisions on the default pod network in the Tenant namespace", func() {

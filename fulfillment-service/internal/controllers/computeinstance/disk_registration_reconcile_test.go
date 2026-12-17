@@ -88,27 +88,6 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 			}))
 			switch request.GetObject().GetMetadata().GetName() {
 			case "ci-" + diskRegistrationTestID + "-boot":
-				Expect(computeClient.updateRequests).To(HaveLen(2))
-				intents, claim := computeClient.updateRequests[0], computeClient.updateRequests[1]
-				Expect(intents.GetLock()).To(BeTrue())
-				Expect(intents.GetObject().GetMetadata().GetVersion()).To(Equal(int32(1)))
-				Expect(intents.GetUpdateMask().GetPaths()).To(Equal([]string{"status.volume_registration"}))
-				Expect(registrationStates(intents.GetObject())).To(Equal(map[string]privatev1.ComputeInstanceVolumeRegistration_State{
-					"boot":   privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-					"disk-1": privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-					"disk-2": privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-				}))
-				Expect(claim.GetLock()).To(BeTrue())
-				Expect(claim.GetObject().GetMetadata().GetVersion()).To(Equal(int32(2)))
-				Expect(claim.GetUpdateMask().GetPaths()).To(ConsistOf("status.volume_registration", "status.conditions"))
-				Expect(registrationStates(computeClient.object)).To(Equal(map[string]privatev1.ComputeInstanceVolumeRegistration_State{
-					"boot":   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
-					"disk-1": privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-					"disk-2": privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-				}))
-				Expect(computeClient.object.GetStatus().GetConditions()).To(ContainElement(WithTransform(
-					func(condition *privatev1.ComputeInstanceCondition) string { return condition.GetReason() },
-					Equal("VolumeRegistrationPending"))))
 				Expect(request.GetObject().GetSpec().GetStorageTier()).To(Equal("vm-boot"))
 				Expect(request.GetObject().GetSpec().GetSizeGib()).To(Equal(int64(40)))
 			case "ci-" + diskRegistrationTestID + "-disk-1":
@@ -136,61 +115,6 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 			"disk-1": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
 			"disk-2": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
 		}))
-	})
-
-	DescribeTable("does not dispatch Create if persistence fails",
-		func(failOnUpdate int) {
-			computeClient, volumesClient := registrationTestClients()
-			computeClient.failBeforeUpdateCalls = map[int]error{failOnUpdate: status.Error(codes.Internal, "database write failed")}
-			err := ReconcileDiskRegistrations(context.Background(), computeClient, volumesClient, diskRegistrationTestID)
-			Expect(err).To(MatchError(ContainSubstring("database write failed")))
-			Expect(volumesClient.createRequests).To(BeEmpty())
-		},
-		Entry("intent write", 1),
-		Entry("attempted marker write", 2),
-	)
-
-	It("dispatches Create once when two reconcilers claim the same version", func() {
-		computeClient, volumesClient := registrationTestClients()
-		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
-			privatev1.ComputeInstanceVolumeRegistration_builder{
-				DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-			}.Build(),
-		})
-		snapshot := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
-		prepared, err := prepareDiskRegistrations(snapshot)
-		Expect(err).NotTo(HaveOccurred())
-		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
-			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
-		}
-		for range 2 {
-			Expect(createDiskRegistration(context.Background(), computeClient, volumesClient, diskRegistrationTestID,
-				snapshot, prepared[0])).To(Succeed())
-		}
-		Expect(volumesClient.createRequests).To(HaveLen(1))
-		Expect(registrationStates(computeClient.object)["boot"]).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
-	})
-
-	It("preserves a known ID and an uncertain attempt while registering another disk", func() {
-		computeClient := &registrationComputeInstancesClient{object: diskRegistrationTestInstance()}
-		computeClient.object.GetStatus().GetVolumes()[0].SetVolumeId("volume-boot")
-		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
-			privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED}.Build(),
-			privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "disk-1", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
-		})
-		volumesClient := &registrationVolumesClient{}
-		volumesClient.list = func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
-			return registrationTestListResponse(nil, 0), nil
-		}
-		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
-			Expect(request.GetObject().GetMetadata().GetName()).To(Equal("ci-" + diskRegistrationTestID + "-disk-2"))
-			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-2", "system")}.Build(), nil
-		}
-		Expect(ReconcileDiskRegistrations(context.Background(), computeClient, volumesClient, diskRegistrationTestID)).To(Succeed())
-		Expect(volumesClient.createRequests).To(HaveLen(1))
-		Expect(computeClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-boot"))
-		Expect(registrationStates(computeClient.object)["disk-1"]).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(computeClient.object.GetStatus().GetVolumes()[2].GetVolumeId()).To(Equal("volume-2"))
 	})
 
 	It("recovers a committed Create after a lost response and restart", func() {
@@ -235,7 +159,9 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				computeClient.object.GetSpec().SetAdditionalDisks(privatev1.ComputeInstanceDiskList_builder{
 					Items: []*privatev1.ComputeInstanceDisk{proto.Clone(computeClient.object.GetSpec().GetBootDisk()).(*privatev1.ComputeInstanceDisk)},
 				}.Build())
-				computeClient.object.GetStatus().SetVolumes(computeInstanceVolumesForTest("existing-boot", ""))
+				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "existing-boot"}.Build(),
+				})
 			}
 			createCalls := 0
 			persisted := []*privatev1.Volume{}
@@ -591,7 +517,9 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		}
 		computeClient.beforeUpdate = func(call int) {
 			if call == 3 {
-				computeClient.object.GetStatus().GetVolumes()[0].SetVolumeId("volume-newer")
+				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-newer"}.Build(),
+				})
 				computeClient.object.GetStatus().GetVolumeRegistration()[0].SetState(
 					privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 				computeClient.object.GetMetadata().SetVersion(computeClient.object.GetMetadata().GetVersion() + 1)
@@ -676,7 +604,9 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 
 	It("never overwrites or recreates a persisted ID", func() {
 		computeClient, volumesClient := registrationTestClients()
-		computeClient.object.GetStatus().GetVolumes()[0].SetVolumeId("volume-original")
+		computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-original"}.Build(),
+		})
 		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
@@ -848,7 +778,6 @@ func registrationErrorWithDetails(reason, domain string) error {
 func registrationTestClients() (*registrationComputeInstancesClient, *registrationVolumesClient) {
 	instance := diskRegistrationTestInstance()
 	instance.GetSpec().SetAdditionalDisks(nil)
-	instance.GetStatus().SetVolumes(computeInstanceVolumesForTest(""))
 	instance.GetMetadata().SetVersion(1)
 	return &registrationComputeInstancesClient{object: instance}, &registrationVolumesClient{}
 }

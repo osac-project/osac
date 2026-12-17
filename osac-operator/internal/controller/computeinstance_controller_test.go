@@ -28,7 +28,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -47,56 +46,6 @@ import (
 )
 
 const testTemplateParams = `{"key": "value"}`
-
-func ensureTestStorageClass(ctx context.Context, name, tenant, tier string) {
-	GinkgoHelper()
-	err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &storagev1.StorageClass{})
-	if errors.IsNotFound(err) {
-		createLabeledStorageClass(ctx, name, tenant, tier)
-		return
-	}
-	Expect(err).NotTo(HaveOccurred())
-}
-
-// completeDiskRegistration simulates Fulfillment acknowledging the operator's
-// disk report. Tests starting with an existing VM can supply its classes.
-func completeDiskRegistration(ctx context.Context, nn types.NamespacedName, classes ...string) {
-	GinkgoHelper()
-	ci := &osacv1alpha1.ComputeInstance{}
-	Expect(k8sClient.Get(ctx, nn, ci)).To(Succeed())
-	if len(classes) > 0 {
-		disks := append([]osacv1alpha1.DiskSpec{ci.Spec.BootDisk}, ci.Spec.AdditionalDisks...)
-		Expect(classes).To(HaveLen(len(disks)))
-		for i, name := range classes {
-			ensureTestStorageClass(ctx, name, ci.Annotations[osacTenantKey], disks[i].StorageTier)
-			ci.Status.Volumes = append(ci.Status.Volumes, osacv1alpha1.ComputeInstanceVolumeStatus{
-				DiskKey: computeInstanceDiskKey(i), StorageClass: name, Provisioner: "kubernetes.io/no-provisioner",
-			})
-		}
-	}
-	Expect(ci.Status.Volumes).To(HaveLen(1 + len(ci.Spec.AdditionalDisks)))
-	for i := range ci.Status.Volumes {
-		disk := &ci.Status.Volumes[i]
-		if disk.Provisioner != osacv1alpha1.OSACCSIProvisioner {
-			disk.VolumeID = "volume-" + disk.DiskKey
-		}
-	}
-	ci.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady, metav1.ConditionTrue,
-		"Disk storage is ready for provisioning.", "DiskRegistrationComplete")
-	Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
-	Eventually(func(g Gomega) {
-		cached := &osacv1alpha1.ComputeInstance{}
-		g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
-		g.Expect(cached.ResourceVersion).To(Equal(ci.ResourceVersion))
-	}, 5*time.Second, 20*time.Millisecond).Should(Succeed())
-}
-
-func reconcileAfterRegistration(ctx context.Context, r *ComputeInstanceReconciler, nn types.NamespacedName) {
-	GinkgoHelper()
-	completeDiskRegistration(ctx, nn)
-	_, err := r.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-	Expect(err).NotTo(HaveOccurred())
-}
 
 // createReadyTenant creates a Tenant with the given name in the namespace and sets status to Ready.
 // If the tenant already exists, it is updated to Ready.
@@ -160,27 +109,6 @@ func deleteTenantInNamespace(ctx context.Context, namespace, name string) {
 }
 
 var _ = Describe("ComputeInstance Controller", func() {
-	It("stores one volume status entry per disk key", func(ctx SpecContext) {
-		instance := &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "disk-status-", Namespace: "default"},
-			Spec:       newTestComputeInstanceSpec("test_template"),
-		}
-		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
-		DeferCleanup(k8sClient.Delete, instance)
-		volumes := []osacv1alpha1.ComputeInstanceVolumeStatus{
-			{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "direct-volume"},
-			{DiskKey: "disk-1", StorageClass: "gold", Provisioner: osacv1alpha1.OSACCSIProvisioner},
-		}
-		instance.Status.Volumes = volumes
-		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
-
-		stored := &osacv1alpha1.ComputeInstance{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), stored)).To(Succeed())
-		Expect(stored.Status.Volumes).To(Equal(volumes))
-		stored.Status.Volumes = append(stored.Status.Volumes, volumes[0])
-		Expect(k8sClient.Status().Update(ctx, stored)).To(MatchError(ContainSubstring("Duplicate value")))
-	})
-
 	It("rejects a ComputeInstance with both user data references", func(ctx SpecContext) {
 		resource := &osacv1alpha1.ComputeInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: "user-data-source-validation", Namespace: "default"},
@@ -262,12 +190,11 @@ var _ = Describe("ComputeInstance Controller", func() {
 					},
 					Spec: newTestComputeInstanceSpec("test_template"),
 				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-				resource.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
-					{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-boot"},
-					{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-data-1"},
+				resource.Spec.DiskVolumeIDs = map[string]string{
+					"boot":   "volume-boot",
+					"disk-1": "volume-data-1",
 				}
-				Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
+				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
 
 			By("waiting for the manager cache to see the resources")
@@ -325,10 +252,10 @@ var _ = Describe("ComputeInstance Controller", func() {
 				g.Expect(vm.Status.TenantReference).NotTo(BeNil())
 				g.Expect(vm.Status.TenantReference.Name).To(Equal(tenantName))
 				g.Expect(vm.Status.TenantReference.Namespace).To(Equal(namespaceName))
-				g.Expect(vm.Status.Volumes).To(ConsistOf(
-					osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-boot"},
-					osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-data-1"},
-				))
+				g.Expect(vm.Spec.DiskVolumeIDs).To(Equal(map[string]string{
+					"boot":   "volume-boot",
+					"disk-1": "volume-data-1",
+				}))
 			}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
 
 			By("Verifying the finalizer is set on the ComputeInstance resource")
@@ -823,7 +750,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			completeDiskRegistration(ctx, objectKey, resourceName+"-sc")
 
 			aapFake := newWLFakeAAP()
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1161,7 +1087,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			}
 		}
 
-		createCIAndReconcile := func(name, tenantName string, aapFake *wlFakeAAP, configure func(*ComputeInstanceReconciler)) *ComputeInstanceReconciler {
+		createCIAndReconcile := func(name, tenantName string, aapFake *wlFakeAAP, configure func(*ComputeInstanceReconciler)) {
 			createReadyTenant(ctx, namespaceName, tenantName)
 			nn := types.NamespacedName{Name: name, Namespace: namespaceName}
 			resource := &osacv1alpha1.ComputeInstance{
@@ -1187,7 +1113,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			return reconciler
 		}
 
 		It("should inject storage_tier_definitions into context before triggering provisioning", func() {
@@ -1245,9 +1170,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			// No TiersClient/BackendsClient configured — matches the default zero
 			// value used by every other test in this file.
-			createLabeledStorageClass(ctx, "sc-unconfigured-standard", tenantName, "standard")
-			reconciler := createCIAndReconcile(resourceName, tenantName, aapFake, nil)
-			reconcileAfterRegistration(ctx, reconciler, types.NamespacedName{Name: resourceName, Namespace: namespaceName})
+			createCIAndReconcile(resourceName, tenantName, aapFake, nil)
 
 			gotTiers := launchedTierDefinitions(aapFake)
 			Expect(gotTiers).To(BeEmpty())
@@ -1302,11 +1225,10 @@ var _ = Describe("ComputeInstance Controller", func() {
 			var capture triggerCapture
 			aapFake := capturingAAP(newWLFakeAAP(), &capture)
 
-			reconciler := createCIAndReconcile(resourceName, tenantName, aapFake, func(r *ComputeInstanceReconciler) {
+			createCIAndReconcile(resourceName, tenantName, aapFake, func(r *ComputeInstanceReconciler) {
 				r.TiersClient = failingTiersClient()
 				r.BackendsClient = tierDefsBackendsClient()
 			})
-			reconcileAfterRegistration(ctx, reconciler, types.NamespacedName{Name: resourceName, Namespace: namespaceName})
 
 			Expect(capture.count).To(Equal(1))
 			Expect(capture.tiers).To(BeEmpty())
@@ -1356,7 +1278,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
-			resource.Spec.BootDisk.StorageTier = "local"
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1366,15 +1287,13 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(aapFake.tasks()).To(BeEmpty(), "storage resolution must wait for Fulfillment before launching the VM")
-			reconcileAfterRegistration(ctx, reconciler, nn)
 			gotSCs := launchedTenantStorageClasses(aapFake)
 			Expect(gotSCs).To(HaveLen(1))
 			Expect(gotSCs[0].Name).To(Equal("sc-fallback-1"))
 			Expect(gotSCs[0].Tier).To(Equal("local"))
 		})
 
-		It("blocks an unlabeled ComputeInstance and reports the missing storage mapping", func() {
+		It("should proceed without storage classes when status is empty and no labeled SCs exist", func() {
 			const resourceName = "test-sc-fallback-none"
 			const tenantName = "tenant-sc-fallback-none"
 			DeferCleanup(func() {
@@ -1406,12 +1325,8 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(aapFake.tasks()).To(BeEmpty())
-			Expect(k8sClient.Get(ctx, nn, resource)).To(Succeed())
-			cond := resource.GetStatusCondition(osacv1alpha1.ComputeInstanceConditionProvisioned)
-			Expect(cond).NotTo(BeNil())
-			Expect(cond.Reason).To(Equal(osacv1alpha1.ReasonTenantNotReady))
-			Expect(cond.Message).To(ContainSubstring("no StorageClass mapping"))
+			gotSCs := launchedTenantStorageClasses(aapFake)
+			Expect(gotSCs).To(BeNil())
 		})
 
 		It("should use status storage classes when populated (regression)", func() {
@@ -1450,8 +1365,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
-			createLabeledStorageClass(ctx, "ceph-fast", tenantName, "fast")
-			resource.Spec.BootDisk.StorageTier = "fast"
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1469,7 +1382,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			reconcileAfterRegistration(ctx, reconciler, nn)
 			gotSCs := launchedTenantStorageClasses(aapFake)
 			Expect(gotSCs).To(HaveLen(1))
 			Expect(gotSCs[0].Name).To(Equal("ceph-fast"))
@@ -1511,7 +1423,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
-			resource.Spec.BootDisk.StorageTier = "local"
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1529,9 +1440,8 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(aapFake.tasks()).To(BeEmpty())
-			Expect(k8sClient.Get(ctx, nn, resource)).To(Succeed())
-			Expect(resource.Status.Volumes).To(BeEmpty())
+			gotSCs := launchedTenantStorageClasses(aapFake)
+			Expect(gotSCs).To(BeNil(), "should not resolve from cluster when storage controller already ran")
 		})
 
 		It("should exclude ambiguous tiers when multiple SCs share the same tenant and tier labels", func() {
@@ -1560,7 +1470,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
-			resource.Spec.BootDisk.StorageTier = "local"
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			fakeRecorder := events.NewFakeRecorder(100)
@@ -1572,9 +1481,8 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(aapFake.tasks()).To(BeEmpty())
-			Expect(k8sClient.Get(ctx, nn, resource)).To(Succeed())
-			Expect(resource.Status.Volumes).To(BeEmpty())
+			gotSCs := launchedTenantStorageClasses(aapFake)
+			Expect(gotSCs).To(BeNil(), "ambiguous tier should not be injected")
 			Eventually(fakeRecorder.Events).Should(Receive(And(
 				ContainSubstring("Warning"),
 				ContainSubstring(eventReasonDuplicateStorageClass),
@@ -1654,7 +1562,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: spec,
 			}
-			createLabeledStorageClass(ctx, "netapp-gold-sc", tenantName, "gold")
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1681,7 +1588,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
 			Expect(err).NotTo(HaveOccurred())
-			reconcileAfterRegistration(ctx, reconciler, nn)
 			Expect(capture.count).To(Equal(1))
 			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{
 				{Name: "netapp-gold-sc", Tier: "gold"},
@@ -1690,39 +1596,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(capture.conns).To(BeEmpty())
 		})
 
-		reconcileCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) reconcile.Result {
-			res, err := r.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-			Expect(err).NotTo(HaveOccurred())
-			return res
-		}
-
-		getCI := func(nn types.NamespacedName) *osacv1alpha1.ComputeInstance {
-			ci := &osacv1alpha1.ComputeInstance{}
-			Expect(k8sClient.Get(ctx, nn, ci)).To(Succeed())
-			return ci
-		}
-
-		// waitForCachedCI waits until the reconciler reads the stored object, so
-		// its next status write cannot conflict.
-		waitForCachedCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
-			want := getCI(nn).ResourceVersion
-			Eventually(func(g Gomega) {
-				cached := &osacv1alpha1.ComputeInstance{}
-				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
-				g.Expect(cached.ResourceVersion).To(Equal(want))
-			}, 5*time.Second, 20*time.Millisecond).Should(Succeed())
-		}
-
-		// resizeCI changes memoryGiB (a mutable field), which moves the desired
-		// config version and allows another attempt on the next reconcile.
-		resizeCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
-			ci := getCI(nn)
-			ci.Spec.MemoryGiB *= 2
-			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
-			waitForCachedCI(r, nn)
-		}
-
-		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(rejectedResult string, delayStorageClass bool) {
+		It("should provision a mixed CSP/OSAC ComputeInstance with filtered tenant_storage_classes and only OSAC-managed JIT tiers/connections", func() {
 			const resourceName = "test-ci-mixed-storage"
 			const tenantName = "tenant-ci-mixed-storage"
 			DeferCleanup(func() {
@@ -1772,7 +1646,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 				Spec: spec,
 			}
-			createLabeledStorageClass(ctx, "netapp-gold-sc", tenantName, "gold")
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -1800,14 +1673,12 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 			}
 
-			reconcileStorage := func() {
-				GinkgoHelper()
-				waitForCachedCI(reconciler, nn)
-				reconcileCI(reconciler, nn)
-			}
-			reconcileStorage()
-			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask}))
-			Expect(aapFake.lastVars()).To(HaveKeyWithValue("storage_resolution_only", true))
+			Eventually(func() error {
+				return reconciler.Client.Get(ctx, nn, &osacv1alpha1.ComputeInstance{})
+			}, 2*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(capture.count).To(Equal(1))
 			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{
 				{Name: "netapp-gold-sc", Tier: "gold"},
@@ -1821,66 +1692,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Username: testBackendUsername,
 				Password: testBackendPassword,
 			}))
-
-			wantTasks := []string{computeInstanceStorageTask}
-			if rejectedResult != "" {
-				aapFake.finish(computeInstanceStorageTask, "successful", rejectedResult)
-				reconcileStorage()
-				observed := getCI(nn)
-				Expect(conditionReason(observed, osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal("DiskStoragePreparationFailed"))
-				Expect(observed.Status.Volumes).To(BeEmpty())
-				reconcileStorage()
-				Expect(aapFake.tasks()).To(Equal(wantTasks), "unchanged input must not retry a terminal failure")
-
-				resizeCI(reconciler, nn)
-				reconcileCI(reconciler, nn)
-				wantTasks = append(wantTasks, computeInstanceStorageTask)
-				Expect(aapFake.tasks()).To(Equal(wantTasks))
-				Expect(aapFake.lastVars()).To(HaveKeyWithValue("storage_resolution_only", true))
-			}
-
-			aapFake.finish(computeInstanceStorageTask, "successful",
-				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"},{"name":"vast-fast-sc","tier":"fast"}]}}`)
-			if delayStorageClass {
-				// The AAP job finished before the workload cluster exposed the new class.
-				waitForCachedCI(reconciler, nn)
-				_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-				Expect(errors.IsNotFound(err)).To(BeTrue(), "expected the Kubernetes NotFound cause, got %v", err)
-				Expect(err).To(MatchError(ContainSubstring("not found")))
-				Expect(diskStorageStatusMessage(err)).To(Equal(
-					`could not read StorageClass "vast-fast-sc" for disk "disk-1" on the workload cluster`))
-				pending := getCI(nn)
-				Expect(pending.Status.Volumes).To(BeEmpty())
-				job := networktask.FindJob(pending.Status.Jobs, computeInstanceStorageTask, osacv1alpha1.NetworkJobManagerNone)
-				Expect(job).NotTo(BeNil())
-				Expect(job.State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
-				Expect(aapFake.tasks()).To(Equal(wantTasks))
-			}
-			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
-			reconcileStorage()
-			observed := getCI(nn)
-			Expect(observed.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-			Expect(observed.Status.Volumes).To(Equal([]osacv1alpha1.ComputeInstanceVolumeStatus{
-				{DiskKey: "boot", StorageClass: "netapp-gold-sc", Provisioner: "kubernetes.io/no-provisioner"},
-				{DiskKey: "disk-1", StorageClass: "vast-fast-sc", Provisioner: "kubernetes.io/no-provisioner"},
-			}))
-			reconcileStorage()
-			Expect(conditionReason(getCI(nn), osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal("WaitingForDiskRegistration"))
-			Expect(aapFake.tasks()).To(Equal(wantTasks))
-			reconcileAfterRegistration(ctx, reconciler, nn)
-			Expect(aapFake.tasks()).To(Equal(append(wantTasks, computeInstanceProvisionTask)))
-			Expect(launchedTenantStorageClasses(aapFake)).To(ConsistOf(
-				osacv1alpha1.ResolvedStorageClass{Name: "netapp-gold-sc", Tier: "gold"},
-				osacv1alpha1.ResolvedStorageClass{Name: "vast-fast-sc", Tier: "fast"},
-			))
-		},
-			Entry("waits for disk registration before provisioning with the prepared classes", "", false),
-			Entry("retries a StorageClass read without relaunching the successful AAP job", "", true),
-			Entry("retries an empty storage result only after the VM spec changes",
-				`{"osac_result":{"storage_classes":[]}}`, false),
-			Entry("retries an incomplete tier mapping only after the VM spec changes",
-				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"}]}}`, false),
-		)
+		})
 
 		It("should block ComputeInstance provisioning and set ReasonTenantNotReady when StorageReady is absent or False", func() {
 			By("Subcase A: StorageReady condition is absent while a CSP tier is requested")
@@ -2696,7 +2508,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			By("Step 3: ComputeInstanceReconciler consumes StorageReconciler's Tenant.Status, filters out bronze, and triggers provisioning without tier or backend data for the already-mapped tiers")
 			_, err = ciReconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nnCI}})
 			Expect(err).NotTo(HaveOccurred())
-			reconcileAfterRegistration(ctx, ciReconciler, nnCI)
 			Expect(capture.count).To(Equal(1))
 			Expect(capture.scs).To(ConsistOf(
 				osacv1alpha1.ResolvedStorageClass{Name: cspGoldSC, Tier: "gold"},
@@ -2726,7 +2537,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			_, err = ciReconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nnOSACOnly}})
 			Expect(err).NotTo(HaveOccurred())
-			reconcileAfterRegistration(ctx, ciReconciler, nnOSACOnly)
 			Expect(capture.count).To(Equal(2))
 			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{
 				{Name: osacFastSC, Tier: "fast"},
@@ -2831,9 +2641,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 		}
 
 		createStorageTenant := func(tenantName string, classes []osacv1alpha1.ResolvedStorageClass, conditions ...metav1.Condition) {
-			for _, class := range classes {
-				ensureTestStorageClass(ctx, class.Name, tenantName, class.Tier)
-			}
 			tenant := &osacv1alpha1.Tenant{
 				ObjectMeta: metav1.ObjectMeta{Name: tenantName, Namespace: namespaceName},
 			}
@@ -2889,6 +2696,29 @@ var _ = Describe("ComputeInstance Controller", func() {
 			return nn
 		}
 
+		reconcileCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) reconcile.Result {
+			res, err := r.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
+			Expect(err).NotTo(HaveOccurred())
+			return res
+		}
+
+		getCI := func(nn types.NamespacedName) *osacv1alpha1.ComputeInstance {
+			ci := &osacv1alpha1.ComputeInstance{}
+			Expect(k8sClient.Get(ctx, nn, ci)).To(Succeed())
+			return ci
+		}
+
+		// waitForCachedCI waits until the reconciler reads the stored object, so
+		// its next status write cannot conflict.
+		waitForCachedCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
+			want := getCI(nn).ResourceVersion
+			Eventually(func(g Gomega) {
+				cached := &osacv1alpha1.ComputeInstance{}
+				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.ResourceVersion).To(Equal(want))
+			}, 5*time.Second, 20*time.Millisecond).Should(Succeed())
+		}
+
 		expectCondition := func(ci *osacv1alpha1.ComputeInstance, condType osacv1alpha1.ComputeInstanceConditionType,
 			condStatus metav1.ConditionStatus, reason string) *metav1.Condition {
 			cond := ci.GetStatusCondition(condType)
@@ -2920,7 +2750,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.BackendsClient = backends
 
 			reconcileCI(reconciler, nnA)
-			reconcileAfterRegistration(ctx, reconciler, nnA)
 			Expect(capA.count).To(Equal(1))
 			Expect(capA.scs).To(ConsistOf(goldSC, fastSC))
 			Expect(capA.tiers).To(BeEmpty())
@@ -2940,7 +2769,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			var capB triggerCapture
 			capturingAAP(aapFake, &capB)
 			reconcileCI(reconciler, nnB)
-			reconcileAfterRegistration(ctx, reconciler, nnB)
 			Expect(capB.count).To(Equal(1))
 			Expect(capB.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{fastSC}))
 			Expect(capB.tiers).To(BeEmpty())
@@ -2971,7 +2799,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.SecretsClient = secrets
 
 			reconcileCI(reconciler, nnA)
-			reconcileAfterRegistration(ctx, reconciler, nnA)
 			Expect(secrets.getCallCount).To(BeZero())
 			Expect(capA.count).To(Equal(1))
 			Expect(capA.scs).To(ConsistOf(goldSC, fastSC))
@@ -2988,7 +2815,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			var capB triggerCapture
 			capturingAAP(aapFake, &capB)
 			reconcileCI(reconciler, nnB)
-			reconcileAfterRegistration(ctx, reconciler, nnB)
 			Expect(secrets.getCallCount).To(BeZero())
 			Expect(capB.count).To(Equal(1))
 			Expect(capB.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{fastSC}))
@@ -3132,6 +2958,19 @@ var _ = Describe("ComputeInstance Controller", func() {
 			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 		}
 
+		// resizeCI changes memoryGiB (a mutable field), which moves the desired
+		// config version and makes the next reconcile trigger a day-2 job.
+		resizeCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
+			ci := getCI(nn)
+			ci.Spec.MemoryGiB *= 2
+			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+			Eventually(func(g Gomega) {
+				cached := &osacv1alpha1.ComputeInstance{}
+				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Spec.MemoryGiB).To(Equal(ci.Spec.MemoryGiB))
+			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
+		}
+
 		expectRunningVMStatus := func(ci *osacv1alpha1.ComputeInstance) {
 			Expect(ci.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseRunning))
 			expectCondition(ci, osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionTrue, osacv1alpha1.ReasonInfrastructureReady)
@@ -3156,7 +2995,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			)
 			reconciler.BackendsClient = mixedBackendsClient()
 
-			completeDiskRegistration(ctx, nn, goldSC.Name, silverSC.Name)
 			settleRunningCI(reconciler, nn, resourceName)
 			Expect(capture.count).To(BeZero())
 
@@ -3208,7 +3046,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(cfgCond.Message).To(Equal("Applying configuration"))
 		})
 
-		It("should reuse the registered StorageClasses for a day-2 job after JIT preparation", func() {
+		It("should trigger a day-2 provisioning job on an existing VM with JIT tier data for an unmapped OSAC-managed tier", func() {
 			const resourceName = "test-ci-day2-osac-jit"
 			const tenantName = "tenant-ci-day2-osac-jit"
 			createStorageTenant(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC},
@@ -3224,15 +3062,16 @@ var _ = Describe("ComputeInstance Controller", func() {
 			)
 			reconciler.BackendsClient = mixedBackendsClient()
 
-			completeDiskRegistration(ctx, nn, goldSC.Name, fastSC.Name)
 			settleRunningCI(reconciler, nn, resourceName)
 			resizeCI(reconciler, nn)
 			reconcileCI(reconciler, nn)
 
 			Expect(capture.count).To(Equal(1))
-			Expect(capture.scs).To(ConsistOf(goldSC, fastSC))
-			Expect(capture.tiers).To(BeEmpty())
-			Expect(capture.conns).To(BeEmpty())
+			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{goldSC}))
+			Expect(capture.tiers).To(HaveLen(1))
+			Expect(capture.tiers[0].Name).To(Equal("fast"))
+			Expect(capture.conns).To(HaveKey("be-vast"))
+			Expect(capture.conns).NotTo(HaveKey("be-netapp"))
 
 			triggered := getCI(nn)
 			expectRunningVMStatus(triggered)
@@ -3274,7 +3113,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.SecretsClient = secrets
 
 			reconcileCI(reconciler, nnA)
-			reconcileAfterRegistration(ctx, reconciler, nnA)
 			Expect(capA.count).To(Equal(1))
 			Expect(capA.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{vastGoldSC}))
 			Expect(capA.tiers).To(BeEmpty())
@@ -3340,7 +3178,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 
 			By("Step 0: the first attempt runs while silver is mapped and ends in a retryable AAP error")
 			setTenantStorageClasses(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC, silverSC})
-			completeDiskRegistration(ctx, nn, goldSC.Name, silverSC.Name, fastSC.Name)
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(1))
 			waitForCachedCI(reconciler, nn)
@@ -3390,13 +3227,15 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(changed.Status.LastProvisioningFailure).To(BeNil())
 			waitForCachedCI(reconciler, nn)
 
-			By("Step 3: once silver is mapped in Tenant.status.storageClasses, the retry uses all registered StorageClasses without backend credentials")
+			By("Step 3: once silver is mapped in Tenant.status.storageClasses, the elapsed-backoff retry triggers with injected StorageClasses and JIT tier/backend data")
 			setTenantStorageClasses(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC, silverSC})
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(2))
-			Expect(capture.scs).To(ConsistOf(goldSC, silverSC, fastSC))
-			Expect(capture.tiers).To(BeEmpty())
-			Expect(capture.conns).To(BeEmpty())
+			Expect(capture.scs).To(ConsistOf(goldSC, silverSC))
+			Expect(capture.tiers).To(HaveLen(1))
+			Expect(capture.tiers[0].Name).To(Equal("fast"))
+			Expect(capture.conns).To(HaveKey("be-vast"))
+			Expect(capture.conns).NotTo(HaveKey("be-netapp"))
 
 			retried := getCI(nn)
 			Expect(retried.Status.Jobs).To(HaveLen(1))
@@ -3467,7 +3306,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
 
 			By("Step 1: the job fails for good and the same spec stays failed, gated or not")
-			completeDiskRegistration(ctx, nn, goldSC.Name)
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(1))
 			waitForCachedCI(reconciler, nn)
@@ -3523,7 +3361,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
 
 			By("Step 1: the job is running when CSP storage loses the mapping and AAP reports the job canceled")
-			completeDiskRegistration(ctx, nn, goldSC.Name)
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(1))
 			waitForCachedCI(reconciler, nn)
@@ -3561,7 +3398,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			var capture triggerCapture
 			aapFake := capturingAAP(newWLFakeAAP(), &capture)
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
-			completeDiskRegistration(ctx, nn, goldSC.Name, silverSC.Name)
 			settleRunningCI(reconciler, nn, resourceName)
 			setTenantStorageClasses(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC})
 
@@ -4061,7 +3897,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			completeDiskRegistration(ctx, nn, resourceName+"-sc")
 
 			fakeRecorder := events.NewFakeRecorder(100)
 			controllerReconciler := newTestCIReconciler("", namespaceName, "", 100*time.Millisecond)
@@ -4466,7 +4301,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Spec: newTestComputeInstanceSpec("test_template"),
 			}
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			completeDiskRegistration(ctx, nn, resourceName+"-sc")
 
 			controllerReconciler := newTestCIReconciler("", namespaceName, "", 100*time.Millisecond)
 			Eventually(func() error {

@@ -1222,9 +1222,6 @@ func publicMetadataMapSQL(operand publicMetadataMapOperand) (string, error) {
 
 func (t *FilterTranslator) translateSelectJsonField(operandSql string, msgDesc protoreflect.MessageDescriptor,
 	fieldName string, testOnly bool) (result filterTranslatorResult, err error) {
-	if fieldName == "volumes" && msgDesc.FullName() == "osac.public.v1.ComputeInstanceStatus" {
-		return publicComputeInstanceVolumes(operandSql, msgDesc.Fields().ByName("volumes"), testOnly), nil
-	}
 	// Escape the field name the same way translateIndex escapes map keys, instead of interpolating it into the
 	// SQL text directly: fieldName always originates from a CEL field selector, so in practice it is already
 	// restricted to safe identifier characters, but this keeps the JSON key construction here from depending on
@@ -1310,25 +1307,6 @@ func (t *FilterTranslator) translateSelectJsonField(operandSql string, msgDesc p
 	}
 	result.precedence = filterTranslatorMaxPrecedence
 	return
-}
-
-// Public ComputeInstance filters see the same registered volumes as public responses.
-func publicComputeInstanceVolumes(operandSQL string, field protoreflect.FieldDescriptor, testOnly bool) filterTranslatorResult {
-	registered := fmt.Sprintf(`jsonb_path_query_array(%s->'volumes', '$[*] ? (exists(@.volume_id) && @.volume_id != "")')`, operandSQL)
-	// An empty list is absent for has(), but remains a list in value expressions.
-	if testOnly {
-		return filterTranslatorResult{
-			sql:        "nullif(" + registered + ", '[]'::jsonb) is not null",
-			kind:       filterTranslatorBooleanKind,
-			precedence: filterTranslatorOtherPrecedence,
-		}
-	}
-	return filterTranslatorResult{
-		sql:        "coalesce(" + registered + ", '[]'::jsonb)",
-		kind:       filterTranslatorJsonArrayKind,
-		desc:       field.Message(),
-		precedence: filterTranslatorMaxPrecedence,
-	}
 }
 
 func (t *FilterTranslator) castToString(input filterTranslatorResult) (result filterTranslatorResult, err error) {

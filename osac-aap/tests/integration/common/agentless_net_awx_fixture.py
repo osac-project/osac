@@ -157,6 +157,9 @@ def _record_owned_files(workspace: Path) -> None:
             "network.sqlite3-shm",
             "network.sqlite3-wal",
             "switch-failed-once",
+            "mgmt-reconcile-failed",
+            "mgmt-delete-failed",
+            "mgmt-preflight-failed",
         }
     )
     files.update(

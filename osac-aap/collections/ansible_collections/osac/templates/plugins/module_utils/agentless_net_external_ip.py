@@ -35,9 +35,11 @@ OWNER_COMMENT = re.compile(
 )
 
 
-def _run(command: list[str], *, check: bool = True):
+def _run(
+    command: list[str], *, check: bool = True, input_text: str | None = None
+):
     try:
-        return network.run_command(command, check=check)
+        return network.run_command(command, check=check, input_text=input_text)
     except network.NetworkCommandError as error:
         raise ExternalIPProviderError(str(error)) from error
 
@@ -67,6 +69,16 @@ def _management_interface(value: Any, context: str) -> str:
     ):
         raise ExternalIPProviderError(f"{context} is invalid")
     return value
+
+
+def _management_provider_interface(value: Any, context: str) -> str:
+    """Reject provider interfaces that are tenant VirtualNetwork uplinks."""
+    interface = _management_interface(value, f"management {context}")
+    if interface.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+        raise ExternalIPProviderError(
+            f"management {context} is a tenant VirtualNetwork uplink"
+        )
+    return interface
 
 
 def _owner(uid: str) -> str:
@@ -241,8 +253,14 @@ def _ensure_forward_chain(
     return changed
 
 
-def _chain_rules_for(chain_name: str) -> list[list[str]]:
-    return network.iptables_chain_rules(_run, "filter", chain_name)
+def _chain_rules_for(chain_name: str, *, checked: bool = False) -> list[list[str]]:
+    return network.iptables_chain_rules(
+        _run,
+        "filter",
+        chain_name,
+        checked=checked,
+        error_type=ExternalIPProviderError,
+    )
 
 
 def _ensure_external_forwarding_chain() -> bool:
@@ -488,6 +506,9 @@ def delete_external_ip_attachment(attachment: dict[str, Any]) -> bool:
 
 
 MANAGEMENT_FORWARD_CHAIN = "OSAC-MGMT-EXTERNAL"
+# The NATGateway hook is a shared FORWARD anchor. The NATGateway module
+# imports this one, so the chain name is repeated here instead.
+NAT_GATEWAY_FORWARD_CHAIN = "OSAC-SNAT-FORWARD"
 MANAGEMENT_ROUTE_TAG = 4242
 MANAGEMENT_PROVIDER_REQUIRED_KEYS = {
     "host_name",
@@ -496,7 +517,66 @@ MANAGEMENT_PROVIDER_REQUIRED_KEYS = {
 }
 MANAGEMENT_PROVIDER_KEYS = MANAGEMENT_PROVIDER_REQUIRED_KEYS | {"tenant_interfaces"}
 MANAGEMENT_ROUTING_DOMAIN_KEYS = {"type"}
-SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,253}$")
+# The net-node alias must be a DNS-safe name: option-like or padded values
+# never reach iptables argv or state payloads.
+SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def normalize_management_provider(provider: Any) -> dict[str, Any]:
+    """Validate and normalize a saved management provider path.
+
+    The state layer calls this before writing the provider snapshot and
+    again on every load; the host helpers call it when building a record.
+    """
+    if not isinstance(provider, dict):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider state has an invalid shape"
+        )
+    if (
+        set(provider) - MANAGEMENT_PROVIDER_KEYS
+        or not MANAGEMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
+    ):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider state has an invalid shape"
+        )
+    for key in ("host_name", "host_interface", "external_interface"):
+        if (
+            not isinstance(provider[key], str)
+            or not provider[key]
+            or provider[key] != provider[key].strip()
+        ):
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} is required"
+            )
+    if SAFE_HOST_NAME.fullmatch(provider["host_name"]) is None:
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider host_name is invalid"
+        )
+    normalized = {"host_name": provider["host_name"]}
+    for key in ("host_interface", "external_interface"):
+        interface = provider[key]
+        if SAFE_MANAGEMENT_INTERFACE_NAME.fullmatch(interface) is None:
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} is invalid"
+            )
+        if interface.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} "
+                "is a tenant VirtualNetwork uplink"
+            )
+        normalized[key] = interface
+    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
+    if not isinstance(raw_tenant_interfaces, list):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider tenant interfaces are invalid"
+        )
+    normalized["tenant_interfaces"] = sorted(
+        {
+            _management_interface(value, "management tenant interface")
+            for value in raw_tenant_interfaces
+        }
+    )
+    return normalized
 
 
 def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
@@ -521,38 +601,15 @@ def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
     ):
         raise ExternalIPProviderError("management attachment routing domain is invalid")
     provider = attachment.get("provider")
-    if (
-        not isinstance(provider, dict)
-        or set(provider) - MANAGEMENT_PROVIDER_KEYS
-        or not MANAGEMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
-    ):
-        raise ExternalIPProviderError("management attachment provider state is invalid")
-    host_name = provider.get("host_name")
-    if not isinstance(host_name, str) or SAFE_HOST_NAME.fullmatch(host_name) is None:
-        raise ExternalIPProviderError("management attachment host name is invalid")
-    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
-    if not isinstance(raw_tenant_interfaces, list):
-        raise ExternalIPProviderError(
-            "management attachment tenant interfaces are invalid"
-        )
-    tenant_interfaces = sorted(
-        {
-            _management_interface(value, "management tenant interface")
-            for value in raw_tenant_interfaces
-        }
-    )
+    normalized_provider = normalize_management_provider(provider)
     return {
         "uid": attachment["uid"],
         "owner": owner,
         "external_ip": external_ip,
         "vip": vip,
-        "host_interface": _management_interface(
-            provider.get("host_interface"), "management host interface"
-        ),
-        "external_interface": _management_interface(
-            provider.get("external_interface"), "management external interface"
-        ),
-        "tenant_interfaces": tenant_interfaces,
+        "host_interface": normalized_provider["host_interface"],
+        "external_interface": normalized_provider["external_interface"],
+        "tenant_interfaces": normalized_provider["tenant_interfaces"],
     }
 
 
@@ -602,6 +659,82 @@ def _management_preflight(record: _ManagementRecord) -> None:
         raise ExternalIPProviderError(
             "management VIP must not be local to the net-node"
         )
+
+
+def _management_nexthop_devices(nhid: Any) -> set[str]:
+    """Resolve a nexthop ID to the devices its members use."""
+    if not isinstance(nhid, int) or isinstance(nhid, bool) or nhid <= 0:
+        raise ExternalIPProviderError("management route has an invalid nexthop id")
+    entries = network.parse_json_object_list(
+        _run(["ip", "-j", "nexthop", "get", "id", str(nhid)]).stdout,
+        description="management nexthop lookup",
+    )
+    if len(entries) != 1 or entries[0].get("id") != nhid:
+        raise ExternalIPProviderError("management nexthop lookup is ambiguous")
+    nexthop = entries[0]
+    if "blackhole" in nexthop:
+        raise ExternalIPProviderError("management route egress is a blackhole")
+    devices: set[str] = set()
+    group = nexthop.get("group")
+    if isinstance(group, list):
+        for member in group:
+            if not isinstance(member, dict) or member.get("id") is None:
+                raise ExternalIPProviderError("management nexthop group is malformed")
+            devices |= _management_nexthop_devices(member["id"])
+    device = nexthop.get("dev")
+    if isinstance(device, str) and device:
+        devices.add(device)
+    if not devices:
+        raise ExternalIPProviderError("management nexthop has no egress interface")
+    return devices
+
+
+def resolve_management_egress(vip: str) -> str:
+    """Resolve the single net-node interface that carries traffic to the VIP.
+
+    A plain route lookup reports only the selected path, so the fibmatch form
+    is used: it exposes equal-cost paths across different interfaces, which
+    would make the management path ambiguous. Routes installed through a
+    nexthop object may report only the nexthop ID, so the referenced object
+    and its group members are resolved to their devices.
+    """
+    vip = _ipv4(vip, "management destination address")
+    entries = network.parse_json_object_list(
+        _run(["ip", "-j", "-4", "route", "get", "fibmatch", vip]).stdout,
+        description="management route lookup",
+    )
+    if len(entries) != 1:
+        raise ExternalIPProviderError("management route lookup is ambiguous")
+    route = entries[0]
+    devices: set[str] = set()
+    nexthops = route.get("nexthops")
+    if isinstance(nexthops, list):
+        for hop in nexthops:
+            if not isinstance(hop, dict) or not isinstance(hop.get("dev"), str) or not hop["dev"]:
+                raise ExternalIPProviderError("management route is ambiguous")
+            devices.add(hop["dev"])
+    elif isinstance(route.get("dev"), str) and route["dev"]:
+        devices.add(route["dev"])
+    elif route.get("nhid") is not None:
+        devices = _management_nexthop_devices(route["nhid"])
+    if not devices:
+        raise ExternalIPProviderError("management route has no egress interface")
+    if len(devices) != 1:
+        raise ExternalIPProviderError("management route is ambiguous")
+    device = next(iter(devices))
+    if device == "lo" or route.get("type") == "local":
+        raise ExternalIPProviderError("management VIP is local to the net-node")
+    device = _management_interface(device, "management egress interface")
+    if device.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+        raise ExternalIPProviderError(
+            "management route egress is a tenant VirtualNetwork uplink"
+        )
+    return device
+
+
+def preflight_management_external_ip_attachment(attachment: dict[str, Any]) -> None:
+    """Run the read-only host checks a management attach must pass first."""
+    _management_preflight(_management_record(attachment))
 
 
 def _management_route_is_owned(line: list[str], prefix: str) -> bool:
@@ -720,6 +853,76 @@ def _management_forward_rules(
     return [*(inbound(interface) for interface in interfaces), outbound]
 
 
+def _verify_management_rule_grammar(rule: list[str], match: re.Match) -> None:
+    """Require a foreign management rule's canonical grammar and selectors."""
+    signature = _normalized_forwarding_signature(rule)
+    # Another attachment owns this rule; require canonical grammar and
+    # reject wildcard or extra selectors.
+    try:
+        origin = rule[rule.index("--ctorigdst") + 1]
+    except (ValueError, IndexError) as error:
+        raise ExternalIPProviderError(
+            "management forwarding rule has no original destination"
+        ) from error
+    try:
+        origin = _host_selector(
+            origin, "management forwarding original destination"
+        )
+    except ExternalIPProviderError as error:
+        raise ExternalIPProviderError(
+            "management forwarding rule has an invalid original destination"
+        ) from error
+    if match.group(2) == "in":
+        try:
+            interface = rule[rule.index("-i") + 1]
+            destination = rule[rule.index("-d") + 1]
+        except (ValueError, IndexError) as error:
+            raise ExternalIPProviderError(
+                "management inbound forwarding rule is incomplete"
+            ) from error
+        _management_interface(interface, "management tenant interface")
+        expected = [
+            "-i", interface,
+            "-d", destination,
+            "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", f"{origin}/32",
+            "-m", "comment", "--comment", rule[rule.index("--comment") + 1],
+            "-j", "ACCEPT",
+        ]
+    else:
+        try:
+            source = rule[rule.index("-s") + 1]
+        except (ValueError, IndexError) as error:
+            raise ExternalIPProviderError(
+                "management reply forwarding rule is incomplete"
+            ) from error
+        expected = [
+            "-s", source,
+            "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
+            "--ctorigdst", f"{origin}/32",
+            "-m", "comment", "--comment", rule[rule.index("--comment") + 1],
+            "-j", "ACCEPT",
+        ]
+    if signature != _normalized_forwarding_signature(expected):
+        raise ExternalIPProviderError(
+            "management forwarding rule is broader than its contract"
+        )
+
+
+def verify_management_forward_chain(rules: list[list[str]] | None = None) -> None:
+    """Reject broad or foreign rules in the shared management chain.
+
+    The caller has already seen the chain's FORWARD hook, so a failed read
+    must not pass as an empty chain; only a successful empty listing or an
+    explicitly supplied empty list is accepted.
+    """
+    if rules is None:
+        rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN, checked=True)
+    if not rules:
+        return
+    for rule, match in _owned_forward_rules(rules, "management"):
+        _verify_management_rule_grammar(rule, match)
+
+
 def _verify_management_forward_chain(
     record: _ManagementRecord, rules: list[list[str]] | None = None
 ) -> None:
@@ -740,76 +943,128 @@ def _verify_management_forward_chain(
                     "management forwarding rule is broader than its contract"
                 )
             continue
-        # Another attachment owns this rule; require canonical grammar and
-        # reject wildcard or extra selectors.
-        try:
-            origin = rule[rule.index("--ctorigdst") + 1]
-        except (ValueError, IndexError) as error:
-            raise ExternalIPProviderError(
-                "management forwarding rule has no original destination"
-            ) from error
-        try:
-            origin = _host_selector(
-                origin, "management forwarding original destination"
-            )
-        except ExternalIPProviderError as error:
-            raise ExternalIPProviderError(
-                "management forwarding rule has an invalid original destination"
-            ) from error
-        if match.group(2) == "in":
-            try:
-                interface = rule[rule.index("-i") + 1]
-                destination = rule[rule.index("-d") + 1]
-            except (ValueError, IndexError) as error:
-                raise ExternalIPProviderError(
-                    "management inbound forwarding rule is incomplete"
-                ) from error
-            _management_interface(interface, "management tenant interface")
-            expected = [
-                "-i", interface,
-                "-d", destination,
-                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", f"{origin}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        else:
-            try:
-                source = rule[rule.index("-s") + 1]
-            except (ValueError, IndexError) as error:
-                raise ExternalIPProviderError(
-                    "management reply forwarding rule is incomplete"
-                ) from error
-            expected = [
-                "-s", source,
-                "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
-                "--ctorigdst", f"{origin}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        if signature != _normalized_forwarding_signature(expected):
-            raise ExternalIPProviderError(
-                "management forwarding rule is broader than its contract"
-            )
+        _verify_management_rule_grammar(rule, match)
+
+
+def _first_host_isolation_drop(rules: list[list[str]]) -> int | None:
+    """Return the earliest tenant-isolation DROP index in the parent chain."""
+    pattern = f"{network.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    indices = [
+        index
+        for index, rule in enumerate(rules)
+        if rule in (["-i", pattern, "-j", "DROP"], ["-o", pattern, "-j", "DROP"])
+    ]
+    return min(indices) if indices else None
+
+
+def verify_management_forward_hook_order(rules: list[list[str]] | None = None) -> None:
+    """Reject a management hook that tenant-isolation drops make unreachable.
+
+    ``ensure_shared_chain`` anchors the hook after any present allow-chain
+    hook, so a displaced anchor also places it below a drop that then filters
+    tenant hairpin traffic. A failed parent read must not pass as an empty
+    chain. The isolation drops need not exist: management attach can run
+    before any VirtualNetwork is created.
+    """
+    if rules is None:
+        rules = _chain_rules_for("FORWARD", checked=True)
+    hooks = [
+        ["-j", EXTERNAL_FORWARD_CHAIN],
+        ["-j", NAT_GATEWAY_FORWARD_CHAIN],
+        ["-j", MANAGEMENT_FORWARD_CHAIN],
+    ]
+    if rules.count(hooks[-1]) != 1:
+        raise ExternalIPProviderError(
+            "management forwarding chain must be hooked once in FORWARD"
+        )
+    present = [rules.index(hook) for hook in hooks if hook in rules]
+    if present != sorted(present):
+        raise ExternalIPProviderError(
+            "AgentlessNet forwarding chain hooks are out of order in FORWARD"
+        )
+    first_drop = _first_host_isolation_drop(rules)
+    if first_drop is not None and any(index > first_drop for index in present):
+        raise ExternalIPProviderError(
+            "AgentlessNet forwarding chain hook is below host isolation rules"
+        )
 
 
 def _ensure_management_forward_chain() -> bool:
-    return _ensure_forward_chain(
+    # Reject an existing invalid chain before the hook is installed or
+    # promoted: a failed attach must not leave foreign or broad rules
+    # reachable above the tenant isolation drops. A probe failure is only
+    # absence when a plain create succeeds; otherwise the chain may exist
+    # and must pass a checked read before it can be reached.
+    probe = _run(
+        ["iptables", "-w", "-t", "filter", "-S", MANAGEMENT_FORWARD_CHAIN],
+        check=False,
+    )
+    if probe.returncode not in (0, 1):
+        raise ExternalIPProviderError("could not read management forwarding chain")
+    created = False
+    if probe.returncode == 0:
+        # Checked read: a failure here must not pass as an empty chain.
+        verify_management_forward_chain()
+    else:
+        creation = _run(
+            ["iptables", "-w", "-t", "filter", "-N", MANAGEMENT_FORWARD_CHAIN],
+            check=False,
+        )
+        created = creation.returncode == 0
+        if not created:
+            # Creation failed because the chain exists, so it is not new:
+            # require a successful read and grammar validation.
+            verify_management_forward_chain()
+    changed = _ensure_forward_chain(
         MANAGEMENT_FORWARD_CHAIN,
-        ["OSAC-SNAT-FORWARD", EXTERNAL_FORWARD_CHAIN],
+        [NAT_GATEWAY_FORWARD_CHAIN, EXTERNAL_FORWARD_CHAIN],
         None,
     )
+    return changed or created
 
 
 def _cleanup_management_chain() -> bool:
     return _cleanup_forward_chain(MANAGEMENT_FORWARD_CHAIN)
 
 
-def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> bool:
-    """Install host DNAT for a provider management destination and publish its /32."""
+def reconcile_management_external_ip_attachment(
+    attachment: dict[str, Any],
+    retired_tenant_interfaces: list[str] | None = None,
+) -> bool:
+    """Install host DNAT for a provider management destination and publish its /32.
+
+    ``retired_tenant_interfaces`` names saved hairpin interfaces whose
+    VirtualNetwork has been deleted; their exact rules are removed before the
+    active rule set is verified, while the saved row keeps them for detach.
+    """
     record = _management_record(attachment)
     _management_preflight(record)
-    route_configured = _management_route_configured(record["external_ip"])
     changed = False
+    if retired_tenant_interfaces:
+        retired = sorted(set(retired_tenant_interfaces))
+        retired_record = {**record, "tenant_interfaces": retired}
+        # The generated rule sets also cover the external uplink; retirement
+        # deletes only the rules whose inbound interface is a retired tenant
+        # uplink, so the active external path and the reply rule are kept.
+        for rule in _management_nat_rules(retired_record):
+            if (
+                rule[0] == "-i"
+                and rule[1] in retired
+                and rule[1] != record["external_interface"]
+            ):
+                changed = _delete_iptables_rule(
+                    "nat", "PREROUTING", rule
+                ) or changed
+        for rule in _management_forward_rules(retired_record):
+            if (
+                rule[0] == "-i"
+                and rule[1] in retired
+                and rule[1] != record["external_interface"]
+            ):
+                changed = _delete_iptables_rule(
+                    "filter", MANAGEMENT_FORWARD_CHAIN, rule
+                ) or changed
+    route_configured = _management_route_configured(record["external_ip"])
     for rule in _management_nat_rules(record):
         changed = _ensure_iptables_rule(
             "nat", "PREROUTING", rule, insert=False
@@ -820,6 +1075,10 @@ def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> b
             "filter", MANAGEMENT_FORWARD_CHAIN, rule, insert=True
         ) or changed
     _verify_management_forward_chain(record)
+    # Check the whole parent order before publishing: a valid child chain is
+    # still unreachable for tenant hairpin traffic when a displaced anchor
+    # placed its hook below the host isolation drops.
+    verify_management_forward_hook_order()
     if not route_configured:
         changed = _ensure_management_route(record["external_ip"]) or changed
     elif not _management_route_installed(record["external_ip"]):

@@ -18,16 +18,21 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	grpcstatus "google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -80,9 +85,16 @@ var _ = Describe("VolumeReconciler", func() {
 		mockProv   *MockVendorProvisioner
 		testCtx    context.Context
 		vol        *osacv1alpha1.Volume
+		serverCert *tls.Certificate
+		caFile     string
 	)
 
 	BeforeEach(func() {
+		cert, ca := vendorCSITestCertificate(GinkgoT(), "localhost", time.Now().Add(time.Hour))
+		serverCert = &cert
+		caFile = filepath.Join(GinkgoT().TempDir(), "ca.crt")
+		Expect(os.WriteFile(caFile, ca, 0o600)).To(Succeed())
+
 		testCtx = context.TODO()
 		mockProv = NewMockVendorProvisioner()
 		reconciler = &VolumeReconciler{
@@ -1181,7 +1193,7 @@ var _ = Describe("VolumeReconciler", func() {
 			Metadata: privatev1.Metadata_builder{Tenant: "system", Name: "acme--vast-east"}.Build(),
 			Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
 		}}}
-		provisioner, err := NewVastVendorProvisioner(k8sClient, "default", map[string]string{"vast/nfs": endpoint})
+		provisioner, err := NewVastVendorProvisioner(k8sClient, "default", map[string]string{"vast/nfs": endpoint}, caFile)
 		Expect(err).NotTo(HaveOccurred())
 		reconciler.VendorProvisioners = VendorProvisionerRegistry{"vast": provisioner}
 	}
@@ -1251,7 +1263,7 @@ var _ = Describe("VolumeReconciler", func() {
 	serveCSIController := func(server csi.ControllerServer) (string, func()) {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
-		grpcServer := grpc.NewServer()
+		grpcServer := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(serverCert)))
 		csi.RegisterControllerServer(grpcServer, server)
 		served := make(chan error, 1)
 		go func() { served <- grpcServer.Serve(listener) }()
@@ -1259,7 +1271,9 @@ var _ = Describe("VolumeReconciler", func() {
 			grpcServer.Stop()
 			Expect(<-served).NotTo(HaveOccurred())
 		})
-		return listener.Addr().String(), grpcServer.Stop
+		_, port, err := net.SplitHostPort(listener.Addr().String())
+		Expect(err).NotTo(HaveOccurred())
+		return net.JoinHostPort("localhost", port), grpcServer.Stop
 	}
 
 	It("keeps the VAST NFS create checkpoint when the vendor controller goes away after it", func() {

@@ -185,7 +185,12 @@ func startVendorCSITestServer(t *testing.T, cert *tls.Certificate, maxVersion ui
 	return net.JoinHostPort("localhost", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)), receiver
 }
 
-func vendorCSITestCertificate(t *testing.T, dnsName string, expires time.Time) (tls.Certificate, []byte) {
+type vendorCSITestHelper interface {
+	Helper()
+	Fatal(args ...any)
+}
+
+func vendorCSITestCertificate(t vendorCSITestHelper, dnsName string, expires time.Time) (tls.Certificate, []byte) {
 	t.Helper()
 	now := time.Now()
 	caPublic, caKey, err := ed25519.GenerateKey(rand.Reader)

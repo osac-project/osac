@@ -754,6 +754,98 @@ method, while `--force-conflicts` requires server-side apply. After
 installation, the AAP operator owns `app.kubernetes.io/managed-by` on the `osac-aap` custom
 resource. Helm 3 does not support `--force-conflicts`.
 
+#### DNS publisher Service protection
+
+Phase 2 also installs a `ValidatingAdmissionPolicy` named
+`<namespace>-osac-dns-services` (`osac-osac-dns-services` with the default
+`NS=osac`) while `operator.enabled=true`. The policy reserves the
+`osac.openshift.io/dns-publisher` Service label: a Service carrying that
+label — with any value, including an empty or unknown one — may only be
+created, modified or deleted by the OSAC operator's service account. The
+Kubernetes garbage collector may additionally delete a labeled Service
+when it is owned by an `ExternalIP`. The policy compares both the stored
+and incoming label sets,
+so adding, changing or removing the label cannot bypass admission, and the
+binding selects no namespace or object, so the protection applies to
+Services in every namespace of the cluster. The OSAC operator does not yet
+create or consume these Services; the policy is a reservation ahead of
+publisher activation. Installs with `operator.enabled=false` render no
+policy: ordinary Kubernetes authorization then governs every Service
+write, the reserved label is unprotected, and publisher activation must
+stay prohibited until the operator and its policy are installed.
+
+Before activating anything that relies on the reserved label, verify that
+the API server enforces the policy. Run this probe as an identity that may
+create Services in `$NS` but is not the OSAC operator's service account —
+for example your own administrator identity (working directory: anywhere
+with `kubectl` access to the hub cluster):
+
+```bash
+kubectl create --dry-run=server -n "$NS" -f - <<'EOF'
+apiVersion: v1
+kind: Service
+metadata:
+  name: dns-publisher-admission-probe
+  labels:
+    osac.openshift.io/dns-publisher: probe
+spec:
+  clusterIP: None
+  ports:
+    - port: 53
+      protocol: TCP
+EOF
+```
+
+The request must fail with the message `OSAC protects DNS publisher
+Services`. An RBAC `cannot create services` error instead means the
+identity lacked permission and enforcement was not verified — rerun the
+probe with a permitted identity. If the create is accepted, the policy is
+not enforced and no publisher may be activated. The server-side dry run
+exercises admission without persisting the Service on either outcome, so
+the probe leaves nothing behind even when enforcement is missing.
+
+If another component publishes Services with a label filter that could
+overlap the reserved label, exclude it before activation. Append to that
+publisher's existing Service selector, in
+`spec.source.labelFilter.matchExpressions`:
+
+```yaml
+matchExpressions:
+  - key: osac.openshift.io/dns-publisher
+    operator: DoesNotExist
+```
+
+Keep every other selector entry unchanged so ordinary Services remain
+selected.
+
+Do not remove the protection while managed Services still carry the label.
+Drain them first — delete them through the OSAC operator's service account
+or remove the reserved label from every affected Service as that same
+identity; the policy denies the label change to every other writer while
+it is active — because once the policy is
+gone, arbitrary writers can modify publication sources. The policy
+evaluates requests, not history: changes made to labeled Services while
+enforcement was off remain in place after it is re-enabled, so audit any
+labeled object that changed in the meantime before relying on it again.
+Two OSAC
+releases with different operator identities would also deny each other's
+writes; run a single controlling release per hub cluster.
+
+Deleting a namespace that still contains a labeled Service only drains
+cleanly when each such Service carries a controller owner reference to its
+`ExternalIP`: the garbage collector can then delete it as the namespace
+tears down. The OSAC operator does not create these Services yet, so this
+is a precondition for whatever provisions them; an unowned labeled Service
+would block the namespace in Terminating until the label is removed as the
+operator's service account. Drain the labeled Services before deleting the
+namespace unless you have verified that the hub's kube-controller-manager
+issues garbage-collector deletes under the
+`system:serviceaccount:kube-system:generic-garbage-collector` identity
+(per-controller service account credentials, as on Kind and OpenShift);
+distributions that share one identity across controllers cannot complete
+the cascade. The operator integration test proves the parent-deletion
+cascade on Kind, not namespace teardown.
+
 `my-infra-values.yaml` configures `osac-deps` and `osac-infra`; see
 [Phase-1 Parameters](#phase-1-parameters) below. For Phase 2,
 `my-values.yaml` contains per-service configuration, its full parameter

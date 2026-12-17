@@ -1,0 +1,73 @@
+{{- if .Values.operator.enabled }}
+{{/*
+Reserves the osac.openshift.io/dns-publisher Service label: only the OSAC
+operator's service account may create, modify or delete Services carrying
+the key (explicit withdrawal included), and the Kubernetes garbage collector
+may additionally delete a Service that is owned by an ExternalIP when its
+parent disappears (OSAC-9095). Key presence
+protects every value, including empty or unknown values, and both the old
+and new label sets are checked so adding, changing or removing the key
+cannot evade admission. The status subresource is matched too, because the
+Service status strategy restores spec but persists label and annotation
+changes. The binding selects no namespace or object: the policy applies to
+Services in every watched namespace. Gated on operator.enabled because
+without the operator there is no trusted writer; installs that disable the
+operator install no policy and leave the reserved label unprotected.
+*/}}
+{{- $ns := .Release.Namespace }}
+{{- $operator := printf "system:serviceaccount:%s:%s" $ns (include "osac.operatorServiceAccountName" .) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $ns }}-osac-dns-services
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE", "DELETE"]
+      resources: ["services", "services/status"]
+  variables:
+  - name: oldSelected
+    expression: >-
+      (request.operation == 'UPDATE' || request.operation == 'DELETE') &&
+      has(oldObject.metadata) && has(oldObject.metadata.labels) &&
+      'osac.openshift.io/dns-publisher' in oldObject.metadata.labels
+  - name: newSelected
+    expression: >-
+      (request.operation == 'CREATE' || request.operation == 'UPDATE') &&
+      has(object.metadata) && has(object.metadata.labels) &&
+      'osac.openshift.io/dns-publisher' in object.metadata.labels
+  - name: isOperator
+    expression: {{ printf "request.userInfo.username == %q" $operator | quote }}
+  - name: gcDelete
+    expression: >-
+      request.operation == 'DELETE' &&
+      request.userInfo.username == "system:serviceaccount:kube-system:generic-garbage-collector" &&
+      has(oldObject.metadata) && has(oldObject.metadata.ownerReferences) &&
+      oldObject.metadata.ownerReferences.exists(ref,
+        has(ref.controller) && ref.controller &&
+        ref.apiVersion == 'osac.openshift.io/v1alpha1' &&
+        ref.kind == 'ExternalIP' &&
+        has(ref.name) && ref.name != '' &&
+        has(ref.uid) && ref.uid != '')
+  validations:
+  - expression: >-
+      !(variables.oldSelected || variables.newSelected) ||
+      variables.isOperator || variables.gcDelete
+    message: "OSAC protects DNS publisher Services"
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $ns }}-osac-dns-services
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $ns }}-osac-dns-services
+  validationActions: [Deny]
+{{- end }}

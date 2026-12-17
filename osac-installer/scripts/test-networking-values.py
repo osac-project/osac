@@ -663,6 +663,118 @@ class ManifestsTest(unittest.TestCase):
         self.assertIn('"system:serviceaccount:osac:custom-operator"', identities)
         self.assertIn('"system:serviceaccount:osac:custom-bmf"', identities)
 
+    def test_dns_service_admission_policy(self):
+        for overrides, expected in (
+            ({}, True),
+            ({"service": {"enabled": False}}, True),
+            ({"operator": {"enabled": False}}, False),
+        ):
+            with self.subTest(overrides=overrides):
+                docs = render(overrides)
+                pairs = [
+                    doc
+                    for doc in docs
+                    if doc["kind"]
+                    in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
+                    and doc["metadata"]["name"] == "osac-osac-dns-services"
+                ]
+                self.assertEqual(len(pairs), 2 if expected else 0)
+                if not expected:
+                    continue
+                policy = find(docs, "ValidatingAdmissionPolicy", "osac-osac-dns-services")
+                binding = find(
+                    docs, "ValidatingAdmissionPolicyBinding", "osac-osac-dns-services"
+                )
+                self.assertEqual(
+                    policy["spec"]["matchConstraints"]["resourceRules"],
+                    [
+                        {
+                            "apiGroups": [""],
+                            "apiVersions": ["v1"],
+                            "operations": ["CREATE", "UPDATE", "DELETE"],
+                            # The Service status strategy restores spec but
+                            # persists label changes, so the status
+                            # subresource must be protected too.
+                            "resources": ["services", "services/status"],
+                        }
+                    ],
+                )
+                self.assertEqual(policy["spec"]["failurePolicy"], "Fail")
+                validations = policy["spec"]["validations"]
+                self.assertEqual(len(validations), 1)
+                self.assertEqual(
+                    validations[0]["message"], "OSAC protects DNS publisher Services"
+                )
+                self.assertEqual(validations[0]["reason"], "Forbidden")
+                expression = validations[0]["expression"]
+                self.assertIn("variables.oldSelected", expression)
+                self.assertIn("variables.newSelected", expression)
+                self.assertIn("variables.isOperator", expression)
+                self.assertIn("variables.gcDelete", expression)
+                variables = {v["name"]: v["expression"] for v in policy["spec"]["variables"]}
+                # The reserved key itself must stay pinned in the always-run
+                # render contract: a rename here would otherwise only be
+                # caught by the opt-in live suite.
+                for selected in ("oldSelected", "newSelected"):
+                    self.assertIn("'osac.openshift.io/dns-publisher'", variables[selected])
+                self.assertEqual(binding["spec"]["policyName"], policy["metadata"]["name"])
+                self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
+                match_resources = binding["spec"].get("matchResources", {})
+                self.assertNotIn("namespaceSelector", match_resources)
+                self.assertNotIn("objectSelector", match_resources)
+
+    def test_dns_service_admission_identity(self):
+        for overrides in (
+            {},
+            {"operator": {"serviceAccount": {"name": "custom-operator"}}},
+        ):
+            with self.subTest(overrides=overrides):
+                docs = render(overrides)
+                policy = find(docs, "ValidatingAdmissionPolicy", "osac-osac-dns-services")
+                operator_sa = next(
+                    d
+                    for d in docs
+                    if d["kind"] == "Deployment" and d["metadata"]["name"] == "osac-operator"
+                )
+                account = operator_sa["spec"]["template"]["spec"]["serviceAccountName"]
+                expected_identity = f'"system:serviceaccount:osac:{account}"'
+                variables = {
+                    v["name"]: v["expression"] for v in policy["spec"]["variables"]
+                }
+                self.assertIn(expected_identity, variables["isOperator"])
+                self.assertIn("request.userInfo.username == ", variables["isOperator"])
+                # Exact equality only: no prefixes, group membership or the
+                # managed-resources allowlist.
+                self.assertNotIn(" in [", variables["isOperator"])
+                self.assertNotIn("startsWith", variables["isOperator"])
+                # No other managed-resource identity may write Services here.
+                expressions = dict(variables)
+                expressions["validation"] = policy["spec"]["validations"][0]["expression"]
+                for name, expression in expressions.items():
+                    if name == "gcDelete":
+                        continue
+                    for identity in (
+                        "hub-access",
+                        "osac-bmf",
+                        "osac-sa",
+                        "namespace-controller",
+                        "generic-garbage-collector",
+                    ):
+                        self.assertNotIn(identity, expression, name)
+                # The garbage collector exception is DELETE-only and owned.
+                gc = variables["gcDelete"]
+                self.assertIn("request.operation == 'DELETE'", gc)
+                self.assertIn(
+                    '"system:serviceaccount:kube-system:generic-garbage-collector"', gc
+                )
+                self.assertIn("'osac.openshift.io/v1alpha1'", gc)
+                self.assertIn("'ExternalIP'", gc)
+                gc_variables = {v["name"] for v in policy["spec"]["variables"]}
+                self.assertEqual(
+                    gc_variables,
+                    {"oldSelected", "newSelected", "isOperator", "gcDelete"},
+                )
+
     def test_hub_access_can_manage_network_classes(self):
         docs = render({"hubAccess": {"enabled": True}})
         role = find(docs, "ClusterRole", "osac-hub-access")

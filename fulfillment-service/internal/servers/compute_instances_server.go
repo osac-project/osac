@@ -147,20 +147,6 @@ func (b *ComputeInstancesServerBuilder) Build() (result *ComputeInstancesServer,
 	return
 }
 
-func (s *ComputeInstancesServer) copyPublicComputeInstance(ctx context.Context,
-	from *privatev1.ComputeInstance, to *publicv1.ComputeInstance) error {
-	if err := s.outMapper.Copy(ctx, from, to); err != nil {
-		return err
-	}
-	if to.HasStatus() {
-		status := to.GetStatus()
-		status.SetVolumes(slices.DeleteFunc(status.GetVolumes(), func(volume *publicv1.ComputeInstanceVolume) bool {
-			return volume.GetVolumeId() == ""
-		}))
-	}
-	return nil
-}
-
 func (s *ComputeInstancesServer) List(ctx context.Context,
 	request *publicv1.ComputeInstancesListRequest) (response *publicv1.ComputeInstancesListResponse, err error) {
 	// Create private request with same parameters:
@@ -182,7 +168,7 @@ func (s *ComputeInstancesServer) List(ctx context.Context,
 	publicItems := make([]*publicv1.ComputeInstance, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ComputeInstance{}
-		err = s.copyPublicComputeInstance(ctx, privateItem, publicItem)
+		err = s.outMapper.Copy(ctx, privateItem, publicItem)
 		if err != nil {
 			s.logger.ErrorContext(
 				ctx,
@@ -217,7 +203,7 @@ func (s *ComputeInstancesServer) Get(ctx context.Context,
 	// Map private response to public format:
 	privateComputeInstance := privateResponse.GetObject()
 	publicComputeInstance := &publicv1.ComputeInstance{}
-	err = s.copyPublicComputeInstance(ctx, privateComputeInstance, publicComputeInstance)
+	err = s.outMapper.Copy(ctx, privateComputeInstance, publicComputeInstance)
 	if err != nil {
 		s.logger.ErrorContext(
 			ctx,
@@ -268,7 +254,7 @@ func (s *ComputeInstancesServer) Create(ctx context.Context,
 	// Map the private response back to public format:
 	createdPrivateComputeInstance := privateResponse.GetObject()
 	createdPublicComputeInstance := &publicv1.ComputeInstance{}
-	err = s.copyPublicComputeInstance(ctx, createdPrivateComputeInstance, createdPublicComputeInstance)
+	err = s.outMapper.Copy(ctx, createdPrivateComputeInstance, createdPublicComputeInstance)
 	if err != nil {
 		s.logger.ErrorContext(
 			ctx,
@@ -348,7 +334,7 @@ func (s *ComputeInstancesServer) Update(ctx context.Context,
 	// Map the private response back to public format:
 	updatedPrivateComputeInstance := privateResponse.GetObject()
 	updatedPublicComputeInstance := &publicv1.ComputeInstance{}
-	err = s.copyPublicComputeInstance(ctx, updatedPrivateComputeInstance, updatedPublicComputeInstance)
+	err = s.outMapper.Copy(ctx, updatedPrivateComputeInstance, updatedPublicComputeInstance)
 	if err != nil {
 		s.logger.ErrorContext(
 			ctx,
@@ -457,7 +443,7 @@ func (s *ComputeInstancesServer) Delete(ctx context.Context,
 
 	privateComputeInstance := privateResponse.GetObject()
 	publicComputeInstance := &publicv1.ComputeInstance{}
-	err = s.copyPublicComputeInstance(ctx, privateComputeInstance, publicComputeInstance)
+	err = s.outMapper.Copy(ctx, privateComputeInstance, publicComputeInstance)
 	if err != nil {
 		s.logger.ErrorContext(
 			ctx,

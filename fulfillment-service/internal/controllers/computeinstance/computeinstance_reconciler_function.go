@@ -107,6 +107,8 @@ type function struct {
 	networkingCleanup           controllers.WorkloadNetworkingCleanup
 	computeInstancesClient      privatev1.ComputeInstancesClient
 	volumesClient               privatev1.VolumesClient
+	storageTiersClient          privatev1.StorageTiersClient
+	storageBackendsClient       privatev1.StorageBackendsClient
 	externalIPsClient           privatev1.ExternalIPsClient
 	externalIPAttachmentsClient privatev1.ExternalIPAttachmentsClient
 	hubsClient                  privatev1.HubsClient
@@ -174,6 +176,8 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		networkingCleanup:           controllers.NewWorkloadNetworkingCleanup(b.connection),
 		computeInstancesClient:      privatev1.NewComputeInstancesClient(b.connection),
 		volumesClient:               privatev1.NewVolumesClient(b.connection),
+		storageTiersClient:          privatev1.NewStorageTiersClient(b.connection),
+		storageBackendsClient:       privatev1.NewStorageBackendsClient(b.connection),
 		externalIPsClient:           privatev1.NewExternalIPsClient(b.connection),
 		externalIPAttachmentsClient: privatev1.NewExternalIPAttachmentsClient(b.connection),
 		hubsClient:                  privatev1.NewHubsClient(b.connection),
@@ -342,24 +346,18 @@ func (t *task) update(ctx context.Context) error {
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
 	}
-	publishDiskHandoff, writeResource, err := t.prepareDiskStorageHandoff(ctx, object)
-	if err != nil || !writeResource {
+	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
+	if err != nil {
 		return err
+	}
+	if !ready {
+		return nil
 	}
 
 	// Prepare the changes to the spec:
 	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
 	if err != nil {
 		return err
-	}
-	// Save defaults before the operator can report feedback on a new resource.
-	// Save registration progress before publishing the direct-driver IDs.
-	if (object == nil && t.computeInstance.GetSpec().HasBootDisk()) || t.diskHandoffRead != nil {
-		if err = t.persistDiskHandoff(ctx); err != nil {
-			t.diskHandoffSaveFailed = true
-			return diskRegistrationRetry(err)
-		}
-		t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
 	}
 
 	// Create or update the Kubernetes object:
@@ -380,6 +378,15 @@ func (t *task) update(ctx context.Context) error {
 				},
 			},
 			Spec: spec,
+		}
+		if t.diskHandoffRead != nil {
+			// Save the disk handoff only after spec preparation succeeds, and
+			// before creating the Kubernetes CI enables operator feedback.
+			if err = t.persistDiskHandoff(ctx); err != nil {
+				t.diskHandoffSaveFailed = true
+				return diskRegistrationRetry(err)
+			}
+			t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
@@ -424,7 +431,6 @@ func (t *task) update(ctx context.Context) error {
 			}
 			return nil
 		}
-		object = update
 		t.r.logger.DebugContext(
 			ctx,
 			"Updated compute instance",
@@ -438,17 +444,13 @@ func (t *task) update(ctx context.Context) error {
 		t.userDataSecretFailed = true
 		return err
 	}
-	if publishDiskHandoff {
-		if err = t.publishDiskStorageHandoff(ctx, object); err != nil {
-			return diskRegistrationRetry(err)
-		}
-	}
 
 	return nil
 }
 
-// persistDiskHandoff saves conditions and initial state with the version from
-// the latest read. A conflict restarts reconciliation from fresh state.
+// persistDiskHandoff saves conditions and initializes unset state using the final
+// registration read and its matching version. Conflicts return to the reconciler
+// loop so the next attempt starts from fresh state.
 func (t *task) persistDiskHandoff(ctx context.Context) error {
 	var desired *privatev1.ComputeInstanceCondition
 	for _, condition := range t.computeInstance.GetStatus().GetConditions() {
@@ -461,9 +463,6 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		return errors.New("disk handoff condition is missing")
 	}
 	latest := t.diskHandoffRead
-	if latest == nil {
-		latest = t.computeInstance
-	}
 	if !proto.Equal(latest.GetSpec(), t.computeInstance.GetSpec()) {
 		return status.Error(codes.Aborted, "ComputeInstance spec changed during disk handoff")
 	}
@@ -473,8 +472,8 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 	paths := []string{"status.conditions"}
 	state := latest.GetStatus().GetState()
 	transitionTime := latest.GetStatus().GetStateTransitionTime()
-	if t.diskHandoffRead == nil || state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED {
-		state = t.computeInstance.GetStatus().GetState()
+	if state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED {
+		state = privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING
 		transitionTime = t.computeInstance.GetStatus().GetStateTransitionTime()
 		handoffStatus.SetState(state)
 		handoffStatus.SetStateTransitionTime(transitionTime)
@@ -543,9 +542,34 @@ func (t *task) persistUserDataSecretFailure(ctx context.Context) (*privatev1.Com
 	return latest.GetStatus(), nil
 }
 
-func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context) (bool, error) {
-	registrationErr := ReconcileDiskRegistrations(
-		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId())
+func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
+	var required map[string]bool
+	if workloadAbsent && t.computeInstance.GetSpec().HasBootDisk() {
+		var err error
+		required, err = t.diskRegistrationOwners(ctx)
+		if err != nil {
+			return false, diskRegistrationRetry(err)
+		}
+	} else if len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
+		// Only the disks Fulfillment actually registered need to be revisited.
+		// The live catalog can change after the workload is created.
+		required = diskRegistrationIntentKeys(t.computeInstance)
+		prepared, err := prepareDiskRegistrations(t.computeInstance)
+		if err != nil {
+			return false, err
+		}
+		complete, err := diskRegistrationsComplete(t.computeInstance, selectDiskRegistrations(prepared, required))
+		if err != nil {
+			return false, err
+		}
+		if complete {
+			return true, nil
+		}
+	} else {
+		return true, nil
+	}
+	registrationErr := reconcileDiskRegistrations(
+		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId(), required)
 	latest, err := getComputeInstanceForDiskRegistration(ctx, t.r.computeInstancesClient, t.computeInstance.GetId())
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -556,13 +580,18 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context) (bool, 
 	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
 	}
-	complete, reason, message, err := diskRegistrationProgress(latest)
+	prepared, err := prepareDiskRegistrations(latest)
+	if err != nil {
+		return false, diskRegistrationRetry(err)
+	}
+	complete, reason, message, err := diskRegistrationProgress(latest, selectDiskRegistrations(prepared, required))
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending",
 			"Disk registration status is unavailable; retrying.")
 		return false, diskRegistrationRetry(err)
 	}
+	t.diskHandoffRead = latest
 	// The registration helper commits IDs and conditions independently. Copy
 	// only the latest conditions so the outer field mask cannot resend stale
 	// registration state or Volume IDs.
@@ -575,7 +604,6 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context) (bool, 
 	if !complete {
 		return false, diskRegistrationRetry(nil)
 	}
-	t.diskHandoffRead = latest
 	return true, nil
 }
 

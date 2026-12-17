@@ -43,13 +43,13 @@
                     'sizeGiB': 40,
                     'storageTier': 'fast'
                   }
-                ]
+                ],
+                'diskVolumeIDs': {
+                  'boot': 'volume-csp-boot',
+                  'disk-1': 'volume-osac-data-1'
+                }
               }),
               'status': {
-                'volumes': [
-                  {'diskKey': 'boot', 'storageClass': 'netapp-gold-sc', 'provisioner': 'csi.trident.netapp.io', 'volumeID': 'volume-csp-boot'},
-                  {'diskKey': 'disk-1', 'storageClass': 'vast-fast-sc', 'provisioner': 'csi.vastdata.com', 'volumeID': 'volume-osac-data-1'}
-                ],
                 'desiredConfigVersion': '1',
                 'tenantReference': {
                   'name': 'integration-tenant',
@@ -284,14 +284,7 @@
                     "ansible_become": false,
                     "ansible_python_interpreter": ansible_python_interpreter,
                     "osac_job_vars": {
-                      "resource": test_csp_compute_instance | combine({
-                        "status": {
-                          "volumes": [
-                            {"diskKey": "boot", "storageClass": "custom-gold-sc", "provisioner": "topolvm.io", "volumeID": "volume-csp-boot"},
-                            {"diskKey": "disk-1", "storageClass": "osac-integration-tenant-fast", "provisioner": "topolvm.io", "volumeID": "volume-osac-data-1"}
-                          ]
-                        }
-                      }, recursive=true),
+                      "resource": test_csp_compute_instance,
                       "vm_network": test_csp_vm_network,
                       "tenant_storage_classes": [
                         {"name": "custom-gold-sc", "tier": "gold"}

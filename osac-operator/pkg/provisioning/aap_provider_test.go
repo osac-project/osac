@@ -107,6 +107,11 @@ var _ = Describe("AAPProvider", func() {
 					metadata := payload["metadata"].(map[string]any)
 					Expect(metadata).To(HaveKeyWithValue("name", "test-resource"))
 					Expect(metadata).To(HaveKeyWithValue("namespace", "default"))
+					spec := payload["spec"].(map[string]any)
+					Expect(spec["diskVolumeIDs"]).To(Equal(map[string]any{
+						"boot":   "volume-boot",
+						"disk-1": "volume-data-1",
+					}))
 					return &aap.LaunchJobTemplateResponse{JobID: 123}, nil
 				}
 			})
@@ -119,11 +124,9 @@ var _ = Describe("AAPProvider", func() {
 					},
 					Spec: v1alpha1.ComputeInstanceSpec{
 						UserDataFulfillmentSecretRef: &v1alpha1.FulfillmentSecretReference{ID: "user-data-id"},
-					},
-					Status: v1alpha1.ComputeInstanceStatus{
-						Volumes: []v1alpha1.ComputeInstanceVolumeStatus{
-							{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-boot"},
-							{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-data-1"},
+						DiskVolumeIDs: map[string]string{
+							"boot":   "volume-boot",
+							"disk-1": "volume-data-1",
 						},
 					},
 				}
@@ -132,11 +135,10 @@ var _ = Describe("AAPProvider", func() {
 					Expect(req.TemplateName).To(Equal("provision-job"))
 					payload := extractJobVarsResource(req.ExtraVars)
 					spec := payload["spec"].(map[string]any)
-					status := payload["status"].(map[string]any)
-					Expect(status["volumes"]).To(ConsistOf(
-						And(HaveKeyWithValue("diskKey", "boot"), HaveKeyWithValue("volumeID", "volume-boot")),
-						And(HaveKeyWithValue("diskKey", "disk-1"), HaveKeyWithValue("volumeID", "volume-data-1")),
-					))
+					Expect(spec["diskVolumeIDs"]).To(Equal(map[string]any{
+						"boot":   "volume-boot",
+						"disk-1": "volume-data-1",
+					}))
 					Expect(spec["userDataFulfillmentSecretRef"]).To(Equal(map[string]any{"id": "user-data-id"}))
 					Expect(spec).NotTo(HaveKey("userDataSecretRef"))
 					Expect(req.CredentialIDs).To(BeEmpty())

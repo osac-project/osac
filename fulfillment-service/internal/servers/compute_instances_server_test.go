@@ -811,7 +811,7 @@ var _ = Describe("Compute instances server", func() {
 					Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: storedTime,
 				}.Build(),
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", "volume-stored"),
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-stored"}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -866,7 +866,8 @@ var _ = Describe("Compute instances server", func() {
 				BeTemporally("~", restartTime.AsTime()))
 			persisted, err := ciDao.Get().SetId(id).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(equalComputeInstanceDiskStatus(persisted.GetObject().GetStatus(), storedObject.GetStatus())).To(BeTrue())
+			Expect(persisted.GetObject().GetStatus().GetVolumeRegistration()[0].GetState()).To(
+				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 			Expect(proto.Equal(after.GetObject().GetStatus().GetLastProvisioningFailure(), originalFailure)).To(BeTrue())
 		})
 
@@ -877,14 +878,6 @@ var _ = Describe("Compute instances server", func() {
 					Metadata: publicv1.Metadata_builder{Name: "public-disk-projection"}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "public-disk-projection-template"}.Build(),
-						AdditionalDisks: publicv1.ComputeInstanceDiskList_builder{
-							Items: []*publicv1.ComputeInstanceDisk{
-								publicv1.ComputeInstanceDisk_builder{
-									SizeGib:     proto.Int32(20),
-									StorageTier: publicv1.StorageTierReference_builder{Name: "standard"}.Build(),
-								}.Build(),
-							},
-						}.Build(),
 						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 							publicv1.ComputeNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
@@ -902,17 +895,6 @@ var _ = Describe("Compute instances server", func() {
 			stored, err := ciDao.Get().SetId(created.GetObject().GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			storedObject := stored.GetObject()
-			instanceFilter := fmt.Sprintf("this.id == %q", created.GetObject().GetId())
-			expectEmptyVolumes := func() {
-				GinkgoHelper()
-				filter := instanceFilter + " && !has(this.status.volumes) && this.status.volumes.size() == 0" +
-					" && !this.status.volumes.exists(disk, disk.disk_key == 'boot')" +
-					" && this.status.volumes == this.status.volumes"
-				match, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{Filter: proto.String(filter)}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(match.GetItems()).To(HaveLen(1))
-			}
-			expectEmptyVolumes()
 			condition := func(reason, message string) *privatev1.ComputeInstanceCondition {
 				return privatev1.ComputeInstanceCondition_builder{
 					Type:   privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -921,10 +903,6 @@ var _ = Describe("Compute instances server", func() {
 				}.Build()
 			}
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
-				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", ""),
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: "csi.osac.openshift.io"}.Build(),
-				},
 				Conditions: []*privatev1.ComputeInstanceCondition{
 					condition("VolumeRegistrationPending", "Disk Volume IDs persisted: 0/1; blocked disks: boot; registration pending."),
 				},
@@ -946,19 +924,12 @@ var _ = Describe("Compute instances server", func() {
 					}
 					return item.GetStatus().GetConditions()[0].GetReason()
 				}, Equal("VolumeRegistrationPending"))))
-			for _, item := range pendingList.GetItems() {
-				if item.GetId() == created.GetObject().GetId() {
-					Expect(item.GetStatus().GetVolumes()).To(BeEmpty())
-				}
-			}
-			expectEmptyVolumes()
 			stored, err = ciDao.Get().SetId(created.GetObject().GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			storedObject = stored.GetObject()
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", "volume-public"),
-					privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: "csi.osac.openshift.io"}.Build(),
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-public"}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -967,7 +938,7 @@ var _ = Describe("Compute instances server", func() {
 					}.Build(),
 				},
 				Conditions: []*privatev1.ComputeInstanceCondition{
-					condition("WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM."),
+					condition("WaitingForVM", "All disk Volume IDs are registered; waiting for the VM."),
 				},
 			}.Build())
 			_, err = ciDao.Update().SetObject(storedObject).Do(ctx)
@@ -980,8 +951,6 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(publicJSON)).To(ContainSubstring(`"volumeId":"volume-public"`))
 			Expect(string(publicJSON)).ToNot(ContainSubstring("volumeRegistration"))
-			Expect(string(publicJSON)).ToNot(ContainSubstring("storageClass"))
-			Expect(string(publicJSON)).ToNot(ContainSubstring("provisioner"))
 			Expect(string(publicJSON)).ToNot(ContainSubstring("STATE_RESOLVED"))
 
 			ownerGet, err := server.Get(ctx, getRequest)
@@ -1004,11 +973,6 @@ var _ = Describe("Compute instances server", func() {
 			Expect(listedInstance.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(listedInstance.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-public"))
 			Expect(listedInstance.GetStatus().GetConditions()[0].GetReason()).To(Equal("WaitingForVM"))
-			registeredFilter := instanceFilter + " && has(this.status.volumes) && this.status.volumes.size() == 1" +
-				" && this.status.volumes.exists(disk, disk.disk_key == 'boot')"
-			registeredMatch, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{Filter: proto.String(registeredFilter)}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(registeredMatch.GetItems()).To(HaveLen(1))
 
 			// A same-tenant caller with access to a different project cannot see this instance.
 			projectName := "hidden-disk-project"

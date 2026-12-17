@@ -90,14 +90,19 @@ func createCatalogItemStorageTierFixture(ctx context.Context) string {
 }
 
 func createCatalogItemStorageTierFixtureForProvider(ctx context.Context, provider string) string {
+	return createCatalogItemStorageTierFixtureForBackend(ctx, provider, false)
+}
+
+func createCatalogItemStorageTierFixtureForBackend(ctx context.Context, provider string, cspManaged bool) string {
 	GinkgoHelper()
 	backends := privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())
 	backend, err := backends.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 		Object: privatev1.StorageBackend_builder{
 			Metadata: resourceFixtureMetadata("shared", ""),
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider: provider,
-				Endpoint: "https://storage.example.com",
+				Provider:   provider,
+				CspManaged: cspManaged,
+				Endpoint:   "https://storage.example.com",
 				Credentials: privatev1.StorageBackendCredentials_builder{
 					Username: "integration-test",
 					Password: tool.secret,

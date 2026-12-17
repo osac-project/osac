@@ -37,12 +37,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-func directDiskVolume(key, id string) *privatev1.ComputeInstanceVolume {
-	return privatev1.ComputeInstanceVolume_builder{
-		DiskKey: key, StorageClass: "local", Provisioner: "topolvm.io", VolumeId: id,
-	}.Build()
-}
-
 func equalComputeInstanceDiskStatus(actual, expected *privatev1.ComputeInstanceStatus) bool {
 	actualDiskStatus := privatev1.ComputeInstanceStatus_builder{
 		Volumes:            actual.GetVolumes(),
@@ -871,17 +865,6 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(object.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING))
 		})
 
-		pendingBootStatus := func() *privatev1.ComputeInstanceStatus {
-			return privatev1.ComputeInstanceStatus_builder{
-				Volumes: []*privatev1.ComputeInstanceVolume{directDiskVolume("boot", "")},
-				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
-					privatev1.ComputeInstanceVolumeRegistration_builder{
-						DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
-					}.Build(),
-				},
-			}.Build()
-		}
-
 		It("preserves the latest status from the locked row for public-view updates", func() {
 			createTemplate("locked-status-update-template")
 			createResponse, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
@@ -895,7 +878,17 @@ var _ = Describe("Private compute instances server", func() {
 							}.Build(),
 						},
 					}.Build(),
-					Status: pendingBootStatus(),
+					Status: privatev1.ComputeInstanceStatus_builder{
+						Volumes: []*privatev1.ComputeInstanceVolume{
+							privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-before"}.Build(),
+						},
+						VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+							privatev1.ComputeInstanceVolumeRegistration_builder{
+								DiskKey: "boot",
+								State:   privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
+							}.Build(),
+						},
+					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
@@ -919,7 +912,10 @@ var _ = Describe("Private compute instances server", func() {
 
 			latestStatus := privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", "volume-after-0123456789abcdef-0123456789abcdef0123456789abcdef"),
+					privatev1.ComputeInstanceVolume_builder{
+						DiskKey:  "boot",
+						VolumeId: "volume-after-0123456789abcdef-0123456789abcdef0123456789abcdef",
+					}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -941,7 +937,10 @@ var _ = Describe("Private compute instances server", func() {
 				Object: staleCandidate,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(equalComputeInstanceDiskStatus(updateResponse.GetObject().GetStatus(), latestStatus)).To(BeTrue())
+			Expect(updateResponse.GetObject().GetStatus().GetVolumes()[0].GetVolumeId()).To(
+				Equal("volume-after-0123456789abcdef-0123456789abcdef0123456789abcdef"))
+			Expect(updateResponse.GetObject().GetStatus().GetVolumeRegistration()[0].GetState()).To(
+				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 
 			restartedServer, err := NewPrivateComputeInstancesServer().
 				SetLogger(logger).
@@ -952,11 +951,14 @@ var _ = Describe("Private compute instances server", func() {
 			persisted, err := restartedServer.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(persisted.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
-			Expect(equalComputeInstanceDiskStatus(persisted.GetObject().GetStatus(), latestStatus)).To(BeTrue())
+			Expect(persisted.GetObject().GetStatus().GetVolumes()[0].GetVolumeId()).To(
+				Equal("volume-after-0123456789abcdef-0123456789abcdef0123456789abcdef"))
+			Expect(persisted.GetObject().GetStatus().GetVolumeRegistration()[0].GetState()).To(
+				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 			Expect(persisted.GetObject().GetSpec().GetTemplate().GetId()).To(Equal("locked-status-update-template"))
 		})
 
-		DescribeTable("round-trips disk routes and registration progress",
+		DescribeTable("round-trips empty, partial, and complete disk correlation lists",
 			func(volumes []*privatev1.ComputeInstanceVolume, registrations []*privatev1.ComputeInstanceVolumeRegistration,
 				additionalDiskCount int) {
 				additionalDisks := make([]*privatev1.ComputeInstanceDisk, 0, additionalDiskCount)
@@ -983,10 +985,9 @@ var _ = Describe("Private compute instances server", func() {
 					}.Build(),
 				)).To(BeTrue())
 			},
-			Entry("before storage resolution", []*privatev1.ComputeInstanceVolume(nil), []*privatev1.ComputeInstanceVolumeRegistration(nil), 0),
-			Entry("additional disk awaiting its ID", []*privatev1.ComputeInstanceVolume{
-				directDiskVolume("boot", "volume-boot"),
-				directDiskVolume("disk-1", ""),
+			Entry("zero pairs", []*privatev1.ComputeInstanceVolume(nil), []*privatev1.ComputeInstanceVolumeRegistration(nil), 0),
+			Entry("partial pairs", []*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
 			}, []*privatev1.ComputeInstanceVolumeRegistration{
 				privatev1.ComputeInstanceVolumeRegistration_builder{
 					DiskKey: "boot",
@@ -997,10 +998,10 @@ var _ = Describe("Private compute instances server", func() {
 					State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
 				}.Build(),
 			}, 1),
-			Entry("all direct disks registered", []*privatev1.ComputeInstanceVolume{
-				directDiskVolume("boot", "volume-boot"),
-				directDiskVolume("disk-1", "volume-disk-1"),
-				directDiskVolume("disk-2", "volume-disk-2"),
+			Entry("complete pairs", []*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-disk-1"}.Build(),
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-2", VolumeId: "volume-disk-2"}.Build(),
 			}, []*privatev1.ComputeInstanceVolumeRegistration{
 				privatev1.ComputeInstanceVolumeRegistration_builder{
 					DiskKey: "boot",
@@ -1018,13 +1019,17 @@ var _ = Describe("Private compute instances server", func() {
 		)
 
 		DescribeTable("persists each explicit disk registration outcome",
-			func(state privatev1.ComputeInstanceVolumeRegistration_State, volumeID string) {
+			func(state privatev1.ComputeInstanceVolumeRegistration_State, hasVolumeID bool) {
 				status := privatev1.ComputeInstanceStatus_builder{
-					Volumes: []*privatev1.ComputeInstanceVolume{directDiskVolume("boot", volumeID)},
 					VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 						privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: state}.Build(),
 					},
 				}.Build()
+				if hasVolumeID {
+					status.SetVolumes([]*privatev1.ComputeInstanceVolume{
+						privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+					})
+				}
 
 				created := createComputeInstanceWithStatus("disk-registration-outcome", nil)
 				_, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
@@ -1036,17 +1041,17 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(equalComputeInstanceDiskStatus(persisted.GetObject().GetStatus(), status)).To(BeTrue())
 			},
-			Entry("never attempted", privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED, ""),
-			Entry("confirmed non-committed failure", privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE, ""),
-			Entry("unknown", privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN, ""),
-			Entry("resolved", privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED, "volume-boot"),
+			Entry("never attempted", privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED, false),
+			Entry("confirmed non-committed failure", privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE, false),
+			Entry("unknown", privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN, false),
+			Entry("resolved", privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED, true),
 		)
 
 		It("commits a resolved disk ID and registration outcome in one update", func() {
-			created := createComputeInstanceWithStatus("disk-registration-atomic", pendingBootStatus())
+			created := createComputeInstanceWithStatus("disk-registration-atomic", nil)
 			updateStatus := privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", "volume-atomic"),
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-atomic"}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -1081,7 +1086,7 @@ var _ = Describe("Private compute instances server", func() {
 		})
 
 		It("allows only one attempted disk claim for a persisted object version", func() {
-			created := createComputeInstanceWithStatus("single-disk-registration-claim", pendingBootStatus())
+			created := createComputeInstanceWithStatus("single-disk-registration-claim", nil)
 			Expect(suiteTx.End(ctx)).To(Succeed())
 			suiteTx = nil
 
@@ -1145,7 +1150,6 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(equalComputeInstanceDiskStatus(
 				persisted.GetObject().GetStatus(),
 				privatev1.ComputeInstanceStatus_builder{
-					Volumes: []*privatev1.ComputeInstanceVolume{directDiskVolume("boot", "")},
 					VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 						privatev1.ComputeInstanceVolumeRegistration_builder{
 							DiskKey: "boot",
@@ -1160,7 +1164,7 @@ var _ = Describe("Private compute instances server", func() {
 		})
 
 		It("preserves both disk status lists across concurrent masked status updates", func() {
-			created := createComputeInstanceWithStatus("concurrent-disk-status", pendingBootStatus())
+			created := createComputeInstanceWithStatus("concurrent-disk-status", nil)
 			Expect(suiteTx.End(ctx)).To(Succeed())
 			suiteTx = nil
 
@@ -1188,7 +1192,7 @@ var _ = Describe("Private compute instances server", func() {
 
 			latestDiskStatus := privatev1.ComputeInstanceStatus_builder{
 				Volumes: []*privatev1.ComputeInstanceVolume{
-					directDiskVolume("boot", "volume-concurrent"),
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-concurrent"}.Build(),
 				},
 				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
 					privatev1.ComputeInstanceVolumeRegistration_builder{
@@ -1257,6 +1261,36 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(persisted.GetObject().GetStatus().GetState()).To(
 				Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING))
 			Expect(equalComputeInstanceDiskStatus(persisted.GetObject().GetStatus(), latestDiskStatus)).To(BeTrue())
+		})
+
+		It("reads legacy status JSON without disk registration fields", func() {
+			created := createComputeInstanceWithStatus("legacy-disk-status", privatev1.ComputeInstanceStatus_builder{
+				Volumes: []*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "old-volume"}.Build(),
+				},
+				VolumeRegistration: []*privatev1.ComputeInstanceVolumeRegistration{
+					privatev1.ComputeInstanceVolumeRegistration_builder{
+						DiskKey: "boot",
+						State:   privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+					}.Build(),
+				},
+			}.Build())
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tx.Exec(ctx, `
+				update compute_instances
+				set data = jsonb_set(
+					data,
+					'{status}',
+					coalesce(data->'status', '{}'::jsonb) - 'volumes' - 'volume_registration'
+				)
+				where id = $1`, created.GetId())
+			Expect(err).ToNot(HaveOccurred())
+
+			persisted, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: created.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(persisted.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(persisted.GetObject().GetStatus().GetVolumeRegistration()).To(BeEmpty())
 		})
 
 		It("Deletes object", func() {

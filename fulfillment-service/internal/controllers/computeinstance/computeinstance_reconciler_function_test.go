@@ -971,7 +971,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 
 	newInstance := func() *privatev1.ComputeInstance {
 		instance := diskRegistrationTestInstance()
-		instance.GetStatus().SetVolumes(nil)
 		instance.GetMetadata().SetVersion(1)
 		instance.GetStatus().SetHub(hubID)
 		instance.GetSpec().SetInstanceType(&privatev1.InstanceTypeReference{Name: "small"})
@@ -999,7 +998,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		hubClient := fake.NewClientBuilder().
 			WithScheme(scheme).
-			WithStatusSubresource(&osacv1alpha1.ComputeInstance{}).
 			WithObjects(objects...).
 			WithInterceptorFuncs(interceptors).
 			Build()
@@ -1027,15 +1025,20 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			hubsClient:             hubsClient,
 			computeInstancesClient: computeClient,
 			volumesClient:          volumesClient,
-			instanceTypesClient:    instanceTypesClient,
-			maskCalculator:         masks.NewCalculator().Build(),
+			storageTiersClient:     diskRegistrationTestTiersClient{},
+			storageBackendsClient: diskRegistrationTestBackendsClient{
+				specs: map[string]*privatev1.StorageBackendSpec{
+					"boot-tier-id": {Provider: "lvms"}, "fast-tier-id": {Provider: "lvms"}, "capacity-tier-id": {Provider: "lvms"},
+				},
+			},
+			instanceTypesClient: instanceTypesClient,
+			maskCalculator:      masks.NewCalculator().Build(),
 		}, computeClient, hubClient
 	}
 
 	newWorkloadRegistrationTask := func() (*task, *registrationComputeInstancesClient, *registrationVolumesClient) {
 		instance := newInstance()
 		instance.GetSpec().SetAdditionalDisks(nil)
-		instance.GetStatus().SetVolumes(computeInstanceVolumesForTest(""))
 		computeClient := &registrationComputeInstancesClient{object: proto.Clone(instance).(*privatev1.ComputeInstance)}
 		volumesClient := &registrationVolumesClient{}
 		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
@@ -1044,152 +1047,68 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			}.Build(), nil
 		}
 		return &task{
-			r:               &function{computeInstancesClient: computeClient, volumesClient: volumesClient},
+			r: &function{
+				computeInstancesClient: computeClient,
+				volumesClient:          volumesClient,
+				storageTiersClient:     diskRegistrationTestTiersClient{},
+				storageBackendsClient: diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
+					"boot-tier-id": {Provider: "lvms"},
+				}},
+			},
 			computeInstance: instance,
 		}, computeClient, volumesClient
 	}
 
-	It("rejects a stored Volume ID with no route before projecting the ComputeInstance", func() {
-		instance := newInstance()
-		instance.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
-		})
-		volumesClient := &registrationVolumesClient{}
-		f, _, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumesClient, interceptor.Funcs{})
-		err := f.run(context.Background(), instance)
-		Expect(err).To(MatchError(ContainSubstring("StorageClass and provisioner")))
-		Expect(volumesClient.createRequests).To(BeEmpty())
-		resources := &osacv1alpha1.ComputeInstanceList{}
-		Expect(hub.List(context.Background(), resources)).To(Succeed())
-		Expect(resources.Items).To(BeEmpty())
-	})
-
-	It("publishes a mixed workload only after its resolved routes are reported and direct disks registered", func() {
-		ctrl := gomock.NewController(GinkgoT())
-		instance := newInstance()
-		instance.GetSpec().GetAdditionalDisks().SetItems(instance.GetSpec().GetAdditionalDisks().GetItems()[:1])
-		volumesClient := &registrationVolumesClient{}
-		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
-			Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
-			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
-		}
-		statusConflict := false
-		f, stored, hub := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
-			SubResourcePatch: func(ctx context.Context, c clnt.Client, name string, obj clnt.Object,
-				patch clnt.Patch, opts ...clnt.SubResourcePatchOption) error {
-				if statusConflict {
-					statusConflict = false
-					return apierrors.NewConflict(schema.GroupResource{Resource: "computeinstances"}, obj.GetName(), errors.New("concurrent operator status write"))
-				}
-				return c.SubResource(name).Patch(ctx, obj, patch, opts...)
-			},
-		})
-		reconcile := func() {
-			Expect(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
-		}
-		loadCR := func() *osacv1alpha1.ComputeInstance {
-			resources := &osacv1alpha1.ComputeInstanceList{}
-			Expect(hub.List(context.Background(), resources)).To(Succeed())
-			Expect(resources.Items).To(HaveLen(1))
-			return &resources.Items[0]
-		}
-		reconcile()
-		cr := loadCR()
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-		Expect(cr.Status.Volumes).To(BeEmpty())
-		reconcile()
-		Expect(volumesClient.createRequests).To(BeEmpty())
-
-		cr = loadCR()
-		cr.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
-			{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"},
-			{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner},
-		}
-		Expect(hub.Status().Update(context.Background(), cr)).To(Succeed())
-		reconcile()
-		Expect(volumesClient.createRequests).To(BeEmpty())
-		stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io"}.Build(),
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
-		})
-		statusConflict = true
-		Expect(controllers.IsRequeueable(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance)))).To(BeTrue())
-		cr = loadCR()
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-		Expect(cr.Status.Volumes[0].VolumeID).To(BeEmpty())
-
-		reconcile()
-		cr = loadCR()
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
-		Expect(cr.Status.Volumes[0].VolumeID).To(Equal("volume-boot"))
-		Expect(cr.Status.Volumes[1].VolumeID).To(BeEmpty())
-		Expect(volumesClient.createRequests).To(HaveLen(1))
-		disks := stored.object.GetStatus().GetVolumes()
-		Expect(disks).To(HaveLen(2))
-		Expect(disks[0].GetStorageClass()).To(Equal("local"))
-		Expect(disks[0].GetVolumeId()).To(Equal("volume-boot"))
-		Expect(disks[1].GetVolumeId()).To(BeEmpty())
-		disks[1].SetVolumeId("volume-csi")
-		reconcile()
-		Expect(loadCR().Status.Volumes[0].VolumeID).To(Equal("volume-boot"))
-		Expect(volumesClient.createRequests).To(HaveLen(1))
-
-		boot := registrationTestVolume(volumesClient.createRequests[0], "volume-boot", "system")
-		deleted := false
-		deletion := &volumeCleanupTestClient{
-			get: func(_ context.Context, req *privatev1.VolumesGetRequest) (*privatev1.VolumesGetResponse, error) {
-				Expect(req.GetId()).To(Equal("volume-boot"))
-				if deleted {
-					return nil, status.Error(codes.NotFound, "deleted")
-				}
-				return privatev1.VolumesGetResponse_builder{Object: boot}.Build(), nil
-			},
-			delete: func(_ context.Context, req *privatev1.VolumesDeleteRequest) (*privatev1.VolumesDeleteResponse, error) {
-				Expect(req.GetId()).To(Equal("volume-boot"))
-				deleted = true
-				return &privatev1.VolumesDeleteResponse{}, nil
-			},
-		}
-		f.volumesClient = deletion
-		cleanup := &task{r: f, computeInstance: stored.object}
-		released := false
-		Expect(cleanup.releaseFinalizerAfterVolumeCleanup(context.Background(), func() { released = true })).To(Succeed())
-		Expect(released).To(BeTrue())
-		Expect(deletion.deleteRequests).To(HaveLen(1))
-	})
-
-	It("confirms an OSAC CSI-only workload without a Volume ID", func() {
+	DescribeTable("registers only CSP-managed and LVMS disks before creating the CR", func(cspManaged, lvms bool) {
 		ctx := context.Background()
 		instance := newInstance()
-		instance.GetSpec().ClearAdditionalDisks()
-		volumeClient := &registrationVolumesClient{}
-		f, stored, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumeClient, interceptor.Funcs{})
-		reconcile := func() {
-			Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		volumes := &registrationVolumesClient{}
+		f, stored, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		bootProvider := "pure"
+		if lvms {
+			bootProvider = "lvms"
 		}
-		reconcile()
+		f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
+			"boot-tier-id":     {Provider: bootProvider, CspManaged: cspManaged},
+			"fast-tier-id":     {Provider: "pure"},
+			"capacity-tier-id": {Provider: "pure"},
+		}}
+		volumes.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
+			return privatev1.VolumesCreateResponse_builder{
+				Object: registrationTestVolume(request, "volume-boot", "system"),
+			}.Build(), nil
+		}
+
+		Expect(f.run(ctx, instance)).To(Succeed())
 		resources := &osacv1alpha1.ComputeInstanceList{}
 		Expect(hub.List(ctx, resources)).To(Succeed())
 		Expect(resources.Items).To(HaveLen(1))
-		cr := &resources.Items[0]
-		cr.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
-			{DiskKey: "boot", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		Expect(resources.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
+		if cspManaged || lvms {
+			Expect(volumes.createRequests).To(HaveLen(1))
+			Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
+			Expect(stored.object.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
+			Expect(registrationStates(stored.object)).To(HaveKey("boot"))
+			Expect(registrationStates(stored.object)).To(HaveLen(1))
+		} else {
+			Expect(volumes.createRequests).To(BeEmpty())
+			Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
 		}
-		Expect(hub.Status().Update(ctx, cr)).To(Succeed())
-		reconcile()
-		key := clnt.ObjectKeyFromObject(cr)
-		Expect(hub.Get(ctx, key, cr)).To(Succeed())
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 
-		stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", StorageClass: "osac-csi", Provisioner: osacv1alpha1.OSACCSIProvisioner}.Build(),
-		})
-		reconcile()
-		Expect(hub.Get(ctx, key, cr)).To(Succeed())
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
-		Expect(cr.Status.Volumes[0].VolumeID).To(BeEmpty())
-		Expect(volumeClient.createRequests).To(BeEmpty())
-	})
+		// Existing workloads keep their registration records on a later reconcile.
+		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		if cspManaged || lvms {
+			Expect(volumes.createRequests).To(HaveLen(1))
+		} else {
+			Expect(volumes.createRequests).To(BeEmpty())
+		}
+	},
+		Entry("CSP-managed tier alongside OSAC CSI tiers", true, false),
+		Entry("LVMS tier alongside OSAC CSI tiers", false, true),
+		Entry("OSAC CSI only", false, false),
+	)
 
 	It("reads the parent once after the last resolution write", func() {
 		registrationTask, computeClient, _ := newWorkloadRegistrationTask()
@@ -1200,7 +1119,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			}
 		}
 
-		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background())
+		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background(), true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeTrue())
 		Expect(readsAtResolution).To(BeNumerically(">", 0))
@@ -1217,13 +1136,13 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			}
 		}
 
-		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background())
+		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background(), true)
 		Expect(ready).To(BeFalse())
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(computeClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-boot"))
 		Expect(registrationStates(computeClient.object)["boot"]).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
-		Expect(registrationTask.diskHandoffRead).To(BeNil())
+		Expect(registrationTask.diskHandoffRead.GetStatus().GetVolumes()).To(BeEmpty())
 		Expect(provisioned(registrationTask.computeInstance).GetReason()).To(Equal(registrationPendingReason))
 	})
 
@@ -1241,11 +1160,11 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				}
 			}
 
-			ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background())
+			ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background(), true)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ready).To(BeFalse())
 			Expect(computeClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-boot"))
-			Expect(registrationTask.diskHandoffRead).To(BeNil())
+			Expect(registrationTask.diskHandoffRead.GetStatus().GetVolumes()).To(BeEmpty())
 		},
 		Entry("finalizer removed", true),
 		Entry("deletion started", false),
@@ -1259,83 +1178,76 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			}
 		}
 
-		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background())
+		ready, err := registrationTask.reconcileDiskRegistrationForWorkload(context.Background(), true)
 		Expect(ready).To(BeFalse())
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-		Expect(computeClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(BeEmpty())
+		Expect(computeClient.object.GetStatus().GetVolumes()).To(BeEmpty())
 		Expect(registrationStates(computeClient.object)["boot"]).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(registrationTask.diskHandoffRead).To(BeNil())
+		Expect(registrationTask.diskHandoffRead.GetStatus().GetVolumes()).To(BeEmpty())
 		Expect(provisioned(registrationTask.computeInstance).GetReason()).To(Equal(registrationPendingReason))
 	})
 
-	// Model the same per-disk feedback on the hub and in Fulfillment.
-	reportDirectDisks := func(instance *privatev1.ComputeInstance, cr *osacv1alpha1.ComputeInstance) {
-		count := 1 + len(instance.GetSpec().GetAdditionalDisks().GetItems())
-		disks := computeInstanceVolumesForTest(make([]string, count)...)
-		instance.GetStatus().SetVolumes(disks)
-		for _, disk := range disks {
-			cr.Status.Volumes = append(cr.Status.Volumes, osacv1alpha1.ComputeInstanceVolumeStatus{
-				DiskKey: disk.GetDiskKey(), StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
-			})
-		}
-	}
-	resolvedCR := func(instance *privatev1.ComputeInstance) *osacv1alpha1.ComputeInstance {
-		cr := newComputeInstanceCR(diskRegistrationTestID, hubNamespace, "resolved", nil)
-		reportDirectDisks(instance, cr)
-		return cr
-	}
-	expectNotReady := func(hub clnt.Client) *osacv1alpha1.ComputeInstance {
-		list := &osacv1alpha1.ComputeInstanceList{}
-		ExpectWithOffset(1, hub.List(context.Background(), list)).To(Succeed())
-		ExpectWithOffset(1, list.Items).To(HaveLen(1))
-		ExpectWithOffset(1, list.Items[0].IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-		return &list.Items[0]
-	}
-
-	DescribeTable("persists every direct disk ID before marking the managed ComputeInstance ready", func(initialStatus bool) {
-		ctx := context.Background()
+	DescribeTable("persists every disk ID before creating the first managed ComputeInstance", func(initialStatus bool) {
+		By("preparing a CI whose disk IDs must be saved before Kubernetes creation")
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
 		instance := newInstance()
 		if !initialStatus {
 			instance.SetStatus(nil)
 		}
 		volumesClient := &registrationVolumesClient{}
-		f, stored, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumesClient, interceptor.Funcs{})
-		Expect(f.run(ctx, instance)).To(Succeed())
-		Expect(volumesClient.createRequests).To(BeEmpty())
-		cr := expectNotReady(hub)
-		reportDirectDisks(stored.object, cr)
-		Expect(hub.Status().Update(ctx, cr)).To(Succeed())
+		var computeClient *registrationComputeInstancesClient
+		created := 0
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
+			Create: func(ctx context.Context, client clnt.WithWatch, object clnt.Object, options ...clnt.CreateOption) error {
+				if cr, ok := object.(*osacv1alpha1.ComputeInstance); ok {
+					created++
+					Expect(computeClient.object.GetStatus().GetVolumes()).To(HaveLen(3))
+					Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
+					Expect(computeClient.object.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING))
+					Expect(computeClient.object.GetStatus().GetStateTransitionTime()).NotTo(BeNil())
+					Expect(registrationStates(computeClient.object)).To(Equal(map[string]privatev1.ComputeInstanceVolumeRegistration_State{
+						"boot":   privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+						"disk-1": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+						"disk-2": privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+					}))
+					Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
+				}
+				return client.Create(ctx, object, options...)
+			},
+		})
+		computeClient = stored
 		volumesClient.create = func(ctx context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
-			expectNotReady(hub)
+			Expect(created).To(BeZero())
 			name := request.GetObject().GetMetadata().GetName()
 			Expect(name).To(HavePrefix("ci-" + diskRegistrationTestID + "-"))
 			diskKey := name[len("ci-"+diskRegistrationTestID+"-"):]
-			Expect(registrationStates(stored.object)[diskKey]).To(Equal(
+			Expect(registrationStates(computeClient.object)[diskKey]).To(Equal(
 				privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-			Expect(provisioned(stored.object).GetReason()).To(Equal(registrationPendingReason))
+			Expect(provisioned(computeClient.object).GetReason()).To(Equal(registrationPendingReason))
 			return privatev1.VolumesCreateResponse_builder{
 				Object: registrationTestVolume(request, "volume-"+diskKey, "system"),
 			}.Build(), nil
 		}
-		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+
+		By("reconciling registration and checking persisted status at Kubernetes creation")
+		Expect(f.run(context.Background(), instance)).To(Succeed())
+		By("checking one workload was created without replaying registration status")
 		Expect(volumesClient.createRequests).To(HaveLen(3))
-		Expect(hub.Get(ctx, clnt.ObjectKeyFromObject(cr), cr)).To(Succeed())
-		Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
-		Expect(cr.Status.Volumes).To(HaveLen(3))
-		for _, disk := range cr.Status.Volumes {
-			Expect(disk.VolumeID).To(Equal("volume-" + disk.DiskKey))
-			Expect(registrationStates(stored.object)[disk.DiskKey]).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
-		}
-		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
-		for _, request := range stored.updateRequests {
-			if !request.GetLock() {
-				Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status.volumes"))
-				Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status.volume_registration"))
-				Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status"))
+		Expect(created).To(Equal(1))
+		list := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hubClient.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		for _, request := range computeClient.updateRequests {
+			if request.GetLock() {
+				continue
 			}
+			Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status"))
+			Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status.volumes"))
+			Expect(request.GetUpdateMask().GetPaths()).NotTo(ContainElement("status.volume_registration"))
 		}
-		Expect(stored.object.GetStatus().GetHub()).To(Equal(hubID))
+		Expect(computeClient.object.GetStatus().GetHub()).To(Equal(hubID))
 	},
 		Entry("with an existing status", true),
 		Entry("with no initial status", false),
@@ -1349,7 +1261,6 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		instance := newInstance()
 		instance.GetSpec().SetAdditionalDisks(nil)
 		instance.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: "ssh-key"}.Build())
-		instance.GetStatus().SetVolumes(computeInstanceVolumesForTest(""))
 		volumesClient := &registrationVolumesClient{}
 		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
 			return privatev1.VolumesCreateResponse_builder{
@@ -1387,7 +1298,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				Object: registrationTestVolume(request, "volume-boot", "system"),
 			}.Build(), nil
 		}
-		f, computeClient, _ := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, _ := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		observedAt := timestamppb.New(time.Now().Add(time.Minute).Truncate(time.Second))
 		computeClient.afterUpdate = func(call int) {
 			if slices.Contains(computeClient.updateRequests[call-1].GetUpdateMask().GetPaths(), "status.volumes") {
@@ -1425,7 +1336,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				Object: registrationTestVolume(request, "volume-boot", "system"),
 			}.Build(), nil
 		}
-		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		observedAt := timestamppb.New(time.Now().Add(time.Minute).Truncate(time.Second))
 		attempts := 0
 		computeClient.beforeUpdate = func(call int) {
@@ -1452,13 +1363,15 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			}
 		}
 
-		By("requeuing each conflicted handoff without marking the Kubernetes CI ready")
+		By("requeuing each conflicted handoff without creating a Kubernetes CI")
 		for range conflictsBeforeSuccess {
 			err := f.run(context.Background(), instance)
 			Expect(err).To(HaveOccurred())
 			Expect(controllers.IsRequeueable(err)).To(BeTrue())
 			Expect(status.Code(err)).To(Equal(codes.Aborted))
-			expectNotReady(hubClient)
+			list := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hubClient.List(context.Background(), list)).To(Succeed())
+			Expect(list.Items).To(BeEmpty())
 			instance = proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
 		}
 
@@ -1477,7 +1390,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(list.Items).To(HaveLen(1))
 	})
 
-	DescribeTable("does not mark the managed CI ready or replay conditions when saving the disk handoff fails", func(failure string, expectedAttempts int) {
+	DescribeTable("does not create the managed CI or replay conditions when saving the disk handoff fails", func(failure string, expectedAttempts int) {
 		By("preparing a CI with no persisted hub and injecting the handoff failure")
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
@@ -1493,7 +1406,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				Object: registrationTestVolume(request, "volume-boot", "system"),
 			}.Build(), nil
 		}
-		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		observedAt := timestamppb.New(time.Now().Add(time.Minute).Truncate(time.Second))
 		attempts := 0
 		if failure == "spec-first" {
@@ -1549,17 +1462,17 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				Expect(request.GetUpdateMask().GetPaths()).To(ConsistOf("status.hub"))
 			}
 		}
-		expectNotReady(hubClient)
+		list := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hubClient.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(BeEmpty())
 		if failure == "spec" || failure == "spec-first" {
 			By("reconciling fresh intent and reusing the already registered Volume")
 			computeClient.beforeUpdate = nil
 			computeClient.afterUpdate = nil
 			fresh := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
 			Expect(f.run(context.Background(), fresh)).To(Succeed())
-			list := &osacv1alpha1.ComputeInstanceList{}
 			Expect(hubClient.List(context.Background(), list)).To(Succeed())
 			Expect(list.Items).To(HaveLen(1))
-			Expect(list.Items[0].IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
 			Expect(list.Items[0].Spec.RunStrategy).To(Equal(osacv1alpha1.RunStrategyHalted))
 			Expect(volumesClient.createRequests).To(HaveLen(1))
 		}
@@ -1750,7 +1663,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				expectedHub = storedHub
 			}
 			Expect(computeClient.object.GetStatus().GetHub()).To(Equal(expectedHub))
-			Expect(computeClient.object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(computeClient.object.GetStatus().GetVolumes()).To(HaveLen(1))
 		},
 			Entry("saves the selected hub when missing", ""),
 			Entry("preserves a hub observed by the fresh read", "concurrent-hub"),
@@ -1886,8 +1799,8 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		)
 	})
 
-	DescribeTable("preserves creation failure handling before storage resolution", func(temporary bool) {
-		By("making Kubernetes creation fail before storage resolution")
+	DescribeTable("preserves creation failure handling after saving the disk handoff status", func(temporary bool) {
+		By("making Kubernetes creation fail after the handoff status is saved")
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		instance := newInstance()
@@ -1908,7 +1821,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		f, stored, _ := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
 			Create: func(_ context.Context, _ clnt.WithWatch, _ clnt.Object, _ ...clnt.CreateOption) error {
 				Expect(computeClient.object.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING))
-				Expect(volumesClient.createRequests).To(BeEmpty())
+				Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
 				return creationErr
 			},
 		})
@@ -1923,7 +1836,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}
 		Expect(err).NotTo(HaveOccurred())
 		Expect(computeClient.object.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
-		Expect(volumesClient.createRequests).To(BeEmpty())
+		Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
 		Expect(computeClient.object.GetStatus().GetConditions()).To(ContainElement(
 			SatisfyAll(
 				WithTransform(func(c *privatev1.ComputeInstanceCondition) privatev1.ComputeInstanceConditionType { return c.GetType() },
@@ -1941,7 +1854,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		DeferCleanup(ctrl.Finish)
 		instance := newInstance()
 		volumesClient := &registrationVolumesClient{}
-		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		var ambiguousRequest *privatev1.VolumesCreateRequest
 		createCalls := map[string]int{}
 		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
@@ -1973,15 +1886,16 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}
 
 		Expect(controllers.IsRequeueable(f.run(context.Background(), instance))).To(BeTrue())
-		Expect(computeClient.object.GetStatus().GetVolumes()).To(HaveLen(3))
-		Expect(computeClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-boot"))
+		Expect(computeClient.object.GetStatus().GetVolumes()).To(HaveLen(1))
 		condition := provisioned(computeClient.object)
 		Expect(condition.GetReason()).To(Equal(registrationPendingReason))
 		Expect(condition.GetMessage()).To(ContainSubstring("1/3"))
 		Expect(condition.GetMessage()).To(ContainSubstring("disk-1"))
 		Expect(condition.GetMessage()).To(ContainSubstring("disk-2"))
 		Expect(condition.GetMessage()).NotTo(ContainSubstring("response lost"))
-		expectNotReady(hubClient)
+		list := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hubClient.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(BeEmpty())
 
 		restarted := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
 		Expect(f.run(context.Background(), restarted)).To(Succeed())
@@ -1989,19 +1903,12 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(createCalls["ci-"+diskRegistrationTestID+"-disk-1"]).To(Equal(1))
 		Expect(createCalls["ci-"+diskRegistrationTestID+"-disk-2"]).To(Equal(1))
 		Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
-		list := &osacv1alpha1.ComputeInstanceList{}
 		Expect(hubClient.List(context.Background(), list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
-		Expect(list.Items[0].IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
-		ids := make(map[string]string)
-		for _, disk := range computeClient.object.GetStatus().GetVolumes() {
-			ids[disk.GetDiskKey()] = disk.GetVolumeId()
-		}
-		Expect(ids).To(Equal(map[string]string{
-			"boot":   "volume-boot",
-			"disk-1": "volume-original",
-			"disk-2": "volume-disk-2",
-		}))
+		Expect(list.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
+		Expect(computeClient.object.GetStatus().GetVolumes()).To(ContainElement(
+			WithTransform(func(volume *privatev1.ComputeInstanceVolume) string { return volume.GetVolumeId() }, Equal("volume-original")),
+		))
 	})
 
 	It("reports a confirmed non-commit safely and switches to Pending on retry claim", func() {
@@ -2010,7 +1917,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		instance := newInstance()
 		instance.GetSpec().SetAdditionalDisks(nil)
 		volumesClient := &registrationVolumesClient{}
-		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		createCalls := 0
 		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
 			createCalls++
@@ -2030,16 +1937,16 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(condition.GetMessage()).To(ContainSubstring("0/1"))
 		Expect(condition.GetMessage()).To(ContainSubstring("retry"))
 		Expect(condition.GetMessage()).NotTo(ContainSubstring("private provider detail"))
-		expectNotReady(hubClient)
+		list := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hubClient.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(BeEmpty())
 
 		restarted := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
 		Expect(f.run(context.Background(), restarted)).To(Succeed())
 		Expect(createCalls).To(Equal(2))
 		Expect(provisioned(computeClient.object).GetReason()).To(Equal(waitingForVMReason))
-		list := &osacv1alpha1.ComputeInstanceList{}
 		Expect(hubClient.List(context.Background(), list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
-		Expect(list.Items[0].IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeTrue())
 	})
 
 	It("requeues an uncertain disk after a complete empty recovery lookup", func() {
@@ -2048,7 +1955,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		instance := newInstance()
 		instance.GetSpec().SetAdditionalDisks(nil)
 		volumesClient := &registrationVolumesClient{}
-		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{}, resolvedCR(instance))
+		f, computeClient, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
 		volumesClient.create = func(_ context.Context, _ *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
 			return nil, status.Error(codes.Unavailable, "lost response")
 		}
@@ -2062,18 +1969,20 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(volumesClient.createRequests).To(HaveLen(1))
 		Expect(volumesClient.listRequests).To(HaveLen(2))
 		Expect(provisioned(computeClient.object).GetReason()).To(Equal(registrationPendingReason))
-		expectNotReady(hubClient)
+		list := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hubClient.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(BeEmpty())
 	})
 
 	It("continues an existing workload after all registration IDs are saved", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		instance := newInstance()
-		cr := resolvedCR(instance)
-		for index, disk := range instance.GetStatus().GetVolumes() {
-			disk.SetVolumeId("volume-" + disk.GetDiskKey())
-			cr.Status.Volumes[index].VolumeID = disk.GetVolumeId()
-		}
+		instance.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-1", VolumeId: "volume-disk-1"}.Build(),
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "disk-2", VolumeId: "volume-disk-2"}.Build(),
+		})
 		instance.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED}.Build(),
 			privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "disk-1", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED}.Build(),
@@ -2081,7 +1990,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		})
 		volumesClient := &registrationVolumesClient{}
 		patches := 0
-		cr.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady, metav1.ConditionTrue, "Ready", "DiskRegistrationComplete")
+		cr := newComputeInstanceCR(diskRegistrationTestID, hubNamespace, "registered", nil)
 		f, computeClient, _ := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
 			Patch: func(ctx context.Context, client clnt.WithWatch, object clnt.Object, patch clnt.Patch, options ...clnt.PatchOption) error {
 				patches++
@@ -2108,7 +2017,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		})
 		volumesClient := &registrationVolumesClient{}
 		patches := 0
-		cr := resolvedCR(instance)
+		cr := newComputeInstanceCR(diskRegistrationTestID, hubNamespace, "unresolved", nil)
 		f, _, _ := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{
 			Patch: func(_ context.Context, _ clnt.WithWatch, _ clnt.Object, _ clnt.Patch, _ ...clnt.PatchOption) error {
 				patches++
@@ -2124,6 +2033,35 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 })
 
 // newComputeInstanceCR creates a typed ComputeInstance CR for use with the fake client.
+
+type diskRegistrationTestTiersClient struct {
+	privatev1.StorageTiersClient
+}
+
+func (diskRegistrationTestTiersClient) Get(_ context.Context, request *privatev1.StorageTiersGetRequest,
+	_ ...grpc.CallOption) (*privatev1.StorageTiersGetResponse, error) {
+	return privatev1.StorageTiersGetResponse_builder{
+		Object: privatev1.StorageTier_builder{Spec: privatev1.StorageTierSpec_builder{
+			Backends: []*privatev1.BackendAssociation{{BackendId: request.GetId()}},
+		}.Build()}.Build(),
+	}.Build(), nil
+}
+
+type diskRegistrationTestBackendsClient struct {
+	privatev1.StorageBackendsClient
+	specs map[string]*privatev1.StorageBackendSpec
+}
+
+func (c diskRegistrationTestBackendsClient) Get(_ context.Context, request *privatev1.StorageBackendsGetRequest,
+	_ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+	if spec := c.specs[request.GetId()]; spec != nil {
+		return privatev1.StorageBackendsGetResponse_builder{
+			Object: privatev1.StorageBackend_builder{Spec: spec}.Build(),
+		}.Build(), nil
+	}
+	return nil, status.Error(codes.NotFound, "fixture backend missing")
+}
+
 func newComputeInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.ComputeInstance {
 	obj := &osacv1alpha1.ComputeInstance{
 		ObjectMeta: metav1.ObjectMeta{
@@ -2247,11 +2185,6 @@ func newVolumeCleanupTask(
 	instance.GetMetadata().SetFinalizers([]string{finalizers.Controller})
 	instance.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
 	instance.GetStatus().SetHub("")
-	if len(volumes) < 2 {
-		instance.GetSpec().ClearAdditionalDisks()
-	} else {
-		instance.GetSpec().GetAdditionalDisks().SetItems(instance.GetSpec().GetAdditionalDisks().GetItems()[:len(volumes)-1])
-	}
 	instance.GetStatus().SetVolumes(volumes)
 	instance.GetStatus().SetVolumeRegistration(registrations)
 	computeInstancesClient := &registrationComputeInstancesClient{
@@ -2275,7 +2208,8 @@ func computeInstanceVolumesForTest(ids ...string) []*privatev1.ComputeInstanceVo
 			diskKey = fmt.Sprintf("disk-%d", index)
 		}
 		volumes = append(volumes, privatev1.ComputeInstanceVolume_builder{
-			DiskKey: diskKey, StorageClass: "local", Provisioner: "topolvm.io", VolumeId: id,
+			DiskKey:  diskKey,
+			VolumeId: id,
 		}.Build())
 	}
 	return volumes
@@ -2498,25 +2432,14 @@ var _ = Describe("delete", func() {
 		Expect(volumesClient.deleteRequests).To(HaveLen(1))
 	})
 
-	DescribeTable("blocks cleanup before calling the Volume API for duplicate Volume IDs",
-		func(storageClass, provisioner string) {
-			const id = "volume-shared"
-			disks := computeInstanceVolumesForTest(id, id)
-			disks[1].SetStorageClass(storageClass)
-			disks[1].SetProvisioner(provisioner)
-			t, _, volumesClient := newVolumeCleanupTask(disks, nil)
-
-			err := t.delete(ctx)
-			Expect(volumesClient.deleteRequests).To(BeEmpty())
-			Expect(volumesClient.getRequests).To(BeEmpty())
-			Expect(volumesClient.listRequests).To(BeEmpty())
-			Expect(volumesClient.createCalls).To(BeZero())
-			Expect(controllers.IsRequeueable(err)).To(BeTrue())
-			Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
-		},
-		Entry("two direct-driver disks", "local", "topolvm.io"),
-		Entry("a direct-driver and an OSAC CSI disk", "osac-csi", osacv1alpha1.OSACCSIProvisioner),
-	)
+	It("checks for duplicate Volume IDs before issuing any cleanup calls", func() {
+		disks := computeInstanceVolumesForTest("volume-shared", "volume-shared")
+		t, _, volumes := newVolumeCleanupTask(disks, nil)
+		Expect(controllers.IsRequeueable(t.delete(ctx))).To(BeTrue())
+		Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
+		Expect(volumes.getRequests).To(BeEmpty())
+		Expect(volumes.deleteRequests).To(BeEmpty())
+	})
 
 	It("requires Get NotFound for every recorded Volume ID", func() {
 		firstID, secondID := "volume-boot", "volume-disk-1"
@@ -2652,7 +2575,7 @@ var _ = Describe("delete", func() {
 
 	DescribeTable("does not create or block on known non-committed cancellation states",
 		func(state privatev1.ComputeInstanceVolumeRegistration_State) {
-			t, _, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+			t, _, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 				privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: state}.Build(),
 			})
 
@@ -2667,7 +2590,7 @@ var _ = Describe("delete", func() {
 		Entry("known non-commit", privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE),
 	)
 
-	It("allows deletion before storage resolution", func() {
+	It("preserves legacy deletion when registration state and recorded IDs are absent", func() {
 		t, _, volumesClient := newVolumeCleanupTask(nil, nil)
 
 		Expect(t.delete(ctx)).To(Succeed())
@@ -2678,31 +2601,19 @@ var _ = Describe("delete", func() {
 		Expect(volumesClient.createCalls).To(BeZero())
 	})
 
-	DescribeTable("keeps the finalizer and makes no Volume calls if any disk lacks storage details",
-		func(class, provisioner, id string) {
-			disks := computeInstanceVolumesForTest("volume-boot", id)
-			disks[1].SetStorageClass(class)
-			disks[1].SetProvisioner(provisioner)
-			t, _, volumesClient := newVolumeCleanupTask(disks, nil)
+	It("fails closed on an empty persisted Volume ID", func() {
+		t, _, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), nil)
 
-			err := t.delete(ctx)
-			Expect(controllers.IsRequeueable(err)).To(BeTrue())
-			Expect(err).To(MatchError(ContainSubstring("disk-1")))
-			Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
-			Expect(volumesClient.getRequests).To(BeEmpty())
-			Expect(volumesClient.deleteRequests).To(BeEmpty())
-			Expect(volumesClient.listRequests).To(BeEmpty())
-		},
-		Entry("missing StorageClass", "", "topolvm.io", "volume-data"),
-		Entry("missing provisioner", "local", "", "volume-data"),
-		Entry("ID only", "", "", "volume-data"),
-		Entry("disk key only", "", "", ""),
-	)
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
+		Expect(volumesClient.getRequests).To(BeEmpty())
+		Expect(volumesClient.deleteRequests).To(BeEmpty())
+	})
 
 	It("recovers and deletes the original uncertain registration without creating a replacement", func() {
 		const recoveredID = "volume-original"
-		disks := computeInstanceVolumesForTest("")
-		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(disks, []*privatev1.ComputeInstanceVolumeRegistration{
+		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -2729,7 +2640,6 @@ var _ = Describe("delete", func() {
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()).To(HaveLen(1))
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 		Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal(recoveredID))
-		Expect(computeInstancesClient.object.GetStatus().GetVolumes()[0].GetStorageClass()).To(Equal("local"))
 		Expect(computeInstancesClient.object.GetStatus().GetVolumeRegistration()[0].GetState()).To(
 			Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 		Expect(volumesClient.createCalls).To(BeZero())
@@ -2738,7 +2648,7 @@ var _ = Describe("delete", func() {
 	})
 
 	It("blocks cleanup when the post-recovery read contains an unknown disk key", func() {
-		deleting, computeClient, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+		deleting, computeClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -2762,7 +2672,7 @@ var _ = Describe("delete", func() {
 	})
 
 	It("retains an uncertain registration when recovery finds no record", func() {
-		t, _, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+		t, _, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -2962,7 +2872,7 @@ var _ = Describe("finalizer removal conflict on delete", func() {
 	It("retries a rejected finalizer removal from a fresh read and converges", func() {
 		ctx := context.Background()
 		const recoveredID = "volume-original"
-		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -3034,7 +2944,7 @@ var _ = Describe("finalizer removal conflict on delete", func() {
 			recoveredID = "volume-original"
 			foreign     = "test.osac.io/foreign"
 		)
-		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -3082,7 +2992,7 @@ var _ = Describe("finalizer removal conflict on delete", func() {
 			recoveredID = "volume-original"
 			foreign     = "test.osac.io/foreign"
 		)
-		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(""), []*privatev1.ComputeInstanceVolumeRegistration{
+		t, computeInstancesClient, volumesClient := newVolumeCleanupTask(nil, []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
 				State:   privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN,
@@ -3598,7 +3508,9 @@ var _ = Describe("hub persistence", func() {
 		// Hub selection should NOT be called (status.hub already set)
 		// No call to hubsClient.List expected
 		hubsClient := controllers.NewMockHubsClient(ctrl)
-		volumes := computeInstanceVolumesForTest("volume-reconcile")
+		volumes := []*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-reconcile"}.Build(),
+		}
 		registrations := []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
@@ -3639,7 +3551,7 @@ var _ = Describe("hub persistence", func() {
 				InstanceType: &privatev1.InstanceTypeReference{Name: "test-type"},
 				BootDisk: privatev1.ComputeInstanceDisk_builder{
 					SizeGib:     proto.Int32(20),
-					StorageTier: privatev1.StorageTierReference_builder{Name: "fast"}.Build(),
+					StorageTier: privatev1.StorageTierReference_builder{Id: "boot-tier-id", Name: "fast"}.Build(),
 				}.Build(),
 			}.Build(),
 			Status: privatev1.ComputeInstanceStatus_builder{
@@ -3659,9 +3571,13 @@ var _ = Describe("hub persistence", func() {
 			hubCache:               hubCache,
 			computeInstancesClient: computeInstancesClient,
 			volumesClient:          &registrationVolumesClient{},
-			hubsClient:             hubsClient,
-			instanceTypesClient:    mockInstanceTypesClient,
-			maskCalculator:         nil,
+			storageTiersClient:     diskRegistrationTestTiersClient{},
+			storageBackendsClient: diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
+				"boot-tier-id": {Provider: "lvms"},
+			}},
+			hubsClient:          hubsClient,
+			instanceTypesClient: mockInstanceTypesClient,
+			maskCalculator:      nil,
 		}
 
 		err := f.run(ctx, computeInstance)
@@ -3771,7 +3687,9 @@ var _ = Describe("hub persistence", func() {
 	})
 
 	It("preserves disk status while persisting the deletion finalizer", func() {
-		volumes := computeInstanceVolumesForTest("volume-deleting")
+		volumes := []*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-deleting"}.Build(),
+		}
 		registrations := []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",

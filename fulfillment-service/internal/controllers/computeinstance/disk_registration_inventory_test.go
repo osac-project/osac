@@ -40,11 +40,9 @@ var _ = Describe("Disk inventory proof", func() {
 			client, volume := fixture(diskKey)
 			if resolved {
 				client.object.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
-				for _, disk := range client.object.GetStatus().GetVolumes() {
-					if disk.GetDiskKey() == diskKey {
-						disk.SetVolumeId(volume.GetId())
-					}
-				}
+				client.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: diskKey, VolumeId: volume.GetId()}.Build(),
+				})
 			}
 			if deleting {
 				client.object.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
@@ -131,7 +129,9 @@ var _ = Describe("Disk inventory proof", func() {
 	DescribeTable("routes unrelated old-node requests normally despite another mapped inventory record",
 		func(differentProject bool) {
 			client, volume := fixture("boot")
-			client.object.GetStatus().GetVolumes()[0].SetVolumeId("another-volume")
+			client.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "another-volume"}.Build(),
+			})
 			if differentProject {
 				volume.GetMetadata().SetProject("another-project")
 			} else {
@@ -157,9 +157,7 @@ var _ = Describe("Disk inventory proof", func() {
 			Expect(reconcileDiskRegistrationCandidate(context.Background(), client, volumes, client.object.GetId(), diskKey)).To(Succeed())
 			Expect(volumes.createRequests).To(BeEmpty())
 			Expect(volumes.listRequests).To(HaveLen(1))
-			disks, err := diskVolumesByKey(client.object.GetStatus().GetVolumes())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(disks[diskKey].GetVolumeId()).To(Equal(volume.GetId()))
+			Expect(client.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal(volume.GetId()))
 			Expect(client.object.GetStatus().GetVolumeRegistration()[0].GetState()).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
 			matched, err := IsComputeInstanceVolumeInventory(context.Background(), client.getInventoryParent, volume)
 			Expect(err).NotTo(HaveOccurred())
@@ -199,18 +197,18 @@ var _ = Describe("Disk inventory proof", func() {
 			Expect(matched).To(BeFalse())
 		},
 		Entry("conflicting ID", func(parent *privatev1.ComputeInstance) {
-			parent.GetStatus().GetVolumes()[0].SetVolumeId("another-volume")
+			parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "another-volume"}.Build()})
 		}),
 		Entry("resolved without mapping", func(parent *privatev1.ComputeInstance) {
 			parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 		}),
 		Entry("mapped never attempted", func(parent *privatev1.ComputeInstance) {
 			parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED)
-			parent.GetStatus().GetVolumes()[0].SetVolumeId("inventory-volume")
+			parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "inventory-volume"}.Build()})
 		}),
 		Entry("mapped noncommitted", func(parent *privatev1.ComputeInstance) {
 			parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE)
-			parent.GetStatus().GetVolumes()[0].SetVolumeId("inventory-volume")
+			parent.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "inventory-volume"}.Build()})
 		}),
 		Entry("invalid state", func(parent *privatev1.ComputeInstance) {
 			parent.GetStatus().GetVolumeRegistration()[0].SetState(privatev1.ComputeInstanceVolumeRegistration_State(99))

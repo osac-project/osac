@@ -361,7 +361,6 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
-
 }
 
 // Contains the Subnet and IPv4 address reported for a network attachment.

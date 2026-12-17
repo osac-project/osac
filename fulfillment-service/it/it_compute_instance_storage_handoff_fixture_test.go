@@ -59,7 +59,6 @@ type computeStorageCapture struct {
 			JobVars struct {
 				Resource        osacv1alpha1.ComputeInstance        `json:"resource"`
 				Classes         []osacv1alpha1.ResolvedStorageClass `json:"tenant_storage_classes"`
-				CSIDiskKeys     []string                            `json:"csi_disk_keys"`
 				Connections     map[string]json.RawMessage          `json:"storage_backend_connections"`
 				TierDefinitions []json.RawMessage                   `json:"storage_tier_definitions"`
 			} `json:"osac_job_vars"`
@@ -298,16 +297,11 @@ func newComputeStorageFixture(ctx context.Context) *computeStorageFixture {
 
 func (f *computeStorageFixture) addClass(ctx context.Context, tier int) {
 	GinkgoHelper()
-	f.addClassWithProvisioner(ctx, tier, "csi.trident.netapp.io")
-}
-
-func (f *computeStorageFixture) addClassWithProvisioner(ctx context.Context, tier int, provisioner string) {
-	GinkgoHelper()
 	sc := &storagev1.StorageClass{
 		ObjectMeta: metav1.ObjectMeta{Name: resourceFixtureName(), Labels: map[string]string{
 			"osac.openshift.io/tenant": "csp-managed", "osac.openshift.io/storage-tier": f.tierNames[tier],
 		}},
-		Provisioner: provisioner,
+		Provisioner: "csi.trident.netapp.io",
 	}
 	Expect(tool.KubeClient().Create(ctx, sc)).To(Succeed())
 	f.classes = append(f.classes, sc)

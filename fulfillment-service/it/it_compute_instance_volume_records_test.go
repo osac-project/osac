@@ -62,7 +62,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		network = createNetworkFixture(ctx, usersGroup, "")
 		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
-		storageTierID := createCatalogItemStorageTierFixture(ctx)
+		storageTierID := createCatalogItemStorageTierFixtureForBackend(ctx, "vast", true)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tierResponse, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: storageTierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -132,7 +132,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(uncertain, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(computeStorageDiskIDs(uncertain)).To(BeEmpty())
+		Expect(uncertain.GetStatus().GetVolumes()).To(BeEmpty())
 		Expect(uncertain.GetStatus().GetConditions()).To(ContainElement(WithTransform(
 			func(condition *privatev1.ComputeInstanceCondition) string { return condition.GetReason() },
 			Equal("VolumeRegistrationPending"))))
@@ -219,7 +219,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			unknownBoot := diskRegistrationState(current, "boot") ==
 				privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN
 			if unknownBoot {
-				Expect(computeStorageDiskIDs(current)).To(BeEmpty())
+				Expect(current.GetStatus().GetVolumes()).To(BeEmpty())
 				Expect(current.GetStatus().GetVolumeRegistration()).To(HaveLen(1))
 				assertNoDiskRegistrationComputeInstanceCR(cleanupCtx, instance.GetId())
 			}
@@ -237,7 +237,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				g.Expect(getErr).NotTo(HaveOccurred())
 				g.Expect(deleting.GetMetadata().HasDeletionTimestamp()).To(BeTrue())
 				g.Expect(deleting.GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
-				g.Expect(computeStorageDiskIDs(deleting)).To(BeEmpty())
+				g.Expect(deleting.GetStatus().GetVolumes()).To(BeEmpty())
 				registrations := deleting.GetStatus().GetVolumeRegistration()
 				g.Expect(registrations).To(HaveLen(1))
 				g.Expect(registrations[0].GetDiskKey()).To(Equal("boot"))
@@ -268,7 +268,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 
 		persisted, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(computeStorageDiskIDs(persisted)).To(BeEmpty())
+		Expect(persisted.GetStatus().GetVolumes()).To(BeEmpty())
 		Expect(diskRegistrationState(persisted, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
 		all, err := volumes.List(ctx, privatev1.VolumesListRequest_builder{Filter: &filter}.Build())
@@ -342,7 +342,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(pending, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(computeStorageDiskIDs(pending)).To(BeEmpty())
+		Expect(pending.GetStatus().GetVolumes()).To(BeEmpty())
 		releaseCreate()
 
 		var firstErr error
@@ -585,7 +585,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(err).NotTo(HaveOccurred())
 		Expect(diskRegistrationState(uncertain, "boot")).To(Equal(
 			privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN))
-		Expect(computeStorageDiskIDs(uncertain)).To(BeEmpty())
+		Expect(uncertain.GetStatus().GetVolumes()).To(BeEmpty())
 
 		err = computeinstance.ReconcileDiskRegistrations(ctx, computeInstances, volumes, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -630,8 +630,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Entry("VAST API record", "vast"),
 	)
 
-	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string) {
-		tierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
+	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string, cspManaged bool) {
+		tierID := createCatalogItemStorageTierFixtureForBackend(ctx, provider, cspManaged)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tier, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -726,7 +726,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				crclient.MatchingLabels{labels.ComputeInstanceUuid: instance.GetId()},
 			)).To(Succeed())
 			g.Expect(objects.Items).To(HaveLen(1))
-			g.Expect(computeStorageCRVolumeIDs(objects.Items[0].Status.Volumes)).To(Equal(ids))
+			g.Expect(objects.Items[0].Spec.DiskVolumeIDs).To(BeEmpty())
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("keeping both records registered without provisioning hub Volumes")
@@ -785,8 +785,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			g.Expect(status.Code(getErr)).To(Equal(codes.NotFound))
 		}, 2*time.Minute, time.Second).Should(Succeed())
 	},
-		Entry("LVMS", "lvms"),
-		Entry("VAST API record", "vast"),
+		Entry("LVMS", "lvms", false),
+		Entry("CSP-managed VAST API record", "vast", true),
 	)
 })
 
@@ -794,48 +794,7 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 	GinkgoHelper()
 	instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), spec)
 	Expect(err).NotTo(HaveOccurred())
-
-	// The service-only deployment has no operator. Supply the report the operator would
-	// post so these specs exercise registration and cleanup through the real private API.
-	client := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
-	Eventually(func(g Gomega) {
-		objects := &osacv1alpha1.ComputeInstanceList{}
-		g.Expect(tool.KubeClient().List(ctx, objects, crclient.MatchingLabels{
-			labels.ComputeInstanceUuid: instance.GetId(),
-		})).To(Succeed())
-		g.Expect(objects.Items).To(HaveLen(1))
-		cr := &objects.Items[0]
-		g.Expect(cr.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-		report := directDriverDiskRegistrationReport(len(cr.Spec.AdditionalDisks))
-		cr.Status.Volumes = make([]osacv1alpha1.ComputeInstanceVolumeStatus, 0, len(report))
-		for _, disk := range report {
-			cr.Status.Volumes = append(cr.Status.Volumes, osacv1alpha1.ComputeInstanceVolumeStatus{
-				DiskKey: disk.GetDiskKey(), StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
-			})
-		}
-		g.Expect(tool.KubeClient().Status().Update(ctx, cr)).To(Succeed())
-		current, getErr := getDiskRegistrationComputeInstance(ctx, client, instance.GetId())
-		g.Expect(getErr).NotTo(HaveOccurred())
-		current.GetStatus().SetVolumes(report)
-		_, updateErr := client.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
-			Object: current, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.volumes"}},
-		}.Build())
-		g.Expect(updateErr).NotTo(HaveOccurred())
-	}, time.Minute, time.Second).Should(Succeed())
 	return instance
-}
-
-func directDriverDiskRegistrationReport(additional int) []*privatev1.ComputeInstanceVolume {
-	route := func(diskKey string) *privatev1.ComputeInstanceVolume {
-		return privatev1.ComputeInstanceVolume_builder{
-			DiskKey: diskKey, StorageClass: "record-test", Provisioner: "test.osac.io/native",
-		}.Build()
-	}
-	report := []*privatev1.ComputeInstanceVolume{route("boot")}
-	for index := 1; index <= additional; index++ {
-		report = append(report, route(fmt.Sprintf("disk-%d", index)))
-	}
-	return report
 }
 
 // The deployed controller sees the noncanonical Hub and stops before disk
@@ -872,11 +831,8 @@ func createIsolatedDiskRegistrationInstance(
 				Tenant:     usersGroup,
 				Finalizers: []string{finalizers.Controller},
 			}.Build(),
-			Spec: spec,
-			Status: privatev1.ComputeInstanceStatus_builder{
-				Hub:     diskRegistrationIsolationHubID,
-				Volumes: directDriverDiskRegistrationReport(len(spec.GetAdditionalDisks().GetItems())),
-			}.Build(),
+			Spec:   spec,
+			Status: privatev1.ComputeInstanceStatus_builder{Hub: diskRegistrationIsolationHubID}.Build(),
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())
@@ -891,7 +847,7 @@ func createIsolatedDiskRegistrationInstance(
 		g.Expect(current.GetObject().GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
 		g.Expect(current.GetObject().GetStatus().GetState()).To(Equal(
 			privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
-		g.Expect(computeStorageDiskIDs(current.GetObject())).To(BeEmpty())
+		g.Expect(current.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
 		g.Expect(current.GetObject().GetStatus().GetVolumeRegistration()).To(BeEmpty())
 	}, time.Minute, time.Second).Should(Succeed())
 	return instance

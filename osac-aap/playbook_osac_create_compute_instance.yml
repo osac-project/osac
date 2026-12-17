@@ -145,27 +145,6 @@
       loop_control:
         loop_var: _req_tier
 
-    - name: Return the StorageClasses from storage preparation
-      when: osac_job_vars.storage_resolution_only | default(false) | bool
-      block:
-        - name: Report the resolved StorageClasses
-          ansible.builtin.set_stats:
-            data:
-              osac_result:
-                storage_classes: "{{ tenant_storage_class_storage_classes }}"
-
-        - name: Finish the storage preparation job
-          ansible.builtin.meta: end_play
-
-    - name: Require the VM disk registration handoff
-      ansible.builtin.assert:
-        that:
-          - >-
-            compute_instance.status.conditions | default([])
-            | selectattr('type', 'equalto', 'DiskRegistrationReady')
-            | selectattr('status', 'equalto', 'True') | list | length > 0
-        fail_msg: ComputeInstance storage is still being resolved.
-
   tasks:
     - name: Display compute instance information
       ansible.builtin.debug:

@@ -180,7 +180,6 @@ func NewComputeInstanceReconciler(
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=externalipattachments;externalips;subnets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets;pods,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;persistentvolumes,verbs=get
 // +kubebuilder:rbac:groups=kubevirt.io,resources=virtualmachines;virtualmachineinstances,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=cdi.kubevirt.io,resources=datavolumes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -475,11 +474,6 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Only a pass that may launch provisioning needs the disk handoff.
-	launch := r.willTriggerProvisioning(instance)
-	if launch && !instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) {
-		return r.prepareComputeInstanceDiskStorage(ctx, targetClient, instance, tenant)
-	}
 
 	// The VM's namespace: the accepted vm_attachment of its NetworkAttachment,
 	// or the Tenant namespace with provider networking disabled.
@@ -518,13 +512,51 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	gateCondition := storageGateCondition(kv, entry != nil && entry.State == v1alpha1.NetworkJobStateRetrying)
 	priorGateReason := conditionReason(instance, gateCondition)
 
-	provision, gateMessage, result, err := r.reconcileComputeInstanceProvisioning(ctx, targetClient, instance, tenant, vmNamespace, launch)
-	if err != nil {
-		return ctrl.Result{}, err
+	// Decided once for the pass: only a pass that may launch resolves the
+	// storage context, and only such a pass launches (see handleProvisioning).
+	launch := r.willTriggerProvisioning(instance)
+	gateMessage := ""
+	if launch {
+		ctx, gateMessage, err = r.prepareStorageContext(ctx, targetClient, instance, tenant)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
-	r.applyComputeInstanceProvisioningStatus(ctx, instance, kv, provision)
-	result = mergeReconcileResult(result, r.reconcileComputeInstanceCSIVolumes(ctx, instance))
+	// A gated pass starts no job and preserves job state and retry timing; the status
+	// steps below still run, with the zero Outcome: the job they would report
+	// on is the one that waits, not a failed one.
+	var provision networktask.Outcome
+	result := ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}
+	if gateMessage == "" {
+		provision, err = r.handleProvisioning(ctx, instance, vmNamespace, launch)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		result = ctrl.Result{RequeueAfter: provision.RequeueAfter}
+	}
+
+	if kv != nil {
+		r.handleKubeVirtVM(ctx, instance, kv)
+		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, kv, instance.Status.Phase))
+	} else {
+		// No KubeVirt VM exists yet: infrastructure is being provisioned.
+		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
+		if !provision.Failed() {
+			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
+		}
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
+	}
+	if provision.Failed() {
+		// A failed provision job is final until the spec changes: a new spec runs the job again
+		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
+		// Create step 5).
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
+		if kv == nil {
+			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
+		}
+	}
 
 	requeue, err := r.reconcileNetworkStatus(ctx, instance, na, kv)
 	if err != nil {
@@ -554,52 +586,6 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	}
 	updateComputeInstanceProvisioningStatus(instance, provision)
 	return result, nil
-}
-
-func (r *ComputeInstanceReconciler) applyComputeInstanceProvisioningStatus(
-	ctx context.Context,
-	instance *v1alpha1.ComputeInstance,
-	vm *kubevirtv1.VirtualMachine,
-	provision networktask.Outcome,
-) {
-	if vm != nil {
-		r.handleKubeVirtVM(ctx, instance, vm)
-		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, vm, instance.Status.Phase))
-	} else {
-		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
-		if !provision.Failed() {
-			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
-		}
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
-	}
-	if provision.Failed() {
-		// A failed provision attempt is terminal for the current spec.
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
-			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
-		if vm == nil {
-			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
-		}
-	}
-}
-
-func (r *ComputeInstanceReconciler) reconcileComputeInstanceProvisioning(
-	ctx context.Context,
-	targetClient client.Client,
-	instance *v1alpha1.ComputeInstance,
-	tenant *v1alpha1.Tenant,
-	vmNamespace string,
-	launch bool,
-) (networktask.Outcome, string, ctrl.Result, error) {
-	if launch {
-		var gateMessage string
-		var err error
-		ctx, gateMessage, err = r.prepareStorageContext(ctx, targetClient, instance, tenant)
-		if err != nil || gateMessage != "" {
-			return networktask.Outcome{}, gateMessage, ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}, err
-		}
-	}
-	outcome, err := r.handleProvisioning(ctx, instance, vmNamespace, launch)
-	return outcome, "", ctrl.Result{RequeueAfter: outcome.RequeueAfter}, err
 }
 
 func formatTenantNotReadyMessage(tenant *v1alpha1.Tenant) string {
@@ -633,12 +619,11 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	// inspected to gate VM provisioning on StorageReady and Tenant.status.storageClasses
 	// (OSAC-6596). Requested tiers that already map to a StorageClass need
 	// neither, so the catalog and backend lookups are skipped for them.
-	storageCtx := ctx
 	var osacTiers, cspTiers []provisioning.TierDefinition
 	var skippedTiers bool
 	var tierErr error
 	if !storageClassesCoverRequestedTiers(tenant, reqTiers) {
-		storageCtx, osacTiers, cspTiers, skippedTiers, tierErr = resolveAndPartitionTierContext(ctx, r.TiersClient, r.BackendsClient, r.SecretsClient, "computeInstance", instance.GetName())
+		ctx, osacTiers, cspTiers, skippedTiers, tierErr = resolveAndPartitionTierContext(ctx, r.TiersClient, r.BackendsClient, r.SecretsClient, "computeInstance", instance.GetName())
 		if tierErr != nil {
 			log.Error(tierErr, "tier resolution failed", "computeInstance", instance.GetName())
 		}
@@ -654,15 +639,6 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	if ready, msg := checkStorageReadiness(tenant, reqTiers, reqCSPTiers, unresolvedTiers, tierErr); !ready {
 		return ctx, msg, nil
 	}
-
-	// Recheck tenant readiness on retries and day-2 jobs, but only pass
-	// the registered disk mappings to provisioning. Backend credentials
-	// belong to the storage preparation job.
-	if instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) {
-		resolved, message := useResolvedComputeInstanceDiskStorage(ctx, targetClient, instance)
-		return resolved, message, nil
-	}
-	ctx = storageCtx
 
 	// Inject tenant storage classes into context for AAP extra_vars.
 	// Prefer Tenant.status.storageClasses (populated by the storage controller);
@@ -863,13 +839,6 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, fmt.Errorf("build the provision job input: %w", err)
 	}
 	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
-	keys := make([]string, 0, len(instance.Status.Volumes))
-	for _, disk := range instance.Status.Volumes {
-		if disk.Provisioner == v1alpha1.OSACCSIProvisioner {
-			keys = append(keys, disk.DiskKey)
-		}
-	}
-	vars["csi_disk_keys"] = keys
 	desired := instance.Status.DesiredConfigVersion
 	return r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceProvisionTask,

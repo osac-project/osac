@@ -44,6 +44,16 @@ func ReconcileDiskRegistrations(
 	volumesClient privatev1.VolumesClient,
 	computeInstanceID string,
 ) error {
+	return reconcileDiskRegistrations(ctx, computeInstancesClient, volumesClient, computeInstanceID, nil)
+}
+
+func reconcileDiskRegistrations(
+	ctx context.Context,
+	computeInstancesClient privatev1.ComputeInstancesClient,
+	volumesClient privatev1.VolumesClient,
+	computeInstanceID string,
+	required map[string]bool,
+) error {
 	if computeInstancesClient == nil {
 		return fmt.Errorf("ComputeInstances client is not configured")
 	}
@@ -65,9 +75,11 @@ func ReconcileDiskRegistrations(
 	if err != nil {
 		return err
 	}
+	prepared = selectDiskRegistrations(prepared, required)
 
+	t := &task{r: &function{computeInstancesClient: computeInstancesClient}, computeInstance: current}
 	if !current.GetMetadata().HasDeletionTimestamp() {
-		conflict, persistErr := persistDiskRegistrationIntents(ctx, computeInstancesClient, current, prepared)
+		_, conflict, persistErr := t.persistDiskRegistrationIntents(ctx, current, prepared)
 		if persistErr != nil {
 			return persistErr
 		}
@@ -108,12 +120,22 @@ func reconcileDiskRegistrationCandidate(
 	if !found {
 		return fmt.Errorf("ComputeInstance '%s' disk '%s' is no longer present", computeInstanceID, diskKey)
 	}
-	registrations, volumes, err := indexDiskRegistrationState(current, prepared)
+	registrations, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
 	if err != nil {
+		return err
+	}
+	volumes, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	if err != nil {
+		return err
+	}
+	if err := validateDiskRegistrationKeys(current, prepared, registrations, volumes); err != nil {
 		return err
 	}
 	registration := registrations[diskKey]
 	if volume, exists := volumes[diskKey]; exists {
+		if volume.GetVolumeId() == "" {
+			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", computeInstanceID, diskKey)
+		}
 		if !current.GetMetadata().HasDeletionTimestamp() &&
 			(registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED) {
 			return persistDiskRegistrationResolution(ctx, computeInstancesClient,
@@ -226,8 +248,15 @@ func reloadClaimedDiskRegistration(
 			fmt.Errorf("ComputeInstance '%s' disk '%s' changed after its attempted marker was committed",
 				computeInstanceID, candidate.diskKey)
 	}
-	registrations, volumes, err := indexDiskRegistrationState(current, prepared)
+	registrations, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
 	if err != nil {
+		return nil, preparedDiskRegistration{}, false, err
+	}
+	volumes, err := diskVolumesByKey(current.GetStatus().GetVolumes())
+	if err != nil {
+		return nil, preparedDiskRegistration{}, false, err
+	}
+	if err := validateDiskRegistrationKeys(current, prepared, registrations, volumes); err != nil {
 		return nil, preparedDiskRegistration{}, false, err
 	}
 	if _, exists := volumes[candidate.diskKey]; exists ||
@@ -362,7 +391,7 @@ func persistDiskRegistrationState(
 	if _, exists := registrationByKey[diskKey]; !exists {
 		return false, fmt.Errorf("ComputeInstance '%s' disk '%s' has no persisted registration intent", current.GetId(), diskKey)
 	}
-	volumesByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
+	volumesByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
 		return false, err
 	}
@@ -422,17 +451,19 @@ func persistDiskRegistrationResolution(
 	if err != nil {
 		return err
 	}
-	existing := volumeByKey[diskKey]
-	if existing == nil || computeInstanceUsesCSIDisk(existing) {
-		return fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved direct-driver route", current.GetId(), diskKey)
+	if existing, exists := volumeByKey[diskKey]; exists {
+		if existing.GetVolumeId() != volumeID {
+			return fmt.Errorf("ComputeInstance '%s' disk '%s' already has a different Volume ID", current.GetId(), diskKey)
+		}
+		if registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
+			return nil
+		}
+	} else {
+		volumes = append(volumes, privatev1.ComputeInstanceVolume_builder{
+			DiskKey:  diskKey,
+			VolumeId: volumeID,
+		}.Build())
 	}
-	if existing.GetVolumeId() != "" && existing.GetVolumeId() != volumeID {
-		return fmt.Errorf("ComputeInstance '%s' disk '%s' already has a different Volume ID", current.GetId(), diskKey)
-	}
-	if existing.GetVolumeId() == volumeID && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
-		return nil
-	}
-	existing.SetVolumeId(volumeID)
 	registration.SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 	updated := proto.Clone(current).(*privatev1.ComputeInstance)
 	if !updated.HasStatus() {
@@ -547,15 +578,22 @@ func diskRegistrationRequestMatches(volume *privatev1.Volume, request *privatev1
 }
 
 func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, error) {
-	registrations, volumes, err := indexDiskRegistrationState(instance, prepared)
+	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
 	if err != nil {
+		return false, err
+	}
+	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
+	if err != nil {
+		return false, err
+	}
+	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
 		return false, err
 	}
 	for _, candidate := range prepared {
 		registration := registrations[candidate.diskKey]
 		volume := volumes[candidate.diskKey]
 		if registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED ||
-			volume == nil {
+			volume == nil || volume.GetVolumeId() == "" {
 			return false, nil
 		}
 	}
@@ -564,13 +602,16 @@ func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []p
 
 // diskRegistrationProgress describes only durable registration state. In
 // particular, a transport error is never included in the public condition.
-func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string, string, error) {
-	prepared, err := prepareDiskRegistrations(instance)
+func diskRegistrationProgress(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, string, string, error) {
+	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
 	if err != nil {
 		return false, "", "", err
 	}
-	registrations, volumes, err := indexDiskRegistrationState(instance, prepared)
+	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
 	if err != nil {
+		return false, "", "", err
+	}
+	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
 		return false, "", "", err
 	}
 	blockers := make([]string, 0, len(prepared))
@@ -579,11 +620,11 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 	for _, candidate := range prepared {
 		registration := registrations[candidate.diskKey]
 		volume := volumes[candidate.diskKey]
-		if volume != nil {
+		if volume != nil && volume.GetVolumeId() != "" {
 			resolved++
 		}
 		if registration != nil && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED &&
-			volume != nil {
+			volume != nil && volume.GetVolumeId() != "" {
 			continue
 		}
 		blockers = append(blockers, candidate.diskKey)
@@ -592,7 +633,7 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 		}
 	}
 	if len(blockers) == 0 {
-		return true, "WaitingForVM", "Direct-driver disk Volume IDs are registered; waiting for the VM.", nil
+		return true, "WaitingForVM", "All disk Volume IDs are registered; waiting for the VM.", nil
 	}
 	message := fmt.Sprintf("Disk Volume IDs persisted: %d/%d; blocked disks: %s; ",
 		resolved, len(prepared), strings.Join(blockers, ", "))

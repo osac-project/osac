@@ -66,7 +66,8 @@
       {{ _provider_backend_pairs | length }} provider backend pair(s):
       {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
       (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
-      StorageClasses for the other pairs were created.
+      {{ 'The other pairs still ran.'
+         if _failed_sc_pairs | length < _provider_backend_pairs | length else '' }}
   block:
     - name: Collect the failure records of the failed pairs and the refused VAST tiers
       ansible.builtin.set_fact:

@@ -206,6 +206,9 @@ def test_failed_pair_and_refused_tiers_are_all_reported(tmp_path, monkeypatch):
     assert "netapp/be-netapp" in outcome["msg"]
     assert "blkgold" in outcome["msg"]
     assert "nfsgold" in outcome["msg"]
+    # The VAST pair ran but created no StorageClass: the message says only that it ran.
+    assert "The other pairs still ran." in outcome["msg"]
+    assert "were created" not in outcome["msg"]
     assert [(failure["reason"], failure["tiers"]) for failure in outcome["failures"]] == [
         ("csi_driver_not_registered", ["bronze"]),
         ("vast_block_unsupported_on_caas", ["blkgold"]),

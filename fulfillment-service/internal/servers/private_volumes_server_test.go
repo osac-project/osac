@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -32,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -630,8 +632,16 @@ var _ = Describe("Private volumes server", func() {
 					}.Build())
 				}
 				before := time.Now().Truncate(time.Second)
-				created, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{Object: volume}.Build())
+				validator, err := references.NewReferenceValidator().SetLogger(logger).Build()
 				Expect(err).NotTo(HaveOccurred())
+				references.RegisterDAOLookup(validator, "osac.private.v1.ComputeInstanceLocalReference", server.computeInstances.dao)
+				result, err := validator.UnaryServer(ctx, privatev1.VolumesCreateRequest_builder{Object: volume}.Build(),
+					&grpc.UnaryServerInfo{FullMethod: privatev1.Volumes_Create_FullMethodName},
+					func(ctx context.Context, request any) (any, error) {
+						return server.Create(ctx, request.(*privatev1.VolumesCreateRequest))
+					})
+				Expect(err).NotTo(HaveOccurred())
+				created := result.(*privatev1.VolumesCreateResponse)
 				stored, err := server.Get(ctx, privatev1.VolumesGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(proto.Equal(created.GetObject(), stored.GetObject())).To(BeTrue())
@@ -639,6 +649,7 @@ var _ = Describe("Private volumes server", func() {
 				state := privatev1.VolumeState_VOLUME_STATE_PENDING
 				if inventory {
 					state = privatev1.VolumeState_VOLUME_STATE_AVAILABLE
+					Expect(actual.GetSpec().GetComputeInstance().GetName()).To(Equal("inventory-parent"))
 					Expect(actual.GetStatus().GetStateTransitionTime()).NotTo(BeNil())
 					Expect(actual.GetStatus().GetStateTransitionTime().GetNanos()).To(BeZero())
 					Expect(actual.GetStatus().GetStateTransitionTime().AsTime()).To(BeTemporally(">=", before))

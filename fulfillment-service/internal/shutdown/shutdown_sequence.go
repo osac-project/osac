@@ -28,28 +28,31 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
 )
 
 // SequenceBuilder contains the data and logic needed to create a shutdown sequence. Don't create instances of this type
 // directly, use the NewSequence function instead.
 type SequenceBuilder struct {
-	logger  *slog.Logger
-	delay   time.Duration
-	timeout time.Duration
-	actions []shutdownAction
-	signals []os.Signal
-	exit    func(int)
+	logger          *slog.Logger
+	delay           time.Duration
+	timeout         time.Duration
+	grpcStopTimeout time.Duration
+	actions         []shutdownAction
+	signals         []os.Signal
+	exit            func(int)
 }
 
 // Sequence is a shutdown sequence. Don't create instances of this type directly, use the NewSequence function instead.
 type Sequence struct {
-	logger  *slog.Logger
-	delay   time.Duration
-	timeout time.Duration
-	actions []shutdownAction
-	exit    func(int)
-	lock    *sync.Mutex
-	done    chan struct{}
+	logger          *slog.Logger
+	delay           time.Duration
+	timeout         time.Duration
+	grpcStopTimeout time.Duration
+	actions         []shutdownAction
+	exit            func(int)
+	lock            *sync.Mutex
+	done            chan struct{}
 }
 
 // shutdownAction represents a single action in the shutdown sequence,  with a name, priority, object and a function.
@@ -69,6 +72,12 @@ type shutdownAction struct {
 	function func(context.Context) error
 }
 
+// grpcDrain contains the data needed to drain a gRPC server before it is stopped.
+type grpcDrain struct {
+	healthServer *health.Server
+	delay        time.Duration
+}
+
 const (
 	// DefaultPriority is the default priority. Note that setting the priority to this value (or zero) doesn't mean
 	// that the priority will actually be zero, it rather means that the priority will be set to the default. For
@@ -83,6 +92,10 @@ const (
 	// HighPriority is the highest priority, assigned by default to HTTP servers and gRPC servers, as those are
 	// usually the ones that need to be stopped first.
 	HighPriority = 100
+
+	// grpcDrainPriority is the priority of the gRPC drain actions. It is above HighPriority, so that gRPC servers are
+	// drained before they are stopped.
+	grpcDrainPriority = HighPriority + 1
 )
 
 // NewSequence creates a builder that can then be used to configure and create a shutdown sequence.
@@ -202,6 +215,15 @@ func (b *SequenceBuilder) SetTimeout(value time.Duration) *SequenceBuilder {
 	return b
 }
 
+// SetGrpcStopTimeout sets the maximum time that a gRPC server will be allowed to finish its pending RPCs and streams
+// when it is stopped gracefully. When it expires the server is stopped forcefully, which cancels the RPCs and streams
+// that are still open, for example long running server streams. This is optional, and by default gRPC servers are
+// only limited by the timeout of the sequence.
+func (b *SequenceBuilder) SetGrpcStopTimeout(value time.Duration) *SequenceBuilder {
+	b.grpcStopTimeout = value
+	return b
+}
+
 // AddSignal adds a signal that will start the shutdown sequence. This is optional, and by default no signal is used.
 func (b *SequenceBuilder) AddSignal(value os.Signal) *SequenceBuilder {
 	b.signals = append(b.signals, value)
@@ -263,6 +285,22 @@ func (b *SequenceBuilder) AddGrpcServer(name string, priority int, server *grpc.
 		name:     name,
 		priority: priority,
 		object:   server,
+	})
+	return b
+}
+
+// AddGrpcDrain adds a shutdown action that drains a gRPC server before it is stopped. The health server is set to not
+// serving, so that clients and load balancers stop sending new requests, and the server keeps accepting connections
+// for the given delay. The drain runs before any gRPC server is stopped, so it must be added to the same sequence as
+// the server. The name is used to identify the server in the logs.
+func (b *SequenceBuilder) AddGrpcDrain(name string, healthServer *health.Server, delay time.Duration) *SequenceBuilder {
+	b.actions = append(b.actions, shutdownAction{
+		name:     name,
+		priority: grpcDrainPriority,
+		object: &grpcDrain{
+			healthServer: healthServer,
+			delay:        delay,
+		},
 	})
 	return b
 }
@@ -334,6 +372,13 @@ func (b *SequenceBuilder) Build() (result *Sequence, err error) {
 		)
 		return
 	}
+	if b.grpcStopTimeout < 0 {
+		err = fmt.Errorf(
+			"gRPC stop timeout must be greater than or equal to zero, but it is %s",
+			b.grpcStopTimeout,
+		)
+		return
+	}
 	if b.exit == nil {
 		err = errors.New("exit function is mandatory")
 		return
@@ -367,13 +412,14 @@ func (b *SequenceBuilder) Build() (result *Sequence, err error) {
 
 	// Create and populate the object:
 	result = &Sequence{
-		logger:  logger,
-		delay:   delay,
-		timeout: timeout,
-		actions: actions,
-		exit:    exit,
-		lock:    &sync.Mutex{},
-		done:    make(chan struct{}),
+		logger:          logger,
+		delay:           delay,
+		timeout:         timeout,
+		grpcStopTimeout: b.grpcStopTimeout,
+		actions:         actions,
+		exit:            exit,
+		lock:            &sync.Mutex{},
+		done:            make(chan struct{}),
 	}
 
 	// Start the shutdown sequence automatically when one of the configured signals is received:
@@ -437,6 +483,21 @@ func (s *Sequence) AddGrpcServer(name string, priority int, server *grpc.Server)
 		name:     name,
 		priority: priority,
 		object:   server,
+	})
+}
+
+// AddGrpcDrain adds a shutdown action that drains a gRPC server before it is stopped. See SequenceBuilder.AddGrpcDrain
+// for details.
+func (s *Sequence) AddGrpcDrain(name string, healthServer *health.Server, delay time.Duration) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.actions = append(s.actions, shutdownAction{
+		name:     name,
+		priority: grpcDrainPriority,
+		object: &grpcDrain{
+			healthServer: healthServer,
+			delay:        delay,
+		},
 	})
 }
 
@@ -528,7 +589,7 @@ func (s *Sequence) Start(code int) {
 		err = s.runPriority(ctx, priority)
 		if err != nil {
 			logger.ErrorContext(ctx, "Error running shutdown actions for priority group", slog.Any("error", err))
-			return
+			break
 		}
 	}
 
@@ -618,6 +679,8 @@ func (s *Sequence) stopObject(ctx context.Context, name string, object any) {
 		s.stopHttpServer(ctx, name, object)
 	case *grpc.Server:
 		s.stopGrpcServer(ctx, name, object)
+	case *grpcDrain:
+		s.drainGrpcServer(ctx, name, object)
 	case net.Listener:
 		s.stopListener(ctx, name, object)
 	case *pgxpool.Pool:
@@ -656,7 +719,38 @@ func (s *Sequence) stopHttpServer(ctx context.Context, name string, server *http
 	}
 }
 
-// stopGrpcServer gracefully stops a gRPC server stored in the action's object field.
+// drainGrpcServer marks the health server of a gRPC server as not serving, and then waits for the drain delay while the
+// server keeps accepting connections.
+func (s *Sequence) drainGrpcServer(ctx context.Context, name string, drain *grpcDrain) {
+	logger := s.logger.With(
+		slog.String("name", name),
+		slog.Duration("delay", drain.delay),
+	)
+	logger.InfoContext(
+		ctx,
+		"Draining gRPC server",
+	)
+	drain.healthServer.Shutdown()
+	timer := time.NewTimer(drain.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		logger.InfoContext(
+			ctx,
+			"gRPC server drained",
+		)
+	case <-ctx.Done():
+		logger.WarnContext(
+			ctx,
+			"Drain of gRPC server interrupted",
+			slog.Any("error", ctx.Err()),
+		)
+	}
+}
+
+// stopGrpcServer gracefully stops a gRPC server stored in the action's object field. If the graceful stop doesn't
+// finish before the gRPC stop timeout, or before the context is done, the server is stopped forcefully, which cancels
+// the RPCs and streams that are still open.
 func (s *Sequence) stopGrpcServer(ctx context.Context, name string, server *grpc.Server) {
 	logger := s.logger.With(
 		slog.String("name", name),
@@ -665,11 +759,35 @@ func (s *Sequence) stopGrpcServer(ctx context.Context, name string, server *grpc
 		ctx,
 		"Shutting down gRPC server",
 	)
-	server.GracefulStop()
-	logger.InfoContext(
-		ctx,
-		"gRPC server shut down",
-	)
+	stopCtx := ctx
+	if s.grpcStopTimeout > 0 {
+		var cancel context.CancelFunc
+		stopCtx, cancel = context.WithTimeout(ctx, s.grpcStopTimeout)
+		defer cancel()
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		server.GracefulStop()
+	}()
+	select {
+	case <-stopped:
+		logger.InfoContext(
+			ctx,
+			"gRPC server shut down",
+		)
+	case <-stopCtx.Done():
+		logger.WarnContext(
+			ctx,
+			"Graceful stop of gRPC server didn't finish in time, stopping it forcefully",
+			slog.Any("error", stopCtx.Err()),
+		)
+		server.Stop()
+		logger.InfoContext(
+			ctx,
+			"gRPC server shut down",
+		)
+	}
 }
 
 // stopListener gracefully stops a listener stored in the action's object field.

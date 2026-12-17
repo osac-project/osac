@@ -31,6 +31,9 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 var _ = Describe("Shutdown sequence", func() {
@@ -66,6 +69,20 @@ var _ = Describe("Shutdown sequence", func() {
 			Expect(err).To(HaveOccurred())
 			message := err.Error()
 			Expect(message).To(ContainSubstring("timeout"))
+			Expect(message).To(ContainSubstring("greater"))
+			Expect(message).To(ContainSubstring("zero"))
+			Expect(message).To(ContainSubstring("-1s"))
+			Expect(sequence).To(BeNil())
+		})
+
+		It("Can't be created with a negative gRPC stop timeout", func() {
+			sequence, err := NewSequence().
+				SetLogger(logger).
+				SetGrpcStopTimeout(-1 * time.Second).
+				Build()
+			Expect(err).To(HaveOccurred())
+			message := err.Error()
+			Expect(message).To(ContainSubstring("gRPC stop timeout"))
 			Expect(message).To(ContainSubstring("greater"))
 			Expect(message).To(ContainSubstring("zero"))
 			Expect(message).To(ContainSubstring("-1s"))
@@ -380,24 +397,33 @@ var _ = Describe("Shutdown sequence", func() {
 				return nil
 			}
 
+			// Create an exit function that saves the exit code:
+			var code int
+			exit := func(c int) {
+				code = c
+			}
+
 			// Create the shutdown sequence:
 			sequence, err := NewSequence().
 				SetLogger(logger).
 				SetTimeout(timeout).
-				SetExit(nopExit).
+				SetExit(exit).
 				AddFunction("my-slow-action", 0, action).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
 			// Start the shutdown sequence:
 			start := time.Now()
-			sequence.Start(0)
+			sequence.Start(7)
 
 			// Verify that this took approximately the specified timeout. Note that this will never be exact, because the
 			// shutdown sequence takes additional time to do its work, that is the reason for the 20 milliseconds of
 			// margin.
 			elapsed := time.Since(start)
 			Expect(elapsed).To(BeNumerically("==", timeout, 20*time.Millisecond))
+
+			// Verify that the exit function was called:
+			Expect(code).To(Equal(7))
 		})
 
 		It("Starts automatically when it receives a signal", func() {
@@ -654,6 +680,124 @@ var _ = Describe("Shutdown sequence", func() {
 			// Verify the server is no longer accepting connections:
 			_, err = net.DialTimeout("tcp", address, 100*time.Millisecond)
 			Expect(err).To(HaveOccurred())
+		})
+
+		It("Drains a gRPC server before stopping it", func() {
+			// Create a gRPC server with a health server, listening on a random port:
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).ToNot(HaveOccurred())
+			address := listener.Addr().String()
+			healthServer := health.NewServer()
+			server := grpc.NewServer()
+			healthv1.RegisterHealthServer(server, healthServer)
+			go func() {
+				server.Serve(listener)
+			}()
+
+			// Create a client that checks the health of the server:
+			conn, err := grpc.NewClient(
+				"passthrough:///"+address,
+				grpc.WithTransportCredentials(insecure.NewCredentials()),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(conn.Close)
+			client := healthv1.NewHealthClient(conn)
+			checkStatus := func() healthv1.HealthCheckResponse_ServingStatus {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				response, err := client.Check(ctx, &healthv1.HealthCheckRequest{})
+				if err != nil {
+					return healthv1.HealthCheckResponse_UNKNOWN
+				}
+				return response.Status
+			}
+			Eventually(checkStatus).Should(Equal(healthv1.HealthCheckResponse_SERVING))
+
+			// Create the shutdown sequence with a drain delay, and start it in the background because it blocks till
+			// the server is stopped:
+			delay := 2 * time.Second
+			sequence, err := NewSequence().
+				SetLogger(logger).
+				SetExit(nopExit).
+				AddGrpcDrain("my-grpc-server", healthServer, delay).
+				AddGrpcServer("my-grpc-server", 0, server).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sequence.Start(0)
+			}()
+
+			// During the drain the health server reports that it is not serving, but the listener still accepts new
+			// connections and the server still answers requests:
+			Eventually(checkStatus).Should(Equal(healthv1.HealthCheckResponse_NOT_SERVING))
+			Expect(done).ToNot(BeClosed())
+			netConn, err := net.DialTimeout("tcp", address, time.Second)
+			Expect(err).ToNot(HaveOccurred())
+			netConn.Close()
+
+			// Once the drain delay has passed the server is stopped, and it no longer accepts connections:
+			Eventually(done).WithTimeout(10 * time.Second).Should(BeClosed())
+			_, err = net.DialTimeout("tcp", address, 100*time.Millisecond)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("Stops a gRPC server forcefully when a stream doesn't finish in time", func() {
+			// Create a gRPC server with a health server, listening on a random port:
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).ToNot(HaveOccurred())
+			address := listener.Addr().String()
+			healthServer := health.NewServer()
+			server := grpc.NewServer()
+			healthv1.RegisterHealthServer(server, healthServer)
+			go func() {
+				server.Serve(listener)
+			}()
+
+			// Create a client and open a streaming call that remains open, because the status doesn't change:
+			conn, err := grpc.NewClient(
+				"passthrough:///"+address,
+				grpc.WithTransportCredentials(insecure.NewCredentials()),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(conn.Close)
+			client := healthv1.NewHealthClient(conn)
+			ctx, cancel := context.WithCancel(context.Background())
+			DeferCleanup(cancel)
+			stream, err := client.Watch(ctx, &healthv1.HealthCheckRequest{}, grpc.WaitForReady(true))
+			Expect(err).ToNot(HaveOccurred())
+			response, err := stream.Recv()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.Status).To(Equal(healthv1.HealthCheckResponse_SERVING))
+
+			// Create the shutdown sequence with a short gRPC stop timeout, and start it in the background because it
+			// blocks till the server is stopped:
+			sequence, err := NewSequence().
+				SetLogger(logger).
+				SetExit(nopExit).
+				SetGrpcStopTimeout(100*time.Millisecond).
+				AddGrpcServer("my-grpc-server", 0, server).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sequence.Start(0)
+			}()
+
+			// The server is stopped even though the stream is still open:
+			Eventually(done).WithTimeout(10 * time.Second).Should(BeClosed())
+
+			// The stream has been cancelled by the forced stop:
+			recvErr := make(chan error, 1)
+			go func() {
+				_, err := stream.Recv()
+				recvErr <- err
+			}()
+			var streamErr error
+			Eventually(recvErr).Should(Receive(&streamErr))
+			Expect(streamErr).To(HaveOccurred())
 		})
 
 		It("Stops a TCP listener", func() {

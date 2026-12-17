@@ -20,6 +20,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -91,6 +95,14 @@ func (s *subscriptionTestDelegate) List(_ context.Context, request *privatev1.Su
 	for _, object := range s.objects {
 		items = append(items, proto.Clone(object).(*privatev1.Subscription))
 	}
+	sort.Slice(items, func(i, j int) bool { return items[i].GetId() < items[j].GetId() })
+	if quotedID, ok := strings.CutPrefix(request.GetFilter(), "this.id > "); ok {
+		lastID, err := strconv.Unquote(quotedID)
+		if err != nil {
+			return nil, err
+		}
+		items = slices.DeleteFunc(items, func(item *privatev1.Subscription) bool { return item.GetId() <= lastID })
+	}
 	total := int32(len(items))
 	start := min(int(request.GetOffset()), len(items))
 	end := len(items)
@@ -99,6 +111,21 @@ func (s *subscriptionTestDelegate) List(_ context.Context, request *privatev1.Su
 	}
 	page := items[start:end]
 	return privatev1.SubscriptionsListResponse_builder{Items: page, Size: int32(len(page)), Total: total}.Build(), nil
+}
+
+type changingSubscriptionListDelegate struct {
+	*subscriptionTestDelegate
+	afterFirstPage func()
+	listCalls      int
+}
+
+func (s *changingSubscriptionListDelegate) List(ctx context.Context, request *privatev1.SubscriptionsListRequest) (*privatev1.SubscriptionsListResponse, error) {
+	response, err := s.subscriptionTestDelegate.List(ctx, request)
+	if err == nil && s.listCalls == 0 {
+		s.afterFirstPage()
+	}
+	s.listCalls++
+	return response, err
 }
 
 func (s *subscriptionTestDelegate) Get(_ context.Context, request *privatev1.SubscriptionsGetRequest) (*privatev1.SubscriptionsGetResponse, error) {
@@ -306,6 +333,73 @@ func TestSubscriptionsListFetchesEveryPrivatePage(t *testing.T) {
 	}
 	if response.GetTotal() != 101 || response.GetSize() != 101 {
 		t.Fatalf("List total=%d size=%d, want 101 for both", response.GetTotal(), response.GetSize())
+	}
+}
+
+func TestSubscriptionsListKeepsIDCursorAcrossPageChanges(t *testing.T) {
+	newObject := func(id string) *privatev1.Subscription {
+		return privatev1.Subscription_builder{
+			Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+			Spec: privatev1.SubscriptionSpec_builder{}.Build(),
+		}.Build()
+	}
+	for _, test := range []struct {
+		name    string
+		mutate  func(map[string]*privatev1.Subscription)
+		addedID string
+	}{
+		{
+			name: "delete from first page",
+			mutate: func(objects map[string]*privatev1.Subscription) {
+				delete(objects, "tenant-a-000")
+			},
+		},
+		{
+			name: "insert before cursor",
+			mutate: func(objects map[string]*privatev1.Subscription) {
+				objects["tenant-a-050a"] = newObject("tenant-a-050a")
+			},
+		},
+		{
+			name: "insert after cursor",
+			mutate: func(objects map[string]*privatev1.Subscription) {
+				objects["tenant-a-099a"] = newObject("tenant-a-099a")
+			},
+			addedID: "tenant-a-099a",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base := newSubscriptionTestDelegate()
+			want := make([]string, 0, 102)
+			for index := range 101 {
+				id := fmt.Sprintf("tenant-a-%03d", index)
+				base.objects[id] = newObject(id)
+				want = append(want, id)
+			}
+			if test.addedID != "" {
+				want = append(want, test.addedID)
+				slices.Sort(want)
+			}
+			delegate := &changingSubscriptionListDelegate{
+				subscriptionTestDelegate: base,
+				afterFirstPage:           func() { test.mutate(base.objects) },
+			}
+			server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{})
+			response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{})
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			got := make([]string, 0, len(response.GetItems()))
+			for _, item := range response.GetItems() {
+				got = append(got, item.GetId())
+			}
+			if !slices.Equal(got, want) || response.GetTotal() != int32(len(want)) {
+				t.Errorf("listed IDs=%v total=%d, want IDs=%v total=%d", got, response.GetTotal(), want, len(want))
+			}
+			if delegate.listCalls < 2 {
+				t.Errorf("private List calls=%d, want at least two pages", delegate.listCalls)
+			}
+		})
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -327,23 +328,31 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 func (s *SubscriptionsServer) listAllSubscriptions(ctx context.Context) ([]*privatev1.Subscription, error) {
 	const pageSize int32 = 100
 	var items []*privatev1.Subscription
-	var offset int32
+	var lastID string
 	for {
-		response, err := s.delegate.List(withPublicAPIView(ctx), privatev1.SubscriptionsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize),
-		}.Build())
+		request := privatev1.SubscriptionsListRequest_builder{Limit: proto.Int32(pageSize)}
+		if lastID != "" {
+			// Each page sees currently committed rows after the last ID read.
+			// Changes to earlier IDs do not shift or repeat later pages.
+			request.Filter = proto.String("this.id > " + strconv.Quote(lastID))
+		}
+		response, err := s.delegate.List(withPublicAPIView(ctx), request.Build())
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, response.GetItems()...)
-		nextOffset := int64(offset) + int64(len(response.GetItems()))
-		if len(response.GetItems()) == 0 || nextOffset >= int64(response.GetTotal()) {
+		page := response.GetItems()
+		if len(page) == 0 {
 			return items, nil
 		}
-		if nextOffset > int64(^uint32(0)>>1) {
-			return nil, status.Error(codes.ResourceExhausted, "subscription collection exceeds the supported offset range")
+		newLastID := page[len(page)-1].GetId()
+		if newLastID <= lastID {
+			return nil, status.Error(codes.Internal, "private subscription pages are not ordered by ID")
 		}
-		offset = int32(nextOffset)
+		items = append(items, page...)
+		lastID = newLastID
+		if len(page) < int(pageSize) {
+			return items, nil
+		}
 	}
 }
 

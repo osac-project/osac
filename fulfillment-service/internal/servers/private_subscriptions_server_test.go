@@ -110,6 +110,22 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	})
 
+	ginkgo.It("lists subscriptions after an ID cursor", func() {
+		for _, id := range []string{"tenant-a-001", "tenant-a-002"} {
+			_, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+				Object: privateTestSubscription(id),
+			}.Build())
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		}
+		response, err := privateSubscriptions.List(ctx, privatev1.SubscriptionsListRequest_builder{
+			Filter: proto.String(`this.id > "tenant-a-001"`),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(response.GetTotal()).To(gomega.Equal(int32(1)))
+		gomega.Expect(response.GetItems()).To(gomega.HaveLen(1))
+		gomega.Expect(response.GetItems()[0].GetId()).To(gomega.Equal("tenant-a-002"))
+	})
+
 	ginkgo.It("rejects new subscriptions without Git projection while preserving deletion cleanup", func() {
 		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
 			Object: privateTestSubscription("tenant-a-access"),

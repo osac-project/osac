@@ -48,9 +48,21 @@ jobs:
           install_only: true
           version: v0.31.0
           kubectl_version: v1.35.0
+      - name: Install ginkgo
+        env:
+          GODEBUG: http2client=0
+        run: go install github.com/onsi/ginkgo/v2/ginkgo@v2.33.1  # keep in sync with bare-metal-fulfillment-operator/go.mod's github.com/onsi/ginkgo/v2 version
+      # ginkgo runs every package (plain Go tests too) and the quarantine gate lets the job pass when the only failed
+      # specs are those of .github/quarantine.yml (see .github/CI.md). --keep-going reaches every suite after a failure.
       - name: Run unit tests
         working-directory: bare-metal-fulfillment-operator
-        run: make test
+        env:
+          GO_TEST: >-
+            python3 "${{ github.workspace }}/.github/scripts/quarantine_gate.py"
+            --suite go-unit:bare-metal-fulfillment-operator --
+            ginkgo run -r --keep-going --no-color --skip-package=test/integration
+            --junit-report="${{ runner.temp }}/junit-bare-metal-fulfillment-operator.xml"
+        run: make test GO_TEST="${GO_TEST}"
 
   build:
     needs: test

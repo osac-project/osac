@@ -6,6 +6,7 @@ import datetime
 import importlib.util
 import os
 import re
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -21,6 +22,8 @@ gate = importlib.util.module_from_spec(_spec)
 sys.modules["quarantine_gate_under_test"] = gate
 _spec.loader.exec_module(gate)
 
+# Unit tests that run in the build workflow of their component, not as a suite of ci-tests.yml.
+UNIT_MODULES = {"go-unit:osac-operator", "go-unit:bare-metal-fulfillment-operator"}
 IT_SUITES = {"it-caas", "it-fulfillment-service", "it-osac-operator", "it-bare-metal-fulfillment-operator"}
 
 
@@ -58,7 +61,7 @@ def _write(tmp_path: Path, xml: str, name: str = "report.xml") -> Path:
 def test_the_checked_in_list_is_valid_and_names_known_suites() -> None:
     entries = gate.load_entries(ROOT / ".github" / "quarantine.yml")
     ci_tests = yaml.safe_load((ROOT / ".github" / "ci-tests.yml").read_text())
-    known = {f"go-unit:{suite['dir']}" for suite in ci_tests if suite["kind"] == "go-unit"} | IT_SUITES | {"e2e"}
+    known = {f"go-unit:{suite['dir']}" for suite in ci_tests if suite["kind"] == "go-unit"} | UNIT_MODULES | IT_SUITES | {"e2e"}
     assert [entry for entry in entries if entry.suite not in known] == []
 
 
@@ -350,6 +353,35 @@ def test_the_go_unit_step_runs_through_the_gate_with_keep_going() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())
     step = next(s for s in workflow["jobs"]["run"]["steps"] if "go-unit" in str(s.get("if", "")) and "COMMAND" in str(s.get("env", "")))
     assert "quarantine_gate.py" in step["run"] and "--keep-going" in step["run"] and "--junit-report" in step["run"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "module"),
+    [
+        (".github/workflows/build-image.yaml", "osac-operator"),
+        (".github/workflows/build-bmf-image.yaml", "bare-metal-fulfillment-operator"),
+    ],
+)
+def test_the_operator_unit_tests_run_through_ginkgo_and_the_gate(workflow: str, module: str) -> None:
+    job = yaml.safe_load((ROOT / workflow).read_text())["jobs"]["test"]
+    step = next(s for s in job["steps"] if s.get("name") == "Run unit tests")
+    command = step["env"]["GO_TEST"]
+    assert "quarantine_gate.py" in command and f"--suite go-unit:{module} --" in command
+    assert "ginkgo run -r --keep-going" in command and "--skip-package=test/integration" in command
+    assert "--junit-report=" in command
+    assert step["run"] == 'make test GO_TEST="${GO_TEST}"'
+    assert any(s.get("name") == "Install ginkgo" for s in job["steps"])
+    makefile = (ROOT / module / "Makefile").read_text()
+    assert re.search(r"^GO_TEST \?= go test ", makefile, re.M), "the default unit-test command is unchanged"
+    assert re.search(r"^\t.*\$\(GO_TEST\)$", makefile, re.M)
+
+
+@pytest.mark.skipif(shutil.which("yq") is None, reason="yq is not installed")
+def test_the_list_is_read_with_yq_when_pyyaml_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI runners may have no PyYAML for the system python3; the gate then falls back to yq."""
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert gate.load_entries(ROOT / ".github" / "quarantine.yml") == []
+    assert gate._load_yaml(ROOT / ".github" / "quarantine.yml")["version"] == 1
 
 
 def test_the_quarantine_dates_are_not_in_the_future() -> None:

@@ -184,9 +184,11 @@ test stays quarantined until they do. The file explains each field and starts em
   reads Ginkgo's own list of failed suites, so a plain Go test package that fails next to a quarantined spec still fails the job,
   and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
   `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes.
-- **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the Ginkgo
-  integration suites (`it-fulfillment-service`, `it-osac-operator`, `it-bare-metal-fulfillment-operator`, `it-caas`) and every
-  full-install suite of `tests/e2e` (`e2e`). Not covered: the Helm, shell and metering-contract tests.
+- **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the unit tests of
+  osac-operator and bare-metal-fulfillment-operator (`go-unit:osac-operator`, `go-unit:bare-metal-fulfillment-operator`; their
+  build workflows run them with `ginkgo run -r` through `make test GO_TEST=...`, while a plain `make test` is still `go test`),
+  the Ginkgo integration suites (`it-fulfillment-service`, `it-osac-operator`, `it-bare-metal-fulfillment-operator`, `it-caas`)
+  and every full-install suite of `tests/e2e` (`e2e`). Not covered: the Helm, shell and metering-contract tests.
 - **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
   it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
 - **Remove the entry when the test is fixed.** The job summary shows the age of each entry.

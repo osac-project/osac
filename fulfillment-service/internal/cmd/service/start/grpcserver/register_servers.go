@@ -127,6 +127,24 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 // same code path.
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
+	// Versions is always available because the public compatibility contract is
+	// independent of optional service tiers.
+	versionsServer, err := servers.NewVersionsServer().
+		SetLogger(deps.Logger).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create versions server: %w", err)
+	}
+	publicv1.RegisterVersionsServer(registrar, versionsServer)
+
+	privateVersionsServer, err := servers.NewPrivateVersionsServer().
+		SetLogger(deps.Logger).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private versions server: %w", err)
+	}
+	privatev1.RegisterVersionsServer(registrar, privateVersionsServer)
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")

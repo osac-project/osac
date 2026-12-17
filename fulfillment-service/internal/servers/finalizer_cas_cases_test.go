@@ -39,6 +39,7 @@ func descriptorOnlyFinalizerCases() []struct {
 	}{
 		{privatev1.BillingAccounts_ServiceDesc.ServiceName, verifyBillingAccountUpdateUnsupported},
 		{privatev1.TenantBillingAssignments_ServiceDesc.ServiceName, verifyAssignmentDeleteUnsupported},
+		{privatev1.Versions_ServiceDesc.ServiceName, verifyVersionsUpdateUnsupported},
 	}
 }
 

@@ -219,8 +219,10 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 		// Persist both barriers before doing any external work.
 	} else if tenant.HasMetadata() && tenant.GetMetadata().HasDeletionTimestamp() {
 		if err := task.delete(ctx); err != nil {
-			// While the default networking resources are deleted, persist the Deleting condition.
-			if !errors.Is(err, defaultnetworking.ErrResourcesDeleting) {
+			// While the default networking resources are deleted, persist the Deleting condition. Also persist
+			// when the attempt recorded why deletion is blocked, so the reason is visible to administrators
+			// instead of only DELETING=Yes while the state still reads SYNCED.
+			if !errors.Is(err, defaultnetworking.ErrResourcesDeleting) && !task.deletionStatusChanged {
 				return err
 			}
 			reconcileErr = err
@@ -248,9 +250,16 @@ type task struct {
 	tenant                 *privatev1.Tenant
 	defaultNetworkDefaults *privatev1.NetworkDefaults
 	defaultNetworkErr      error
+	deletionStatusChanged  bool
 }
 
 const defaultRetryTimeout = 60 * time.Second
+const breakGlassBindingRetryTimeout = 2 * time.Second
+
+var (
+	errBreakGlassBindingNotReady = errors.New("break-glass RoleBinding is not ready")
+	errBreakGlassBindingFailed   = errors.New("break-glass RoleBinding reconciliation failed")
+)
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
@@ -409,6 +418,12 @@ func (t *task) syncToIDP(ctx context.Context) error {
 	if userID := t.tenant.GetStatus().GetBreakGlassUserId(); userID != "" {
 		if err := t.ensureBreakGlassBinding(ctx, userID); err != nil {
 			t.tenant.GetStatus().SetMessage("Waiting for the break-glass RoleBinding")
+			if errors.Is(err, errBreakGlassBindingFailed) {
+				t.tenant.GetStatus().SetMessage("Break-glass RoleBinding reconciliation failed")
+			}
+			if errors.Is(err, errBreakGlassBindingNotReady) {
+				return controllers.RequeueAtInterval(err, breakGlassBindingRetryTimeout)
+			}
 			return controllers.RequeueAfter(err, defaultRetryTimeout)
 		}
 	}
@@ -482,7 +497,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 		roleName = auth.CloudProviderIDPManagerRole
 	}
 
-	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+	createdBinding, err := t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
 			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
@@ -491,6 +506,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			}.Build(),
 		}.Build(),
 	}.Build())
+	binding := createdBinding.GetObject()
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 		filter := fmt.Sprintf(liveRecordFilter, tenant, bindingName)
 		bindings, listErr := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
@@ -498,18 +514,26 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			return fmt.Errorf("find existing break-glass RoleBinding: %w", listErr)
 		}
 		if len(bindings.GetItems()) == 1 {
-			binding := bindings.GetItems()[0]
+			binding = bindings.GetItems()[0]
 			spec := binding.GetSpec()
 			role := spec.GetRole()
 			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == roleName &&
 				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
 				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
-				return nil
+				err = nil
 			}
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("create break-glass RoleBinding: %w", err)
+	}
+	if binding.GetStatus().GetState() == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
+		return errBreakGlassBindingFailed
+	}
+	syncedUsers := binding.GetStatus().GetUsers()
+	if binding.GetStatus().GetState() != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY ||
+		len(syncedUsers) != 1 || syncedUsers[0].GetId() != user.GetId() {
+		return errBreakGlassBindingNotReady
 	}
 	return nil
 }
@@ -813,6 +837,7 @@ func (t *task) delete(ctx context.Context) error {
 			defaultRetryTimeout,
 		)
 	}
+	t.clearProjectsPendingMessage()
 
 	if err := t.deleteVaultNamespace(ctx); err != nil {
 		return err
@@ -1132,7 +1157,7 @@ func (t *task) deleteTenantProjects(ctx context.Context) (bool, error) {
 		offset += listResp.GetSize()
 	}
 
-	return controllers.CascadeDeleteItems(ctx, controllers.CascadeDeleteItemsOptions[*privatev1.Project]{
+	pending, err := controllers.CascadeDeleteItems(ctx, controllers.CascadeDeleteItemsOptions[*privatev1.Project]{
 		Items: projects,
 		Delete: func(ctx context.Context, id string) error {
 			_, err := t.r.projectsClient.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{Id: id}.Build())
@@ -1143,6 +1168,74 @@ func (t *task) deleteTenantProjects(ctx context.Context) (bool, error) {
 			return err
 		},
 	})
+	if pending {
+		t.setProjectsPendingMessage(projects)
+	}
+	return pending, err
+}
+
+const (
+	projectsPendingText = " project(s) pending deletion"
+	firstBlockerText    = "; first blocker: project '"
+)
+
+// clearProjectsPendingMessage removes the message setProjectsPendingMessage wrote once no project is left. The
+// "project(s) pending deletion" suffix identifies the message: whatever precedes it, a stale blocker must not outlive
+// the projects it describes, or it would point operators at the wrong step of the cascade.
+func (t *task) clearProjectsPendingMessage() {
+	status := t.tenant.GetStatus()
+	summary, _, _ := strings.Cut(status.GetMessage(), firstBlockerText)
+	if _, ok := strings.CutSuffix(summary, projectsPendingText); !ok {
+		return
+	}
+	status.ClearMessage()
+	t.deletionStatusChanged = true
+}
+
+// setProjectsPendingMessage records why tenant deletion is waiting on projects. A deletion failure takes precedence
+// over ordinary progress, so a parent waiting for children doesn't hide a child's archival failure.
+func (t *task) setProjectsPendingMessage(projects []*privatev1.Project) {
+	message := strconv.Itoa(len(projects)) + projectsPendingText
+	var blocker, blockingReason string
+	for _, project := range projects {
+		status := project.GetStatus()
+		reason := strings.TrimSpace(status.GetMessage())
+		if reason == "" {
+			continue
+		}
+		state := status.GetState()
+		failed := state == privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED
+		if failed || (blocker == "" && state == privatev1.ProjectState_PROJECT_STATE_DELETING) {
+			blocker, blockingReason = projectDisplayName(project), reason
+		}
+		if failed {
+			break
+		}
+	}
+	if blockingReason != "" {
+		message += firstBlockerText + blocker + "': " + blockingReason
+	}
+	if !t.tenant.HasStatus() {
+		t.tenant.SetStatus(&privatev1.TenantStatus{})
+	}
+	if t.tenant.GetStatus().GetMessage() == message {
+		return
+	}
+	t.tenant.GetStatus().SetMessage(message)
+	t.deletionStatusChanged = true
+}
+
+// projectDisplayName returns the tenant qualified name of the project, falling back to its identifier for the root
+// project, which has an empty name.
+func projectDisplayName(project *privatev1.Project) string {
+	name := project.GetMetadata().GetName()
+	if name == "" {
+		name = project.GetId()
+	}
+	if tenant := project.GetMetadata().GetTenant(); tenant != "" {
+		return tenant + "/" + name
+	}
+	return name
 }
 
 var tenantConditionTypes = []privatev1.TenantConditionType{

@@ -741,22 +741,8 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		bindings := privatev1.NewRoleBindingsClient(admin)
 		users := privatev1.NewUsersClient(admin)
 		binding := waitForBreakGlassRoleBinding(ctx, tenantsClient, bindings, users, name, id)
+		Expect(binding.GetStatus().GetUsers()).To(HaveLen(1))
 		userID := binding.GetSpec().GetUsers()[0].GetId()
-
-		By("Waiting for the break-glass role binding to be READY with the user synced")
-		Eventually(func(g Gomega) {
-			current, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(current.GetObject().GetStatus().GetState()).To(
-				Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY),
-			)
-
-			syncedUserIDs := make([]string, 0, len(current.GetObject().GetStatus().GetUsers()))
-			for _, syncedUser := range current.GetObject().GetStatus().GetUsers() {
-				syncedUserIDs = append(syncedUserIDs, syncedUser.GetId())
-			}
-			g.Expect(syncedUserIDs).To(ContainElement(userID))
-		}, time.Minute, time.Second).Should(Succeed())
 
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)

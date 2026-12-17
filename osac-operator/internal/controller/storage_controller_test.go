@@ -590,6 +590,59 @@ var _ = Describe("Storage Controller", func() {
 			Expect(cond).To(BeNil())
 		})
 
+		It("cleans up deleting ClusterOrders without provisioning when the Tenant is marked deleting", func() {
+			name := "storage-test-tenant-deleting"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			tenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			tenant.Annotations = map[string]string{tenantDeletingAnnotation: "true"}
+			Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
+
+			order := newClusterOrder(name+"-co", testNamespace, map[string]string{osacTenantKey: name})
+			controllerutil.AddFinalizer(order, clusterStorageFinalizer)
+			Expect(k8sClient.Create(ctx, order)).To(Succeed())
+			tenant.Status.ClusterStorage = []v1alpha1.ClusterStorageStatus{{ClusterName: order.Name, Ready: true}}
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, order)).To(Succeed())
+
+			provider := &mockProvisioningProvider{
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					Fail("offboarding must not start storage provisioning")
+					return nil, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, provider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.BackendsClient = registeredBackendsClient(1)
+
+			Eventually(func(g Gomega) {
+				latest := &v1alpha1.Tenant{}
+				g.Expect(r.Client.Get(ctx, nn, latest)).To(Succeed())
+				g.Expect(latest.Annotations).To(HaveKeyWithValue(tenantDeletingAnnotation, "true"))
+				g.Expect(latest.Status.ClusterStorage).To(HaveLen(1))
+				pending := &v1alpha1.ClusterOrder{}
+				g.Expect(r.Client.Get(ctx, client.ObjectKeyFromObject(order), pending)).To(Succeed())
+				g.Expect(pending.DeletionTimestamp.IsZero()).To(BeFalse())
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			result, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeZero())
+
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(order), &v1alpha1.ClusterOrder{}))).To(BeTrue())
+			Expect(tenant.Status.ClusterStorage).To(BeEmpty())
+			Expect(tenant.Status.ProvisioningJobs).To(BeEmpty())
+			Expect(tenant.Status.StorageBackendJobs).To(BeEmpty())
+			Expect(tenant.Finalizers).NotTo(ContainElement(storageFinalizer))
+			Expect(tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)).To(BeNil())
+		})
+
 		It("should trigger backend provisioning when hub Secret is missing", func() {
 			name := "storage-test-no-secret"
 			createReadyTenantForStorage(ctx, name, testNamespace)

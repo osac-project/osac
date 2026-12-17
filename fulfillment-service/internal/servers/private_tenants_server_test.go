@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -294,6 +295,198 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(status.Message()).To(Equal(
 			"tenant 'my-tenant' cannot be deleted because it still has projects",
 		))
+	})
+
+	It("Accepts tenant deletion with break-glass and tenant-admin RoleBindings", func() {
+		createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:       "rb-tenant",
+					Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = suiteTx.Exec(ctx, `
+			insert into role_bindings (id, name, tenant, project, data)
+			values ('rb-break-glass-id', 'osac-break-glass-test', $1, ''::ltree, '{}'),
+			       ('rb-admin-id', 'tenant-admin', $1, ''::ltree, '{}')
+		`, createResponse.GetObject().GetId())
+		Expect(err).ToNot(HaveOccurred())
+		_, err = suiteTx.Exec(ctx, `insert into virtual_networks (id, name, tenant, labels, data)
+			values ('rb-default-vn', 'default', $1, '{"osac.openshift.io/default":"true"}', '{}')`, createResponse.GetObject().GetId())
+		Expect(err).NotTo(HaveOccurred())
+
+		deleted, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+			Id: createResponse.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+		Expect(deleted.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
+	})
+
+	DescribeTable("Cannot delete a tenant with a manual project dependency, and qualifies the blocker name",
+		func(insert, id, name, kind string) {
+			const tenant = "catalog-tenant"
+			createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{Name: tenant}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = suiteTx.Exec(ctx, `
+				insert into projects (id, name, tenant, project, data)
+				values ('catalog-team-project', 'team', $1, ''::ltree, '{}')
+			`, tenant)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, insert, id, name, tenant, "root-"+id)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+				Id: createResponse.GetObject().GetId(),
+			}.Build())
+			status, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
+			Expect(status.Message()).To(ContainSubstring(fmt.Sprintf("2 %s resource(s)", kind)))
+			Expect(status.Message()).To(ContainSubstring("including 'team/" + name + "'"))
+		},
+		Entry("compute",
+			`insert into compute_instance_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"cic-blocker-id", "vm-delete", "ComputeInstanceCatalogItem"),
+		Entry("bare metal",
+			`insert into bare_metal_instance_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"bmic-blocker-id", "bmaas-fedora", "BareMetalInstanceCatalogItem"),
+		Entry("cluster",
+			`insert into cluster_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"ccic-blocker-id", "cluster-small", "ClusterCatalogItem"),
+		Entry("disk image",
+			`insert into disk_images (id, name, tenant, project, labels, data)
+			 values ($1, $2, $3, 'team', '{"osac.openshift.io/default":"true"}', '{}'), ($4, 'other-image', $3, ''::ltree, '{}', '{}')`,
+			"image-blocker-id", "fedora", "DiskImage"),
+		Entry("volume",
+			`insert into volumes (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, 'other-volume', $3, ''::ltree, '{}')`,
+			"data-blocker-id", "data", "Volume"),
+	)
+
+	DescribeTable("serializes catalog create and parent delete", func(specCtx SpecContext, parent string, deleteFirst bool) {
+		const tenant = "catalog-race-tenant"
+		_, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: tenant, Finalizers: []string{finalizers.TenantLifecycle}}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		projectName, projectID := "", ""
+		if parent == "project" {
+			projectName = "team"
+			project, err := projectsServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{Object: privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{Name: projectName, Tenant: tenant, Finalizers: []string{finalizers.Controller}}.Build(),
+				Spec:     privatev1.ProjectSpec_builder{Title: "Team"}.Build(),
+			}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			projectID = project.GetObject().GetId()
+		}
+		const template = "catalog-race-template"
+		Expect(seedComputeCatalogItemTemplate(ctx, auth.SharedTenant, "", template)).To(Succeed())
+		catalog, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		raceCtx, cancel := context.WithTimeout(auth.ContextWithSubject(specCtx, auth.SubjectFromContext(ctx)), 30*time.Second)
+		defer cancel()
+		commitSuiteTxFixtures()
+		createItem := func(requestCtx context.Context) (string, error) {
+			response, err := catalog.Create(requestCtx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "offering", Tenant: tenant, Project: projectName}.Build(),
+					Title:    "Offering",
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				}.Build(),
+			}.Build())
+			return response.GetObject().GetId(), err
+		}
+		deleteParent := func(requestCtx context.Context) (string, error) {
+			if parent == "project" {
+				response, err := projectsServer.Delete(requestCtx, privatev1.ProjectsDeleteRequest_builder{Id: projectID}.Build())
+				return response.GetObject().GetId(), err
+			}
+			response, err := tenantsServer.Delete(requestCtx, privatev1.TenantsDeleteRequest_builder{Id: tenant}.Build())
+			return response.GetObject().GetId(), err
+		}
+		first, second := createItem, deleteParent
+		blocker := "ComputeInstanceCatalogItem"
+		if deleteFirst {
+			first, second = deleteParent, createItem
+			blocker = "tenant '" + tenant + "' is being deleted"
+			if parent == "project" {
+				blocker = "project '" + tenant + "/" + projectName + "' is being deleted"
+			}
+		}
+		var waiter concurrentRequest
+		id, err := database.WithNewTx(database.TxManagerIntoContext(raceCtx, tm), func(firstCtx context.Context) (string, error) {
+			id, err := first(firstCtx)
+			if err != nil {
+				return "", err
+			}
+			tx, err := database.TxFromContext(firstCtx)
+			Expect(err).NotTo(HaveOccurred())
+			var pid int
+			Expect(tx.QueryRow(firstCtx, `select pg_backend_pid()`).Scan(&pid)).To(Succeed())
+			waiter = startConcurrentRequest(raceCtx, second)
+			waitForPostgresBlocker(raceCtx, receiveConcurrentPID(raceCtx, waiter), pid, "%"+parent+"s%")
+			return id, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).NotTo(BeEmpty())
+		result := receiveConcurrentResult(raceCtx, waiter)
+		Expect(grpcstatus.Code(result.err)).To(Equal(grpccodes.FailedPrecondition))
+		Expect(grpcstatus.Convert(result.err).Message()).To(ContainSubstring(blocker))
+	},
+		Entry("catalog create before tenant delete", "tenant", false),
+		Entry("tenant delete before catalog create", "tenant", true),
+		Entry("catalog create before project delete", "project", false),
+		Entry("project delete before catalog create", "project", true),
+	)
+
+	It("Does not count blockers that belong to another tenant", func() {
+		created, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: "scope-tenant"}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Remove the default project, so only the tenant row itself is left:
+		listProjectsResponse, err := projectsServer.List(
+			ctx,
+			privatev1.ProjectsListRequest_builder{
+				Filter: new("this.metadata.tenant == 'scope-tenant' && this.metadata.name == ''"),
+			}.Build(),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(listProjectsResponse.GetItems()).To(HaveLen(1))
+		_, err = projectsServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+			Id: listProjectsResponse.GetItems()[0].GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Blockers that belong to a different tenant must not be counted:
+		_, err = suiteTx.Exec(ctx, `
+			insert into compute_instance_catalog_items (id, name, tenant, project, data)
+			values ($1, $2, $3, ''::ltree, '{}')
+		`, "foreign-cic-id", "foreign-cic-name", testTenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("Can delete a tenant that still has projects, and finalizers", func() {

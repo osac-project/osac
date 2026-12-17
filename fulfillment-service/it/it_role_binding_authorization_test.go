@@ -252,6 +252,7 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		Expect(bootstrapUser.GetStatus().GetKeycloakUserId()).To(Equal(keycloakUserID))
 		bootstrapUserID := bootstrapUser.GetId()
 		DeferCleanup(func(cleanupCtx context.Context) {
+			removeAdminsMembership(cleanupCtx)
 			_, err := usersClient.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: bootstrapUserID}.Build())
 			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
 			Eventually(func(g Gomega) {

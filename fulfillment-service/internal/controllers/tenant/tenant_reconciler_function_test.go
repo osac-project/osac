@@ -316,6 +316,86 @@ var _ = Describe("IDP Sync", func() {
 		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
+	It("waits for the break-glass binding to synchronize before marking the tenant synced", func() {
+		tenants := &readinessTenantsClient{}
+		var binding *privatev1.RoleBinding
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{onCreate: func(created *privatev1.RoleBinding) {
+			created.SetStatus(privatev1.RoleBindingStatus_builder{State: privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING}.Build())
+			binding = proto.Clone(created).(*privatev1.RoleBinding)
+		}}
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+		}.Build()
+		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
+		mockClient.EXPECT().CreateUser(gomock.Any(), "test-org", gomock.Any()).Return(&idp.User{ID: "keycloak-id"}, nil)
+
+		err := reconciler.Run(ctx, tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.Is(err, errBreakGlassBindingNotReady)).To(BeTrue())
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(breakGlassBindingRetryTimeout))
+		Expect(tenants.updates).To(HaveLen(1))
+		pending := tenants.updates[0].GetObject()
+		Expect(pending.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(pending.GetStatus().GetIdpTenantName()).To(Equal("test-org"))
+		Expect(pending.GetStatus().GetBreakGlassUserId()).To(Equal("keycloak-id"))
+		Expect(pending.GetSpec().GetBreakGlassCredentialsSecret().GetId()).To(Equal("test-break-glass-secret"))
+
+		reconciler.usersClient = testBreakGlassUsersClient{existing: privatev1.User_builder{
+			Id:       "break-glass-user",
+			Metadata: privatev1.Metadata_builder{Tenant: "test-org"}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: "test-org-osac-break-glass", Enabled: true}.Build(),
+			Status:   privatev1.UserStatus_builder{KeycloakUserId: "keycloak-id"}.Build(),
+		}.Build()}
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{existing: binding}
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		binding.GetStatus().SetUsers([]*privatev1.UserReference{privatev1.UserReference_builder{Id: "another-user"}.Build()})
+		Expect(errors.Is(reconciler.Run(ctx, pending), errBreakGlassBindingNotReady)).To(BeTrue())
+		Expect(tenants.updates).To(HaveLen(1))
+
+		binding.GetStatus().SetUsers(binding.GetSpec().GetUsers())
+		Expect(reconciler.Run(ctx, pending)).To(Succeed())
+		Expect(tenants.updates).To(HaveLen(2))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetMessage()).To(BeEmpty())
+	})
+
+	It("reports a failed break-glass binding without marking the tenant synced", func() {
+		tenants := &readinessTenantsClient{}
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.roleBindingsClient = testBreakGlassBindingsClient{onCreate: func(binding *privatev1.RoleBinding) {
+			binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
+		}}
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State: privatev1.TenantState_TENANT_STATE_PENDING, IdpTenantName: "test-org", BreakGlassUserId: "keycloak-id",
+			}.Build(),
+		}.Build()
+
+		err := reconciler.Run(ctx, tenant)
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.Is(err, errBreakGlassBindingFailed)).To(BeTrue())
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(tenants.updates).To(HaveLen(1))
+		Expect(tenants.updates[0].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(tenants.updates[0].GetObject().GetStatus().GetMessage()).To(Equal("Break-glass RoleBinding reconciliation failed"))
+	})
+
 	DescribeTable("does not provision projects for built-in tenants",
 		func(name string) {
 			reconciler.systemProjectCreator = NewMockProjectsClient(ctrl)
@@ -1687,6 +1767,7 @@ var _ = Describe("Deletion", func() {
 				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
 				IdpTenantName:    "test-org",
 				BreakGlassUserId: "user-123",
+				Message:          new("2 project(s) pending deletion"),
 			}.Build(),
 		}.Build()
 
@@ -1712,6 +1793,7 @@ var _ = Describe("Deletion", func() {
 		retryable, ok := err.(interface{ RequeueAfter() time.Duration })
 		Expect(ok).To(BeTrue(), "pending project deletion must trigger a tenant retry")
 		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(tenant.GetStatus().GetMessage()).To(Equal("2 project(s) pending deletion"))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
@@ -1841,6 +1923,11 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 				Name:   "team-a",
 				Tenant: "test-org",
 			}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State: privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED,
+				Message: new("object cannot be deleted because it is still referenced by " +
+					"ComputeInstanceCatalogItem resources; delete them first"),
+			}.Build(),
 		}.Build()
 
 		gomock.InOrder(
@@ -1871,6 +1958,73 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 		err := t.delete(ctx)
 		Expect(err).To(MatchError(ContainSubstring("tenant projects are still pending deletion")))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
+		Expect(t.deletionStatusChanged).To(BeTrue())
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("2 project(s) pending deletion"))
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("project 'test-org/team-a'"))
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+	})
+
+	It("persists a project deletion failure ahead of a parent waiting for children", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-root-persist",
+			Metadata: privatev1.Metadata_builder{
+				Name:              "test-org",
+				Finalizers:        []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				DeletionTimestamp: timestamppb.Now(),
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State:         privatev1.TenantState_TENANT_STATE_SYNCED,
+				IdpTenantName: "test-org",
+			}.Build(),
+		}.Build()
+		rootProject := privatev1.Project_builder{
+			Id:       "root-proj-id",
+			Metadata: privatev1.Metadata_builder{Name: "", Tenant: "test-org"}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State:   privatev1.ProjectState_PROJECT_STATE_DELETING,
+				Message: new("Waiting for 1 child project(s) to be deleted."),
+			}.Build(),
+		}.Build()
+		teamProject := privatev1.Project_builder{
+			Id:       "team-proj-id",
+			Metadata: privatev1.Metadata_builder{Name: "team-a", Tenant: "test-org"}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State: privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED,
+				Message: new("object cannot be deleted because it is still referenced by " +
+					"ComputeInstanceCatalogItem resources; delete them first"),
+			}.Build(),
+		}.Build()
+
+		mockProjectsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			Return(privatev1.ProjectsListResponse_builder{
+				Items: []*privatev1.Project{rootProject, teamProject},
+				Size:  2,
+				Total: 2,
+			}.Build(), nil)
+		mockProjectsClient.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(privatev1.ProjectsDeleteResponse_builder{}.Build(), nil).
+			Times(2)
+
+		var updates []*privatev1.TenantsUpdateRequest
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.tenantsClient = finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (
+			*privatev1.TenantsUpdateResponse, error) {
+			updates = append(updates, proto.Clone(req).(*privatev1.TenantsUpdateRequest))
+			return privatev1.TenantsUpdateResponse_builder{Object: req.GetObject()}.Build(), nil
+		}}
+
+		err := reconciler.Run(ctx, tenant)
+		Expect(err).To(MatchError(ContainSubstring("tenant projects are still pending deletion")))
+
+		Expect(updates).To(HaveLen(1))
+		Expect(updates[0].GetLock()).To(BeTrue())
+		Expect(updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.message"))
+		Expect(updates[0].GetObject().GetStatus().GetMessage()).
+			To(ContainSubstring("project 'test-org/team-a'"))
+		Expect(updates[0].GetObject().GetStatus().GetMessage()).
+			To(ContainSubstring("ComputeInstanceCatalogItem"))
 	})
 
 	It("should signal a project that already has a deletion timestamp", func() {
@@ -2933,12 +3087,19 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 		Expect(tenant.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.TenantLifecycle))
 	})
 
-	It("blocks deletion when vault namespace deletion fails", func() {
+	DescribeTable("retains the finalizer and persists only project message cleanup when Vault deletion fails", func(message string, shouldClear bool) {
+		var updateMask []string
 		reconciler := &function{
 			logger:         logger,
 			projectsClient: mockProjectsClient,
 			idpManager:     idpManager,
 			vaultLifecycle: mockVaultClient,
+			maskCalculator: masks.NewCalculator().Build(),
+			tenantsClient: finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (*privatev1.TenantsUpdateResponse, error) {
+				updateMask = req.GetUpdateMask().GetPaths()
+				Expect(req.GetObject().GetStatus().HasMessage()).To(BeFalse())
+				return &privatev1.TenantsUpdateResponse{}, nil
+			}},
 		}
 
 		tenant := privatev1.Tenant_builder{
@@ -2951,6 +3112,7 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 			Status: privatev1.TenantStatus_builder{
 				State:         privatev1.TenantState_TENANT_STATE_SYNCED,
 				IdpTenantName: "vault-fail-org",
+				Message:       &message,
 			}.Build(),
 		}.Build()
 
@@ -2963,12 +3125,21 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 			DeleteTenantNamespace(gomock.Any(), "vault-fail-org").
 			Return(fmt.Errorf("vault unavailable"))
 
-		t := &task{r: reconciler, tenant: tenant}
-		err := t.delete(ctx)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("failed to delete vault namespace"))
+		err := reconciler.Run(ctx, tenant)
+		Expect(err).To(MatchError(ContainSubstring("failed to delete vault namespace")))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
-	})
+		if shouldClear {
+			Expect(updateMask).To(ConsistOf("status.message"))
+		} else {
+			Expect(updateMask).To(BeEmpty())
+			Expect(tenant.GetStatus().GetMessage()).To(Equal(message))
+		}
+	},
+		Entry("pending project count", "1 project(s) pending deletion", true),
+		Entry("named blocker", "2 project(s) pending deletion; first blocker: project 'vault-fail-org/team': blocked", true),
+		Entry("suffix without a numeric count", "blocked project(s) pending deletion", true),
+		Entry("unrelated status", "Failed to sync tenant to hub 'test-hub'", false),
+	)
 
 	It("performs idempotent vault deletion even when namespace was never provisioned", func() {
 		reconciler := &function{
@@ -3152,6 +3323,10 @@ type testBreakGlassBindingsClient struct {
 
 func (c testBreakGlassBindingsClient) Create(_ context.Context, request *privatev1.RoleBindingsCreateRequest, _ ...grpc.CallOption) (*privatev1.RoleBindingsCreateResponse, error) {
 	binding := request.GetObject()
+	binding.SetStatus(privatev1.RoleBindingStatus_builder{
+		State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
+		Users: binding.GetSpec().GetUsers(),
+	}.Build())
 	if c.onCreate != nil {
 		c.onCreate(binding)
 	}
@@ -3229,6 +3404,10 @@ var _ = Describe("Break-glass RoleBinding provisioning", func() {
 			Metadata: metadata,
 			Spec: privatev1.RoleBindingSpec_builder{
 				Role:  privatev1.RoleReference_builder{Name: "tenant-idp-manager", Tenant: "shared"}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-id"}.Build()},
+			}.Build(),
+			Status: privatev1.RoleBindingStatus_builder{
+				State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
 				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-id"}.Build()},
 			}.Build(),
 		}.Build()

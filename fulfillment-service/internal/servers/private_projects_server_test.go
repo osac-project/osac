@@ -341,6 +341,44 @@ var _ = Describe("Private projects server", func() {
 		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 	})
 
+	It("Names the catalog item that blocks deleting a project", func() {
+		createResp, err := privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+			Object: privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   "blocked-project",
+					Tenant: "my-tenant",
+				}.Build(),
+				Spec: privatev1.ProjectSpec_builder{
+					Title: "Blocked Project",
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = suiteTx.Exec(ctx, `
+			insert into compute_instance_catalog_items (id, name, tenant, project, data)
+			values ('blocking-item', 'vm-delete', 'my-tenant', 'blocked-project', '{}')
+		`)
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+			Id: createResp.GetObject().GetId(),
+		}.Build())
+		Expect(err).To(HaveOccurred())
+		status, ok := grpcstatus.FromError(err)
+		Expect(ok).To(BeTrue())
+		Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
+		Expect(status.Message()).To(ContainSubstring("still referenced by"))
+		Expect(status.Message()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+		Expect(status.Message()).To(ContainSubstring("blocked-project/vm-delete"))
+
+		getResp, err := privateServer.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			Id: createResp.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(getResp.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+	})
+
 	It("Deletes the project's quota outbox rows with the accepted delete", func() {
 		// Create a project:
 		createResp, err := privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{

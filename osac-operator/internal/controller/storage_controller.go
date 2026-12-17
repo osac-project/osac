@@ -66,6 +66,9 @@ const (
 	storageControllerName                  = "storage-controller"
 	cspManagedTenantValue                  = "csp-managed"
 	tenantReasonVASTNFSPreparationNotReady = "VASTNFSPreparationNotReady"
+	// tenantDeletingAnnotation is set by the fulfillment service as soon as a Tenant delete is
+	// accepted, while its projects are still being archived.
+	tenantDeletingAnnotation = "osac.openshift.io/tenant-deleting"
 )
 
 // StorageBackendsClient is a narrow subset of the generated privatev1.StorageBackendsClient
@@ -418,7 +421,8 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 
 	log.Info("handling storage update for Tenant", "name", tenantName)
 
-	if !controllerutil.ContainsFinalizer(tenant, storageFinalizer) {
+	offboarding := tenant.Annotations[tenantDeletingAnnotation] == "true"
+	if !offboarding && !controllerutil.ContainsFinalizer(tenant, storageFinalizer) {
 		controllerutil.AddFinalizer(tenant, storageFinalizer)
 		if err := r.Update(ctx, tenant); err != nil {
 			return ctrl.Result{}, err
@@ -443,7 +447,7 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	// be removed immediately. When no ClusterStorageProvider is configured,
 	// the finalizer is also removed without attempting AAP cleanup (OSAC-4340).
 	caasDelResult, caasDelErr := r.handleCaaSDelete(ctx, tenant, false)
-	if caasDelErr != nil || caasDelResult.RequeueAfter > 0 {
+	if offboarding || caasDelErr != nil || caasDelResult.RequeueAfter > 0 {
 		return caasDelResult, caasDelErr
 	}
 

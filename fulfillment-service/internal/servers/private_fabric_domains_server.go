@@ -145,9 +145,6 @@ func (s *PrivateFabricDomainsServer) Create(ctx context.Context, request *privat
 	var response *privatev1.FabricDomainsCreateResponse
 	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.FabricDomain, object *privatev1.FabricDomain) error {
-			if err := lockTenantForCreate(ctx, object.GetMetadata().GetTenant()); err != nil {
-				return err
-			}
 			// Tenant assignment precedes relationship validation, including for administrators.
 			if err := s.validateFabricDomain(ctx, object); err != nil {
 				return err

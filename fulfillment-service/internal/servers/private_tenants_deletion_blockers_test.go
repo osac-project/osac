@@ -145,7 +145,14 @@ var _ = Describe("Tenant archive dependency blockers", func() {
 			account, err := createAccount(ctx, tenant)
 			Expect(err).NotTo(HaveOccurred())
 			if withFinalizer {
-				_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: tenant}.Build())
+				err = suiteTx.Savepoint(ctx, func(requestCtx context.Context) error {
+					_, deleteErr := tenants.Delete(requestCtx, privatev1.TenantsDeleteRequest_builder{Id: tenant}.Build())
+					return deleteErr
+				})
+				Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+				Expect(status.Convert(err).Message()).To(ContainSubstring(account))
+				By("modeling a tenant whose deletion was accepted before the preflight existed")
+				_, err = tenants.dao.Delete().SetId(tenant).Do(ctx)
 				Expect(err).NotTo(HaveOccurred())
 			}
 			tx, err := database.TxFromContext(ctx)

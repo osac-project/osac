@@ -310,9 +310,6 @@ func (s *PrivateComputeInstancesServer) Get(ctx context.Context,
 func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *privatev1.ComputeInstancesCreateRequest) (response *privatev1.ComputeInstancesCreateResponse, err error) {
 	var warnings []string
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _ *privatev1.ComputeInstance, candidate *privatev1.ComputeInstance) error {
-		if err := lockTenantForCreate(ctx, candidate.GetMetadata().GetTenant()); err != nil {
-			return err
-		}
 		warnings, err = s.prepareCreate(ctx, candidate)
 		if err == nil && candidate.GetSpec().GetAutoExternalIpAttachment() {
 			ensureComputeInstanceFinalizer(candidate, finalizers.Controller)

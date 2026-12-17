@@ -160,6 +160,63 @@ var _ = Describe("ConvertDAOErrorToGRPC", func() {
 			Expect(grpcstatus.Code(result)).To(Equal(grpccodes.FailedPrecondition))
 			Expect(result.Error()).To(ContainSubstring("still referenced"))
 		})
+
+		It("names the blocking kind for a known referencing table", func() {
+			err := &dao.ErrInUse{
+				Reason: "object cannot be deleted because it is still referenced by other objects",
+				Table:  "compute_instance_catalog_items",
+			}
+			result := ConvertDAOErrorToGRPC(err, "delete", "test-id")
+			Expect(grpcstatus.Code(result)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(result.Error()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+			Expect(result.Error()).To(ContainSubstring("still referenced by"))
+		})
+
+		It("names the blocking kind for every catalog kind", func() {
+			for table, kind := range map[string]string{
+				"role_bindings":                     "RoleBinding",
+				"compute_instance_catalog_items":    "ComputeInstanceCatalogItem",
+				"bare_metal_instance_catalog_items": "BareMetalInstanceCatalogItem",
+				"cluster_catalog_items":             "ClusterCatalogItem",
+			} {
+				result := ConvertDAOErrorToGRPC(&dao.ErrInUse{Table: table}, "delete", "test-id")
+				Expect(result.Error()).To(ContainSubstring(kind), "table %s", table)
+			}
+		})
+
+		It("names the blocking kind for the other project-scoped kinds", func() {
+			for table, kind := range map[string]string{
+				"compute_instances": "ComputeInstance",
+				"disk_images":       "DiskImage",
+				"volumes":           "Volume",
+				"virtual_networks":  "VirtualNetwork",
+				"subnets":           "Subnet",
+				"security_groups":   "SecurityGroup",
+				"nat_gateways":      "NATGateway",
+				"external_ips":      "ExternalIP",
+			} {
+				result := ConvertDAOErrorToGRPC(&dao.ErrInUse{Table: table}, "delete", "test-id")
+				Expect(result.Error()).To(ContainSubstring(kind), "table %s", table)
+			}
+		})
+
+		It("humanizes a table that is not in the known kind list", func() {
+			err := &dao.ErrInUse{
+				Reason: "object cannot be deleted because it is still referenced by other objects",
+				Table:  "some_future_table",
+			}
+			result := ConvertDAOErrorToGRPC(err, "delete", "test-id")
+			Expect(result.Error()).To(ContainSubstring("some future table"))
+			Expect(result.Error()).ToNot(ContainSubstring("some_future_table"))
+		})
+
+		It("keeps the generic message when the error names no table", func() {
+			err := &dao.ErrInUse{
+				Reason: "object cannot be deleted because it is still referenced by other objects",
+			}
+			result := ConvertDAOErrorToGRPC(err, "delete", "test-id")
+			Expect(result.Error()).To(ContainSubstring("other objects"))
+		})
 	})
 
 	Context("with metering source contract errors", func() {

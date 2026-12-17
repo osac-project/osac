@@ -1734,9 +1734,27 @@ address plan, for example to enable CaaS on a plan without `lbVip`: once the
 **Procedure**
 
 1. Delete every workload, then every networking resource that is not a tenant
-   default, then every Tenant, which deletes its defaults. The reserved tenants
-   `system` and `shared` have no defaults; keep them. Each delete runs the
-   recorded managers' tasks, so the image must still hold the recorded roles.
+   default, then tenant-owned disk images, volumes, and catalog items
+   (`ComputeInstanceCatalogItem`, `BareMetalInstanceCatalogItem`,
+   `ClusterCatalogItem`). Then delete each customer Tenant. Tenant deletion
+   removes its RoleBindings and default networking. Keep the reserved `system`
+   and `shared` tenants and their shared resources. Back up any volume data
+   you need to keep before deleting the volume. A Tenant delete
+   that is still blocked names the kind and the first blocking object, for example:
+
+   ```console
+   cannot delete tenant 'souvik': 1 ComputeInstanceCatalogItem resource(s) still exist (including '<root>/vm-delete', id 'vm-offering')
+   ```
+
+   Catalog blockers use `project/name`, where `<root>` is the tenant's root
+   project. Remove the named resource and repeat the delete. This removal is
+   permanent: a Tenant delete neither restores nor recreates catalog items, so
+   step 5 recreates them after the Tenants exist again. While a Tenant waits
+   for its projects to be archived, its status message shows a project deletion
+   failure before ordinary progress. The hub controller attempts to set the
+   `osac.openshift.io/tenant-deleting` annotation on the Tenant's resource on
+   each hub. Each delete runs the recorded managers' tasks, so the image must
+   still hold the recorded roles.
 2. Delete every ExternalIPPool, then the `NetworkClass`, with the variables,
    including `CURL_CA_ARGS`, from
    [Section 4.4.6](#446-checking-the-networkclass). If `CA_FILE` changed since

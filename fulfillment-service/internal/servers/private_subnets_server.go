@@ -149,9 +149,6 @@ func (s *PrivateSubnetsServer) Create(ctx context.Context,
 	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, subnet *privatev1.Subnet) error {
-			if err := lockTenantForCreate(ctx, subnet.GetMetadata().GetTenant()); err != nil {
-				return err
-			}
 			if err := validateReservedCreate(ctx, subnet.GetMetadata(), ""); err != nil {
 				return err
 			}

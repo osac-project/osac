@@ -301,14 +301,6 @@ func clearMessagePath(message protoreflect.Message, path string) {
 	}
 }
 
-// lockTenantForCreate locks the Tenant record of a create, so a create and the Tenant delete never both succeed, and
-// rejects creates in a Tenant that is being deleted. Tenants without a record (system, shared) aren't locked. The lock
-// is FOR NO KEY UPDATE, the mode the quota check's tenant lock takes, so a create that already holds it through the
-// check never waits on itself.
-func lockTenantForCreate(ctx context.Context, tenant string) error {
-	return lockTenantRow(ctx, nil, tenant)
-}
-
 // lockNetworkClass finds the deployment NetworkClass, including one being deleted, and locks its record: exclusively
 // when exclusive is true, shared otherwise. It returns nil when there is no NetworkClass.
 func lockNetworkClass(ctx context.Context, networkClassDao *dao.GenericDAO[*privatev1.NetworkClass],
@@ -425,4 +417,35 @@ func countRecords[O dao.Object](ctx context.Context, objectDao *dao.GenericDAO[O
 		count = len(response.GetItems())
 	}
 	return count, response.GetItems()[0].GetId(), nil
+}
+
+// countRecordsByQualifiedName counts matching records and returns the first one's project-qualified name, or its ID
+// if it has no name. The caller supplies the tenant scope.
+func countRecordsByQualifiedName[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], filter string) (int,
+	string, error) {
+	request := objectDao.List().SetLimit(1)
+	if filter != "" {
+		request.SetFilter(filter)
+	}
+	response, err := request.Do(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	if len(response.GetItems()) == 0 {
+		return 0, "", nil
+	}
+	count := int(response.GetTotal())
+	if count < 1 {
+		count = len(response.GetItems())
+	}
+	first := response.GetItems()[0]
+	metadata := first.GetMetadata()
+	if metadata.GetName() == "" {
+		return count, first.GetId(), nil
+	}
+	project := metadata.GetProject()
+	if project == "" {
+		project = "<root>"
+	}
+	return count, project + "/" + metadata.GetName(), nil
 }

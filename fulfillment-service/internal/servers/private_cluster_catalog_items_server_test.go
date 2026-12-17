@@ -250,6 +250,21 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 		})
 
+		It("Rejects creating a cluster catalog item in a deleting tenant", func() {
+			_, err := suiteTx.Exec(ctx, `update tenants set deletion_timestamp = now() where id = $1`, testTenant)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "cluster-offering"}.Build(),
+					Title:    "Cluster offering",
+					Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(fmt.Sprintf("tenant '%s' is being deleted", testTenant)))
+		})
+
 		It("Creates object", func() {
 			response, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
 				Object: privatev1.ClusterCatalogItem_builder{

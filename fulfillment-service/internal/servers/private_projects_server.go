@@ -51,6 +51,9 @@ type PrivateProjectsServer struct {
 	controllerOAuthIssuer string
 	generic               *GenericServer[*privatev1.Project]
 	dao                   *dao.GenericDAO[*privatev1.Project]
+	computeCatalogItems   *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
+	bareMetalCatalogItems *dao.GenericDAO[*privatev1.BareMetalInstanceCatalogItem]
+	clusterCatalogItems   *dao.GenericDAO[*privatev1.ClusterCatalogItem]
 }
 
 // NewPrivateProjectsServer creates a new builder for the private projects server.
@@ -121,6 +124,21 @@ func (b *PrivateProjectsServerBuilder) Build() (result *PrivateProjectsServer, e
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		Build()
+	if err != nil {
+		return
+	}
+
+	// The catalog items of a project are tenant-owned and not cascade-deleted. Read them with
+	// total visibility, so a project delete can name the item that blocks its archival.
+	s.computeCatalogItems, err = newGuardDAO[*privatev1.ComputeInstanceCatalogItem](b.logger)
+	if err != nil {
+		return
+	}
+	s.bareMetalCatalogItems, err = newGuardDAO[*privatev1.BareMetalInstanceCatalogItem](b.logger)
+	if err != nil {
+		return
+	}
+	s.clusterCatalogItems, err = newGuardDAO[*privatev1.ClusterCatalogItem](b.logger)
 	if err != nil {
 		return
 	}
@@ -285,10 +303,15 @@ func (s *PrivateProjectsServer) Update(ctx context.Context,
 
 func (s *PrivateProjectsServer) Delete(ctx context.Context,
 	request *privatev1.ProjectsDeleteRequest) (response *privatev1.ProjectsDeleteResponse, err error) {
-	// The project's unsent quota warnings reference the project with a foreign key and have
-	// no API of their own. Remove them here, when the deletion is accepted, so they cannot
-	// block the final removal of the project row:
-	if err = s.deleteQuotaOutbox(ctx, request.GetId()); err != nil {
+	project, err := s.dao.Get().SetId(request.GetId()).SetLock(true).Do(ctx)
+	if err != nil {
+		return nil, ConvertDAOErrorToGRPC(err, "get", request.GetId())
+	}
+	metadata := project.GetObject().GetMetadata()
+	if err = s.rejectDeleteWhileCatalogItemsExist(ctx, metadata); err != nil {
+		return
+	}
+	if err = s.deleteQuotaOutbox(ctx, metadata); err != nil {
 		return
 	}
 
@@ -300,17 +323,48 @@ func (s *PrivateProjectsServer) Delete(ctx context.Context,
 	return
 }
 
+// rejectDeleteWhileCatalogItemsExist names the tenant-owned catalog item that blocks archiving this project. Catalog
+// items are not cascade-deleted, so the project cannot be archived while one exists. The message keeps "still
+// referenced by", which the project reconciler uses to persist the failure and retry after the item is removed.
+func (s *PrivateProjectsServer) rejectDeleteWhileCatalogItemsExist(ctx context.Context, metadata *privatev1.Metadata) error {
+	tenant, project := metadata.GetTenant(), metadata.GetName()
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.project == %q", tenant, project)
+	checks := []struct {
+		kind  string
+		count func() (int, string, error)
+	}{
+		{"ComputeInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.computeCatalogItems, filter)
+		}},
+		{"BareMetalInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.bareMetalCatalogItems, filter)
+		}},
+		{"ClusterCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.clusterCatalogItems, filter)
+		}},
+	}
+	for _, check := range checks {
+		count, firstBlocker, err := check.count()
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to check the catalog items of the project", slog.Any("error", err))
+			return grpcstatus.Errorf(grpccodes.Internal,
+				"failed to check the catalog items of project '%s'", project)
+		}
+		if count > 0 {
+			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+				"object cannot be deleted because it is still referenced by %d %s resource(s) "+
+					"(including '%s'); delete them first",
+				count, check.kind, firstBlocker)
+		}
+	}
+	return nil
+}
+
 // deleteQuotaOutbox removes the project's unsent quota warnings, the way the tenants server
 // removes a tenant's. The outbox rows reference the project with a foreign key and have no API
 // of their own, so they are removed in the Projects/Delete transaction: leaving them behind
 // would keep the project from being archived after its finalizers are gone.
-func (s *PrivateProjectsServer) deleteQuotaOutbox(ctx context.Context, id string) error {
-	getResponse, err := s.dao.Get().SetId(id).Do(ctx)
-	if err != nil {
-		// The generic Delete below refuses a missing project the same way:
-		return ConvertDAOErrorToGRPC(err, "get", id)
-	}
-	metadata := getResponse.GetObject().GetMetadata()
+func (s *PrivateProjectsServer) deleteQuotaOutbox(ctx context.Context, metadata *privatev1.Metadata) error {
 	return deleteQuotaOutboxRows(ctx, s.logger,
 		`delete from quota_outbox where tenant = $1 and project::text = $2`,
 		[]any{metadata.GetTenant(), metadata.GetName()},

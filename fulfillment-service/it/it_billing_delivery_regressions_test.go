@@ -323,7 +323,7 @@ var _ = Describe("Billing delivery regressions", Label("billing", "billing-confi
 		Expect(before.GetObject().GetMetadata().GetFinalizers()).To(BeEmpty())
 		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: tenant.GetId()}.Build())
 		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
-		Expect(err.Error()).To(ContainSubstring("still referenced by other objects"),
+		Expect(err.Error()).To(ContainSubstring("still referenced by ServiceAccount resources"),
 			"the pending account's tenant foreign key, not another guard, must block the deletion")
 		after, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenant.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())

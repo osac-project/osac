@@ -37,6 +37,16 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+func waitForHubTenantCount(ctx context.Context, id string, count int) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		var tenants osacv1alpha1.TenantList
+		err := tool.KubeClient().List(ctx, &tenants, crclient.InNamespace(hubNamespace), crclient.MatchingLabels{labels.TenantID: id})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(tenants.Items).To(HaveLen(count))
+	}).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
+}
+
 var _ = Describe("Tenant onboarding to hub", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
@@ -140,41 +150,19 @@ var _ = Describe("Tenant onboarding to hub", Label("area:core"), func() {
 		waitForTenantSynced(ctx, tenantsClient, id)
 
 		By("Verifying Tenant CR exists on the hub cluster")
-		kubeClient := tool.KubeClient()
-		tenantList := &osacv1alpha1.TenantList{}
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, tenantList, crclient.MatchingLabels{
-					labels.TenantID: id,
-				}, crclient.InNamespace(hubNamespace))
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(tenantList.Items).To(HaveLen(1))
-			},
-			time.Minute,
-			time.Second,
-		).Should(Succeed())
+		waitForHubTenantCount(ctx, id, 1)
 
 		By("Deleting the tenant")
 		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
 
 		By("Verifying Tenant CR is removed from the hub cluster")
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, tenantList, crclient.MatchingLabels{
-					labels.TenantID: id,
-				}, crclient.InNamespace(hubNamespace))
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(tenantList.Items).To(BeEmpty())
-			},
-			2*time.Minute,
-			time.Second,
-		).Should(Succeed())
+		waitForHubTenantCount(ctx, id, 0)
 
 		By("Verifying namespace is removed from the hub cluster")
 		Eventually(
 			func(g Gomega) {
 				ns := &corev1.Namespace{}
-				err := kubeClient.Get(ctx, crclient.ObjectKey{Name: name}, ns)
+				err := tool.KubeClient().Get(ctx, crclient.ObjectKey{Name: name}, ns)
 				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 			},
 			2*time.Minute,
@@ -382,6 +370,114 @@ var _ = Describe("Tenant deletion", Label("area:core"), func() {
 			2*time.Minute,
 			time.Second,
 		).Should(Succeed())
+	})
+
+	It("Names a tenant-owned catalog item, then finishes once it is removed", func(ctx context.Context) {
+		name := fmt.Sprintf("test-%s", uuid.New())
+
+		By(fmt.Sprintf("Creating tenant %q", name))
+		id := createTenant(ctx, tenantsClient, name)
+		By("Waiting for tenant to reach SYNCED state")
+		waitForTenantSynced(ctx, tenantsClient, id)
+
+		By("Creating a tenant-admin RoleBinding that the tenant delete must clean up")
+		userName := fmt.Sprintf("user-%s", uuid.New())
+		createdUser, err := usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
+			Object: privatev1.User_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   userName,
+					Tenant: name,
+				}.Build(),
+				Spec: privatev1.UserSpec_builder{
+					Username: userName,
+					Email:    userName + "@example.com",
+					Enabled:  true,
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		bindingsClient := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
+		_, err = bindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+			Object: privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("tenant-admin-%s", uuid.New()[:8]),
+					Tenant: name,
+				}.Build(),
+				Spec: privatev1.RoleBindingSpec_builder{
+					Role: privatev1.RoleReference_builder{Name: "tenant-admin", Tenant: "shared"}.Build(),
+					Users: []*privatev1.UserReference{
+						privatev1.UserReference_builder{Id: createdUser.GetObject().GetId()}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		By("Creating a tenant-owned catalog item")
+		templateID := createComputeInstanceTemplateFixture(ctx, nil, nil)
+		itemName := fmt.Sprintf("item-%s", uuid.New()[:8])
+		itemsClient := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn())
+		createdItem, err := itemsClient.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+			Object: privatev1.ComputeInstanceCatalogItem_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   itemName,
+					Tenant: name,
+				}.Build(),
+				Template: privatev1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		By("Verifying the Tenant CR exists before attempting deletion")
+		waitForHubTenantCount(ctx, id, 1)
+
+		By("Rejecting the tenant delete and naming the catalog item")
+		_, err = tenantsClient.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
+		status, ok := grpcstatus.FromError(err)
+		Expect(ok).To(BeTrue())
+		Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
+		Expect(status.Message()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+		Expect(status.Message()).To(ContainSubstring(itemName))
+
+		By("Leaving the tenant unmarked")
+		tenantAfter, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tenantAfter.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+
+		By("Removing the item and retrying without deleting the RoleBinding manually")
+		_, err = itemsClient.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
+			Id: createdItem.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tenantsClient.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		By("Waiting for the binding, projects and tenant to be gone")
+		listFilter := fmt.Sprintf("this.metadata.tenant == %q", name)
+		Eventually(
+			func(g Gomega) {
+				bindings, err := bindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{
+					Filter: &listFilter,
+				}.Build())
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(bindings.GetTotal()).To(BeZero())
+
+				projects, err := projectsClient.List(ctx, privatev1.ProjectsListRequest_builder{
+					Filter: &listFilter,
+				}.Build())
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(projects.GetTotal()).To(BeZero())
+
+				_, err = tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+				g.Expect(isGRPCCode(err, grpccodes.NotFound)).To(BeTrue())
+			},
+			3*time.Minute,
+			time.Second,
+		).Should(Succeed())
+
+		By("Verifying the retry removed the Tenant CR from the hub")
+		waitForHubTenantCount(ctx, id, 0)
 	})
 
 	It("Completes ProjectMembership cleanup when its user has a stale Keycloak ID", func(ctx context.Context) {

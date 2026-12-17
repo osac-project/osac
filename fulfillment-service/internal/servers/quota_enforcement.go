@@ -24,9 +24,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgerrcode"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
@@ -395,38 +392,13 @@ func lockTenantRowForCleanup(ctx context.Context, metrics *quotaMetrics, tenant 
 func lockTenantRowMode(
 	ctx context.Context, metrics *quotaMetrics, tenant string, refuseDeleting bool,
 ) error {
-	if tenant == "" || tenant == auth.SystemTenant || tenant == auth.SharedTenant {
+	if tenant == "" || tenant == auth.SharedTenant || tenant == auth.SystemTenant {
 		return nil
 	}
-	tx, err := database.TxFromContext(ctx)
-	if err != nil {
-		return err
-	}
-	lockStart := time.Now()
-	var deleting bool
-	err = tx.QueryRow(ctx,
-		`select deletion_timestamp <> 'epoch' from tenants where id = $1 for no key update`, tenant,
-	).Scan(&deleting)
-	metrics.observeLockWait(time.Since(lockStart))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == pgerrcode.DeadlockDetected ||
-			pgErr.Code == pgerrcode.LockNotAvailable) {
-			return grpcstatus.Error(grpccodes.Aborted, "concurrent modification detected, please retry")
-		}
-		// The caller's context, not the request, ended: a canceled or timed out client sees
-		// the cancellation, not an Internal failure:
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return grpcstatus.FromContextError(err).Err()
-		}
-		return grpcstatus.Errorf(grpccodes.Internal, "failed to lock tenant '%s'", tenant)
-	}
-	if deleting && refuseDeleting {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' is being deleted", tenant)
-	}
-	return nil
+	start := time.Now()
+	err := lockTenantRowClause(ctx, tenant, "for no key update", refuseDeleting)
+	metrics.observeLockWait(time.Since(start))
+	return err
 }
 
 // lockTenant locks the request's tenant's row.

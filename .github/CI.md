@@ -223,7 +223,8 @@ request in osac-test-infra runs no E2E suite.
 
 The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
 public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
-maintainer or writer for that repository. Use a repository-scoped writer where available. CI pulls anonymously.
+maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
+CI pulls anonymously.
 
 Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
 for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
@@ -242,19 +243,17 @@ skopeo copy --all --preserve-digests --src-no-creds \
   "docker://docker.io/kindest/node@$digest" "docker://$mirror:$tag"
 ```
 
-In the same shell, verify the public mirror with `crane`, `sha256sum`, and `jq`. Use an empty Docker config and clear
-the environment credential override for these reads. Check the raw index by digest, by tag, and with the exact
-tag-and-digest reference used in CI.
+In the same shell, use Skopeo's anonymous mode to verify that the raw index fetched by digest and by tag has the
+expected hash. Skopeo's `docker://` transport rejects a reference containing both a tag and a digest. Check the
+exact tag-and-digest reference in the Docker CI run described below.
 
 ```bash
 (
   set -euo pipefail
   check_dir=$(mktemp -d)
   trap 'rm -rf -- "$check_dir"' EXIT
-  unset DOCKER_AUTH_CONFIG
-  printf '{"auths":{}}\n' > "$check_dir/config.json"
-  for ref in "$mirror@$digest" "$mirror:$tag" "$mirror:$tag@$digest"; do
-    DOCKER_CONFIG="$check_dir" crane manifest "$ref" > "$check_dir/index.json"
+  for ref in "$mirror@$digest" "$mirror:$tag"; do
+    skopeo inspect --no-creds --raw "docker://$ref" > "$check_dir/index.json"
     printf '%s  %s\n' "${digest#sha256:}" "$check_dir/index.json" | sha256sum --check
   done
   jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] |

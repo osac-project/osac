@@ -156,10 +156,7 @@ func editCmd() *cobra.Command {
 			for i := range paths {
 				paths[i] = strings.TrimSpace(paths[i])
 			}
-			fieldMask, err := fieldmaskpb.New(model, paths...)
-			if err != nil {
-				return fmt.Errorf("invalid update mask: %w", err)
-			}
+			fieldMask := &fieldmaskpb.FieldMask{Paths: paths}
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
 				return err

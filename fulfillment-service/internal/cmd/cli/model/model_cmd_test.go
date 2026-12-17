@@ -1,9 +1,13 @@
 package model
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"github.com/spf13/cobra"
 )
@@ -59,5 +63,21 @@ func TestRenderList(t *testing.T) {
 		if !strings.Contains(normalized, value) {
 			t.Errorf("renderList output %q does not contain %q", normalized, value)
 		}
+	}
+}
+
+func TestEditAcceptsServerSupportedMaskPaths(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "model.json")
+	if err := os.WriteFile(filename, []byte(`{"id":"granite-3b"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := EditCmd()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetContext(config.SettingsIntoContext(context.Background(), &config.Settings{}))
+	cmd.SetArgs([]string{"-f", filename, "--update-mask", " object.spec.replicas, metadata.labels.team "})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "there is no configuration") {
+		t.Fatalf("Edit error = %v, want connection setup after accepting both API mask paths", err)
 	}
 }

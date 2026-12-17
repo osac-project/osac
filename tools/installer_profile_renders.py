@@ -19,10 +19,19 @@ class ProfileRender:
 
 def profile_renders(installer: Path) -> list[ProfileRender]:
     """Return the installer profile renders and ordered Helm arguments."""
+    profile_bases: dict[str, str] = {}
+    for line in (installer / "values/profile-bases.tsv").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        profile, separator, base = line.partition("\t")
+        if not separator or not profile or not base or profile in profile_bases:
+            raise ValueError("installer profile base inventory is malformed")
+        profile_bases[profile] = base
+
     renders: list[ProfileRender] = []
     for directory in sorted(path for path in (installer / "values").glob("*/") if path.is_dir()):
         profile = directory.name
-        base = "bmaas-ci" if profile == "bmaas-netbox-ci" else ""
+        base = profile_bases.get(profile, "")
         infra_args: list[str] = []
         instance_args: list[str] = []
         if base:

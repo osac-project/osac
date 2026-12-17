@@ -63,7 +63,8 @@ KUBECONFORM_STATUSES = {"statusValid", "statusInvalid", "statusError", "statusSk
 
 
 def component_charts() -> list[dict[str, str]]:
-    return json.loads((ROOT / "tools/helm-chart-inventory.json").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((ROOT / ".github/workflows/helm-lint.yaml").read_text(encoding="utf-8"))
+    return json.loads(workflow["env"]["OSAC_COMPONENT_CHARTS_JSON"])
 
 
 def sha256(data: bytes) -> str:

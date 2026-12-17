@@ -13,6 +13,20 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ''
 
+env:
+  OSAC_COMPONENT_CHARTS_JSON: >-
+    [
+      {"component": "osac-operator", "chart": "operator-crds"},
+      {"component": "osac-operator", "chart": "operator"},
+      {"component": "bare-metal-fulfillment-operator", "chart": "operator-crds"},
+      {"component": "bare-metal-fulfillment-operator", "chart": "operator"},
+      {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
+      {"component": "osac-aap", "chart": "aap"},
+      {"component": "osac-csi-driver", "chart": "csi-driver"},
+      {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
+      {"component": "osac-metering", "chart": "osac-metering"}
+    ]
+
 permissions:
   contents: read
 
@@ -20,19 +34,12 @@ jobs:
   charts:
     name: Pick charts
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    permissions: {}
     outputs:
       crds: ${{ steps.pick.outputs.crds }}
       lint: ${{ steps.pick.outputs.lint }}
       installer: ${{ steps.pick.outputs.installer }}
     steps:
-      - name: Checkout shared chart inventory
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: tools/helm-chart-inventory.json
-          sparse-checkout-cone-mode: false
       - id: pick
         env:
           CHANGED: ${{ inputs.changed }}
@@ -42,9 +49,8 @@ jobs:
             {"component": "osac-operator"},
             {"component": "bare-metal-fulfillment-operator"}
           ]'
-          # Shared with the advisory schema runner; values-file entries are
-          # needed by charts with required CI-only values.
-          lint="$(cat tools/helm-chart-inventory.json)"
+          # The advisory schema runner reads this same workflow inventory.
+          lint="${OSAC_COMPONENT_CHARTS_JSON}"
           pick() {
             jq -c --arg c "${CHANGED}" \
               'map(. as $m | select($c == "" or ($c | contains("|helm-" + $m.component + "|"))))' <<<"$1"

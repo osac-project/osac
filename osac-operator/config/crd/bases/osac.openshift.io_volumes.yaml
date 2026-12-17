@@ -323,11 +323,6 @@ spec:
                 - subsystem
                 - tenant
                 type: object
-              vastCreateBackendID:
-                description: |-
-                  VASTCreateBackendID is an older create checkpoint that carried only a
-                  backend ID. Keep it readable so an interrupted create stays guarded.
-                type: string
               vendorContext:
                 additionalProperties:
                   type: string

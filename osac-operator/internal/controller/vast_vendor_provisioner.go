@@ -80,6 +80,10 @@ var ErrVendorControllerEndpointNotConfigured = errors.New("vendor controller end
 // unchanged. The controller may come back and the call should be retried.
 var ErrVendorControllerUnreachable = errors.New("vendor controller is unreachable")
 
+// errVASTBlockDialUnreachable identifies a failure of the actual pre-create
+// dial, before VMS preparation, the checkpoint, or the CSI request.
+var errVASTBlockDialUnreachable = errors.New("VAST block controller dial failed")
+
 // vendorControllerConnectTimeout bounds the wait for a vendor controller
 // connection to become ready.
 const vendorControllerConnectTimeout = 5 * time.Second
@@ -220,6 +224,9 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 
 	cli, closeConn, err := p.dial(ctx, endpoint)
 	if err != nil {
+		if errors.Is(err, ErrVendorControllerUnreachable) {
+			return VendorCreateVolumeResponse{}, fmt.Errorf("%w: %w", errVASTBlockDialUnreachable, err)
+		}
 		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
 	defer closeVendorConnection(ctx, closeConn)

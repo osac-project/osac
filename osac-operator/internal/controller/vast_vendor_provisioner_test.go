@@ -632,7 +632,7 @@ func TestDeleteVolumeVendorError(t *testing.T) {
 }
 
 // closedLocalEndpoint returns a loopback address nothing listens on.
-func closedLocalEndpoint(t *testing.T) string {
+func closedLocalEndpoint(t testing.TB) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

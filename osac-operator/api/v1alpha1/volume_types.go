@@ -183,11 +183,6 @@ type VolumeStatus struct {
 	// +optional
 	VASTBlockCreate *VASTBlockCreateIdentity `json:"vastBlockCreate,omitempty"`
 
-	// VASTCreateBackendID is an older create checkpoint that carried only a
-	// backend ID. Keep it readable so an interrupted create stays guarded.
-	// +optional
-	VASTCreateBackendID string `json:"vastCreateBackendID,omitempty"`
-
 	// Provider identifies the registered VendorProvisioner implementation selected for this volume.
 	// Resolved during tier resolution at creation time.
 	// +kubebuilder:validation:Optional

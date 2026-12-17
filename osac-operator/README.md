@@ -164,13 +164,22 @@ Block lookup uses labeled
 backend Secrets in `OSAC_STORAGE_CONFIG_NAMESPACE`. A tenant-wide alias is
 excluded. A recorded backend or a single tier association selects the
 backend. Without either, lookup requires a unique eligible Secret. A tier
-with multiple associations is ambiguous. An older checkpoint with only the
-backend ID keeps the create and deletion guard. Cleanup of an older block
-Volume requires evidence of its original backend binding.
+with multiple associations is ambiguous. Cleanup of an older block Volume
+requires evidence of its original backend binding.
+
+Upgrading requires an environment without pre-existing legacy VAST block
+Volumes. In-place upgrades with those Volumes are unsupported, and the
+operator provides no migration or fallback for them.
 
 Before the checkpoint, `VASTBlockSecretMissing` means the Volume is waiting
 for an eligible backend Secret and will retry every 30 seconds. Multiple
-matches and invalid Secret data fail provisioning.
+matches and invalid Secret data fail provisioning. If the CSI controller is
+unreachable before sending the create request, `VASTBlockControllerUnreachable`
+reports the connection failure and retries on the same interval.
+
+Defining an administrator-verified VMS public-key rollover procedure is an
+immediate follow-up. Keep `OSAC_VAST_BLOCK_RECOVERY_ROUTES` unset for real arrays
+until that procedure is in place.
 
 To enable direct VMS lookup for a backend, set
 `OSAC_VAST_BLOCK_RECOVERY_ROUTES` in the operator's existing configuration

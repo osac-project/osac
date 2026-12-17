@@ -86,7 +86,7 @@ func resolveVASTBlockBackend(ctx context.Context, tiers StorageTiersLister, tier
 }
 
 func unresolvedVASTBlockCreate(vol *v1alpha1.Volume) bool {
-	return vol.Status.VendorVolumeID == "" && (vol.Status.VASTBlockCreate != nil || vol.Status.VASTCreateBackendID != "")
+	return vol.Status.VendorVolumeID == "" && vol.Status.VASTBlockCreate != nil
 }
 
 // createVASTBlock hands a definitive CSI success to the normal status path.
@@ -121,9 +121,14 @@ func (r *VolumeReconciler) createVASTBlock(
 			"CSI create did not return a durable result. The operator will check the original VAST target read-only.")
 		return nil, requeue, nil
 	}
-	if errors.Is(err, errVASTBlockSecretMissing) && vol.Status.VASTBlockCreate == nil && vol.Status.VASTCreateBackendID == "" {
+	if errors.Is(err, errVASTBlockSecretMissing) && vol.Status.VASTBlockCreate == nil {
 		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "VASTBlockSecretMissing",
 			"Waiting for an eligible VAST block backend Secret for this volume.")
+		return nil, requeue, nil
+	}
+	if errors.Is(err, errVASTBlockDialUnreachable) && vol.Status.VASTBlockCreate == nil {
+		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "VASTBlockControllerUnreachable",
+			"Waiting for a connection to the VAST block CSI controller. No create request was sent.")
 		return nil, requeue, nil
 	}
 	if errors.Is(err, errVASTBlockPrepare) || errors.Is(err, ErrVendorControllerEndpointNotConfigured) {

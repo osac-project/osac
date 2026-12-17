@@ -20,6 +20,7 @@ class Kind(StrEnum):
     STUCK_STATE = "stuck-state"  # an object never reached the state we waited for
     TRAFFIC_BLOCKED = "traffic-blocked"  # the guest path works, the traffic under test did not get through
     TEST_SSH_FAILED = "test-ssh-failed"  # our own access to the guest broke, the result says nothing on the network
+    METERING_NOT_STOPPED = "metering-not-stopped"  # metering did not stop at the deletion boundary or go quiet
     ASSERTION = "assertion"  # a plain assert
     UNCLASSIFIED = "unclassified"
 

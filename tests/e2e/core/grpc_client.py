@@ -110,6 +110,10 @@ class GRPCClient:
         args.extend([self.address, service])
         return args
 
+    def stream_args(self, *, service: str) -> list[str]:
+        """grpcurl arguments for a server-streaming RPC with an empty request. The caller reads stdout as it arrives."""
+        return self._build_args(service=service, data={})
+
     def call(
         self, *, service: str, data: dict[str, Any] | None = None, timeout: int = 300, emit_defaults: bool = False
     ) -> dict[str, Any]:
@@ -180,9 +184,7 @@ class GRPCClient:
 
     def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
         response = _retry_transport(
-            lambda: self.call(
-                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
-            ),
+            lambda: self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}),
             "list WorkloadClusters",
         )
         return next(iter(response.get("items", [])), None)

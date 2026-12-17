@@ -315,9 +315,6 @@ message ComputeInstanceStatus {
       pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     }
   ];
-
-  reserved 17, 18;
-  reserved "disk_storage", "disk_storage_routing";
 }
 
 // Addresses for one guest-facing VM interface.
@@ -376,7 +373,6 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
-
 }
 
 // Contains the Subnet and IPv4 address reported for a network attachment.

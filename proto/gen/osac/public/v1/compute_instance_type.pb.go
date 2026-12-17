@@ -443,17 +443,19 @@ type ComputeInstanceSpec struct {
 	// parameter of integer type, the complete compute instance should be represented like this:
 	//
 	// ```json
-	// {
-	//   "spec": {
-	//     "template": "123",
-	//     "template_parameters": {
-	//       "cpu_count": {
-	//         "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//         "value": 4
-	//       }
-	//     }
-	//   }
-	// }
+	//
+	//	{
+	//	  "spec": {
+	//	    "template": "123",
+	//	    "template_parameters": {
+	//	      "cpu_count": {
+	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
+	//	        "value": 4
+	//	      }
+	//	    }
+	//	  }
+	//	}
+	//
 	// ```
 	//
 	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
@@ -488,13 +490,12 @@ type ComputeInstanceSpec struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//    {
-	//      "spec": {
-	//        "template": "123",
-	//        "restart_requested_at": "2026-01-20T14:30:00Z"
-	//      }
-	//    }
-	//
+	//	{
+	//	  "spec": {
+	//	    "template": "123",
+	//	    "restart_requested_at": "2026-01-20T14:30:00Z"
+	//	  }
+	//	}
 	RestartRequestedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=restart_requested_at,json=restartRequestedAt,proto3,oneof" json:"restart_requested_at,omitempty"`
 	// Boot disk configuration.
 	//
@@ -848,17 +849,19 @@ type ComputeInstanceSpec_builder struct {
 	// parameter of integer type, the complete compute instance should be represented like this:
 	//
 	// ```json
-	// {
-	//   "spec": {
-	//     "template": "123",
-	//     "template_parameters": {
-	//       "cpu_count": {
-	//         "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//         "value": 4
-	//       }
-	//     }
-	//   }
-	// }
+	//
+	//	{
+	//	  "spec": {
+	//	    "template": "123",
+	//	    "template_parameters": {
+	//	      "cpu_count": {
+	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
+	//	        "value": 4
+	//	      }
+	//	    }
+	//	  }
+	//	}
+	//
 	// ```
 	//
 	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
@@ -893,13 +896,12 @@ type ComputeInstanceSpec_builder struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//    {
-	//      "spec": {
-	//        "template": "123",
-	//        "restart_requested_at": "2026-01-20T14:30:00Z"
-	//      }
-	//    }
-	//
+	//	{
+	//	  "spec": {
+	//	    "template": "123",
+	//	    "restart_requested_at": "2026-01-20T14:30:00Z"
+	//	  }
+	//	}
 	RestartRequestedAt *timestamppb.Timestamp
 	// Boot disk configuration.
 	//
@@ -975,31 +977,31 @@ type ComputeInstanceStatus struct {
 	//
 	// For example, a running compute instance could be represented like this (when converted to JSON):
 	//
-	//    {
-	//      "id": "123",
-	//      "spec": {
-	//      },
-	//      "status": {
-	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//        "conditions": [
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:10:01+00:00"
-	//          },
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:14:22+00:00"
-	//          },
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:15:59+00:00"
-	//          }
-	//        ]
-	//      }
-	//    }
+	//	{
+	//	  "id": "123",
+	//	  "spec": {
+	//	  },
+	//	  "status": {
+	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//	    "conditions": [
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:10:01+00:00"
+	//	      },
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:14:22+00:00"
+	//	      },
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:15:59+00:00"
+	//	      }
+	//	    ]
+	//	  }
+	//	}
 	//
 	// In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
 	// (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
@@ -1021,13 +1023,12 @@ type ComputeInstanceStatus struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//    {
-	//      "status": {
-	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//        "last_restarted_at": "2026-01-20T14:30:00Z"
-	//      }
-	//    }
-	//
+	//	{
+	//	  "status": {
+	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//	    "last_restarted_at": "2026-01-20T14:30:00Z"
+	//	  }
+	//	}
 	LastRestartedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_restarted_at,json=lastRestartedAt,proto3,oneof" json:"last_restarted_at,omitempty"`
 	// External IP address attached to the compute instance.
 	ExternalIpAddress string `protobuf:"bytes,5,opt,name=external_ip_address,json=externalIpAddress,proto3" json:"external_ip_address,omitempty"`
@@ -1323,31 +1324,31 @@ type ComputeInstanceStatus_builder struct {
 	//
 	// For example, a running compute instance could be represented like this (when converted to JSON):
 	//
-	//    {
-	//      "id": "123",
-	//      "spec": {
-	//      },
-	//      "status": {
-	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//        "conditions": [
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:10:01+00:00"
-	//          },
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:14:22+00:00"
-	//          },
-	//          {
-	//            "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
-	//            "status": "CONDITION_STATUS_TRUE",
-	//            "last_transition_time": "2025-03-12 20:15:59+00:00"
-	//          }
-	//        ]
-	//      }
-	//    }
+	//	{
+	//	  "id": "123",
+	//	  "spec": {
+	//	  },
+	//	  "status": {
+	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//	    "conditions": [
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:10:01+00:00"
+	//	      },
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:14:22+00:00"
+	//	      },
+	//	      {
+	//	        "type": "COMPUTE_INSTANCE_CONDITION_TYPE_READY",
+	//	        "status": "CONDITION_STATUS_TRUE",
+	//	        "last_transition_time": "2025-03-12 20:15:59+00:00"
+	//	      }
+	//	    ]
+	//	  }
+	//	}
 	//
 	// In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
 	// (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
@@ -1369,13 +1370,12 @@ type ComputeInstanceStatus_builder struct {
 	//
 	// Example (when converted to JSON):
 	//
-	//    {
-	//      "status": {
-	//        "state": "COMPUTE_INSTANCE_STATE_RUNNING",
-	//        "last_restarted_at": "2026-01-20T14:30:00Z"
-	//      }
-	//    }
-	//
+	//	{
+	//	  "status": {
+	//	    "state": "COMPUTE_INSTANCE_STATE_RUNNING",
+	//	    "last_restarted_at": "2026-01-20T14:30:00Z"
+	//	  }
+	//	}
 	LastRestartedAt *timestamppb.Timestamp
 	// External IP address attached to the compute instance.
 	ExternalIpAddress string
@@ -2309,7 +2309,7 @@ var file_osac_public_v1_compute_instance_type_proto_rawDesc = string([]byte{
 	0x6e, 0x65, 0x74, 0x52, 0x0f, 0x73, 0x65, 0x63, 0x75, 0x72, 0x69, 0x74, 0x79, 0x5f, 0x67, 0x72,
 	0x6f, 0x75, 0x70, 0x73, 0x52, 0x0a, 0x69, 0x73, 0x5f, 0x77, 0x69, 0x6e, 0x64, 0x6f, 0x77, 0x73,
 	0x52, 0x10, 0x75, 0x73, 0x65, 0x72, 0x5f, 0x64, 0x61, 0x74, 0x61, 0x5f, 0x73, 0x65, 0x63, 0x72,
-	0x65, 0x74, 0x22, 0xfc, 0x09, 0x0a, 0x15, 0x43, 0x6f, 0x6d, 0x70, 0x75, 0x74, 0x65, 0x49, 0x6e,
+	0x65, 0x74, 0x22, 0xcc, 0x09, 0x0a, 0x15, 0x43, 0x6f, 0x6d, 0x70, 0x75, 0x74, 0x65, 0x49, 0x6e,
 	0x73, 0x74, 0x61, 0x6e, 0x63, 0x65, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12, 0x3a, 0x0a, 0x05,
 	0x73, 0x74, 0x61, 0x74, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x24, 0x2e, 0x6f, 0x73,
 	0x61, 0x63, 0x2e, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2e, 0x76, 0x31, 0x2e, 0x43, 0x6f, 0x6d,
@@ -2384,12 +2384,9 @@ var file_osac_public_v1_compute_instance_type_proto_rawDesc = string([]byte{
 	0x73, 0x69, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x74, 0x69, 0x6d, 0x65, 0x42, 0x1c, 0x0a, 0x1a, 0x5f,
 	0x6c, 0x61, 0x73, 0x74, 0x5f, 0x70, 0x72, 0x6f, 0x76, 0x69, 0x73, 0x69, 0x6f, 0x6e, 0x69, 0x6e,
 	0x67, 0x5f, 0x66, 0x61, 0x69, 0x6c, 0x75, 0x72, 0x65, 0x42, 0x0b, 0x0a, 0x09, 0x5f, 0x6e, 0x6f,
-	0x64, 0x65, 0x5f, 0x73, 0x65, 0x74, 0x4a, 0x04, 0x08, 0x03, 0x10, 0x04, 0x4a, 0x04, 0x08, 0x11,
-	0x10, 0x12, 0x4a, 0x04, 0x08, 0x12, 0x10, 0x13, 0x52, 0x13, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x6e,
-	0x61, 0x6c, 0x5f, 0x69, 0x70, 0x5f, 0x61, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x52, 0x0c, 0x64,
-	0x69, 0x73, 0x6b, 0x5f, 0x73, 0x74, 0x6f, 0x72, 0x61, 0x67, 0x65, 0x52, 0x14, 0x64, 0x69, 0x73,
-	0x6b, 0x5f, 0x73, 0x74, 0x6f, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x6f, 0x75, 0x74, 0x69, 0x6e,
-	0x67, 0x22, 0x74, 0x0a, 0x1e, 0x43, 0x6f, 0x6d, 0x70, 0x75, 0x74, 0x65, 0x49, 0x6e, 0x73, 0x74,
+	0x64, 0x65, 0x5f, 0x73, 0x65, 0x74, 0x4a, 0x04, 0x08, 0x03, 0x10, 0x04, 0x52, 0x13, 0x69, 0x6e,
+	0x74, 0x65, 0x72, 0x6e, 0x61, 0x6c, 0x5f, 0x69, 0x70, 0x5f, 0x61, 0x64, 0x64, 0x72, 0x65, 0x73,
+	0x73, 0x22, 0x74, 0x0a, 0x1e, 0x43, 0x6f, 0x6d, 0x70, 0x75, 0x74, 0x65, 0x49, 0x6e, 0x73, 0x74,
 	0x61, 0x6e, 0x63, 0x65, 0x49, 0x6e, 0x74, 0x65, 0x72, 0x66, 0x61, 0x63, 0x65, 0x53, 0x74, 0x61,
 	0x74, 0x75, 0x73, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28,
 	0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x12, 0x1d, 0x0a, 0x0a, 0x69, 0x70, 0x5f, 0x61, 0x64,

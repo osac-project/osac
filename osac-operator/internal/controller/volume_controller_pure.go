@@ -50,6 +50,41 @@ type vendorTenantConfigValidator interface {
 	ValidateTenantConfig(ctx context.Context, tenant string) error
 }
 
+// handlePureCreateCheckpoint runs the Pure preflight and records the
+// create-intent checkpoint before the first CSI call. It reports handled=true
+// when the caller must return instead of dispatching CreateVolume.
+//
+// The tenant configuration is validated while no checkpoint exists yet. Once
+// one is recorded it can no longer be withdrawn, because a later preflight
+// failure cannot prove the array stayed untouched, so a tenant that is merely
+// misconfigured has to fail here while nothing blocks its own cleanup.
+func (r *VolumeReconciler) handlePureCreateCheckpoint(
+	ctx context.Context, vol *v1alpha1.Volume, provisioner VendorProvisioner,
+) (ctrl.Result, error, bool) {
+	if !isPureVolume(vol) || pureCreateMayHaveReachedVendor(vol) {
+		return ctrl.Result{}, nil, false
+	}
+
+	if validator, ok := provisioner.(vendorTenantConfigValidator); ok {
+		if err := validator.ValidateTenantConfig(ctx, vol.GetAnnotations()[osacTenantKey]); err != nil {
+			if res, handled := r.handlePureCreateFailure(ctx, vol, err); handled {
+				return res, nil, true
+			}
+			ctrllog.FromContext(ctx).Error(err, "Pure tenant configuration is not usable")
+			res, failErr := r.failProvisioning(vol, err.Error())
+			return res, failErr, true
+		}
+	}
+
+	// Checkpoint the create intent before the CSI call. The Volume status is
+	// persisted before the request leaves the operator, so a create that
+	// succeeds while the status update races with deletion still keeps the
+	// finalizer in place.
+	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+		pureReasonCreateStarted, "Pure create may have started; the operator will retry with the same volume name.")
+	return ctrl.Result{RequeueAfter: statusStampPollInterval}, nil, true
+}
+
 // handlePureCreateFailure classifies a failed Pure CreateVolume. It reports
 // handled=true when the failure was resolved to a retry or a terminal phase.
 //

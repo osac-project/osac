@@ -371,6 +371,8 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 // the fulfillment-service. A transient Pure transport failure keeps the Volume
 // Progressing and requeues instead, because CSI CreateVolume is idempotent for
 // a given volume name.
+//
+//nolint:gocyclo // Dispatches per provider; the provider-specific branches live in helpers.
 func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
@@ -455,28 +457,8 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		vastNFSConfig = &config
 	}
 
-	if isPureVolume(vol) && !pureCreateMayHaveReachedVendor(vol) {
-		// Validate the tenant configuration before the checkpoint exists. Once
-		// a checkpoint is recorded it can no longer be withdrawn, because a
-		// later preflight failure cannot prove the array stayed untouched. A
-		// tenant that is merely misconfigured must therefore fail here, while
-		// it still has no checkpoint blocking its own cleanup.
-		if validator, ok := provisioner.(vendorTenantConfigValidator); ok {
-			if err := validator.ValidateTenantConfig(ctx, vol.GetAnnotations()[osacTenantKey]); err != nil {
-				if res, handled := r.handlePureCreateFailure(ctx, vol, err); handled {
-					return res, nil
-				}
-				log.Error(err, "Pure tenant configuration is not usable")
-				return r.failProvisioning(vol, err.Error())
-			}
-		}
-		// Checkpoint the create intent before the CSI call. The Volume status
-		// is persisted before the request leaves the operator, so a create that
-		// succeeds while the status update races with deletion still keeps the
-		// finalizer in place.
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-			pureReasonCreateStarted, "Pure create may have started; the operator will retry with the same volume name.")
-		return ctrl.Result{RequeueAfter: statusStampPollInterval}, nil
+	if res, err, handled := r.handlePureCreateCheckpoint(ctx, vol, provisioner); handled {
+		return res, err
 	}
 
 	resp, err := provisioner.CreateVolume(ctx, VendorCreateVolumeRequest{

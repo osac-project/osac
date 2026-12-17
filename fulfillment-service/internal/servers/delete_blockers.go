@@ -14,73 +14,27 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
+	"github.com/gobuffalo/flect"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 )
 
-// projectReferencingKinds lists the resource kinds whose tables hold a (tenant, project) foreign key, and can therefore
-// block the archival of a project. The list is exhaustive rather than limited to the kinds this change happens to
-// touch: any of them can be the reason PostgreSQL rejects a project delete.
-var projectReferencingKinds = []string{
-	"AddOnOperator",
-	"BareMetalInstance",
-	"BareMetalInstanceCatalogItem",
-	"BareMetalInstanceTemplate",
-	"BareMetalInstanceType",
-	"BillingAccount",
-	"Cluster",
-	"ClusterCatalogItem",
-	"ClusterOrder",
-	"ClusterTemplate",
-	"ClusterVersion",
-	"ComputeInstance",
-	"ComputeInstanceCatalogItem",
-	"ComputeInstanceTemplate",
-	"DiskImage",
-	"Document",
-	"ExternalIP",
-	"ExternalIPAttachment",
-	"FabricDomain",
-	"IdentityProvider",
-	"InstanceType",
-	"ManagedKey",
-	"NATGateway",
-	"Project",
-	"ProjectMembership",
-	"Role",
-	"RoleBinding",
-	"Secret",
-	"SecurityGroup",
-	"ServiceAccount",
-	"StorageTier",
-	"Subnet",
-	"User",
-	"VirtualNetwork",
-	"Volume",
-}
-
-// blockingKinds maps the database tables that can hold rows referencing a project to the kind name shown to API
-// callers. The table names are derived from the kinds, so they stay consistent with the DAO's own naming. Tables that
-// are not listed fall back to a humanized table name, so a new kind is still named instead of exposing the raw table.
-var blockingKinds = func() map[string]string {
-	result := make(map[string]string, len(projectReferencingKinds))
-	for _, kind := range projectReferencingKinds {
-		result[dao.TableNameFor(kind)] = kind
+func blockingKind(table string) string {
+	name := dao.KindNameFor(table)
+	fullName := protoreflect.FullName(packages.PrivateV1).Append(protoreflect.Name(flect.Pascalize(name)))
+	if kind, err := protoregistry.GlobalTypes.FindMessageByName(fullName); err == nil {
+		return string(kind.Descriptor().Name())
 	}
-	return result
-}()
-
-// blockingKind returns the kind name for a table that rejected a delete. The empty table, used when the error doesn't
-// identify one, keeps the generic message.
-func blockingKind(table string) (string, bool) {
-	if table == "" {
-		return "", false
-	}
-	if kind, ok := blockingKinds[table]; ok {
-		return kind, true
-	}
-	return dao.KindNameFor(table), true
+	return name
 }
 
 // inUseErrorMessage renders an ErrInUse for API callers. When the rejected foreign key comes from a known table it
@@ -92,11 +46,64 @@ func inUseErrorMessage(err *dao.ErrInUse) string {
 	if err.Constraint == "projects_tenant_fk" {
 		return err.Error()
 	}
-	if kind, ok := blockingKind(err.Table); ok {
+	if err.Table != "" {
 		return fmt.Sprintf(
 			"object cannot be deleted because it is still referenced by %s resources; delete them first",
-			kind,
+			blockingKind(err.Table),
 		)
 	}
 	return err.Error()
+}
+
+type tenantDependency struct {
+	kind, name, id string
+	count          int
+}
+
+func firstManualTenantDependency(ctx context.Context, tenant string) (*tenantDependency, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `select distinct rel.relname::text from pg_constraint fk
+		join pg_class rel on rel.oid = fk.conrelid
+		join pg_attribute tenant on tenant.attrelid = rel.oid and tenant.attname = 'tenant'
+		join pg_attribute project on project.attrelid = rel.oid and project.attname = 'project'
+		where fk.contype = 'f' and fk.confdeltype in ('a', 'r')
+		and ((fk.confrelid = 'public.projects'::regclass and fk.conkey = array[tenant.attnum, project.attnum])
+		  or (fk.confrelid = 'public.tenants'::regclass and fk.conkey = array[tenant.attnum]))
+		and rel.relnamespace = 'public'::regnamespace
+		and exists (select 1 from pg_trigger changes where changes.tgrelid = rel.oid and changes.tgname = 'enqueue_change')
+		order by 1`)
+	if err != nil {
+		return nil, err
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, table := range tables {
+		query := `select count(*) over (), id, case when name::text = '' then id else
+			coalesce(nullif(project::text, ''), '<root>') || '/' || name::text end from ` +
+			pgx.Identifier{"public", table}.Sanitize() + ` where tenant = $1`
+		args := []any{tenant}
+		switch table {
+		case "tenants", "projects", "project_memberships", "role_bindings", "users", "secrets", "quota_limits", "quota_thresholds", "quota_limit_requests":
+			continue
+		case "external_ip_attachments", "nat_gateways", "external_ips", "security_groups", "subnets", "virtual_networks":
+			query += ` and labels ->> $2::text is distinct from 'true'`
+			args = append(args, defaultLabel)
+		}
+		var ref tenantDependency
+		err = tx.QueryRow(ctx, query+` order by id limit 1`, args...).Scan(&ref.count, &ref.id, &ref.name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ref.kind = blockingKind(table)
+		return &ref, nil
+	}
+	return nil, nil
 }

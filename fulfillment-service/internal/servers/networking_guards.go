@@ -44,9 +44,6 @@ type networkingGuards struct {
 	computeInstances      *dao.GenericDAO[*privatev1.ComputeInstance]
 	bareMetalInstances    *dao.GenericDAO[*privatev1.BareMetalInstance]
 	clusters              *dao.GenericDAO[*privatev1.Cluster]
-	computeCatalogItems   *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
-	bareMetalCatalogItems *dao.GenericDAO[*privatev1.BareMetalInstanceCatalogItem]
-	clusterCatalogItems   *dao.GenericDAO[*privatev1.ClusterCatalogItem]
 	tenants               *dao.GenericDAO[*privatev1.Tenant]
 }
 
@@ -86,15 +83,6 @@ func newNetworkingGuards(logger *slog.Logger) (result *networkingGuards, err err
 		return
 	}
 	if result.clusters, err = newGuardDAO[*privatev1.Cluster](logger); err != nil {
-		return
-	}
-	if result.computeCatalogItems, err = newGuardDAO[*privatev1.ComputeInstanceCatalogItem](logger); err != nil {
-		return
-	}
-	if result.bareMetalCatalogItems, err = newGuardDAO[*privatev1.BareMetalInstanceCatalogItem](logger); err != nil {
-		return
-	}
-	if result.clusterCatalogItems, err = newGuardDAO[*privatev1.ClusterCatalogItem](logger); err != nil {
 		return
 	}
 	if result.tenants, err = newGuardDAO[*privatev1.Tenant](logger); err != nil {

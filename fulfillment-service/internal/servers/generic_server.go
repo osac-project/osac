@@ -597,6 +597,11 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 		return err
 	}
 
+	if !s.skipTenantLock {
+		if err = lockProjectForCreate(ctx, s.getMetadata(requestObject)); err != nil {
+			return failWithRollback(ctx, err)
+		}
+	}
 	return s.createPrepared(ctx, requestObject, response)
 }
 

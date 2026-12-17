@@ -206,9 +206,7 @@ func (s *PrivateClusterCatalogItemsServer) Get(ctx context.Context,
 
 func (s *PrivateClusterCatalogItemsServer) Create(ctx context.Context,
 	request *privatev1.ClusterCatalogItemsCreateRequest) (response *privatev1.ClusterCatalogItemsCreateResponse, err error) {
-	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.ClusterCatalogItem) error {
-		return s.prepareCatalogItemCandidate(ctx, current, candidate)
-	})
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareCatalogItemCandidate)
 	return
 }
 

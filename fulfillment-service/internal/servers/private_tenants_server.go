@@ -52,7 +52,6 @@ type PrivateTenantsServer struct {
 	dao        *dao.GenericDAO[*privatev1.Tenant]
 	secretsDao *dao.GenericDAO[*privatev1.Secret]
 	rolesDao   *dao.GenericDAO[*privatev1.Role]
-	guards     *networkingGuards
 }
 
 func NewPrivateTenantsServer() *PrivateTenantsServerBuilder {
@@ -142,12 +141,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 	}
 
 	// Create and populate the object:
-	guards, err := newNetworkingGuards(b.logger)
-	if err != nil {
-		return
-	}
 	result = &PrivateTenantsServer{
-		guards:     guards,
 		logger:     b.logger,
 		generic:    generic,
 		dao:        tenantsDao,
@@ -625,7 +619,7 @@ func (s *PrivateTenantsServer) validateBreakGlassCredentialsSecret(ctx context.C
 // rejectDeleteWhileResourcesExist locks the Tenant record and names resources that require manual cleanup.
 // The tenant reconciler removes default networking and RoleBindings after deletion is accepted.
 func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Context, tenant string) error {
-	locked, err := lockRecord(ctx, s.guards.tenants, tenant)
+	locked, err := lockRecord(ctx, s.dao, tenant)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {
 			return grpcstatus.Errorf(grpccodes.NotFound, "tenant '%s' not found", tenant)
@@ -635,51 +629,15 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 	if deleteAlreadyAccepted(locked.GetMetadata()) {
 		return nil
 	}
-	nonDefault := fmt.Sprintf(`this.metadata.tenant == %q && this.metadata.labels["%s"] != "true"`, tenant, defaultLabel)
-	inTenant := fmt.Sprintf(`this.metadata.tenant == %q`, tenant)
-	checks := []struct {
-		kind  string
-		count func() (int, string, error)
-	}{
-		{"ComputeInstance", func() (int, string, error) { return countRecords(ctx, s.guards.computeInstances, inTenant) }},
-		{"BareMetalInstance", func() (int, string, error) {
-			return countRecords(ctx, s.guards.bareMetalInstances, inTenant)
-		}},
-		{"Cluster", func() (int, string, error) { return countRecords(ctx, s.guards.clusters, inTenant) }},
-		{"ComputeInstanceCatalogItem", func() (int, string, error) {
-			return countRecordsByQualifiedName(ctx, s.guards.computeCatalogItems, inTenant)
-		}},
-		{"BareMetalInstanceCatalogItem", func() (int, string, error) {
-			return countRecordsByQualifiedName(ctx, s.guards.bareMetalCatalogItems, inTenant)
-		}},
-		{"ClusterCatalogItem", func() (int, string, error) {
-			return countRecordsByQualifiedName(ctx, s.guards.clusterCatalogItems, inTenant)
-		}},
-		{"ExternalIPAttachment", func() (int, string, error) {
-			return countRecords(ctx, s.guards.externalIPAttachments, nonDefault)
-		}},
-		{"NATGateway", func() (int, string, error) { return countRecords(ctx, s.guards.natGateways, nonDefault) }},
-		{"ExternalIP", func() (int, string, error) { return countRecords(ctx, s.guards.externalIPs, nonDefault) }},
-		{"FabricDomain", func() (int, string, error) { return countRecords(ctx, s.guards.fabricDomains, inTenant) }},
-		{"SecurityGroup", func() (int, string, error) {
-			return countRecords(ctx, s.guards.securityGroups, nonDefault)
-		}},
-		{"Subnet", func() (int, string, error) { return countRecords(ctx, s.guards.subnets, nonDefault) }},
-		{"VirtualNetwork", func() (int, string, error) {
-			return countRecords(ctx, s.guards.virtualNetworks, nonDefault)
-		}},
+	blocker, err := firstManualTenantDependency(ctx, tenant)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to check tenant resources", slog.Any("error", err))
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to check the resources of tenant '%s'", tenant)
 	}
-	for _, check := range checks {
-		count, firstBlocker, err := check.count()
-		if err != nil {
-			s.logger.ErrorContext(ctx, "Failed to check tenant resources", slog.Any("error", err))
-			return grpcstatus.Errorf(grpccodes.Internal, "failed to check the resources of tenant '%s'", tenant)
-		}
-		if count > 0 {
-			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-				"cannot delete tenant '%s': %d %s resource(s) still exist (including '%s')",
-				tenant, count, check.kind, firstBlocker)
-		}
+	if blocker != nil {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"cannot delete tenant '%s': %d %s resource(s) still exist (including '%s', id '%s')",
+			tenant, blocker.count, blocker.kind, blocker.name, blocker.id)
 	}
 	return nil
 }

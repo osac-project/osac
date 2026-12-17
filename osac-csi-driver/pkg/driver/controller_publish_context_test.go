@@ -10,9 +10,10 @@ import (
 	"github.com/osac-project/osac/osac-csi-driver/pkg/fulfillment"
 )
 
-// A hand-written PV can omit the route keys. Publish resolves them from the
-// fulfillment record, and returns in the publish context each key the volume
-// context lacked, so that the node routes stage and publish the same way.
+// A hand-written PV can omit the route keys, and a tenant-scoped controller
+// ignores the ones a PV sets. Publish returns in the publish context each key
+// whose resolved value the volume context lacks or contradicts, so that the
+// node routes stage and publish the same way attach did.
 func TestControllerPublishVolume_PublishContextCarriesMissingRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -52,6 +53,33 @@ func TestControllerPublishVolume_PublishContextCarriesMissingRoute(t *testing.T)
 			want: map[string]string{
 				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "vendor-vol-1",
 			},
+		},
+		{
+			name:          "tenant controller, edited protocol",
+			tenant:        true,
+			volumeContext: map[string]string{"osac.protocol": "block"},
+			recorded:      "nfs",
+			want: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "vendor-vol-1",
+			},
+		},
+		{
+			name:   "tenant controller, edited backend and volume id",
+			tenant: true,
+			volumeContext: map[string]string{
+				"osac.backend": "other", "osac.protocol": "nfs", "osac.volume-id": "vendor-vol-2",
+			},
+			recorded: "nfs",
+			want:     map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"},
+		},
+		{
+			name:   "tenant controller, matching context adds nothing",
+			tenant: true,
+			volumeContext: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "NFS", "osac.volume-id": "vendor-vol-1",
+			},
+			recorded: "nfs",
+			want:     map[string]string{},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -479,19 +479,20 @@ func (n *NodeServer) routeFromContext(volumeID string, volumeContext map[string]
 }
 
 // routeKeys are the volume context keys that route a volume to a vendor
-// plugin. ControllerPublishVolume returns in the publish context those the
-// volume context lacks.
+// plugin. ControllerPublishVolume returns in the publish context those whose
+// resolved value the volume context lacks or contradicts.
 var routeKeys = []string{backendContextKey, protocolContextKey, vendorVolumeIDContextKey}
 
-// routeContext returns the volume context with each route key it lacks taken
-// from the publish context. A key the volume context carries is kept.
+// routeContext returns the volume context with each route key the publish
+// context carries taken from there, so the node routes as attach did. Other
+// keys come from the volume context.
 func routeContext(volumeContext, publishContext map[string]string) map[string]string {
 	merged := maps.Clone(volumeContext)
 	if merged == nil {
 		merged = map[string]string{}
 	}
 	for _, key := range routeKeys {
-		if merged[key] == "" && publishContext[key] != "" {
+		if publishContext[key] != "" {
 			merged[key] = publishContext[key]
 		}
 	}

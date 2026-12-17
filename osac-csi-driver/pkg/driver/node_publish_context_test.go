@@ -30,10 +30,11 @@ func stageAndPublishWith(t *testing.T, ns *NodeServer, volumeID string, volumeCo
 	}
 }
 
-// The controller returns in the publish context the route keys a hand-written
-// PV lacks. The node takes a key from there only when the volume context has
-// none, and removes the keys before calling the vendor, whose node plugin may
-// treat a non-empty publish context as its own.
+// The controller returns in the publish context each route key whose value
+// differs from the volume context or is missing from it. The node prefers a
+// key from there over the volume context, and removes the keys before calling
+// the vendor, whose node plugin may treat a non-empty publish context as its
+// own.
 func TestNodeRoutesByPublishContext(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -56,12 +57,19 @@ func TestNodeRoutesByPublishContext(t *testing.T) {
 			wantNFS: true,
 		},
 		{
-			name: "volume context wins",
+			name: "publish context wins",
 			volumeContext: map[string]string{
 				"osac.backend": "vast", "osac.protocol": "block", "osac.volume-id": "pvc-n",
 			},
 			publishContext: map[string]string{"osac.protocol": "nfs"},
-			wantNFS:        false,
+			wantNFS:        true,
+		},
+		{
+			name: "volume context used when publish context has no key",
+			volumeContext: map[string]string{
+				"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",
+			},
+			wantNFS: true,
 		},
 		{
 			name:           "vendor keys reach the vendor",

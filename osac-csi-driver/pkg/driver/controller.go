@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
@@ -310,11 +311,12 @@ func (c *ControllerServer) ControllerPublishVolume(ctx context.Context, req *csi
 	return withRouteKeys(resp, req.GetVolumeContext(), target), nil
 }
 
-// withRouteKeys adds to the publish context of resp each route key that the
-// request's volume context lacks, set to the value publish resolved. The node
-// routes stage and publish by the volume context, so a PV without a route key,
-// such as a hand-written one, then reaches the same vendor plugin as attach
-// did. Keys the volume context carries are not repeated.
+// withRouteKeys adds to the publish context of resp each route key whose
+// value publish resolved and the request's volume context lacks or
+// contradicts. The node prefers these keys to the volume context, so stage and
+// publish reach the same vendor plugin as attach did, both for a hand-written
+// PV without a route key and for a PV whose keys a tenant-scoped controller
+// ignored. Keys the volume context carries unchanged are not repeated.
 func withRouteKeys(resp *csi.ControllerPublishVolumeResponse, volumeContext map[string]string,
 	target publishTarget) *csi.ControllerPublishVolumeResponse {
 	if resp == nil {
@@ -325,7 +327,9 @@ func withRouteKeys(resp *csi.ControllerPublishVolumeResponse, volumeContext map[
 		protocolContextKey:       target.protocol,
 		vendorVolumeIDContextKey: target.vendorVolumeID,
 	} {
-		if value == "" || volumeContext[key] != "" {
+		current := volumeContext[key]
+		if value == "" || current == value ||
+			(key == protocolContextKey && strings.EqualFold(current, value)) {
 			continue
 		}
 		if resp.PublishContext == nil {

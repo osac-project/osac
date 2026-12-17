@@ -1,5 +1,5 @@
 ---
-- name: Reject VM resource creation without a tenant annotation
+- name: Validate the tenant annotation on VM resources
   hosts: localhost
   gather_facts: false
 

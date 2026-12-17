@@ -574,7 +574,14 @@ func diskRegistrationRequestMatches(volume *privatev1.Volume, request *privatev1
 		volume.GetStatus().GetState() == privatev1.VolumeState_VOLUME_STATE_DELETED {
 		return false
 	}
-	return proto.Equal(volume.GetSpec(), expected.GetSpec())
+	spec := volume.GetSpec()
+	// The API fills in the owner reference's name. Registration identifies
+	// the owning ComputeInstance by ID and compares the rest of the spec exactly.
+	if spec.GetComputeInstance().GetName() != "" {
+		spec = proto.CloneOf(spec)
+		spec.GetComputeInstance().SetName("")
+	}
+	return proto.Equal(spec, expected.GetSpec())
 }
 
 // diskRegistrationProgress describes only durable registration state. In

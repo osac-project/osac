@@ -4,6 +4,10 @@
 // backend decides the phase, the clusters the placement chose, and each placed cluster's status
 // (ModelStatus in the backend's proto/ai_grid/v1/model_type.proto).
 import { timestampDate } from '@bufbuild/protobuf/wkt';
+import type {
+  Model as FulfillmentModel,
+  ModelSpec as FulfillmentModelSpec,
+} from '../../gen-fulfillment/osac/public/v1/model_type_pb';
 import {
   ModelDeploymentState,
   ModelMaasState,
@@ -47,7 +51,16 @@ export type ModelPhaseWord = 'Ready' | 'Pending' | 'Failed' | 'Partially ready' 
  * Partially ready (a model only), Failed, Stopped; Unknown for a value newer than the pin.
  */
 export type StateWord =
-  'Saved to Git' | 'Syncing' | 'Synced' | 'Starting' | 'Ready' | 'Partially ready' | 'Failed' | 'Stopped' | 'Unknown';
+  | 'Pending'
+  | 'Saved to Git'
+  | 'Syncing'
+  | 'Synced'
+  | 'Starting'
+  | 'Ready'
+  | 'Partially ready'
+  | 'Failed'
+  | 'Stopped'
+  | 'Unknown';
 
 /**
  * Whether Argo CD has applied Git's change on a cluster (ModelSyncState): Synced, Out of sync (not
@@ -133,6 +146,7 @@ export type ModelView = {
   /** The name clients send in the request's model field (spec.model.name). */
   modelName?: string;
   modelUri?: string;
+  servingRuntime?: string;
   runtimeImage?: string;
   /**
    * The LLMInferenceServiceConfig presets (spec.base_refs) the model is built on; empty for KServe's
@@ -148,7 +162,7 @@ export type ModelView = {
   acceleratorRequests: AcceleratorRequest[];
   /** The main container's requests as read, every resource, sent back whole by an edit that changes one. */
   requests: Record<string, string>;
-  env: ModelEnvVar[];
+  env: Pick<ModelEnvVar, 'name' | 'value'>[];
   /** The annotations as read, sent back whole by an edit. */
   annotations: Record<string, string>;
   phase: ModelPhaseWord;
@@ -186,6 +200,7 @@ export type ModelView = {
   placementClusters?: string[];
   /** Whether the model has a placement at all. */
   placed: boolean;
+  routing?: { gateways: string[]; managed: boolean; scheduled: boolean };
 };
 
 const phaseWords: Record<ModelPhase, ModelPhaseWord> = {
@@ -249,36 +264,39 @@ export const phaseWordOf = (phase: ModelPhase | undefined, reason?: string): Mod
     ? 'Saved to Git'
     : (phaseWords[phase ?? ModelPhase.UNSPECIFIED] ?? 'Unknown');
 
-/**
- * The clusters of a placement that names clusters by `name In [...]` and nothing else, the shape
- * the backend's git mode takes (ModelSpec.placement); undefined for any other shape.
- */
-export const placementClustersOf = (spec: ModelSpec | undefined): string[] | undefined => {
+/** The clusters in an explicit name-only placement. Fulfillment also accepts one name label. */
+export const placementClustersOf = (spec: ModelSpec | FulfillmentModelSpec | undefined): string[] | undefined => {
   const placement = spec?.placement;
-  if (!placement) return undefined;
+  if (!placement || placement.clusterSets.length > 0 || placement.numberOfClusters !== undefined) return undefined;
+
   const selector = placement.labelSelector;
-  const expressions = selector?.matchExpressions ?? [];
-  const [expression, ...others] = expressions;
-  if (
-    placement.clusterSets.length > 0 ||
-    placement.numberOfClusters !== undefined ||
-    Object.keys(selector?.matchLabels ?? {}).length > 0 ||
-    others.length > 0 ||
-    expression?.key !== 'name' ||
-    expression.operator !== 'In'
-  ) {
-    return undefined;
+  const labels = Object.entries(selector?.matchLabels ?? {});
+  const [expression, ...others] = selector?.matchExpressions ?? [];
+  if (labels.length) {
+    const [[key, name]] = labels;
+    return spec?.$typeName === 'osac.public.v1.ModelSpec' &&
+      labels.length === 1 &&
+      !expression &&
+      key === 'name' &&
+      name
+      ? [name]
+      : undefined;
   }
-  return [...expression.values];
+  return others.length === 0 && expression?.key === 'name' && expression.operator === 'In'
+    ? [...expression.values]
+    : undefined;
 };
 
 const nonEmpty = (value: string | undefined) => (value ? value : undefined);
 
-export const toModelView = (model: Model): ModelView => {
+export const toModelView = (model: Model | FulfillmentModel): ModelView => {
   const annotations = model.metadata?.annotations ?? {};
   const spec = model.spec;
   const requests = spec?.main?.requests ?? {};
   const status = model.status;
+  const phase = phaseWordOf(status?.phase, status?.reason);
+  const publicModel = model.$typeName === 'osac.public.v1.Model';
+  const router = publicModel ? model.spec?.router : undefined;
   const created = model.metadata?.creationTimestamp;
   return {
     id: model.id,
@@ -286,6 +304,7 @@ export const toModelView = (model: Model): ModelView => {
     description: nonEmpty(annotations[DESCRIPTION]),
     modelName: nonEmpty(spec?.model?.name),
     modelUri: nonEmpty(spec?.model?.uri),
+    ...(publicModel && { servingRuntime: nonEmpty(model.spec?.runtime) }),
     runtimeImage: nonEmpty(spec?.main?.image),
     baseRefs: [...(spec?.baseRefs ?? [])],
     replicas: spec?.replicas,
@@ -299,7 +318,7 @@ export const toModelView = (model: Model): ModelView => {
     requests: { ...requests },
     env: [...(spec?.main?.env ?? [])],
     annotations: { ...annotations },
-    phase: phaseWordOf(status?.phase, status?.reason),
+    phase,
     reason: nonEmpty(status?.reason),
     statusMessage: nonEmpty(status?.message),
     url: nonEmpty(status?.url),
@@ -326,7 +345,10 @@ export const toModelView = (model: Model): ModelView => {
     // A backend that doesn't report a state yet leaves only the phase: Saved to Git while it says so.
     state:
       stateWordOf(status?.state) ??
-      (phaseWordOf(status?.phase, status?.reason) === 'Saved to Git' ? 'Saved to Git' : 'Unknown'),
+      (phase === 'Saved to Git' ||
+      (publicModel && (phase === 'Pending' || phase === 'Failed' || phase === 'Partially ready' || phase === 'Ready'))
+        ? phase
+        : 'Unknown'),
     ingress: (status?.ingress ?? []).map((i) => ({
       cluster: i.cluster,
       maas: maasWordOf(i.state),
@@ -335,6 +357,13 @@ export const toModelView = (model: Model): ModelView => {
     })),
     placementClusters: placementClustersOf(spec),
     placed: spec?.placement !== undefined,
+    routing: router && {
+      gateways: router.gatewayRefs.map(({ name, namespace, sectionName }) =>
+        [namespace && `${namespace}/`, name, sectionName && `#${sectionName}`].join(''),
+      ),
+      managed: router.managedRoute,
+      scheduled: router.scheduler,
+    },
   };
 };
 

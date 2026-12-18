@@ -8,7 +8,7 @@
 // once, and the hub then installs what its role needs, or lets it go: a cluster is "provisioned"
 // once the hub's ready check passes, which never covers MaaS. An organization's save is complete
 // when the backend answers.
-// They follow frontend/AGENTS.md, "Wording": "Unable to <verb> <object>" for errors, no end
+// They follow frontend/docs/CONVENTIONS.md, "Wording": "Unable to <verb> <object>" for errors, no end
 // punctuation in titles.
 import { clusterRoles } from '../pages/clusters/roles';
 import { modelPath } from '../pages/models/modelUtils';
@@ -23,11 +23,13 @@ import type { NotificationLink } from './useNotifications';
 import type { WriteFields } from './writeFields';
 
 export type WriteSubject = 'model' | 'subscription' | 'cluster';
+export type WriteOrigin = 'provider' | 'fulfillment';
 /** `add` and `remove` put a cluster into AI grid and take it out; the others are Git writes. */
 export type WriteOp = 'create' | 'update' | 'delete' | 'add' | 'remove';
 
 /** A write the notification center follows: what it changes and the name the pages show. */
 export type WriteTarget = {
+  origin?: WriteOrigin;
   subject: WriteSubject;
   op: WriteOp;
   id: string;
@@ -35,6 +37,7 @@ export type WriteTarget = {
   name: string;
   /** For an update: the version the write was sent at, which a landed update moves on from. */
   version?: number;
+  initialStatus?: string;
   /** What the write sent (writeFields.ts), which a read-back must find to confirm it. */
   expected?: WriteFields;
   /** For a model: the clusters the write deploys it to, or removes it from. */
@@ -105,7 +108,15 @@ const subjects: Record<
 
 type Text = { title: string; message?: string; actions?: NotificationLink[] };
 
+const viewModelAction = (id: string): NotificationLink => ({
+  title: 'View model',
+  to: modelPath({ id }),
+  // The standalone details path for this ID is also the creation path.
+  ...(id === 'deploy' ? { modelView: true } : {}),
+});
+
 const viewAction = (t: WriteTarget): NotificationLink => {
+  if (t.subject === 'model') return viewModelAction(t.id);
   const s = subjects[t.subject];
   return { title: `View ${s.object}`, to: s.view(t.id) };
 };
@@ -115,12 +126,15 @@ const listAction = (t: WriteTarget): NotificationLink => {
   return { title: `Go to ${s.list}`, to: s.listPath };
 };
 
-/** "a", "a and b", "a, b, and c" (the Oxford comma, frontend/AGENTS.md wording rule 18). */
+/** "a", "a and b", "a, b, and c" (the Oxford comma, frontend/docs/CONVENTIONS.md wording rule 18). */
 export const listOf = (items: string[]) =>
   items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 
 /** The model's clusters in words, or "its clusters" when the write doesn't name them. */
 const clustersOf = (t: WriteTarget) => (t.clusters?.length ? listOf(t.clusters) : 'its clusters');
+
+export const unconfirmedWriteBlock = (subject: WriteSubject) =>
+  `An earlier operation must be reconciled before writing to ${subjects[subject].list.toLowerCase()}.`;
 
 /** What the write does, as a title: "model Granite", "changes to model Granite". */
 const thing = (t: WriteTarget) =>
@@ -138,6 +152,15 @@ export const READY_MINUTES = 30;
 /** The info entry while the write is out: the form left before the backend answered. */
 export const pendingText = (t: WriteTarget): Text => {
   const s = subjects[t.subject];
+  if (t.origin === 'fulfillment' && t.subject === 'model') {
+    return { title: `Request sent for model ${t.name}`, message: 'Waiting for Fulfillment to confirm the operation.' };
+  }
+  if (t.origin === 'fulfillment' && t.subject === 'subscription') {
+    return {
+      title: t.op === 'delete' ? `Deleting subscription ${t.name}` : `Saving subscription ${t.name}`,
+      message: 'The public API has yet to confirm the result.',
+    };
+  }
   if (t.op === 'delete') {
     return { title: `Deleting ${s.object} ${t.name}`, message: "You'll be notified when it's deleted from Git." };
   }
@@ -152,6 +175,8 @@ export const pendingText = (t: WriteTarget): Text => {
  */
 const nextStep = (t: WriteTarget): string => {
   if (t.subject === 'model') {
+    if (t.origin === 'fulfillment' && t.op === 'create')
+      return `Check its status on Models as it deploys to ${clustersOf(t)}.`;
     if (t.op === 'create') return `It's being deployed to ${clustersOf(t)}. You'll be notified when it's ready.`;
     if (t.op === 'update') return `They're being rolled out to ${clustersOf(t)}.`;
     return `It's being removed from ${clustersOf(t)}.`;
@@ -164,6 +189,14 @@ const nextStep = (t: WriteTarget): string => {
 /** The write is confirmed: saved to Git (or deleted from it), on the fast path and the read-back alike. */
 export const succeededText = (t: WriteTarget): Text => {
   if (t.subject === 'cluster') return clusterSavedText(t);
+  if (t.origin === 'fulfillment' && t.subject === 'subscription') {
+    if (t.op === 'delete') return { title: `Deletion requested for subscription ${t.name}` };
+    return {
+      title: t.op === 'update' ? `Changes to subscription ${t.name} saved` : `Subscription ${t.name} saved`,
+      message: 'Check the subscription details for its status.',
+      actions: [viewAction(t)],
+    };
+  }
   const s = subjects[t.subject];
   const title =
     t.op === 'delete'
@@ -276,7 +309,7 @@ export const goneText = (t: WriteTarget): Text => ({
 /** A deployed model became ready, on these clusters (none for a model on the hub alone). */
 export const modelReadyText = (id: string, name: string, clusters: string[]): Text => ({
   title: clusters.length ? `Model ${name} is ready on ${listOf(clusters)}` : `Model ${name} is ready`,
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /**
@@ -289,7 +322,7 @@ export const modelNotReadyText = (id: string, name: string, clusters: string[]):
   message: clusters.length
     ? `It isn't ready on ${listOf(clusters)} ${READY_MINUTES} minutes after it was saved to Git. Open the model to check each cluster's status.`
     : `It isn't ready ${READY_MINUTES} minutes after it was saved to Git. Open the model to check its status.`,
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** What a status watch says when its last read failed: nothing about the status it couldn't read. */
@@ -303,14 +336,14 @@ const unreadStatus = (object: string) =>
 export const modelUnconfirmedText = (id: string, name: string): Text => ({
   title: `Unable to confirm model ${name} is ready`,
   message: unreadStatus('model'),
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** A deployed model failed: why, in the words the model's page uses. */
 export const modelFailedText = (id: string, name: string, why: string | undefined): Text => ({
   title: `Unable to deploy model ${name}`,
   message: why ?? 'The model failed to deploy. Open it for details.',
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** A message as the end of a sentence of ours: trimmed, without its own final period. */
@@ -335,7 +368,7 @@ export const modelUnavailableText = (
   return {
     title: `Model ${name} is running but isn't available to users`,
     message: `${runs}${maas} Open the model to check its status.`,
-    actions: [{ title: 'View model', to: modelPath({ id }) }],
+    actions: [viewModelAction(id)],
   };
 };
 
@@ -343,7 +376,7 @@ export const modelUnavailableText = (
 export const modelChangesFailedText = (id: string, name: string, why: string | undefined): Text => ({
   title: `Unable to roll out changes to model ${name}`,
   message: why ?? 'The model failed after the changes were saved to Git. Open it for details.',
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /**

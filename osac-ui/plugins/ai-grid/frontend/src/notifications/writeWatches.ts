@@ -164,6 +164,7 @@ export const nextHistory = (history: StatusHistory, answer: ReadAnswer | undefin
  */
 export type ReadAnswer = {
   version: number;
+  deleting?: boolean;
   fields?: WriteFields;
   model?: ModelView;
   subscription?: SubscriptionStatusView;
@@ -293,6 +294,9 @@ export const retryCreate = async (
     const code = ConnectError.from(err).code;
     if (code === Code.AlreadyExists) {
       return { response: warning(tokenTakenText(target, describeError(err).message)) };
+    }
+    if (code === Code.PermissionDenied || code === Code.Unauthenticated) {
+      return { response: warning(unconfirmedText(target)) };
     }
     // Refusals of the request itself, which the first send got too. Anything else (sign-in, access,
     // a backend or Git failure) says nothing about whether the first send landed: still unknown.

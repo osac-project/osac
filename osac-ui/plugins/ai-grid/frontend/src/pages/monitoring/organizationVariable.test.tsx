@@ -14,6 +14,8 @@ import {
   VariableProviderWithQueryParams,
   useVariableDefinitionStates,
 } from '@perses-dev/dashboards';
+import { createConsoleTransport } from '../../api/connect/transport';
+import { FulfillmentDirectoryContext } from '../organizations/tenantDirectory';
 import { BackendProvider } from '../../api/connect/BackendProvider';
 import { fakeClients, type FakeBackend } from '../../api/connect/testing';
 import { ORGANIZATION_VARIABLE, withOrganizationNames } from './organizationVariable';
@@ -192,15 +194,22 @@ it("shows a static list option's label in Perses's select, and selects its value
   expect(screen.getByTestId('url')).toHaveTextContent('var-organization_id=uuid-1');
 });
 
-const renderView = (board: DashboardResource, backend: FakeBackend, url = '/monitoring') =>
+const renderView = (
+  board: DashboardResource,
+  backend: FakeBackend,
+  url = '/monitoring',
+  directory?: React.ComponentProps<typeof FulfillmentDirectoryContext.Provider>['value'],
+) =>
   render(
     <MemoryRouter initialEntries={[url]}>
       <BackendProvider transport={fakeClients(backend).transport} checkSession={vi.fn()}>
-        <PersesDashboardView
-          dashboard={board}
-          datasourceApi={new RelayDatasourceApi()}
-          queryClient={new QueryClient()}
-        />
+        <FulfillmentDirectoryContext.Provider value={directory}>
+          <PersesDashboardView
+            dashboard={board}
+            datasourceApi={new RelayDatasourceApi()}
+            queryClient={new QueryClient()}
+          />
+        </FulfillmentDirectoryContext.Provider>
         <Url />
       </BackendProvider>
     </MemoryRouter>,
@@ -249,6 +258,41 @@ describe('the Usage dashboard on the Monitoring page', () => {
         '{service_name="models-as-a-service", organization_id=~"(uuid-1)"}',
       ),
     );
+  });
+
+  it('uses OSAC tenant names while keeping the provider IDs carried by Usage logs', async () => {
+    const user = userEvent.setup();
+    const requests = lokiAnswers({ organization_id: ['org-a', 'org-b', 'org-unmapped'], model: ['m1'] });
+    const backend = tenants([acme]);
+    const transport = createConsoleTransport({
+      baseUrl: `${window.location.origin}/api/fulfillment`,
+      fetch: async (input) => {
+        expect(new URL(String(input)).pathname).toBe('/api/fulfillment/osac.public.v1.Tenants/List');
+        return Response.json({
+          size: 2,
+          total: 2,
+          items: [
+            { id: 'tenant-a', metadata: { name: 'customer' } },
+            { id: 'tenant-b', metadata: { name: 'customer' } },
+          ],
+        });
+      },
+    });
+    renderView(dashboard([organizationVariable, modelVariable]), backend, '/monitoring', {
+      transport,
+      tenantOrganizationIds: { 'tenant-a': 'org-a', 'tenant-b': 'org-b' },
+    });
+    await user.click(await screen.findByRole('combobox', { name: 'Organization' }));
+    const listbox = within(await screen.findByRole('listbox'));
+    expect(await listbox.findByRole('option', { name: 'org-unmapped' })).toBeVisible();
+    await user.click(await listbox.findByRole('option', { name: 'customer (tenant-b)' }));
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('var-organization_id=org-b'));
+    await waitFor(() =>
+      expect(lokiQueries(requests, 'model').at(-1)).toBe(
+        '{service_name="models-as-a-service", organization_id=~"(org-b)"}',
+      ),
+    );
+    expect(backend.tenants?.list).not.toHaveBeenCalled();
   });
 
   it('selects the organization var-organization_id names, by its name', async () => {

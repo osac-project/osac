@@ -22,6 +22,10 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
+import type { ConditionStatus } from "./condition_status_type_pb";
+import { file_osac_public_v1_condition_status_type } from "./condition_status_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_public_v1_metadata_type } from "./metadata_type_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -30,40 +34,89 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/model_type.proto.
  */
 export const file_osac_public_v1_model_type: GenFile = /*@__PURE__*/
-  fileDesc("Ch9vc2FjL3B1YmxpYy92MS9tb2RlbF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSK/AgoFTW9kZWwSOwoCaWQYASABKAlCL7pILHIqEAEYPzIkXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kEjIKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGFCBrpIA8gBARIvCgRzcGVjGAMgASgLMhkub3NhYy5wdWJsaWMudjEuTW9kZWxTcGVjQga6SAPIAQESMQoGc3RhdHVzGAQgASgLMhsub3NhYy5wdWJsaWMudjEuTW9kZWxTdGF0dXNCBOJBAQM6YbpIXhpcCh5tb2RlbC5pZF9tYXRjaGVzX21ldGFkYXRhX25hbWUSG2lkIG11c3QgbWF0Y2ggbWV0YWRhdGEubmFtZRoddGhpcy5pZCA9PSB0aGlzLm1ldGFkYXRhLm5hbWUiyQIKCU1vZGVsU3BlYxIeCgpzb3VyY2VfdXJpGAEgASgJQgq6SAdyBRABGIAQEioKD3NlcnZpbmdfcHJvZmlsZRgCIAEoCUIRukgOcgwQARj9ATIFXlxTKyQSFQoHcnVudGltZRgDIAEoCUIE4kEBAxIgCghyZXBsaWNhcxgEIAEoBUIJukgGGgQYYygASACIAQESQAoRY29tcHV0ZV9yZXNvdXJjZXMYBSABKAsyJS5vc2FjLnB1YmxpYy52MS5Nb2RlbENvbXB1dGVSZXNvdXJjZXMSOQoJcGxhY2VtZW50GAYgASgLMh4ub3NhYy5wdWJsaWMudjEuTW9kZWxQbGFjZW1lbnRCBrpIA8gBARItCgdzY2FsaW5nGAcgASgLMhwub3NhYy5wdWJsaWMudjEuTW9kZWxTY2FsaW5nQgsKCV9yZXBsaWNhcyKpAgoVTW9kZWxDb21wdXRlUmVzb3VyY2VzElkKCHJlcXVlc3RzGAEgAygLMjMub3NhYy5wdWJsaWMudjEuTW9kZWxDb21wdXRlUmVzb3VyY2VzLlJlcXVlc3RzRW50cnlCErpID5oBDCIEcgIQASoEcgIQARJVCgZsaW1pdHMYAiADKAsyMS5vc2FjLnB1YmxpYy52MS5Nb2RlbENvbXB1dGVSZXNvdXJjZXMuTGltaXRzRW50cnlCErpID5oBDCIEcgIQASoEcgIQARovCg1SZXF1ZXN0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEaLQoLTGltaXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASKTAQoMTW9kZWxTY2FsaW5nEh0KDG1pbl9yZXBsaWNhcxgBIAEoBUIHukgEGgIoABIfCgxtYXhfcmVwbGljYXMYAiABKAVCCbpIBhoEGGMoARIMCgRrZWRhGAMgASgIEjUKCHRyaWdnZXJzGAQgAygLMiMub3NhYy5wdWJsaWMudjEuTW9kZWxTY2FsaW5nVHJpZ2dlciKiAQoTTW9kZWxTY2FsaW5nVHJpZ2dlchIVCgR0eXBlGAEgASgJQge6SARyAhABEkMKCG1ldGFkYXRhGAIgAygLMjEub3NhYy5wdWJsaWMudjEuTW9kZWxTY2FsaW5nVHJpZ2dlci5NZXRhZGF0YUVudHJ5Gi8KDU1ldGFkYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASI0Cg5Nb2RlbFBsYWNlbWVudBIiCghjbHVzdGVycxgBIAMoCUIQukgNkgEKGAEiBnIEEAEYPyLUAQoLTW9kZWxTdGF0dXMSMwoFcGhhc2UYASABKA4yGi5vc2FjLnB1YmxpYy52MS5Nb2RlbFBoYXNlQgi6SAWCAQIQARIOCgZyZWFzb24YAiABKAkSDwoHbWVzc2FnZRgDIAEoCRI6CgtkZXBsb3ltZW50cxgEIAMoCzIlLm9zYWMucHVibGljLnYxLk1vZGVsRGVwbG95bWVudFN0YXR1cxIzCgdpbmdyZXNzGAUgAygLMiIub3NhYy5wdWJsaWMudjEuTW9kZWxJbmdyZXNzU3RhdHVzIogBChVNb2RlbERlcGxveW1lbnRTdGF0dXMSDwoHY2x1c3RlchgBIAEoCRI9CgVwaGFzZRgCIAEoDjIkLm9zYWMucHVibGljLnYxLk1vZGVsRGVwbG95bWVudFBoYXNlQgi6SAWCAQIQARIOCgZyZWFzb24YAyABKAkSDwoHbWVzc2FnZRgEIAEoCSJ/ChJNb2RlbEluZ3Jlc3NTdGF0dXMSDwoHY2x1c3RlchgBIAEoCRI3CgVwaGFzZRgCIAEoDjIeLm9zYWMucHVibGljLnYxLk1vZGVsTWFhc1BoYXNlQgi6SAWCAQIQARIOCgZyZWFzb24YAyABKAkSDwoHbWVzc2FnZRgEIAEoCSI3ChVNb2RlbFBsYWNlbWVudENsdXN0ZXISDAoEbmFtZRgBIAEoCRIQCghsb2NhdGlvbhgCIAEoCSqKAQoKTW9kZWxQaGFzZRIbChdNT0RFTF9QSEFTRV9VTlNQRUNJRklFRBAAEhcKE01PREVMX1BIQVNFX1BFTkRJTkcQARIVChFNT0RFTF9QSEFTRV9SRUFEWRACEhcKE01PREVMX1BIQVNFX1BBUlRJQUwQAxIWChJNT0RFTF9QSEFTRV9GQUlMRUQQBCrLAQoUTW9kZWxEZXBsb3ltZW50UGhhc2USJgoiTU9ERUxfREVQTE9ZTUVOVF9QSEFTRV9VTlNQRUNJRklFRBAAEiIKHk1PREVMX0RFUExPWU1FTlRfUEhBU0VfUEVORElORxABEiAKHE1PREVMX0RFUExPWU1FTlRfUEhBU0VfUkVBRFkQAhIhCh1NT0RFTF9ERVBMT1lNRU5UX1BIQVNFX0ZBSUxFRBADEiIKHk1PREVMX0RFUExPWU1FTlRfUEhBU0VfU1RPUFBFRBAEKtcBCg5Nb2RlbE1hYXNQaGFzZRIgChxNT0RFTF9NQUFTX1BIQVNFX1VOU1BFQ0lGSUVEEAASHAoYTU9ERUxfTUFBU19QSEFTRV9QRU5ESU5HEAESGgoWTU9ERUxfTUFBU19QSEFTRV9SRUFEWRACEhsKF01PREVMX01BQVNfUEhBU0VfRkFJTEVEEAMSIAocTU9ERUxfTUFBU19QSEFTRV9VTkFWQUlMQUJMRRAEEioKJk1PREVMX01BQVNfUEhBU0VfQVdBSVRJTkdfU1VCU0NSSVBUSU9OEAViBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("Ch9vc2FjL3B1YmxpYy92MS9tb2RlbF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSLjAQoJQ29uZGl0aW9uEgwKBHR5cGUYASABKAkSLwoGc3RhdHVzGAIgASgOMh8ub3NhYy5wdWJsaWMudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQESGwoTb2JzZXJ2ZWRfZ2VuZXJhdGlvbhgGIAEoA0IJCgdfcmVhc29uQgoKCF9tZXNzYWdlIswBCgVNb2RlbBI7CgJpZBgBIAEoCUIvukgscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSKgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YRInCgRzcGVjGAMgASgLMhkub3NhYy5wdWJsaWMudjEuTW9kZWxTcGVjEjEKBnN0YXR1cxgEIAEoCzIbLm9zYWMucHVibGljLnYxLk1vZGVsU3RhdHVzQgTiQQEDIv4CCglNb2RlbFNwZWMSKgoFbW9kZWwYASABKAsyGy5vc2FjLnB1YmxpYy52MS5Nb2RlbFNvdXJjZRIVCghyZXBsaWNhcxgCIAEoBUgAiAEBEiQKCWJhc2VfcmVmcxgDIAMoCUIRukgOkgELIglyBzIFXlxTKyQSDwoHcnVudGltZRgEIAEoCRIrCgZyb3V0ZXIYBSABKAsyGy5vc2FjLnB1YmxpYy52MS5Nb2RlbFJvdXRlchIsCgRtYWluGAYgASgLMh4ub3NhYy5wdWJsaWMudjEuTW9kZWxDb250YWluZXISLQoHc2NhbGluZxgHIAEoCzIcLm9zYWMucHVibGljLnYxLk1vZGVsU2NhbGluZxIxCglwbGFjZW1lbnQYCCABKAsyHi5vc2FjLnB1YmxpYy52MS5Nb2RlbFBsYWNlbWVudBItCgdyb2xsb3V0GAkgASgLMhwub3NhYy5wdWJsaWMudjEuTW9kZWxSb2xsb3V0QgsKCV9yZXBsaWNhcyI4CgtNb2RlbFNvdXJjZRIXCgN1cmkYASABKAlCCrpIB3IFEAEYgBASEAoEbmFtZRgCIAEoCUICGAEibgoLTW9kZWxSb3V0ZXISNQoMZ2F0ZXdheV9yZWZzGAEgAygLMh8ub3NhYy5wdWJsaWMudjEuTW9kZWxHYXRld2F5UmVmEhUKDW1hbmFnZWRfcm91dGUYAiABKAgSEQoJc2NoZWR1bGVyGAMgASgIIkgKD01vZGVsR2F0ZXdheVJlZhIMCgRuYW1lGAEgASgJEhEKCW5hbWVzcGFjZRgCIAEoCRIUCgxzZWN0aW9uX25hbWUYAyABKAkimQMKDk1vZGVsQ29udGFpbmVyEg0KBWltYWdlGAEgASgJEngKCHJlcXVlc3RzGAIgAygLMiwub3NhYy5wdWJsaWMudjEuTW9kZWxDb250YWluZXIuUmVxdWVzdHNFbnRyeUI4ukg1mgEyIgRyAhABKipyKDImXlwrP1swLTkuXStbZUVpbnVta0tNR1RQXSpbLStdP1swLTldKiQSdAoGbGltaXRzGAMgAygLMioub3NhYy5wdWJsaWMudjEuTW9kZWxDb250YWluZXIuTGltaXRzRW50cnlCOLpINZoBMiIEcgIQASoqcigyJl5cKz9bMC05Ll0rW2VFaW51bWtLTUdUUF0qWy0rXT9bMC05XSokEigKA2VudhgEIAMoCzIbLm9zYWMucHVibGljLnYxLk1vZGVsRW52VmFyGi8KDVJlcXVlc3RzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ARotCgtMaW1pdHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIioKC01vZGVsRW52VmFyEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkifAoMTW9kZWxTY2FsaW5nEhQKDG1pbl9yZXBsaWNhcxgBIAEoBRIUCgxtYXhfcmVwbGljYXMYAiABKAUSDAoEa2VkYRgDIAEoCBIyCgh0cmlnZ2VycxgEIAMoCzIgLm9zYWMucHVibGljLnYxLk1vZGVsS2VkYVRyaWdnZXIikwEKEE1vZGVsS2VkYVRyaWdnZXISDAoEdHlwZRgBIAEoCRJACghtZXRhZGF0YRgCIAMoCzIuLm9zYWMucHVibGljLnYxLk1vZGVsS2VkYVRyaWdnZXIuTWV0YWRhdGFFbnRyeRovCg1NZXRhZGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEimgEKDk1vZGVsUGxhY2VtZW50EhQKDGNsdXN0ZXJfc2V0cxgBIAMoCRI6Cg5sYWJlbF9zZWxlY3RvchgCIAEoCzIiLm9zYWMucHVibGljLnYxLk1vZGVsTGFiZWxTZWxlY3RvchIfChJudW1iZXJfb2ZfY2x1c3RlcnMYAyABKAVIAIgBAUIVChNfbnVtYmVyX29mX2NsdXN0ZXJzIt0BChJNb2RlbExhYmVsU2VsZWN0b3ISSQoMbWF0Y2hfbGFiZWxzGAEgAygLMjMub3NhYy5wdWJsaWMudjEuTW9kZWxMYWJlbFNlbGVjdG9yLk1hdGNoTGFiZWxzRW50cnkSSAoRbWF0Y2hfZXhwcmVzc2lvbnMYAiADKAsyLS5vc2FjLnB1YmxpYy52MS5Nb2RlbExhYmVsU2VsZWN0b3JSZXF1aXJlbWVudBoyChBNYXRjaExhYmVsc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiTgodTW9kZWxMYWJlbFNlbGVjdG9yUmVxdWlyZW1lbnQSCwoDa2V5GAEgASgJEhAKCG9wZXJhdG9yGAIgASgJEg4KBnZhbHVlcxgDIAMoCSKqAQoMTW9kZWxSb2xsb3V0EjYKCHN0cmF0ZWd5GAEgASgOMiQub3NhYy5wdWJsaWMudjEuTW9kZWxSb2xsb3V0U3RyYXRlZ3kSFwoPbWF4X2NvbmN1cnJlbmN5GAIgASgJEhQKDG1heF9mYWlsdXJlcxgDIAEoCRIZChFwcm9ncmVzc19kZWFkbGluZRgEIAEoCRIYChBtaW5fc3VjY2Vzc190aW1lGAUgASgJItIECgtNb2RlbFN0YXR1cxILCgN1cmwYASABKAkSLQoKY29uZGl0aW9ucxgCIAMoCzIZLm9zYWMucHVibGljLnYxLkNvbmRpdGlvbhIpCgVwaGFzZRgDIAEoDjIaLm9zYWMucHVibGljLnYxLk1vZGVsUGhhc2USDgoGcmVhc29uGAQgASgJEg8KB21lc3NhZ2UYBSABKAkSNwoJcGxhY2VtZW50GAYgASgLMiQub3NhYy5wdWJsaWMudjEuTW9kZWxQbGFjZW1lbnRTdGF0dXMSMwoHcm9sbG91dBgHIAEoCzIiLm9zYWMucHVibGljLnYxLk1vZGVsUm9sbG91dFN0YXR1cxIbChNvYnNlcnZlZF9nZW5lcmF0aW9uGAggASgDEjQKCGNsdXN0ZXJzGAkgAygLMiIub3NhYy5wdWJsaWMudjEuTW9kZWxDbHVzdGVyU3RhdHVzEkIKCmRlcGxveW1lbnQYCiABKA4yJC5vc2FjLnB1YmxpYy52MS5Nb2RlbERlcGxveW1lbnRTdGF0ZUIIukgFggECEAESNgoEbWFhcxgLIAEoDjIeLm9zYWMucHVibGljLnYxLk1vZGVsTWFhc1N0YXRlQgi6SAWCAQIQARIzCgdpbmdyZXNzGAwgAygLMiIub3NhYy5wdWJsaWMudjEuTW9kZWxJbmdyZXNzU3RhdHVzEjMKBXN0YXRlGA0gASgOMhoub3NhYy5wdWJsaWMudjEuTW9kZWxTdGF0ZUIIukgFggECEAESFAoMbWFhc19tZXNzYWdlGA4gASgJIqIBChJNb2RlbEluZ3Jlc3NTdGF0dXMSQAoHY2x1c3RlchgBIAEoCUIvukgscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSOQoFc3RhdGUYAiABKA4yHi5vc2FjLnB1YmxpYy52MS5Nb2RlbE1hYXNTdGF0ZUIKukgHggEEEAEgBhIPCgdtZXNzYWdlGAMgASgJIroFChJNb2RlbENsdXN0ZXJTdGF0dXMSQAoHY2x1c3RlchgBIAEoCUIvukgscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSNwoFcGhhc2UYAiABKA4yGi5vc2FjLnB1YmxpYy52MS5Nb2RlbFBoYXNlQgy6SAmCAQYQASAAIAQSFwoGcmVhc29uGAMgASgJQge6SARyAhABEg8KB21lc3NhZ2UYBCABKAkSQgoKZGVwbG95bWVudBgFIAEoDjIkLm9zYWMucHVibGljLnYxLk1vZGVsRGVwbG95bWVudFN0YXRlQgi6SAWCAQIQARIaChJkZXBsb3ltZW50X21lc3NhZ2UYBiABKAkSNgoEc3luYxgHIAEoDjIeLm9zYWMucHVibGljLnYxLk1vZGVsU3luY1N0YXRlQgi6SAWCAQIQARIUCgxzeW5jX21lc3NhZ2UYCCABKAkSNQoFc3RhdGUYCSABKA4yGi5vc2FjLnB1YmxpYy52MS5Nb2RlbFN0YXRlQgq6SAeCAQQQASAGEjsKCHZpZXdfdXJsGAogASgJQim6SCbYAQFyITIcXmh0dHBzOi8vW14vPyNAXSsoWy8/I10uKik/JIgBARI+Cgt2aWV3X3RhcmdldBgLIAEoDjIfLm9zYWMucHVibGljLnYxLk1vZGVsVmlld1RhcmdldEIIukgFggECEAE6nAG6SJgBGpUBCiVtb2RlbF9jbHVzdGVyX3N0YXR1cy52aWV3X2xpbmtfcGFpcmVkEjp2aWV3X3VybCBtdXN0IGJlIHNldCBleGFjdGx5IHdoZW4gdmlld190YXJnZXQgaXMgc3BlY2lmaWVkGjAodGhpcy52aWV3X3VybCA9PSAnJykgPT0gKHRoaXMudmlld190YXJnZXQgPT0gMCkinAEKFE1vZGVsUGxhY2VtZW50U3RhdHVzEiMKG251bWJlcl9vZl9zZWxlY3RlZF9jbHVzdGVycxgBIAEoBRIZChFzZWxlY3RlZF9jbHVzdGVycxgCIAMoCRItCgpjb25kaXRpb25zGAMgAygLMhkub3NhYy5wdWJsaWMudjEuQ29uZGl0aW9uEhUKCWxvY2F0aW9ucxgEIAMoCUICGAEiqAEKEk1vZGVsUm9sbG91dFN0YXR1cxISCgpyb2xsZWRfb3V0GAEgASgIEg8KB2FwcGxpZWQYAiABKAgSDgoGcmVhc29uGAMgASgJEi4KBXdvcmtzGAQgAygLMh8ub3NhYy5wdWJsaWMudjEuTW9kZWxXb3JrU3RhdHVzEi0KCmNvbmRpdGlvbnMYBSADKAsyGS5vc2FjLnB1YmxpYy52MS5Db25kaXRpb24ibQoPTW9kZWxXb3JrU3RhdHVzEg8KB2NsdXN0ZXIYASABKAkSDwoHYXBwbGllZBgCIAEoCRIRCglhdmFpbGFibGUYAyABKAkSEwoLcHJvZ3Jlc3NpbmcYBCABKAkSEAoIZGVncmFkZWQYBSABKAkquAEKFE1vZGVsUm9sbG91dFN0cmF0ZWd5EiYKIk1PREVMX1JPTExPVVRfU1RSQVRFR1lfVU5TUEVDSUZJRUQQABIeChpNT0RFTF9ST0xMT1VUX1NUUkFURUdZX0FMTBABEiYKIk1PREVMX1JPTExPVVRfU1RSQVRFR1lfUFJPR1JFU1NJVkUQAhIwCixNT0RFTF9ST0xMT1VUX1NUUkFURUdZX1BST0dSRVNTSVZFX1BFUl9HUk9VUBADKs4BChRNb2RlbERlcGxveW1lbnRTdGF0ZRImCiJNT0RFTF9ERVBMT1lNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASIwofTU9ERUxfREVQTE9ZTUVOVF9TVEFURV9TVEFSVElORxABEiIKHk1PREVMX0RFUExPWU1FTlRfU1RBVEVfUlVOTklORxACEiEKHU1PREVMX0RFUExPWU1FTlRfU1RBVEVfRkFJTEVEEAMSIgoeTU9ERUxfREVQTE9ZTUVOVF9TVEFURV9TVE9QUEVEEAQq+wEKCk1vZGVsU3RhdGUSGwoXTU9ERUxfU1RBVEVfVU5TUEVDSUZJRUQQABIcChhNT0RFTF9TVEFURV9TQVZFRF9UT19HSVQQARIXChNNT0RFTF9TVEFURV9TWU5DSU5HEAISFgoSTU9ERUxfU1RBVEVfU1lOQ0VEEAMSGAoUTU9ERUxfU1RBVEVfU1RBUlRJTkcQBBIVChFNT0RFTF9TVEFURV9SRUFEWRAFEh8KG01PREVMX1NUQVRFX1BBUlRJQUxMWV9SRUFEWRAGEhYKEk1PREVMX1NUQVRFX0ZBSUxFRBAHEhcKE01PREVMX1NUQVRFX1NUT1BQRUQQCCqOAQoOTW9kZWxTeW5jU3RhdGUSIAocTU9ERUxfU1lOQ19TVEFURV9VTlNQRUNJRklFRBAAEhsKF01PREVMX1NZTkNfU1RBVEVfU1lOQ0VEEAESIAocTU9ERUxfU1lOQ19TVEFURV9PVVRfT0ZfU1lOQxACEhsKF01PREVMX1NZTkNfU1RBVEVfRkFJTEVEEAMqnwIKDk1vZGVsTWFhc1N0YXRlEiAKHE1PREVMX01BQVNfU1RBVEVfVU5TUEVDSUZJRUQQABIoCiRNT0RFTF9NQUFTX1NUQVRFX0NPTkZJR1VSSU5HX1JPVVRJTkcQARIeChpNT0RFTF9NQUFTX1NUQVRFX0FWQUlMQUJMRRACEioKJk1PREVMX01BQVNfU1RBVEVfQVdBSVRJTkdfU1VCU0NSSVBUSU9OEAMSGwoXTU9ERUxfTUFBU19TVEFURV9GQUlMRUQQBBI2CjJNT0RFTF9NQUFTX1NUQVRFX0FXQUlUSU5HX1NVQlNDUklQVElPTl9BTkRfQkFDS0VORBAFEiAKHE1PREVMX01BQVNfU1RBVEVfVU5BVkFJTEFCTEUQBiqBAQoPTW9kZWxWaWV3VGFyZ2V0EiEKHU1PREVMX1ZJRVdfVEFSR0VUX1VOU1BFQ0lGSUVEEAASIgoeTU9ERUxfVklFV19UQVJHRVRfT1BFTlNISUZUX0FJEAESJwojTU9ERUxfVklFV19UQVJHRVRfT1BFTlNISUZUX0NPTlNPTEUQAiqWAQoKTW9kZWxQaGFzZRIbChdNT0RFTF9QSEFTRV9VTlNQRUNJRklFRBAAEhcKE01PREVMX1BIQVNFX1BFTkRJTkcQARIVChFNT0RFTF9QSEFTRV9SRUFEWRACEhYKEk1PREVMX1BIQVNFX0ZBSUxFRBADEiMKH01PREVMX1BIQVNFX1BBUlRJQUxMWV9BVkFJTEFCTEUQBGIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_public_v1_condition_status_type, file_osac_public_v1_metadata_type]);
 
 /**
- * Model is a catalog entry managed by a Cloud Provider Admin. Its immutable
- * name is the model identifier used for inference and deployment placement.
+ * One entry of a Kubernetes-style status.conditions list.
+ *
+ * @generated from message osac.public.v1.Condition
+ */
+export type Condition = Message<"osac.public.v1.Condition"> & {
+  /**
+   * Condition type as defined by the owning controller.
+   *
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * Whether the object is in the condition.
+   *
+   * @generated from field: osac.public.v1.ConditionStatus status = 2;
+   */
+  status: ConditionStatus;
+
+  /**
+   * Last time the condition changed from one status to another.
+   *
+   * @generated from field: google.protobuf.Timestamp last_transition_time = 3;
+   */
+  lastTransitionTime?: Timestamp | undefined;
+
+  /**
+   * Machine-readable reason in CamelCase, when the controller provides one.
+   *
+   * @generated from field: optional string reason = 4;
+   */
+  reason?: string | undefined;
+
+  /**
+   * Human-readable detail for debugging.
+   *
+   * @generated from field: optional string message = 5;
+   */
+  message?: string | undefined;
+
+  /**
+   * Generation of the object the condition was computed for; zero when unknown.
+   *
+   * @generated from field: int64 observed_generation = 6;
+   */
+  observedGeneration: bigint;
+};
+
+/**
+ * Describes the message osac.public.v1.Condition.
+ * Use `create(ConditionSchema)` to create a new message.
+ */
+export const ConditionSchema: GenMessage<Condition> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 0);
+
+/**
+ * Model is a deployable LLM inference workload in the model catalog.
+ * The spec contains desired settings; status contains system-reported state.
  *
  * @generated from message osac.public.v1.Model
  */
 export type Model = Message<"osac.public.v1.Model"> & {
   /**
-   * Unique model identifier. It must match metadata.name and cannot be changed
-   * after creation.
+   * Unique identifier. Equals metadata.name (DNS-1123 label).
    *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
-   * Name and metadata for this model. metadata.name must match id.
-   *
    * @generated from field: osac.public.v1.Metadata metadata = 2;
    */
   metadata?: Metadata | undefined;
 
   /**
-   * Desired model configuration.
-   *
    * @generated from field: osac.public.v1.ModelSpec spec = 3;
    */
   spec?: ModelSpec | undefined;
 
   /**
-   * Observed deployment and MaaS publication state. This field is read-only.
-   *
    * @generated from field: osac.public.v1.ModelStatus status = 4;
    */
   status?: ModelStatus | undefined;
@@ -74,66 +127,88 @@ export type Model = Message<"osac.public.v1.Model"> & {
  * Use `create(ModelSchema)` to create a new message.
  */
 export const ModelSchema: GenMessage<Model> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 0);
+  messageDesc(file_osac_public_v1_model_type, 1);
 
 /**
- * Desired settings for a model in the catalog. Source, serving profile, and
- * inference name are immutable. A model may have no placements while it remains
- * in the catalog; adding or removing placements creates or removes deployments.
+ * Desired state of a Model (trimmed LLMInferenceService.spec + ACM placement).
  *
  * @generated from message osac.public.v1.ModelSpec
  */
 export type ModelSpec = Message<"osac.public.v1.ModelSpec"> & {
   /**
-   * URI identifying the model source, such as a Hugging Face model URI.
+   * Where the artifact comes from and the name clients send.
    *
-   * @generated from field: string source_uri = 1;
+   * @generated from field: osac.public.v1.ModelSource model = 1;
    */
-  sourceUri: string;
+  model?: ModelSource | undefined;
 
   /**
-   * Name of the serving profile used to configure the model runtime.
+   * Static replica count. Mutually exclusive with scaling.
    *
-   * @generated from field: string serving_profile = 2;
-   */
-  servingProfile: string;
-
-  /**
-   * Runtime selected by the serving profile. This field is read-only.
-   *
-   * @generated from field: string runtime = 3;
-   */
-  runtime: string;
-
-  /**
-   * Static replica count. Mutually exclusive with autoscaling.
-   * The count applies to each selected inference cluster.
-   *
-   * @generated from field: optional int32 replicas = 4;
+   * @generated from field: optional int32 replicas = 2;
    */
   replicas?: number | undefined;
 
   /**
-   * Per-replica CPU, memory, and accelerator requests and limits.
+   * LLMInferenceServiceConfig preset names merged under the spec. Each is a
+   * name with no whitespace; an empty or blank name is InvalidArgument.
    *
-   * @generated from field: osac.public.v1.ModelComputeResources compute_resources = 5;
+   * @generated from field: repeated string base_refs = 3;
    */
-  computeResources?: ModelComputeResources | undefined;
+  baseRefs: string[];
 
   /**
-   * Inference clusters selected for this model. An empty list means the model
-   * remains in the catalog without any deployments.
+   * Optional ServingRuntime / ClusterServingRuntime name.
    *
-   * @generated from field: osac.public.v1.ModelPlacement placement = 6;
+   * @generated from field: string runtime = 4;
    */
-  placement?: ModelPlacement | undefined;
+  runtime: string;
 
   /**
-   * Autoscaling settings. Mutually exclusive with replicas.
+   * Router / gateway configuration.
+   *
+   * @generated from field: osac.public.v1.ModelRouter router = 5;
+   */
+  router?: ModelRouter | undefined;
+
+  /**
+   * Main container of the workload template. Its image may be empty: the
+   * presets' image applies, KServe's default one without base_refs (see
+   * ModelContainer.image).
+   *
+   * @generated from field: osac.public.v1.ModelContainer main = 6;
+   */
+  main?: ModelContainer | undefined;
+
+  /**
+   * Autoscaling. Mutually exclusive with replicas.
    *
    * @generated from field: osac.public.v1.ModelScaling scaling = 7;
    */
   scaling?: ModelScaling | undefined;
+
+  /**
+   * Where to deploy. Required: names at least one cluster by the ACM `name`
+   * label (`name In [...]` or a `name` match label); the model is listed in
+   * each named cluster's index in the Git catalog. A cluster that a create or
+   * update adds must be a ManagedCluster on the hub, or the call is
+   * InvalidArgument naming it, with a google.rpc.ResourceInfo detail per
+   * unknown cluster (resource_type
+   * `type.googleapis.com/ai_grid.v1.ManagedCluster`, resource_name the
+   * cluster); Models/ListPlacementClusters lists the clusters a model can run
+   * on.
+   *
+   * @generated from field: osac.public.v1.ModelPlacement placement = 8;
+   */
+  placement?: ModelPlacement | undefined;
+
+  /**
+   * Rollout. Only strategy All (the default) is accepted: Argo CD delivers to
+   * every placed cluster at once.
+   *
+   * @generated from field: osac.public.v1.ModelRollout rollout = 9;
+   */
+  rollout?: ModelRollout | undefined;
 };
 
 /**
@@ -141,70 +216,228 @@ export type ModelSpec = Message<"osac.public.v1.ModelSpec"> & {
  * Use `create(ModelSpecSchema)` to create a new message.
  */
 export const ModelSpecSchema: GenMessage<ModelSpec> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 1);
+  messageDesc(file_osac_public_v1_model_type, 2);
 
 /**
- * CPU, memory, and accelerator resource requests and limits for each replica.
+ * Model artifact source (spec.model).
  *
- * @generated from message osac.public.v1.ModelComputeResources
+ * @generated from message osac.public.v1.ModelSource
  */
-export type ModelComputeResources = Message<"osac.public.v1.ModelComputeResources"> & {
+export type ModelSource = Message<"osac.public.v1.ModelSource"> & {
   /**
-   * Requested resource quantities keyed by Kubernetes resource name, such as
-   * cpu, memory, or an accelerator resource.
+   * Artifact URI (hf://, oci://, s3://, pvc://, http(s)://).
    *
-   * @generated from field: map<string, string> requests = 1;
+   * @generated from field: string uri = 1;
+   */
+  uri: string;
+
+  /**
+   * Deprecated: a model is served as its id, the name tenants send in the
+   * request model field. Output: always the name the model is served as,
+   * which is the id, or for a model saved before that change, the name it
+   * still serves until its next update switches it to the id. Input: must be
+   * empty or the id (or, on update, the name a read returned); any other value
+   * is InvalidArgument. For a human-readable name, use annotation
+   * openshift.io/display-name.
+   *
+   * @generated from field: string name = 2 [deprecated = true];
+   * @deprecated
+   */
+  name: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelSource.
+ * Use `create(ModelSourceSchema)` to create a new message.
+ */
+export const ModelSourceSchema: GenMessage<ModelSource> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 3);
+
+/**
+ * Router configuration (spec.router).
+ *
+ * @generated from message osac.public.v1.ModelRouter
+ */
+export type ModelRouter = Message<"osac.public.v1.ModelRouter"> & {
+  /**
+   * Gateway refs. Empty uses the product default
+   * (openshift-ingress/openshift-ai-inference).
+   *
+   * @generated from field: repeated osac.public.v1.ModelGatewayRef gateway_refs = 1;
+   */
+  gatewayRefs: ModelGatewayRef[];
+
+  /**
+   * When true, controller manages the HTTPRoute (spec.router.route: {}).
+   *
+   * @generated from field: bool managed_route = 2;
+   */
+  managedRoute: boolean;
+
+  /**
+   * When true, inference scheduler is created (spec.router.scheduler: {}).
+   *
+   * @generated from field: bool scheduler = 3;
+   */
+  scheduler: boolean;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelRouter.
+ * Use `create(ModelRouterSchema)` to create a new message.
+ */
+export const ModelRouterSchema: GenMessage<ModelRouter> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 4);
+
+/**
+ * One gateway reference.
+ *
+ * @generated from message osac.public.v1.ModelGatewayRef
+ */
+export type ModelGatewayRef = Message<"osac.public.v1.ModelGatewayRef"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string namespace = 2;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string section_name = 3;
+   */
+  sectionName: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelGatewayRef.
+ * Use `create(ModelGatewayRefSchema)` to create a new message.
+ */
+export const ModelGatewayRefSchema: GenMessage<ModelGatewayRef> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 5);
+
+/**
+ * Main container resources and environment.
+ *
+ * @generated from message osac.public.v1.ModelContainer
+ */
+export type ModelContainer = Message<"osac.public.v1.ModelContainer"> & {
+  /**
+   * Runtime image. Optional: empty, the image comes from the presets. KServe
+   * applies its default preset first (the llm-template, vLLM for NVIDIA
+   * GPUs), then the LLMInferenceServiceConfigs named in base_refs, then the
+   * service's own spec, and an empty image in the service doesn't override
+   * theirs (combineBaseRefsConfig and mergeSpecs in
+   * pkg/controller/v1alpha2/llmisvc/config_merge.go,
+   * red-hat-data-services/kserve rhoai-3.6 at 71b7da3). So with no base_refs
+   * the cluster's default vLLM image for NVIDIA GPUs runs; an image set here
+   * replaces any preset's. A blank image, or one with a space or tab, is
+   * InvalidArgument.
+   *
+   * @generated from field: string image = 1;
+   */
+  image: string;
+
+  /**
+   * Resource requests (cpu, memory, nvidia.com/gpu, ...): Kubernetes
+   * quantities, which must parse and be non-negative. The values the
+   * container can't have are InvalidArgument, as Kubernetes would refuse
+   * them on every cluster: an extended resource such as nvidia.com/gpu that
+   * isn't a whole number, a request above its limit, and, for the resources
+   * Kubernetes can't overcommit (extended resources and hugepages-*), a
+   * request that differs from its limit. Such a resource with a request and
+   * no limit is saved with the request as its limit, as Kubernetes requires
+   * the limit (validateResourceRequirements in kubernetes/kubernetes
+   * pkg/apis/core/validation). An Update that replaces requests and not
+   * limits drops each such limit that equalled its saved request, so the
+   * limit follows the new request, and a removed request takes its limit
+   * with it. A rule across the two maps is checked by the server only.
+   *
+   * @generated from field: map<string, string> requests = 2;
    */
   requests: { [key: string]: string };
 
   /**
-   * Maximum resource quantities keyed by Kubernetes resource name.
+   * Resource limits: Kubernetes quantities, as requests.
    *
-   * @generated from field: map<string, string> limits = 2;
+   * @generated from field: map<string, string> limits = 3;
    */
   limits: { [key: string]: string };
+
+  /**
+   * Environment variables (for example VLLM_ADDITIONAL_ARGS).
+   *
+   * @generated from field: repeated osac.public.v1.ModelEnvVar env = 4;
+   */
+  env: ModelEnvVar[];
 };
 
 /**
- * Describes the message osac.public.v1.ModelComputeResources.
- * Use `create(ModelComputeResourcesSchema)` to create a new message.
+ * Describes the message osac.public.v1.ModelContainer.
+ * Use `create(ModelContainerSchema)` to create a new message.
  */
-export const ModelComputeResourcesSchema: GenMessage<ModelComputeResources> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 2);
+export const ModelContainerSchema: GenMessage<ModelContainer> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 6);
 
 /**
- * Autoscaling configuration for a model.
+ * One environment variable.
+ *
+ * @generated from message osac.public.v1.ModelEnvVar
+ */
+export type ModelEnvVar = Message<"osac.public.v1.ModelEnvVar"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelEnvVar.
+ * Use `create(ModelEnvVarSchema)` to create a new message.
+ */
+export const ModelEnvVarSchema: GenMessage<ModelEnvVar> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 7);
+
+/**
+ * KEDA-based autoscaling.
  *
  * @generated from message osac.public.v1.ModelScaling
  */
 export type ModelScaling = Message<"osac.public.v1.ModelScaling"> & {
   /**
-   * Minimum number of replicas maintained by the autoscaler.
+   * Minimum replicas (default 1 when unset / zero).
    *
    * @generated from field: int32 min_replicas = 1;
    */
   minReplicas: number;
 
   /**
-   * Maximum number of replicas the autoscaler may create.
+   * Maximum replicas (required when scaling is set).
    *
    * @generated from field: int32 max_replicas = 2;
    */
   maxReplicas: number;
 
   /**
-   * Whether KEDA-based autoscaling is enabled.
+   * Whether KEDA scaling is enabled. Must be true when scaling is set.
    *
    * @generated from field: bool keda = 3;
    */
   keda: boolean;
 
   /**
-   * KEDA triggers used to determine when to scale the model.
+   * KEDA scale triggers (at least one required when keda is true).
    *
-   * @generated from field: repeated osac.public.v1.ModelScalingTrigger triggers = 4;
+   * @generated from field: repeated osac.public.v1.ModelKedaTrigger triggers = 4;
    */
-  triggers: ModelScalingTrigger[];
+  triggers: ModelKedaTrigger[];
 };
 
 /**
@@ -212,49 +445,58 @@ export type ModelScaling = Message<"osac.public.v1.ModelScaling"> & {
  * Use `create(ModelScalingSchema)` to create a new message.
  */
 export const ModelScalingSchema: GenMessage<ModelScaling> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 3);
+  messageDesc(file_osac_public_v1_model_type, 8);
 
 /**
- * One KEDA autoscaling trigger.
+ * One KEDA scale trigger.
  *
- * @generated from message osac.public.v1.ModelScalingTrigger
+ * @generated from message osac.public.v1.ModelKedaTrigger
  */
-export type ModelScalingTrigger = Message<"osac.public.v1.ModelScalingTrigger"> & {
+export type ModelKedaTrigger = Message<"osac.public.v1.ModelKedaTrigger"> & {
   /**
-   * Trigger type recognized by KEDA.
-   *
    * @generated from field: string type = 1;
    */
   type: string;
 
   /**
-   * Trigger-specific configuration values.
-   *
    * @generated from field: map<string, string> metadata = 2;
    */
   metadata: { [key: string]: string };
 };
 
 /**
- * Describes the message osac.public.v1.ModelScalingTrigger.
- * Use `create(ModelScalingTriggerSchema)` to create a new message.
+ * Describes the message osac.public.v1.ModelKedaTrigger.
+ * Use `create(ModelKedaTriggerSchema)` to create a new message.
  */
-export const ModelScalingTriggerSchema: GenMessage<ModelScalingTrigger> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 4);
+export const ModelKedaTriggerSchema: GenMessage<ModelKedaTrigger> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 9);
 
 /**
- * Inference cluster placement for a model.
+ * ACM Placement desired state (subset used by the Models API).
  *
  * @generated from message osac.public.v1.ModelPlacement
  */
 export type ModelPlacement = Message<"osac.public.v1.ModelPlacement"> & {
   /**
-   * Names of the inference clusters where the model should be deployed.
-   * An empty list leaves the model in the catalog without deployments.
+   * Cluster sets to draw from. Empty means every bound set.
    *
-   * @generated from field: repeated string clusters = 1;
+   * @generated from field: repeated string cluster_sets = 1;
    */
-  clusters: string[];
+  clusterSets: string[];
+
+  /**
+   * Label selector over ManagedCluster labels.
+   *
+   * @generated from field: osac.public.v1.ModelLabelSelector label_selector = 2;
+   */
+  labelSelector?: ModelLabelSelector | undefined;
+
+  /**
+   * Cap on selected clusters. Unset means all matching.
+   *
+   * @generated from field: optional int32 number_of_clusters = 3;
+   */
+  numberOfClusters?: number | undefined;
 };
 
 /**
@@ -262,48 +504,265 @@ export type ModelPlacement = Message<"osac.public.v1.ModelPlacement"> & {
  * Use `create(ModelPlacementSchema)` to create a new message.
  */
 export const ModelPlacementSchema: GenMessage<ModelPlacement> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 5);
+  messageDesc(file_osac_public_v1_model_type, 10);
 
 /**
- * Observed inference deployment and MaaS publication state.
+ * Label selector for Placement predicates.
+ *
+ * @generated from message osac.public.v1.ModelLabelSelector
+ */
+export type ModelLabelSelector = Message<"osac.public.v1.ModelLabelSelector"> & {
+  /**
+   * @generated from field: map<string, string> match_labels = 1;
+   */
+  matchLabels: { [key: string]: string };
+
+  /**
+   * @generated from field: repeated osac.public.v1.ModelLabelSelectorRequirement match_expressions = 2;
+   */
+  matchExpressions: ModelLabelSelectorRequirement[];
+};
+
+/**
+ * Describes the message osac.public.v1.ModelLabelSelector.
+ * Use `create(ModelLabelSelectorSchema)` to create a new message.
+ */
+export const ModelLabelSelectorSchema: GenMessage<ModelLabelSelector> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 11);
+
+/**
+ * One label selector requirement.
+ *
+ * @generated from message osac.public.v1.ModelLabelSelectorRequirement
+ */
+export type ModelLabelSelectorRequirement = Message<"osac.public.v1.ModelLabelSelectorRequirement"> & {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * In, NotIn, Exists, or DoesNotExist.
+   *
+   * @generated from field: string operator = 2;
+   */
+  operator: string;
+
+  /**
+   * @generated from field: repeated string values = 3;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message osac.public.v1.ModelLabelSelectorRequirement.
+ * Use `create(ModelLabelSelectorRequirementSchema)` to create a new message.
+ */
+export const ModelLabelSelectorRequirementSchema: GenMessage<ModelLabelSelectorRequirement> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 12);
+
+/**
+ * ManifestWorkReplicaSet rollout strategy.
+ *
+ * @generated from message osac.public.v1.ModelRollout
+ */
+export type ModelRollout = Message<"osac.public.v1.ModelRollout"> & {
+  /**
+   * @generated from field: osac.public.v1.ModelRolloutStrategy strategy = 1;
+   */
+  strategy: ModelRolloutStrategy;
+
+  /**
+   * Progressive only: clusters at once (integer or percent like "20%").
+   *
+   * @generated from field: string max_concurrency = 2;
+   */
+  maxConcurrency: string;
+
+  /**
+   * Failed/timed-out clusters tolerated (integer or percent).
+   *
+   * @generated from field: string max_failures = 3;
+   */
+  maxFailures: string;
+
+  /**
+   * Progress deadline (e.g. "5m", "None").
+   *
+   * @generated from field: string progress_deadline = 4;
+   */
+  progressDeadline: string;
+
+  /**
+   * Hold succeeded slot before next (Progressive).
+   *
+   * @generated from field: string min_success_time = 5;
+   */
+  minSuccessTime: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelRollout.
+ * Use `create(ModelRolloutSchema)` to create a new message.
+ */
+export const ModelRolloutSchema: GenMessage<ModelRollout> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 13);
+
+/**
+ * Observed state of a Model.
  *
  * @generated from message osac.public.v1.ModelStatus
  */
 export type ModelStatus = Message<"osac.public.v1.ModelStatus"> & {
   /**
-   * Summary phase derived from deployment and ingress status.
+   * External URL when known.
    *
-   * @generated from field: osac.public.v1.ModelPhase phase = 1;
+   * @generated from field: string url = 1;
+   */
+  url: string;
+
+  /**
+   * LLMInferenceService conditions.
+   *
+   * @generated from field: repeated osac.public.v1.Condition conditions = 2;
+   */
+  conditions: Condition[];
+
+  /**
+   * Derived summary phase (see ModelPhase).
+   *
+   * @generated from field: osac.public.v1.ModelPhase phase = 3;
    */
   phase: ModelPhase;
 
   /**
-   * Short reason for the current phase, when available.
+   * Reason of the condition that decided phase. In git mode: SavedToGit
+   * while no cluster has reported, else Ready, PartiallyAvailable, Failed,
+   * Stopped or NotReady with the phase (see ModelPhase).
    *
-   * @generated from field: string reason = 2;
+   * @generated from field: string reason = 4;
    */
   reason: string;
 
   /**
-   * Human-readable details about the current phase, when available.
+   * Message of the condition that decided phase. In git mode, while a
+   * cluster has reported: where the model is ready, for example "Failed on
+   * site-a; not ready on site-b; ready on site-c; no report from site-d;
+   * published on hub", then Argo CD's message for each failed object. An
+   * ingress-only cluster, where the model doesn't run, is named apart by
+   * whether MaaS publishes the model there: "published on", "not published
+   * on" or "failed to publish on".
    *
-   * @generated from field: string message = 3;
+   * @generated from field: string message = 5;
    */
   message: string;
 
   /**
-   * Deployment status for each selected inference cluster.
+   * Placement status when placement is set.
    *
-   * @generated from field: repeated osac.public.v1.ModelDeploymentStatus deployments = 4;
+   * @generated from field: osac.public.v1.ModelPlacementStatus placement = 6;
    */
-  deployments: ModelDeploymentStatus[];
+  placement?: ModelPlacementStatus | undefined;
 
   /**
-   * MaaS publication status for each configured ingress cluster.
+   * ManifestWorkReplicaSet status when placement is set. Git mode has no
+   * ManifestWorkReplicaSet and never sets it; each placed cluster's status
+   * is in `clusters`.
    *
-   * @generated from field: repeated osac.public.v1.ModelIngressStatus ingress = 5;
+   * @generated from field: osac.public.v1.ModelRolloutStatus rollout = 7;
+   */
+  rollout?: ModelRolloutStatus | undefined;
+
+  /**
+   * Observed generation from the LLMInferenceService.
+   *
+   * @generated from field: int64 observed_generation = 8;
+   */
+  observedGeneration: bigint;
+
+  /**
+   * The model on each cluster its placement names (the clusters in
+   * placement.selected_clusters), one entry per cluster in cluster-name
+   * order, from what the hub's catalog Argo CD Applications report. Empty while no
+   * cluster has reported (reason SavedToGit). Ingress clusters the model
+   * isn't placed on, which publish it but don't run it, have no entry; their
+   * reports count in `phase` and `message`. Output only.
+   *
+   * @generated from field: repeated osac.public.v1.ModelClusterStatus clusters = 9;
+   */
+  clusters: ModelClusterStatus[];
+
+  /**
+   * The model's deployment, summed over its placed clusters
+   * (`clusters[].deployment` and `sync`): FAILED when one reports it failed
+   * or its sync failed; STARTING when one is starting or hasn't reported;
+   * STOPPED when every one is stopped; RUNNING when every one runs it or is
+   * stopped, and at least one runs it; UNSPECIFIED while none has reported
+   * a deployment. A placed cluster stopped on purpose doesn't make the model
+   * STARTING. It says
+   * nothing about MaaS: see `maas`. It can differ from `phase`: a model
+   * failed on one cluster and running on another is FAILED here and
+   * PARTIALLY_AVAILABLE there. Output only.
+   *
+   * @generated from field: osac.public.v1.ModelDeploymentState deployment = 10;
+   */
+  deployment: ModelDeploymentState;
+
+  /**
+   * The model in MaaS, for a list's Availability column, summed over the
+   * ingress clusters (`ingress`), worst first: FAILED;
+   * AWAITING_SUBSCRIPTION_AND_BACKEND; CONFIGURING_ROUTING (also while one
+   * hasn't reported); AWAITING_SUBSCRIPTION; AVAILABLE. AVAILABLE and
+   * CONFIGURING_ROUTING become UNAVAILABLE when no placed cluster serves the
+   * model (no `clusters[].deployment` is RUNNING), or when its deployment serves
+   * a name other than its id, as a model saved before models were served as their
+   * id can until its next update; `message` then names that name. `maas_message`
+   * says why it is UNAVAILABLE. A failed sync doesn't stop a previous revision
+   * that is still running. UNSPECIFIED while none has reported. Each `ingress`
+   * entry keeps MaaS's own message. Output only.
+   *
+   * @generated from field: osac.public.v1.ModelMaasState maas = 11;
+   */
+  maas: ModelMaasState;
+
+  /**
+   * The model on each ingress cluster, one entry per cluster in cluster-name
+   * order: the ones with a catalog ingress Application and the ones labelled
+   * ai-grid/enabled "true" and ai-grid/role ingress or combined. A combined
+   * cluster has an entry here and in `clusters`. Empty while no cluster has
+   * reported (reason SavedToGit). Output only.
+   *
+   * @generated from field: repeated osac.public.v1.ModelIngressStatus ingress = 12;
    */
   ingress: ModelIngressStatus[];
+
+  /**
+   * The model's rollout in one word, Git sync and deployment together, for
+   * a list's Status column (`clusters[].state` summed): SAVED_TO_GIT while no
+   * cluster has reported; READY when every placed cluster is READY;
+   * PARTIALLY_READY when some are and some aren't; else FAILED when one is
+   * failed; STOPPED when all are stopped (or every reporting one is);
+   * STARTING when one is starting; SYNCING when one hasn't applied Git's
+   * change yet; SYNCED when every one has but none reports a deployment yet.
+   * `phase` stays the MaaS-inclusive answer. Output only.
+   *
+   * @generated from field: osac.public.v1.ModelState state = 13;
+   */
+  state: ModelState;
+
+  /**
+   * Why `maas` is UNAVAILABLE, in full sentences for the provider admin, and
+   * empty whenever `maas` is anything else. It says that no placed cluster
+   * runs the model and where it failed, is starting, hasn't reported yet or is
+   * stopped ("The model isn't running on any cluster it's placed on. It's
+   * starting on site-a."), with a check to make only where it failed; or that
+   * its deployment serves a name other than its id, with both names and the
+   * fix (any update); or both. MaaS's own messages stay in each `ingress`
+   * entry, and `message` stays the phase summary. Output only.
+   *
+   * @generated from field: string maas_message = 14;
+   */
+  maasMessage: string;
 };
 
 /**
@@ -311,81 +770,32 @@ export type ModelStatus = Message<"osac.public.v1.ModelStatus"> & {
  * Use `create(ModelStatusSchema)` to create a new message.
  */
 export const ModelStatusSchema: GenMessage<ModelStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 6);
+  messageDesc(file_osac_public_v1_model_type, 14);
 
 /**
- * Observed model deployment state on an inference cluster.
- *
- * @generated from message osac.public.v1.ModelDeploymentStatus
- */
-export type ModelDeploymentStatus = Message<"osac.public.v1.ModelDeploymentStatus"> & {
-  /**
-   * Name of the inference cluster.
-   *
-   * @generated from field: string cluster = 1;
-   */
-  cluster: string;
-
-  /**
-   * Current deployment phase on the cluster.
-   *
-   * @generated from field: osac.public.v1.ModelDeploymentPhase phase = 2;
-   */
-  phase: ModelDeploymentPhase;
-
-  /**
-   * Short reason for the current phase, when available.
-   *
-   * @generated from field: string reason = 3;
-   */
-  reason: string;
-
-  /**
-   * Human-readable details about the deployment state, when available.
-   *
-   * @generated from field: string message = 4;
-   */
-  message: string;
-};
-
-/**
- * Describes the message osac.public.v1.ModelDeploymentStatus.
- * Use `create(ModelDeploymentStatusSchema)` to create a new message.
- */
-export const ModelDeploymentStatusSchema: GenMessage<ModelDeploymentStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 7);
-
-/**
- * Observed MaaS publication state on an ingress cluster.
+ * The model in MaaS on one ingress cluster. Output only.
  *
  * @generated from message osac.public.v1.ModelIngressStatus
  */
 export type ModelIngressStatus = Message<"osac.public.v1.ModelIngressStatus"> & {
   /**
-   * Name of the ingress cluster.
+   * ManagedCluster name.
    *
    * @generated from field: string cluster = 1;
    */
   cluster: string;
 
   /**
-   * Current MaaS publication phase on the cluster.
+   * What the cluster reports.
    *
-   * @generated from field: osac.public.v1.ModelMaasPhase phase = 2;
+   * @generated from field: osac.public.v1.ModelMaasState state = 2;
    */
-  phase: ModelMaasPhase;
+  state: ModelMaasState;
 
   /**
-   * Short reason for the current phase, when available.
+   * MaaS's or Argo CD's message, for example "Awaiting governance pairing".
    *
-   * @generated from field: string reason = 3;
-   */
-  reason: string;
-
-  /**
-   * Human-readable details about the MaaS publication state, when available.
-   *
-   * @generated from field: string message = 4;
+   * @generated from field: string message = 3;
    */
   message: string;
 };
@@ -395,186 +805,668 @@ export type ModelIngressStatus = Message<"osac.public.v1.ModelIngressStatus"> & 
  * Use `create(ModelIngressStatusSchema)` to create a new message.
  */
 export const ModelIngressStatusSchema: GenMessage<ModelIngressStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 8);
+  messageDesc(file_osac_public_v1_model_type, 15);
 
 /**
- * Inference cluster that can currently be selected for model placement.
+ * The model on one placed cluster. In git mode it comes from the health the
+ * hub's catalog Argo CD Applications record for the cluster's
+ * LLMInferenceService and, on a combined cluster, which is also an ingress
+ * cluster, for its MaaSModelRef and ExternalModel. Output only.
  *
- * @generated from message osac.public.v1.ModelPlacementCluster
+ * @generated from message osac.public.v1.ModelClusterStatus
  */
-export type ModelPlacementCluster = Message<"osac.public.v1.ModelPlacementCluster"> & {
+export type ModelClusterStatus = Message<"osac.public.v1.ModelClusterStatus"> & {
   /**
-   * Name of the cluster used in ModelPlacement.
+   * ManagedCluster name, one of placement.selected_clusters.
    *
-   * @generated from field: string name = 1;
+   * @generated from field: string cluster = 1;
    */
-  name: string;
+  cluster: string;
 
   /**
-   * Optional location label for display. Location does not affect placement.
+   * READY when every report from the cluster says ready; FAILED when one
+   * says failed; PENDING when one says not ready or one is missing.
+   * PARTIALLY_AVAILABLE is only a whole model's phase.
    *
-   * @generated from field: string location = 2;
+   * @generated from field: osac.public.v1.ModelPhase phase = 2;
    */
-  location: string;
+  phase: ModelPhase;
+
+  /**
+   * Ready, Failed, NotReady (a report says not ready), Stopped (the
+   * LLMInferenceService is stopped, `deployment` STOPPED) or NoReport (the
+   * cluster hasn't reported the object yet).
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * What the cluster reported, for example "LLMInferenceService not ready"
+   * or "LLMInferenceService ready; no MaaSModelRef report; no ExternalModel
+   * report".
+   *
+   * @generated from field: string message = 4;
+   */
+  message: string;
+
+  /**
+   * What the cluster reports about the model's LLMInferenceService.
+   *
+   * @generated from field: osac.public.v1.ModelDeploymentState deployment = 5;
+   */
+  deployment: ModelDeploymentState;
+
+  /**
+   * KServe's message about the deployment, for example "Deployment does
+   * not have minimum availability.". Empty when it is running or hasn't
+   * reported.
+   *
+   * @generated from field: string deployment_message = 6;
+   */
+  deploymentMessage: string;
+
+  /**
+   * Whether Argo CD has applied the model's LLMInferenceService on the
+   * cluster as Git has it.
+   *
+   * @generated from field: osac.public.v1.ModelSyncState sync = 7;
+   */
+  sync: ModelSyncState;
+
+  /**
+   * Argo CD's sync operation message while the sync failed or is being
+   * retried, for example an AppProject refusing the kind.
+   *
+   * @generated from field: string sync_message = 8;
+   */
+  syncMessage: string;
+
+  /**
+   * Git sync and deployment on this cluster in one word: the deployment's
+   * state (READY, STARTING, FAILED, STOPPED) once the
+   * LLMInferenceService is on the cluster; FAILED when its sync failed;
+   * SYNCING while Argo CD hasn't applied it; SYNCED when it has but KServe
+   * hasn't reported yet; UNSPECIFIED with no report.
+   *
+   * @generated from field: osac.public.v1.ModelState state = 9;
+   */
+  state: ModelState;
+
+  /**
+   * Where to see the model on this cluster: OpenShift AI's model
+   * deployments page, or the LLMInferenceService in the OpenShift console
+   * (view_target). Built from the ManagedCluster's
+   * consoleurl.cluster.open-cluster-management.io claim, the apps domain
+   * after "console-openshift-console.", or from the cluster's
+   * ai-grid/openshift-ai-url annotation when the dashboard's host differs.
+   * Only an https URL with a host and no user info is used from the claim
+   * or the annotation. Empty when there is neither (view_target
+   * UNSPECIFIED).
+   *
+   * @generated from field: string view_url = 10;
+   */
+  viewUrl: string;
+
+  /**
+   * Whether view_url opens OpenShift AI or the OpenShift console.
+   *
+   * @generated from field: osac.public.v1.ModelViewTarget view_target = 11;
+   */
+  viewTarget: ModelViewTarget;
 };
 
 /**
- * Describes the message osac.public.v1.ModelPlacementCluster.
- * Use `create(ModelPlacementClusterSchema)` to create a new message.
+ * Describes the message osac.public.v1.ModelClusterStatus.
+ * Use `create(ModelClusterStatusSchema)` to create a new message.
  */
-export const ModelPlacementClusterSchema: GenMessage<ModelPlacementCluster> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_model_type, 9);
+export const ModelClusterStatusSchema: GenMessage<ModelClusterStatus> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 16);
 
 /**
- * Overall observed state of a model and its deployments.
+ * Placement observed state.
+ *
+ * @generated from message osac.public.v1.ModelPlacementStatus
+ */
+export type ModelPlacementStatus = Message<"osac.public.v1.ModelPlacementStatus"> & {
+  /**
+   * Number of clusters selected.
+   *
+   * @generated from field: int32 number_of_selected_clusters = 1;
+   */
+  numberOfSelectedClusters: number;
+
+  /**
+   * Selected cluster names (ManagedCluster names): the values of the
+   * placement's `name In [...]`, as ListPlacementClusters answers them.
+   *
+   * @generated from field: repeated string selected_clusters = 2;
+   */
+  selectedClusters: string[];
+
+  /**
+   * Placement conditions when present.
+   *
+   * @generated from field: repeated osac.public.v1.Condition conditions = 3;
+   */
+  conditions: Condition[];
+
+  /**
+   * Deprecated: always empty. It held the `location` labels of the selected
+   * clusters, which no client reads; use selected_clusters, the cluster names,
+   * and Clusters/List for where each cluster is. It is removed once its
+   * clients have moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
+   * Output only.
+   *
+   * @generated from field: repeated string locations = 4 [deprecated = true];
+   * @deprecated
+   */
+  locations: string[];
+};
+
+/**
+ * Describes the message osac.public.v1.ModelPlacementStatus.
+ * Use `create(ModelPlacementStatusSchema)` to create a new message.
+ */
+export const ModelPlacementStatusSchema: GenMessage<ModelPlacementStatus> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 17);
+
+/**
+ * ManifestWorkReplicaSet observed state.
+ *
+ * @generated from message osac.public.v1.ModelRolloutStatus
+ */
+export type ModelRolloutStatus = Message<"osac.public.v1.ModelRolloutStatus"> & {
+  /**
+   * True when PlacementRolledOut is True.
+   *
+   * @generated from field: bool rolled_out = 1;
+   */
+  rolledOut: boolean;
+
+  /**
+   * True when ManifestworkApplied is True.
+   *
+   * @generated from field: bool applied = 2;
+   */
+  applied: boolean;
+
+  /**
+   * Reason from the deciding condition.
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * Per-cluster work summaries when available. Never set in git mode; see
+   * ModelStatus.clusters.
+   *
+   * @generated from field: repeated osac.public.v1.ModelWorkStatus works = 4;
+   */
+  works: ModelWorkStatus[];
+
+  /**
+   * MWRS conditions.
+   *
+   * @generated from field: repeated osac.public.v1.Condition conditions = 5;
+   */
+  conditions: Condition[];
+};
+
+/**
+ * Describes the message osac.public.v1.ModelRolloutStatus.
+ * Use `create(ModelRolloutStatusSchema)` to create a new message.
+ */
+export const ModelRolloutStatusSchema: GenMessage<ModelRolloutStatus> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 18);
+
+/**
+ * One generated ManifestWork summary.
+ *
+ * @generated from message osac.public.v1.ModelWorkStatus
+ */
+export type ModelWorkStatus = Message<"osac.public.v1.ModelWorkStatus"> & {
+  /**
+   * @generated from field: string cluster = 1;
+   */
+  cluster: string;
+
+  /**
+   * @generated from field: string applied = 2;
+   */
+  applied: string;
+
+  /**
+   * @generated from field: string available = 3;
+   */
+  available: string;
+
+  /**
+   * @generated from field: string progressing = 4;
+   */
+  progressing: string;
+
+  /**
+   * @generated from field: string degraded = 5;
+   */
+  degraded: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ModelWorkStatus.
+ * Use `create(ModelWorkStatusSchema)` to create a new message.
+ */
+export const ModelWorkStatusSchema: GenMessage<ModelWorkStatus> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_model_type, 19);
+
+/**
+ * Rollout strategy type.
+ *
+ * @generated from enum osac.public.v1.ModelRolloutStrategy
+ */
+export enum ModelRolloutStrategy {
+  /**
+   * @generated from enum value: MODEL_ROLLOUT_STRATEGY_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MODEL_ROLLOUT_STRATEGY_ALL = 1;
+   */
+  ALL = 1,
+
+  /**
+   * @generated from enum value: MODEL_ROLLOUT_STRATEGY_PROGRESSIVE = 2;
+   */
+  PROGRESSIVE = 2,
+
+  /**
+   * @generated from enum value: MODEL_ROLLOUT_STRATEGY_PROGRESSIVE_PER_GROUP = 3;
+   */
+  PROGRESSIVE_PER_GROUP = 3,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelRolloutStrategy.
+ */
+export const ModelRolloutStrategySchema: GenEnum<ModelRolloutStrategy> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 0);
+
+/**
+ * What one placed cluster reports about the model's LLMInferenceService.
+ *
+ * @generated from enum osac.public.v1.ModelDeploymentState
+ */
+export enum ModelDeploymentState {
+  /**
+   * No report: the LLMInferenceService isn't on the cluster yet, or the
+   * cluster doesn't list it. ModelClusterStatus.sync says whether Argo CD
+   * has applied it.
+   *
+   * @generated from enum value: MODEL_DEPLOYMENT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * On the cluster but not serving yet: progressing, or KServe reports a
+   * step that is still under way, such as a Deployment below its minimum
+   * availability. That step has no deadline: a pod that keeps crashing,
+   * can't pull its image or finds no GPU leaves the same message, so it also
+   * shows here, with KServe's message, until it is fixed.
+   *
+   * @generated from enum value: MODEL_DEPLOYMENT_STATE_STARTING = 1;
+   */
+  STARTING = 1,
+
+  /**
+   * Ready=True: serving. While ModelClusterStatus.sync isn't SYNCED, this
+   * is the previous revision.
+   *
+   * @generated from enum value: MODEL_DEPLOYMENT_STATE_RUNNING = 2;
+   */
+  RUNNING = 2,
+
+  /**
+   * KServe reports it not ready for another reason.
+   *
+   * @generated from enum value: MODEL_DEPLOYMENT_STATE_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * KServe reports it stopped ("Service is stopped"): the
+   * LLMInferenceService carries the serving.kserve.io/stop annotation, so
+   * it runs no pods.
+   *
+   * @generated from enum value: MODEL_DEPLOYMENT_STATE_STOPPED = 4;
+   */
+  STOPPED = 4,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelDeploymentState.
+ */
+export const ModelDeploymentStateSchema: GenEnum<ModelDeploymentState> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 1);
+
+/**
+ * A model's rollout, Git sync and deployment together (ModelStatus.state,
+ * ModelClusterStatus.state).
+ *
+ * @generated from enum osac.public.v1.ModelState
+ */
+export enum ModelState {
+  /**
+   * No report.
+   *
+   * @generated from enum value: MODEL_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Committed to Git; no cluster has reported it yet.
+   *
+   * @generated from enum value: MODEL_STATE_SAVED_TO_GIT = 1;
+   */
+  SAVED_TO_GIT = 1,
+
+  /**
+   * Argo CD hasn't applied Git's change yet, or is retrying it: the model
+   * isn't on the cluster yet, or it is stopped there and out of sync (a
+   * start on its way). A running cluster out of sync stays READY: its
+   * previous revision serves, and an edit in flight can't be told from
+   * lasting drift, so a stop shows READY until Argo CD applies it.
+   *
+   * @generated from enum value: MODEL_STATE_SYNCING = 2;
+   */
+  SYNCING = 2,
+
+  /**
+   * Applied; KServe hasn't reported the deployment yet.
+   *
+   * @generated from enum value: MODEL_STATE_SYNCED = 3;
+   */
+  SYNCED = 3,
+
+  /**
+   * On the cluster, not serving yet (ModelDeploymentState STARTING).
+   *
+   * @generated from enum value: MODEL_STATE_STARTING = 4;
+   */
+  STARTING = 4,
+
+  /**
+   * Serving.
+   *
+   * @generated from enum value: MODEL_STATE_READY = 5;
+   */
+  READY = 5,
+
+  /**
+   * Serving on some placed clusters, not all. Model only.
+   *
+   * @generated from enum value: MODEL_STATE_PARTIALLY_READY = 6;
+   */
+  PARTIALLY_READY = 6,
+
+  /**
+   * KServe reports it failed, or Argo CD couldn't sync it.
+   *
+   * @generated from enum value: MODEL_STATE_FAILED = 7;
+   */
+  FAILED = 7,
+
+  /**
+   * Stopped (serving.kserve.io/stop). KServe reports no stopping step: one
+   * reconcile marks the service stopped and deletes its workloads, so there
+   * is no STOPPING.
+   *
+   * @generated from enum value: MODEL_STATE_STOPPED = 8;
+   */
+  STOPPED = 8,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelState.
+ */
+export const ModelStateSchema: GenEnum<ModelState> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 2);
+
+/**
+ * Whether Argo CD has applied what Git holds for the model on one cluster.
+ *
+ * @generated from enum osac.public.v1.ModelSyncState
+ */
+export enum ModelSyncState {
+  /**
+   * No report: the cluster has no Application in the catalog's models
+   * ApplicationSet, or the backend can't read the Applications.
+   *
+   * @generated from enum value: MODEL_SYNC_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The live LLMInferenceService matches Git.
+   *
+   * @generated from enum value: MODEL_SYNC_STATE_SYNCED = 1;
+   */
+  SYNCED = 1,
+
+  /**
+   * Not applied yet: the cluster's Application doesn't list it yet, it is
+   * OutOfSync or Missing, or Argo CD is retrying its sync (sync_message
+   * says why).
+   *
+   * @generated from enum value: MODEL_SYNC_STATE_OUT_OF_SYNC = 2;
+   */
+  OUT_OF_SYNC = 2,
+
+  /**
+   * Argo CD's sync to the revision it wants failed and it stopped retrying
+   * (sync_message says why).
+   *
+   * @generated from enum value: MODEL_SYNC_STATE_FAILED = 3;
+   */
+  FAILED = 3,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelSyncState.
+ */
+export const ModelSyncStateSchema: GenEnum<ModelSyncState> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 3);
+
+/**
+ * What one ingress cluster reports about the model's MaaSModelRef and
+ * ExternalModel.
+ *
+ * @generated from enum osac.public.v1.ModelMaasState
+ */
+export enum ModelMaasState {
+  /**
+   * No report: the cluster doesn't list both of them yet.
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * MaaS is still setting up the route: Argo CD hasn't synced them or they
+   * are progressing, or the MaaSModelRef says "Governed but backend is not
+   * ready", "Waiting for tenant resolution: ..." or "Waiting for HTTPRoute
+   * to be created". For an ExternalModel, MaaS's "backend" is its HTTPRoute
+   * accepted by the gateway, not the model's pods.
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_CONFIGURING_ROUTING = 1;
+   */
+  CONFIGURING_ROUTING = 1,
+
+  /**
+   * Published and governed: MaaSModelRef Ready ("Governed and
+   * runtime-healthy"), so tenants with a subscription can call it.
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_AVAILABLE = 2;
+   */
+  AVAILABLE = 2,
+
+  /**
+   * Routed, but no active MaaSSubscription and MaaSAuthPolicy pair covers
+   * it, so no tenant can call it yet ("Awaiting governance pairing").
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION = 3;
+   */
+  AWAITING_SUBSCRIPTION = 3,
+
+  /**
+   * MaaS or the AI gateway reports it failed, or Argo CD couldn't sync it.
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_FAILED = 4;
+   */
+  FAILED = 4,
+
+  /**
+   * No subscription covers it and its route isn't ready either ("Awaiting
+   * governance pairing and backend readiness").
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND = 5;
+   */
+  AWAITING_SUBSCRIPTION_AND_BACKEND = 5,
+
+  /**
+   * No placed cluster serves it, while MaaS publishes it or is still
+   * routing it: MaaS checks only the route, so it can't see the model's pods
+   * are down. Summary only (ModelStatus.maas), from the placed clusters'
+   * live deployment states. Also when its deployment serves a name other
+   * than the id MaaS lists it under. ModelStatus.maas_message says why.
+   *
+   * @generated from enum value: MODEL_MAAS_STATE_UNAVAILABLE = 6;
+   */
+  UNAVAILABLE = 6,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelMaasState.
+ */
+export const ModelMaasStateSchema: GenEnum<ModelMaasState> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 4);
+
+/**
+ * Where a cluster's View link goes (ModelClusterStatus.view_url).
+ *
+ * @generated from enum osac.public.v1.ModelViewTarget
+ */
+export enum ModelViewTarget {
+  /**
+   * No link: no https console URL claim, and no annotation on an ingress or
+   * combined cluster.
+   *
+   * @generated from enum value: MODEL_VIEW_TARGET_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * OpenShift AI's model deployments for the models namespace, at
+   * https://rh-ai.<apps domain>/ai-hub/models/deployments/internal/<namespace>,
+   * on clusters with role ingress or combined (the reference removes the
+   * dashboard on inference clusters).
+   *
+   * @generated from enum value: MODEL_VIEW_TARGET_OPENSHIFT_AI = 1;
+   */
+  OPENSHIFT_AI = 1,
+
+  /**
+   * The LLMInferenceService in the OpenShift console: on clusters without
+   * the OpenShift AI dashboard, and on an ingress or combined cluster whose
+   * console host isn't console-openshift-console.<apps domain> and that has
+   * no ai-grid/openshift-ai-url annotation.
+   *
+   * @generated from enum value: MODEL_VIEW_TARGET_OPENSHIFT_CONSOLE = 2;
+   */
+  OPENSHIFT_CONSOLE = 2,
+}
+
+/**
+ * Describes the enum osac.public.v1.ModelViewTarget.
+ */
+export const ModelViewTargetSchema: GenEnum<ModelViewTarget> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_model_type, 5);
+
+/**
+ * Derived model phase.
+ *
+ * In git mode, while no cluster has reported the model, the phase is
+ * UNSPECIFIED with reason SavedToGit. Once one has, the phase is, in this
+ * order of precedence:
+ *
+ *   - READY (reason Ready): every ingress cluster reports the model's
+ *     MaaSModelRef and ExternalModel ready, and every placed cluster is
+ *     READY in `clusters`.
+ *   - PARTIALLY_AVAILABLE (reason PartiallyAvailable): every ingress cluster
+ *     reports them ready, at least one placed cluster is READY and at least
+ *     one is not.
+ *   - FAILED (reason Failed): a cluster reports one of the model's objects
+ *     failed: Argo CD health Degraded, or its sync failed. An
+ *     LLMInferenceService KServe reports stopped is Degraded but not failed.
+ *   - PENDING (reason Stopped): every placed cluster reports it stopped
+ *     (`deployment` STOPPED) and has applied Git's change (`sync` SYNCED).
+ *   - PENDING (reason NotReady): otherwise, including while an ingress
+ *     cluster reports the MaaSModelRef not ready or hasn't reported it.
+ *
+ * A MaaSModelRef that waits only for a subscription (MaaS
+ * GovernanceAttached False, RuntimeReady True) counts as ready here: the
+ * model runs and is published, so it isn't PENDING. `maas` says
+ * AWAITING_SUBSCRIPTION, and `state` and `maas` keep the two sides apart for
+ * a list that shows both, such as "Ready" and "Awaiting subscription". KServe's and
+ * MaaS's Ready=False messages for steps still under way, such as a
+ * Deployment below its minimum availability, are pending, not failed.
+ *
+ * The ingress clusters are those with a catalog ingress Application and those
+ * labelled ai-grid/enabled "true" and ai-grid/role ingress or combined; each
+ * must report. READY and PARTIALLY_AVAILABLE need at least one: with none,
+ * nothing shows the model published, so it is PENDING, and the message ends
+ * "no ingress cluster has reported the MaaSModelRef".
+ *
+ * The order is the one the console's Models page uses (READY, PARTIALLY_AVAILABLE, FAILED, then the
+ * PENDING cases; proposal P13).
  *
  * @generated from enum osac.public.v1.ModelPhase
  */
 export enum ModelPhase {
   /**
-   * The phase has not been reported.
-   *
    * @generated from enum value: MODEL_PHASE_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
-   * No inference clusters are selected, or deployment status is not yet ready
-   * or available.
-   *
    * @generated from enum value: MODEL_PHASE_PENDING = 1;
    */
   PENDING = 1,
 
   /**
-   * All selected deployments and configured MaaS ingress are ready.
-   *
    * @generated from enum value: MODEL_PHASE_READY = 2;
    */
   READY = 2,
 
   /**
-   * At least one, but not all, selected inference deployments are ready, and
-   * all configured MaaS ingress is ready.
-   *
-   * @generated from enum value: MODEL_PHASE_PARTIAL = 3;
+   * @generated from enum value: MODEL_PHASE_FAILED = 3;
    */
-  PARTIAL = 3,
+  FAILED = 3,
 
   /**
-   * At least one selected deployment or configured MaaS ingress has failed.
+   * Serving on some of the clusters its placement names but not all (see
+   * above). Only a whole model has it; a cluster in ModelStatus.clusters is
+   * READY, FAILED or PENDING.
    *
-   * @generated from enum value: MODEL_PHASE_FAILED = 4;
+   * @generated from enum value: MODEL_PHASE_PARTIALLY_AVAILABLE = 4;
    */
-  FAILED = 4,
+  PARTIALLY_AVAILABLE = 4,
 }
 
 /**
  * Describes the enum osac.public.v1.ModelPhase.
  */
 export const ModelPhaseSchema: GenEnum<ModelPhase> = /*@__PURE__*/
-  enumDesc(file_osac_public_v1_model_type, 0);
-
-/**
- * Observed state of a model deployment on one inference cluster.
- *
- * @generated from enum osac.public.v1.ModelDeploymentPhase
- */
-export enum ModelDeploymentPhase {
-  /**
-   * The phase has not been reported.
-   *
-   * @generated from enum value: MODEL_DEPLOYMENT_PHASE_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * The deployment has not completed or is still progressing.
-   *
-   * @generated from enum value: MODEL_DEPLOYMENT_PHASE_PENDING = 1;
-   */
-  PENDING = 1,
-
-  /**
-   * The model is ready on the cluster.
-   *
-   * @generated from enum value: MODEL_DEPLOYMENT_PHASE_READY = 2;
-   */
-  READY = 2,
-
-  /**
-   * The deployment failed.
-   *
-   * @generated from enum value: MODEL_DEPLOYMENT_PHASE_FAILED = 3;
-   */
-  FAILED = 3,
-
-  /**
-   * The model is intentionally stopped on the cluster.
-   *
-   * @generated from enum value: MODEL_DEPLOYMENT_PHASE_STOPPED = 4;
-   */
-  STOPPED = 4,
-}
-
-/**
- * Describes the enum osac.public.v1.ModelDeploymentPhase.
- */
-export const ModelDeploymentPhaseSchema: GenEnum<ModelDeploymentPhase> = /*@__PURE__*/
-  enumDesc(file_osac_public_v1_model_type, 1);
-
-/**
- * Observed state of a model's MaaS publication on one ingress cluster.
- *
- * @generated from enum osac.public.v1.ModelMaasPhase
- */
-export enum ModelMaasPhase {
-  /**
-   * The phase has not been reported.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * MaaS publication is still progressing or its status has not been reported.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_PENDING = 1;
-   */
-  PENDING = 1,
-
-  /**
-   * The model is published and available to subscribed consumers.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_READY = 2;
-   */
-  READY = 2,
-
-  /**
-   * MaaS publication failed.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_FAILED = 3;
-   */
-  FAILED = 3,
-
-  /**
-   * The model is not currently available through MaaS.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_UNAVAILABLE = 4;
-   */
-  UNAVAILABLE = 4,
-
-  /**
-   * The backend is ready, but no subscription currently grants access.
-   *
-   * @generated from enum value: MODEL_MAAS_PHASE_AWAITING_SUBSCRIPTION = 5;
-   */
-  AWAITING_SUBSCRIPTION = 5,
-}
-
-/**
- * Describes the enum osac.public.v1.ModelMaasPhase.
- */
-export const ModelMaasPhaseSchema: GenEnum<ModelMaasPhase> = /*@__PURE__*/
-  enumDesc(file_osac_public_v1_model_type, 2);
+  enumDesc(file_osac_public_v1_model_type, 6);
 

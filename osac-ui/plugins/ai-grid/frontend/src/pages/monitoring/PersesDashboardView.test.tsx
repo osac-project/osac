@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { QueryParamProvider, StringParam, useQueryParam } from 'use-query-params';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { focusManager, QueryClient } from '@tanstack/react-query';
 import type { DashboardResource } from '@perses-dev/client';
@@ -8,6 +9,7 @@ import type { VariableDefinition } from '@perses-dev/spec';
 import { BackendProvider } from '../../api/connect/BackendProvider';
 import { fakeClients, type FakeBackend } from '../../api/connect/testing';
 import { CHANNEL } from './clusterDetails';
+import MonitoringQueryAdapter from './MonitoringQueryAdapter';
 import { ORGANIZATION_VARIABLE } from './organizationVariable';
 import PersesDashboardView from './PersesDashboardView';
 import { RelayDatasourceApi } from './persesDatasourceApi';
@@ -62,6 +64,38 @@ const renderView = (board: DashboardResource, backend: FakeBackend) =>
       </BackendProvider>
     </MemoryRouter>,
   );
+
+const LeaveMonitoring = ({ destination }: { destination: string }) => {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const [, setStart] = useQueryParam('start', StringParam);
+  return (
+    <>
+      <output aria-label="Current location">{pathname + search}</output>
+      <button
+        onClick={() => {
+          navigate(destination);
+          setStart('1h', 'replaceIn');
+        }}
+      >
+        Leave Monitoring
+      </button>
+    </>
+  );
+};
+
+it.each(['', '/extensions/ai-grid'])('keeps navigation away from Monitoring with mount %s', async (mount) => {
+  const destination = `${mount}/clusters?from=monitoring`;
+  render(
+    <MemoryRouter initialEntries={[`${mount}/monitoring`]}>
+      <QueryParamProvider adapter={MonitoringQueryAdapter}>
+        <LeaveMonitoring destination={destination} />
+      </QueryParamProvider>
+    </MemoryRouter>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Leave Monitoring' }));
+  expect(screen.getByLabelText('Current location')).toHaveTextContent(destination);
+});
 
 describe('the side loads of a dashboard', () => {
   it('warns when the organizations fail to load, keeps the dashboard, and clears on Retry', async () => {

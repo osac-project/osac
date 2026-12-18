@@ -33,11 +33,11 @@ import {
   VariableProviderWithQueryParams,
 } from '@perses-dev/dashboards';
 import { QueryParamProvider } from 'use-query-params';
-import { ReactRouter6Adapter } from 'use-query-params/adapters/react-router-6';
 import { PageLoading } from '../../components/PageLoading';
 import { LoadFailedAlert } from '../../components/states/LoadFailedAlert';
 import { StaleDataAlert } from '../../components/states/StaleDataAlert';
 import { ClusterDetailsVariables } from './ClusterDetailsVariables';
+import MonitoringQueryAdapter from './MonitoringQueryAdapter';
 import { useClusterLookup } from './useClusterLookup';
 import { useOrganizationNames } from './useOrganizationNames';
 import { hasOrganizationVariable, organizationLabels, withOrganizationNames } from './organizationVariable';
@@ -46,7 +46,6 @@ import { type PageTheme, usePageTheme } from './pageTheme';
 import type { RelayDatasourceApi } from './persesDatasourceApi';
 import { pluginLoader } from './persesPlugins';
 import { patternFlyTheme } from './persesTheme';
-import { useRelaySessionCheck } from './relaySession';
 
 // PatternFly's look for Perses, as odh-dashboard and the OpenShift console's monitoring plugin do:
 // one for each of PatternFly's themes, built the first time the page shows in it.
@@ -174,8 +173,6 @@ const DashboardBody: React.FC<
 /** The dashboard's time range, refresh, variables and panels, in the page's light or dark theme. */
 const PersesDashboardView: React.FC<Props> = ({ dashboard, datasourceApi, queryClient }) => {
   const { muiTheme, chartsTheme } = themeFor(usePageTheme());
-  // A 401 from the relay may be Perses's or a datasource's, not the session's: the console checks.
-  useRelaySessionCheck(queryClient);
   // Here, outside Perses's query client: Clusters/List is the console's own query.
   const clusterDetails = useMemo(() => clusterDetailsVariables(dashboard), [dashboard]);
   const clusterLookup = useClusterLookup(clusterDetails.length > 0);
@@ -214,7 +211,7 @@ const PersesDashboardView: React.FC<Props> = ({ dashboard, datasourceApi, queryC
       )}
       <StackItem>
         <QueryClientProvider client={queryClient}>
-          <QueryParamProvider adapter={ReactRouter6Adapter}>
+          <QueryParamProvider adapter={MonitoringQueryAdapter}>
             <ThemeProvider theme={muiTheme}>
               <ChartsProvider chartsTheme={chartsTheme}>
                 <SnackbarProvider anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} variant="default">

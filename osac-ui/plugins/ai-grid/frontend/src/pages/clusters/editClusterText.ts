@@ -1,4 +1,4 @@
-// Every text of Edit, in one place so the wording can be reviewed together (frontend/AGENTS.md,
+// Every text of Edit, in one place so the wording can be reviewed together (frontend/docs/CONVENTIONS.md,
 // "Wording"): the action, the dialog, and what setting a role does to the cluster.
 //
 // Edit changes an AI grid cluster's location label, and its role only while it has none. What a

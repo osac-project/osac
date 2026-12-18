@@ -4,8 +4,9 @@ import type { ModelView } from './modelView';
 import { Link, useParams } from 'react-router-dom';
 import { PageStateSection } from '../../components/states/PageStateSection';
 import { useCatalogPages } from '../catalogPages';
-import { modelNotFound, modelPath } from './modelUtils';
+import { modelNotFound } from './modelUtils';
 import { ModelWizard } from './ModelWizard';
+import { useModelReadTransport } from './modelReadTransport';
 import { useModel } from './useModels';
 
 /**
@@ -13,13 +14,14 @@ import { useModel } from './useModels';
  * the details page does, so the wizard starts from the version the user saw.
  */
 export const ModelEditPage: React.FC = () => {
-  const { modelsPath } = useCatalogPages();
+  const { modelsPath, modelViewPath } = useCatalogPages();
   const { id = '' } = useParams();
-  const { data: loadedModel, loaded, error, refresh } = useModel(id, { poll: false });
+  const fulfillment = useModelReadTransport();
+  const { data: loadedModel, loaded, fresh, error, refresh } = useModel(id, { poll: false });
   // The first model that arrives stays the wizard's: an edit is checked against the version it
   // started from (lock), so a later answer mustn't replace it underneath the user.
   const [model, setModel] = useState<ModelView>();
-  if (loadedModel && !model) setModel(loadedModel);
+  if (loadedModel && !model && (!fulfillment || (fresh && !error))) setModel(loadedModel);
   if (model) {
     return <ModelWizard key={id} model={model} />;
   }
@@ -32,12 +34,12 @@ export const ModelEditPage: React.FC = () => {
             <Link to={modelsPath}>Models</Link>
           </BreadcrumbItem>
           <BreadcrumbItem>
-            <Link to={modelPath({ id }, modelsPath)}>{id}</Link>
+            <Link to={modelViewPath(id)}>{id}</Link>
           </BreadcrumbItem>
           <BreadcrumbItem isActive>Edit</BreadcrumbItem>
         </Breadcrumb>
       }
-      loaded={loaded}
+      loaded={loaded && (!fulfillment || fresh || !!error)}
       error={error}
       onRetry={() => void refresh()}
       subject="Models"

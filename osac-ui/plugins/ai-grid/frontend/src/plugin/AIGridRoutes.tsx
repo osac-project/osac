@@ -1,7 +1,9 @@
-import { lazy, Suspense } from 'react';
-import { PageSection } from '@patternfly/react-core';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, type PropsWithChildren } from 'react';
+import { Alert, PageSection } from '@patternfly/react-core';
+import { TransportProvider } from '@connectrpc/connect-query';
+import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ServiceError } from '../api/ConsoleService';
+import { createConsoleTransport } from '../api/connect/transport';
 import { ByParams } from '../components/ByParams';
 import { NoticeToast } from '../components/NoticeToast';
 import { PageErrorBoundary } from '../components/PageErrorBoundary';
@@ -10,18 +12,27 @@ import { ErrorState } from '../components/states/ErrorState';
 import { FullPageState } from '../components/states/FullPageState';
 import { NotFoundState } from '../components/states/NotFoundState';
 import { useConsoleSession } from '../context/useConsoleSession';
+import { SUBSCRIPTION_NOTIFICATION_SOURCE } from '../notifications/fulfillmentSubscriptionWatch';
+import { MODEL_NOTIFICATION_SOURCE } from '../notifications/fulfillmentModelWatch';
+import { useBackgroundWrites } from '../notifications/useBackgroundWrites';
 import { CatalogPagesContext } from '../pages/catalogPages';
 import { ClusterPagesContext } from '../pages/clusters/clusterPages';
-import { AI_GRID_PATH } from './pluginPaths';
-import { PluginConfigProvider } from './PluginConfigProvider';
-import { PLUGIN_PERSES_API, pluginConsoleService } from './pluginConsoleService';
+import { type ApiRouting, guardApiRouting, publicSubscriptionsWritable } from './apiRouting';
+import { ensureHubAuth } from './ensureHubAuth';
+import FulfillmentTransportProvider from './FulfillmentTransportProvider';
+import { pluginModelPaths, pluginModelRoutes, pluginSectionPath, pluginSections } from './pluginPaths';
+import { PLUGIN_API_PREFIX, PLUGIN_PERSES_API, pluginConsoleService } from './pluginConsoleService';
+import { usePluginRouting } from './pluginRoutingContext';
+import UnconfirmedWrites from './UnconfirmedWrites';
 
-const OVERVIEW_PATH = `${AI_GRID_PATH}/overview`;
-const clusterPages = { listPath: `${AI_GRID_PATH}/clusters`, title: 'Grid clusters', showSkeleton: true };
+const OVERVIEW_PATH = pluginSectionPath('overview');
+const clusterPages = { listPath: pluginSectionPath('clusters'), title: 'Grid clusters', showSkeleton: true };
 
 const catalogPages = {
-  modelsPath: `${AI_GRID_PATH}/models`,
-  subscriptionsPath: `${AI_GRID_PATH}/subscriptions`,
+  ...pluginModelPaths,
+  modelsPath: pluginSectionPath('models'),
+  modelMapPath: OVERVIEW_PATH,
+  subscriptionsPath: pluginSectionPath('subscriptions'),
   showSkeleton: true,
 };
 
@@ -31,16 +42,6 @@ const ModelEditPage = lazy(() => import('../pages/models/ModelEditPage').then((m
 const ModelDetailsPage = lazy(() =>
   import('../pages/models/ModelDetailsPage').then((m) => ({ default: m.ModelDetailsPage })),
 );
-const FulfillmentModelsPage = import.meta.env.DEV
-  ? lazy(() => import('./fulfillment-models/FulfillmentModelsPage').then((m) => ({ default: m.FulfillmentModelsPage })))
-  : ModelsPage;
-const FulfillmentModelDetailsPage = import.meta.env.DEV
-  ? lazy(() =>
-      import('./fulfillment-models/FulfillmentModelDetailsPage').then((m) => ({
-        default: m.FulfillmentModelDetailsPage,
-      })),
-    )
-  : ModelDetailsPage;
 const SubscriptionsPage = lazy(() =>
   import('../pages/subscriptions/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })),
 );
@@ -68,10 +69,18 @@ const PluginNotFound = () => (
   </PageSection>
 );
 
+const PluginRedirect = ({ to }: { to: string }) => {
+  const { search, hash, state } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} state={state} replace />;
+};
+
+const LegacyModelRedirect = ({ pathFor }: { pathFor: (id: string) => string }) => {
+  const { id } = useParams<'id'>();
+  return id ? <PluginRedirect to={pathFor(id)} /> : <PluginNotFound />;
+};
+
 const ProviderAdminRoutes = () => {
   const { user, userLoaded, userError, checkSession } = useConsoleSession();
-  const { pathname } = useLocation();
-  const fulfillmentModelsEnabled = import.meta.env.DEV && import.meta.env.VITE_AI_GRID_FULFILLMENT_MODELS === '1';
 
   if (!userLoaded) {
     return <PageLoading label="Checking AI grid access" />;
@@ -94,95 +103,203 @@ const ProviderAdminRoutes = () => {
   if (!user.isProviderAdmin) {
     return <FullPageState title="No access">AI grid requires Cloud Provider Admin access.</FullPageState>;
   }
+  return <ConfiguredRoutes key={user.username} />;
+};
+
+const RouteTransports = ({ children, routing }: PropsWithChildren<{ routing: ApiRouting }>) => {
+  const { checkSession } = useConsoleSession();
+  const { hasUnconfirmedWrite } = useBackgroundWrites();
+  const currentRouting = useRef(routing);
+  useLayoutEffect(() => {
+    currentRouting.current = routing;
+  }, [routing]);
+  const getRouting = useCallback(() => currentRouting.current, []);
+  const transport = useMemo(
+    () =>
+      createConsoleTransport({
+        checkSession,
+        baseUrl: `${window.location.origin}${PLUGIN_API_PREFIX}`,
+        guards: [(next) => (request) => guardApiRouting(getRouting(), 'provider', hasUnconfirmedWrite)(next)(request)],
+      }),
+    [checkSession, getRouting, hasUnconfirmedWrite],
+  );
+  return (
+    <TransportProvider transport={transport}>
+      <FulfillmentTransportProvider checkSession={checkSession} routing={routing} getRouting={getRouting}>
+        {children}
+      </FulfillmentTransportProvider>
+    </TransportProvider>
+  );
+};
+
+const ConfiguredRoutes = () => {
+  const { configError, reloadConfig } = useConsoleSession();
+  const { pathname, search } = useLocation();
+  const routing = usePluginRouting();
+  if (configError) {
+    return (
+      <PageSection>
+        <ErrorState
+          title="Unable to load AI grid API configuration"
+          headingLevel="h1"
+          onRetry={() => void reloadConfig?.()}
+        >
+          {configError.message}
+        </ErrorState>
+      </PageSection>
+    );
+  }
+  if (!routing) return <PageLoading label="Loading AI grid configuration" />;
+  const modelRoot = pluginSectionPath('models');
+  const subscriptionRoot = pluginSectionPath('subscriptions');
+  const subscriptionSources = `${routing.subscriptions}:${routing.models}:${routing.tenants}`;
+  const isCatalogPath = (root: string) => pathname === root || pathname.startsWith(`${root}/`);
+  const catalog = isCatalogPath(modelRoot)
+    ? ({
+        group: 'models',
+        root: modelRoot,
+        sourceKey: MODEL_NOTIFICATION_SOURCE,
+        object: 'model',
+        name: 'Models',
+      } as const)
+    : isCatalogPath(subscriptionRoot)
+      ? ({
+          group: 'subscriptions',
+          root: subscriptionRoot,
+          sourceKey: SUBSCRIPTION_NOTIFICATION_SOURCE,
+          object: 'subscription',
+          name: 'Subscriptions',
+        } as const)
+      : undefined;
+  const params = new URLSearchParams(search);
+  const source = catalog && params.get(catalog.sourceKey);
+  if (catalog && source !== null && source !== routing[catalog.group]) {
+    return (
+      <PageSection>
+        <FullPageState title={`This ${catalog.object} link uses a different API`}>
+          Select the originating {catalog.name} API to use this link.{' '}
+          <Link to={catalog.root}>Go to {catalog.name}</Link>
+        </FullPageState>
+      </PageSection>
+    );
+  }
 
   return (
-    <ClusterPagesContext.Provider value={clusterPages}>
-      <CatalogPagesContext.Provider value={catalogPages}>
-        <NoticeToast />
-        <PageErrorBoundary resetKey={pathname}>
-          <Suspense fallback={<PageLoading label="Loading page" />}>
-            <Routes>
-              <Route index element={<Navigate to={OVERVIEW_PATH} replace />} />
-              <Route path="overview" element={<OverviewPage />} />
-              <Route
-                path="monitoring"
-                element={<MonitoringPage service={pluginConsoleService} persesApiPrefix={PLUGIN_PERSES_API} />}
-              />
-              <Route path="clusters" element={<ClustersPage />} />
-              <Route
-                path="clusters/:name"
-                element={
-                  <ByParams>
-                    <ClusterDetailsPage />
-                  </ByParams>
-                }
-              />
-              {fulfillmentModelsEnabled ? (
-                <>
-                  <Route path="models" element={<FulfillmentModelsPage />} />
-                  <Route path="models/deploy" element={<PluginNotFound />} />
-                  <Route path="models/:id/edit" element={<PluginNotFound />} />
-                  <Route
-                    path="models/:id"
-                    element={
-                      <ByParams>
-                        <FulfillmentModelDetailsPage />
-                      </ByParams>
-                    }
-                  />
-                </>
-              ) : (
+    <RouteTransports routing={routing}>
+      {routing.writesPaused.length > 0 && (
+        <Alert isInline variant="warning" title={`Writes are paused for ${routing.writesPaused.join(', ')}`} />
+      )}
+      <UnconfirmedWrites routing={routing} />
+      {routing.models !== routing.subscriptions && pathname.startsWith(pluginSectionPath('subscriptions')) && (
+        <Alert isInline variant="warning" title="Subscription writes are paused">
+          Model and subscription APIs must use the same service to save subscriptions.
+        </Alert>
+      )}
+      <ClusterPagesContext.Provider value={clusterPages}>
+        <CatalogPagesContext.Provider value={catalogPages}>
+          <NoticeToast />
+          <PageErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<PageLoading label="Loading page" />}>
+              <Routes>
+                <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
+                <Route path={pluginSections.overview} element={<OverviewPage key={routing.models} />} />
                 <Route
+                  path={pluginSections.monitoring}
                   element={
-                    <PluginConfigProvider>
-                      <Outlet />
-                    </PluginConfigProvider>
+                    <MonitoringPage
+                      service={pluginConsoleService}
+                      persesApiPrefix={PLUGIN_PERSES_API}
+                      checkHubAuth={ensureHubAuth}
+                    />
                   }
-                >
-                  <Route path="models" element={<ModelsPage />} />
-                  <Route path="models/deploy" element={<ModelWizard />} />
+                />
+                <Route path={pluginSections.clusters} element={<ClustersPage />} />
+                <Route
+                  path={`${pluginSections.clusters}/:name`}
+                  element={
+                    <ByParams>
+                      <ClusterDetailsPage />
+                    </ByParams>
+                  }
+                />
+                <Route path={pluginSections.models} element={<ModelsPage key={routing.models} />} />
+                {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
                   <Route
-                    path="models/:id"
+                    key={path}
+                    path={path}
                     element={
-                      <ByParams>
+                      <ByParams key={routing.models}>
                         <ModelDetailsPage />
                       </ByParams>
                     }
                   />
-                  <Route
-                    path="models/:id/edit"
-                    element={
-                      <ByParams>
-                        <ModelEditPage />
+                ))}
+                <Route path={pluginModelRoutes.deploy} element={<ModelWizard key={routing.models} />} />
+                <Route
+                  path={pluginModelRoutes.edit}
+                  element={
+                    <ByParams key={routing.models}>
+                      <ModelEditPage />
+                    </ByParams>
+                  }
+                />
+                <Route path={pluginSections.subscriptions} element={<SubscriptionsPage key={subscriptionSources} />} />
+                <Route
+                  path={`${pluginSections.subscriptions}/create`}
+                  element={
+                    routing.models !== routing.subscriptions ||
+                    (routing.subscriptions === 'fulfillment' && !publicSubscriptionsWritable(routing)) ? (
+                      <PluginNotFound />
+                    ) : (
+                      <CreateSubscriptionPage key={subscriptionSources} />
+                    )
+                  }
+                />
+                <Route
+                  path={`${pluginSections.subscriptions}/edit/:id`}
+                  element={
+                    routing.models !== routing.subscriptions ||
+                    (routing.subscriptions === 'fulfillment' && !publicSubscriptionsWritable(routing)) ? (
+                      <PluginNotFound />
+                    ) : (
+                      <ByParams key={subscriptionSources}>
+                        <EditSubscriptionPage />
                       </ByParams>
-                    }
-                  />
-                </Route>
-              )}
-              <Route path="subscriptions" element={<SubscriptionsPage />} />
-              <Route path="subscriptions/create" element={<CreateSubscriptionPage />} />
-              <Route
-                path="subscriptions/edit/:id"
-                element={
-                  <ByParams>
-                    <EditSubscriptionPage />
-                  </ByParams>
-                }
-              />
-              <Route
-                path="subscriptions/view/:id"
-                element={
-                  <ByParams>
-                    <ViewSubscriptionPage />
-                  </ByParams>
-                }
-              />
-              <Route path="*" element={<PluginNotFound />} />
-            </Routes>
-          </Suspense>
-        </PageErrorBoundary>
-      </CatalogPagesContext.Provider>
-    </ClusterPagesContext.Provider>
+                    )
+                  }
+                />
+                <Route
+                  path={`${pluginSections.subscriptions}/view/:id`}
+                  element={
+                    <ByParams key={subscriptionSources}>
+                      <ViewSubscriptionPage />
+                    </ByParams>
+                  }
+                />
+                <Route
+                  path={pluginModelRoutes.legacyEditView}
+                  element={<PluginRedirect to={pluginModelPaths.modelEditPath('view')} />}
+                />
+                <Route
+                  path={`${pluginSections.models}/*`}
+                  element={
+                    <Routes>
+                      <Route path=":id" element={<LegacyModelRedirect pathFor={pluginModelPaths.modelViewPath} />} />
+                      <Route
+                        path=":id/edit"
+                        element={<LegacyModelRedirect pathFor={pluginModelPaths.modelEditPath} />}
+                      />
+                      <Route path="*" element={<PluginNotFound />} />
+                    </Routes>
+                  }
+                />
+                <Route path="*" element={<PluginNotFound />} />
+              </Routes>
+            </Suspense>
+          </PageErrorBoundary>
+        </CatalogPagesContext.Provider>
+      </ClusterPagesContext.Provider>
+    </RouteTransports>
   );
 };
 

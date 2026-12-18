@@ -5,7 +5,7 @@ import { getCountError, getTimeDigitError, getTimeError, type RateLimit } from '
 
 /**
  * zod's own English, in its 4.x and 3.x wording; none of it should reach a user. Not zod 3's bare
- * "Required": that is also the console's own field error for a missing value (frontend/AGENTS.md,
+ * "Required": that is also the console's own field error for a missing value (frontend/docs/CONVENTIONS.md,
  * Wording), and zod 4, which the console uses, never says it.
  */
 const zodDefault =

@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import hmac
 import json
 import os
 import secrets
@@ -83,12 +84,17 @@ class FakeNico:
 
     def request(self, method, path, query, auth, body):
         self.calls.append((method, path, query, body if path != "/oauth/token" else None))
+        auth_bytes = (auth or "").encode()
         if path == "/oauth/token":
-            basic = base64.b64encode(f"test-client:{self.secret}".encode()).decode()
-            if method == "POST" and auth == f"Basic {basic}" and parse_qs(body) == {"grant_type": ["client_credentials"]}:
+            basic = base64.b64encode(f"test-client:{self.secret}".encode())
+            if (
+                method == "POST"
+                and hmac.compare_digest(auth_bytes, b"Basic " + basic)
+                and parse_qs(body) == {"grant_type": ["client_credentials"]}
+            ):
                 return 200, {"access_token": self.token}
             return 401, {"message": self.error_detail}
-        if auth != f"Bearer {self.token}":
+        if not hmac.compare_digest(auth_bytes, f"Bearer {self.token}".encode()):
             return 401, {"message": self.error_detail}
         if method == "GET" and path == f"{API_PATH}/machine":
             return 200, self.machines

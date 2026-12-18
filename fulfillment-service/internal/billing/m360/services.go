@@ -17,6 +17,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
@@ -45,6 +47,19 @@ type rateCard struct {
 			Value string `json:"attributeValue"`
 		} `json:"attributeValues"`
 	} `json:"rows"`
+}
+
+type rateCardSummary struct {
+	Currency  string `json:"currency"`
+	IsCurrent bool   `json:"isCurrent"`
+}
+
+type rateCardPage struct {
+	Content       []rateCardSummary `json:"content"`
+	Page          int               `json:"page"`
+	Size          int               `json:"size"`
+	TotalElements int               `json:"totalElements"`
+	TotalPages    int               `json:"totalPages"`
 }
 
 // FindServiceByName implements billing.Adapter.
@@ -90,6 +105,49 @@ func (a *adapter) ListPriceableAttributes(ctx context.Context, svc billing.Servi
 	return attrs, nil
 }
 
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (a *adapter) ListServiceRateCardCurrencies(ctx context.Context, svc billing.ServiceRef) ([]string, error) {
+	const op = "ListServiceRateCardCurrencies"
+	path := "/services/" + url.PathEscape(svc.ID()) + "/rate-cards"
+	currencies := make([]string, 0)
+	seen := make(map[string]struct{})
+	for page := 0; page < maxPages; page++ {
+		query := url.Values{"page": {strconv.Itoa(page)}, "size": {strconv.Itoa(maxPageSize)}}
+		var raw rateCardPage
+		if err := a.client.get(ctx, op, path, query, &raw); err != nil {
+			return nil, err
+		}
+		if raw.Page != page || raw.Size < 0 || raw.Size > maxPageSize || len(raw.Content) > maxPageSize ||
+			raw.TotalPages < 0 || raw.TotalPages > maxPages {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		if raw.TotalPages == 0 {
+			if raw.TotalElements != 0 || len(raw.Content) != 0 {
+				return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+			}
+			return currencies, nil
+		}
+		for _, card := range raw.Content {
+			if !card.IsCurrent {
+				continue
+			}
+			currency := strings.ToUpper(card.Currency)
+			if !validCurrencyCode(currency) {
+				return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+			}
+			if _, ok := seen[currency]; !ok {
+				seen[currency] = struct{}{}
+				currencies = append(currencies, currency)
+			}
+		}
+		if page+1 >= raw.TotalPages {
+			sort.Strings(currencies)
+			return currencies, nil
+		}
+	}
+	return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+}
+
 // GetServiceRateCard implements billing.Adapter.
 func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef, currency string) (billing.RateCard, error) {
 	const op = "GetServiceRateCard"
@@ -124,4 +182,16 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 		card.Rows = append(card.Rows, out)
 	}
 	return card, nil
+}
+
+func validCurrencyCode(value string) bool {
+	if len(value) != 3 {
+		return false
+	}
+	for _, r := range value {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }

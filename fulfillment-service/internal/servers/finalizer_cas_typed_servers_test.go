@@ -1171,7 +1171,8 @@ func catalogItemFinalizerCases() []publicFinalizerCase {
 		{privatev1.ComputeInstanceCatalogItems_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewComputeInstanceCatalogItemsServer().
-				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 			return newPublicFinalizerOps(
 				server.Get, server.Update, (*publicv1.ComputeInstanceCatalogItemsGetResponse).GetObject,
@@ -1180,7 +1181,8 @@ func catalogItemFinalizerCases() []publicFinalizerCase {
 		{privatev1.ClusterCatalogItems_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewClusterCatalogItemsServer().
-				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 			return newPublicFinalizerOps(
 				server.Get, server.Update, (*publicv1.ClusterCatalogItemsGetResponse).GetObject,

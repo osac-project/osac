@@ -15,6 +15,7 @@ package billing_test
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 
@@ -98,6 +99,21 @@ func (f *fakeAdapter) FindServiceByName(_ context.Context, name string) (billing
 // ListPriceableAttributes implements billing.Adapter.
 func (f *fakeAdapter) ListPriceableAttributes(context.Context, billing.ServiceRef) ([]billing.PriceableAttribute, error) {
 	return []billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}, nil
+}
+
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (f *fakeAdapter) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.services[svc.ID()]; !ok {
+		return nil, billing.ErrServiceNotFound
+	}
+	currencies := make([]string, 0, len(f.rates[svc.ID()]))
+	for currency := range f.rates[svc.ID()] {
+		currencies = append(currencies, currency)
+	}
+	sort.Strings(currencies)
+	return currencies, nil
 }
 
 // GetServiceRateCard implements billing.Adapter.

@@ -166,6 +166,13 @@ var _ = Describe("Billing fake", func() {
 				Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}}))
 		})
 
+		It("lists currencies from the service's scripted current rate cards", func() {
+			f := billingfake.New(scenario)
+			currencies, err := f.ListServiceRateCardCurrencies(ctx, billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(currencies).To(Equal([]string{"EUR", "USD"}))
+		})
+
 		It("returns a card in another currency than requested for a currency mismatch", func() {
 			card, err := billingfake.New(scenario).GetServiceRateCard(ctx, billing.NewServiceRef("s1"), "EUR")
 			Expect(err).ToNot(HaveOccurred())

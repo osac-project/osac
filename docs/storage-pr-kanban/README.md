@@ -13,6 +13,40 @@ The [schema](schema.json) is the versioned public interface. The
 [HTML source](index.html) is an honest unavailable-state template, populated
 only by the pilot assembler.
 
+## Filter to your work
+
+The **GitHub user** selector defaults to **Everyone**, which restores every
+collected card in every mode. **Authored PRs** matches the actual public PR
+author. **Direct review requests** matches only outstanding individual requests;
+team requests, assignees, candidate owners and past reviewers do not establish
+matches. **Both** includes either role, once per card. Login matching and choices
+are case-insensitive. The controls use native keyboard-accessible selectors.
+
+Choices come only from author and individual-request observations on these
+cards. The author login is projected from the public PR data already fetched,
+with its PR source and observation time; no profile or roster is collected.
+It is the GitHub author, not an effective author inferred from body attribution.
+Collection still uses the unchanged Storage effective-author/repository scope.
+Selecting a user cannot add their other PRs or widen that scope.
+
+Lane badges and the visible total count the displayed cards; the top metrics
+remain whole-snapshot collection totals. Filtering only hides cards. It never
+renumbers or relabels queue positions, changes observation times, or reassigns
+lanes. With scripts disabled, every collected card remains visible.
+
+Unavailable authors and review requests remain unknown. Partial request lists
+retain safely verified entries, including direct matches, and disclose that
+further matches or user choices may be missing. A known empty request list is
+complete and has no direct matches. **Both** keeps authored cards even when
+their requests are unavailable, and keeps direct matches when the author is
+unknown. Incomplete collection is also disclosed. An empty filtered view means
+no observed match, not proof that a person has no work. Older v1 snapshots that
+omit the optional `author` observation remain readable with author unavailable.
+
+The filter uses only the downloaded page. It adds no requests, authentication,
+tracking, browser storage or URL persistence. Its fixed script is inlined with
+an exact CSP hash so the preview is standalone and denies network connections.
+
 ## What each lane means
 
 | Lane | Evidence |
@@ -113,13 +147,14 @@ rosters and internal groupings are not output fields. Policy and owner fields
 are projections, not raw API blobs. Schema validation alone is not proof of a
 source's public accessibility; the collector's visibility boundary is required.
 
-`known` empty lists differ from `unavailable`/`null`. Collection totals are only
+`known` empty lists differ from `unavailable`/`null`; `partial` request lists
+contain only safe known entries and never assert completeness. Collection totals are only
 known when complete and must match the observed cards. Top-level availability
 describes primary collection coverage; individual enrichment can be unavailable
 even when the primary PR lists are complete. Enrichment failure cannot silently
 erase the uncertainty or turn CI into an approval/queue observation.
 
-This implementation has synthetic contract tests and a fictional static smoke
+This implementation has synthetic contract tests and a fictional standalone smoke
 preview. Intended-credential access, live queue comparisons, rate-limit behavior,
 custom enforcement coverage, full hosted workflow execution and Pages delivery
 remain later validation/publication gates. Public scope and any dependency PR

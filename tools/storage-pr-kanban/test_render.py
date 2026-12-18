@@ -1,12 +1,14 @@
-"""Static rendering contracts for the public pilot and fictional smoke data."""
+"""Standalone rendering contracts for the public pilot and fictional data."""
 
+import base64
 from copy import deepcopy
+import hashlib
 from html.parser import HTMLParser
 import json
 from pathlib import Path
 import unittest
 
-from render import render_snapshot
+from render import FILTER_SCRIPT, render_snapshot
 from projection import validate_snapshot
 
 FIXTURE = Path(__file__).parent / "fixtures/demo.json"
@@ -75,8 +77,9 @@ class RenderTest(unittest.TestCase):
         self.snapshot["cards"][0]["title"] = '<script>alert("title")</script><img src=x onerror=alert(1)>'
         page = self.render()
         self.assertIn("&lt;script&gt;", page)
-        self.assertNotIn("<script>", page)
-        self.assertFalse(any(tag in ("script", "img", "iframe") for tag, _ in Document(page).elements))
+        self.assertEqual(page.count("<script>"), 1)
+        self.assertNotIn('alert("title")', page.split("<script>")[1])
+        self.assertFalse(any(tag in ("img", "iframe") for tag, _ in Document(page).elements))
         self.snapshot["cards"][0]["url"] = "javascript:alert(1)"
         with self.assertRaises(ValueError):
             self.render()
@@ -87,15 +90,65 @@ class RenderTest(unittest.TestCase):
             if tag == "a":
                 self.assertNotIn("https://github.com/example-storage/", attrs.get("href", ""))
             self.assertNotIn("src", attrs)
-        self.assertFalse(any(tag in ("script", "iframe", "link") for tag, _ in elements))
+        self.assertFalse(any(tag in ("iframe", "link") for tag, _ in elements))
 
-    def test_render_is_static_and_does_not_change_the_projection(self):
+    def test_script_is_self_contained_and_allowed_by_its_exact_csp_hash(self):
+        page = self.render()
+        script = page.split("<script>")[1].split("</script>")[0]
+        self.assertEqual(script, FILTER_SCRIPT.read_text())
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        csp = next(attrs["content"] for tag, attrs in Document(page).elements
+                   if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy")
+        self.assertIn(f"script-src 'sha256-{digest}';", csp)
+        self.assertIn("default-src 'none';", csp)
+        self.assertNotIn("script-src 'unsafe-inline'", csp)
+
+    def test_render_defaults_to_all_cards_and_does_not_change_the_projection(self):
         before = deepcopy(self.snapshot)
         page = self.render()
         self.assertEqual(self.snapshot, before)
         self.assertNotIn("hidden", " ".join(str(a) for tag, a in Document(page).elements if a.get("data-lane")))
         self.assertIn("Recent merges", page)
         self.assertIn("2026-12-10T14:00:00Z", page)
+        cards = [attrs for tag, attrs in Document(page).elements if tag == "article"]
+        self.assertEqual(len(cards), 11)
+        self.assertTrue(all("hidden" not in card for card in cards))
+
+    def test_filter_metadata_uses_only_actual_author_and_direct_requests(self):
+        elements = Document(self.render()).elements
+        cards = {attrs["data-pr"]: attrs for tag, attrs in elements if tag == "article"}
+        self.assertEqual(cards["example-storage/controller#702"]["data-author"], "Fixture-Reviewer")
+        self.assertEqual(cards["example-storage/controller#703"]["data-direct-reviewers"], "")
+        self.assertEqual(cards["example-storage/controller#704"]["data-direct-reviewers"], "fixture-reviewer")
+        self.assertEqual(cards["example-storage/controller#704"]["data-review-status"], "partial")
+        self.assertEqual(cards["example-storage/controller#710"]["data-review-status"], "unavailable")
+        self.assertEqual(cards["example-storage/controller#705"]["data-review-status"], "known")
+
+    def test_older_snapshot_without_author_renders_as_unavailable(self):
+        del self.snapshot["cards"][0]["author"]
+        attrs = next(attrs for tag, attrs in Document(self.render()).elements if tag == "article")
+        self.assertEqual(attrs["data-author-status"], "unavailable")
+        self.assertEqual(attrs["data-author"], "")
+
+    def test_author_and_partial_requests_must_preserve_observation_contracts(self):
+        invalid = [
+            ("author", {"status": "known", "value": "org/team"}),
+            ("author", {"status": "known", "value": ""}),
+            ("author", {"status": "unavailable", "value": "fixture-author"}),
+            ("author", {"source": "https://github.com/example-storage/controller/pull/999"}),
+            ("author", {"private_profile": "DO_NOT_EXPORT"}),
+            ("review_requests", {"status": "partial", "value": None}),
+            ("review_requests", {"status": "partial", "value": [], "observed_at": None}),
+            ("review_requests", {"value": [{"kind": "user", "identifier": "org/team", "as_code_owner": False}]}),
+        ]
+        for field, changes in invalid:
+            with self.subTest(field=field, changes=changes):
+                snapshot = deepcopy(self.snapshot)
+                snapshot["cards"][0][field].update(changes)
+                with self.assertRaises(ValueError):
+                    render_snapshot(snapshot, allow_fixture=True)
+        self.snapshot["cards"][0]["review_requests"].update(status="partial", value=[])
+        self.assertIn("Review requests incomplete", self.render())
 
     def test_unassembled_template_is_honest_and_usable(self):
         page = (Path(__file__).resolve().parents[2] / "docs/storage-pr-kanban/index.html").read_text()

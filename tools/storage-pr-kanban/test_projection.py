@@ -94,12 +94,70 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual((known["status"], known["value"]), ("known", []))
         self.assertEqual((unknown["status"], unknown["value"]), ("unavailable", None))
 
+    def test_author_is_the_public_pr_login_with_observation_provenance(self):
+        card = self.project(pull(user={"login": "Fixture-Author", "email": "DO_NOT_EXPORT"},
+                                 body="@another-user requested this work"),
+                            evidence(pr_at=AT))
+        self.assertEqual(card["author"], {
+            "status": "known", "value": "Fixture-Author",
+            "source": f"https://github.com/{REPO}/pull/701", "observed_at": AT,
+        })
+        self.assertNotIn("DO_NOT_EXPORT", json.dumps(card))
+        self.assertNotIn("another-user", json.dumps(card))
+        self.assertEqual(self.project(pull(user={"login": "fixture-app[bot]"}),
+                                      evidence(pr_at=AT))["author"]["value"], "fixture-app[bot]")
+
+    def test_missing_or_invalid_author_stays_unavailable_without_dropping_card(self):
+        for user in (None, {}, {"login": ""}, {"login": "org/team"}, {"login": '<script>'}):
+            with self.subTest(user=user):
+                card = self.project(pull(user=user), evidence(pr_at=AT))
+                self.assertEqual(card["author"]["status"], "unavailable")
+                self.assertIsNone(card["author"]["value"])
+        self.assertEqual(self.project(proof=evidence(pr_at=None))["author"]["status"], "unavailable")
+
+    def test_incomplete_requests_preserve_only_safe_known_individuals(self):
+        for requests in (
+            {"users": [{"login": "Fixture-Reviewer"}], "teams": [{"slug": "unpublished-team", "privacy": "secret"}]},
+            {"users": [{"login": "Fixture-Reviewer"}, {"login": "DO_NOT_EXPORT!"}], "teams": []},
+            {"users": [{"login": "Fixture-Reviewer"}], "teams": None},
+            {"users": [{"login": "Fixture-Reviewer"}], "teams": 42},
+        ):
+            with self.subTest(requests=requests):
+                observation = self.project(proof=evidence(requests=requests))["review_requests"]
+                self.assertEqual(observation["status"], "partial")
+                self.assertEqual(observation["value"], [
+                    {"kind": "user", "identifier": "Fixture-Reviewer", "as_code_owner": None},
+                ])
+                self.assertEqual(observation["observed_at"], AT)
+                self.assertNotIn("unpublished-team", json.dumps(observation))
+                self.assertNotIn("DO_NOT_EXPORT", json.dumps(observation))
+
+    def test_case_variants_do_not_duplicate_outstanding_individual_requests(self):
+        card = self.project(proof=evidence(requests={
+            "users": [{"login": "Fixture-Reviewer"}, {"login": "fixture-reviewer"}], "teams": [],
+        }))
+        self.assertEqual(len(card["review_requests"]["value"]), 1)
+        self.assertEqual(card["review_requests"]["status"], "known")
+
+    def test_conflicting_secret_team_evidence_withholds_all_case_variants(self):
+        card = self.project(proof=evidence(requests={
+            "users": [{"login": "fixture-reviewer"}],
+            "teams": [{"slug": "withheld-team"}, {"slug": "WITHHELD-TEAM", "privacy": "secret"}],
+        }))
+        requests = card["review_requests"]
+        self.assertEqual(requests["status"], "partial")
+        self.assertEqual(requests["value"], [
+            {"kind": "user", "identifier": "fixture-reviewer", "as_code_owner": None},
+        ])
+        self.assertNotIn("withheld-team", json.dumps(card).lower())
+
     def test_truncated_origins_do_not_guess_manual_or_required(self):
         gql = graph(reviewRequests=connection([
             {"asCodeOwner": True, "requestedReviewer": team("wg-storage")}
         ], more=True))
         card = self.project(proof=evidence(graphql=gql, requests={"users": [], "teams": [{"slug": "wg-storage"}]}))
         self.assertIsNone(card["review_requests"]["value"][0]["as_code_owner"])
+        self.assertEqual(card["review_requests"]["status"], "known")
 
     def test_on_behalf_of_public_team_identity_does_not_prove_public_association(self):
         url = f"https://github.com/{REPO}/pull/701#pullrequestreview-31"

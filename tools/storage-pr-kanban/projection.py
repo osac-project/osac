@@ -11,6 +11,7 @@ from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "docs/storage-pr-kanban/schema.json"
 LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,99}"
+USER_LOGIN = rf"{LOGIN}(?:\[bot\])?"
 REPOSITORY = rf"{LOGIN}/[A-Za-z0-9_.-]+"
 QUEUE_STATES = {"AWAITING_CHECKS", "LOCKED", "MERGEABLE", "QUEUED", "UNMERGEABLE"}
 DECISIONS = {"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"}
@@ -71,8 +72,15 @@ def review_requests(repo, evidence, graph):
     source = f"https://api.github.com/repos/{repo}/pulls/{evidence['number']}/requested_reviewers"
     public = evidence.get("requests")
     value = None
-    if isinstance(public, dict) and all(isinstance(public.get(k), list) for k in ("users", "teams")):
+    partial = False
+    if isinstance(public, dict) and any(isinstance(public.get(k), list) for k in ("users", "teams")):
         value = []
+        seen = set()
+        withheld_teams = set()
+        teams = public.get("teams")
+        for item in teams if isinstance(teams, list) else []:
+            if isinstance(item, dict) and item.get("privacy") == "secret" and isinstance(item.get("slug"), str):
+                withheld_teams.add((repo.split("/")[0] + "/" + item["slug"]).lower())
         origins = {}
         requests = graph.get("reviewRequests")
         if complete(requests):
@@ -84,19 +92,34 @@ def review_requests(repo, evidence, graph):
                     identifier = f"{(reviewer.get('organization') or {}).get('login')}/{reviewer.get('slug')}"
                 else:
                     continue
-                origins[identifier] = (node.get("asCodeOwner"), reviewer.get("privacy"))
-        for kind, items in (("user", public["users"]), ("team", public["teams"])):
+                if isinstance(identifier, str):
+                    origins[identifier.lower()] = node.get("asCodeOwner")
+                    if reviewer.get("__typename") == "Team" and reviewer.get("privacy") == "SECRET":
+                        withheld_teams.add(identifier.lower())
+        for kind, items in (("user", public.get("users")), ("team", public.get("teams"))):
+            if not isinstance(items, list):
+                partial = True
+                continue
             for item in items:
-                name = item.get("login" if kind == "user" else "slug", "")
-                if not isinstance(name, str) or not re.fullmatch(LOGIN, name):
-                    return observation(None, source, evidence.get("requests_at"))
+                name = item.get("login" if kind == "user" else "slug", "") if isinstance(item, dict) else None
+                if not isinstance(name, str) or not re.fullmatch(USER_LOGIN if kind == "user" else LOGIN, name):
+                    partial = True
+                    continue
                 identifier = name if kind == "user" else repo.split("/")[0] + "/" + name
-                origin, privacy = origins.get(identifier, (None, None))
-                if kind == "team" and (privacy == "SECRET" or item.get("privacy") == "secret"):
-                    return observation(None, source, evidence.get("requests_at"))
+                origin = origins.get(identifier.lower())
+                if kind == "team" and identifier.lower() in withheld_teams:
+                    partial = True
+                    continue
+                key = (kind, identifier.lower())
+                if key in seen:
+                    continue
+                seen.add(key)
                 value.append({"kind": kind, "identifier": identifier,
                               "as_code_owner": origin if type(origin) is bool else None})
-    return observation(value, source, evidence.get("requests_at"))
+    result = observation(value, source, evidence.get("requests_at"))
+    if partial and result["status"] == "known":
+        result["status"] = "partial"
+    return result
 
 
 def represented_teams(evidence):
@@ -233,9 +256,14 @@ def project_pull_request(repo, pr, evidence):
     }
     if lane == "waiting" and ci["value"] in ("FAILURE", "ERROR"):
         actions[lane] = "Repair failing head checks, then verify queue eligibility."
+    user = pr.get("user")
+    author = user.get("login") if isinstance(user, dict) else None
+    if not isinstance(author, str) or not re.fullmatch(USER_LOGIN, author):
+        author = None
     return {
         "repository": repo, "visibility": "public", "number": pr["number"],
         "title": pr["title"], "url": f"https://github.com/{repo}/pull/{pr['number']}",
+        "author": observation(author, f"https://github.com/{repo}/pull/{pr['number']}", evidence.get("pr_at")),
         "base": pr["base"]["ref"], "head_sha": pr["head"]["sha"],
         "updated_at": pr["updated_at"], "merged_at": pr.get("merged_at"),
         "observed_at": evidence.get("pr_at", at), "lane": lane, "hold": hold,
@@ -271,10 +299,14 @@ def validate_snapshot(snapshot, *, allow_fixture=False):
         seen.add(key)
         if card["url"] != f"https://github.com/{key[0]}/pull/{key[1]}":
             raise ValueError("PR URL does not match its public identifier")
-        for field in ("approval", "ci", "queue", "review_requests", "represented_teams", "owner_groups"):
+        for field in ("author", "approval", "ci", "queue", "review_requests", "represented_teams", "owner_groups"):
+            if field == "author" and field not in card:
+                continue
             value = card[field]
-            if (value["status"] == "known") != (value["value"] is not None and value["observed_at"] is not None):
+            if (value["status"] in ("known", "partial")) != (value["value"] is not None and value["observed_at"] is not None):
                 raise ValueError("Unavailable observations must not look empty or known")
+        if "author" in card and card["author"]["source"] != card["url"]:
+            raise ValueError("Author observation must reference its public PR")
         queue = card["queue"]["value"]
         if queue and (queue["repository"] != card["repository"] or queue["base"] != card["base"]
                       or (queue["position"] is not None and (not queue["member"] or queue["state"] is None))):

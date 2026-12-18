@@ -569,6 +569,7 @@
             "status": {
               "enum": [
                 "known",
+                "partial",
                 "unavailable"
               ]
             },
@@ -592,8 +593,7 @@
                         ]
                       },
                       "identifier": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}(/[A-Za-z0-9][A-Za-z0-9-]{0,99})?$"
+                        "type": "string"
                       },
                       "as_code_owner": {
                         "anyOf": [
@@ -605,7 +605,33 @@
                           }
                         ]
                       }
-                    }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "user"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "identifier": {
+                              "$ref": "#/$defs/user_login"
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "identifier": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}/[A-Za-z0-9][A-Za-z0-9-]{0,99}$"
+                            }
+                          }
+                        }
+                      }
+                    ]
                   },
                   "uniqueItems": true
                 },
@@ -633,7 +659,10 @@
               "if": {
                 "properties": {
                   "status": {
-                    "const": "known"
+                    "enum": [
+                      "known",
+                      "partial"
+                    ]
                   }
                 }
               },
@@ -657,7 +686,8 @@
                 }
               }
             }
-          ]
+          ],
+          "description": "Outstanding public requests. Partial retains safe known entries but is not a complete list. Unavailable has no known entries; known empty is complete."
         },
         "represented_teams": {
           "type": "object",
@@ -1094,8 +1124,84 @@
             "verified",
             "not_verified"
           ]
+        },
+        "author": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/user_login"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ],
+          "description": "Actual author login from the already fetched public PR; no inferred attribution. Absent in older v1 snapshots means unavailable."
         }
       }
+    },
+    "user_login": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}(\\[bot\\])?$"
     }
   }
 }

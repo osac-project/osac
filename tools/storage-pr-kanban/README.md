@@ -21,6 +21,28 @@ private-metadata rejection, unavailable versus empty, exact queue binding,
 public team boundaries, fixture/publication separation, rollback, and unchanged
 legacy dashboard files. It does not qualify a credential or contact GitHub.
 
+### Browser filter checks
+
+The UI test exercises generated HTML from the actual fixture assembler, plus
+synthetic variants rendered through the same renderer. From the repository
+root, with the Python environment above and Node.js available:
+
+```bash
+npm install --prefix .artifacts/storage-kanban-browser --no-save playwright@1.66.1 axe-core@4.14.1
+.artifacts/storage-kanban-browser/node_modules/.bin/playwright install chromium
+NODE_PATH="$PWD/.artifacts/storage-kanban-browser/node_modules" \
+  PYTHON="$PWD/.artifacts/storage-kanban-venv/bin/python" \
+  node tools/storage-pr-kanban/test_filters.cjs
+```
+
+Dependencies are for tests only. Once installed, the browser checks use only
+fictional local files and block HTTP requests. They cover all three modes,
+case-insensitive choices, overlapping roles, team exclusion, unknown/partial/
+empty data, keyboard navigation, visible counts, unchanged queue evidence,
+Everyone restoration, desktop/mobile accessibility and the no-script fallback.
+Set `KANBAN_TEST_OUTPUT` to a separate preview directory to save screenshots.
+The test creates temporary fixture files and removes them when it finishes.
+
 ## Build a fictional preview
 
 These commands use the same assembler as the Pages workflow. They do not
@@ -37,7 +59,9 @@ python3 -c 'import json,sys; from pathlib import Path; Path(sys.argv[1]).write_t
 
 Open `.artifacts/storage-kanban-fixture/storage-pr-kanban/index.html` directly.
 The fixture identifies every observation as fictional, disables example PR
-links, and works without scripts or external assets. The output package has
+links, and displays all cards without scripts or external assets. Its optional
+user filter is bundled inline with an exact CSP hash; it makes no requests and
+stores no preferences. The output package has
 `index.html`, `data.json` and `schema.json`. The source template itself contains
 only unavailable states until assembly.
 
@@ -139,7 +163,8 @@ Fixture checks must remain in the test job or a separate local preview.
 | `github_client.py` | Bounded reads; anonymous probes never use credentials |
 | `collect.py` | Existing scope, separate open/merged reads and public evidence |
 | `projection.py` | Strict field projection, unknowns and source binding |
-| `render.py` | Escaped, script-free rendering |
+| `render.py` | Escaped, standalone rendering with a no-script default |
+| `docs/storage-pr-kanban/filter.js` | Local user/role filtering of projected identities only |
 | `publish.py` | Local site assembly only; no remote writes |
 | `fixtures/demo.json` | Entirely fictional schema-valid smoke data |
 

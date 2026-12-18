@@ -96,6 +96,10 @@ class CollectionTest(unittest.TestCase):
         result = self.snapshot()
         self.assertEqual(len(result["cards"]), 1)
         self.assertNotIn("DO_NOT_EXPORT_BODY", str(result))
+        self.assertEqual(result["cards"][0]["author"]["value"], "redhat-chai-bot")
+        self.assertEqual(result["cards"][0]["author"]["observed_at"], AT)
+        self.assertFalse(any('/users/' in endpoint or '/members' in endpoint
+                             for endpoint, _ in self.client.calls))
 
     def test_explicit_pr_allowlist_can_include_a_dependency_across_authors(self):
         self.client.open = [pull(user={"login": "outside-author"})]

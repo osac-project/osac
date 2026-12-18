@@ -34,7 +34,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
@@ -56,8 +55,16 @@ const (
 	maasReconciliationTimeout         = 30 * time.Second
 	maasHubProbeTimeout               = 10 * time.Second
 	maasSpokeRequestTimeout           = 10 * time.Second
+	maasPolicyReadTimeout             = 5 * time.Second
+	maasProvisioningRefreshInterval   = time.Minute
+	maasProvisioningRetryDelay        = 5 * time.Second
+	maasReadyPolicyNamespace          = "ai-grid-policies"
+	maasReadyPolicyName               = "ai-grid-ready"
 	managedClusterReadFailed          = "ManagedClusterReadFailed"
+	managedClusterNotFoundReason      = "ManagedClusterNotFound"
+	managedClusterReconciledCondition = "ManagedClusterReconciled"
 	maasSpokeUnreachableReason        = "Unreachable"
+	maasHubUnreachableReason          = "MaaSHubUnreachable"
 	maasHubObserverFinalizer          = "osac.openshift.io/maas-hub-observer"
 	aiGridEnabledLabel                = "ai-grid/enabled"
 	aiGridRoleLabel                   = "ai-grid/role"
@@ -83,6 +90,10 @@ var managedClusterGVR = schema.GroupVersionResource{
 	Group: "cluster.open-cluster-management.io", Version: "v1", Resource: "managedclusters",
 }
 
+var maasPolicyGVR = schema.GroupVersionResource{
+	Group: "policy.open-cluster-management.io", Version: "v1", Resource: "policies",
+}
+
 // MaaSWorkloadClusterReconciler owns MaaS observation on the OSAC Hub. A MaaS
 // Hub is checked periodically; its ManagedCluster informer drives all spoke
 // updates, including manual registrations and label-based discovery.
@@ -98,6 +109,7 @@ type MaaSWorkloadClusterReconciler struct {
 	watchContext context.Context
 	stopWatchers context.CancelFunc
 	watchers     map[string]maasHubWatcher
+	now          func() time.Time
 	// Probe reconciliation and each watch worker own separate sweep cursors.
 	probeSweeps map[string]maasOutageSweep
 }
@@ -107,7 +119,83 @@ type maasHubWatcher struct {
 	cancel           context.CancelFunc
 	secretVersion    int32
 	kubeconfigDigest [sha256.Size]byte
+	searchEndpoint   string
+	searchTrustID    [sha256.Size]byte
+	searchEnabled    bool
 	queue            workqueue.TypedRateLimitingInterface[maasQueueKey]
+	searchQueue      workqueue.TypedRateLimitingInterface[maasGPUSearchKey]
+}
+
+type maasProvisioningIdentity struct {
+	identity string
+}
+
+type maasProvisioningSnapshot struct {
+	lifetime             context.Context
+	provisioning         map[string]string
+	resourceID           string
+	expiresAt            time.Time
+	invalidationRevision uint64
+	activeSpokes         []string
+	spokes               []string
+	retry                bool
+}
+
+func (s *maasProvisioningSnapshot) currentFor(lifetime context.Context) bool {
+	return s != nil && lifetime != nil && s.lifetime == lifetime && lifetime.Err() == nil
+}
+
+func (s *maasProvisioningSnapshot) currentForInvalidations(revision uint64) bool {
+	return s != nil && s.invalidationRevision == revision
+}
+
+func maasProvisioningSnapshotCurrent(
+	snapshot *maasProvisioningSnapshot, lifetime context.Context, revision uint64,
+	queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+) bool {
+	if !snapshot.currentFor(lifetime) {
+		return false
+	}
+	if !snapshot.retry && !snapshot.currentForInvalidations(revision) {
+		queue.Add(maasQueueKey{policyRefresh: true})
+		return false
+	}
+	return true
+}
+
+func applyMaaSProvisioningSnapshot(
+	snapshot *maasProvisioningSnapshot, provisioning map[string]string, resourceID string,
+) (map[string]string, string, time.Time) {
+	if snapshot.retry {
+		// A failed read carries only the previous cache as fallback. Preserve the
+		// live map so deletions observed while the request ran are not undone.
+		return provisioning, resourceID, snapshot.expiresAt
+	}
+	return maps.Clone(snapshot.provisioning), snapshot.resourceID, snapshot.expiresAt
+}
+
+func applyMaaSProvisioningSnapshotToWorker(
+	snapshot *maasProvisioningSnapshot, lifetime context.Context, revision uint64,
+	provisioning *map[string]string, resourceID *string, expiresAt *time.Time,
+	provisioningIdentities map[string]maasProvisioningIdentity,
+	queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+) {
+	if !maasProvisioningSnapshotCurrent(snapshot, lifetime, revision, queue) {
+		return
+	}
+	*provisioning, *resourceID, *expiresAt = applyMaaSProvisioningSnapshot(snapshot, *provisioning, *resourceID)
+	active := make(map[string]struct{}, len(snapshot.activeSpokes))
+	for _, name := range snapshot.activeSpokes {
+		active[name] = struct{}{}
+	}
+	for _, name := range snapshot.spokes {
+		queue.Add(maasQueueKey{spoke: name})
+	}
+	for name := range provisioningIdentities {
+		if _, ok := active[name]; !ok {
+			delete(provisioningIdentities, name)
+		}
+	}
 }
 
 func NewMaaSWorkloadClusterReconciler(
@@ -205,7 +293,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 	}
 
 	probeCtx, cancelProbe := context.WithTimeout(ctx, maasHubProbeTimeout)
-	secretVersion, kubeconfigDigest, remote, err := workloadClusterClient(probeCtx, r.SecretsClient, registration.Spec.Secret)
+	secretVersion, kubeconfigDigest, hubConfig, remote, err := workloadClusterClient(probeCtx, r.SecretsClient, registration.Spec.Secret)
 	if err != nil {
 		cancelProbe()
 		r.stopWatcher(registration.Name)
@@ -217,19 +305,55 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 		r.stopWatcher(registration.Name)
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, r.reportProbeOutage(ctx, registration, "MaaSHubUnreachable", maasHubUnavailableMessage)
 	}
+	searchCtx, cancelSearch := context.WithTimeout(ctx, maasHubProbeTimeout)
+	searchEndpoint, routeErr := discoverMaaSSearchEndpoint(searchCtx, remote)
+	cancelSearch()
+	var search maasGPUSearch
+	if routeErr != nil {
+		fields := make([]any, 0, 10)
+		fields = append(fields, "hub", registration.Name, "searchNamespace", maasSearchNamespace, "service", maasSearchServiceName)
+		fields = append(fields, maaSSearchRouteConflictLogFields(routeErr)...)
+		ctrl.Log.Error(routeErr, "ACM Search Route lookup failed; preserving Search only with current credentials and trust", fields...)
+		if current, ok := r.watchers[registration.Name]; ok {
+			// Keep the healthy core watch across a transient Route lookup failure.
+			// Rebuild Search trust from the current Hub credentials before reuse;
+			// ensureInformerWithSearch replaces the watcher if trust changed.
+			searchEndpoint = maasSearchEndpointForRouteLookupFailure(current,
+				maasWatcherCredentialsUnchanged(current, registration.UID, secretVersion, kubeconfigDigest))
+			if searchEndpoint != "" {
+				searchClient, setupErr := newMaaSSearchClient(searchEndpoint, hubConfig)
+				if setupErr != nil {
+					ctrl.Log.Error(setupErr, "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
+					searchEndpoint = ""
+				} else {
+					search = searchClient
+				}
+			}
+		}
+	} else if searchEndpoint == "" {
+		ctrl.Log.Info("ACM Search Route is unavailable; GPU inventory search is skipped",
+			"hub", registration.Name, "namespace", maasSearchNamespace, "service", maasSearchServiceName)
+	} else {
+		searchClient, err := newMaaSSearchClient(searchEndpoint, hubConfig)
+		if err != nil {
+			ctrl.Log.Error(err, "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
+		} else if searchClient != nil {
+			search = searchClient
+		}
+	}
 	delete(r.probeSweeps, registration.Name)
-	if err := r.ensureInformer(registration, secretVersion, kubeconfigDigest, remote); err != nil {
+	if err := r.ensureInformerWithSearch(registration, secretVersion, kubeconfigDigest, remote, search, searchEndpoint); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
 	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 }
 
 func (r *MaaSWorkloadClusterReconciler) reportProbeOutage(ctx context.Context, hub *v1alpha1.WorkloadCluster, reason, message string) error {
-	err := r.reportHubObservation(ctx, hub, "", false, reason, message, time.Now())
+	err := r.reportHubObservation(ctx, hub, false, reason, message, time.Now(), false)
 	if errors.Is(err, errInactiveMaaSHub) {
 		return nil
 	}
-	return errors.Join(err, r.markSpokesUnreachable(ctx, hub, "MaaSHubUnreachable", "selected MaaS Hub is unreachable"))
+	return errors.Join(err, r.markSpokesUnreachable(ctx, hub, maasHubUnreachableReason, "selected MaaS Hub is unreachable"))
 }
 
 func (r *MaaSWorkloadClusterReconciler) enqueueRegisteredSpoke(registration *privatev1.WorkloadCluster) {
@@ -295,7 +419,7 @@ func (r *MaaSWorkloadClusterReconciler) collectSpokeSnapshot(
 }
 
 func effectiveManagedClusterName(registration *privatev1.WorkloadCluster) string {
-	name := registration.GetSpec().GetMaasSpokeConfig().GetManagedClusterName()
+	name := registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster().GetName()
 	if name == "" {
 		return registration.GetMetadata().GetName()
 	}
@@ -315,29 +439,40 @@ func workloadClusterMatchesRegistration(cr *v1alpha1.WorkloadCluster, registrati
 	if (cr.Spec.MaasHubConfig == nil) != (spec.GetMaasHubConfig() == nil) {
 		return false
 	}
-	if config := spec.GetMaasHubConfig(); config != nil && cr.Spec.MaasHubConfig.Namespace != config.GetNamespace() {
-		return false
-	}
 	if (cr.Spec.MaasSpokeConfig == nil) != (spec.GetMaasSpokeConfig() == nil) {
 		return false
 	}
 	if config := spec.GetMaasSpokeConfig(); config != nil {
-		role := v1alpha1.AIGridRoleInference
-		switch config.GetRole() {
-		case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
-			role = v1alpha1.AIGridRoleIngress
-		case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
-			role = v1alpha1.AIGridRoleCombined
+		registrationName := effectiveManagedClusterName(registration)
+		if registrationName == "" {
+			registrationName = registration.GetId()
 		}
 		if cr.Spec.MaasSpokeConfig.MaasHub != config.GetMaasHub().GetId() ||
-			cr.Spec.MaasSpokeConfig.Role != role ||
-			cr.Spec.MaasSpokeConfig.ManagedClusterName != config.GetManagedClusterName() ||
 			cr.Spec.MaasSpokeConfig.AutoDiscovered != config.GetAutoDiscovered() ||
-			!maps.Equal(cr.Spec.MaasSpokeConfig.ManagedClusterLabels, config.GetManagedClusterLabels()) {
+			!maasManagedClusterConfigMatches(cr.Spec.MaasSpokeConfig.ManagedCluster, config.GetManagedCluster(), registrationName) {
 			return false
 		}
 	}
 	return true
+}
+
+func maasManagedClusterConfigMatches(
+	actual *v1alpha1.MaasManagedClusterConfig, desired *privatev1.MaasManagedClusterConfig,
+	registrationName string,
+) bool {
+	if (actual == nil) != (desired == nil) {
+		return false
+	}
+	if desired == nil {
+		return true
+	}
+	desiredName := desired.GetName()
+	if desiredName == "" {
+		desiredName = registrationName
+	}
+	return actual.Name == desiredName && maps.Equal(actual.Labels, desired.GetLabels()) &&
+		maps.Equal(actual.Annotations, desired.GetAnnotations()) &&
+		optionalBoolEqual(actual.HubAcceptsClient, desired.HasHubAcceptsClient(), desired.GetHubAcceptsClient())
 }
 
 func workloadClusterTypesMatch(actual []v1alpha1.WorkloadClusterType, desired []privatev1.ClusterType) bool {
@@ -377,16 +512,47 @@ func hasWorkloadClusterType(object *v1alpha1.WorkloadCluster, wanted v1alpha1.Wo
 func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 	hub *v1alpha1.WorkloadCluster, secretVersion int32, kubeconfigDigest [sha256.Size]byte, remote dynamic.Interface,
 ) error {
+	return r.ensureInformerWithSearch(hub, secretVersion, kubeconfigDigest, remote, nil, "")
+}
+
+func (r *MaaSWorkloadClusterReconciler) ensureInformerWithSearch(
+	hub *v1alpha1.WorkloadCluster, secretVersion int32, kubeconfigDigest [sha256.Size]byte, remote dynamic.Interface,
+	search maasGPUSearch, searchEndpoint string,
+) error {
+	if search == nil {
+		searchEndpoint = ""
+	}
 	if r.watchContext == nil {
 		return errors.New("MaaS Hub watcher context is not initialized")
 	}
 	current, replacing := r.watchers[hub.Name]
-	if replacing && current.hubUID == hub.UID && current.secretVersion == secretVersion && current.kubeconfigDigest == kubeconfigDigest {
-		return nil
+	credentialsUnchanged := replacing && maasWatcherCredentialsUnchanged(current, hub.UID, secretVersion, kubeconfigDigest)
+	var searchTrustID [sha256.Size]byte
+	if search != nil {
+		searchTrustID = search.SearchTrustID()
+	}
+	if replacing && current.hubUID == hub.UID && current.secretVersion == secretVersion &&
+		current.kubeconfigDigest == kubeconfigDigest && current.searchEndpoint == searchEndpoint {
+		// A failed setup must disable the old client: it may trust a stale Search
+		// CA bundle. Reuse only when the desired Search state matches the watcher.
+		if (search == nil && !current.searchEnabled) ||
+			(search != nil && current.searchEnabled && current.searchTrustID == searchTrustID) {
+			return nil
+		}
 	}
 	r.stopWatcher(hub.Name)
 	watchCtx, cancel := context.WithCancel(r.watchContext)
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+	var searchQueue workqueue.TypedRateLimitingInterface[maasGPUSearchKey]
+	if search != nil {
+		searchQueue = workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	}
+	shutdownQueues := func() {
+		queue.ShutDown()
+		if searchQueue != nil {
+			searchQueue.ShutDown()
+		}
+	}
 	health := &maasWatchHealth{queue: queue, watcher: watchCtx}
 	listWatch := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
@@ -396,6 +562,8 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		},
 		WatchFuncWithContext: health.watch(remote.Resource(managedClusterGVR).Watch),
 	}
+	// Keep discovery event-driven. A full informer resync would enqueue unrelated
+	// ManagedClusters; the worker periodically refreshes registered spokes instead.
 	informer := cache.NewSharedIndexInformer(
 		cache.ToListWatcherWithWatchListSemantics(listWatch, remote),
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
@@ -406,7 +574,7 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		health.unavailable(ctx, 0)
 	}); err != nil {
 		cancel()
-		queue.ShutDown()
+		shutdownQueues()
 		return fmt.Errorf("configure MaaS ManagedCluster watch health: %w", err)
 	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -415,23 +583,85 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		DeleteFunc: func(object any) { enqueueManagedCluster(queue, object) },
 	}); err != nil {
 		cancel()
-		queue.ShutDown()
+		shutdownQueues()
 		return fmt.Errorf("watch MaaS ManagedClusters: %w", err)
 	}
 	r.watchers[hub.Name] = maasHubWatcher{
-		hubUID: hub.UID, cancel: cancel, secretVersion: secretVersion, kubeconfigDigest: kubeconfigDigest, queue: queue,
+		hubUID: hub.UID, cancel: cancel, secretVersion: secretVersion, kubeconfigDigest: kubeconfigDigest,
+		searchEndpoint: searchEndpoint, searchTrustID: searchTrustID, searchEnabled: search != nil,
+		queue: queue, searchQueue: searchQueue,
 	}
 	go func() {
 		<-watchCtx.Done()
-		queue.ShutDown()
+		shutdownQueues()
 	}()
-	if replacing && current.hubUID == hub.UID {
+	if replacing && current.hubUID == hub.UID && !credentialsUnchanged {
 		// The worker retries this write independently until the new watch reports health.
 		queue.Add(maasQueueKey{health: watchCtx, rotated: true, observedAt: time.Now()})
 	}
 	go informer.RunWithContext(watchCtx)
-	go r.runManagedClusterQueue(hub, remote, queue)
+	go r.runManagedClusterQueueWithSearch(hub, remote, search, queue, searchQueue)
+	if searchQueue != nil {
+		go r.runMaaSGPUSearchQueue(watchCtx, hub.Name, hub.UID, remote, searchEndpoint, search, searchQueue, queue)
+	}
 	return nil
+}
+
+func maasManagedClusterRefreshInterval(search maasGPUSearch) time.Duration {
+	if search == nil {
+		return maasProvisioningRefreshInterval
+	}
+	return min(maasProvisioningRefreshInterval, maasGPUCacheTTL)
+}
+
+func readMaaSProvisioning(ctx context.Context, remote dynamic.Interface) (map[string]string, string, error) {
+	policy, err := remote.Resource(maasPolicyGVR).Namespace(maasReadyPolicyNamespace).Get(
+		ctx, maasReadyPolicyName, metav1.GetOptions{},
+	)
+	if apierrors.IsNotFound(err) {
+		return map[string]string{}, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	entries, found, err := unstructured.NestedSlice(policy.Object, "status", "status")
+	if err != nil {
+		return nil, "", fmt.Errorf("read AI Grid ready Policy status: %w", err)
+	}
+	provisioning := map[string]string{}
+	if !found {
+		return provisioning, policy.GetResourceVersion(), nil
+	}
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := entry["clustername"].(string)
+		if name == "" {
+			continue
+		}
+		switch compliance, _ := entry["compliant"].(string); compliance {
+		case "Compliant", "NonCompliant":
+			provisioning[name] = compliance
+		default:
+			provisioning[name] = "Pending"
+		}
+	}
+	return provisioning, policy.GetResourceVersion(), nil
+}
+
+func maasWatcherCredentialsUnchanged(
+	current maasHubWatcher, hubUID types.UID, secretVersion int32, kubeconfigDigest [sha256.Size]byte,
+) bool {
+	return current.hubUID == hubUID && current.secretVersion == secretVersion && current.kubeconfigDigest == kubeconfigDigest
+}
+
+func maasSearchEndpointForRouteLookupFailure(current maasHubWatcher, credentialsUnchanged bool) string {
+	if credentialsUnchanged && current.searchEnabled {
+		return current.searchEndpoint
+	}
+	return ""
 }
 
 // The reflector calls Stop when it finishes consuming an established stream,
@@ -508,11 +738,22 @@ func (s *maasManagedClusterStream) Stop() {
 // Spoke keys are deduplicated by name. A health event carries a context that
 // expires on the next transition or when the hub watcher stops.
 type maasQueueKey struct {
-	spoke      string
-	health     context.Context
-	rotated    bool
-	recovery   *maasWatchRecovery
-	observedAt time.Time
+	spoke             string
+	health            context.Context
+	rotated           bool
+	policyRefresh     bool
+	policyRetry       bool
+	policySnapshot    *maasProvisioningSnapshot
+	policyRefreshSlot *atomic.Bool
+	recovery          *maasWatchRecovery
+	forceOutage       bool
+	observedAt        time.Time
+}
+
+type maasGPUSearchKey struct {
+	registrationID string
+	cluster        string
+	identity       string
 }
 
 // A watch renewal gets one grace interval, including its recovery List.
@@ -645,15 +886,37 @@ func enqueueManagedCluster(queue workqueue.TypedRateLimitingInterface[maasQueueK
 func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 	hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
 ) {
-	watchID := string(uuid.NewUUID())
+	r.runManagedClusterQueueWithSearch(hub, remote, nil, queue)
+}
+
+func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueueWithSearch(
+	hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, search maasGPUSearch,
+	queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+	searchQueues ...workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
+) {
+	var searchQueue workqueue.TypedRateLimitingInterface[maasGPUSearchKey]
+	if len(searchQueues) > 0 {
+		searchQueue = searchQueues[0]
+	}
 	var ready context.Context
 	deferredSpokes := map[string]struct{}{}
 	var publishedOutage context.Context
 	var sweep maasOutageSweep
+	var provisioning map[string]string
+	var provisioningPolicyResourceID string
+	var provisioningExpiresAt time.Time
+	provisioningIdentities := make(map[string]maasProvisioningIdentity)
+	var policyRefreshInFlight atomic.Bool
+	var policyInvalidationRevision atomic.Uint64
 	for {
 		key, shutdown := queue.Get()
 		if shutdown {
 			return
+		}
+		if key.policyRefresh && (ready == nil || ready.Err() != nil) {
+			queue.Forget(key)
+			queue.Done(key)
+			continue
 		}
 		lifetime := key.health
 		if lifetime == nil {
@@ -664,6 +927,9 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 			}
 		}
 		if lifetime == nil || lifetime.Err() != nil {
+			if key.policyRefreshSlot != nil {
+				key.policyRefreshSlot.Store(false)
+			}
 			queue.Forget(key)
 			queue.Done(key)
 			continue
@@ -673,57 +939,37 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 		switch {
 		case key.rotated:
 			if ready == nil && publishedOutage == nil {
-				err = r.reportHubObservation(ctx, hub, watchID, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage, key.observedAt)
+				err = r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage, key.observedAt, false)
 			}
 		case key.recovery != nil:
 			if ready == lifetime {
 				break
 			}
-			var correctReady bool
-			correctReady, err = r.recoverWatch(ctx, hub, remote, key.recovery, watchID, publishedOutage != nil)
-			if correctReady && key.recovery.outage != nil {
-				// A canceled Ready patch can still arrive. Fence it even if
-				// the correction repeats an outage in the same second.
-				watchID = string(uuid.NewUUID())
-				queue.Add(maasQueueKey{health: key.recovery.outage, observedAt: time.Now()})
-			}
-			if err == nil {
-				ready = lifetime
-				for name := range key.recovery.names {
-					queue.Add(maasQueueKey{spoke: name})
-				}
-				key.recovery.names = nil
-				for name := range deferredSpokes {
-					queue.Add(maasQueueKey{spoke: name})
-				}
-				clear(deferredSpokes)
-				publishedOutage = nil
-				sweep = maasOutageSweep{}
-			}
+			err = r.processMaaSRecovery(ctx, hub, remote, key.recovery, lifetime, publishedOutage != nil,
+				&ready, &publishedOutage, &sweep, deferredSpokes, queue, maasManagedClusterRefreshInterval(search))
 		case key.health != nil:
 			// A successful snapshot supersedes the queued renewal deadline.
-			if ready != lifetime {
-				hubErr := r.reportHubObservation(ctx, hub, watchID, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage, key.observedAt)
-				if errors.Is(hubErr, errInactiveMaaSHub) {
-					break
-				}
-				if hubErr == nil {
-					publishedOutage = lifetime
-				}
-				err = hubErr
-				if !sweep.complete {
-					if sweep.observedAt.IsZero() {
-						sweep.observedAt = key.observedAt
-					}
-					err = errors.Join(err, r.sweepUnreachableSpokes(ctx, &sweep, hub, maasHubWatchUnavailableReason,
-						"selected MaaS Hub watch is unavailable"))
-				}
+			publishedOutage, err = r.processMaaSHealthFailure(ctx, hub, key, lifetime, ready, publishedOutage, &sweep)
+		case key.policySnapshot != nil:
+			applyMaaSProvisioningSnapshotToWorker(key.policySnapshot, ready, policyInvalidationRevision.Load(),
+				&provisioning, &provisioningPolicyResourceID, &provisioningExpiresAt, provisioningIdentities, queue)
+			if key.policyRefreshSlot != nil {
+				key.policyRefreshSlot.Store(false)
+			}
+		case key.policyRefresh:
+			// An active refresh schedules the next normal pass or retry when it
+			// completes, so coalesce any duplicate key already in this queue.
+			if policyRefreshInFlight.CompareAndSwap(false, true) {
+				r.startMaaSProvisioningRefresh(lifetime, hub, remote, maps.Clone(provisioning),
+					provisioningPolicyResourceID, search, queue, key.policyRetry, &policyRefreshInFlight,
+					&policyInvalidationRevision)
 			}
 		case lifetime == publishedOutage:
 			err = r.reportSpokeReadFailure(ctx, hub, key.spoke, sweep.observedAt, maasHubWatchUnavailableReason,
 				"selected MaaS Hub watch is unavailable")
 		default:
-			err = r.reconcileSpoke(ctx, hub, remote, key.spoke)
+			err = r.processMaaSSpokeQueueKey(ctx, hub, remote, key.spoke, &provisioning, &provisioningPolicyResourceID, &provisioningExpiresAt,
+				provisioningIdentities, search, searchQueue, queue, &policyInvalidationRevision)
 		}
 		if err == nil {
 			err = ctx.Err()
@@ -740,10 +986,308 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 	}
 }
 
+func (r *MaaSWorkloadClusterReconciler) processMaaSSpokeQueueKey(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, name string,
+	provisioning *map[string]string, provisioningPolicyResourceID *string, provisioningExpiresAt *time.Time,
+	provisioningIdentities map[string]maasProvisioningIdentity, search maasGPUSearch,
+	searchQueue workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
+	queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+	policyInvalidationRevision *atomic.Uint64,
+) error {
+	refreshRequired := !time.Now().Before(*provisioningExpiresAt)
+	if refreshRequired {
+		// Policy is optional status input. Refresh it independently so a failed
+		// Policy read or Hub-wide registration scan cannot block this spoke's GET.
+		queue.Add(maasQueueKey{policyRefresh: true})
+	}
+	identityChanged, invalidated, err := r.reconcileSpokeWithSearch(
+		ctx, hub, remote, name, *provisioning, *provisioningPolicyResourceID, provisioningIdentities, search, searchQueue,
+	)
+	if invalidated && policyInvalidationRevision != nil {
+		policyInvalidationRevision.Add(1)
+	}
+	if identityChanged && ctx.Err() == nil {
+		// Policy status is keyed by ManagedCluster name. Do not reuse the
+		// prior cluster's cached compliance after that name changes identity.
+		*provisioningExpiresAt = time.Time{}
+		queue.Add(maasQueueKey{policyRefresh: true})
+	}
+	return err
+}
+
+func (r *MaaSWorkloadClusterReconciler) processMaaSRecovery(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, recovery *maasWatchRecovery,
+	lifetime context.Context, outagePublished bool, ready *context.Context, publishedOutage *context.Context,
+	sweep *maasOutageSweep, deferredSpokes map[string]struct{}, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+	refreshInterval time.Duration,
+) error {
+	correctReady, err := r.recoverWatch(ctx, hub, remote, recovery, outagePublished)
+	if correctReady && recovery.outage != nil {
+		// A canceled Ready patch can still arrive. Force the corrective
+		// outage even if that late write has a newer observation time.
+		queue.Add(maasQueueKey{health: recovery.outage, forceOutage: true, observedAt: time.Now()})
+	}
+	if err != nil {
+		return err
+	}
+	*ready = lifetime
+	queue.AddAfter(maasQueueKey{policyRefresh: true}, refreshInterval)
+	for name := range recovery.names {
+		queue.Add(maasQueueKey{spoke: name})
+	}
+	recovery.names = nil
+	for name := range deferredSpokes {
+		queue.Add(maasQueueKey{spoke: name})
+	}
+	clear(deferredSpokes)
+	*publishedOutage = nil
+	*sweep = maasOutageSweep{}
+	return nil
+}
+
+func (r *MaaSWorkloadClusterReconciler) processMaaSHealthFailure(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, key maasQueueKey, lifetime, ready, publishedOutage context.Context,
+	sweep *maasOutageSweep,
+) (context.Context, error) {
+	if ready == lifetime {
+		return publishedOutage, nil
+	}
+	hubErr := r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage,
+		key.observedAt, key.forceOutage)
+	if errors.Is(hubErr, errInactiveMaaSHub) {
+		return publishedOutage, nil
+	}
+	if hubErr == nil {
+		publishedOutage = lifetime
+	}
+	err := hubErr
+	if !sweep.complete {
+		if sweep.observedAt.IsZero() {
+			sweep.observedAt = key.observedAt
+		}
+		err = errors.Join(err, r.sweepUnreachableSpokes(ctx, sweep, hub, maasHubWatchUnavailableReason,
+			"selected MaaS Hub watch is unavailable"))
+	}
+	return publishedOutage, err
+}
+
+func (r *MaaSWorkloadClusterReconciler) refreshMaaSProvisioning(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, provisioning map[string]string,
+	resourceID string, expiresAt time.Time,
+) (map[string]string, string, time.Time, bool) {
+	if time.Now().Before(expiresAt) {
+		return provisioning, resourceID, expiresAt, false
+	}
+	policyCtx, cancel := context.WithTimeout(ctx, maasPolicyReadTimeout)
+	updated, observedResourceID, err := readMaaSProvisioning(policyCtx, remote)
+	cancel()
+	if err != nil {
+		ctrl.Log.Error(err, "read AI Grid ready Policy; provisioning status is unavailable", "hub", hub.Name)
+		return provisioning, resourceID, time.Now().Add(maasProvisioningRetryDelay), true
+	}
+	return updated, observedResourceID, time.Now().Add(maasProvisioningRefreshInterval), false
+}
+
+func (r *MaaSWorkloadClusterReconciler) refreshMaaSProvisioningSnapshot(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, provisioning map[string]string,
+	policyResourceID string, policyRetry bool,
+) (*maasProvisioningSnapshot, error) {
+	updated, resourceID, expiresAt, retry := r.refreshMaaSProvisioning(ctx, hub, remote, provisioning, policyResourceID, time.Time{})
+	registrations, err := r.listRegistrations(ctx, hub.Name, "")
+	if err != nil {
+		return nil, err
+	}
+	var activeSpokes []string
+	var spokes []string
+	for _, registration := range registrations {
+		if name := effectiveManagedClusterName(registration); matchesManagedClusterSpoke(registration, hub.Name, name) {
+			activeSpokes = append(activeSpokes, name)
+			if !policyRetry || (!retry && provisioning[name] != updated[name]) {
+				spokes = append(spokes, name)
+			}
+		}
+	}
+	return &maasProvisioningSnapshot{
+		provisioning: updated, resourceID: resourceID, expiresAt: expiresAt,
+		activeSpokes: activeSpokes, spokes: spokes, retry: retry,
+	}, nil
+}
+
+func (r *MaaSWorkloadClusterReconciler) startMaaSProvisioningRefresh(
+	lifetime context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, provisioning map[string]string,
+	policyResourceID string, search maasGPUSearch, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+	policyRetry bool, inFlight *atomic.Bool, invalidationRevision *atomic.Uint64,
+) {
+	startedAtRevision := invalidationRevision.Load()
+	go func() {
+		ctx, cancel := context.WithTimeout(lifetime, maasReconciliationTimeout)
+		snapshot, err := r.refreshMaaSProvisioningSnapshot(ctx, hub, remote, provisioning, policyResourceID, policyRetry)
+		cancel()
+		if lifetime.Err() != nil {
+			inFlight.Store(false)
+			return
+		}
+		if err != nil {
+			inFlight.Store(false)
+			ctrl.Log.Error(err, "refresh registered spokes for MaaS provisioning", "hub", hub.Name)
+			queue.AddAfter(maasQueueKey{policyRefresh: true, policyRetry: true}, maasProvisioningRetryDelay)
+			queue.AddAfter(maasQueueKey{policyRefresh: true}, maasManagedClusterRefreshInterval(search))
+			return
+		}
+		snapshot.lifetime = lifetime
+		snapshot.invalidationRevision = startedAtRevision
+		queue.Add(maasQueueKey{policySnapshot: snapshot, policyRefreshSlot: inFlight})
+		if snapshot.retry {
+			queue.AddAfter(maasQueueKey{policyRefresh: true, policyRetry: true}, maasProvisioningRetryDelay)
+		}
+		queue.AddAfter(maasQueueKey{policyRefresh: true}, maasManagedClusterRefreshInterval(search))
+	}()
+}
+
+func (r *MaaSWorkloadClusterReconciler) runMaaSGPUSearchQueue(
+	watchCtx context.Context, hubID string, hubUID types.UID, remote dynamic.Interface, searchEndpoint string, search maasGPUSearch,
+	searchQueue workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
+	spokeQueue workqueue.TypedRateLimitingInterface[maasQueueKey],
+) {
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	retryUntil := make(map[maasGPUSearchKey]time.Time)
+	for {
+		key, shutdown := searchQueue.Get()
+		if shutdown {
+			return
+		}
+		if retryAt := retryUntil[key]; now().Before(retryAt) {
+			searchQueue.AddAfter(key, retryAt.Sub(now()))
+			searchQueue.Forget(key)
+			searchQueue.Done(key)
+			continue
+		}
+		delete(retryUntil, key)
+		ctx, cancel := context.WithTimeout(watchCtx, maasReconciliationTimeout)
+		current, ownershipErr := r.maasGPUSearchKeyCurrent(ctx, hubID, hubUID, remote, key)
+		var routeErr error
+		attempted := false
+		var inventory *privatev1.MaasGPUInventory
+		var answered time.Time
+		err := ownershipErr
+		if err == nil && current {
+			routeErr = validateMaaSSearchRoute(ctx, remote, searchEndpoint)
+			err = routeErr
+		}
+		if err == nil && current {
+			attempted, inventory, answered, err = search.FetchGPUs(ctx, key.cluster, key.identity)
+		}
+		cancel()
+		if err != nil && watchCtx.Err() == nil && search != nil {
+			if staleAfter, hasStaleInventory := search.StaleAfter(key.cluster, key.identity); hasStaleInventory {
+				spokeKey := maasQueueKey{spoke: key.cluster}
+				if staleAfter <= 0 {
+					spokeQueue.Add(spokeKey)
+				} else {
+					spokeQueue.AddAfter(spokeKey, staleAfter)
+				}
+			}
+		}
+		if err == nil && !current {
+			delete(retryUntil, key)
+			searchQueue.Forget(key)
+			searchQueue.Done(key)
+			continue
+		}
+		if watchCtx.Err() == nil {
+			// A retry is useful only while this registration still owns the pinned
+			// ManagedCluster identity. Recheck after slow Search calls and before
+			// scheduling retries so removed or reassigned spokes are dropped.
+			checkCtx, cancelCheck := context.WithTimeout(watchCtx, maasReconciliationTimeout)
+			stillCurrent, checkErr := r.maasGPUSearchKeyCurrent(checkCtx, hubID, hubUID, remote, key)
+			cancelCheck()
+			if checkErr != nil || !stillCurrent {
+				if checkErr != nil {
+					ctrl.Log.Error(checkErr, "could not verify GPU Search registration; retrying spoke reconciliation",
+						"hub", hubID, "managedCluster", key.cluster)
+					retryUntil[key] = now().Add(maasProvisioningRetryDelay)
+					searchQueue.AddAfter(key, maasProvisioningRetryDelay)
+				} else {
+					delete(retryUntil, key)
+					searchQueue.Forget(key)
+				}
+				searchQueue.Done(key)
+				continue
+			}
+		}
+		if attempted && err == nil && watchCtx.Err() == nil {
+			// Publish only after the post-query identity check. Search filters by
+			// cluster name, so a replacement can otherwise populate the old cache key.
+			search.CacheGPUs(key.cluster, key.identity, inventory, answered)
+			spokeQueue.Add(maasQueueKey{spoke: key.cluster})
+		}
+		if err != nil && watchCtx.Err() == nil {
+			fields := make([]any, 0, 8)
+			fields = append(fields, "hub", hubID, "managedCluster", key.cluster)
+			fields = append(fields, maaSSearchRouteConflictLogFields(routeErr)...)
+			ctrl.Log.Error(err, "ACM GPU inventory query failed", fields...)
+			retryAfter := maasProvisioningRetryDelay
+			if routeErr == nil && attempted {
+				if refreshAfter := search.RefreshAfter(key.cluster, key.identity); refreshAfter > 0 {
+					retryAfter = refreshAfter
+				}
+			}
+			retryUntil[key] = now().Add(retryAfter)
+			searchQueue.AddAfter(key, retryAfter)
+		} else {
+			delete(retryUntil, key)
+			searchQueue.Forget(key)
+		}
+		searchQueue.Done(key)
+	}
+}
+
+func (r *MaaSWorkloadClusterReconciler) maasGPUSearchKeyCurrent(
+	ctx context.Context, hubID string, hubUID types.UID, remote dynamic.Interface, key maasGPUSearchKey,
+) (bool, error) {
+	hub, err := r.liveManagedProjection(ctx, clnt.ObjectKey{Namespace: r.namespace, Name: hubID})
+	if err != nil || hub == nil || hub.UID != hubUID || !hasWorkloadClusterType(hub, v1alpha1.WorkloadClusterTypeMaaSHub) {
+		return false, err
+	}
+	response, err := r.WorkloadClustersClient.Get(ctx,
+		privatev1.WorkloadClustersGetRequest_builder{Id: key.registrationID}.Build(),
+	)
+	if status.Code(err) == codes.NotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get WorkloadCluster registration %q before GPU Search: %w", key.registrationID, err)
+	}
+	registration := response.GetObject()
+	if !matchesManagedClusterSpoke(registration, hubID, key.cluster) {
+		return false, nil
+	}
+	projected, err := r.liveManagedProjection(ctx, clnt.ObjectKey{Namespace: r.namespace, Name: key.registrationID})
+	if err != nil || projected == nil {
+		return false, err
+	}
+	if !workloadClusterMatchesRegistration(projected, registration) ||
+		observedManagedClusterIdentity(projected.Status) != key.identity {
+		return false, nil
+	}
+	managedCluster, err := remote.Resource(managedClusterGVR).Get(ctx, key.cluster, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("verify ACM ManagedCluster %q before GPU Search: %w", key.cluster, err)
+	}
+	identity, found := managedClusterIdentity(managedCluster)
+	return found && identity == key.identity, nil
+}
+
 // recoverWatch returns whether a submitted Ready write could have outlived its stream.
 func (r *MaaSWorkloadClusterReconciler) recoverWatch(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, recovery *maasWatchRecovery,
-	watchID string, outagePublished bool,
+	outagePublished bool,
 ) (bool, error) {
 	if !outagePublished {
 		var cancel context.CancelFunc
@@ -753,7 +1297,7 @@ func (r *MaaSWorkloadClusterReconciler) recoverWatch(
 	if err := r.collectSpokeSnapshot(ctx, hub.Name, remote, recovery); err != nil {
 		return false, err
 	}
-	attempted, err := r.writeHubObservation(ctx, hub, watchID, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.", time.Now())
+	attempted, err := r.writeHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.", time.Now(), false)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -780,29 +1324,55 @@ func (r *MaaSWorkloadClusterReconciler) stopWatcher(hubID string) {
 		if current.queue != nil {
 			current.queue.ShutDown()
 		}
+		if current.searchQueue != nil {
+			current.searchQueue.ShutDown()
+		}
 		delete(r.watchers, hubID)
 	}
 }
 
-func (r *MaaSWorkloadClusterReconciler) reconcileSpoke(
+func (r *MaaSWorkloadClusterReconciler) reconcileSpokeWithSearch(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, name string,
-) error {
+	provisioning map[string]string, policyResourceID string,
+	provisioningIdentities map[string]maasProvisioningIdentity, search maasGPUSearch,
+	searchQueues ...workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
+) (bool, bool, error) {
 	getCtx, cancel := context.WithTimeout(ctx, maasSpokeRequestTimeout)
 	mc, err := remote.Resource(managedClusterGVR).Get(getCtx, name, metav1.GetOptions{})
 	cancel()
 	switch {
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return false, false, ctx.Err()
 	case err == nil:
-		return r.reconcileManagedCluster(ctx, hub, remote, mc, true)
+		identity, _ := managedClusterIdentity(mc)
+		provisioning, identityChanged := managedClusterProvisioningForIdentity(
+			name, identity, provisioning, provisioningIdentities, policyResourceID,
+		)
+		return identityChanged, false, r.reconcileManagedClusterWithSearch(ctx, hub, remote, mc, true, provisioning, search, searchQueues...)
 	case apierrors.IsForbidden(err):
-		return errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), maasSpokeUnreachableReason,
+		return false, false, errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), maasSpokeUnreachableReason,
 			"MaaS credentials are not authorized to read the registered ACM ManagedCluster."))
 	case apierrors.IsNotFound(err):
-		return r.reportSpokeReadFailure(ctx, hub, name, time.Now(), "ManagedClusterNotFound", "ACM ManagedCluster was not found")
+		_, invalidated := provisioning[name]
+		delete(provisioning, name)
+		return false, invalidated, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), managedClusterNotFoundReason, "ACM ManagedCluster was not found")
 	default:
-		return errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), managedClusterReadFailed, maasSpokeUnavailableMessage))
+		return false, false, errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), managedClusterReadFailed, maasSpokeUnavailableMessage))
 	}
+}
+
+func managedClusterProvisioningForIdentity(
+	name, identity string, provisioning map[string]string, identities map[string]maasProvisioningIdentity,
+	_ string,
+) (string, bool) {
+	if identity == "" {
+		return "", false
+	}
+	previous, observed := identities[name]
+	identities[name] = maasProvisioningIdentity{identity: identity}
+	// AI Grid's Policy exposes this result by cluster name only, as does its
+	// backend mapper; it has no identity marker to support a stronger join.
+	return provisioning[name], observed && previous.identity != identity
 }
 
 func (r *MaaSWorkloadClusterReconciler) reportSpokeReadFailure(
@@ -820,7 +1390,7 @@ func (r *MaaSWorkloadClusterReconciler) reportSpokeReadFailure(
 		if err != nil || !active {
 			return err
 		}
-		if err := r.updateSpokeFailure(ctx, registration.GetId(), reason, message, reason == maasHubWatchUnavailableReason, observedAt); err != nil {
+		if err := r.updateSpokeFailure(ctx, registration, reason, message, reason == maasHubWatchUnavailableReason, observedAt); err != nil {
 			return fmt.Errorf("report ManagedCluster %q registration %q: %w", name, registration.GetId(), err)
 		}
 	}
@@ -830,6 +1400,14 @@ func (r *MaaSWorkloadClusterReconciler) reportSpokeReadFailure(
 func (r *MaaSWorkloadClusterReconciler) reconcileManagedCluster(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
 	managedCluster *unstructured.Unstructured, allowDiscovery bool,
+) error {
+	return r.reconcileManagedClusterWithSearch(ctx, hub, remote, managedCluster, allowDiscovery, "", nil)
+}
+
+func (r *MaaSWorkloadClusterReconciler) reconcileManagedClusterWithSearch(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
+	managedCluster *unstructured.Unstructured, allowDiscovery bool, provisioning string, search maasGPUSearch,
+	searchQueues ...workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
 ) error {
 	managedClusterName := managedCluster.GetName()
 	registrations, err := r.listRegistrations(ctx, hub.Name, managedClusterName)
@@ -849,7 +1427,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileManagedCluster(
 		}
 		return r.createDiscoveredSpoke(ctx, hub, managedCluster)
 	}
-	return r.updateRegistrationObservation(ctx, hub, matched, remote, managedCluster)
+	return r.updateRegistrationObservationWithSearch(ctx, hub, matched, remote, managedCluster, provisioning, search, searchQueues...)
 }
 
 func matchesManagedClusterSpoke(registration *privatev1.WorkloadCluster, hubID, managedClusterName string) bool {
@@ -857,7 +1435,7 @@ func matchesManagedClusterSpoke(registration *privatev1.WorkloadCluster, hubID, 
 	if spoke == nil || spoke.GetMaasHub().GetId() != hubID {
 		return false
 	}
-	name := spoke.GetManagedClusterName()
+	name := spoke.GetManagedCluster().GetName()
 	if name == "" {
 		name = registration.GetMetadata().GetName()
 	}
@@ -865,8 +1443,15 @@ func matchesManagedClusterSpoke(registration *privatev1.WorkloadCluster, hubID, 
 }
 
 func eligibleForDiscovery(labels map[string]string) bool {
-	_, ok := roleFromLabels(labels)
-	return ok
+	if labels[aiGridEnabledLabel] != labelValueTrue {
+		return false
+	}
+	switch labels[aiGridRoleLabel] {
+	case aiGridRoleInference, aiGridRoleIngress, aiGridRoleCombined:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *MaaSWorkloadClusterReconciler) createDiscoveredSpoke(
@@ -879,10 +1464,11 @@ func (r *MaaSWorkloadClusterReconciler) createDiscoveredSpoke(
 	if !accepted || !found {
 		return nil
 	}
-	role, _ := roleFromLabels(managedCluster.GetLabels())
 	name := autoSpokeName(hub.Name, managedCluster.GetName())
 	spoke := privatev1.WorkloadCluster_builder{
-		Status: privatev1.WorkloadClusterStatus_builder{ManagedClusterIdentity: identity}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{
+			ManagedCluster: privatev1.MaasManagedClusterStatus_builder{Identity: identity}.Build(),
+		}.Build()}.Build(),
 		Metadata: privatev1.Metadata_builder{
 			Name: name, Tenant: "shared",
 		}.Build(),
@@ -890,9 +1476,12 @@ func (r *MaaSWorkloadClusterReconciler) createDiscoveredSpoke(
 			SourceHub:    privatev1.HubLocalReference_builder{Id: hub.Spec.SourceHub}.Build(),
 			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
 			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-				MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: hub.Name}.Build(),
-				Role:    role, ManagedClusterName: ptr.To(managedCluster.GetName()), AutoDiscovered: true,
-				ManagedClusterLabels: desiredManagedClusterLabelsFromObserved(managedCluster.GetLabels()),
+				MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: hub.Name}.Build(), AutoDiscovered: true,
+				ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+					Name:        ptr.To(managedCluster.GetName()),
+					Labels:      desiredManagedClusterLabelsFromObserved(managedCluster.GetLabels()),
+					Annotations: desiredManagedClusterAnnotationsFromObserved(managedCluster.GetAnnotations()),
+				}.Build(),
 			}.Build(),
 		}.Build(),
 	}.Build()
@@ -947,7 +1536,7 @@ func (r *MaaSWorkloadClusterReconciler) listRegistrationPage(
 	}
 	if managedClusterName != "" {
 		filter += fmt.Sprintf(
-			` && ((has(this.spec.maas_spoke_config.managed_cluster_name) && this.spec.maas_spoke_config.managed_cluster_name == %q) || (!has(this.spec.maas_spoke_config.managed_cluster_name) && this.metadata.name == %q))`,
+			` && ((has(this.spec.maas_spoke_config.managed_cluster) && has(this.spec.maas_spoke_config.managed_cluster.name) && this.spec.maas_spoke_config.managed_cluster.name != "" && this.spec.maas_spoke_config.managed_cluster.name == %q) || ((!has(this.spec.maas_spoke_config.managed_cluster) || !has(this.spec.maas_spoke_config.managed_cluster.name) || this.spec.maas_spoke_config.managed_cluster.name == "") && this.metadata.name == %q))`,
 			managedClusterName, managedClusterName,
 		)
 	}
@@ -977,6 +1566,21 @@ func (r *MaaSWorkloadClusterReconciler) liveManagedProjection(ctx context.Contex
 	return managedProjection(ctx, reader, key)
 }
 
+func (r *MaaSWorkloadClusterReconciler) verifyCurrentSpokeProjection(
+	ctx context.Context, key clnt.ObjectKey, expected *v1alpha1.WorkloadCluster,
+	registration *privatev1.WorkloadCluster,
+) (bool, error) {
+	current, err := r.liveManagedProjection(ctx, key)
+	if err != nil || current == nil {
+		return false, err
+	}
+	if current.UID != expected.UID || current.ResourceVersion != expected.ResourceVersion ||
+		!workloadClusterMatchesRegistration(current, registration) {
+		return false, fmt.Errorf("projected spoke %q changed during observation", key.Name)
+	}
+	return true, nil
+}
+
 func (r *MaaSWorkloadClusterReconciler) hubStillManaged(ctx context.Context, hub *v1alpha1.WorkloadCluster) (bool, error) {
 	current, err := r.liveManagedProjection(ctx, clnt.ObjectKeyFromObject(hub))
 	return current != nil && current.UID == hub.UID, err
@@ -986,8 +1590,16 @@ func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservation(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
 	managedCluster *unstructured.Unstructured,
 ) error {
+	return r.updateRegistrationObservationWithSearch(ctx, hub, registration, remote, managedCluster, "", nil)
+}
+
+func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservationWithSearch(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
+	managedCluster *unstructured.Unstructured, provisioning string, search maasGPUSearch,
+	searchQueues ...workqueue.TypedRateLimitingInterface[maasGPUSearchKey],
+) error {
 	key := clnt.ObjectKey{Namespace: r.namespace, Name: registration.GetId()}
-	projected, err := managedProjection(ctx, r.Client, key)
+	projected, err := r.liveManagedProjection(ctx, key)
 	if err != nil || projected == nil {
 		return err
 	}
@@ -995,84 +1607,272 @@ func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservation(
 	if err != nil || !active {
 		return err
 	}
-	accepted, acceptanceReason, acceptanceMessage := managedClusterAcceptance(managedCluster)
-	if !accepted {
-		return r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
-			setFailureConditions(statusObject, acceptanceReason, acceptanceMessage, false,
-				"Capability checks are not implemented.", time.Now())
-			setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusFalse, acceptanceReason,
-				"Desired labels were not applied because the ACM Hub has not accepted this ManagedCluster.")
-		})
+	current, err := r.verifyCurrentSpokeProjection(ctx, key, projected, registration)
+	if err != nil || !current {
+		return err
 	}
+	accepted, acceptanceReason, acceptanceMessage := managedClusterAcceptance(managedCluster)
+	identity, proceed, err := r.prepareManagedClusterIdentity(
+		ctx, hub, registration, remote, managedCluster, provisioning, key, projected, accepted,
+	)
+	if err != nil || !proceed {
+		return err
+	}
+	current, err = r.verifyCurrentSpokeProjection(ctx, key, projected, registration)
+	if err != nil || !current {
+		return err
+	}
+	if !accepted {
+		return r.recordUnacceptedManagedCluster(
+			ctx, hub, registration, remote, managedCluster, projected, identity,
+			provisioning, acceptanceReason, acceptanceMessage,
+		)
+	}
+	return r.reconcileAcceptedManagedCluster(
+		ctx, hub, registration, remote, managedCluster, provisioning, search, searchQueues, key, projected, identity,
+	)
+}
+
+func (r *MaaSWorkloadClusterReconciler) prepareManagedClusterIdentity(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
+	managedCluster *unstructured.Unstructured, provisioning string, key clnt.ObjectKey, projected *v1alpha1.WorkloadCluster,
+	accepted bool,
+) (string, bool, error) {
 	identity, identityFound := managedClusterIdentity(managedCluster)
-	registeredIdentity := registration.GetStatus().GetManagedClusterIdentity()
+	registeredIdentity := registeredManagedClusterIdentity(registration.GetStatus())
 	if registeredIdentity == "" {
-		registeredIdentity = projected.Status.ManagedClusterIdentity
+		registeredIdentity = observedManagedClusterIdentity(projected.Status)
 	}
 	if !identityFound {
-		return r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+		managed := registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster()
+		if registeredIdentity == "" && managed != nil && managed.GetName() != "" && managedCluster.GetName() == managed.GetName() &&
+			!registration.GetSpec().GetMaasSpokeConfig().GetAutoDiscovered() &&
+			managed.HasHubAcceptsClient() && managed.GetHubAcceptsClient() {
+			// Before ACM accepts a manually named ManagedCluster, its agent may
+			// not yet be able to publish id.k8s.io. The explicit name on this
+			// selected Hub is the bootstrap trust source; bind the claim only
+			// after ACM reports it. A previously pinned identity still blocks
+			// acceptance when its claim disappears.
+			active, err := r.hubStillManaged(ctx, hub)
+			if err != nil || !active {
+				return "", false, err
+			}
+			current, err := r.verifyCurrentSpokeProjection(ctx, key, projected, registration)
+			if err != nil || !current {
+				return "", false, err
+			}
+			patchCtx, cancelPatch := maasManagedClusterPatchContext(ctx)
+			observedManagedCluster, _, patchErr := patchManagedClusterAcceptance(patchCtx, remote, managedCluster, registration)
+			cancelPatch()
+			if observedManagedCluster == nil {
+				observedManagedCluster = managedCluster
+			}
+			var observationErr error
+			statusErr := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+				setManagedClusterIdentityFailure(statusObject, "", "ManagedClusterIdentityUnavailable",
+					"ACM ManagedCluster does not report the id.k8s.io cluster identity claim")
+				observationErr = setManagedClusterObservation(statusObject, observedManagedCluster, nil, provisioning)
+			})
+			return "", false, errors.Join(statusErr, patchErr, observationErr)
+		}
+		if !accepted {
+			// Until ACM accepts the cluster, its identity claim may not exist.
+			// Publish the acceptance condition without binding or configuring it.
+			return "", true, nil
+		}
+		err := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
 			setManagedClusterIdentityFailure(statusObject, registeredIdentity, "ManagedClusterIdentityUnavailable",
 				"ACM ManagedCluster does not report the id.k8s.io cluster identity claim")
 		})
+		return "", false, err
 	}
 	if registeredIdentity != "" && identity != registeredIdentity {
-		return r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+		err := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
 			setManagedClusterIdentityFailure(statusObject, registeredIdentity, "ManagedClusterIdentityMismatch",
 				"ACM ManagedCluster identity changed for this registered name; desired labels were not applied")
 		})
+		return "", false, err
 	}
 	if registeredIdentity == "" && registration.GetSpec().GetMaasSpokeConfig().GetAutoDiscovered() {
 		// An older discovered registration may predate identity capture. Its
 		// labels cannot be attributed to the cluster currently using the name.
-		return r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+		err := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
 			setManagedClusterIdentityFailure(statusObject, "", "ManagedClusterIdentityUnavailable",
 				"No ManagedCluster identity was recorded at discovery; desired labels were not applied")
 		})
+		return "", false, err
 	}
-	if registeredIdentity == "" {
+	if registeredIdentity == "" && accepted {
+		// Only pin the first identity after ACM accepts the ManagedCluster. A
+		// rejected same-name object must not block a later accepted replacement.
 		base := projected.DeepCopy()
-		projected.Status.ManagedClusterIdentity = identity
+		setObservedManagedClusterIdentity(&projected.Status, identity)
 		if _, err := r.patchWorkloadClusterStatus(ctx, base, projected); err != nil {
-			return err
+			return "", false, err
 		}
 	}
-	// Read directly from the OSAC Hub before mutating the ACM Hub. The
-	// controller cache can still show a managed spoke after an opt-out.
-	current, err := r.liveManagedProjection(ctx, key)
-	if err != nil || current == nil {
-		return err
+	return identity, true, nil
+}
+
+func (r *MaaSWorkloadClusterReconciler) recordUnacceptedManagedCluster(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
+	managedCluster *unstructured.Unstructured, projected *v1alpha1.WorkloadCluster, identity, provisioning, reason, message string,
+) error {
+	pinnedIdentity := registeredManagedClusterIdentity(registration.GetStatus())
+	if pinnedIdentity == "" {
+		pinnedIdentity = observedManagedClusterIdentity(projected.Status)
 	}
-	if current.UID != projected.UID || current.ResourceVersion != projected.ResourceVersion ||
-		!workloadClusterMatchesRegistration(current, registration) {
-		return fmt.Errorf("projected spoke %q changed during observation", key.Name)
-	}
-	active, err = r.hubStillManaged(ctx, hub)
+	active, err := r.hubStillManaged(ctx, hub)
 	if err != nil || !active {
 		return err
 	}
+	current, err := r.verifyCurrentSpokeProjection(ctx, clnt.ObjectKeyFromObject(projected), projected, registration)
+	if err != nil || !current {
+		return err
+	}
+	observedManagedCluster := managedCluster
+	var patchErr error
+	if identity != "" {
+		patchCtx, cancelPatch := maasManagedClusterPatchContext(ctx)
+		observedManagedCluster, _, patchErr = patchManagedClusterAcceptance(patchCtx, remote, managedCluster, registration)
+		cancelPatch()
+	}
+	if observedManagedCluster == nil {
+		observedManagedCluster = managedCluster
+	}
+	desired := registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster()
+	identityVerified := identity != "" && (pinnedIdentity == "" || identity == pinnedIdentity)
+	labelsApplied := desired != nil && len(managedClusterLabelsPatch(observedManagedCluster.GetLabels(), desired.GetLabels())) == 0
+	annotationsApplied := desired != nil && len(managedClusterAnnotationsPatch(
+		observedManagedCluster.GetAnnotations(), desired.GetAnnotations(),
+	)) == 0
+	acceptanceApplied := desired != nil
+	if desired != nil && desired.HasHubAcceptsClient() {
+		observedAcceptance, found, readErr := unstructured.NestedBool(observedManagedCluster.Object, "spec", "hubAcceptsClient")
+		acceptanceApplied = readErr == nil && found && observedAcceptance == desired.GetHubAcceptsClient()
+	}
+	configurationApplied := identityVerified && patchErr == nil && labelsApplied && annotationsApplied && acceptanceApplied
+	var observationErr error
+	statusErr := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+		setFailureConditions(statusObject, reason, message, false,
+			"Capability checks are not implemented.", time.Now())
+		if identityVerified && labelsApplied {
+			setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusTrue, "LabelsApplied",
+				"Desired labels are already applied to the ACM ManagedCluster.")
+		} else {
+			setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusFalse, reason,
+				"Desired labels were not applied because the ACM Hub has not accepted this ManagedCluster.")
+		}
+		if configurationApplied {
+			setCondition(statusObject, managedClusterReconciledCondition, workloadClusterStatusTrue, "ConfigurationApplied",
+				"Desired ManagedCluster labels, annotations, and hub acceptance are applied.")
+		} else {
+			setCondition(statusObject, managedClusterReconciledCondition, workloadClusterStatusFalse, reason, message)
+		}
+		if pinnedIdentity == "" || identity == pinnedIdentity {
+			observationErr = setManagedClusterObservation(statusObject, observedManagedCluster, nil, provisioning)
+		}
+		setRegisteredManagedClusterIdentity(statusObject, pinnedIdentity)
+	})
+	return errors.Join(statusErr, patchErr, observationErr)
+}
+
+func (r *MaaSWorkloadClusterReconciler) reconcileAcceptedManagedCluster(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
+	managedCluster *unstructured.Unstructured, provisioning string, search maasGPUSearch,
+	searchQueues []workqueue.TypedRateLimitingInterface[maasGPUSearchKey], key clnt.ObjectKey,
+	projected *v1alpha1.WorkloadCluster, identity string,
+) error {
+	active, err := r.hubStillManaged(ctx, hub)
+	if err != nil || !active {
+		return err
+	}
+	current, err := r.verifyCurrentSpokeProjection(ctx, key, projected, registration)
+	if err != nil || !current {
+		return err
+	}
+	if search != nil && len(searchQueues) > 0 && searchQueues[0] != nil {
+		searchKey := maasGPUSearchKey{
+			registrationID: registration.GetId(), cluster: managedCluster.GetName(), identity: identity,
+		}
+		if search.HasFreshResult(managedCluster.GetName(), identity) {
+			if refreshAfter := search.RefreshAfter(managedCluster.GetName(), identity); refreshAfter > 0 {
+				searchQueues[0].AddAfter(searchKey, refreshAfter)
+			}
+		} else {
+			searchQueues[0].Add(searchKey)
+		}
+	}
 	// Even after slow reads, leave time to record a failed remote patch.
+	patchCtx, cancelPatch := maasManagedClusterPatchContext(ctx)
+	observedManagedCluster, err := patchManagedCluster(patchCtx, remote, managedCluster, registration)
+	cancelPatch()
+	var gpus *privatev1.MaasGPUInventory
+	if search != nil {
+		gpus = search.CachedGPUs(managedCluster.GetName(), identity)
+	}
+	if err != nil {
+		reason, message := managedClusterLabelsFailure(err)
+		labelsObserved := observedManagedCluster != nil
+		desiredLabels := registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster().GetLabels()
+		labelsPatchRequired := len(managedClusterLabelsPatch(managedCluster.GetLabels(), desiredLabels)) > 0
+		if observedManagedCluster == nil {
+			observedManagedCluster = managedCluster
+		}
+		labelsApplied := false
+		if labelsObserved {
+			labelsApplied = len(managedClusterLabelsPatch(observedManagedCluster.GetLabels(), desiredLabels)) == 0
+		}
+		labelsStatus := workloadClusterStatusFalse
+		if !labelsObserved && (!labelsPatchRequired || apierrors.IsConflict(err)) {
+			labelsStatus = string(metav1.ConditionUnknown)
+		}
+		reconciledReason, reconciledMessage := reason, message
+		labelsReason, labelsMessage := reason, message
+		if !labelsPatchRequired {
+			reconciledReason = "ManagedClusterConfigurationFailed"
+			reconciledMessage = "Could not apply the desired ManagedCluster configuration."
+			labelsReason = reconciledReason
+			labelsMessage = "Could not confirm the observed labels because another ManagedCluster setting failed to reconcile."
+		}
+		if labelsApplied {
+			reconciledReason = "ManagedClusterConfigurationFailed"
+			reconciledMessage = "Could not apply the desired ManagedCluster configuration."
+		}
+		var observationErr error
+		statusErr := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+			setRegisteredManagedClusterIdentity(statusObject, identity)
+			setObservationConditions(statusObject, observedManagedCluster)
+			if labelsApplied {
+				setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusTrue, "LabelsApplied",
+					"Desired labels are already applied; another ManagedCluster setting failed to reconcile.")
+			} else {
+				setCondition(statusObject, labelsReconciledCondition, labelsStatus, labelsReason, labelsMessage)
+			}
+			setCondition(statusObject, managedClusterReconciledCondition, workloadClusterStatusFalse, reconciledReason, reconciledMessage)
+			observationErr = setManagedClusterObservation(statusObject, observedManagedCluster, gpus, provisioning)
+		})
+		return errors.Join(statusErr, err, observationErr)
+	}
+	var observationErr error
+	statusErr := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
+		setRegisteredManagedClusterIdentity(statusObject, identity)
+		setObservationConditions(statusObject, managedCluster)
+		setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusTrue, "LabelsApplied",
+			"Desired labels are applied to the ACM ManagedCluster.")
+		setCondition(statusObject, managedClusterReconciledCondition, workloadClusterStatusTrue, "ConfigurationApplied",
+			"Desired ManagedCluster labels, annotations, and hub acceptance are applied.")
+		observationErr = setManagedClusterObservation(statusObject, observedManagedCluster, gpus, provisioning)
+	})
+	return errors.Join(statusErr, observationErr)
+}
+
+func maasManagedClusterPatchContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	patchBudget := maasSpokeRequestTimeout
 	if deadline, ok := ctx.Deadline(); ok {
 		patchBudget = min(patchBudget, time.Until(deadline)/2)
 	}
-	patchCtx, cancelPatch := context.WithTimeout(ctx, patchBudget)
-	err = patchManagedClusterLabels(patchCtx, remote, managedCluster, registration)
-	cancelPatch()
-	if err != nil {
-		reason, message := managedClusterLabelsFailure(err)
-		statusErr := r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
-			statusObject.SetManagedClusterIdentity(identity)
-			setObservationConditions(statusObject, managedCluster)
-			setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusFalse, reason, message)
-		})
-		return errors.Join(statusErr, err)
-	}
-	return r.updateWorkloadClusterStatusObject(ctx, projected, func(statusObject *privatev1.WorkloadClusterStatus) {
-		statusObject.SetManagedClusterIdentity(identity)
-		setObservationConditions(statusObject, managedCluster)
-		setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusTrue, "LabelsApplied",
-			"Desired labels are applied to the ACM ManagedCluster.")
-	})
+	return context.WithTimeout(ctx, patchBudget)
 }
 
 func managedClusterLabelsFailure(err error) (string, string) {
@@ -1129,22 +1929,27 @@ func managedClusterAcceptance(managedCluster *unstructured.Unstructured) (bool, 
 func setManagedClusterIdentityFailure(
 	statusObject *privatev1.WorkloadClusterStatus, identity, reason, message string,
 ) {
-	if identity != "" {
-		statusObject.SetManagedClusterIdentity(identity)
-	}
+	statusObject.SetMaasSpokeStatus(privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+		Identity: identity,
+	}.Build()}.Build())
 	setFailureConditions(statusObject, reason, message, false, "Capability checks are not implemented.", time.Now())
 	setCondition(statusObject, labelsReconciledCondition, workloadClusterStatusFalse, reason,
 		"Desired labels were not applied because the ManagedCluster identity could not be verified.")
+	setCondition(statusObject, managedClusterReconciledCondition, workloadClusterStatusFalse, reason, message)
 }
 
 func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
-	ctx context.Context, id, reason, message string, hubUnreachable bool, observedAt time.Time,
+	ctx context.Context, registration *privatev1.WorkloadCluster, reason, message string, hubUnreachable bool, observedAt time.Time,
 ) error {
+	id := registration.GetId()
 	object := &v1alpha1.WorkloadCluster{}
 	if err := r.Client.Get(ctx, types.NamespacedName{Name: id, Namespace: r.namespace}, object); err != nil {
 		return fmt.Errorf("get projected WorkloadCluster %q for failure status update: %w", id, err)
 	}
 	if object.Annotations[osacManagementStateAnnotation] == ManagementStateUnmanaged {
+		return nil
+	}
+	if !workloadClusterMatchesRegistration(object, registration) {
 		return nil
 	}
 	// Outage sweeps can retry completed spokes. A Get that confirms absence
@@ -1161,50 +1966,139 @@ func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
 		}
 	}
 	return r.updateWorkloadClusterStatusObject(ctx, object, func(statusObject *privatev1.WorkloadClusterStatus) {
+		if reason == managedClusterNotFoundReason {
+			identity := statusObject.GetMaasSpokeStatus().GetManagedCluster().GetIdentity()
+			statusObject.SetMaasSpokeStatus(privatev1.MaasSpokeStatus_builder{
+				ManagedCluster: privatev1.MaasManagedClusterStatus_builder{Identity: identity}.Build(),
+			}.Build())
+		}
 		readFailed := reason == managedClusterReadFailed || reason == maasSpokeUnreachableReason
 		setFailureConditions(statusObject, reason, message, hubUnreachable || readFailed, "Capability checks are not implemented.", observedAt)
 		if readFailed {
 			setConditionAt(statusObject, labelsReconciledCondition, string(metav1.ConditionUnknown), reason, message, observedAt)
-		} else if reason == "ManagedClusterNotFound" {
+		} else if reason == managedClusterNotFoundReason {
 			setConditionAt(statusObject, labelsReconciledCondition, workloadClusterStatusFalse, reason,
 				"The ACM ManagedCluster was not found, so its desired labels could not be applied.", observedAt)
 		} else if hubUnreachable {
 			setConditionAt(statusObject, labelsReconciledCondition, string(metav1.ConditionUnknown), reason,
 				"Cannot verify desired labels while the MaaS Hub is unreachable.", observedAt)
 		}
+		if reason == managedClusterNotFoundReason {
+			setConditionAt(statusObject, managedClusterReconciledCondition, workloadClusterStatusFalse, reason, message, observedAt)
+		} else if readFailed || hubUnreachable {
+			setConditionAt(statusObject, managedClusterReconciledCondition, string(metav1.ConditionUnknown), reason, message, observedAt)
+		}
 	})
 }
 
-func patchManagedClusterLabels(
+func patchManagedCluster(
 	ctx context.Context, remote dynamic.Interface, managedCluster *unstructured.Unstructured,
 	registration *privatev1.WorkloadCluster,
-) error {
+) (*unstructured.Unstructured, error) {
 	spoke := registration.GetSpec().GetMaasSpokeConfig()
-	desired := maps.Clone(spoke.GetManagedClusterLabels())
+	managed := spoke.GetManagedCluster()
+	desired := maps.Clone(managed.GetLabels())
 	if desired == nil {
 		desired = make(map[string]string)
 	}
-	desired[aiGridRoleLabel] = roleLabelValue(spoke.GetRole())
-	patch := managedClusterLabelsPatch(managedCluster.GetLabels(), desired)
-	if len(patch) == 0 {
-		return nil
+	metadataPatch := map[string]any{}
+	labelPatch := managedClusterLabelsPatch(managedCluster.GetLabels(), desired)
+	if len(labelPatch) > 0 {
+		metadataPatch["labels"] = labelPatch
 	}
-	metadataPatch := map[string]any{"labels": patch}
+	annotations := maps.Clone(managed.GetAnnotations())
+	if annotations == nil {
+		annotations = make(map[string]string)
+	}
+	annotationPatch := managedClusterAnnotationsPatch(managedCluster.GetAnnotations(), annotations)
+	if len(annotationPatch) > 0 {
+		metadataPatch["annotations"] = annotationPatch
+	}
+	patchObject := map[string]any{}
+	if managed != nil && managed.HasHubAcceptsClient() {
+		observed, found, err := unstructured.NestedBool(managedCluster.Object, "spec", "hubAcceptsClient")
+		if err != nil {
+			return nil, fmt.Errorf("read ManagedCluster hub acceptance: %w", err)
+		}
+		if !found || observed != managed.GetHubAcceptsClient() {
+			patchObject["spec"] = map[string]any{"hubAcceptsClient": managed.GetHubAcceptsClient()}
+		}
+	}
+	if len(metadataPatch) > 0 {
+		patchObject[metadataField] = metadataPatch
+	}
+	if len(patchObject) == 0 {
+		return managedCluster, nil
+	}
 	if resourceVersion := managedCluster.GetResourceVersion(); resourceVersion != "" {
 		metadataPatch["resourceVersion"] = resourceVersion
+		patchObject[metadataField] = metadataPatch
 	}
-	body, err := json.Marshal(map[string]any{metadataField: metadataPatch})
+	body, err := json.Marshal(patchObject)
 	if err != nil {
-		return fmt.Errorf("marshal desired ManagedCluster label patch: %w", err)
+		return nil, fmt.Errorf("marshal desired ManagedCluster configuration patch: %w", err)
 	}
 	updated, err := remote.Resource(managedClusterGVR).Patch(ctx, managedCluster.GetName(), types.MergePatchType, body, metav1.PatchOptions{})
 	if err != nil {
-		return fmt.Errorf("apply desired labels to existing ManagedCluster %q: %w", managedCluster.GetName(), err)
+		return nil, fmt.Errorf("apply desired configuration to existing ManagedCluster %q: %w", managedCluster.GetName(), err)
 	}
-	if updated == nil || len(managedClusterLabelsPatch(updated.GetLabels(), desired)) != 0 {
-		return fmt.Errorf("ManagedCluster %q did not retain the desired labels after patch", managedCluster.GetName())
+	if updated == nil {
+		return nil, fmt.Errorf("ManagedCluster %q patch returned no object", managedCluster.GetName())
 	}
-	return nil
+	if len(managedClusterLabelsPatch(updated.GetLabels(), desired)) != 0 ||
+		len(managedClusterAnnotationsPatch(updated.GetAnnotations(), annotations)) != 0 {
+		return updated, fmt.Errorf("ManagedCluster %q did not retain the desired labels or annotations after patch", managedCluster.GetName())
+	}
+	if managed != nil && managed.HasHubAcceptsClient() {
+		observed, found, err := unstructured.NestedBool(updated.Object, "spec", "hubAcceptsClient")
+		if err != nil || !found || observed != managed.GetHubAcceptsClient() {
+			return updated, fmt.Errorf("ManagedCluster %q did not retain the desired hub acceptance setting", managedCluster.GetName())
+		}
+	}
+	return updated, nil
+}
+
+func patchManagedClusterAcceptance(
+	ctx context.Context, remote dynamic.Interface, managedCluster *unstructured.Unstructured,
+	registration *privatev1.WorkloadCluster,
+) (*unstructured.Unstructured, bool, error) {
+	managed := registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster()
+	if managed == nil || !managed.HasHubAcceptsClient() {
+		return managedCluster, false, nil
+	}
+	desired := managed.GetHubAcceptsClient()
+	observed, found, err := unstructured.NestedBool(managedCluster.Object, "spec", "hubAcceptsClient")
+	if err != nil {
+		return nil, false, fmt.Errorf("read ManagedCluster hub acceptance: %w", err)
+	}
+	if found && observed == desired {
+		return managedCluster, false, nil
+	}
+	patchObject := map[string]any{"spec": map[string]any{"hubAcceptsClient": desired}}
+	resourceVersion := managedCluster.GetResourceVersion()
+	if resourceVersion != "" {
+		patchObject[metadataField] = map[string]any{"resourceVersion": resourceVersion}
+	}
+	body, err := json.Marshal(patchObject)
+	if err != nil {
+		return nil, false, fmt.Errorf("marshal ManagedCluster acceptance patch: %w", err)
+	}
+	updated, err := remote.Resource(managedClusterGVR).Patch(ctx, managedCluster.GetName(), types.MergePatchType, body, metav1.PatchOptions{})
+	if err != nil {
+		return nil, false, fmt.Errorf("patch ManagedCluster hub acceptance: %w", err)
+	}
+	if updated == nil {
+		return nil, false, fmt.Errorf("ManagedCluster %q acceptance patch returned no object", managedCluster.GetName())
+	}
+	actual, found, err := unstructured.NestedBool(updated.Object, "spec", "hubAcceptsClient")
+	if err != nil || !found || actual != desired {
+		return updated, false, fmt.Errorf("ManagedCluster %q did not retain the desired hub acceptance setting", managedCluster.GetName())
+	}
+	return updated, true, nil
+}
+
+func optionalBoolEqual(current *bool, desiredSet, desired bool) bool {
+	return (current != nil) == desiredSet && (current == nil || *current == desired)
 }
 
 func managedClusterLabelsPatch(current, desired map[string]string) map[string]any {
@@ -1225,6 +2119,28 @@ func managedClusterLabelsPatch(current, desired map[string]string) map[string]an
 	return patch
 }
 
+func managedClusterAnnotationsPatch(current, desired map[string]string) map[string]any {
+	patch := make(map[string]any)
+	// An empty map means the registration does not manage annotations. This
+	// preserves annotations written directly to ACM by older registrations.
+	if len(desired) == 0 {
+		return patch
+	}
+	for key := range current {
+		if strings.HasPrefix(key, "ai-grid/") {
+			if _, exists := desired[key]; !exists {
+				patch[key] = nil
+			}
+		}
+	}
+	for key, value := range desired {
+		if currentValue, exists := current[key]; !exists || currentValue != value {
+			patch[key] = value
+		}
+	}
+	return patch
+}
+
 func isMaaSManagedLabel(key string) bool {
 	return strings.HasPrefix(key, "ai-grid/") || key == "location"
 }
@@ -1232,22 +2148,21 @@ func isMaaSManagedLabel(key string) bool {
 func desiredManagedClusterLabelsFromObserved(observed map[string]string) map[string]string {
 	desired := make(map[string]string)
 	for key, value := range observed {
-		if isMaaSManagedLabel(key) && key != aiGridRoleLabel {
+		if isMaaSManagedLabel(key) {
 			desired[key] = value
 		}
 	}
 	return desired
 }
 
-func roleLabelValue(role privatev1.AIGridRole) string {
-	switch role {
-	case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
-		return aiGridRoleIngress
-	case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
-		return aiGridRoleCombined
-	default:
-		return aiGridRoleInference
+func desiredManagedClusterAnnotationsFromObserved(observed map[string]string) map[string]string {
+	desired := make(map[string]string)
+	for key, value := range observed {
+		if strings.HasPrefix(key, "ai-grid/") {
+			desired[key] = value
+		}
 	}
+	return desired
 }
 
 func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatusObject(
@@ -1276,9 +2191,13 @@ func (r *MaaSWorkloadClusterReconciler) patchWorkloadClusterStatus(ctx context.C
 }
 
 func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *privatev1.WorkloadClusterStatus {
-	result := privatev1.WorkloadClusterStatus_builder{
-		ManagedClusterIdentity: statusObject.ManagedClusterIdentity,
-	}.Build()
+	result := privatev1.WorkloadClusterStatus_builder{}.Build()
+	if statusObject.MaaSSpokeStatus != nil {
+		result.SetMaasSpokeStatus(privateMaaSSpokeStatus(statusObject.MaaSSpokeStatus))
+	}
+	if identity := legacyManagedClusterIdentity(statusObject); identity != "" && result.GetMaasSpokeStatus().GetManagedCluster().GetIdentity() == "" {
+		setRegisteredManagedClusterIdentity(result, identity)
+	}
 	for _, condition := range statusObject.Conditions {
 		converted := privatev1.WorkloadClusterCondition_builder{
 			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
@@ -1295,7 +2214,10 @@ func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *
 }
 
 func kubernetesWorkloadClusterStatus(statusObject *privatev1.WorkloadClusterStatus) v1alpha1.WorkloadClusterStatus {
-	result := v1alpha1.WorkloadClusterStatus{ManagedClusterIdentity: statusObject.GetManagedClusterIdentity()}
+	result := v1alpha1.WorkloadClusterStatus{}
+	if statusObject.GetMaasSpokeStatus() != nil {
+		result.MaaSSpokeStatus = kubernetesMaaSSpokeStatus(statusObject.GetMaasSpokeStatus())
+	}
 	for _, condition := range statusObject.GetConditions() {
 		converted := v1alpha1.WorkloadClusterCondition{
 			Type: condition.GetType(), Status: metav1.ConditionStatus(condition.GetStatus()),
@@ -1351,14 +2273,14 @@ func hasSpokeOutageConditions(statusObject *privatev1.WorkloadClusterStatus, rea
 }
 
 func (r *MaaSWorkloadClusterReconciler) reportHubObservation(
-	ctx context.Context, hub *v1alpha1.WorkloadCluster, watchID string, reachable bool, reason, message string, observedAt time.Time,
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, reachable bool, reason, message string, observedAt time.Time, forceOutage bool,
 ) error {
-	_, err := r.writeHubObservation(ctx, hub, watchID, reachable, reason, message, observedAt)
+	_, err := r.writeHubObservation(ctx, hub, reachable, reason, message, observedAt, forceOutage)
 	return err
 }
 
 func (r *MaaSWorkloadClusterReconciler) writeHubObservation(
-	ctx context.Context, hub *v1alpha1.WorkloadCluster, watchID string, reachable bool, reason, message string, observedAt time.Time,
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, reachable bool, reason, message string, observedAt time.Time, forceOutage bool,
 ) (bool, error) {
 	object, err := r.liveManagedProjection(ctx, clnt.ObjectKeyFromObject(hub))
 	if err != nil {
@@ -1368,8 +2290,9 @@ func (r *MaaSWorkloadClusterReconciler) writeHubObservation(
 		return false, errInactiveMaaSHub
 	}
 	// An older outage retry may still need its spoke sweep, but it cannot
-	// supersede a newer observation from this watcher.
-	if !reachable && object.Status.WatchID == watchID && hasNewerAvailability(object.Status, observedAt) {
+	// supersede a newer Hub observation. A recovery that may have submitted a
+	// late Ready patch explicitly queues one corrective outage.
+	if !reachable && !forceOutage && hasNewerAvailability(object.Status, observedAt) {
 		return false, nil
 	}
 	base := object.DeepCopy()
@@ -1381,8 +2304,9 @@ func (r *MaaSWorkloadClusterReconciler) writeHubObservation(
 	} else {
 		setFailureConditions(statusObject, reason, message, true, "MaaS capabilities could not be checked.", observedAt)
 	}
+	observedGeneration := object.Status.ObservedGeneration
 	object.Status = kubernetesWorkloadClusterStatus(statusObject)
-	object.Status.WatchID = watchID
+	object.Status.ObservedGeneration = observedGeneration
 	attempted, err := r.patchWorkloadClusterStatus(ctx, base, object)
 	if err != nil {
 		return attempted, fmt.Errorf("report MaaS Hub observation: %w", err)
@@ -1437,7 +2361,7 @@ func (r *MaaSWorkloadClusterReconciler) sweepUnreachableSpokes(
 			id := registration.GetId()
 			if registration.GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId() == hubID {
 				spokeCtx, cancel := context.WithTimeout(ctx, maasSpokeRequestTimeout)
-				err := r.updateSpokeFailure(spokeCtx, id, reason, message, true, sweep.observedAt)
+				err := r.updateSpokeFailure(spokeCtx, registration, reason, message, true, sweep.observedAt)
 				cancel()
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -1556,20 +2480,4 @@ func managedClusterAvailability(object *unstructured.Unstructured) (string, stri
 		return conditionStatus, reason, message
 	}
 	return string(metav1.ConditionUnknown), "ManagedClusterConditionMissing", "ManagedCluster availability condition is not present."
-}
-
-func roleFromLabels(labels map[string]string) (privatev1.AIGridRole, bool) {
-	if labels[aiGridEnabledLabel] != labelValueTrue {
-		return privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED, false
-	}
-	switch labels[aiGridRoleLabel] {
-	case aiGridRoleInference:
-		return privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, true
-	case aiGridRoleIngress:
-		return privatev1.AIGridRole_AI_GRID_ROLE_INGRESS, true
-	case aiGridRoleCombined:
-		return privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, true
-	default:
-		return privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED, false
-	}
 }

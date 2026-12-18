@@ -34,7 +34,7 @@ func TestWorkloadClusterReconcilerDispatchesToMaaSObserverByType(t *testing.T) {
 		Spec: v1alpha1.WorkloadClusterSpec{
 			SourceHub: "source-id", Secret: "secret-id",
 			ClusterTypes:  []v1alpha1.WorkloadClusterType{v1alpha1.WorkloadClusterTypeMaaSHub, v1alpha1.WorkloadClusterTypeVMaaS},
-			MaasHubConfig: &v1alpha1.MaasHubConfig{Namespace: "ai-grid"},
+			MaasHubConfig: &v1alpha1.MaasHubConfig{},
 		},
 	}
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).Build()
@@ -42,13 +42,13 @@ func TestWorkloadClusterReconcilerDispatchesToMaaSObserverByType(t *testing.T) {
 		Id:       "hub-id",
 		Metadata: privatev1.Metadata_builder{Name: "maas-hub", Tenant: sharedTenant}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{
-			SourceHub: privatev1.HubLocalReference_builder{Id: "source-id"}.Build(),
-			Secret:    privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
+			SourceHub:     privatev1.HubLocalReference_builder{Id: "source-id"}.Build(),
+			Secret:        privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
+			MaasHubConfig: privatev1.MaasHubConfig_builder{}.Build(),
 			ClusterTypes: []privatev1.ClusterType{
 				privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB,
 				privatev1.ClusterType_CLUSTER_TYPE_VMAAS,
 			},
-			MaasHubConfig: privatev1.MaasHubConfig_builder{Namespace: "ai-grid"}.Build(),
 		}.Build(),
 	}.Build()
 	fulfillment := &maasTestWorkloadClustersClient{

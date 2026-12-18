@@ -269,9 +269,7 @@ EOF
   done
   write_env_file "$api_port"
   echo
-  echo "Demo environment is ready. In a new shell run:"
-  printf '  OSAC_MAAS_DEMO_DIR=%q %q add-hub\n' "$DEMO_DIR" "${SCRIPT_DIR}/demo.sh"
-  echo "The integration test also runs here with:"
+  echo "MaaS integration environment is ready. Run the integration test with:"
   printf '  OSAC_MAAS_DEMO_DIR=%q %q\n' "$DEMO_DIR" "${SCRIPT_DIR}/run-kind.sh"
 }
 
@@ -319,9 +317,12 @@ case "${1:-}" in
   "")
     [[ -f "$ENV_FILE" ]] || fail "run --setup-only first; no environment file at $ENV_FILE"
     require_command grpcurl
-    if ! "$OSAC_CLI_PATH" --config "$OSAC_CONFIG" get workloadclusters --filter 'has(this.spec.maas_hub_config)' -o json |
-      jq -e '. == []' >/dev/null; then
-      fail "MaaS integration needs a clean deployment; run --cleanup-only and --setup-only first"
+    if ! workload_clusters_json=$("$OSAC_CLI_PATH" --config "$OSAC_CONFIG" get workloadclusters \
+      --filter '1 in this.spec.cluster_types || 2 in this.spec.cluster_types' -o json); then
+      fail "could not list WorkloadClusters; check the OSAC CLI output and deployment"
+    fi
+    if ! jq -e '. == []' <<<"$workload_clusters_json" >/dev/null; then
+      fail "MaaS integration needs a clean deployment. For a script-owned cluster, run --cleanup-only then --setup-only; a reused OSAC cluster is preserved, so use a fresh disposable cluster or remove its MaaS registrations before rerunning."
     fi
     cd "$OSAC_ROOT"
     uv run --frozen pytest -n 0 -x --confcutdir=tests/integration/maas tests/integration/maas/

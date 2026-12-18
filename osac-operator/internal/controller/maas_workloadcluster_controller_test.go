@@ -1708,6 +1708,7 @@ func (s *maaSTestWatchInterruption) checkRecovery(t *testing.T, client clnt.Clie
 }
 
 func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T) {
+	t.Setenv("AI_GRID_CATALOG_APP_NAMESPACE", "openshift-gitops")
 	var apiAvailable atomic.Bool
 	allowWatch := make(chan struct{})
 	var ordinaryRejected atomic.Bool
@@ -1731,128 +1732,7 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			}},
 		},
 	}
-	writeJSON := func(w http.ResponseWriter, object any) bool {
-		if err := json.NewEncoder(w).Encode(object); err != nil {
-			t.Errorf("write test API response: %v", err)
-			return false
-		}
-		return true
-	}
-	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		managedClustersPath := "/apis/cluster.open-cluster-management.io/v1/managedclusters"
-		managedClusterPath := managedClustersPath + "/spoke-cluster"
-		if r.URL.Path != managedClustersPath && r.URL.Path != managedClusterPath {
-			http.NotFound(w, r)
-			return
-		}
-		if r.URL.Query().Get("watch") == "true" {
-			watchRequests.Add(1)
-			if !apiAvailable.Load() {
-				http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			if interruption.blockHandshake(r.Context()) {
-				return
-			}
-			select {
-			case <-allowWatch:
-			default:
-				if r.URL.Query().Get("sendInitialEvents") == "true" || !ordinaryRejected.Swap(true) {
-					http.Error(w, "MaaS watch forbidden", http.StatusForbidden)
-					return
-				}
-				select {
-				case <-allowWatch:
-				case <-r.Context().Done():
-					return
-				}
-			}
-			healthyWatchRequests.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			managedClusterMu.Lock()
-			writeSucceeded := writeJSON(w, map[string]any{"type": "ADDED", "object": managedCluster})
-			managedClusterMu.Unlock()
-			if !writeSucceeded {
-				return
-			}
-			if !writeJSON(w, map[string]any{"type": "BOOKMARK", "object": map[string]any{
-				"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
-				"metadata": map[string]any{
-					"resourceVersion": "1",
-					"annotations":     map[string]string{"k8s.io/initial-events-end": "true"},
-				},
-			}}) {
-				return
-			}
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-			interruption.waitForClose(r.Context())
-			return
-		}
-		if !apiAvailable.Load() {
-			http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if r.Method == http.MethodPatch && r.URL.Path == managedClusterPath {
-			body, readErr := io.ReadAll(r.Body)
-			if readErr != nil {
-				http.Error(w, readErr.Error(), http.StatusBadRequest)
-				return
-			}
-			var patch struct {
-				Metadata struct {
-					ResourceVersion string             `json:"resourceVersion"`
-					Labels          map[string]*string `json:"labels"`
-				} `json:"metadata"`
-			}
-			if err := json.Unmarshal(body, &patch); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			managedClusterMu.Lock()
-			metadata := managedCluster["metadata"].(map[string]any)
-			if patch.Metadata.ResourceVersion == "" || patch.Metadata.ResourceVersion != metadata["resourceVersion"] {
-				managedClusterMu.Unlock()
-				http.Error(w, "ManagedCluster resourceVersion precondition failed", http.StatusConflict)
-				return
-			}
-			labels, _ := metadata["labels"].(map[string]any)
-			if labels == nil {
-				labels = make(map[string]any)
-			}
-			for key, value := range patch.Metadata.Labels {
-				if value == nil {
-					delete(labels, key)
-				} else {
-					labels[key] = *value
-				}
-			}
-			metadata["labels"] = labels
-			managedClusterMu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			managedClusterMu.Lock()
-			writeJSON(w, managedCluster)
-			managedClusterMu.Unlock()
-			return
-		}
-		if r.URL.Path == managedClusterPath {
-			w.Header().Set("Content-Type", "application/json")
-			managedClusterMu.Lock()
-			writeJSON(w, managedCluster)
-			managedClusterMu.Unlock()
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		managedClusterMu.Lock()
-		writeJSON(w, map[string]any{
-			"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedClusterList",
-			"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{managedCluster},
-		})
-		managedClusterMu.Unlock()
-	}))
-
+	apiServer := newMaaSTestOutageAPIServer(t, &apiAvailable, allowWatch, &ordinaryRejected, &watchRequests, &healthyWatchRequests, &interruption, &managedClusterMu, managedCluster)
 	kubeconfig, err := clientcmd.Write(clientcmdapi.Config{
 		Clusters:       map[string]*clientcmdapi.Cluster{"maas": {Server: apiServer.URL}},
 		AuthInfos:      map[string]*clientcmdapi.AuthInfo{"maas": {}},
@@ -2851,4 +2731,147 @@ func waitForMaaSWatch(t *testing.T, watchRequests *atomic.Uint64, previous uint6
 	t.Helper()
 	require.Eventually(t, func() bool { return watchRequests.Load() > previous }, 5*time.Second, 10*time.Millisecond,
 		"timed out waiting for the MaaS ManagedCluster informer to start watching")
+}
+
+func newMaaSTestOutageAPIServer(
+	t *testing.T,
+	apiAvailable *atomic.Bool,
+	allowWatch chan struct{},
+	ordinaryRejected *atomic.Bool,
+	watchRequests, healthyWatchRequests *atomic.Uint64,
+	interruption *maaSTestWatchInterruption,
+	managedClusterMu *sync.Mutex,
+	managedCluster map[string]any,
+) *httptest.Server {
+	writeJSON := func(w http.ResponseWriter, object any) bool {
+		if err := json.NewEncoder(w).Encode(object); err != nil {
+			t.Errorf("write test API response: %v", err)
+			return false
+		}
+		return true
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		managedClustersPath := "/apis/cluster.open-cluster-management.io/v1/managedclusters"
+		managedClusterPath := managedClustersPath + "/spoke-cluster"
+		applicationsPath := "/apis/argoproj.io/v1alpha1/namespaces/openshift-gitops/applications"
+		if r.URL.Path != managedClustersPath && r.URL.Path != managedClusterPath && r.URL.Path != applicationsPath {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("watch") == "true" {
+			watchRequests.Add(1)
+			if !apiAvailable.Load() {
+				http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if interruption.blockHandshake(r.Context()) {
+				return
+			}
+			select {
+			case <-allowWatch:
+			default:
+				if r.URL.Query().Get("sendInitialEvents") == "true" || !ordinaryRejected.Swap(true) {
+					http.Error(w, "MaaS watch forbidden", http.StatusForbidden)
+					return
+				}
+				select {
+				case <-allowWatch:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			healthyWatchRequests.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			managedClusterMu.Lock()
+			writeSucceeded := writeJSON(w, map[string]any{"type": "ADDED", "object": managedCluster})
+			managedClusterMu.Unlock()
+			if !writeSucceeded {
+				return
+			}
+			if !writeJSON(w, map[string]any{"type": "BOOKMARK", "object": map[string]any{
+				"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
+				"metadata": map[string]any{
+					"resourceVersion": "1",
+					"annotations":     map[string]string{"k8s.io/initial-events-end": "true"},
+				},
+			}}) {
+				return
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			interruption.waitForClose(r.Context())
+			return
+		}
+		if !apiAvailable.Load() {
+			http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == applicationsPath {
+			w.Header().Set("Content-Type", "application/json")
+			writeJSON(w, map[string]any{
+				"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationList",
+				"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{},
+			})
+			return
+		}
+		if r.Method == http.MethodPatch && r.URL.Path == managedClusterPath {
+			body, readErr := io.ReadAll(r.Body)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusBadRequest)
+				return
+			}
+			var patch struct {
+				Metadata struct {
+					ResourceVersion string             `json:"resourceVersion"`
+					Labels          map[string]*string `json:"labels"`
+				} `json:"metadata"`
+			}
+			if err := json.Unmarshal(body, &patch); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			managedClusterMu.Lock()
+			metadata := managedCluster["metadata"].(map[string]any)
+			if patch.Metadata.ResourceVersion == "" || patch.Metadata.ResourceVersion != metadata["resourceVersion"] {
+				managedClusterMu.Unlock()
+				http.Error(w, "ManagedCluster resourceVersion precondition failed", http.StatusConflict)
+				return
+			}
+			labels, _ := metadata["labels"].(map[string]any)
+			if labels == nil {
+				labels = make(map[string]any)
+			}
+			for key, value := range patch.Metadata.Labels {
+				if value == nil {
+					delete(labels, key)
+				} else {
+					labels[key] = *value
+				}
+			}
+			metadata["labels"] = labels
+			managedClusterMu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			managedClusterMu.Lock()
+			writeJSON(w, managedCluster)
+			managedClusterMu.Unlock()
+			return
+		}
+		if r.URL.Path == managedClusterPath {
+			w.Header().Set("Content-Type", "application/json")
+			managedClusterMu.Lock()
+			writeJSON(w, managedCluster)
+			managedClusterMu.Unlock()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		managedClusterMu.Lock()
+		writeJSON(w, map[string]any{
+			"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedClusterList",
+			"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{managedCluster},
+		})
+		managedClusterMu.Unlock()
+	}))
+
 }

@@ -50,6 +50,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/externalippool"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/identityprovider"
+	modelscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/natgateway"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/onboarding"
@@ -60,6 +61,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/serviceaccount"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/subnet"
+	subscriptionscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/subscriptions"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/user"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/virtualnetwork"
@@ -72,6 +74,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
@@ -1374,6 +1377,111 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			)
 		}
 	}()
+
+	// Models are persisted by the public/private API and projected to the AI
+	// Grid GitOps catalog by the fulfillment controller.
+	if servers.ModelsGitProjectionEnabled() {
+		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
+		gitWriter, err := servers.NewModelsGitWriterFromEnv()
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git writer: %w", err)
+		}
+		workloadClustersClient := privatev1.NewWorkloadClustersClient(r.client)
+		projector, err := servers.NewModelsGitProjector(gitWriter, r.logger)
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git projector: %w", err)
+		}
+		projector.SetWorkloadClustersClient(workloadClustersClient)
+		function, err := modelscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(projector).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler function: %w", err)
+		}
+		modelReconciler, err := controllers.NewReconciler[*privatev1.Model]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("model").
+			SetClient(r.client).
+			SetFunction(function.Run).
+			SetEventFilter("has(event.model) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler: %w", err)
+		}
+		go func() {
+			err := modelReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Models reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Models reconciler failed", slog.Any("error", err))
+			}
+		}()
+
+		r.logger.InfoContext(ctx, "Creating Subscriptions GitOps reconciler")
+		tenantsClient := privatev1.NewTenantsClient(r.client)
+		organizationIDForTenant := func(ctx context.Context, tenantID string) (string, error) {
+			tenantResponse, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+			if err != nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: %w", tenantID, err)
+			}
+			if tenantResponse == nil || tenantResponse.GetObject() == nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: response has no Tenant", tenantID)
+			}
+			idpTenantName := tenantResponse.GetObject().GetStatus().GetIdpTenantName()
+			if idpTenantName == "" {
+				return "", fmt.Errorf("get OSAC Tenant %q: identity provider organization name is empty", tenantID)
+			}
+			organization, err := idpClient.GetTenant(ctx, idpTenantName)
+			if err != nil {
+				return "", fmt.Errorf("get identity provider organization %q: %w", idpTenantName, err)
+			}
+			if organization == nil || organization.ID == "" {
+				return "", fmt.Errorf("get identity provider organization %q: organization ID is empty", idpTenantName)
+			}
+			return organization.ID, nil
+		}
+		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, r.logger, "", organizationIDForTenant)
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
+		}
+		subscriptionStatusObserver, err := servers.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
+		}
+		subscriptionFunction, err := subscriptionscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(subscriptionProjector).
+			SetStatusObserver(subscriptionStatusObserver).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler function: %w", err)
+		}
+		subscriptionReconciler, err := controllers.NewReconciler[*privatev1.Subscription]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("subscription").
+			SetClient(r.client).
+			SetFunction(subscriptionFunction.Run).
+			SetEventFilter("has(event.subscription) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler: %w", err)
+		}
+		go func() {
+			err := subscriptionReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Subscriptions reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Subscriptions reconciler failed", slog.Any("error", err))
+			}
+		}()
+	}
 
 	// Create the metrics listener:
 	r.logger.InfoContext(ctx, "Creating metrics listener")

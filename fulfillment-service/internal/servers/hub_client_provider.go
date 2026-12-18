@@ -41,12 +41,42 @@ type hubLookupWithDAO struct {
 	secretsDAO *dao.GenericDAO[*privatev1.Secret]
 }
 
+type hubLookupWithClients struct {
+	hubsClient    privatev1.HubsClient
+	secretsClient privatev1.SecretsClient
+}
+
 // NewHubLookupWithDAO creates a HubLookup backed by the private Hubs server.
 func NewHubLookupWithDAO(hubServer privatev1.HubsServer, secretsDAO *dao.GenericDAO[*privatev1.Secret]) HubLookup {
 	return &hubLookupWithDAO{
 		hubServer:  hubServer,
 		secretsDAO: secretsDAO,
 	}
+}
+
+// NewHubLookupWithClients creates a HubLookup for processes that only have
+// private gRPC clients, such as the fulfillment controller.
+func NewHubLookupWithClients(hubs privatev1.HubsClient, secrets privatev1.SecretsClient) HubLookup {
+	return &hubLookupWithClients{hubsClient: hubs, secretsClient: secrets}
+}
+
+func (l *hubLookupWithClients) GetKubeconfig(ctx context.Context, hubID string) ([]byte, string, error) {
+	hubResponse, err := l.hubsClient.Get(ctx, privatev1.HubsGetRequest_builder{Id: hubID}.Build())
+	if err != nil {
+		return nil, "", err
+	}
+	hub := hubResponse.GetObject()
+	kubeconfig, err := controllers.ResolveHubKubeconfig(ctx, hub.GetSpec(), func(ctx context.Context, secretID string) (*privatev1.Secret, error) {
+		response, err := l.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: secretID}.Build())
+		if err != nil {
+			return nil, err
+		}
+		return response.GetObject(), nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return kubeconfig, hub.GetSpec().GetNamespace(), nil
 }
 
 func (l *hubLookupWithDAO) GetKubeconfig(ctx context.Context, hubID string) (kubeconfig []byte, namespace string, err error) {

@@ -138,6 +138,11 @@
   kind: it-osac-operator
   timeout: 45  # ginkgo --timeout 30m (Makefile) + ~15m for install, setup and log collection
   filters: [code, integration-tests-osac-operator]
+- id: Integration test (MaaS WorkloadCluster)
+  group: integration
+  kind: it-maas
+  timeout: 180  # Two Kind clusters, OSAC image builds and full stack installation
+  filters: [integration-tests-maas]
 - id: Integration test (bare-metal-fulfillment-operator)
   group: integration
   kind: it-bare-metal-fulfillment-operator

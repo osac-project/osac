@@ -271,7 +271,7 @@ EOF
   echo
   echo "Demo environment is ready. In a new shell run:"
   printf '  OSAC_MAAS_DEMO_DIR=%q %q add-hub\n' "$DEMO_DIR" "${SCRIPT_DIR}/demo.sh"
-  echo "The E2E test also runs here with:"
+  echo "The integration test also runs here with:"
   printf '  OSAC_MAAS_DEMO_DIR=%q %q\n' "$DEMO_DIR" "${SCRIPT_DIR}/run-kind.sh"
 }
 
@@ -321,10 +321,10 @@ case "${1:-}" in
     require_command grpcurl
     if ! "$OSAC_CLI_PATH" --config "$OSAC_CONFIG" get workloadclusters --filter 'has(this.spec.maas_hub_config)' -o json |
       jq -e '. == []' >/dev/null; then
-      fail "MaaS E2E needs a clean deployment; run --cleanup-only and --setup-only first"
+      fail "MaaS integration needs a clean deployment; run --cleanup-only and --setup-only first"
     fi
     cd "$OSAC_ROOT"
-    uv run --frozen pytest -n 0 -x --confcutdir=tests/e2e/maas tests/e2e/maas/
+    uv run --frozen pytest -n 0 -x --confcutdir=tests/integration/maas tests/integration/maas/
     ;;
   *)
     fail "usage: $0 [--setup-only|--cleanup-only]"

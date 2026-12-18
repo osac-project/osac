@@ -5,6 +5,7 @@ import json
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from github_client import GitHubClient, GitHubUnavailable
 
@@ -57,6 +58,45 @@ class GitHubClientTest(unittest.TestCase):
             self.assertEqual(get.call_count, 1)
         with self.assertRaises(ValueError):
             client.paginate("repos/example-storage/controller/pulls", updated_since="2026-12-10T00:00:00Z")
+
+    def test_public_denials_and_malformed_responses_have_sanitized_errors(self):
+        client = GitHubClient()
+        client.opener = Mock()
+        for failure in (HTTPError("https://api.github.com/repos/example-storage/controller", 403,
+                                  "PRIVATE_ERROR_MARKER", {}, None),
+                        URLError("PRIVATE_ERROR_MARKER")):
+            with self.subTest(failure=type(failure).__name__), patch("github_client.subprocess.run") as run:
+                client.opener.open.side_effect = failure
+                with self.assertRaises(GitHubUnavailable) as raised:
+                    client.get("repos/example-storage/controller", public=True)
+                self.assertNotIn("PRIVATE_ERROR_MARKER", str(raised.exception))
+                run.assert_not_called()
+        client.opener.open.side_effect = None
+        client.opener.open.return_value = io.BytesIO(b"PRIVATE_INVALID_JSON_MARKER")
+        with self.assertRaises(GitHubUnavailable) as raised:
+            client.get("repos/example-storage/controller", public=True)
+        self.assertNotIn("PRIVATE_INVALID_JSON_MARKER", str(raised.exception))
+
+    def test_paginated_public_lists_preserve_completeness_or_report_unavailable(self):
+        endpoint = "repos/example-storage/controller/pulls?state=closed&sort=updated&direction=desc"
+        client = GitHubClient()
+        first = [{"number": n, "updated_at": "2026-12-17T14:00:00Z"} for n in range(100)]
+        with patch.object(client, "get", side_effect=[first, [{"number": 100, "updated_at": "2026-12-17T14:00:00Z"}]]) as get:
+            self.assertEqual(len(client.paginate(endpoint, public=True)), 101)
+            self.assertTrue(all(call.kwargs["public"] for call in get.call_args_list))
+            self.assertIn("page=2", get.call_args_list[1].args[0])
+        for response in ({"message": "PRIVATE_ERROR_MARKER"}, [None], [{"number": 1}]):
+            with patch.object(client, "get", return_value=response), self.assertRaises(GitHubUnavailable):
+                client.paginate(endpoint, public=True, updated_since="2026-12-10T00:00:00Z")
+
+    def test_graphql_success_and_transport_failure_do_not_export_raw_errors(self):
+        with patch("github_client.subprocess.run", return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps({"data": {"repository": None}}), "")):
+            self.assertEqual(GitHubClient().graphql("query { repository { name } }", {}), {"repository": None})
+        with patch("github_client.subprocess.run", side_effect=subprocess.TimeoutExpired("gh", 15, output="PRIVATE_ERROR_MARKER")):
+            with self.assertRaises(GitHubUnavailable) as raised:
+                GitHubClient().graphql("query { repository { name } }", {})
+        self.assertNotIn("PRIVATE_ERROR_MARKER", str(raised.exception))
 
 
 if __name__ == "__main__":

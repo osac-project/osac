@@ -104,17 +104,16 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             open_ok = merged_ok = False
             continue
         public_repos.append(repo)
-        opened, _ = attempt(lambda: client.paginate(prefix + "/pulls?state=open"), clock)
+        opened, _ = attempt(lambda: client.paginate(prefix + "/pulls?state=open", public=True), clock)
         closed, _ = attempt(lambda: client.paginate(
-            prefix + "/pulls?state=closed&sort=updated&direction=desc", updated_since=since), clock)
+            prefix + "/pulls?state=closed&sort=updated&direction=desc", public=True, updated_since=since), clock)
         open_ok &= isinstance(opened, list)
         merged_ok &= isinstance(closed, list)
         candidates = {p["number"]: p for p in (opened or []) + (closed or [])}
         for included_repo, number in sorted(scope["included"]):
             if included_repo == repo:
-                included.append(f"https://github.com/{repo}/pull/{number}")
                 if number not in candidates:
-                    candidate, _ = attempt(lambda: client.get(f"{prefix}/pulls/{number}"), clock)
+                    candidate, _ = attempt(lambda: client.get(f"{prefix}/pulls/{number}", public=True), clock)
                     if candidate:
                         candidates[number] = candidate
                     else:
@@ -125,7 +124,7 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             author = ATTRIBUTION.resolve_effective_author((candidate.get("user") or {}).get("login", ""), candidate.get("body") or "")
             if author.lower() not in scope["authors"] and (repo, number) not in scope["included"]:
                 continue
-            pr, pr_at = attempt(lambda: client.get(f"{prefix}/pulls/{number}"), clock)
+            pr, pr_at = attempt(lambda: client.get(f"{prefix}/pulls/{number}", public=True), clock)
             if pr is None:
                 open_ok = merged_ok = False
                 continue
@@ -138,7 +137,7 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             proof["graphql"], proof["graphql_at"] = attempt(lambda: client.graphql(QUERY, {"owner": owner, "name": name, "number": number}), clock)
             proof["requests"], proof["requests_at"] = attempt(lambda: client.get(f"{prefix}/pulls/{number}/requested_reviewers", public=True), clock)
             proof["public_reviews"], proof["reviews_at"] = attempt(lambda: client.paginate(f"{prefix}/pulls/{number}/reviews", public=True), clock)
-            proof["files"], proof["owners_at"] = attempt(lambda: client.paginate(f"{prefix}/pulls/{number}/files"), clock)
+            proof["files"], proof["owners_at"] = attempt(lambda: client.paginate(f"{prefix}/pulls/{number}/files", public=True), clock)
             for kind, path in (("rules", f"rules/branches/{quote(base, safe='')}"), ("classic", f"branches/{quote(base, safe='')}/protection")):
                 proof[kind], proof[kind + "_at"] = cached((repo, base, kind), lambda path=path: client.get(f"{prefix}/{path}", public=True))
 
@@ -164,6 +163,10 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             card = project_pull_request(repo, pr, proof)
             if card:
                 cards.append(card)
+                if (repo, number) in scope["included"]:
+                    included.append(card["url"])
+            else:
+                open_ok = merged_ok = False
         # Recheck before export in case the repository became private during reads.
         public_after, _ = attempt(lambda: client.get(prefix, public=True), clock)
         if not public_repository(repo, public_after):

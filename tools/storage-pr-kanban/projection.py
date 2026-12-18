@@ -83,9 +83,13 @@ def review_requests(repo, evidence, graph):
                 withheld_teams.add((repo.split("/")[0] + "/" + item["slug"]).lower())
         origins = {}
         requests = graph.get("reviewRequests")
-        if complete(requests):
+        if isinstance(requests, dict) and isinstance(requests.get("nodes"), list):
             for node in requests["nodes"]:
+                if not isinstance(node, dict):
+                    continue
                 reviewer = node.get("requestedReviewer") or {}
+                if not isinstance(reviewer, dict):
+                    continue
                 if reviewer.get("__typename") == "User":
                     identifier = reviewer.get("login")
                 elif reviewer.get("__typename") == "Team":
@@ -93,7 +97,9 @@ def review_requests(repo, evidence, graph):
                 else:
                     continue
                 if isinstance(identifier, str):
-                    origins[identifier.lower()] = node.get("asCodeOwner")
+                    if complete(requests):
+                        origins[identifier.lower()] = node.get("asCodeOwner")
+                    # Negative privacy evidence still applies to a partial page.
                     if reviewer.get("__typename") == "Team" and reviewer.get("privacy") == "SECRET":
                         withheld_teams.add(identifier.lower())
         for kind, items in (("user", public.get("users")), ("team", public.get("teams"))):

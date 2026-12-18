@@ -1,14 +1,19 @@
 """Standalone rendering contracts for the public pilot and fictional data."""
 
 import base64
+from contextlib import redirect_stderr
 from copy import deepcopy
 import hashlib
 from html.parser import HTMLParser
+import io
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from render import FILTER_SCRIPT, render_snapshot
+from render import FILTER_SCRIPT, main, render_snapshot
 from projection import validate_snapshot
 
 FIXTURE = Path(__file__).parent / "fixtures/demo.json"
@@ -154,6 +159,19 @@ class RenderTest(unittest.TestCase):
         page = (Path(__file__).resolve().parents[2] / "docs/storage-pr-kanban/index.html").read_text()
         self.assertIn("No snapshot has been assembled", page)
         self.assertEqual(len([1 for _, attrs in Document(page).elements if "data-lane" in attrs]), 6)
+
+    def test_render_cli_requires_fixture_acknowledgment_before_writing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "index.html"
+            argv = ["render.py", "--data", str(FIXTURE), "--output", str(target)]
+            with patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
+                main()
+            self.assertEqual(exit.exception.code, 1)
+            self.assertFalse(target.exists())
+            with patch.object(sys, "argv", [*argv, "--allow-fixture"]):
+                main()
+            self.assertIn("Fictional fixture", target.read_text())
+            self.assertEqual(len([1 for tag, _ in Document(target.read_text()).elements if tag == "article"]), 11)
 
 
 if __name__ == "__main__":

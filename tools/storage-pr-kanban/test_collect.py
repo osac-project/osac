@@ -1,14 +1,19 @@
 """Scope and failure contracts using a synthetic GitHub transport."""
 
 import base64
+from contextlib import redirect_stderr
 from copy import deepcopy
 from datetime import datetime, timezone
+import io
+import json
+import sys
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from collect import collect_snapshot, load_scope
+from collect import collect_snapshot, load_scope, main
 from github_client import GitHubUnavailable
 from projection import validate_snapshot
 from test_support import AT, BASE, REPO, graph, pull
@@ -108,6 +113,34 @@ class CollectionTest(unittest.TestCase):
         self.assertEqual(len(result["cards"]), 1)
         self.assertEqual(result["scope"]["included_prs"], [f"https://github.com/{REPO}/pull/701"])
 
+    def test_unobservable_allowlist_identity_is_not_exported(self):
+        original_get = self.client.get
+
+        def get(endpoint, **kwargs):
+            if endpoint == f"repos/{REPO}/pulls/712":
+                raise GitHubUnavailable(404)
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=get):
+            data = self.snapshot(include_prs=[f"{REPO}#712"])
+        self.assertEqual(data["scope"]["included_prs"], [])
+        self.assertNotIn("/pull/712", str(data))
+        self.assertEqual(data["open_pull_requests"]["status"], "unavailable")
+
+    def test_public_allowlist_fetches_dependency_missing_from_lists(self):
+        original_get = self.client.get
+
+        def get(endpoint, **kwargs):
+            if endpoint == f"repos/{REPO}/pulls/712":
+                self.assertTrue(kwargs.get("public"))
+                return pull(712, user={"login": "fixture-other"})
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=get):
+            data = self.snapshot(include_prs=[f"{REPO}#712"])
+        self.assertEqual([c["number"] for c in data["cards"]], [701, 712])
+        self.assertEqual(data["scope"]["included_prs"], [f"https://github.com/{REPO}/pull/712"])
+
     def test_enrichment_failure_preserves_public_cards_with_unknown_fields(self):
         self.client.fail_graphql = True
         result = self.snapshot()
@@ -115,6 +148,26 @@ class CollectionTest(unittest.TestCase):
         self.assertEqual(result["cards"][0]["queue"]["status"], "unavailable")
         self.assertEqual(result["cards"][0]["review_requests"]["value"], [])
         validate_snapshot(result)
+
+    def test_primary_metadata_and_paths_require_independent_public_reads(self):
+        self.snapshot()
+        rest_calls = [(endpoint, public) for endpoint, public in self.client.calls if endpoint != "graphql"]
+        self.assertTrue(rest_calls)
+        self.assertTrue(all(public is True for _, public in rest_calls))
+        original_get = self.client.get
+
+        def unavailable_pr(endpoint, **kwargs):
+            if endpoint == f"repos/{REPO}/pulls/701":
+                if kwargs.get("public"):
+                    raise GitHubUnavailable(404)
+                return pull(title="PR_METADATA_NOT_PUBLIC")
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=unavailable_pr):
+            data = self.snapshot()
+        self.assertEqual(data["cards"], [])
+        self.assertEqual(data["open_pull_requests"]["status"], "unavailable")
+        self.assertNotIn("PR_METADATA_NOT_PUBLIC", str(data))
 
     def test_merged_fetch_failure_is_not_a_known_empty_recent_merge_window(self):
         self.client.fail_closed = True
@@ -131,6 +184,40 @@ class CollectionTest(unittest.TestCase):
         self.assertEqual(result["availability"], "unavailable")
         self.assertEqual(len(self.client.calls), 1)
         self.assertNotIn(REPO, str(result))
+
+    def test_revoked_public_visibility_discards_collected_cards_and_scope(self):
+        original_get = self.client.get
+        repository_reads = 0
+
+        def get(endpoint, **kwargs):
+            nonlocal repository_reads
+            if endpoint == f"repos/{REPO}":
+                repository_reads += 1
+                if repository_reads == 2:
+                    self.client.visibility = "private"
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=get):
+            data = self.snapshot(include_prs=[f"{REPO}#701"])
+        self.assertEqual(data["cards"], [])
+        self.assertEqual(data["availability"], "unavailable")
+        self.assertNotIn(REPO, str(data))
+
+    def test_cli_writes_only_projection_and_sanitizes_failure(self):
+        output = Path(self.tmp.name) / "snapshot.json"
+        argv = ["collect.py", "--scope", str(self.config), "--since", "2026-12-10T14:00:00Z",
+                "--until", AT, "--output", str(output)]
+        with patch.object(sys, "argv", argv), patch("collect.GitHubClient", return_value=self.client):
+            main()
+        validate_snapshot(json.loads(output.read_text()))
+        output.unlink()
+        self.config.write_text('repos = ["INVALID_SCOPE_NOT_FOR_DIAGNOSTICS"]')
+        errors = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stderr(errors), self.assertRaises(SystemExit) as exit:
+            main()
+        self.assertEqual(exit.exception.code, 1)
+        self.assertFalse(output.exists())
+        self.assertNotIn("INVALID_SCOPE_NOT_FOR_DIAGNOSTICS", errors.getvalue())
 
     def test_schema_rejects_additional_private_metadata_and_unacknowledged_fixtures(self):
         result = self.snapshot()

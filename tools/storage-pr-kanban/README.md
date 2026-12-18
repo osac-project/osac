@@ -135,11 +135,15 @@ Use an explicit reviewed `--scope PATH` with nonempty `repos` and
 its repository must already be in that explicit scope. The public visibility
 gate still applies. An empty or invalid scope never silently widens collection.
 
-REST primary PR data and GraphQL use `gh api` only after anonymous repository
-visibility is established. Anonymous REST proves pending reviewer visibility,
-policy and base CODEOWNERS sources. The repository is checked again before
-export. No roster endpoint is called. Anonymous quotas can make enrichment or
-entire repository visibility unavailable; a token is never substituted for
+All REST reads are anonymous, including primary PR metadata, changed paths,
+pending reviewers, policy and base CODEOWNERS. A public repository alone does
+not authorize exporting a privileged PR response. GraphQL uses `gh api` only
+after anonymous repository and PR visibility are established; its identities
+are withheld unless corroborated by public requests. Negative privacy evidence
+still withholds a team when the GraphQL connection is truncated. The repository
+is checked again before export. Allowlisted PR URLs are emitted only after a
+successful public PR projection. No roster endpoint is called. Anonymous quotas
+can make enrichment or entire repository visibility unavailable; a token is never substituted for
 these public probes. Nonempty review-team representations remain unavailable
 because their public association is not established.
 
@@ -150,6 +154,8 @@ safe PR cards where evidence permits, with unavailable fields. Invalid output
 fails before assembly. The two optional pilot steps in the existing publishing
 workflow isolate installation/collection failures from legacy dashboards.
 There is no new schedule or changed schedule expression.
+The generic dashboard copy step excludes the pilot route, so a stray fixture
+or rejected `docs/storage-pr-kanban/data.json` cannot bypass the live assembler.
 
 `--fixture` requires `--allow-fixture`, accepts only `mode: fixture`, and is
 refused inside the existing `Publish site` workflow. The production path uses

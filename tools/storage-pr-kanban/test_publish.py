@@ -6,15 +6,19 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
 from collect import load_scope
 from publish import assemble_site, build_live_site, main
-from projection import validate_snapshot
+from projection import ROOT, validate_snapshot
 from test_collect import FakeGitHub, NOW, SINCE
-from test_support import REPO
+from test_support import REPO, connection, graph, team
 
 FIXTURE = Path(__file__).parent / "fixtures/demo.json"
 
@@ -91,6 +95,63 @@ class AssemblyTest(unittest.TestCase):
         self.assertIn("Queue membership and position unavailable", (self.site / "storage-pr-kanban/index.html").read_text())
         self.assertEqual((self.site / "storage-pr-dashboard/data.json").read_bytes(), before["storage-pr-dashboard/data.json"])
 
+    def test_truncated_origins_cannot_publish_a_team_identified_as_secret(self):
+        config = Path(self.tmp.name) / "scope.toml"
+        config.write_text(f'repos = ["{REPO}"]\nfilter_authors = ["fixture-contributor"]\n')
+        client = FakeGitHub()
+        public_get = client.get
+
+        def get(endpoint, **kwargs):
+            if endpoint.endswith("/requested_reviewers"):
+                return {"users": [{"login": "fixture-reviewer"}],
+                        "teams": [{"slug": "fixture-hidden"}]}
+            return public_get(endpoint, **kwargs)
+
+        for more in (False, True):
+            with self.subTest(truncated=more), patch.object(client, "get", side_effect=get), patch.object(
+                    client, "graphql", return_value=graph(reviewRequests=connection([
+                        {"requestedReviewer": team("fixture-hidden", "SECRET"), "asCodeOwner": True},
+                    ], more=more))):
+                build_live_site(self.site, load_scope(config), SINCE, NOW, client=client, clock=lambda: NOW)
+                data = json.loads((self.site / "storage-pr-kanban/data.json").read_text())
+                requests = data["cards"][0]["review_requests"]
+                self.assertEqual(requests["status"], "partial")
+                self.assertEqual([r["identifier"] for r in requests["value"]], ["fixture-reviewer"])
+                for content in self.contents().values():
+                    self.assertNotIn(b"fixture-hidden", content)
+
+    def test_workflow_assembly_cannot_copy_unvalidated_pilot_files(self):
+        # Run the consumer's shell, not a parallel implementation of its copy loop.
+        workflow = (ROOT / ".github/workflows/publish-site.yml").read_text()
+        match = re.search(r"(?m)^      - name: Assemble site\n        run: \|\n((?:          .*\n|\n)+)", workflow)
+        self.assertIsNotNone(match, "Locate the actual site assembly step")
+        checkout = Path(self.tmp.name) / "checkout"
+        for directory in ("docs/pr-dashboard", "docs/storage-pr-dashboard", "docs/connectivity-pr-dashboard",
+                          "docs/storage-pr-kanban", "presentations", "fulfillment-service/pages/openapi"):
+            (checkout / directory).mkdir(parents=True)
+        shutil.copytree(ROOT / "tools/pr-notify", checkout / "tools/pr-notify")
+        legacy = {}
+        for slug in ("pr-dashboard", "storage-pr-dashboard", "connectivity-pr-dashboard"):
+            for name in ("index.html", "data.json"):
+                relative = f"{slug}/{name}"
+                legacy[relative] = f"Fictional legacy fixture: {relative}\n".encode()
+                (checkout / "docs" / relative).write_bytes(legacy[relative])
+        (checkout / "docs/storage-pr-kanban/data.json").write_text(json.dumps(self.snapshot))
+        (checkout / "docs/storage-pr-kanban/raw-response.txt").write_text("UNVALIDATED_PILOT_INPUT")
+        (checkout / "index.html").write_text("Fictional site index")
+        (checkout / "presentations/demo.html").write_text("Fictional presentation")
+        (checkout / "fulfillment-service/pages/index.html").write_text("openapi/v3/demo.json")
+        (checkout / "fulfillment-service/pages/openapi/demo.json").write_text("{}")
+        result = subprocess.run(["bash", "-e", "-c", textwrap.dedent(match[1])],
+                                cwd=checkout, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assembled = checkout / "_site"
+        self.assertFalse((assembled / "storage-pr-kanban").exists())
+        self.assertEqual({e["slug"] for e in json.loads((assembled / "dashboards.json").read_text())},
+                         {"pr-dashboard", "storage-pr-dashboard", "connectivity-pr-dashboard"})
+        for relative, expected in legacy.items():
+            self.assertEqual((assembled / relative).read_bytes(), expected)
+
     def test_commit_failure_rolls_back_only_the_pilot(self):
         assemble_site(self.site, self.snapshot, allow_fixture=True)
         before = self.contents()
@@ -129,6 +190,21 @@ class AssemblyTest(unittest.TestCase):
         before = self.contents()
         with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--site-root", str(self.site), "--fixture", str(source), "--allow-fixture"]), 1)
+        self.assertEqual(self.contents(), before)
+
+    def test_live_cli_uses_the_public_collector_and_refuses_fixture_acknowledgment(self):
+        config = Path(self.tmp.name) / "scope.toml"
+        config.write_text(f'repos = ["{REPO}"]\nfilter_authors = ["fixture-contributor"]\n')
+        args = ["--site-root", str(self.site), "--live", "--scope", str(config),
+                "--since", "2026-12-10T14:00:00Z", "--until", "2026-12-17T14:00:00Z"]
+        with patch("publish.GitHubClient", return_value=FakeGitHub()), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(args), 0)
+        data = json.loads((self.site / "storage-pr-kanban/data.json").read_text())
+        self.assertEqual(data["mode"], "live")
+        self.assertEqual(data["cards"][0]["number"], 701)
+        before = self.contents()
+        with patch("publish.GitHubClient", side_effect=AssertionError("Must reject before collection")), redirect_stderr(io.StringIO()):
+            self.assertEqual(main([*args, "--allow-fixture"]), 1)
         self.assertEqual(self.contents(), before)
 
 

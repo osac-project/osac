@@ -139,10 +139,13 @@ publishing credential's GraphQL access has not been live-qualified.
 ## Public projection and remaining gates
 
 The allowlist schema rejects extra fields and nonpublic visibility. Repository
-visibility is checked anonymously before reads and again before export. Team
-requests require anonymous public evidence; secret/unproven team details are
-withheld. Bodies may be read for existing effective-author filtering but are
-never emitted. Raw responses, credentials, private metadata, assignees, team
+visibility is checked anonymously before reads and again before export. Primary
+PR metadata, changed paths and policy use anonymous REST reads too; inaccessible
+allowlisted PRs are omitted from public scope links. Team requests require
+anonymous public evidence; secret/unproven team details are withheld even when
+GraphQL origin evidence is truncated. Bodies may be read for existing
+effective-author filtering but are never emitted. Raw responses, credentials,
+private metadata, assignees, team
 rosters and internal groupings are not output fields. Policy and owner fields
 are projections, not raw API blobs. Schema validation alone is not proof of a
 source's public accessibility; the collector's visibility boundary is required.

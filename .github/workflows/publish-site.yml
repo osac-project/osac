@@ -101,6 +101,8 @@ jobs:
           mkdir -p _site/presentations
           cp index.html _site/
           for dashboard_dir in docs/*/; do
+            # The pilot route is written only by its validated live assembler.
+            [ "$(basename "$dashboard_dir")" != "storage-pr-kanban" ] || continue
             [ -f "$dashboard_dir/data.json" ] || continue
             cp -r "$dashboard_dir" "_site/$(basename "$dashboard_dir")"
           done

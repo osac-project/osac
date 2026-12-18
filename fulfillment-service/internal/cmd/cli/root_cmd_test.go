@@ -133,6 +133,20 @@ func populateRootBillingInventory(response proto.Message, kind string, start, co
 	Expect(protojson.Unmarshal(data, response)).To(Succeed())
 }
 
+// rootSpendStatusPayload is one tenant's funded spend status, used by the actual Root routing tests.
+const rootSpendStatusPayload = `{"status":{
+	"scope": "SPEND_STATUS_SCOPE_TENANT",
+	"tenant": "customer",
+	"funding_mode": "SPEND_FUNDING_MODE_PREPAID_WALLET",
+	"balance": {"amount": "250.00", "currency": "USD"},
+	"remaining_percentage": "25.00",
+	"remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
+	"status": "SPEND_STATE_FUNDED",
+	"provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
+	"retrieved_at": "2026-01-02T03:04:05Z",
+	"staleness": "1.5s"
+}}`
+
 func decodeRootOutputValues(stdout, format string, count int) []any {
 	var value any
 	if format == "json" {
@@ -173,7 +187,7 @@ var _ = Describe("actual Root billing acceptance", func() {
 		for _, child := range command.Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "spendstatus", "storagetier", "token"))
 	})
 
 	DescribeTable("routes canonical keyed collection reads through the actual generic Root",
@@ -275,6 +289,47 @@ var _ = Describe("actual Root billing acceptance", func() {
 			}
 		}, Entry("absent response", "absent"), Entry("present empty object", "empty"), Entry("NOT_CONFIGURED succeeds", "not configured"))
 	}
+
+	DescribeTable("actual Root spend status routes to the selected API layer", func(private bool, pkg string) {
+		var calls atomic.Int32
+		stdout, err := executeRootWithRPC(private, func(path string, request, response proto.Message) error {
+			calls.Add(1)
+			Expect(path).To(Equal("/" + pkg + ".SpendStatuses/Get"))
+			fields := request.ProtoReflect().Descriptor().Fields()
+			Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal("customer"))
+			return protojson.Unmarshal([]byte(rootSpendStatusPayload), response)
+		}, "get", "spendstatus")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)), "one tenant-scoped Get, never a List")
+		Expect(stdout).To(ContainSubstring("PREPAID_WALLET"))
+		Expect(stdout).To(ContainSubstring("FUNDED"))
+	},
+		Entry("public", false, "osac.public.v1"),
+		Entry("private", true, "osac.private.v1"),
+	)
+
+	DescribeTable("actual Root spend status resolves aliases and the tenant argument",
+		func(args []string, private bool, tenant string) {
+			var calls atomic.Int32
+			pkg := "osac.public.v1"
+			if private {
+				pkg = "osac.private.v1"
+			}
+			_, err := executeRootWithRPC(private, func(path string, request, response proto.Message) error {
+				calls.Add(1)
+				Expect(path).To(Equal("/" + pkg + ".SpendStatuses/Get"))
+				fields := request.ProtoReflect().Descriptor().Fields()
+				Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal(tenant))
+				return protojson.Unmarshal([]byte(rootSpendStatusPayload), response)
+			}, append([]string{"get"}, args...)...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls.Load()).To(Equal(int32(1)))
+		},
+		Entry("plural alias", []string{"spendstatuses"}, false, "customer"),
+		Entry("explicit public alias", []string{"osac.public.v1.SpendStatus"}, false, "customer"),
+		Entry("explicit private alias", []string{"osac.private.v1.SpendStatus"}, true, "customer"),
+		Entry("tenant argument", []string{"spendstatus", "other-tenant"}, false, "other-tenant"),
+	)
 
 	DescribeTable("actual Root canonical singular plural and qualified package priority", func(resource, pkg, service string, singleton bool) {
 		var calls atomic.Int32

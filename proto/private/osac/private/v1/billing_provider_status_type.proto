@@ -44,6 +44,9 @@ enum BillingProviderCapability {
 
   // Rate cards, catalog prices, coverage checks and price estimates.
   BILLING_PROVIDER_CAPABILITY_PRICING = 1;
+
+  // Prepaid wallet and postpaid budget balances, read as a tenant's spend status.
+  BILLING_PROVIDER_CAPABILITY_SPEND_STATUS = 2;
 }
 
 // Whether metering usage is reaching the billing provider.

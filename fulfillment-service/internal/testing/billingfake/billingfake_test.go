@@ -283,3 +283,125 @@ var _ = Describe("Billing fake", func() {
 		})
 	})
 })
+
+var _ = Describe("Billing fake spend status", func() {
+	scenario := billingfake.Scenario{Accounts: []billingfake.AccountSpec{
+		{ID: "funded", Wallet: &billingfake.WalletSpec{
+			FundingMode: billing.FundingModePrepaidWallet, Balance: "100.00", Currency: "USD",
+			Ceiling: "200.00", Percentage: "50", State: billing.SpendStateFunded}},
+		{ID: "low", Wallet: &billingfake.WalletSpec{
+			FundingMode: billing.FundingModePrepaidWallet, Balance: "5", Currency: "USD",
+			State: billing.SpendStateLow}},
+		{ID: "depleted", Wallet: &billingfake.WalletSpec{
+			FundingMode: billing.FundingModePrepaidWallet, Balance: "0", Currency: "USD",
+			State: billing.SpendStateDepleted}},
+		{ID: "postpaid", Wallet: &billingfake.WalletSpec{
+			FundingMode: billing.FundingModePostpaidBudget, Balance: "250", Currency: "USD",
+			Ceiling: "1000", State: billing.SpendStateFunded}},
+		{ID: "unknown", Wallet: &billingfake.WalletSpec{
+			FundingMode: billing.FundingModePrepaidWallet, Balance: "700", Currency: "USD",
+			State: billing.SpendStateUnknown}},
+		{ID: "walletless"},
+	}}
+
+	It("returns the scripted wallet with its provider values", func() {
+		status, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.FundingMode).To(Equal(billing.FundingModePrepaidWallet))
+		Expect(status.Balance).To(Equal(billing.SpendAmount{Amount: "100.00", Currency: "USD"}))
+		Expect(status.Ceiling).To(Equal(billing.SpendAmount{Amount: "200.00", Currency: "USD"}))
+		Expect(status.RemainingPercentage).To(Equal("50"))
+		Expect(status.State).To(Equal(billing.SpendStateFunded))
+		Expect(status.RetrievedAt).ToNot(BeZero())
+	})
+
+	It("serves the postpaid funding mode through the same read model", func() {
+		status, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef("postpaid"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.FundingMode).To(Equal(billing.FundingModePostpaidBudget))
+		percentage, derived := status.DerivePercentage()
+		Expect(derived).To(BeTrue())
+		Expect(percentage).To(Equal("25"))
+	})
+
+	DescribeTable("returns each scripted state",
+		func(account string, want billing.SpendState, eligible billing.SpendEligibility) {
+			status, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef(account))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status.State).To(Equal(want))
+			Expect(status.Eligibility()).To(Equal(eligible))
+		},
+		Entry("funded", "funded", billing.SpendStateFunded, billing.SpendEligibilityEligible),
+		Entry("low", "low", billing.SpendStateLow, billing.SpendEligibilityEligible),
+		Entry("depleted", "depleted", billing.SpendStateDepleted, billing.SpendEligibilityNotEligible),
+		Entry("unknown", "unknown", billing.SpendStateUnknown, billing.SpendEligibilityUnknown),
+	)
+
+	It("keeps unknown distinct from a zero balance", func() {
+		status, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef("unknown"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.State).To(Equal(billing.SpendStateUnknown))
+		Expect(status.Balance.Amount).To(Equal("700"), "the unanswered state does not erase the balance")
+	})
+
+	It("fails NOT_FOUND when the account has no wallet", func() {
+		_, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef("walletless"))
+		Expect(reasonOf(err)).To(Equal(billing.ReasonNotFound))
+	})
+
+	It("reports the spend-status capability and fails UNSUPPORTED when it is absent", func() {
+		f := billingfake.New(scenario)
+		Expect(f.Capabilities()).To(ConsistOf(
+			billing.CapabilityPricing, billing.CapabilitySpendStatus))
+
+		unsupported := scenario
+		unsupported.SpendStatusUnsupported = true
+		f = billingfake.New(unsupported)
+		Expect(f.Capabilities()).To(ConsistOf(billing.CapabilityPricing))
+		_, err := f.GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(reasonOf(err)).To(Equal(billing.ReasonUnsupported))
+	})
+
+	It("records the call and applies the scripted failure before serving", func() {
+		failed := scenario
+		failed.Failures = map[string]billingfake.Failure{
+			"GetSpendStatus": {Reason: billing.ReasonUnavailable, Retryable: true, Times: 1}}
+		f := billingfake.New(failed)
+		ref := billing.NewAccountRef("funded")
+		_, err := f.GetSpendStatus(ctx, ref)
+		Expect(reasonOf(err)).To(Equal(billing.ReasonUnavailable))
+		status, err := f.GetSpendStatus(ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.State).To(Equal(billing.SpendStateFunded))
+		Expect(f.Count("GetSpendStatus")).To(Equal(2))
+		Expect(f.Succeeded("GetSpendStatus")).To(Equal(1))
+	})
+
+	It("copies wallets so a later change to the scenario does not reach the fake", func() {
+		s := billingfake.Scenario{Accounts: []billingfake.AccountSpec{
+			{ID: "a", Wallet: &billingfake.WalletSpec{Balance: "1", State: billing.SpendStateFunded}}}}
+		f := billingfake.New(s)
+		s.Accounts[0].Wallet.Balance = "caller changed scenario"
+		status, err := f.GetSpendStatus(ctx, billing.NewAccountRef("a"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.Balance.Amount).To(Equal("1"))
+	})
+
+	It("loads wallet fields and the unsupported switch from JSON", func() {
+		s, err := billingfake.Load([]byte(`{
+			"accounts":[{"id":"a","wallet":{"id":"w","fundingMode":"POSTPAID_BUDGET","balance":"10",
+				"currency":"EUR","ceiling":"100","percentage":"10","state":"LOW"}}]}`))
+		Expect(err).ToNot(HaveOccurred())
+		status, err := billingfake.New(s).GetSpendStatus(ctx, billing.NewAccountRef("a"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.FundingMode).To(Equal(billing.FundingModePostpaidBudget))
+		Expect(status.Balance).To(Equal(billing.SpendAmount{Amount: "10", Currency: "EUR"}))
+		Expect(status.Ceiling).To(Equal(billing.SpendAmount{Amount: "100", Currency: "EUR"}))
+		Expect(status.RemainingPercentage).To(Equal("10"))
+		Expect(status.State).To(Equal(billing.SpendStateLow))
+
+		unsupported, err := billingfake.Load([]byte(`{"spendStatusUnsupported":true,"accounts":[]}`))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(billingfake.New(unsupported).Capabilities()).To(ConsistOf(billing.CapabilityPricing))
+	})
+})

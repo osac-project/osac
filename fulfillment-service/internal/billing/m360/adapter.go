@@ -51,3 +51,8 @@ func (b *Builder) Build() (billing.Adapter, error) {
 type adapter struct {
 	client *client
 }
+
+// Capabilities implements billing.Adapter. M360 reads rate cards and the Dynamic Consumption Wallet.
+func (a *adapter) Capabilities() []billing.Capability {
+	return []billing.Capability{billing.CapabilityPricing, billing.CapabilitySpendStatus}
+}

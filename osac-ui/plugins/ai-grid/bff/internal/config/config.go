@@ -120,6 +120,7 @@ type Config struct {
 	// ModelHardware is the Deploy model wizard's Hardware list, from the JSON in
 	// MODEL_HARDWARE; DefaultModelHardware when that is empty.
 	ModelHardware []ModelHardware
+	APIRouting    string
 
 	// Hub OAuth (plugin mode): exchange the OSAC Keycloak session for a hub
 	// OpenShift token used for Perses and similar. Empty disables hub OAuth.
@@ -175,6 +176,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	fs.DurationVar(&cfg.PersesTimeout, "perses-timeout", env.duration("perses-timeout", "PERSES_TIMEOUT", 30*time.Second), "Bound on the exchange with the Perses server, from connecting to the last byte of its answer; at most 50s")
 	fs.StringVar(&cfg.PersesProject, "perses-project", env.str("PERSES_PROJECT", ""), "Perses project the Monitoring page reads, whose dashboard-*-admin objects are its tabs; required with perses-url")
 	fs.StringVar(&modelHardware, "model-hardware", env.str("MODEL_HARDWARE", ""), "The Deploy model wizard's hardware choices, a JSON list (the chart's console.models.hardware); empty for the built-in NVIDIA GPU and CPU only")
+	fs.StringVar(&cfg.APIRouting, "api-routing", env.str("AI_GRID_API_ROUTING", ""), "JSON configuration for the AI Grid plugin's API sources and paused writes")
 	fs.StringVar(&cfg.HubOAuthURL, "hub-oauth-url", env.str("HUB_OAUTH_URL", ""), "Hub OpenShift OAuth base URL (https://oauth-openshift.apps...); empty disables hub OAuth")
 	fs.StringVar(&cfg.HubOAuthClientID, "hub-oauth-client-id", env.str("HUB_OAUTH_CLIENT_ID", ""), "Hub OAuthClient id (typically ai-grid-proxy)")
 	fs.StringVar(&cfg.HubOAuthClientSecret, "hub-oauth-client-secret", env.str("HUB_OAUTH_CLIENT_SECRET", ""), "Hub OAuthClient secret")

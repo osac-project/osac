@@ -178,6 +178,7 @@ export const test = base.extend<{ grid: GridFixture }>({
                   },
                 },
               });
+        case `${provider}/api/v1/provider-config`:
         case `${provider}/api/v1/config`:
           return route.fulfill({
             json: {

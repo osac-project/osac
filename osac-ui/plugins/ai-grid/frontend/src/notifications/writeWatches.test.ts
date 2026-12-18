@@ -239,9 +239,18 @@ describe('retryCreate', () => {
     expect(JSON.stringify(response)).toContain('bad group');
   });
 
+  it.each([Code.Unauthenticated, Code.PermissionDenied])(
+    'stops replay after authorization failure %s',
+    async (code) => {
+      const { response } = await retryCreate(target, SENT, answers(new ConnectError('Access denied', code)), before);
+      expect(response).toMatchObject({
+        status: NotificationResponseStatus.WARNING,
+        title: 'Unable to confirm subscription Test team',
+      });
+    },
+  );
+
   it.each([
-    ['Unauthenticated', new ConnectError('signed out', Code.Unauthenticated)],
-    ['PermissionDenied', new ConnectError('denied', Code.PermissionDenied)],
     ['Internal', new ConnectError('git push failed', Code.Internal)],
     ['a plain Error', new Error('bad JSON')],
   ])('keeps the outcome unknown after %s: retries, then says it is unknown', async (_, err) => {

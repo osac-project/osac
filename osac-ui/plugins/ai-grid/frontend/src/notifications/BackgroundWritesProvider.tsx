@@ -8,7 +8,7 @@
 // Grid, or given a role, is then watched until it is provisioned, and each one removed until it has
 // left. The watches are kept in the tab's session storage under the signed-in user, so a reload
 // resumes them; they are never shared with another tab, user or admin.
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { createConnectQueryKey, createQueryOptions, useTransport } from '@connectrpc/connect-query';
 import { isCancelledError, useQueryClient } from '@tanstack/react-query';
@@ -29,13 +29,26 @@ import type { GetStorage } from '../utilities/signInAgain';
 import { isObject, readRecords, removeRecords, writeRecords } from './sessionRecords';
 import { draftsKey, watchesKey } from './storageKeys';
 import { isUnknownOutcome } from './unknownOutcome';
-import { BackgroundWritesContext, type BackgroundWritesValue, type WriteDraft } from './useBackgroundWrites';
+import {
+  BackgroundWritesContext,
+  type BackgroundWritesValue,
+  type UnconfirmedWrite,
+  type WriteDraft,
+} from './useBackgroundWrites';
 import { useNotifications } from './useNotifications';
 import { NotificationResponseStatus, useNotificationWatcher } from './useNotificationWatcher';
 import { modelFields, subscriptionFields } from './writeFields';
-import { failedText, pendingText, succeededText, type WriteTarget } from './writeText';
+import {
+  failedText,
+  pendingText,
+  succeededText,
+  unconfirmedWriteBlock,
+  type WriteSubject,
+  type WriteTarget,
+} from './writeText';
 import {
   CLUSTER_POLL_MS,
+  READBACK_MS,
   READBACK_POLL_MS,
   READY_MS,
   READY_POLL_MS,
@@ -90,6 +103,7 @@ type WatchRecord = WriteTarget & {
   stage: 'sent' | 'readback' | 'ready' | 'changes';
   since: number;
   notificationId?: string;
+  unconfirmed?: boolean;
   status?: string;
   empties?: number;
   lastVerdict?: Verdict;
@@ -102,7 +116,10 @@ type WatchRecord = WriteTarget & {
  * replace: the same for every run of the watch (its kind, stage, object and start), so an outcome
  * reached again after a reload replaces the first rather than adding a second.
  */
-const outcomeId = (record: WatchRecord) => `watch:${record.subject}:${record.stage}:${record.id}:${record.since}`;
+const outcomeId = (record: WatchRecord) =>
+  record.origin === 'fulfillment'
+    ? `watch:fulfillment:${record.subject}:${record.stage}:${record.id}:${record.since}`
+    : `watch:${record.subject}:${record.stage}:${record.id}:${record.since}`;
 
 const outcomeVariants = {
   [NotificationResponseStatus.SUCCESS]: 'success',
@@ -119,6 +136,7 @@ const landedAs = (target: WriteTarget, id: string | undefined): WriteTarget =>
 
 /** The write a record follows, without the record's own bookkeeping. */
 const targetOf = ({
+  origin,
   subject,
   op,
   id,
@@ -130,6 +148,7 @@ const targetOf = ({
   role,
   resend,
 }: WatchRecord): WriteTarget => ({
+  origin: origin ?? 'provider',
   subject,
   op,
   id,
@@ -158,11 +177,13 @@ const isRecord = (value: unknown): value is WatchRecord =>
   typeof value.key === 'string' &&
   typeof value.id === 'string' &&
   typeof value.name === 'string' &&
+  (value.origin === undefined || value.origin === 'provider' || value.origin === 'fulfillment') &&
   typeof value.since === 'number' &&
   Number.isFinite(value.since) &&
   (value.version === undefined || typeof value.version === 'number') &&
   (value.expected === undefined || isFields(value.expected)) &&
   (value.notificationId === undefined || typeof value.notificationId === 'string') &&
+  (value.unconfirmed === undefined || typeof value.unconfirmed === 'boolean') &&
   (value.status === undefined || typeof value.status === 'string') &&
   (value.organization === undefined || typeof value.organization === 'string') &&
   (value.resend === undefined || typeof value.resend === 'string') &&
@@ -202,8 +223,9 @@ const isRecord = (value: unknown): value is WatchRecord =>
  * with a CancelledError that says nothing about the object: the watch would wait a whole poll to
  * read it again. So a cancelled read joins the newer fetch instead, a few times at most.
  */
-const fetchLatest = async <T,>(fetch: () => Promise<T>): Promise<T> => {
+const fetchLatest = async <T,>(fetch: () => Promise<T>, signal: AbortSignal): Promise<T> => {
   for (let attempt = 1; ; attempt += 1) {
+    signal.throwIfAborted();
     try {
       return await fetch();
     } catch (err) {
@@ -233,6 +255,10 @@ type Props = {
    * and when it changes the previous user's watches stop and leave the tab.
    */
   owner?: string;
+  recoveryPolicy?: {
+    canReplayCreate: (subject: WriteSubject) => boolean | undefined;
+    canRecordVerifiedOutcome: (subject: WriteSubject) => boolean;
+  };
   /** Resolves when the form has waited long enough (FORM_WAIT_MS); a test ends it itself. */
   formWait?: (signal: AbortSignal) => Promise<void>;
   /** For tests. */
@@ -243,6 +269,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   children,
   storage,
   owner,
+  recoveryPolicy,
   formWait = defaultFormWait,
   now = Date.now,
 }) => {
@@ -263,10 +290,28 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   // Each status watch's last seen status (statusOf), to refresh the pages only on a change.
   const lastStatus = useRef(new Map<string, string>());
   const inFlight = useRef(new Set<string>());
+  const [unconfirmedWrites, setUnconfirmedWrites] = useState<UnconfirmedWrite[]>([]);
 
   const save = useCallback(() => {
     if (ownerRef.current !== undefined) writeRecords(storage, watchesKey(ownerRef.current), records.current);
-  }, [storage]);
+    if (recoveryPolicy) {
+      const held = records.current.filter((record) => record.unconfirmed);
+      setUnconfirmedWrites((previous) =>
+        held.length === previous.length && held.every((record, index) => record.key === previous[index].key)
+          ? previous
+          : held.map(({ key, id, name, subject, op, version, since, origin }) => ({
+              key,
+              id,
+              name,
+              subject,
+              op,
+              version,
+              since,
+              origin: origin ?? 'provider',
+            })),
+      );
+    }
+  }, [storage, recoveryPolicy]);
   const drop = useCallback(
     (key: string) => {
       records.current = records.current.filter((r) => r.key !== key);
@@ -294,16 +339,18 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   );
 
   // Reads go through the query cache, so a watch and a page showing the same object share them.
-  const read = useCallback<ReadObject>(
-    async (subject, id) => {
+  const read = useCallback(
+    async (subject: WriteSubject, id: string, signal: AbortSignal): Promise<ReadAnswer | undefined> => {
       try {
         if (subject === 'cluster') {
-          const { object } = await fetchLatest(() =>
-            queryClient.fetchQuery({
-              ...createQueryOptions(getCluster, { id }, { transport }),
-              staleTime: 0,
-              retry: false,
-            }),
+          const { object } = await fetchLatest(
+            () =>
+              queryClient.fetchQuery({
+                ...createQueryOptions(getCluster, { id }, { transport }),
+                staleTime: 0,
+                retry: false,
+              }),
+            signal,
           );
           return (
             object && {
@@ -316,43 +363,47 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           );
         }
         if (subject === 'model') {
-          const { object } = await fetchLatest(() =>
+          const { object } = await fetchLatest(
+            () =>
+              queryClient.fetchQuery({
+                ...createQueryOptions(getModel, { id }, { transport }),
+                staleTime: 0,
+                retry: false,
+              }),
+            signal,
+          );
+          if (object?.id !== id) throw new ConnectError(`Invalid provider response for model ${id}.`, Code.DataLoss);
+          return {
+            version: object.metadata?.version ?? 0,
+            fields: modelFields(object),
+            model: toModelView(object),
+          };
+        }
+        const { object, authPolicies } = await fetchLatest(
+          () =>
             queryClient.fetchQuery({
-              ...createQueryOptions(getModel, { id }, { transport }),
+              ...createQueryOptions(getSubscription, { id }, { transport }),
               staleTime: 0,
               retry: false,
             }),
-          );
-          return (
-            object && {
-              version: object.metadata?.version ?? 0,
-              fields: modelFields(object),
-              model: toModelView(object),
-            }
-          );
+          signal,
+        );
+        if (object?.id !== id) {
+          throw new ConnectError(`Invalid provider response for subscription ${id}.`, Code.DataLoss);
         }
-        const { object, authPolicies } = await fetchLatest(() =>
-          queryClient.fetchQuery({
-            ...createQueryOptions(getSubscription, { id }, { transport }),
-            staleTime: 0,
-            retry: false,
-          }),
-        );
-        return (
-          object && {
-            version: object.metadata?.version ?? 0,
-            fields: subscriptionFields(object),
-            subscription: {
-              phase: object.status?.phase.trim() ?? '',
-              message: readyConditionOf(object.status?.conditions).statusMessage?.trim() || undefined,
-              policies: authPolicies.map((p) => ({
-                id: p.id,
-                phase: p.phase.trim(),
-                message: readyConditionOf(p.conditions).statusMessage?.trim() || undefined,
-              })),
-            },
-          }
-        );
+        return {
+          version: object.metadata?.version ?? 0,
+          fields: subscriptionFields(object),
+          subscription: {
+            phase: object.status?.phase.trim() ?? '',
+            message: readyConditionOf(object.status?.conditions).statusMessage?.trim() || undefined,
+            policies: authPolicies.map((p) => ({
+              id: p.id,
+              phase: p.phase.trim(),
+              message: readyConditionOf(p.conditions).statusMessage?.trim() || undefined,
+            })),
+          },
+        };
       } catch (err) {
         if (ConnectError.from(err).code === Code.NotFound) return undefined;
         throw err;
@@ -375,7 +426,16 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
      * unmounted meanwhile (a reload), which leaves it for the next page to resume.
      */
     function startWatchFn(record: WatchRecord) {
-      keep(record);
+      keep({ ...record, origin: record.origin ?? 'provider' });
+      if (record.origin === 'fulfillment') {
+        notify({
+          id: record.notificationId ?? outcomeId(record),
+          variant: 'warning',
+          title: `Unable to reconcile ${record.subject} ${record.name}`,
+          message: 'The Fulfillment API could not be used to verify this operation. Contact your hub administrator.',
+        });
+        return;
+      }
       const { key, stage, since, notificationId, status: kept } = record;
       const followsStatus = statusStages.has(stage);
       const isModel = record.subject === 'model';
@@ -399,7 +459,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           const observe: ReadObject = async (subject, id) => {
             let answer: ReadAnswer | undefined;
             try {
-              answer = await read(subject, id);
+              answer = await read(subject, id, signal);
             } catch (err) {
               seen.failed = true;
               throw err;
@@ -412,6 +472,11 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           // A create retried with its request_token lands under the id the backend answers with.
           let landedAs: WriteTarget = target;
           const { resend: request } = target;
+          const tokenizedCreate =
+            !followsStatus && request !== undefined && target.op === 'create' && !record.unconfirmed;
+          const replay = recoveryPolicy ? recoveryPolicy.canReplayCreate(target.subject) : true;
+          // Routing must distinguish a paused create from an unresolved configuration.
+          if (tokenizedCreate && replay === undefined) return { status: NotificationResponseStatus.REPOLL };
           const response = isCluster
             ? await watchCluster(target, since, observe, now, history)
             : stage === 'ready'
@@ -422,7 +487,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
                 ? isModel
                   ? await watchChanges(target, since, observe, now, before)
                   : await watchSubscriptionChanges(target, since, observe, now, history)
-                : request !== undefined && target.op === 'create'
+                : tokenizedCreate && replay && (!recoveryPolicy || now() < since + READBACK_MS)
                   ? await retryCreate({ ...target, resend: request }, since, resend, now).then((r) => {
                       if (r.landed) landedAs = r.landed;
                       return r.response;
@@ -499,7 +564,11 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
                 lastMessage: history.message,
               });
             }
-            drop(key);
+            if (recoveryPolicy && !followsStatus && response.status !== NotificationResponseStatus.SUCCESS) {
+              keep({ ...current, unconfirmed: true });
+            } else {
+              drop(key);
+            }
             if (response.status === NotificationResponseStatus.SUCCESS && !followsStatus) {
               landedFn(landedAs);
             }
@@ -536,7 +605,11 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       const isCluster = target.subject === 'cluster';
       if (isCluster && target.op === 'update' && !target.role) return;
       const watches = records.current.filter(
-        (r) => statusStages.has(r.stage) && r.subject === target.subject && r.id === target.id,
+        (r) =>
+          (r.origin ?? 'provider') === (target.origin ?? 'provider') &&
+          statusStages.has(r.stage) &&
+          r.subject === target.subject &&
+          r.id === target.id,
       );
       const ready = watches.find((r) => r.stage === 'ready');
       if (target.op === 'update' && ready && !isCluster) {
@@ -562,13 +635,24 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       void queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema, cardinality: undefined }) });
     }
     return { startWatch: startWatchFn, landed: landedFn };
-  }, [keep, drop, read, resend, now, notify, registerNotification, unregisterNotification, queryClient]);
+  }, [
+    keep,
+    drop,
+    read,
+    resend,
+    now,
+    notify,
+    registerNotification,
+    unregisterNotification,
+    queryClient,
+    recoveryPolicy,
+  ]);
 
   // Storage is read once per user: when the user is first known (a reload resumes that user's
-  // watches) and when it changes (the previous user's watches stop and leave the tab). Every run,
+  // watches) and when it changes (the previous user's in-memory watches stop). Every run,
   // a transport change included, registers the watches again from memory; a write whose answer
   // this page still awaits keeps it, and one it no longer awaits (a reload) is read back.
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     if (owner !== ownerRef.current) {
       const previous = ownerRef.current;
@@ -576,26 +660,28 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       if (previous !== undefined) {
         generation.current += 1;
         inFlight.current.clear();
+        lastStatus.current.clear();
         records.current = [];
         drafts.current = [];
-        removeRecords(storage, watchesKey(previous));
+        if (!recoveryPolicy) removeRecords(storage, watchesKey(previous));
         removeRecords(storage, draftsKey(previous));
       }
       if (owner !== undefined) {
         const stored = readRecords(storage, watchesKey(owner), isRecord);
         const held = records.current;
         records.current = [...held, ...stored.filter((s) => !held.some((r) => r.key === s.key))];
-        save();
         const storedDrafts = readRecords(storage, draftsKey(owner), isDraft);
         drafts.current = [
           ...drafts.current,
           ...storedDrafts.filter((s) => !drafts.current.some((d) => d.key === s.key)),
         ];
       }
+      save();
     }
     const watching = registered.current;
     for (const record of [...records.current]) {
       if (inFlight.current.has(record.key)) continue;
+      if (recoveryPolicy && record.unconfirmed) continue;
       startWatch(record.stage === 'sent' ? { ...record, stage: 'readback' } : record);
     }
     return () => {
@@ -603,16 +689,106 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       for (const key of watching) unregisterNotification(key);
       watching.clear();
     };
-  }, [owner, storage, save, startWatch, unregisterNotification]);
+  }, [owner, storage, save, startWatch, unregisterNotification, recoveryPolicy]);
+
+  const recheckUnconfirmedWrite = useCallback<BackgroundWritesValue['recheckUnconfirmedWrite']>(
+    (key) => {
+      const record = records.current.find((candidate) => candidate.key === key && candidate.unconfirmed);
+      if (!owner || ownerRef.current !== owner || !record || record.origin === 'fulfillment') return;
+      if (registered.current.has(key)) return;
+      const target = targetOf(record);
+      const notificationId = record.notificationId ?? outcomeId(record);
+      registered.current.add(key);
+      registerNotification({
+        id: key,
+        callback: async (signal) => {
+          const readOriginal: ReadObject = async (subject, id) => {
+            const answer = await read(subject, id, signal);
+            if (answer && target.op === 'update' && answer.version <= 0) {
+              throw new ConnectError(`Provider did not return a version for ${subject} ${id}.`, Code.DataLoss);
+            }
+            return answer;
+          };
+          const hasExpectedFields = target.expected && Object.keys(target.expected).length > 0;
+          const response =
+            target.op === 'delete' ||
+            (hasExpectedFields && (target.op === 'create' || (target.version !== undefined && target.version > 0)))
+              ? await readBack(target, record.since, readOriginal, () => Infinity)
+              : undefined;
+          if (signal.aborted) return { status: NotificationResponseStatus.STOP };
+          registered.current.delete(key);
+          if (response?.status === NotificationResponseStatus.SUCCESS) {
+            notify({ id: notificationId, variant: 'success', ...succeededText(target) });
+            drop(key);
+            landed(target);
+          } else {
+            notify({
+              id: notificationId,
+              variant: 'warning',
+              title: `Unable to confirm ${record.subject} ${record.name}`,
+              message: 'The provider read did not confirm the outcome. The write hold is still in effect.',
+            });
+          }
+          return { status: NotificationResponseStatus.STOP };
+        },
+      });
+    },
+    [owner, read, notify, drop, landed, registerNotification],
+  );
+
+  const recordVerifiedOutcome = useCallback<BackgroundWritesValue['recordVerifiedOutcome']>(
+    (key, outcome) => {
+      const record = records.current.find((candidate) => candidate.key === key && candidate.unconfirmed);
+      if (
+        !owner ||
+        ownerRef.current !== owner ||
+        !record ||
+        !recoveryPolicy?.canRecordVerifiedOutcome(record.subject)
+      ) {
+        return false;
+      }
+      unregisterNotification(key);
+      registered.current.delete(key);
+      notify({
+        id: record.notificationId ?? outcomeId(record),
+        variant: 'info',
+        title: `Recorded outcome for ${record.subject} ${record.name}`,
+        message: `The operator verified at the ${record.origin ?? 'provider'} service that the operation ${outcome === 'applied' ? 'completed' : 'ended without being applied'}.`,
+        read: true,
+      });
+      drop(key);
+      return true;
+    },
+    [owner, recoveryPolicy, notify, drop, unregisterNotification],
+  );
+
+  const hasUnconfirmedWrite = useCallback<BackgroundWritesValue['hasUnconfirmedWrite']>(
+    (subject) =>
+      records.current.some(
+        (record) =>
+          record.subject === subject &&
+          (record.stage === 'sent' ||
+            record.stage === 'readback' ||
+            record.unconfirmed ||
+            record.origin === 'fulfillment'),
+      ),
+    [],
+  );
 
   const submitWrite = useCallback<BackgroundWritesValue['submitWrite']>(
     async ({ draft, ...target }, send, idOf) => {
+      if (target.origin === 'fulfillment') {
+        throw new ConnectError('Fulfillment write recovery is unavailable.', Code.FailedPrecondition);
+      }
+      if (recoveryPolicy && hasUnconfirmedWrite(target.subject)) {
+        throw new ConnectError(unconfirmedWriteBlock(target.subject), Code.FailedPrecondition);
+      }
       const sentAt = now();
       const key = newKey();
       const started = generation.current;
       // Kept before the request goes out: a reload during the form's wait reads the write back.
       inFlight.current.add(key);
-      keep({ ...target, key, stage: 'sent', since: sentAt });
+      keep({ ...target, origin: 'provider', key, stage: 'sent', since: sentAt });
       const answer = send().then(
         (response) => ({ ok: true, landed: landedAs(target, idOf?.(response)) }) as const,
         (error: unknown) => ({ ok: false, error }) as const,
@@ -635,6 +811,11 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           landed(first.landed);
           return 'done';
         }
+        if (recoveryPolicy && isUnknownOutcome(first.error)) {
+          const notificationId = handOver();
+          startWatch({ ...target, key, stage: 'readback', since: sentAt, notificationId });
+          return 'pending';
+        }
         // Any answer within the wait is the form's, as before the notification center, whatever its
         // code: an Unavailable backend is the form's error too. Only a write still unanswered when
         // the wait ends is handed over.
@@ -647,7 +828,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       // that user's notifications or storage.
       if (!current()) return 'pending';
       const notificationId = handOver();
-      keep({ ...target, key, stage: 'sent', since: sentAt, notificationId });
+      keep({ ...target, origin: 'provider', key, stage: 'sent', since: sentAt, notificationId });
       void answer.then((result) => {
         inFlight.current.delete(key);
         if (!current()) return;
@@ -674,7 +855,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       });
       return 'pending';
     },
-    [now, formWait, notify, startWatch, landed, keep, drop, keepDraft],
+    [now, formWait, notify, startWatch, landed, keep, drop, keepDraft, recoveryPolicy, hasUnconfirmedWrite],
   );
 
   const followWrite = useCallback<BackgroundWritesValue['followWrite']>(
@@ -687,7 +868,25 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   );
 
   const draftOf = useCallback((id: string) => drafts.current.find((d) => d.key === id), []);
-
-  const value = useMemo(() => ({ submitWrite, followWrite, draftOf }), [submitWrite, followWrite, draftOf]);
+  const value = useMemo(
+    () => ({
+      submitWrite,
+      followWrite,
+      draftOf,
+      hasUnconfirmedWrite,
+      unconfirmedWrites,
+      recheckUnconfirmedWrite,
+      recordVerifiedOutcome,
+    }),
+    [
+      submitWrite,
+      followWrite,
+      draftOf,
+      hasUnconfirmedWrite,
+      unconfirmedWrites,
+      recheckUnconfirmedWrite,
+      recordVerifiedOutcome,
+    ],
+  );
   return <BackgroundWritesContext.Provider value={value}>{children}</BackgroundWritesContext.Provider>;
 };

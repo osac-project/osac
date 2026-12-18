@@ -242,6 +242,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.console.plugin.apiRouting }}
+            - name: AI_GRID_API_ROUTING
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- with (.Values.console.models | default dict).hardware }}
             {{- /* values.schema.json checks each entry; it can't say that ids are unique. */}}
             {{- $ids := dict }}

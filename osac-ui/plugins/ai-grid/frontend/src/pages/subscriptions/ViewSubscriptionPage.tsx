@@ -14,6 +14,7 @@ import { useConsoleSession } from '../../context/useConsoleSession';
 import type { Subscription } from '../../gen/ai_grid/v1/subscription_type_pb';
 import { getBackUrl, getSubscriptionEditUrl, subscriptionNotFound } from '../../utilities/maasGovernanceNavigation';
 import { useCatalogPages } from '../catalogPages';
+import { useOrganizationDirectory } from '../organizations/tenantDirectory';
 import { useDeleteSubscription } from './hooks/useDeleteSubscription';
 import { PhaseLabel } from './Phase/PhaseLabel';
 import {
@@ -28,7 +29,7 @@ import {
   toTokenLimits,
 } from './subscriptionText';
 import { displayNameOf } from '../models/modelView';
-import { useOrganizations, useSubscription } from './useSubscriptions';
+import { useSubscription } from './useSubscriptions';
 import { OrganizationName } from './OrganizationName';
 import { SubscriptionDetailsSection } from './viewSubscription/SubscriptionDetailsSection';
 import { SubscriptionGroupsSection } from './viewSubscription/SubscriptionGroupsSection';
@@ -78,7 +79,7 @@ export const ViewSubscriptionPage: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();
   const location = useLocation();
   const { data: info, loaded, error, refresh } = useSubscription(id, { poll: true });
-  const { data: organizations, known: organizationsKnown } = useOrganizations();
+  const { data: organizations, known: organizationsKnown } = useOrganizationDirectory();
   const { user } = useConsoleSession();
   const { subscriptionsPath } = useCatalogPages();
   const canWrite = !!user?.isProviderAdmin;

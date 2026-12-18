@@ -92,6 +92,8 @@ console:
     # Optional ConfigMap containing the CA certificate for a private Keycloak issuer.
     caBundleConfigMapName: ""
     caBundleKey: ca.crt
+    # Runtime API sources and paused resource groups for the OSAC plugin.
+    apiRouting: {}
   # Pod-local hostname mappings, for example to a remote Perses load balancer.
   hostAliases: []
   # Hub OpenShift OAuth when this console runs as an OSAC UI plugin (OSAC-8173). The BFF

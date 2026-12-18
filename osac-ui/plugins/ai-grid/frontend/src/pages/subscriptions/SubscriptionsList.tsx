@@ -5,6 +5,7 @@
 // Telemetry is dropped. The page and its states are the console's (PageStateSection), and a delete
 // says so in a toast, as every list does. It reads Subscriptions/List, Models/List and Tenants/List
 // over Connect (useSubscriptions).
+import { useOrganizationDirectory } from '../organizations/tenantDirectory';
 import { useCallback, useMemo, useState } from 'react';
 import { Alert, AlertActionLink, Button, Stack, StackItem } from '@patternfly/react-core';
 import { createPath, Link, useLocation } from 'react-router-dom';
@@ -22,14 +23,14 @@ import { SubscriptionsToolbar } from './allSubscriptions/SubscriptionsToolbar';
 import { useDeleteSubscription } from './hooks/useDeleteSubscription';
 import { descriptionOf, groupsOf, modelForRef, modelIdsOf, modelRefsOf, organizationRefOf } from './subscriptionText';
 import { displayNameOf } from '../models/modelView';
-import { useModelsByIds, useOrganizations, useSubscriptionList } from './useSubscriptions';
+import { useModelsByIds, useSubscriptionList } from './useSubscriptions';
 
 export const SubscriptionsList: React.FC = () => {
   const { data: subscriptions, loaded, error, isFetching, refresh: refreshSubscriptions } = useSubscriptionList();
   // Only the models the listed subscriptions name (Models/List filtered by their ids), not the fleet.
   const modelIds = useMemo(() => modelIdsOf(subscriptions), [subscriptions]);
   const { data: models, loaded: modelsLoaded, error: modelsError, refresh: refreshModels } = useModelsByIds(modelIds);
-  const { data: organizations, known: organizationsKnown } = useOrganizations();
+  const { data: organizations, known: organizationsKnown } = useOrganizationDirectory();
   const { user } = useConsoleSession();
   const state = { returnTo: createPath(useLocation()) };
   const { subscriptionsPath, showSkeleton = false } = useCatalogPages();

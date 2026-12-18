@@ -14,7 +14,7 @@ import { useCatalogPages } from '../../pages/catalogPages';
 import { EMPTY_VALUE } from '../../utilities/format';
 import { creationTime, phaseLabel, useFulfillmentModels } from './useFulfillmentModels';
 
-const columns = ['Name', 'Serving profile', 'Clusters', 'Created', 'Status'];
+const columns = ['Name', 'Base configurations', 'Clusters', 'Created', 'Status'];
 
 export const FulfillmentModelsPage = () => {
   const { data: models, loaded, error, isFetching, refresh } = useFulfillmentModels();
@@ -87,8 +87,10 @@ export const FulfillmentModelsPage = () => {
                       <Td dataLabel="Name">
                         <Link to={modelViewPath(model.id)}>{model.id}</Link>
                       </Td>
-                      <Td dataLabel="Serving profile">{model.spec?.servingProfile || EMPTY_VALUE}</Td>
-                      <Td dataLabel="Clusters">{model.spec?.placement?.clusters.join(', ') || EMPTY_VALUE}</Td>
+                      <Td dataLabel="Base configurations">{model.spec?.baseRefs.join(', ') || EMPTY_VALUE}</Td>
+                      <Td dataLabel="Clusters">
+                        {model.status?.placement?.selectedClusters.join(', ') || EMPTY_VALUE}
+                      </Td>
                       <Td dataLabel="Created">
                         <RelativeTime time={creationTime(model)} />
                       </Td>

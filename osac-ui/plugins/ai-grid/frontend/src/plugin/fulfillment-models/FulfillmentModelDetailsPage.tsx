@@ -42,11 +42,11 @@ export const FulfillmentModelDetailsPage = () => {
           <DetailsList
             items={[
               { term: 'Resource name', value: model.id },
-              { term: 'Model URI', value: spec?.sourceUri },
-              { term: 'Serving profile', value: spec?.servingProfile },
+              { term: 'Model URI', value: spec?.model?.uri },
+              { term: 'Base configurations', value: spec?.baseRefs.join(', ') },
               { term: 'Runtime', value: spec?.runtime },
               { term: 'Replicas', value: spec?.scaling ? 'Autoscaled' : spec?.replicas },
-              { term: 'Clusters', value: spec?.placement?.clusters.join(', ') },
+              { term: 'Clusters', value: model.status?.placement?.selectedClusters.join(', ') },
               { term: 'Status details', value: model.status?.message || model.status?.reason },
               { term: 'Created', value: created && <RelativeTime time={created} /> },
             ]}

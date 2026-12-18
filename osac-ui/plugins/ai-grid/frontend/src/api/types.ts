@@ -20,6 +20,7 @@ export type ConsoleConfig = {
   monitoring: MonitoringConfig;
   /** The Deploy model wizard's settings. */
   models: ModelsConfig;
+  apiRouting?: string;
 };
 
 export type ModelsConfig = {

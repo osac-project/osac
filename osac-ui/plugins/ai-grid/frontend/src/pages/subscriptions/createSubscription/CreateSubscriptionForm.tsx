@@ -4,6 +4,7 @@
 // upstream commit: 8051fbbea117457b4da4074fb2856b732e6677a4
 // The console adds the Organization field: required on create, kept on edit. Telemetry is dropped.
 // It writes Subscriptions/Create and Update over Connect.
+import { useOrganizationDirectory } from '../../organizations/tenantDirectory';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -58,13 +59,12 @@ import {
   organizationIdOf,
   refTitleOf,
   registrationStatusOf,
-  tenantNameOf,
   toTokenLimits,
   MISSING_ORGANIZATION,
   missingOrganizationReason,
 } from '../subscriptionText';
 import { DESCRIPTION, DISPLAY_NAME, displayNameOf, type ModelView } from '../../models/modelView';
-import { useOrganizations, useSubscriptionWrites } from '../useSubscriptions';
+import { useSubscriptionWrites } from '../useSubscriptions';
 import { useClusterList } from '../../clusters/useClusters';
 import { ModelStatusModal } from '../../models/ModelStatusModal';
 import { hasPartialModelStatus } from '../partialModelStatus';
@@ -157,7 +157,13 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   const [statusModelId, setStatusModelId] = useState<string>();
   const [pickerFocusModelId, setPickerFocusModelId] = useState<string>();
   const statusModel = availableModels.find((model) => model.id === statusModelId);
-  const { data: organizations, known: organizationsKnown, error: organizationsError } = useOrganizations();
+  const {
+    data: organizations,
+    known: organizationsKnown,
+    loaded: organizationsLoaded,
+    error: organizationsError,
+    migrated: migratedOrganizations,
+  } = useOrganizationDirectory();
   const { createSubscription, updateSubscription } = useSubscriptionWrites();
   // One Subscriptions/Create request_token for every submit from this form: a submit whose answer
   // the form couldn't tell (Unavailable) may have created the subscription, and submitting again
@@ -279,13 +285,14 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     allModelsHaveRateLimits &&
     isPriorityValid &&
     !organizationMissing &&
+    (!migratedOrganizations || organizationLocked || organizations.some(({ id }) => id === organizationId)) &&
     !isSubmitting;
 
   // The organization select lists the organizations by name; an edited subscription keeps its
   // organization even when the backend no longer lists it.
   const organizationOptions = useMemo(() => {
     const options = organizations
-      .map((o) => ({ value: o.id, label: tenantNameOf(o) }))
+      .map((o) => ({ value: o.id, label: o.name }))
       .sort((a, b) => a.label.localeCompare(b.label));
     if (savedOrganizationId && !options.some((o) => o.value === savedOrganizationId)) {
       options.push({ value: savedOrganizationId, label: savedOrganizationId });
@@ -359,7 +366,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
           { object },
           shownName,
           toJson(SubscriptionSchema, create(SubscriptionSchema, object)),
-          organization && tenantNameOf(organization),
+          organization?.name,
           requestToken,
         );
       }
@@ -435,6 +442,22 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     organizationLocked && isOrganizationMissing(organizationId, organizations, organizationsKnown);
   if (organizationsError) {
     organizationHelper = errorText(`Unable to load organizations: ${organizationsError.message}`);
+  } else if (migratedOrganizations && !organizationsLoaded) {
+    organizationHelper = (
+      <FormHelperText>
+        <HelperText>
+          <HelperTextItem>Loading organizations</HelperTextItem>
+        </HelperText>
+      </FormHelperText>
+    );
+  } else if (migratedOrganizations && organizations.length === 0 && !organizationLocked) {
+    organizationHelper = (
+      <FormHelperText>
+        <HelperText>
+          <HelperTextItem>No mapped organizations</HelperTextItem>
+        </HelperText>
+      </FormHelperText>
+    );
   } else if (savedOrganizationGone) {
     organizationHelper = (
       <FormHelperText>
@@ -474,6 +497,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
               aria-label="Organization"
               value={organizationId}
               options={organizationOptions}
+              isDisabled={migratedOrganizations && (!organizationsLoaded || organizations.length === 0)}
               placeholder={SELECT_ORGANIZATION}
               status={organizationTouched && organizationMissing ? 'danger' : undefined}
               onChange={(value) => {

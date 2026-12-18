@@ -25,9 +25,6 @@ import {
   list,
   update,
 } from '../../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
-import type { Tenant } from '../../gen/ai_grid/v1/tenant_type_pb';
-import type { TenantsListResponse } from '../../gen/ai_grid/v1/tenants_service_pb';
-import { list as listTenants } from '../../gen/ai_grid/v1/tenants_service-Tenants_connectquery';
 import { useLoadOptions, useLoaded, type Loaded } from '../clusters/useClusters';
 import { displayNameOf, toModelView, type ModelView } from '../models/modelView';
 import { changingSubscriptionInfoOf, changingSubscriptionOf } from './subscriptionText';
@@ -35,7 +32,6 @@ import { changingSubscriptionInfoOf, changingSubscriptionOf } from './subscripti
 const subscriptionItems = (answer: SubscriptionsListResponse | undefined) => answer?.items ?? [];
 const subscriptionInfo = (answer: SubscriptionsGetResponse | undefined) => (answer?.object ? answer : undefined);
 const modelViews = (answer: ModelsListResponse | undefined) => answer?.items.map(toModelView) ?? [];
-const tenantItems = (answer: TenantsListResponse | undefined) => answer?.items ?? [];
 
 /** The subscriptions in the answer still changing (changingSubscriptionOf); undefined when none is. */
 const anyUnsettled = (answer: SubscriptionsListResponse) =>
@@ -65,20 +61,6 @@ export const useModelsByIds = (ids: string[]): Loaded<ModelView[]> => {
     modelViews,
   );
   return ids.length ? models : { ...models, loaded: true };
-};
-
-/** Every organization, from Tenants/List: the organization select, and the organizations' names. */
-export const useTenantList = (): Loaded<Tenant[]> =>
-  useLoaded(useQuery(listTenants, {}, useLoadOptions()), tenantItems);
-
-/**
- * The organizations, and whether they are `known`: listed without an error since the page mounted
- * (Loaded's `fresh`). A list the cache kept from an earlier page may predate an organization
- * created since, so only a known list may call an organization missing (isOrganizationMissing).
- */
-export const useOrganizations = (): Loaded<Tenant[]> & { known: boolean } => {
-  const organizations = useTenantList();
-  return { ...organizations, known: organizations.fresh && !organizations.error };
 };
 
 /**

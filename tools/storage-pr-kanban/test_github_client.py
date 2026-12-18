@@ -1,0 +1,55 @@
+"""Transport contracts: bounded completeness and anonymous public probes."""
+
+import io
+import json
+import subprocess
+import unittest
+from unittest.mock import Mock, patch
+
+from github_client import GitHubClient, GitHubUnavailable
+
+
+class GitHubClientTest(unittest.TestCase):
+    def test_public_probe_never_uses_credentials_or_gh(self):
+        client = GitHubClient()
+        client.opener = Mock()
+        client.opener.open.return_value = io.BytesIO(b'{"private": false}')
+        with patch("github_client.subprocess.run") as run:
+            self.assertEqual(client.get("repos/example-storage/controller", public=True), {"private": False})
+        run.assert_not_called()
+        request = client.opener.open.call_args.args[0]
+        self.assertNotIn("Authorization", request.headers)
+        self.assertNotIn("Cookie", request.headers)
+
+    def test_endpoint_cannot_redirect_reads_outside_github(self):
+        client = GitHubClient()
+        for endpoint in ["https://example.net/repos/a/b", "//example.net/x", "repos/a/../secrets", "repos/a/b\n"]:
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                client.get(endpoint)
+
+    def test_graphql_errors_never_echo_raw_output(self):
+        for result in [subprocess.CompletedProcess([], 1, "DO_NOT_EXPORT", "DO_NOT_EXPORT"),
+                       subprocess.CompletedProcess([], 0, json.dumps({"errors": [{"message": "DO_NOT_EXPORT"}]}), "")]:
+            with patch("github_client.subprocess.run", return_value=result):
+                with self.assertRaises(GitHubUnavailable) as raised:
+                    GitHubClient().graphql("query { viewer { login } }", {})
+                self.assertNotIn("DO_NOT_EXPORT", str(raised.exception))
+
+    def test_pagination_is_all_or_unavailable_at_the_safety_limit(self):
+        client = GitHubClient(max_pages=1)
+        with patch.object(client, "get", return_value=[{}] * 100):
+            with self.assertRaises(GitHubUnavailable):
+                client.paginate("repos/example-storage/controller/pulls?state=open")
+
+    def test_recent_merge_cutoff_stops_only_in_updated_descending_order(self):
+        client = GitHubClient()
+        with patch.object(client, "get", return_value=[{"updated_at": "2026-12-17T14:00:00Z"}, {"updated_at": "2026-12-01T00:00:00Z"}]) as get:
+            result = client.paginate("repos/example-storage/controller/pulls?state=closed&sort=updated&direction=desc", updated_since="2026-12-10T00:00:00Z")
+            self.assertEqual(len(result), 1)
+            self.assertEqual(get.call_count, 1)
+        with self.assertRaises(ValueError):
+            client.paginate("repos/example-storage/controller/pulls", updated_since="2026-12-10T00:00:00Z")
+
+
+if __name__ == "__main__":
+    unittest.main()

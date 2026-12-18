@@ -1,0 +1,1051 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://osac-project.github.io/osac/storage-pr-kanban/schema.json",
+  "title": "Storage PR Kanban public projection v1",
+  "description": "Allowlisted public observations. Unavailable never means known empty. Fixture publication requires explicit acknowledgment.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "mode",
+    "generated_at",
+    "availability",
+    "scope",
+    "open_pull_requests",
+    "recent_merges",
+    "cards"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "live",
+        "fixture"
+      ]
+    },
+    "generated_at": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "availability": {
+      "enum": [
+        "known",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repositories",
+        "included_prs",
+        "author_filter"
+      ],
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/repository"
+          },
+          "uniqueItems": true
+        },
+        "included_prs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/url"
+          },
+          "uniqueItems": true
+        },
+        "author_filter": {
+          "const": "Configured effective authors; explicit PR allowlist additions"
+        }
+      }
+    },
+    "open_pull_requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "count"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "known",
+            "unavailable"
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "recent_merges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "count",
+        "since",
+        "until"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "known",
+            "unavailable"
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "until": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/card"
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$"
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://(github\\.com|api\\.github\\.com|docs\\.github\\.com)/[^\\s<>\"\\\\]*$",
+      "maxLength": 4000
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}/[A-Za-z0-9_.-]+$"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 250,
+      "pattern": "^[^\\s\\x00-\\x1f]+$"
+    },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "visibility",
+        "number",
+        "title",
+        "url",
+        "base",
+        "head_sha",
+        "updated_at",
+        "merged_at",
+        "observed_at",
+        "lane",
+        "hold",
+        "next_action",
+        "approval",
+        "ci",
+        "queue",
+        "review_requests",
+        "represented_teams",
+        "owner_groups",
+        "policy",
+        "required_group_status"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/repository"
+        },
+        "visibility": {
+          "const": "public"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "base": {
+          "$ref": "#/$defs/base"
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "merged_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "lane": {
+          "enum": [
+            "draft",
+            "review",
+            "hold",
+            "waiting",
+            "queued",
+            "merged"
+          ]
+        },
+        "hold": {
+          "type": "boolean"
+        },
+        "next_action": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "APPROVED",
+                    "CHANGES_REQUESTED",
+                    "REVIEW_REQUIRED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "ci": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "SUCCESS",
+                    "PENDING",
+                    "EXPECTED",
+                    "FAILURE",
+                    "ERROR"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "member",
+                    "position",
+                    "state",
+                    "repository",
+                    "base"
+                  ],
+                  "properties": {
+                    "member": {
+                      "type": "boolean"
+                    },
+                    "position": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "AWAITING_CHECKS",
+                            "LOCKED",
+                            "MERGEABLE",
+                            "QUEUED",
+                            "UNMERGEABLE"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "repository": {
+                      "$ref": "#/$defs/repository"
+                    },
+                    "base": {
+                      "$ref": "#/$defs/base"
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "review_requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "identifier",
+                      "as_code_owner"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "user",
+                          "team"
+                        ]
+                      },
+                      "identifier": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}(/[A-Za-z0-9][A-Za-z0-9-]{0,99})?$"
+                      },
+                      "as_code_owner": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "uniqueItems": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "represented_teams": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "review_url",
+                      "teams"
+                    ],
+                    "properties": {
+                      "review_url": {
+                        "$ref": "#/$defs/url"
+                      },
+                      "teams": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "owner_groups": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "known",
+                "unavailable"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "paths",
+                      "any_of",
+                      "source",
+                      "requirement",
+                      "requirement_source",
+                      "satisfaction"
+                    ],
+                    "properties": {
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "any_of": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^@[A-Za-z0-9][A-Za-z0-9-]{0,99}(/[A-Za-z0-9][A-Za-z0-9-]{0,99})?$"
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "source": {
+                        "$ref": "#/$defs/url"
+                      },
+                      "requirement": {
+                        "enum": [
+                          "verified",
+                          "not_verified"
+                        ]
+                      },
+                      "requirement_source": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/url"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "satisfaction": {
+                        "const": "not_verified"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/url"
+            },
+            "observed_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "known"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rules",
+            "classic"
+          ],
+          "properties": {
+            "rules": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "value",
+                "source",
+                "observed_at"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "known",
+                    "unavailable"
+                  ]
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "code_owner_review",
+                        "approving_reviews",
+                        "required_checks",
+                        "additional_reviewers"
+                      ],
+                      "properties": {
+                        "code_owner_review": {
+                          "type": "boolean"
+                        },
+                        "approving_reviews": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        },
+                        "required_checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          "uniqueItems": true
+                        },
+                        "additional_reviewers": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "source": {
+                  "$ref": "#/$defs/url"
+                },
+                "observed_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/timestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "status": {
+                        "const": "known"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "value": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "observed_at": {
+                        "$ref": "#/$defs/timestamp"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "value": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "classic": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "value",
+                "source",
+                "observed_at"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "known",
+                    "unavailable"
+                  ]
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "code_owner_review",
+                        "approving_reviews",
+                        "required_checks",
+                        "additional_reviewers"
+                      ],
+                      "properties": {
+                        "code_owner_review": {
+                          "type": "boolean"
+                        },
+                        "approving_reviews": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        },
+                        "required_checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          "uniqueItems": true
+                        },
+                        "additional_reviewers": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "source": {
+                  "$ref": "#/$defs/url"
+                },
+                "observed_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/timestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "status": {
+                        "const": "known"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "value": {
+                        "not": {
+                          "type": "null"
+                        }
+                      },
+                      "observed_at": {
+                        "$ref": "#/$defs/timestamp"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "value": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "required_group_status": {
+          "enum": [
+            "verified",
+            "not_verified"
+          ]
+        }
+      }
+    }
+  }
+}

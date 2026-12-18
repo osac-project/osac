@@ -1,0 +1,280 @@
+"""Public projection: positive evidence, explicit unknowns, no raw payloads."""
+
+import json
+from pathlib import Path
+import re
+from urllib.parse import quote
+
+from jsonschema import Draft202012Validator, FormatChecker
+from pathspec.patterns.gitwildmatch import GitWildMatchPattern
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_PATH = ROOT / "docs/storage-pr-kanban/schema.json"
+LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,99}"
+REPOSITORY = rf"{LOGIN}/[A-Za-z0-9_.-]+"
+QUEUE_STATES = {"AWAITING_CHECKS", "LOCKED", "MERGEABLE", "QUEUED", "UNMERGEABLE"}
+DECISIONS = {"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"}
+CI_STATES = {"SUCCESS", "PENDING", "EXPECTED", "FAILURE", "ERROR"}
+GQL_DOC = "https://docs.github.com/en/graphql/reference/objects#"
+
+
+def observation(value, source, at):
+    return {"status": "known" if value is not None and at else "unavailable",
+            "value": value if at else None, "source": source,
+            "observed_at": at}
+
+
+def public_repository(repo, value):
+    return (isinstance(value, dict) and value.get("full_name") == repo
+            and value.get("private") is False
+            and value.get("visibility", "public") == "public")
+
+
+def complete(connection):
+    return (isinstance(connection, dict)
+            and isinstance(connection.get("nodes"), list)
+            and connection.get("pageInfo", {}).get("hasNextPage") is False)
+
+
+def graph_pr(repo, pr, graph):
+    repository = (graph or {}).get("repository") or {}
+    value = repository.get("pullRequest") or {}
+    if (repository.get("nameWithOwner") == repo
+            and repository.get("visibility") == "PUBLIC"
+            and value.get("number") == pr["number"]
+            and value.get("baseRefName") == pr["base"]["ref"]
+            and value.get("headRefOid") == pr["head"]["sha"]):
+        return value
+    return {}
+
+
+def queue_observation(repo, pr, graph, at):
+    value = None
+    if type(graph.get("isInMergeQueue")) is bool:
+        value = {"member": graph["isInMergeQueue"], "position": None,
+                 "state": None, "repository": repo, "base": pr["base"]["ref"]}
+        entry = graph.get("mergeQueueEntry") or {}
+        target = entry.get("pullRequest") or {}
+        queue_repo = (entry.get("mergeQueue") or {}).get("repository") or {}
+        matches = (target.get("number") == pr["number"]
+                   and target.get("baseRefName") == pr["base"]["ref"]
+                   and (target.get("repository") or {}).get("nameWithOwner") == repo
+                   and queue_repo.get("nameWithOwner") == repo)
+        if value["member"] and matches:
+            position = entry.get("position")
+            if type(position) is int and position > 0 and entry.get("state") in QUEUE_STATES:
+                value.update(position=position, state=entry["state"])
+    return observation(value, GQL_DOC + "MergeQueueEntry", at)
+
+
+def review_requests(repo, evidence, graph):
+    source = f"https://api.github.com/repos/{repo}/pulls/{evidence['number']}/requested_reviewers"
+    public = evidence.get("requests")
+    value = None
+    if isinstance(public, dict) and all(isinstance(public.get(k), list) for k in ("users", "teams")):
+        value = []
+        origins = {}
+        requests = graph.get("reviewRequests")
+        if complete(requests):
+            for node in requests["nodes"]:
+                reviewer = node.get("requestedReviewer") or {}
+                if reviewer.get("__typename") == "User":
+                    identifier = reviewer.get("login")
+                elif reviewer.get("__typename") == "Team":
+                    identifier = f"{(reviewer.get('organization') or {}).get('login')}/{reviewer.get('slug')}"
+                else:
+                    continue
+                origins[identifier] = (node.get("asCodeOwner"), reviewer.get("privacy"))
+        for kind, items in (("user", public["users"]), ("team", public["teams"])):
+            for item in items:
+                name = item.get("login" if kind == "user" else "slug", "")
+                if not isinstance(name, str) or not re.fullmatch(LOGIN, name):
+                    return observation(None, source, evidence.get("requests_at"))
+                identifier = name if kind == "user" else repo.split("/")[0] + "/" + name
+                origin, privacy = origins.get(identifier, (None, None))
+                if kind == "team" and (privacy == "SECRET" or item.get("privacy") == "secret"):
+                    return observation(None, source, evidence.get("requests_at"))
+                value.append({"kind": kind, "identifier": identifier,
+                              "as_code_owner": origin if type(origin) is bool else None})
+    return observation(value, source, evidence.get("requests_at"))
+
+
+def represented_teams(evidence):
+    # REST proves that an empty public review history has no represented teams.
+    # Authenticated onBehalfOf alone cannot prove that an association is public.
+    value = [] if evidence.get("public_reviews") == [] else None
+    return observation(value, GQL_DOC + "pullrequestreview", evidence.get("reviews_at"))
+
+
+def policy_observation(repo, base, evidence, kind):
+    suffix = f"rules/branches/{quote(base, safe='')}" if kind == "rules" else f"branches/{quote(base, safe='')}/protection"
+    source = f"https://api.github.com/repos/{repo}/{suffix}"
+    raw = evidence.get(kind)
+    value = None
+    if kind == "rules" and isinstance(raw, list):
+        if any(not isinstance(r, dict) for r in raw):
+            return observation(None, source, evidence.get(kind + "_at"))
+        rules = [r.get("parameters", {}) for r in raw if r.get("type") == "pull_request"]
+        checks = [r.get("parameters", {}).get("required_status_checks", [])
+                  for r in raw if r.get("type") == "required_status_checks"]
+        if (any(not isinstance(r, dict) or type(r.get("require_code_owner_review")) is not bool for r in rules)
+                or any(not isinstance(group, list) or any(not isinstance(c, dict) or not isinstance(c.get("context"), str) for c in group) for group in checks)):
+            return observation(None, source, evidence.get(kind + "_at"))
+        counts = [r.get("required_approving_review_count") for r in rules]
+        value = {
+            "code_owner_review": any(r.get("require_code_owner_review") is True for r in rules),
+            "approving_reviews": max(counts or [0]) if all(type(c) is int and c >= 0 for c in counts) else None,
+            "required_checks": sorted({c["context"] for group in checks for c in group if isinstance(c.get("context"), str)}),
+            "additional_reviewers": any(bool(r.get("required_reviewers")) for r in rules),
+        }
+    elif kind == "classic" and isinstance(raw, dict):
+        rule = raw.get("required_pull_request_reviews") or {}
+        if not isinstance(rule, dict) or (rule and type(rule.get("require_code_owner_reviews")) is not bool):
+            return observation(None, source, evidence.get(kind + "_at"))
+        value = {
+            "code_owner_review": rule.get("require_code_owner_reviews", False),
+            "approving_reviews": rule.get("required_approving_review_count") if rule else 0,
+            "required_checks": (raw.get("required_status_checks") or {}).get("contexts", []),
+            "additional_reviewers": False,
+        }
+    return observation(value, source, evidence.get(kind + "_at"))
+
+
+def owner_groups(repo, pr, evidence, policy):
+    owners, files = evidence.get("codeowners"), evidence.get("files")
+    source = f"https://github.com/{repo}/pull/{pr['number']}/files"
+    at = evidence.get("owners_at")
+    if (not isinstance(owners, dict) or not isinstance(files, list)
+            or type(pr.get("changed_files")) is not int
+            or len(files) != pr["changed_files"] or owners.get("sha") != pr["base"]["sha"]):
+        return observation(None, source, at)
+    text = owners.get("text")
+    if not isinstance(text, str) or len(text.encode()) >= 3 * 1024 * 1024:
+        return observation(None, source, at)
+    if owners.get("path") not in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
+        return observation(None, source, at)
+    rules = []
+    for line_no, line in enumerate(text.splitlines(), 1):
+        fields = line.split("#", 1)[0].split()
+        if not fields:
+            continue
+        pattern, *alternatives = fields
+        # GitHub explicitly does not support these gitignore constructs.
+        if any(char in pattern for char in "![]\\") or any(not re.fullmatch(rf"@{LOGIN}(/{LOGIN})?", owner) for owner in alternatives):
+            return observation(None, source, at)
+        try:
+            matcher = GitWildMatchPattern(pattern)
+        except ValueError:
+            return observation(None, source, at)
+        rules.append((matcher, list(dict.fromkeys(alternatives)), line_no))
+    enforcing = next((p for p in policy.values() if p["status"] == "known" and p["value"]["code_owner_review"] is True), None)
+    groups = {}
+    for file in files:
+        path = file.get("filename")
+        if not isinstance(path, str) or file.get("status") == "renamed":
+            return observation(None, source, at)
+        match = next(((owners, number) for matcher, owners, number in reversed(rules)
+                      if matcher.match_file(path)), None)
+        if not match or not match[0]:
+            continue
+        alternatives, line_no = match
+        if line_no not in groups:
+            groups[line_no] = {
+                "paths": [], "any_of": alternatives,
+                "source": f"https://github.com/{repo}/blob/{owners['sha']}/{owners['path']}#L{line_no}",
+                "requirement": "verified" if enforcing else "not_verified",
+                "requirement_source": enforcing["source"] if enforcing else None,
+                "satisfaction": "not_verified",
+            }
+        groups[line_no]["paths"].append(path)
+    return observation(list(groups.values()), source, at)
+
+
+def project_pull_request(repo, pr, evidence):
+    if (not public_repository(repo, evidence.get("public_repository"))
+            or not public_repository(repo, (pr.get("base") or {}).get("repo"))):
+        return None
+    if pr.get("state") != "open" and not pr.get("merged_at"):
+        return None
+    evidence = {**evidence, "number": pr["number"]}
+    graph = graph_pr(repo, pr, evidence.get("graphql"))
+    at = evidence.get("graphql_at")
+    decision = graph.get("reviewDecision")
+    approval = observation(decision if decision in DECISIONS else None, GQL_DOC + "pullrequest", at)
+    ci_state = None
+    for node in (graph.get("commits") or {}).get("nodes", []):
+        commit = node.get("commit") or {}
+        if commit.get("oid") == pr["head"]["sha"]:
+            ci_state = (commit.get("statusCheckRollup") or {}).get("state")
+    ci = observation(ci_state if ci_state in CI_STATES else None, GQL_DOC + "statuscheckrollup", at)
+    queue = queue_observation(repo, pr, graph, at)
+    hold = any(label.get("name", "").lower() in ("hold", "on-hold") for label in pr.get("labels", []))
+    lane = "review"
+    if approval["value"] == "APPROVED":
+        lane = "waiting"
+    if queue["value"] and queue["value"]["member"]:
+        lane = "queued"
+    if pr.get("draft"):
+        lane = "draft"
+    if hold:
+        lane = "hold"
+    if pr.get("merged_at"):
+        lane = "merged"
+    policy = {kind: policy_observation(repo, pr["base"]["ref"], evidence, kind)
+              for kind in ("rules", "classic")}
+    owners = owner_groups(repo, pr, evidence, policy)
+    actions = {
+        "draft": "Finish work and mark ready for review.",
+        "review": "Resolve requested changes or obtain review; verify unknown approval rules.",
+        "hold": "Resolve the public hold label before proceeding.",
+        "waiting": "Check CI and queue eligibility; native approval is observed.",
+        "queued": "Await the repository/base queue; watch entry checks.",
+        "merged": "Merged within the selected recent-merge window.",
+    }
+    if lane == "waiting" and ci["value"] in ("FAILURE", "ERROR"):
+        actions[lane] = "Repair failing head checks, then verify queue eligibility."
+    return {
+        "repository": repo, "visibility": "public", "number": pr["number"],
+        "title": pr["title"], "url": f"https://github.com/{repo}/pull/{pr['number']}",
+        "base": pr["base"]["ref"], "head_sha": pr["head"]["sha"],
+        "updated_at": pr["updated_at"], "merged_at": pr.get("merged_at"),
+        "observed_at": evidence.get("pr_at", at), "lane": lane, "hold": hold,
+        "next_action": actions[lane], "approval": approval, "ci": ci, "queue": queue,
+        "review_requests": review_requests(repo, evidence, graph),
+        "represented_teams": represented_teams(evidence), "owner_groups": owners,
+        "policy": policy,
+        "required_group_status": "verified" if any(g["requirement"] == "verified" for g in owners["value"] or []) else "not_verified",
+    }
+
+
+def validate_snapshot(snapshot, *, allow_fixture=False):
+    schema = json.loads(SCHEMA_PATH.read_text())
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    if next(validator.iter_errors(snapshot), None) is not None:
+        raise ValueError("Invalid public Storage kanban projection")
+    if snapshot["mode"] == "fixture" and not allow_fixture:
+        raise ValueError("Fixture projection requires explicit acknowledgment")
+    if snapshot["recent_merges"]["since"] > snapshot["recent_merges"]["until"]:
+        raise ValueError("Invalid recent-merge window")
+    seen = set()
+    for card in snapshot["cards"]:
+        key = (card["repository"], card["number"])
+        if key in seen or card["repository"] not in snapshot["scope"]["repositories"]:
+            raise ValueError("PR is duplicated or outside the public scope")
+        seen.add(key)
+        if card["url"] != f"https://github.com/{key[0]}/pull/{key[1]}":
+            raise ValueError("PR URL does not match its public identifier")
+        for field in ("approval", "ci", "queue", "review_requests", "represented_teams", "owner_groups"):
+            value = card[field]
+            if (value["status"] == "known") != (value["value"] is not None and value["observed_at"] is not None):
+                raise ValueError("Unavailable observations must not look empty or known")
+        queue = card["queue"]["value"]
+        if queue and (queue["repository"] != card["repository"] or queue["base"] != card["base"]
+                      or (queue["position"] is not None and (not queue["member"] or queue["state"] is None))):
+            raise ValueError("Queue position lacks its exact repository/base evidence")
+        if card["lane"] == "queued" and not (queue and queue["member"]):
+            raise ValueError("Queue lane requires positive membership")
+        if card["lane"] == "waiting" and card["approval"]["value"] != "APPROVED":
+            raise ValueError("Waiting lane requires an observed native approval")
+        if card["lane"] == "merged" and not (card["merged_at"] and snapshot["recent_merges"]["since"] <= card["merged_at"] <= snapshot["recent_merges"]["until"]):
+            raise ValueError("Merged card is outside the explicit window")

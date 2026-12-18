@@ -712,6 +712,9 @@ for scope in ("profile", "email"):
 
 json.dump(realm, sys.stdout)
 PY
+# it contains client secrets — umask alone cannot tighten a pre-existing
+# realm-resolved.json on a re-run, so set the mode explicitly
+chmod 600 realm-resolved.json
 # import via the admin REST API (or `kc.sh import` on the container).
 # The import runs against the master realm, so authenticate as the
 # bootstrap admin created in A.4 — <realm-admin-*> only becomes usable
@@ -1157,7 +1160,7 @@ curl -s --cacert <cluster-ca> -o /dev/null -w '%{http_code}\n' \
 # chain, which -k would skip (from a cluster node: add
 # --resolve <api-route>:443:127.0.0.1)
 
-# Use the osac-admin client secret from §5.2 for tenant administration.
+# Use the osac-admin client secret you chose in §5.3 for tenant administration.
 ADMIN_TOKEN=$(curl --fail-with-body --silent --show-error --cacert /root/kc-ca.pem \
   --data-urlencode 'client_id=osac-admin' \
   --data-urlencode 'client_secret@<path-to-client-secret-file>' \

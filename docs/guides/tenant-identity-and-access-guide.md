@@ -596,8 +596,10 @@ users who need read-only access to supported resources.
 ### Assign a reader role through the API
 
 Use the RoleBinding request and create/get workflow shown in [Flow 6](#flow-6--rolebinding-tenant-admin).
-Set `spec.role.name` to `tenant-reader` or `cloud-provider-reader`, and set
-`spec.users` to the OSAC User IDs.
+Set `metadata.name` to a new name, such as `tenant-reader-binding`; creating a
+binding that reuses Flow 6's `tenant-admin-binding` name fails when that binding
+already exists. Set `spec.role.name` to `tenant-reader` or `cloud-provider-reader`,
+and set `spec.users` to the OSAC User IDs.
 
 ### What a reader role allows
 
@@ -626,7 +628,9 @@ remain additive, so they may allow operations beyond the reader role's grants.
 The next API request uses the saved binding. From the reader's existing session,
 use a [REST access review](self-subject-access-review-guide.md#check-cluster-creation-permission)
 in the binding's tenant to check that `Clusters/List` is allowed and
-`Clusters/Create` is denied.
+`Clusters/Create` is denied. Use a user whose only grant is the reader role for
+this check; grants are additive, so a user who also holds a write-granting role
+or admin grant still sees `Clusters/Create` allowed.
 Removing the last binding in that tenant restores ordinary `tenant-user`
 permissions, including writes allowed by that Role.
 

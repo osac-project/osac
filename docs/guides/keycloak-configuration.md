@@ -276,6 +276,16 @@ Keycloak administration.
 
 ### Upgrade (Helm)
 
+`helm upgrade` resets any key missing from the values file to the chart
+default, including values that install passed with `--set`. Before upgrading,
+confirm that `my-infra-values.yaml` carries the installed values — check them
+with `helm get values osac-infra -n osac-infra` — and preserve the Keycloak
+keys listed in the
+[Helm deployment guide](installation/helm-deployment-guide.md#phase-1b-install-shared-infrastructure):
+`keycloak.hostname`, `keycloak.route.publicIngress`, `keycloak.route.hostname`,
+`keycloak.uiUrl`, and `bundledVault.keycloakIssuerUrl`. Losing them changes the
+Keycloak issuer URL and interrupts sign-in.
+
 ```bash
 # Run from osac-installer/ with your infrastructure values file.
 helm upgrade osac-infra charts/osac-infra/ -f my-infra-values.yaml -n osac-infra
@@ -386,7 +396,7 @@ for your environment:
 
 ```bash
 # Import using a Keycloak administrator token.
-curl --fail-with-body --silent --show-error -X POST \
+curl --fail-with-body --silent --show-error --cacert <kc-ca.pem> -X POST \
   "https://your-keycloak.example.com/admin/realms" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \

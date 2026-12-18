@@ -14,13 +14,19 @@ RoleBinding in `system`.
 
 Sign in with the bundled OSAC realm administrator and run
 `osac get users --tenant system`. On the first API request, Fulfillment creates
-the User and its `bootstrap-admin-<user-id>` RoleBinding. See the
+the User and its `bootstrap-admin-<user-id>` RoleBinding when the token
+qualifies: a human (non-client, non-service-account) JWT from the configured
+bootstrap issuer whose groups include `admins` and whose audiences include
+`osac-api`. A first request with a token that fails any of these checks creates
+the User without the binding, and bootstrap is not retried on later requests.
+See the
 [issuer configuration](../../../fulfillment-service/docs/AUTH.md#6-trusted-token-issuers)
 for deployments that trust multiple issuers.
 
-If the Fulfillment User already exists, an authorized administrator must create
-the binding explicitly. To revoke bootstrap access, delete the binding in
-`system` and remove the user's `admins` membership to end bootstrap eligibility.
+If the Fulfillment User already exists, or bootstrap was skipped, an authorized
+administrator must create the binding explicitly. To revoke bootstrap access,
+delete the binding in `system` and remove the user's `admins` membership to end
+bootstrap eligibility.
 
 ## Prerequisites
 

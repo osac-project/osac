@@ -38,8 +38,12 @@ NODE_PATH="$PWD/.artifacts/storage-kanban-browser/node_modules" \
 Dependencies are for tests only. Once installed, the browser checks use only
 fictional local files and block HTTP requests. They cover all three modes,
 case-insensitive choices, overlapping roles, team exclusion, unknown/partial/
-empty data, keyboard navigation, visible counts, unchanged queue evidence,
-Everyone restoration, desktop/mobile accessibility and the no-script fallback.
+empty data, native radio-chip selection and keyboard focus, visible counts,
+unchanged queue evidence, and Everyone restoration. They check desktop and
+320/390px mobile layouts, touch interaction, accessibility and the no-script
+fallback. An 83-user synthetic variant tests a long list and maximum-length
+login, local search, keyboard navigation past nonmatching choices, and clearing
+search without changing the selected user or work mode.
 Set `KANBAN_TEST_OUTPUT` to a separate preview directory to save screenshots.
 The test creates temporary fixture files and removes them when it finishes.
 
@@ -59,9 +63,10 @@ python3 -c 'import json,sys; from pathlib import Path; Path(sys.argv[1]).write_t
 
 Open `.artifacts/storage-kanban-fixture/storage-pr-kanban/index.html` directly.
 The fixture identifies every observation as fictional, disables example PR
-links, and displays all cards without scripts or external assets. Its optional
-user filter is bundled inline with an exact CSP hash; it makes no requests and
-stores no preferences. The output package has
+links, and displays all cards without scripts or external assets. The script
+for its user and work-mode chips is bundled inline with an exact CSP hash.
+Search for long user lists runs locally; it makes no requests and stores no
+preferences. The output package has
 `index.html`, `data.json` and `schema.json`. The source template itself contains
 only unavailable states until assembly.
 

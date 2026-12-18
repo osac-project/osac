@@ -15,12 +15,24 @@ only by the pilot assembler.
 
 ## Filter to your work
 
-The **GitHub user** selector defaults to **Everyone**, which restores every
-collected card in every mode. **Authored PRs** matches the actual public PR
-author. **Direct review requests** matches only outstanding individual requests;
+The **GitHub user** chip group defaults to **Everyone**, which restores every
+collected card in every mode. **Work shown** defaults to **Both**.
+**Authored PRs** matches the actual public PR author. **Direct review requests**
+matches only outstanding individual requests;
 team requests, assignees, candidate owners and past reviewers do not establish
 matches. **Both** includes either role, once per card. Login matching and choices
-are case-insensitive. The controls use native keyboard-accessible selectors.
+are case-insensitive. Each group uses native single-select radio chips: Tab
+enters at the selected chip, arrow keys change the selection, and Tab leaves
+the group. The radio indicator and bold label mark the selection; an outline
+marks keyboard focus. The full chip is a touch target.
+
+With more than 12 users, a local **Find a GitHub user** search and a scrollable
+chip area keep the controls compact. All choices remain browsable; search
+matches logins case-insensitively, with an optional leading `@`. It narrows
+only the choices, not the board. Everyone and the selected user remain
+available even when they do not match the search. **Clear search** restores
+all choices without changing the selected user or work mode. Choose
+**Everyone** to restore all collected cards, including while searching.
 
 Choices come only from author and individual-request observations on these
 cards. The author login is projected from the public PR data already fetched,

@@ -138,11 +138,23 @@ def render_snapshot(snapshot, *, allow_fixture=False):
         empty = 'No PRs observed in this lane.' if complete else 'No cards available; collection is incomplete.'
         empty_html = f'<p class="empty" data-unfiltered="{e(empty)}"{" hidden" if count else ""}>{empty}</p>'
         board.append(f'<section class="lane" id="lane-{key}" data-lane="{key}" aria-labelledby="title-{key}"><div class="lane-header"><div class="lane-title"><h3 id="title-{key}">{e(title)}</h3><span class="count" aria-label="{count} observed cards">{count}</span></div><p>{note}</p></div>{cards}{empty_html}</section>')
-    controls = '''<section class="work-filter" id="work-filter" aria-label="Filter to your work" hidden>
-      <fieldset><legend>Filter to your work</legend><div class="filter-fields">
-        <div class="filter-field"><label for="github-user">GitHub user</label><select id="github-user" aria-describedby="filter-help"><option value="">Everyone</option></select></div>
-        <div class="filter-field"><label for="work-mode">Work shown</label><select id="work-mode" aria-describedby="filter-help"><option value="authored">Authored PRs</option><option value="review">Direct review requests</option><option value="both" selected>Both</option></select></div>
-      </div><p class="filter-help" id="filter-help">Filter only the collected scope; no additional PRs are fetched. Both includes authored PRs or outstanding individual review requests, once per card. Team requests never identify individuals. Everyone shows all collected cards in every mode.</p></fieldset>
+    controls = '''<section class="work-filter" id="work-filter" aria-labelledby="filter-title" hidden>
+      <h2 id="filter-title">Filter to your work</h2><div class="filter-fields">
+        <fieldset class="filter-field" id="github-user" aria-describedby="filter-help"><legend>GitHub user</legend>
+          <div class="user-search" id="user-search" hidden>
+            <label for="user-search-query">Find a GitHub user</label>
+            <div class="search-controls"><input type="search" id="user-search-query" autocomplete="off" autocapitalize="none" spellcheck="false" aria-controls="github-user-choices" aria-describedby="user-search-help"><button type="button" id="user-search-clear">Clear search</button></div>
+            <p class="filter-help" id="user-search-help">Search these choices only. Everyone and your selected user stay available. Clear search to browse all users.</p>
+            <p class="choice-summary" id="user-choice-summary" role="status" aria-live="polite"></p>
+          </div><div class="filter-chips" id="github-user-choices">
+          <label class="filter-chip"><input type="radio" name="github-user" value="" checked><span>Everyone</span></label>
+        </div></fieldset>
+        <fieldset class="filter-field" id="work-mode" aria-describedby="filter-help"><legend>Work shown</legend><div class="filter-chips">
+          <label class="filter-chip"><input type="radio" name="work-mode" value="authored"><span>Authored PRs</span></label>
+          <label class="filter-chip"><input type="radio" name="work-mode" value="review"><span>Direct review requests</span></label>
+          <label class="filter-chip"><input type="radio" name="work-mode" value="both" checked><span>Both</span></label>
+        </div></fieldset>
+      </div><p class="filter-help" id="filter-help">Filter only the collected scope; no additional PRs are fetched. Both includes authored PRs or outstanding individual review requests, once per card. Team requests never identify individuals. Everyone shows all collected cards in every mode.</p>
       <div class="filter-feedback" role="status" aria-live="polite" aria-atomic="true"><p class="filter-summary" id="filter-summary"></p><p class="filter-coverage" id="filter-coverage" hidden></p><p class="filter-empty" id="filter-empty" hidden></p></div>
     </section><noscript><p class="board-note">Showing Everyone. Enable JavaScript to filter the cards already in this page.</p></noscript>'''
     incomplete = snapshot["availability"] != "known" or any(snapshot[k]["status"] != "known" for k in ("open_pull_requests", "recent_merges"))

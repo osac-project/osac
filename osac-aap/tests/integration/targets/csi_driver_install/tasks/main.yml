@@ -21,7 +21,9 @@
 # Does NOT require the mock VMS server: this role never talks to a vendor's control
 # plane at all -- it only reads live Service objects' ports (fixtures below) to build
 # DNS-based vendorSockets strings for the csi-driver chart. Vendor controller Services
-# are owned and deployed by the umbrella installer under OSAC-4252.
+# are owned and deployed by the umbrella installer under OSAC-4252. Pure has no such
+# Service (one controller per tenant on the hub), so no fixture exists for it and its
+# controller route is the chart's "none" sentinel.
 - name: "CSI Driver Install - Setup (clean slate)"
   hosts: localhost
   gather_facts: false
@@ -98,20 +100,6 @@
           kind: Service
           metadata:
             name: vast-csi-controller
-            namespace: "{{ csi_driver_install_test_backends_namespace }}"
-          spec:
-            ports:
-              - port: 50051
-                targetPort: 50051
-
-    - name: Create pure-csi-controller Service fixture
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: pure-csi-controller
             namespace: "{{ csi_driver_install_test_backends_namespace }}"
           spec:
             ports:
@@ -383,9 +371,9 @@
           - >-
             ('vast=' in (_driver_release_after_pure.status['values'].controller.vendorControllers | default(''))) or
             ('vast=' in (_driver_release_after_pure.status['values'].controller.vendorSockets | default('')))
-          - >-
-            ('pure=' in (_driver_release_after_pure.status['values'].controller.vendorControllers | default(''))) or
-            ('pure=' in (_driver_release_after_pure.status['values'].controller.vendorSockets | default('')))
+          # Pure has no shared guest-side controller Service: a product route
+          # must render the no-op sentinel instead of a dead DNS endpoint.
+          - "'pure=none' in _driver_release_after_pure.status['values'].controller.vendorControllers"
           - "'vast=/var/lib/kubelet/plugins/csi.vast.vastdata.com/csi.sock' in _driver_release_after_pure.status['values'].node.vendorSockets"
           - >-
             'pure=/var/lib/kubelet/plugins/csi.pure.purestorage.com/csi.sock' in

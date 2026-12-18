@@ -64,14 +64,8 @@ vast:
     # does not call the controller. Block attach credentials are OSAC-3278's.
     credentialsSecret: ""
 
+# Pure runs one controller per tenant (AAP renders pure-csi-<hash> from
+# pure_storage_controller_image), so this chart owns only the ClusterRole
+# those controllers bind to.
 pure:
   enabled: false
-  image:
-    repository: docker.io/portworx/px-pure-csi-driver
-    tag: "26.2.2"
-  service:
-    port: 50051
-  config:
-    credentialsSecret: ""
-    clusterUuid: ""
-    nodePluginNamespace: ""

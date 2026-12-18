@@ -153,7 +153,7 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
             "nfs_policy": "fixture-nfs-policy", "realm_name": "fixture-realm",
         }
         objects.append({
-            "kind": "Secret", "metadata": {"name": "pure-tenant-config-fstype-test-fixture", "namespace": "osac-system"},
+            "kind": "Secret", "metadata": {"name": "pure-tenant-config-fstype-test", "namespace": "osac-system"},
             "data": {key: base64.b64encode(value.encode()).decode() for key, value in realm.items()},
         })
     if case.role in ("pure_storage", "osac_csi_storage"):

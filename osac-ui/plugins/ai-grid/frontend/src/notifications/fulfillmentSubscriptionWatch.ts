@@ -7,7 +7,11 @@ import {
   SubscriptionsGetResponseSchema,
   type SubscriptionsGetResponse,
 } from '../gen/ai_grid/v1/subscriptions_service_pb';
-import { readyConditionOf } from '../pages/subscriptions/subscriptionText';
+import {
+  readyConditionOf,
+  subscriptionPhaseOf,
+  SUBSCRIPTION_SAVED_TO_GIT,
+} from '../pages/subscriptions/subscriptionText';
 import { fulfillmentSubscriptionFields, holdsSent, type WriteFields } from './writeFields';
 import { READBACK_MS, READY_MS, type SubscriptionStatusView } from './writeWatches';
 import type { NotifyInput } from './useNotifications';
@@ -27,7 +31,7 @@ type PublicSubscriptionStatus = SubscriptionStatusView & {
 };
 
 const delivery = ({ object, authPolicies, modelRegistrations }: SubscriptionsGetResponse) => ({
-  phase: object?.status?.phase ?? '',
+  phase: (object && subscriptionPhaseOf(object)) ?? '',
   message: readyConditionOf(object?.status?.conditions).statusMessage,
   policies: authPolicies.map((policy) => ({
     id: policy.id,
@@ -235,6 +239,12 @@ export const evaluateFulfillmentSubscription = async (
   }
   if (expired) {
     return finished(unverifiedSubscriptionNotice(target, 'Fulfillment did not report active access.'));
+  }
+  if (answer.phase === SUBSCRIPTION_SAVED_TO_GIT) {
+    return {
+      kind: 'wait',
+      notice: notice(target, `Subscription ${target.name} saved to Git`, 'info', answer.message),
+    };
   }
   return {
     kind: 'wait',

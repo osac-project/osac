@@ -23,6 +23,7 @@ import { DESCRIPTION, type ModelView } from '../models/modelView';
 
 /** The backend's Ready condition reason for a status git mode doesn't read from the clusters. */
 const REASON_SAVED_TO_GIT = 'SavedToGit';
+export const SUBSCRIPTION_SAVED_TO_GIT = 'Saved to Git';
 
 /** An object's description annotation; empty without one. */
 export const descriptionOf = (object: { metadata?: Metadata }): string =>
@@ -105,6 +106,14 @@ export const readyConditionOf = (conditions: Condition[] | undefined): Condition
   return ready ? { reason: ready.reason, statusMessage: ready.message } : {};
 };
 
+/** Fulfillment may report Active with a Ready reason that confirms Git persistence only. */
+export const subscriptionPhaseOf = ({ status }: Subscription): string | undefined => {
+  const phase = status?.phase;
+  return (!phase || phase === PhaseStatus.ACTIVE) && readyConditionOf(status?.conditions).reason === REASON_SAVED_TO_GIT
+    ? SUBSCRIPTION_SAVED_TO_GIT
+    : phase;
+};
+
 /** The model a ref names, by the backend's join (SubscriptionModelRef.model_id); none it couldn't join. */
 export const modelForRef = (models: ModelView[], ref: SubscriptionModelRef): ModelView | undefined =>
   ref.modelId ? models.find((m) => m.id === ref.modelId) : undefined;
@@ -150,7 +159,7 @@ export const toTokenLimits = (limits: TokenRateLimit[]): TokenLimit[] =>
  * (phaseLabelUtils.tsx), so Pending, and no phase before a cluster reports, make the pages poll sooner.
  */
 export const isUnsettledSubscription = (subscription: Subscription): boolean =>
-  normalizePhase(subscription.status?.phase) !== PhaseStatus.ACTIVE;
+  normalizePhase(subscriptionPhaseOf(subscription)) !== PhaseStatus.ACTIVE;
 
 /** A model registration's status that is still changing. Not found is left out: a deleted model stays so. */
 const unsettledRegistrations: ReadonlySet<string> = new Set([PhaseStatus.PENDING, PhaseStatus.UNKNOWN, 'Saved to Git']);
@@ -169,7 +178,7 @@ export const isUnsettledSubscriptionInfo = (info: SubscriptionsGetResponse): boo
  */
 export const changingSubscriptionOf = (subscription: Subscription): string | undefined =>
   isUnsettledSubscription(subscription)
-    ? `${subscription.id} ${normalizePhase(subscription.status?.phase)}`
+    ? `${subscription.id} ${normalizePhase(subscriptionPhaseOf(subscription))}`
     : undefined;
 
 /**
@@ -180,7 +189,7 @@ export const changingSubscriptionInfoOf = (info: SubscriptionsGetResponse): stri
   info.object && isUnsettledSubscriptionInfo(info)
     ? [
         info.object.id,
-        normalizePhase(info.object.status?.phase),
+        normalizePhase(subscriptionPhaseOf(info.object)),
         ...modelRefsOf(info.object).map(
           (ref) => `${refKey(ref)}=${registrationStatusOf(info.modelRegistrations, ref).status}`,
         ),

@@ -137,6 +137,31 @@ it('switches a pending subscription to active after reload when its model regist
   expect(requests.some((request) => request.startsWith(providerService))).toBe(false);
 });
 
+it('continues watching after Fulfillment confirms Git persistence without live observations', async () => {
+  setup({
+    answer: () =>
+      Response.json({
+        object: {
+          ...object,
+          status: {
+            phase: 'Active',
+            conditions: [
+              { type: 'Ready', status: 'CONDITION_STATUS_TRUE', reason: 'SavedToGit' },
+              { type: 'Mirrored', status: 'CONDITION_STATUS_FALSE', reason: 'ObservationsUnavailable' },
+            ],
+          },
+        },
+        authPolicies: [{ id: 'research-policy' }],
+        modelRegistrations: [{ name: 'granite', namespace: 'maas' }],
+      }),
+  });
+  expect(await screen.findByText('Subscription research saved to Git')).toBeVisible();
+  expect(screen.queryByText('Subscription research is active')).not.toBeInTheDocument();
+  expect(JSON.parse(sessionStorage.getItem(watchesKey(owner)) ?? '[]')).toEqual([
+    expect.objectContaining({ stage: 'ready' }),
+  ]);
+});
+
 it('reconciles a lost edit against advanced matching fields and reports a new access observation', async () => {
   const reads = setup({
     op: 'update',

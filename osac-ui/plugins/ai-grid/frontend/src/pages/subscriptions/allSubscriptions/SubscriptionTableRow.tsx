@@ -24,6 +24,7 @@ import {
   isDeleting,
   modelRefsOf,
   readyConditionOf,
+  subscriptionPhaseOf,
   type OrganizationRef,
 } from '../subscriptionText';
 import { OrganizationName } from '../OrganizationName';
@@ -129,7 +130,11 @@ export const SubscriptionTableRow: React.FC<Props> = ({
           <OrganizationName organization={organization} />
         </Td>
         <Td dataLabel={columns[2].label}>
-          <PhaseLabel phase={subscription.status?.phase} statusMessage={ready.statusMessage} reason={ready.reason} />
+          <PhaseLabel
+            phase={subscriptionPhaseOf(subscription)}
+            statusMessage={ready.statusMessage}
+            reason={ready.reason}
+          />
         </Td>
         {expandCell('groups', 3, groups.length)}
         {expandCell('models', 4, modelRefs.length)}

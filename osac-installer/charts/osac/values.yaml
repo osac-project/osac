@@ -37,6 +37,12 @@ global:
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
   eventTopicPrefix: "osac.events."
+  # Prefix fulfillment prepends to a tenant name for lifecycle notification
+  # CloudEvent topics (osac.notifications.acme by default). The fulfillment
+  # KafkaUser ACLs for notification produce use the same value. Include the
+  # trailing dot. Only empty or osac.notifications. until the consumer accepts
+  # a custom prefix (discovery is hard-coded to osac.notifications.).
+  notificationTopicPrefix: "osac.notifications."
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically

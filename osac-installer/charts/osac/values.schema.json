@@ -273,6 +273,12 @@
             }
           ]
         },
+        "notificationTopicPrefix": {
+          "type": "string",
+          "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
+          "default": "osac.notifications.",
+          "enum": ["", "osac.notifications."]
+        },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
         }

@@ -102,9 +102,7 @@ def test_get_storage_class_for_tier_and_datavolume_support_tenant_and_vm_namespa
     ) in calls
 
 
-def test_get_storage_class_for_tier_fallback_uses_target_tenant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_storage_class_for_tier_fallback_uses_target_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, ...]] = []
 
     def fake_run(*args: str, **_kwargs: object) -> str:
@@ -117,10 +115,7 @@ def test_get_storage_class_for_tier_fallback_uses_target_tenant(
                     {
                         "metadata": {
                             "name": "shared-gold-sc",
-                            "labels": {
-                                "osac.openshift.io/storage-tier": "gold",
-                                "osac.openshift.io/tenant": "shared",
-                            },
+                            "labels": {"osac.openshift.io/storage-tier": "gold", "osac.openshift.io/tenant": "shared"},
                         }
                     },
                     {
@@ -150,9 +145,7 @@ def test_get_storage_class_for_tier_fallback_uses_target_tenant(
     hub_client = K8sClient(namespace="osac-devel", kubeconfig="/tmp/hub-kubeconfig")
     virt_client = K8sClient(namespace="osac-devel", kubeconfig="/tmp/virt-kubeconfig")
     assert (
-        hub_client.get_storage_class_for_tier(
-            tier_name="gold", tenant_name="tenant1", storage_class_client=virt_client
-        )
+        hub_client.get_storage_class_for_tier(tier_name="gold", tenant_name="tenant1", storage_class_client=virt_client)
         == "tenant-gold-sc"
     )
     assert (

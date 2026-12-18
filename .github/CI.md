@@ -48,6 +48,18 @@ that, which can take a few minutes, without holding the queue. Only the first fa
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
+### A queued pull request that conflicts with an entry ahead of it
+
+GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
+When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
+workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead is
+reported in the job summary (`queue-conflict: report`, today) or, with `remove`, the pull request is taken out of the queue,
+its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and the `Merge queue`
+row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns on again once the
+new commit is approved. A conflict with the base branch alone is GitHub's to report, and an entry ahead that does not merge
+on its own is not blamed.
+
 ## Optional: full regression tests on a pull request
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and

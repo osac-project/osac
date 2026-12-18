@@ -935,8 +935,7 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
   - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
     is_container_group: true
     pod_spec_override: "{{ lookup('ansible.builtin.template', 'cluster-fulfillment-ig.j2') }}"
-  # For config-as-code job template, we expect the configuration and the
-  # credentials to be passed in (prefix)-config-as-code-ig secret
+  # Scheduled configuration reads the same NICo inputs as Helm bootstrap.
   - name: "{{ aap_prefix }}-config-as-code-ig"
     is_container_group: true
     pod_spec_override: |
@@ -968,6 +967,9 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
             envFrom:
               - secretRef:
                   name: "{{ aap_config_as_code_secret_name }}"
+                  optional: true
+              - secretRef:
+                  name: "{{ aap_nico_credentials_secret_name }}"
                   optional: true
             env:
               - name: NAMESPACE

@@ -142,7 +142,7 @@ def test_omits_nico_credential_and_attachments_when_disabled(controller_config, 
     assert by_name["test-prefix-delete-bare-metal-instance"]["credentials"] == []
 
 
-def test_bootstrap_job_reads_the_nico_secret_in_both_controllers():
+def test_bootstrap_and_scheduled_configuration_read_the_nico_secret(controller_config, monkeypatch):
     chart_path = Path(__file__).resolve().parents[2] / "charts/aap"
     result = subprocess.run(
         [
@@ -152,6 +152,8 @@ def test_bootstrap_job_reads_the_nico_secret_in_both_controllers():
             str(chart_path),
             "--show-only",
             "templates/bootstrap-job.yaml",
+            "--show-only",
+            "templates/config-as-code-secret.yaml",
             "--set",
             "configAsCode.nicoCredentialsSecretName=custom-nico-credentials",
         ],
@@ -160,11 +162,9 @@ def test_bootstrap_job_reads_the_nico_secret_in_both_controllers():
         text=True,
         timeout=300,
     )
-    job = next(
-        document
-        for document in yaml.safe_load_all(result.stdout)
-        if document["kind"] == "Job"
-    )
+    documents = list(yaml.safe_load_all(result.stdout))
+    job = next(document for document in documents if document["kind"] == "Job")
+    config_secret = next(document for document in documents if document["kind"] == "Secret")
     expected_secret = {
         "secretRef": {
             "name": "custom-nico-credentials",
@@ -186,3 +186,16 @@ def test_bootstrap_job_reads_the_nico_secret_in_both_controllers():
 
     assert expected_secret in containers["bootstrap"]["envFrom"]
     assert expected_secret in containers["bootstrap-state"]["envFrom"]
+
+    for name, value in config_secret["stringData"].items():
+        monkeypatch.setenv(name, value)
+    config_group = next(
+        group
+        for group in controller_config.available_variables["controller_instance_groups"]
+        if group["name"] == "{{ aap_prefix }}-config-as-code-ig"
+    )
+    pod = yaml.safe_load(controller_config.template(config_group["pod_spec_override"]))
+    assert pod["spec"]["containers"][0]["envFrom"] == [
+        {"secretRef": {"name": config_secret["metadata"]["name"], "optional": True}},
+        expected_secret,
+    ]

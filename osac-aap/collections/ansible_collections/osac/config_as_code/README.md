@@ -371,8 +371,8 @@ AAP credential and launch a fresh job to use the new credential file.
 
 When `global.services.bmaas.enabled` and `bmf.nico.enabled` are true, the OSAC
 chart renders the `aap-nico-credentials` Secret from the same `bmf.nico`
-settings the Bare Metal Fulfillment operator uses. AAP bootstrap reads that
-Secret and registers the `aap_prefix-nico` credential. The
+settings the Bare Metal Fulfillment operator uses. AAP bootstrap and scheduled
+configuration read that Secret and reconcile the `aap_prefix-nico` credential. The
 `aap_prefix` value comes from `AAP_PREFIX`; when that is unset, it uses
 `AAP_ORGANIZATION_NAME`, which defaults to `osac`. The credential is attached
 to `aap_prefix-create-bare-metal-instance` and

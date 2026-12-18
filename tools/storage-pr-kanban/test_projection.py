@@ -1,6 +1,7 @@
 """Contracts for public, uncertainty-preserving PR projections."""
 
 import json
+from copy import deepcopy
 import unittest
 
 from projection import project_pull_request
@@ -61,6 +62,78 @@ class ProjectionTest(unittest.TestCase):
         card = self.project(proof=evidence(graphql=graph(headRefOid="c" * 40)))
         for key in ["approval", "ci", "queue"]:
             self.assertEqual(card[key]["status"], "unavailable")
+
+    def test_malformed_graphql_wrappers_preserve_the_public_card(self):
+        for gql in ([], "unavailable", {"repository": []}, {"repository": "unavailable"},
+                    {"repository": {"nameWithOwner": REPO, "visibility": "PUBLIC", "pullRequest": []}},
+                    {"repository": {"nameWithOwner": REPO, "visibility": "PUBLIC", "pullRequest": "unavailable"}}):
+            with self.subTest(graphql=gql):
+                card = self.project(proof=evidence(graphql=gql))
+                self.assertEqual(card["number"], 701)
+                self.assertEqual(card["review_requests"]["value"], [])
+                for key in ("approval", "ci", "queue"):
+                    self.assertEqual(card[key]["status"], "unavailable")
+
+    def test_malformed_commit_enrichment_preserves_other_observations(self):
+        for commits in (None, [], "unavailable", {"nodes": None}, {"nodes": [None]},
+                        {"nodes": [{"commit": None}]}, {"nodes": [{"commit": []}]},
+                        {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": []}}]},
+                        {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"state": {}}}}]}):
+            with self.subTest(commits=commits):
+                gql = queued()
+                gql["repository"]["pullRequest"]["commits"] = commits
+                card = self.project(proof=evidence(graphql=gql))
+                self.assertEqual(card["ci"]["status"], "unavailable")
+                self.assertEqual(card["approval"]["value"], "APPROVED")
+                self.assertEqual(card["queue"]["value"]["position"], 2)
+                self.assertEqual(card["queue"]["observed_at"], AT)
+
+    def test_malformed_review_decision_does_not_discard_valid_ci_and_queue(self):
+        for decision in ([], {}, False):
+            gql = queued()
+            gql["repository"]["pullRequest"]["reviewDecision"] = decision
+            card = self.project(proof=evidence(graphql=gql))
+            self.assertEqual(card["approval"]["status"], "unavailable")
+            self.assertEqual(card["ci"]["value"], "SUCCESS")
+            self.assertEqual(card["queue"]["value"]["position"], 2)
+
+    def test_malformed_queue_details_preserve_membership_without_rank(self):
+        baseline = queued()["repository"]["pullRequest"]["mergeQueueEntry"]
+        entries = [None, [], "unavailable"]
+        for field, value in (("pullRequest", []), ("pullRequest", {"repository": []}),
+                             ("mergeQueue", []), ("mergeQueue", {"repository": []}),
+                             ("state", []), ("state", {})):
+            entry = deepcopy(baseline)
+            entry[field] = value
+            entries.append(entry)
+        for entry in entries:
+            with self.subTest(entry=entry):
+                gql = queued()
+                gql["repository"]["pullRequest"]["mergeQueueEntry"] = entry
+                card = self.project(proof=evidence(graphql=gql))
+                self.assertEqual(card["lane"], "queued")
+                self.assertEqual(card["queue"]["status"], "known")
+                self.assertTrue(card["queue"]["value"]["member"])
+                self.assertIsNone(card["queue"]["value"]["position"])
+                self.assertEqual(card["queue"]["observed_at"], AT)
+
+    def test_malformed_request_origin_does_not_erase_public_requests(self):
+        requests = {"users": [{"login": "fixture-reviewer"}], "teams": [{"slug": "wg-storage"}]}
+        for info in (None, [], "unavailable"):
+            gql = graph(reviewRequests={"pageInfo": info, "nodes": [
+                {"requestedReviewer": team("wg-storage"), "asCodeOwner": True},
+            ]})
+            card = self.project(proof=evidence(graphql=gql, requests=requests))
+            self.assertEqual(card["review_requests"]["status"], "known")
+            self.assertEqual(len(card["review_requests"]["value"]), 2)
+            self.assertTrue(all(r["as_code_owner"] is None for r in card["review_requests"]["value"]))
+        for organization in (None, [], "unavailable"):
+            reviewer = team("wg-storage")
+            reviewer["organization"] = organization
+            gql = graph(reviewRequests=connection([{"requestedReviewer": reviewer, "asCodeOwner": True}]))
+            card = self.project(proof=evidence(graphql=gql, requests=requests))
+            self.assertEqual(len(card["review_requests"]["value"]), 2)
+            self.assertIsNone(card["review_requests"]["value"][1]["as_code_owner"])
 
     def test_ci_runs_do_not_establish_queue_membership_or_approval(self):
         gql = graph(reviewDecision=None)
@@ -212,6 +285,54 @@ class ProjectionTest(unittest.TestCase):
         for proof in [evidence(files=None), evidence(files=[]), evidence(codeowners=None),
                       evidence(codeowners={"text": "[ab] @example-storage/wg-storage", "path": "CODEOWNERS", "sha": BASE})]:
             self.assertEqual(self.project(proof=proof)["owner_groups"]["status"], "unavailable")
+
+    def test_file_evidence_without_matching_revision_cannot_establish_owners(self):
+        for revision in (None, {}, {"head_sha": "c" * 40, "base_sha": BASE}):
+            card = self.project(proof=evidence(files_revision=revision))
+            self.assertEqual(card["owner_groups"]["status"], "unavailable")
+            self.assertIsNone(card["owner_groups"]["value"])
+            self.assertEqual(card["required_group_status"], "not_verified")
+
+    def test_malformed_rules_policy_is_unavailable_without_erasing_classic(self):
+        classic = {"required_pull_request_reviews": {
+            "require_code_owner_reviews": True, "required_approving_review_count": 1},
+            "required_status_checks": {"contexts": []}}
+        for rule in ({"type": "required_status_checks", "parameters": None},
+                     {"type": "required_status_checks", "parameters": []},
+                     {"type": "required_status_checks", "parameters": {}},
+                     {"type": "required_status_checks", "parameters": {"required_status_checks": None}},
+                     {"type": "required_status_checks", "parameters": {"required_status_checks": [None]}},
+                     {"type": "pull_request", "parameters": {"require_code_owner_review": True,
+                                                               "required_approving_review_count": []}}):
+            with self.subTest(rule=rule):
+                card = self.project(proof=evidence(rules=[rule], classic=classic, classic_at=AT))
+                self.assertEqual(card["policy"]["rules"]["status"], "unavailable")
+                self.assertIsNone(card["policy"]["rules"]["value"])
+                self.assertTrue(card["policy"]["classic"]["value"]["code_owner_review"])
+                self.assertEqual(card["owner_groups"]["value"][0]["requirement"], "verified")
+
+    def test_malformed_classic_policy_is_unavailable_without_erasing_rules(self):
+        rules = [{"type": "pull_request", "parameters": {"require_code_owner_review": True}}]
+        for classic in ({"required_status_checks": {"contexts": None}},
+                        {"required_status_checks": {"contexts": [None]}},
+                        {"required_status_checks": {}},
+                        {"required_status_checks": ["fixture-check"]},
+                        {"required_pull_request_reviews": {"require_code_owner_reviews": True,
+                                                           "required_approving_review_count": -1}}):
+            with self.subTest(classic=classic):
+                card = self.project(proof=evidence(rules=rules, classic=classic, classic_at=AT))
+                self.assertEqual(card["policy"]["classic"]["status"], "unavailable")
+                self.assertIsNone(card["policy"]["classic"]["value"])
+                self.assertTrue(card["policy"]["rules"]["value"]["code_owner_review"])
+
+    def test_explicit_empty_or_disabled_checks_stay_known_empty(self):
+        for classic in ({"required_status_checks": {"contexts": []}}, {"required_status_checks": None}):
+            card = self.project(proof=evidence(
+                classic=classic, classic_at=AT,
+                rules=[{"type": "required_status_checks", "parameters": {"required_status_checks": []}}]))
+            for kind in ("rules", "classic"):
+                self.assertEqual(card["policy"][kind]["status"], "known")
+                self.assertEqual(card["policy"][kind]["value"]["required_checks"], [])
 
     def test_rename_and_malformed_policy_do_not_create_required_groups(self):
         card = self.project(proof=evidence(files=[{"filename": "driver/new.py", "status": "renamed", "previous_filename": "other/old.py"}]))

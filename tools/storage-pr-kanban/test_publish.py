@@ -18,7 +18,7 @@ from collect import load_scope
 from publish import assemble_site, build_live_site, main
 from projection import ROOT, validate_snapshot
 from test_collect import FakeGitHub, NOW, SINCE
-from test_support import REPO, connection, graph, team
+from test_support import REPO, connection, graph, queued, team
 
 FIXTURE = Path(__file__).parent / "fixtures/demo.json"
 
@@ -94,6 +94,51 @@ class AssemblyTest(unittest.TestCase):
         self.assertEqual(data["cards"][0]["queue"]["status"], "unavailable")
         self.assertIn("Queue membership and position unavailable", (self.site / "storage-pr-kanban/index.html").read_text())
         self.assertEqual((self.site / "storage-pr-dashboard/data.json").read_bytes(), before["storage-pr-dashboard/data.json"])
+
+    def test_malformed_enrichment_preserves_verified_cards_through_live_assembly(self):
+        config = Path(self.tmp.name) / "scope.toml"
+        config.write_text(f'repos = ["{REPO}"]\nfilter_authors = ["fixture-contributor"]\n')
+        client = FakeGitHub()
+        public_get = client.get
+
+        def get(endpoint, **kwargs):
+            if endpoint.endswith("/requested_reviewers"):
+                return {"users": [{"login": "fixture-reviewer"}], "teams": []}
+            if "/rules/branches/" in endpoint:
+                return [{"type": "required_status_checks", "parameters": None}]
+            if endpoint.endswith("/protection"):
+                return {"required_status_checks": {"contexts": None}}
+            if "/contents/" in endpoint:
+                return {"encoding": "base64", "content": None}
+            return public_get(endpoint, **kwargs)
+
+        gql = queued()
+        gql["repository"]["pullRequest"].update(
+            reviewDecision=[], commits={"nodes": None}, mergeQueueEntry=[],
+            reviewRequests={"pageInfo": None, "nodes": []})
+        before = self.contents()
+        with patch.object(client, "get", side_effect=get), patch.object(client, "graphql", return_value=gql):
+            build_live_site(self.site, load_scope(config), SINCE, NOW, client=client, clock=lambda: NOW)
+        data = json.loads((self.site / "storage-pr-kanban/data.json").read_text())
+        validate_snapshot(data)
+        self.assertEqual(data["open_pull_requests"], {"status": "known", "count": 1})
+        card = data["cards"][0]
+        self.assertEqual(card["lane"], "queued")
+        self.assertTrue(card["queue"]["value"]["member"])
+        self.assertIsNone(card["queue"]["value"]["position"])
+        for key in ("approval", "ci", "owner_groups"):
+            self.assertEqual(card[key]["status"], "unavailable")
+        for key in ("rules", "classic"):
+            self.assertEqual(card["policy"][key]["status"], "unavailable")
+        self.assertEqual(card["review_requests"]["status"], "known")
+        self.assertEqual(card["review_requests"]["value"], [
+            {"kind": "user", "identifier": "fixture-reviewer", "as_code_owner": None},
+        ])
+        self.assertIn("Position unavailable", (self.site / "storage-pr-kanban/index.html").read_text())
+        for path, content in before.items():
+            if path != "dashboards.json":
+                self.assertEqual((self.site / path).read_bytes(), content)
+        self.assertEqual(json.loads((self.site / "dashboards.json").read_text())[:-1], self.legacy)
 
     def test_truncated_origins_cannot_publish_a_team_identified_as_secret(self):
         config = Path(self.tmp.name) / "scope.toml"

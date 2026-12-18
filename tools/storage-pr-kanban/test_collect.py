@@ -11,12 +11,13 @@ import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from collect import collect_snapshot, load_scope, main
-from github_client import GitHubUnavailable
+from github_client import GitHubClient, GitHubUnavailable
 from projection import validate_snapshot
-from test_support import AT, BASE, REPO, graph, pull
+from test_support import AT, BASE, HEAD, REPO, graph, pull
 
 NOW = datetime(2026, 12, 17, 14, tzinfo=timezone.utc)
 SINCE = datetime(2026, 12, 10, 14, tzinfo=timezone.utc)
@@ -31,7 +32,7 @@ class FakeGitHub:
         self.fail_graphql = False
         self.fail_closed = False
 
-    def get(self, endpoint, *, public=False):
+    def get(self, endpoint, *, public=False, final_check=False):
         self.calls.append((endpoint, public))
         path = urlsplit(endpoint).path
         if path == f"repos/{REPO}":
@@ -148,6 +149,143 @@ class CollectionTest(unittest.TestCase):
         self.assertEqual(result["cards"][0]["queue"]["status"], "unavailable")
         self.assertEqual(result["cards"][0]["review_requests"]["value"], [])
         validate_snapshot(result)
+
+    def test_primary_cards_and_final_visibility_survive_optional_quota_exhaustion(self):
+        backend = self.client
+        backend.open = [pull(number) for number in range(701, 716)]
+        self.client = GitHubClient()
+        requests = []
+
+        def respond(request, timeout):
+            endpoint = request.full_url.removeprefix("https://api.github.com/")
+            requests.append(endpoint)
+            remaining = 60 - len(requests)
+            if remaining < 0:
+                raise HTTPError(request.full_url, 403, "Synthetic quota exhausted", {}, None)
+            path = urlsplit(endpoint).path
+            if path.endswith(("/pulls", "/files", "/reviews")):
+                data = backend.paginate(endpoint, public=True)
+            else:
+                data = backend.get(endpoint, public=True)
+            response = io.BytesIO(json.dumps(data).encode())
+            response.headers = {"X-RateLimit-Remaining": str(remaining)}
+            return response
+
+        with patch.object(self.client.opener, "open", side_effect=respond), patch.object(
+                self.client, "graphql", side_effect=backend.graphql):
+            result = self.snapshot()
+        self.assertEqual(len(result["cards"]), 15)
+        self.assertEqual(result["open_pull_requests"], {"status": "known", "count": 15})
+        self.assertEqual(requests[-1], f"repos/{REPO}")
+        self.assertEqual(requests.count(f"repos/{REPO}"), 2)
+        self.assertLessEqual(len(requests), 60)
+        first_optional = next(i for i, path in enumerate(requests) if path.endswith("/requested_reviewers"))
+        self.assertLess(requests.index(f"repos/{REPO}/pulls/715"), first_optional)
+        self.assertEqual(result["cards"][-1]["review_requests"]["status"], "unavailable")
+        validate_snapshot(result)
+
+    def test_unavailable_final_visibility_still_discards_collected_cards(self):
+        original_get = self.client.get
+        probes = 0
+
+        def get(endpoint, **kwargs):
+            nonlocal probes
+            if endpoint == f"repos/{REPO}":
+                probes += 1
+                if probes == 2:
+                    raise GitHubUnavailable(429)
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=get):
+            data = self.snapshot(include_prs=[f"{REPO}#701"])
+        self.assertEqual(probes, 2)
+        self.assertEqual(data["cards"], [])
+        self.assertEqual(data["scope"]["repositories"], [])
+        self.assertEqual(data["scope"]["included_prs"], [])
+        self.assertEqual(data["availability"], "unavailable")
+
+    def test_changed_file_evidence_requires_matching_public_revision_rechecks(self):
+        original_get = self.client.get
+        for phase in (2, 3):
+            for change in ("head", "base_sha", "base_ref", "count", "unavailable"):
+                with self.subTest(phase=phase, change=change):
+                    reads = 0
+
+                    def get(endpoint, **kwargs):
+                        nonlocal reads
+                        value = original_get(endpoint, **kwargs)
+                        if endpoint == f"repos/{REPO}/pulls/701":
+                            reads += 1
+                            if reads == phase:
+                                if change == "unavailable":
+                                    raise GitHubUnavailable(503)
+                                if change == "head":
+                                    value["head"]["sha"] = "c" * 40
+                                elif change == "base_sha":
+                                    value["base"]["sha"] = "d" * 40
+                                elif change == "base_ref":
+                                    value["base"]["ref"] = "release/1"
+                                else:
+                                    value["changed_files"] = 2
+                        return value
+
+                    with patch.object(self.client, "get", side_effect=get):
+                        card = self.snapshot()["cards"][0]
+                    self.assertEqual(card["head_sha"], HEAD)
+                    self.assertEqual(card["ci"]["value"], "SUCCESS")
+                    self.assertEqual(card["owner_groups"]["status"], "unavailable")
+                    self.assertIsNone(card["owner_groups"]["value"])
+                    self.assertEqual(card["required_group_status"], "not_verified")
+
+    def test_stable_file_revision_retains_owner_evidence(self):
+        card = self.snapshot()["cards"][0]
+        self.assertEqual(card["owner_groups"]["status"], "known")
+        self.assertEqual(card["owner_groups"]["value"][0]["paths"], ["driver/main.py"])
+        self.assertIn(BASE, card["owner_groups"]["value"][0]["source"])
+
+    def test_invalid_codeowners_degrades_without_falling_through_precedence(self):
+        original_get = self.client.get
+        for content in (None, "unavailable", {"encoding": "base64", "content": None},
+                        {"encoding": "base64", "content": "ordinary non-base64 content"}):
+            with self.subTest(content=content):
+                self.client.calls.clear()
+
+                def get(endpoint, **kwargs):
+                    if urlsplit(endpoint).path.endswith("contents/.github/CODEOWNERS"):
+                        return content
+                    return original_get(endpoint, **kwargs)
+
+                with patch.object(self.client, "get", side_effect=get):
+                    result = self.snapshot()
+                self.assertEqual(len(result["cards"]), 1)
+                self.assertEqual(result["cards"][0]["owner_groups"]["status"], "unavailable")
+                self.assertFalse(any("/contents/CODEOWNERS" in endpoint for endpoint, _ in self.client.calls))
+
+    def test_directory_codeowners_candidate_can_use_the_next_file(self):
+        original_get = self.client.get
+        for directory in ([], [{"type": "file", "name": "readme.md"}], {"type": "dir"}):
+            with self.subTest(directory=directory):
+                def get(endpoint, **kwargs):
+                    if urlsplit(endpoint).path.endswith("contents/.github/CODEOWNERS"):
+                        return directory
+                    return original_get(endpoint, **kwargs)
+
+                with patch.object(self.client, "get", side_effect=get):
+                    card = self.snapshot()["cards"][0]
+                self.assertEqual(card["owner_groups"]["status"], "known")
+                self.assertTrue(card["owner_groups"]["value"][0]["source"].endswith("/CODEOWNERS#L1"))
+
+    def test_wrapped_base64_codeowners_remains_supported(self):
+        original_get = self.client.get
+
+        def get(endpoint, **kwargs):
+            if urlsplit(endpoint).path.endswith("contents/.github/CODEOWNERS"):
+                encoded = base64.b64encode(b"* @example-storage/maintainers\n").decode()
+                return {"type": "file", "encoding": "base64", "content": encoded[:20] + "\n" + encoded[20:] + "\n"}
+            return original_get(endpoint, **kwargs)
+
+        with patch.object(self.client, "get", side_effect=get):
+            self.assertEqual(self.snapshot()["cards"][0]["owner_groups"]["status"], "known")
 
     def test_primary_metadata_and_paths_require_independent_public_reads(self):
         self.snapshot()

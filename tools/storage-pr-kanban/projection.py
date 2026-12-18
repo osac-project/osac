@@ -31,15 +31,19 @@ def public_repository(repo, value):
             and value.get("visibility", "public") == "public")
 
 
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
 def complete(connection):
     return (isinstance(connection, dict)
             and isinstance(connection.get("nodes"), list)
-            and connection.get("pageInfo", {}).get("hasNextPage") is False)
+            and mapping(connection.get("pageInfo")).get("hasNextPage") is False)
 
 
 def graph_pr(repo, pr, graph):
-    repository = (graph or {}).get("repository") or {}
-    value = repository.get("pullRequest") or {}
+    repository = mapping(mapping(graph).get("repository"))
+    value = mapping(repository.get("pullRequest"))
     if (repository.get("nameWithOwner") == repo
             and repository.get("visibility") == "PUBLIC"
             and value.get("number") == pr["number"]
@@ -54,17 +58,18 @@ def queue_observation(repo, pr, graph, at):
     if type(graph.get("isInMergeQueue")) is bool:
         value = {"member": graph["isInMergeQueue"], "position": None,
                  "state": None, "repository": repo, "base": pr["base"]["ref"]}
-        entry = graph.get("mergeQueueEntry") or {}
-        target = entry.get("pullRequest") or {}
-        queue_repo = (entry.get("mergeQueue") or {}).get("repository") or {}
+        entry = mapping(graph.get("mergeQueueEntry"))
+        target = mapping(entry.get("pullRequest"))
+        queue_repo = mapping(mapping(entry.get("mergeQueue")).get("repository"))
         matches = (target.get("number") == pr["number"]
                    and target.get("baseRefName") == pr["base"]["ref"]
-                   and (target.get("repository") or {}).get("nameWithOwner") == repo
+                   and mapping(target.get("repository")).get("nameWithOwner") == repo
                    and queue_repo.get("nameWithOwner") == repo)
         if value["member"] and matches:
             position = entry.get("position")
-            if type(position) is int and position > 0 and entry.get("state") in QUEUE_STATES:
-                value.update(position=position, state=entry["state"])
+            state = entry.get("state")
+            if type(position) is int and position > 0 and isinstance(state, str) and state in QUEUE_STATES:
+                value.update(position=position, state=state)
     return observation(value, GQL_DOC + "MergeQueueEntry", at)
 
 
@@ -93,7 +98,11 @@ def review_requests(repo, evidence, graph):
                 if reviewer.get("__typename") == "User":
                     identifier = reviewer.get("login")
                 elif reviewer.get("__typename") == "Team":
-                    identifier = f"{(reviewer.get('organization') or {}).get('login')}/{reviewer.get('slug')}"
+                    organization = mapping(reviewer.get("organization")).get("login")
+                    slug = reviewer.get("slug")
+                    if not isinstance(organization, str) or not isinstance(slug, str):
+                        continue
+                    identifier = f"{organization}/{slug}"
                 else:
                     continue
                 if isinstance(identifier, str):
@@ -144,12 +153,16 @@ def policy_observation(repo, base, evidence, kind):
         if any(not isinstance(r, dict) for r in raw):
             return observation(None, source, evidence.get(kind + "_at"))
         rules = [r.get("parameters", {}) for r in raw if r.get("type") == "pull_request"]
-        checks = [r.get("parameters", {}).get("required_status_checks", [])
-                  for r in raw if r.get("type") == "required_status_checks"]
+        check_rules = [r.get("parameters") for r in raw if r.get("type") == "required_status_checks"]
+        if any(not isinstance(r, dict) for r in check_rules):
+            return observation(None, source, evidence.get(kind + "_at"))
+        checks = [r.get("required_status_checks") for r in check_rules]
         if (any(not isinstance(r, dict) or type(r.get("require_code_owner_review")) is not bool for r in rules)
                 or any(not isinstance(group, list) or any(not isinstance(c, dict) or not isinstance(c.get("context"), str) for c in group) for group in checks)):
             return observation(None, source, evidence.get(kind + "_at"))
         counts = [r.get("required_approving_review_count") for r in rules]
+        if any(c is not None and (type(c) is not int or c < 0) for c in counts):
+            return observation(None, source, evidence.get(kind + "_at"))
         value = {
             "code_owner_review": any(r.get("require_code_owner_review") is True for r in rules),
             "approving_reviews": max(counts or [0]) if all(type(c) is int and c >= 0 for c in counts) else None,
@@ -157,23 +170,45 @@ def policy_observation(repo, base, evidence, kind):
             "additional_reviewers": any(bool(r.get("required_reviewers")) for r in rules),
         }
     elif kind == "classic" and isinstance(raw, dict):
-        rule = raw.get("required_pull_request_reviews") or {}
-        if not isinstance(rule, dict) or (rule and type(rule.get("require_code_owner_reviews")) is not bool):
+        rule = raw.get("required_pull_request_reviews")
+        checks = raw.get("required_status_checks")
+        if (rule is not None and (not isinstance(rule, dict) or type(rule.get("require_code_owner_reviews")) is not bool)
+                or checks is not None and not isinstance(checks, dict)):
+            return observation(None, source, evidence.get(kind + "_at"))
+        contexts = checks.get("contexts") if checks is not None else []
+        count = rule.get("required_approving_review_count") if rule is not None else 0
+        if (not isinstance(contexts, list) or any(not isinstance(c, str) for c in contexts)
+                or count is not None and (type(count) is not int or count < 0)):
             return observation(None, source, evidence.get(kind + "_at"))
         value = {
-            "code_owner_review": rule.get("require_code_owner_reviews", False),
-            "approving_reviews": rule.get("required_approving_review_count") if rule else 0,
-            "required_checks": (raw.get("required_status_checks") or {}).get("contexts", []),
+            "code_owner_review": rule["require_code_owner_reviews"] if rule is not None else False,
+            "approving_reviews": count,
+            "required_checks": sorted(set(contexts)),
             "additional_reviewers": False,
         }
     return observation(value, source, evidence.get(kind + "_at"))
+
+
+def file_revision(pr):
+    pr = mapping(pr)
+    base, head = mapping(pr.get("base")), mapping(pr.get("head"))
+    if (type(pr.get("number")) is not int or pr["number"] <= 0
+            or not isinstance(base.get("ref"), str) or not base["ref"]
+            or any(not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
+                   for sha in (base.get("sha"), head.get("sha")))
+            or type(pr.get("changed_files")) is not int or pr["changed_files"] < 0):
+        return None
+    return {"number": pr["number"], "head_sha": head["sha"], "base_sha": base["sha"],
+            "base": base["ref"], "changed_files": pr["changed_files"]}
 
 
 def owner_groups(repo, pr, evidence, policy):
     owners, files = evidence.get("codeowners"), evidence.get("files")
     source = f"https://github.com/{repo}/pull/{pr['number']}/files"
     at = evidence.get("owners_at")
-    if (not isinstance(owners, dict) or not isinstance(files, list)
+    revision = file_revision(pr)
+    if (revision is None or evidence.get("files_revision") != revision
+            or not isinstance(owners, dict) or not isinstance(files, list)
             or type(pr.get("changed_files")) is not int
             or len(files) != pr["changed_files"] or owners.get("sha") != pr["base"]["sha"]):
         return observation(None, source, at)
@@ -199,6 +234,8 @@ def owner_groups(repo, pr, evidence, policy):
     enforcing = next((p for p in policy.values() if p["status"] == "known" and p["value"]["code_owner_review"] is True), None)
     groups = {}
     for file in files:
+        if not isinstance(file, dict):
+            return observation(None, source, at)
         path = file.get("filename")
         if not isinstance(path, str) or file.get("status") == "renamed":
             return observation(None, source, at)
@@ -229,13 +266,14 @@ def project_pull_request(repo, pr, evidence):
     graph = graph_pr(repo, pr, evidence.get("graphql"))
     at = evidence.get("graphql_at")
     decision = graph.get("reviewDecision")
-    approval = observation(decision if decision in DECISIONS else None, GQL_DOC + "pullrequest", at)
+    approval = observation(decision if isinstance(decision, str) and decision in DECISIONS else None, GQL_DOC + "pullrequest", at)
     ci_state = None
-    for node in (graph.get("commits") or {}).get("nodes", []):
-        commit = node.get("commit") or {}
+    nodes = mapping(graph.get("commits")).get("nodes")
+    for node in nodes if isinstance(nodes, list) else []:
+        commit = mapping(mapping(node).get("commit"))
         if commit.get("oid") == pr["head"]["sha"]:
-            ci_state = (commit.get("statusCheckRollup") or {}).get("state")
-    ci = observation(ci_state if ci_state in CI_STATES else None, GQL_DOC + "statuscheckrollup", at)
+            ci_state = mapping(commit.get("statusCheckRollup")).get("state")
+    ci = observation(ci_state if isinstance(ci_state, str) and ci_state in CI_STATES else None, GQL_DOC + "statuscheckrollup", at)
     queue = queue_observation(repo, pr, graph, at)
     hold = any(label.get("name", "").lower() in ("hold", "on-hold") for label in pr.get("labels", []))
     lane = "review"

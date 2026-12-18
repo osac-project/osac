@@ -98,6 +98,15 @@ mean both teams must approve. Unsupported patterns, email owners, renamed
 paths, incomplete file lists or unavailable base content make this enrichment
 unavailable. It uses the PR's observed base SHA and GitHub's file precedence:
 `.github/CODEOWNERS`, root `CODEOWNERS`, then `docs/CODEOWNERS`.
+Directory responses allow checking the next file location; malformed or
+undecodable higher-precedence content makes ownership unavailable instead.
+
+The files endpoint has no immutable revision parameter. Anonymous PR detail
+rechecks before and after file pagination must match the card's PR number,
+head SHA, base SHA/ref and changed-file count. A mismatch or unavailable recheck
+withholds owner evidence while preserving other verified observations. These
+surrounding observations do not make collection atomic or guarantee that a
+revision could not change and revert between reads.
 
 Only a positive native code-owner rule for the actual base branch, together
 with complete matching changed paths and versioned base CODEOWNERS, produces

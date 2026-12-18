@@ -65,6 +65,9 @@ def evidence(number=701, **changes):
         "owners_at": AT,
     }
     result.update(changes)
+    result.setdefault("files_revision", {"number": number, "head_sha": HEAD,
+                      "base_sha": BASE, "base": "main",
+                      "changed_files": len(result["files"]) if isinstance(result["files"], list) else 0})
     return deepcopy(result)
 
 

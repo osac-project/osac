@@ -11,7 +11,7 @@ import tomllib
 from urllib.parse import quote
 
 from github_client import GitHubClient, GitHubUnavailable
-from projection import ROOT, LOGIN, REPOSITORY, project_pull_request, public_repository, validate_snapshot
+from projection import ROOT, LOGIN, REPOSITORY, file_revision, project_pull_request, public_repository, validate_snapshot
 
 DEFAULT_SCOPE = ROOT / "tools/pr-notify/config.storage.example.toml"
 SPEC = importlib.util.spec_from_file_location("kanban_attribution", ROOT / "tools/pr-notify/attribution.py")
@@ -84,6 +84,17 @@ def attempt(call, clock):
         return None, None
 
 
+def collect_files(client, endpoint, pr):
+    # The files endpoint has no immutable revision parameter. Check both sides.
+    revision = file_revision(pr)
+    if revision is None or file_revision(client.get(endpoint, public=True)) != revision:
+        raise GitHubUnavailable()
+    files = client.paginate(endpoint + "/files", public=True)
+    if file_revision(client.get(endpoint, public=True)) != revision:
+        raise GitHubUnavailable()
+    return files, revision
+
+
 def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(timezone.utc)):
     since, until = utc(since), utc(until)
     if since > until:
@@ -118,6 +129,7 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
                         candidates[number] = candidate
                     else:
                         open_ok = merged_ok = False
+        primary = []
         for number, candidate in sorted(candidates.items()):
             if candidate.get("state") != "open" and not (candidate.get("merged_at") and since <= candidate["merged_at"] <= until):
                 continue
@@ -130,6 +142,8 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
                 continue
             if pr.get("state") != "open" and not (pr.get("merged_at") and since <= pr["merged_at"] <= until):
                 continue
+            primary.append((number, pr, pr_at))
+        for number, pr, pr_at in primary:
             base = (pr.get("base") or {}).get("ref")
             base_sha = (pr.get("base") or {}).get("sha")
             proof = {"public_repository": public, "pr_at": pr_at}
@@ -137,7 +151,8 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             proof["graphql"], proof["graphql_at"] = attempt(lambda: client.graphql(QUERY, {"owner": owner, "name": name, "number": number}), clock)
             proof["requests"], proof["requests_at"] = attempt(lambda: client.get(f"{prefix}/pulls/{number}/requested_reviewers", public=True), clock)
             proof["public_reviews"], proof["reviews_at"] = attempt(lambda: client.paginate(f"{prefix}/pulls/{number}/reviews", public=True), clock)
-            proof["files"], proof["owners_at"] = attempt(lambda: client.paginate(f"{prefix}/pulls/{number}/files", public=True), clock)
+            files, proof["owners_at"] = attempt(lambda: collect_files(client, f"{prefix}/pulls/{number}", pr), clock)
+            proof["files"], proof["files_revision"] = files if files is not None else (None, None)
             for kind, path in (("rules", f"rules/branches/{quote(base, safe='')}"), ("classic", f"branches/{quote(base, safe='')}/protection")):
                 proof[kind], proof[kind + "_at"] = cached((repo, base, kind), lambda path=path: client.get(f"{prefix}/{path}", public=True))
 
@@ -149,11 +164,14 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
                         if error.status == 404:
                             continue
                         raise
-                    if content.get("encoding") != "base64":
+                    if isinstance(content, list) or (isinstance(content, dict) and content.get("type") == "dir"):
+                        continue
+                    if (not isinstance(content, dict) or content.get("type", "file") != "file"
+                            or content.get("encoding") != "base64" or not isinstance(content.get("content"), str)):
                         raise GitHubUnavailable()
                     try:
-                        text = base64.b64decode(content["content"]).decode("utf-8")
-                    except (KeyError, ValueError, UnicodeError):
+                        text = base64.b64decode("".join(content["content"].split()), validate=True).decode("utf-8")
+                    except (ValueError, UnicodeError):
                         raise GitHubUnavailable() from None
                     return {"text": text, "sha": base_sha, "path": path}
                 # Absence is uncertain when visibility or permissions can mask 404s.
@@ -168,7 +186,7 @@ def collect_snapshot(client, scope, since, until, *, clock=lambda: datetime.now(
             else:
                 open_ok = merged_ok = False
         # Recheck before export in case the repository became private during reads.
-        public_after, _ = attempt(lambda: client.get(prefix, public=True), clock)
+        public_after, _ = attempt(lambda: client.get(prefix, public=True, final_check=True), clock)
         if not public_repository(repo, public_after):
             public_repos.remove(repo)
             cards = [c for c in cards if c["repository"] != repo]

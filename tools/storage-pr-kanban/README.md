@@ -153,7 +153,15 @@ these public probes. Nonempty review-team representations remain unavailable
 because their public association is not established.
 
 Reads have per-request timeouts, a 90-second request budget and bounded
-pagination. Truncation, denial, malformed evidence and missing positions must
+pagination. Within each repository, selected primary PR reads precede optional
+enrichment. Ordinary reads leave one anonymous request and one per-request
+timeout for the final public repository check. The anonymous request allowance
+starts at 60 and is lowered by `X-RateLimit-Remaining` responses. A shared IP's
+other callers or a failed request can still exhaust that allowance; if the
+final check cannot prove public visibility, that repository is omitted.
+No cached initial visibility substitutes for the final check.
+
+Truncation, denial, malformed evidence and missing positions must
 not be interpreted as empty or successful. Expected GitHub failures preserve
 safe PR cards where evidence permits, with unavailable fields. Invalid output
 fails before assembly. The two optional pilot steps in the existing publishing

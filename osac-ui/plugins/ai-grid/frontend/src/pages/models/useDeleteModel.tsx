@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Stack } from '@patternfly/react-core';
 import { ServiceError } from '../../api/ConsoleService';
 import { DeleteModal } from '../../components/DeleteModal';
+import { mixedModelDeletionReason, useModelReadTransport } from './modelReadTransport';
 import { ReferencingSubscriptions } from './ModelReferences';
 import { titleOf, type ModelView } from './modelView';
 import { useModelWrites } from './useModels';
@@ -26,6 +27,8 @@ export const useDeleteModel = ({
   onDeleted: () => void;
 }): [(model: ModelView) => void, React.ReactNode] => {
   const writes = useModelWrites();
+  // Subscriptions still use the provider catalog in this plugin.
+  const mixedCatalogs = !!useModelReadTransport();
   const [selected, setSelected] = useState<ModelView>();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<Error>();
@@ -39,8 +42,13 @@ export const useDeleteModel = ({
     setInUse(false);
   };
 
+  const disabledReason = mixedCatalogs
+    ? mixedModelDeletionReason
+    : inUse
+      ? 'Remove this model from its subscriptions first.'
+      : undefined;
   const remove = async () => {
-    if (!selected || deleting) return;
+    if (!selected || deleting || disabledReason) return;
     setDeleting(true);
     setError(undefined);
     setReloadError(undefined);
@@ -82,16 +90,20 @@ export const useDeleteModel = ({
       testId="delete-deployment-modal"
       // Only a guide: while the subscriptions load, or if they fail to, Delete stays enabled. The
       // backend refuses to delete a model a subscription uses, and stays the authority.
-      disabledReason={inUse ? 'Remove this model from its subscriptions first.' : undefined}
+      disabledReason={disabledReason}
       // Nothing to type while subscriptions use the model: Delete can't go ahead until they don't.
-      hideTypedName={inUse}
+      hideTypedName={!!disabledReason}
     >
-      <Stack hasGutter>
-        <p>
-          The <strong>{titleOf(selected)}</strong> model will be removed from every cluster it is deployed to.
-        </p>
-        <ReferencingSubscriptions modelId={selected.id} onInUse={setInUse} />
-      </Stack>
+      {mixedCatalogs ? (
+        <p>{mixedModelDeletionReason}</p>
+      ) : (
+        <Stack hasGutter>
+          <p>
+            The <strong>{titleOf(selected)}</strong> model will be removed from every cluster it is deployed to.
+          </p>
+          <ReferencingSubscriptions modelId={selected.id} onInUse={setInUse} />
+        </Stack>
+      )}
     </DeleteModal>
   );
 

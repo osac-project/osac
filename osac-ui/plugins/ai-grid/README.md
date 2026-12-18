@@ -56,10 +56,25 @@ plugin to apply it immediately. The plugin also checks while open and on
 returning to the tab.
 
 Tenants, Models, Subscriptions and Clusters default to `provider`. In a Vite
-development build, set `models: fulfillment` to exercise the read-only Models
-list and details through the OSAC `/api/fulfillment` proxy. The plugin reports
-invalid or unavailable sources and prevents affected API requests. Perses uses
+development build, set `models: fulfillment` to browse Models in the list,
+details, and subscription selectors through the OSAC `/api/fulfillment` proxy.
+The same switch enables model deployment and editing against public Fulfillment
+fixtures. The plugin pauses subscription writes and model deletion while Models
+and Subscriptions use different API sources. The plugin reports invalid or
+unavailable sources and prevents affected API requests. Perses uses
 its own configuration and relay.
+
+The development Models switch also enables the deploy wizard. It reads eligible
+cluster names from public Models and uses the provider's Clusters API for site
+and hardware context. Placement changes require unique cluster names. The
+wizard supports fixed replicas or KEDA scaling and
+sends the All rollout strategy for a new model. Editing sends a locked update
+for changed fields, and deletion requires a current version. Subscription
+references are shown from the configured subscription read service. Production
+stays on the provider path until the merged MaaS service, placement explanations,
+hardware, and policy behavior are
+verified. Fulfillment writes with an uncertain outcome stay recorded at their
+source for reconciliation. The console never replays them against the provider.
 
 To test public Tenant lookups in a development plugin, set `tenants: fulfillment`
 and provide `tenantOrganizationIds` as a one-to-one map from public OSAC tenant
@@ -85,9 +100,9 @@ operation's hold in this tab. The configured group pause stays in effect.
 Compare resource identity, visibility
 and versions at the destination, switch the configured source with writes
 still paused, and reload. Verify the destination's reads before removing the
-pause and confirming a single write against a freshly read version. Fulfillment
-Models is currently read-only, so the controlled write is available after
-rolling back to the provider. The pause applies to AI Grid plugin traffic.
+pause and confirming a single write against a freshly read version. Use only
+isolated test fixtures for Fulfillment creates. The pause applies to AI Grid
+plugin traffic.
 
 From `frontend/`, run `pnpm run generate:fulfillment` to regenerate the public
 Models, Subscriptions and Tenants bindings at `.fulfillment-api-version`.
@@ -99,6 +114,18 @@ compatibility baseline is the revised draft from
 The earlier draft used `MODEL_PHASE_PARTIAL` at 3 and
 `MODEL_PHASE_FAILED` at 4. Before activation, update the generator pin to the
 merged revision and run the descriptor check and plugin tests against that pin.
+
+## Public Models compatibility
+
+The catalog comparison used Ryan Johnson's fork at `53d102d7f` and the pinned
+Fulfillment server at `f45019d0`. The shared Models wizard validates HTTP(S)
+sources and 0–99 fixed replicas on the public API path. It sends the nested
+model URI with explicit cluster-name placement. Model details distinguish
+requested placement, including a single `name` label, from cluster reports.
+The configured serving runtime is shown independently of the container image.
+
+Production activation still needs the merged MaaS service, authoritative
+placement exclusions, and verification of hardware and policy behavior.
 
 ## Validate
 

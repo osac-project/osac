@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, type PropsWithChildren } from 'react';
 import { Alert, PageSection } from '@patternfly/react-core';
 import { TransportProvider } from '@connectrpc/connect-query';
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ServiceError } from '../api/ConsoleService';
 import { createConsoleTransport } from '../api/connect/transport';
 import { ByParams } from '../components/ByParams';
@@ -12,6 +12,7 @@ import { ErrorState } from '../components/states/ErrorState';
 import { FullPageState } from '../components/states/FullPageState';
 import { NotFoundState } from '../components/states/NotFoundState';
 import { useConsoleSession } from '../context/useConsoleSession';
+import { MODEL_NOTIFICATION_SOURCE } from '../notifications/fulfillmentModelWatch';
 import { useBackgroundWrites } from '../notifications/useBackgroundWrites';
 import { CatalogPagesContext } from '../pages/catalogPages';
 import { ClusterPagesContext } from '../pages/clusters/clusterPages';
@@ -40,16 +41,6 @@ const ModelEditPage = lazy(() => import('../pages/models/ModelEditPage').then((m
 const ModelDetailsPage = lazy(() =>
   import('../pages/models/ModelDetailsPage').then((m) => ({ default: m.ModelDetailsPage })),
 );
-const FulfillmentModelsPage = import.meta.env.DEV
-  ? lazy(() => import('./fulfillment-models/FulfillmentModelsPage').then((m) => ({ default: m.FulfillmentModelsPage })))
-  : ModelsPage;
-const FulfillmentModelDetailsPage = import.meta.env.DEV
-  ? lazy(() =>
-      import('./fulfillment-models/FulfillmentModelDetailsPage').then((m) => ({
-        default: m.FulfillmentModelDetailsPage,
-      })),
-    )
-  : ModelDetailsPage;
 const SubscriptionsPage = lazy(() =>
   import('../pages/subscriptions/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })),
 );
@@ -66,7 +57,6 @@ const MonitoringPage = lazy(() =>
   import('../pages/monitoring/MonitoringPage').then((m) => ({ default: m.MonitoringPage })),
 );
 const OverviewPage = lazy(() => import('./OverviewPage').then((m) => ({ default: m.OverviewPage })));
-const ClusterOverviewPage = lazy(() => import('./OverviewPage').then((m) => ({ default: m.ClusterOverviewPage })));
 const ClustersPage = lazy(() => import('../pages/clusters/ClustersPage').then((m) => ({ default: m.ClustersPage })));
 const ClusterDetailsPage = lazy(() =>
   import('../pages/clusters/ClusterDetailsPage').then((m) => ({ default: m.ClusterDetailsPage })),
@@ -143,7 +133,7 @@ const RouteTransports = ({ children, routing }: PropsWithChildren<{ routing: Api
 
 const ConfiguredRoutes = () => {
   const { configError, reloadConfig } = useConsoleSession();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const routing = usePluginRouting();
   if (configError) {
     return (
@@ -159,7 +149,21 @@ const ConfiguredRoutes = () => {
     );
   }
   if (!routing) return <PageLoading label="Loading AI grid configuration" />;
-  const fulfillmentModelsEnabled = routing.models === 'fulfillment';
+  const source = new URLSearchParams(search).get(MODEL_NOTIFICATION_SOURCE);
+  const modelRoot = pluginSectionPath('models');
+  if (
+    source !== null &&
+    source !== routing.models &&
+    (pathname === modelRoot || pathname.startsWith(`${modelRoot}/`))
+  ) {
+    return (
+      <PageSection>
+        <FullPageState title="This model link uses a different API">
+          Select the originating Models API to use this link. <Link to={modelRoot}>Go to Models</Link>
+        </FullPageState>
+      </PageSection>
+    );
+  }
 
   return (
     <RouteTransports routing={routing}>
@@ -179,10 +183,7 @@ const ConfiguredRoutes = () => {
             <Suspense fallback={<PageLoading label="Loading page" />}>
               <Routes>
                 <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
-                <Route
-                  path={pluginSections.overview}
-                  element={fulfillmentModelsEnabled ? <ClusterOverviewPage /> : <OverviewPage />}
-                />
+                <Route path={pluginSections.overview} element={<OverviewPage key={routing.models} />} />
                 <Route
                   path={pluginSections.monitoring}
                   element={
@@ -202,56 +203,42 @@ const ConfiguredRoutes = () => {
                     </ByParams>
                   }
                 />
-                {fulfillmentModelsEnabled ? (
-                  <>
-                    <Route path={pluginSections.models} element={<FulfillmentModelsPage />} />
-                    <Route path={pluginModelRoutes.deploy} element={<PluginNotFound />} />
-                    <Route path={pluginModelRoutes.edit} element={<PluginNotFound />} />
-                    {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
-                      <Route
-                        key={path}
-                        path={path}
-                        element={
-                          <ByParams>
-                            <FulfillmentModelDetailsPage />
-                          </ByParams>
-                        }
-                      />
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <Route path={pluginSections.models} element={<ModelsPage />} />
-                    <Route path={pluginModelRoutes.deploy} element={<ModelWizard />} />
-                    {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
-                      <Route
-                        key={path}
-                        path={path}
-                        element={
-                          <ByParams>
-                            <ModelDetailsPage />
-                          </ByParams>
-                        }
-                      />
-                    ))}
-                    <Route
-                      path={pluginModelRoutes.edit}
-                      element={
-                        <ByParams>
-                          <ModelEditPage />
-                        </ByParams>
-                      }
-                    />
-                  </>
-                )}
+                <Route path={pluginSections.models} element={<ModelsPage key={routing.models} />} />
+                {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
+                  <Route
+                    key={path}
+                    path={path}
+                    element={
+                      <ByParams key={routing.models}>
+                        <ModelDetailsPage />
+                      </ByParams>
+                    }
+                  />
+                ))}
+                <Route path={pluginModelRoutes.deploy} element={<ModelWizard key={routing.models} />} />
+                <Route
+                  path={pluginModelRoutes.edit}
+                  element={
+                    <ByParams key={routing.models}>
+                      <ModelEditPage />
+                    </ByParams>
+                  }
+                />
                 <Route path={pluginSections.subscriptions} element={<SubscriptionsPage />} />
-                <Route path={`${pluginSections.subscriptions}/create`} element={<CreateSubscriptionPage />} />
+                <Route
+                  path={`${pluginSections.subscriptions}/create`}
+                  element={routing.models !== routing.subscriptions ? <PluginNotFound /> : <CreateSubscriptionPage />}
+                />
                 <Route
                   path={`${pluginSections.subscriptions}/edit/:id`}
                   element={
-                    <ByParams>
-                      <EditSubscriptionPage />
-                    </ByParams>
+                    routing.models !== routing.subscriptions ? (
+                      <PluginNotFound />
+                    ) : (
+                      <ByParams>
+                        <EditSubscriptionPage />
+                      </ByParams>
+                    )
                   }
                 />
                 <Route

@@ -64,6 +64,7 @@ import {
   missingOrganizationReason,
 } from '../subscriptionText';
 import { DESCRIPTION, DISPLAY_NAME, displayNameOf, type ModelView } from '../../models/modelView';
+import { useModelReadTransport } from '../../models/modelReadTransport';
 import { useSubscriptionWrites } from '../useSubscriptions';
 import { useClusterList } from '../../clusters/useClusters';
 import { ModelStatusModal } from '../../models/ModelStatusModal';
@@ -164,6 +165,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     error: organizationsError,
     migrated: migratedOrganizations,
   } = useOrganizationDirectory();
+  const modelsUseFulfillment = !!useModelReadTransport();
   const { createSubscription, updateSubscription } = useSubscriptionWrites();
   // One Subscriptions/Create request_token for every submit from this form: a submit whose answer
   // the form couldn't tell (Unavailable) may have created the subscription, and submitting again
@@ -320,7 +322,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   };
 
   const handleSubmit = async () => {
-    if (priority == null || Number.isNaN(priority)) {
+    if (modelsUseFulfillment || priority == null || Number.isNaN(priority)) {
       return;
     }
     setIsSubmitting(true);
@@ -418,8 +420,9 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   // submit button names the models that still lack one, as a disabled delete or row action says why
   // (DeleteModal, SimpleMenuActions).
   const modelsWithoutLimits = rows.filter((r) => !r.unlimited && r.tokenRateLimits.length === 0).map((r) => r.title);
-  const submitBlockedReason =
-    !isSubmitting && modelsWithoutLimits.length > 0
+  const submitBlockedReason = modelsUseFulfillment
+    ? 'Model and subscription APIs must use the same service to save subscriptions.'
+    : !isSubmitting && modelsWithoutLimits.length > 0
       ? `Add a token limit to ${listOf(modelsWithoutLimits)}.`
       : undefined;
   const submitRef = useRef<HTMLButtonElement>(null);

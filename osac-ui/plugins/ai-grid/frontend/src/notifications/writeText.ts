@@ -8,7 +8,7 @@
 // once, and the hub then installs what its role needs, or lets it go: a cluster is "provisioned"
 // once the hub's ready check passes, which never covers MaaS. An organization's save is complete
 // when the backend answers.
-// They follow frontend/AGENTS.md, "Wording": "Unable to <verb> <object>" for errors, no end
+// They follow frontend/docs/CONVENTIONS.md, "Wording": "Unable to <verb> <object>" for errors, no end
 // punctuation in titles.
 import { clusterRoles } from '../pages/clusters/roles';
 import { modelPath } from '../pages/models/modelUtils';
@@ -115,7 +115,7 @@ const listAction = (t: WriteTarget): NotificationLink => {
   return { title: `Go to ${s.list}`, to: s.listPath };
 };
 
-/** "a", "a and b", "a, b, and c" (the Oxford comma, frontend/AGENTS.md wording rule 18). */
+/** "a", "a and b", "a, b, and c" (the Oxford comma, frontend/docs/CONVENTIONS.md wording rule 18). */
 export const listOf = (items: string[]) =>
   items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 

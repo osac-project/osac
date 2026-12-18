@@ -9,7 +9,7 @@
 // any reports it pending or doesn't list it yet, none before a cluster reports (maasPhase,
 // internal/servers/subscriptions_git.go). Degraded shows as reported (its tone in status.tsx). The
 // MaaS controller's Failed and Invalid, and the PoC's Saved, aren't reported, so they aren't worded
-// here. A status label opens nothing (frontend/AGENTS.md, "Status").
+// here. A status label opens nothing (frontend/docs/CONVENTIONS.md, "Status").
 import type { ContentProps } from '@patternfly/react-core';
 import { statusTone, type StatusTone } from './status';
 

@@ -16,6 +16,7 @@ that reach the cluster:
 from __future__ import annotations
 
 import contextlib
+import subprocess
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -28,6 +29,7 @@ from typing import Any
 import pytest
 
 from tests.e2e.core import metering as metering_core
+from tests.e2e.core.helpers import _GRPCURL_NOT_FOUND_EXIT_CODE, wait_for_fulfillment_transition
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_account_id
 from tests.e2e.core.runner import StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
@@ -385,6 +387,97 @@ def test_billing_end_wait_honors_the_quiet_window(monkeypatch: pytest.MonkeyPatc
     elapsed = metering_core.time.monotonic() - started
     assert end == stop
     assert elapsed >= 1, f"the helper returned after {elapsed:.3f}s, before the quiet window"
+
+
+def test_billing_end_wait_anchors_each_meter_on_its_own_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BMaaS consumption stops at its DELETING transition, which precedes the
+    CR stamp; allocation keeps billing past the stamp and is bounded from below only."""
+    events = [
+        _heartbeat("allocation", START, START + timedelta(minutes=1), "60.000000", meter="allocation"),
+        _heartbeat("consumption", START, START + timedelta(seconds=45), "45.000000", meter="consumption"),
+    ]
+    collector = _serve(monkeypatch, events)
+    monkeypatch.setattr(metering_core.time, "sleep", lambda *_args: None)
+
+    end = collector.wait_for_billing_end(
+        "vm-7",
+        deletion={"allocation": START + timedelta(seconds=50), "consumption": START + timedelta(seconds=45)},
+        late_meters={"allocation"},
+        quiet=0,
+        timeout=5,
+    )
+
+    assert end == START + timedelta(minutes=1)
+
+
+def test_billing_end_wait_keeps_consumption_off_the_later_cr_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anchoring consumption on the later CR stamp leaves the wait open: its
+    stop is the earlier DELETING transition, which is what the wait must reach."""
+    events = [
+        _heartbeat("allocation", START, START + timedelta(minutes=1), "60.000000", meter="allocation"),
+        _heartbeat("consumption", START, START + timedelta(seconds=45), "45.000000", meter="consumption"),
+    ]
+    collector = _serve(monkeypatch, events)
+    monkeypatch.setattr(metering_core.time, "sleep", lambda *_args: None)
+
+    with pytest.raises(TimeoutError, match="did not reach the deletion"):
+        collector.wait_for_billing_end(
+            "vm-7", deletion=START + timedelta(seconds=50), late_meters={"allocation"}, quiet=0, timeout=0
+        )
+
+
+def test_fulfillment_transition_retries_a_transient_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One dropped fulfillment read does not fail the wait for the DELETING transition."""
+    replies: list[Any] = [
+        subprocess.CalledProcessError(1, ["grpcurl"]),
+        {
+            "object": {
+                "status": {"state": "COMPUTE_INSTANCE_STATE_DELETING", "stateTransitionTime": "2026-10-05T10:00:45Z"}
+            }
+        },
+    ]
+
+    def read() -> dict[str, Any]:
+        reply = replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(metering_core.time, "sleep", lambda *_args: None)
+
+    stamp = wait_for_fulfillment_transition(
+        read=read,
+        state="COMPUTE_INSTANCE_STATE_DELETING",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id="vm-7",
+        description="ComputeInstance vm-7 DELETING state in fulfillment",
+    )
+
+    assert stamp == START + timedelta(seconds=45)
+    assert replies == [], "the helper stopped reading before the transition was observed"
+
+
+def test_fulfillment_transition_names_an_archived_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A NotFound read means the record was archived before the transition was
+    read: that fails at once with the record named, not as a retried transient error."""
+    calls = 0
+
+    def read() -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        raise subprocess.CalledProcessError(_GRPCURL_NOT_FOUND_EXIT_CODE, ["grpcurl"])
+
+    monkeypatch.setattr(metering_core.time, "sleep", lambda *_args: None)
+
+    with pytest.raises(AssertionError, match="vm-7 was archived before its COMPUTE_INSTANCE_STATE_DELETING"):
+        wait_for_fulfillment_transition(
+            read=read,
+            state="COMPUTE_INSTANCE_STATE_DELETING",
+            resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+            resource_id="vm-7",
+            description="ComputeInstance vm-7 DELETING state in fulfillment",
+        )
+    assert calls == 1, f"a NotFound record was read {calls} times instead of failing at once"
 
 
 def test_assert_no_events_accepts_canceled_net_usage(monkeypatch: pytest.MonkeyPatch) -> None:

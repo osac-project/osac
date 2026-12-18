@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import urllib.error
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -548,15 +548,22 @@ class MeteringCollector:
         self,
         resource_id: str,
         *,
-        deletion: datetime,
+        deletion: datetime | Mapping[str, datetime],
         late_meters: Collection[str] = (),
         quiet: int = 150,
         timeout: int = 600,
     ) -> datetime:
         """The end of the resource's billed life: the latest net interval end
-        across its meters, read only once every meter reaches the recorded
+        across its meters, read only once every meter reaches its recorded
         deletion and the heartbeat stream has gone quiet for longer than one
         round.
+
+        ``deletion`` is the reference point for every meter, or a mapping from
+        meter name to that meter's own reference point. Meters stop billing at
+        different moments: BMaaS consumption stops when the instance leaves
+        RUNNING (fulfillment DELETING, which the controller sets before it
+        deletes the CR), while allocation keeps billing until the host is
+        released. A mapping must name every meter the wait sees.
 
         The end must reach the deletion because a round skips its tick while
         the fold lags the event topic, so the final partial piece can land
@@ -568,15 +575,19 @@ class MeteringCollector:
         interval state, not just the latest end, must be unchanged for the
         quiet window, because a correction can change billed usage inside
         the life without moving the end. Each meter's last end must sit
-        within the clock tolerance of the deletion: a final interval that
+        within the clock tolerance of its deletion: a final interval that
         ends a little early is still the recorded boundary, while a larger
         overrun is an uncorrected overshoot and keeps the wait open. A meter
-        named in ``late_meters`` may end after the deletion: BMaaS allocation
+        named in ``late_meters`` may end after its deletion: BMaaS allocation
         bills the host until it is released, which can follow the CR deletion
         request. Every other meter stays inside the clock tolerance. Each
         meter is tracked separately, so one meter's final piece landing does
         not end the wait for another meter's.
         """
+
+        def stop_for(meter: str) -> datetime:
+            return deletion if isinstance(deletion, datetime) else deletion[meter]
+
         deadline = time.monotonic() + timeout
         latest: dict[str, list[tuple[datetime, datetime, Decimal]]] = {}
         unchanged_since: float | None = None
@@ -604,8 +615,8 @@ class MeteringCollector:
                 and unchanged_since is not None
                 and now - unchanged_since >= quiet
                 and all(
-                    net[-1][1] >= deletion - CR_STAMP_TOLERANCE
-                    and (meter in late_meters or net[-1][1] <= deletion + CR_STAMP_TOLERANCE)
+                    net[-1][1] >= stop_for(meter) - CR_STAMP_TOLERANCE
+                    and (meter in late_meters or net[-1][1] <= stop_for(meter) + CR_STAMP_TOLERANCE)
                     for meter, net in latest.items()
                 )
             ):
@@ -613,7 +624,7 @@ class MeteringCollector:
             if now >= deadline:
                 ends = {meter: net[-1][1] for meter, net in latest.items()}
                 raise TimeoutError(
-                    f"billing of {resource_id} did not reach the deletion at {deletion} and go "
+                    f"billing of {resource_id} did not reach the deletion {deletion} and go "
                     f"quiet within {timeout}s: last interval ends {ends}"
                 )
             time.sleep(10)

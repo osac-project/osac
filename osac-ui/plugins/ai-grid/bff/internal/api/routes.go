@@ -11,6 +11,7 @@ import (
 func (a *App) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+APIPrefix+"/user", a.getUser)
 	mux.HandleFunc("GET "+APIPrefix+"/config", a.getConfig)
+	mux.HandleFunc("GET "+APIPrefix+"/hub-auth", a.getHubAuth)
 
 	// Unknown API paths get a JSON 404 instead of the SPA fallback, and a known
 	// path asked with another method a JSON 405.

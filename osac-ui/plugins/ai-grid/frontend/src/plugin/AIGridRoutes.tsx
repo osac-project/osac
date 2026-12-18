@@ -14,6 +14,7 @@ import { CatalogPagesContext } from '../pages/catalogPages';
 import { ClusterPagesContext } from '../pages/clusters/clusterPages';
 import { pluginModelPaths, pluginModelRoutes, pluginSectionPath, pluginSections } from './pluginPaths';
 import { PluginConfigProvider } from './PluginConfigProvider';
+import { ensureHubAuth } from './ensureHubAuth';
 import { PLUGIN_PERSES_API, pluginConsoleService } from './pluginConsoleService';
 
 const OVERVIEW_PATH = pluginSectionPath('overview');
@@ -124,7 +125,13 @@ const ProviderAdminRoutes = () => {
               />
               <Route
                 path={pluginSections.monitoring}
-                element={<MonitoringPage service={pluginConsoleService} persesApiPrefix={PLUGIN_PERSES_API} />}
+                element={
+                  <MonitoringPage
+                    service={pluginConsoleService}
+                    persesApiPrefix={PLUGIN_PERSES_API}
+                    checkHubAuth={ensureHubAuth}
+                  />
+                }
               />
               <Route path={pluginSections.clusters} element={<ClustersPage />} />
               <Route

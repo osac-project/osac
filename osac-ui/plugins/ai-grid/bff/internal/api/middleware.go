@@ -96,6 +96,8 @@ func (a *App) requireOIDCIdentity(next http.Handler) http.Handler {
 			return
 		}
 		id := identity.NewPlugin(parts[1], principal.Username, principal.Email, principal.Groups, principal.IsOSACAdmin)
+		id.Subject = principal.Subject
+		id.PreferredUsername = principal.PreferredUsername
 		if info, ok := r.Context().Value(requestInfoKey{}).(*requestInfo); ok {
 			info.user = id.Username
 		}

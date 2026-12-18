@@ -118,6 +118,35 @@
             }
           }
         },
+        "hubOAuth": {
+          "description": "Hub OpenShift OAuth for plugin-mode Perses (HUB_OAUTH_*). Empty url disables hub OAuth.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string" },
+            "apiUrl": { "type": "string" },
+            "caBundleConfigMapName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" },
+            "caBundleKey": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9._-]+$", "not": { "pattern": "^(\\.|\\.\\..*)$" } },
+            "clientId": { "type": "string" },
+            "existingSecret": { "type": "string" },
+            "existingSecretKey": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+            "idp": { "type": "string" },
+            "redirectUrl": { "type": "string" },
+            "returnDefault": { "type": "string" }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "url": { "minLength": 1 } }, "required": ["url"] },
+              "then": {
+                "properties": {
+                  "clientId": { "minLength": 1 },
+                  "redirectUrl": { "minLength": 1 },
+                  "returnDefault": { "minLength": 1 }
+                }
+              }
+            }
+          ]
+        },
         "logLevel": {
           "description": "The BFF's LOG_LEVEL, which it reads in either case.",
           "type": "string",

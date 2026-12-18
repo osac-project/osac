@@ -94,6 +94,29 @@ console:
     caBundleKey: ca.crt
   # Pod-local hostname mappings, for example to a remote Perses load balancer.
   hostAliases: []
+  # Hub OpenShift OAuth when this console runs as an OSAC UI plugin (OSAC-8173). The BFF
+  # exchanges the OSAC Keycloak session for a hub token used for Perses. After token
+  # exchange it confirms identity via HUB_API_URL users/~ (OpenShift has no OAuth userinfo).
+  # Empty url disables it. OAuthClient redirect URIs must include redirectUrl (.../oauth/callback).
+  # See ai-grid-cluster-gitops scripts/osac-single-login for federation + secret handoff.
+  hubOAuth:
+    url: ""  # e.g. https://oauth-openshift.apps.<hub>
+    # Hub API used to verify the OAuth token. Empty uses the in-cluster API URL.
+    apiUrl: ""  # e.g. https://api.<hub>:6443
+    # Optional ConfigMap with PEM certificates for the hub API and OAuth endpoints.
+    # Empty uses the in-cluster API CA alongside system roots.
+    caBundleConfigMapName: ""
+    caBundleKey: ca.crt
+    clientId: ""  # typically ai-grid-proxy
+    existingSecret: ""  # Secret with key existingSecretKey (default clientSecret)
+    existingSecretKey: clientSecret
+    idp: osac
+    # Public BFF callback, e.g. https://ai-grid-provider-console-<ns>.apps.../oauth/callback.
+    # With console.plugin.enabled the chart adds Route …-oauth on route.host (path /oauth/callback) for this URL.
+    redirectUrl: ""
+    # Required with url: absolute OSAC plugin URL after hub login (https://<osac-ui>/…).
+    # Post-callback redirects are limited to this URL's host (open-redirect guard).
+    returnDefault: ""
   # The Monitoring page's Perses (docs/bff.md, "The Perses relay"): its dashboard-*-admin
   # dashboards are the page's tabs. Empty url: Monitoring says it is not set up and names these.
   perses:

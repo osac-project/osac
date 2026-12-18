@@ -46,6 +46,7 @@ export type ModelHardware = {
 };
 
 export type MonitoringConfig = {
+  hubOAuthEnabled?: boolean;
   /** The BFF relays /perses/api to the hub's Perses; off when it has no PERSES_URL. */
   enabled: boolean;
   /** The one Perses project the relay reads, whose `dashboard-*-admin` objects are the Monitoring tabs; set whenever Monitoring is on. */

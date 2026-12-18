@@ -25,8 +25,9 @@ type ConsoleConfig struct {
 
 // MonitoringConfig is the Monitoring page's part of ConsoleConfig.
 type MonitoringConfig struct {
-	Enabled       bool   `json:"enabled"`
-	PersesProject string `json:"persesProject"`
+	Enabled         bool   `json:"enabled"`
+	PersesProject   string `json:"persesProject"`
+	HubOAuthEnabled bool   `json:"hubOAuthEnabled,omitempty"`
 }
 
 // ModelsConfig is the Models pages' part of ConsoleConfig.
@@ -44,7 +45,9 @@ func (a *App) getConfig(w http.ResponseWriter, _ *http.Request) {
 		BillingURL:         a.cfg.BillingURL,
 		Version:            Version,
 		FakeBackend:        a.cfg.FakeBackend,
-		Monitoring:         MonitoringConfig{Enabled: a.perses != nil, PersesProject: a.cfg.PersesProject},
-		Models:             ModelsConfig{Hardware: a.cfg.ModelHardware},
+		Monitoring: MonitoringConfig{
+			Enabled: a.perses != nil, PersesProject: a.cfg.PersesProject, HubOAuthEnabled: a.hubAuth.Enabled(),
+		},
+		Models: ModelsConfig{Hardware: a.cfg.ModelHardware},
 	})
 }

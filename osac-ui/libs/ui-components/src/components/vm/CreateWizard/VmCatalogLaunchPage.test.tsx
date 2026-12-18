@@ -112,7 +112,7 @@ describe('VmCatalogLaunchPage', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: 'VM catalog item not found' }),
+      await screen.findByRole('heading', { name: 'Virtual machine catalog item not found' }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', { name: 'Create a virtual machine' }),

@@ -39,44 +39,44 @@ const getPageDescription = (t: TFunction, enabledServices: ServiceTier[], role: 
   if (hasVirtualMachines && hasClusters && hasBareMetal) {
     if (role === 'admin') {
       return t(
-        'Create catalog items from master templates across virtual machines, clusters, or bare metal machines, then attach them to tenants.',
+        'Create catalog items from master templates across bare metal machines, clusters, or virtual machines, then attach them to tenants.',
       );
     }
     return t(
-      'Browse catalog items and launch virtual machines, clusters, or bare metal machines from published offerings.',
+      'Browse catalog items and launch bare metal machines, clusters, or virtual machines from published offerings.',
     );
   }
 
   if (hasVirtualMachines && hasClusters) {
     if (role === 'admin') {
       return t(
-        'Create catalog items from master templates across virtual machines or clusters, then attach them to tenants.',
+        'Create catalog items from master templates across clusters or virtual machines, then attach them to tenants.',
       );
     }
     return t(
-      'Browse catalog items and launch virtual machines or clusters from published offerings.',
+      'Browse catalog items and launch clusters or virtual machines from published offerings.',
     );
   }
 
   if (hasVirtualMachines && hasBareMetal) {
     if (role === 'admin') {
       return t(
-        'Create catalog items from master templates across virtual machines or bare metal machines, then attach them to tenants.',
+        'Create catalog items from master templates across bare metal machines or virtual machines, then attach them to tenants.',
       );
     }
     return t(
-      'Browse catalog items and launch virtual machines or bare metal machines from published offerings.',
+      'Browse catalog items and launch bare metal machines or virtual machines from published offerings.',
     );
   }
 
   if (hasClusters && hasBareMetal) {
     if (role === 'admin') {
       return t(
-        'Create catalog items from master templates across clusters or bare metal machines, then attach them to tenants.',
+        'Create catalog items from master templates across bare metal machines or clusters, then attach them to tenants.',
       );
     }
     return t(
-      'Browse catalog items and launch clusters or bare metal machines from published offerings.',
+      'Browse catalog items and launch bare metal machines or clusters from published offerings.',
     );
   }
 
@@ -190,7 +190,7 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
                     tabContentId={catalogResourceTabPanelId}
                     title={
                       <TabTitleText>
-                        {t('Bare Metal Machines')}{' '}
+                        {t('Bare metal')}{' '}
                         {bmsLoading ? (
                           <Spinner className="pf-v6-u-ml-xs" size="sm" />
                         ) : (
@@ -222,7 +222,7 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
                     tabContentId={catalogResourceTabPanelId}
                     title={
                       <TabTitleText>
-                        {t('Virtual Machines')}{' '}
+                        {t('Virtual machines')}{' '}
                         {vmsLoading ? (
                           <Spinner className="pf-v6-u-ml-xs" size="sm" />
                         ) : (

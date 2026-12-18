@@ -205,9 +205,9 @@ const catalogResourceTypeTabs = () => screen.getByRole('region', { name: 'catalo
 type CatalogTabServiceTier = ServiceTier.BMAAS | ServiceTier.CAAS | ServiceTier.VMAAS;
 
 const catalogTypeTabName: Record<CatalogTabServiceTier, RegExp> = {
-  [ServiceTier.BMAAS]: /Bare Metal Machines/,
+  [ServiceTier.BMAAS]: /Bare metal/,
   [ServiceTier.CAAS]: /Clusters/,
-  [ServiceTier.VMAAS]: /Virtual Machines/,
+  [ServiceTier.VMAAS]: /Virtual machines/,
 };
 
 const catalogTypeTab = (name: RegExp) => screen.getByRole('tab', { name });
@@ -1122,9 +1122,9 @@ describe('CatalogPage', () => {
     };
 
     it.each([
-      { kind: 'bm', item: bareMetalCatalogItem, label: 'Create bare metal catalog item' },
-      { kind: 'cluster', item: clusterCatalogItem, label: 'Create cluster catalog item' },
-      { kind: 'vm', item: vmCatalogItem, label: 'Create VM catalog item' },
+      { kind: 'bm', item: bareMetalCatalogItem, label: 'Bare metal' },
+      { kind: 'cluster', item: clusterCatalogItem, label: 'Cluster' },
+      { kind: 'vm', item: vmCatalogItem, label: 'Virtual machine' },
     ] as const)('maps $kind to its create service and label', async ({ kind, item, label }) => {
       const { user } = renderCatalogPageWithCreateRoute(
         createCatalogPageTransport({
@@ -1162,13 +1162,9 @@ describe('CatalogPage', () => {
       await screen.findByText(vmCatalogItem.metadata?.name ?? '');
       await openCreateCatalogDropdown(user);
 
-      expect(screen.getByRole('menuitem', { name: 'Create VM catalog item' })).toBeInTheDocument();
-      expect(
-        screen.getByRole('menuitem', { name: 'Create cluster catalog item' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Virtual machine' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Cluster' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Bare metal' })).toBeInTheDocument();
 
       await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
 
@@ -1177,22 +1173,16 @@ describe('CatalogPage', () => {
       });
 
       await openCreateCatalogDropdown(user);
-      expect(screen.getByRole('menuitem', { name: 'Create VM catalog item' })).toBeInTheDocument();
-      expect(
-        screen.getByRole('menuitem', { name: 'Create cluster catalog item' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Virtual machine' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Cluster' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Bare metal' })).toBeInTheDocument();
     });
 
     it('is shown for tenant-admin', async () => {
       const { user } = renderCatalogPageWithCreateRoute(undefined, ['/catalog'], 'tenant-admin');
 
       await openCreateCatalogDropdown(user);
-      expect(
-        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Bare metal' })).toBeInTheDocument();
     });
 
     it('is hidden for tenant-user', async () => {

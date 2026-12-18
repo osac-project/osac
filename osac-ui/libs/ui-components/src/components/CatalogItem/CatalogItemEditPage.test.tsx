@@ -46,7 +46,7 @@ describe('CatalogItemEditPage', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: 'Edit VM catalog item' }),
+      await screen.findByRole('heading', { name: 'Edit virtual machine catalog item' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('catalog-vm');

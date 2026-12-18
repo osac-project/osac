@@ -9,7 +9,7 @@ import VMCatalogItemDetailPage from './VMCatalogItemDetailPage';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('VMCatalogItemDetailPage', () => {
-  it('loads a VM catalog item and renders its resource-specific details', async () => {
+  it('loads a virtual machine catalog item and renders its resource-specific details', async () => {
     const item = create(ComputeInstanceCatalogItemSchema, {
       id: 'catalog-vm',
       metadata: { name: 'catalog-vm', tenant: 'test-tenant' },

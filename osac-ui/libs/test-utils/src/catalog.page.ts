@@ -25,7 +25,7 @@ export interface ExpectedCatalogItemResources {
   diskImage: string;
 }
 
-/** Open the VM catalog item creation wizard. */
+/** Open the virtual machine catalog item creation wizard. */
 export const openCreateCatalogItemPage = async (page: Page): Promise<void> => {
   await selectVmCatalogTab(page);
   await page.getByRole(...CatalogMainPage.createCatalogItem).click();
@@ -110,12 +110,12 @@ export const deleteCatalogItem = async (page: Page, name: string): Promise<void>
   await expect(page.getByRole(...CatalogMainPage.pageTitle)).toBeVisible();
 };
 
-/** Launch the published VM catalog item from its details page. */
+/** Launch the published virtual machine catalog item from its details page. */
 export const launchCatalogItem = async (page: Page, name: string): Promise<string> => {
   const itemPath = new URL(page.url()).pathname;
   const match = /^\/catalog\/vms\/([^/]+)$/.exec(itemPath);
   if (!match) {
-    throw new Error(`Expected a VM catalog item details page, got '${itemPath}'.`);
+    throw new Error(`Expected a virtual machine catalog item details page, got '${itemPath}'.`);
   }
   const launchButton = page.getByRole('button', { name: 'Launch instance', exact: true });
 

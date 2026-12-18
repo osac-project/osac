@@ -43,19 +43,18 @@ workflows, rather than a different set of permissions.
 ## Tenant Admin
 
 * works for the Tenant Organization
-* belongs to one tenant organization at a time
-* typically does not have any relationship to other tenants of the cloud provider
+* administers the tenant organizations where they hold the tenant admin role
 * manages their organization's configuration in OSAC, including IDP
 * manages users within their organization
 * manages quotas within their organization
-* can only see users and resources associated with their own organization
+* sees users and resources within their authorized tenant scope
 * manages organization-specific catalogs of templates
 * controls which global templates are visible to tenant users
 
 ## Tenant User
 
 * works for the Tenant Organization
-* belongs to one tenant organization at a time
+* works within the permissions granted in each tenant organization they belong to
 * can utilize templates from global and organization-specific catalogs
 * self-service provisions cloud resources for use by themself or their team
 * manages the full lifecycle of cloud resourses

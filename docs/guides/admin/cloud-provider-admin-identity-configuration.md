@@ -4,60 +4,23 @@ This guide explains how a Cloud Provider Admin configures an external identity
 provider (IdP) for the pre-existing `system` tenant and grants selected IdP
 users Cloud Provider Admin permissions.
 
-This workflow is different from [tenant identity and access](../tenant-identity-and-access-guide.md):
-
-- The IdP is created in the `system` tenant.
-- Users who authenticate through this IdP are provisioned in the system
-  namespace.
-- Authenticating through the IdP does not grant Cloud Provider Admin
-  permissions by itself.
-- A Cloud Provider Admin must explicitly assign the `cloud-provider-admin`
-  role with a `RoleBinding`.
-
 ## Access model
 
-The system-tenant IdP is an authentication source, not an authorization grant.
-The effective flow is:
-
-```text
-Cloud Provider Admin creates system-tenant IdP
-        |
-        v
-User authenticates through the IdP
-        |
-        v
-OSAC creates or updates the user's system-namespace User record
-        |
-        v
-Cloud Provider Admin creates a RoleBinding
-        |
-        v
-User receives cloud-provider-admin permissions after refreshing the token
-```
-
-A user can therefore authenticate successfully and still receive `PERMISSION_DENIED`
-for Cloud Provider Admin operations until the RoleBinding is ready.
-
-The `system` tenant is reserved for system-level objects and is not visible to
-regular tenant users. See the [authorization model](../../../fulfillment-service/docs/AUTH.md)
-for the full tenancy and role rules.
+Users sign in through the `system` tenant's IdP. An existing Cloud Provider
+Admin grants provider-wide access by creating a `cloud-provider-admin`
+RoleBinding in `system`.
 
 ## Bundled Keycloak administrator
 
-The bundled Keycloak realm seeds an administrator in the `admins` group. When
-the first authorized unary API call creates that administrator's Fulfillment
-User, it also creates a `bootstrap-admin-<user-id>` RoleBinding in `system`.
+Sign in with the bundled OSAC realm administrator and run
+`osac get users --tenant system`. On the first API request, Fulfillment creates
+the User and its `bootstrap-admin-<user-id>` RoleBinding. See the
+[issuer configuration](../../../fulfillment-service/docs/AUTH.md#6-trusted-token-issuers)
+for deployments that trust multiple issuers.
 
-Fulfillment uses the sole trusted OIDC issuer by default. If the gRPC server
-trusts multiple issuers, set `--bootstrap-admin-issuer` to the Keycloak issuer
-from `--grpc-authn-trusted-token-issuers` before the administrator's first API
-request. If there is no issuer selected, Fulfillment logs a warning at startup
-and skips bootstrap. Setting the issuer later does not create a binding for an
-administrator whose Fulfillment User already exists.
-
-To revoke access for a bootstrapped administrator, remove the `admins` group
-membership, delete the binding, and obtain a fresh token after the binding's
-deletion has reconciled.
+If the Fulfillment User already exists, an authorized administrator must create
+the binding explicitly. To revoke bootstrap access, delete the binding in
+`system` and remove the user's `admins` membership to end bootstrap eligibility.
 
 ## Prerequisites
 
@@ -181,13 +144,11 @@ external IdP client configuration before continuing.
 
 ## 3. Authenticate as a new user
 
-After the first successful authenticated API request, OSAC creates the user's
-User record in the `system` tenant.
-
-Assign the `cloud-provider-admin` role to the external IdP user in the next step.
+Sign in through the configured IdP and run `osac get clusters --tenant system`.
+The first successful API request creates the User in `system`. Use separate
+`osac --config` directories to keep the new user's and administrator's sessions.
 
 ## 4. Assign the Cloud Provider Admin role
-
 
 As an existing Cloud Provider Admin, list users and identify the newly
 provisioned user's OSAC ID:
@@ -196,14 +157,10 @@ provisioned user's OSAC ID:
 osac get users --tenant system
 ```
 
-Record the user's OSAC UUID as `USER_ID`. Prefer the ID returned by the API,
-not the external IdP username, because RoleBindings reference OSAC users.
-
-Create a RoleBinding in the `system` tenant. The predefined role name is
-`cloud-provider-admin`.
+Set `USER_ID` to the OSAC User ID returned by the API.
 
 ```bash
-export USER_ID=<osac-user-uuid>
+export USER_ID="<osac-user-uuid>"
 
 osac create -f - <<EOF
 "@type": type.googleapis.com/osac.public.v1.RoleBinding
@@ -213,19 +170,19 @@ metadata:
 spec:
   role:
     name: cloud-provider-admin
+    tenant: shared
   users:
     - id: ${USER_ID}
 EOF
 ```
 
-Check the RoleBinding status:
+From the new administrator's existing session, verify provider access:
 
 ```bash
-osac get rolebinding "provider-admin-${USER_ID}" --output yaml
+osac get users --tenant system
 ```
 
-Continue only when the status is `ROLE_BINDING_STATE_READY`. A pending or
-failed RoleBinding is not an effective permission grant.
+The grant takes effect on the next API request after the binding is saved.
 
 ## Revoke access
 
@@ -233,8 +190,11 @@ To remove Cloud Provider Admin permissions, delete the RoleBinding or remove
 the user from its `spec.users` list:
 
 ```bash
-osac delete rolebinding "provider-admin-${USER_ID}"
+osac delete rolebinding "provider-admin-${USER_ID}" --tenant system
 ```
+
+Repeat `osac get users --tenant system` from the affected user's existing
+session. Expect `PermissionDenied` once all applicable admin bindings are removed.
 
 ## Troubleshooting
 
@@ -242,9 +202,9 @@ osac delete rolebinding "provider-admin-${USER_ID}"
 |---|---|---|
 | Login fails after the external IdP sign-in | Redirect URI or broker alias mismatch | Compare the external IdP callback URL with the OSAC IdP alias |
 | IdP remains non-ready | Issuer, endpoint, network, TLS, or client configuration error | Inspect the IdentityProvider status message and verify OSAC-to-IdP HTTPS connectivity |
-| User can log in but cannot perform provider-admin operations | No ready RoleBinding, or token was not refreshed | Check the system-tenant RoleBinding and obtain a new token |
+| User can log in but cannot perform provider-admin operations | Missing or incorrect RoleBinding | Check the binding in `system`, its shared Role, and the User ID |
 | User is not listed in the system tenant | No qualifying authenticated API request completed, or provisioning failed | Inspect the authentication and fulfillment-service logs, then retry a normal API request |
-| Access remains after revocation | Existing token still contains the role | Log out and obtain a fresh token; then check the RoleBinding status |
+| Access remains after revocation | Another binding still grants access | Check all bindings for the User in `system` |
 
 ## Related documentation
 

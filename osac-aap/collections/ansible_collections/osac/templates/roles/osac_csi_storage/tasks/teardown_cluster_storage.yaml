@@ -1,8 +1,8 @@
 ---
-# OSAC CSI driver teardown_cluster_storage: deletes the tenant's StorageClasses
+# OSAC CSI driver teardown_cluster_storage: deletes OSAC CSI StorageClasses
 # (provisioner osac_csi_driver_name) from the tenant cluster, found by the
-# tenant and managed-by labels. It leaves the CSI driver, its namespace and any
-# Secret in place, and leaves other tenants' StorageClasses alone.
+# osac.openshift.io/managed-by=osac-csi-driver label. It leaves the CSI driver,
+# its namespace, any Secret, and unmanaged StorageClasses in place.
 #
 # Best-effort: an individual deletion failure is ignored, consistent with the
 # CaaS teardown pattern in storage_controller.go.
@@ -38,7 +38,6 @@
     api_version: storage.k8s.io/v1
     kind: StorageClass
     label_selectors:
-      - "osac.openshift.io/tenant={{ tenant_name }}"
       - "osac.openshift.io/managed-by=osac-csi-driver"
   register: _osac_csi_tenant_scs
   no_log: true

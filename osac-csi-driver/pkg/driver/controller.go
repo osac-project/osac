@@ -493,11 +493,13 @@ func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.Co
 // requestTenant returns the tenant a CreateVolume request is made for. A
 // tenant-scoped controller always uses its configured tenant and rejects a
 // StorageClass that names a different one; otherwise the StorageClass
-// "tenant" parameter is used, defaulting to "default".
+// "tenant" parameter is used. With neither, the request is refused rather than
+// attributed to a guessed tenant.
 func (c *ControllerServer) requestTenant(param string) (string, error) {
 	if c.tenant == "" {
 		if param == "" {
-			return "default", nil
+			return "", status.Error(codes.InvalidArgument,
+				"no tenant for this volume: start the controller with --tenant or set the StorageClass parameter 'tenant'")
 		}
 		return param, nil
 	}

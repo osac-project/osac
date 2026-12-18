@@ -26,6 +26,7 @@ module.fail_json(msg="planted StorageClass failure")
 """
 
 # Answers each CSIDriver lookup in turn from OSAC_DRIVER_REGISTERED, a JSON list.
+# Non-CSIDriver lookups (e.g. existing StorageClass pre-checks) report absent.
 K8S_INFO_STUB = """
 import json
 import os
@@ -39,6 +40,8 @@ module = AnsibleModule(argument_spec={
     "kind": {"type": "str"},
     "name": {"type": "str"},
 })
+if module.params["kind"] != "CSIDriver":
+    module.exit_json(changed=False, resources=[])
 counter = Path(os.environ["OSAC_LOOKUPS"])
 lookup = int(counter.read_text())
 counter.write_text(str(lookup + 1))

@@ -491,7 +491,7 @@ func TestCreateVolume_AlreadyExistsOwnerComparison(t *testing.T) {
 			resp, err := cs.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
 				Name:               "pvc-123",
 				VolumeCapabilities: defaultCaps(),
-				Parameters:         map[string]string{"tier": "gold"},
+				Parameters:         map[string]string{"tier": "gold", "tenant": "my-tenant"},
 			})
 			if tc.wantAdopted {
 				if err != nil {
@@ -741,8 +741,8 @@ func notFoundWithReason(t *testing.T, reason, domain string) error {
 // fulfillment error reaches the caller.
 func TestCreateVolume_MissingTierNamesTheTier(t *testing.T) {
 	for name, params := range map[string]map[string]string{
-		"osac.tier":  {"osac.tier": "no-such-tier"},
-		"legacy key": {"tier": "no-such-tier"},
+		"osac.tier":  {"osac.tier": "no-such-tier", "tenant": "my-tenant"},
+		"legacy key": {"tier": "no-such-tier", "tenant": "my-tenant"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			vc := &mockVolumeClient{
@@ -781,7 +781,7 @@ func TestCreateVolume_NotFoundWithoutTierReasonStaysGeneric(t *testing.T) {
 			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
 				Name:               "pvc-123",
 				VolumeCapabilities: defaultCaps(),
-				Parameters:         map[string]string{"osac.tier": "gold"},
+				Parameters:         map[string]string{"osac.tier": "gold", "tenant": "my-tenant"},
 			})
 			assertCode(t, err, codes.NotFound)
 			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
@@ -806,7 +806,7 @@ func TestCreateVolume_OtherErrorsStayGeneric(t *testing.T) {
 			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
 				Name:               "pvc-123",
 				VolumeCapabilities: defaultCaps(),
-				Parameters:         map[string]string{"osac.tier": "gold"},
+				Parameters:         map[string]string{"osac.tier": "gold", "tenant": "my-tenant"},
 			})
 			assertCode(t, err, code)
 			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
@@ -830,7 +830,7 @@ func TestCreateVolume_NotFoundWhilePollingStaysGeneric(t *testing.T) {
 	_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
 		Name:               "pvc-123",
 		VolumeCapabilities: defaultCaps(),
-		Parameters:         map[string]string{"osac.tier": "gold"},
+		Parameters:         map[string]string{"osac.tier": "gold", "tenant": "my-tenant"},
 	})
 	assertCode(t, err, codes.NotFound)
 	if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {

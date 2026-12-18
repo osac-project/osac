@@ -123,7 +123,7 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			instances, err := NewPrivateComputeInstancesServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
 			Expect(err).NotTo(HaveOccurred())
 			err = transactions.Run(background, func(creation context.Context) {
-				template, err := instances.resolveCreationSource(creation, privatev1.ComputeInstance_builder{
+				template, inheritedEditableUserDataSecret, err := instances.resolveCreationSource(creation, privatev1.ComputeInstance_builder{
 					Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
 					Spec: privatev1.ComputeInstanceSpec_builder{
 						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "locked-template"}.Build(),
@@ -131,6 +131,7 @@ var _ = Describe("Private compute instance catalog items server", func() {
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(template.GetId()).To(Equal("locked-template"))
+				Expect(inheritedEditableUserDataSecret).To(BeFalse())
 				var unlocked int
 				err = pool.QueryRow(background, `select count(*) from
 	    (select id from compute_instance_templates where id = 'locked-template' for update skip locked) available`).Scan(&unlocked)

@@ -245,6 +245,39 @@ var _ = Describe("User data secret validation", func() {
 		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(HaveOccurred())
 	})
 
+	DescribeTable("preserves validation errors for inherited editable defaults", func(problem string) {
+		secret := createSecret(map[string][]byte{userDataSecretDataKey: []byte("#cloud-config")})
+		ref := privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()
+		scope := referenceScope{tenant: testTenant}
+		expected := privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA
+		switch problem {
+		case "missing":
+			ref.SetId("missing-secret")
+		case "outside-project":
+			scope.project = "other-project"
+		case "unrelated-type":
+			secret.SetType(privatev1.SecretType_SECRET_TYPE_OPAQUE)
+			_, err := secretsDao.Update().SetObject(secret).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+		case "missing-userdata":
+			expected = privatev1.SecretType_SECRET_TYPE_USER_DATA
+			secret.SetData(map[string][]byte{"other": []byte("value")})
+			_, err := secretsDao.Update().SetObject(secret).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+		default:
+			Fail("unknown validation problem: " + problem)
+		}
+
+		resolved, err := validateUserDataSecretOfType(ctx, logger, secretsDao, nil, ref, expected, scope, true)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(resolved).To(BeNil())
+	},
+		Entry("missing Secret", "missing"),
+		Entry("Secret outside the VM project", "outside-project"),
+		Entry("unrelated Secret type", "unrelated-type"),
+		Entry("compatible Secret without userdata", "missing-userdata"),
+	)
+
 	It("resolves id-only and name-only references to canonical id and name", func() {
 		secret := createSecret(map[string][]byte{userDataSecretDataKey: []byte("#cloud-config")})
 		for _, ref := range []*privatev1.SecretLocalReference{
@@ -298,7 +331,7 @@ var _ = Describe("User data secret validation", func() {
 		Expect(err.Error()).To(ContainSubstring("must specify id or name"))
 	})
 
-	It("rejects a shared-tenant secret", func() {
+	DescribeTable("rejects a shared-tenant Secret", func(inheritedEditableDefault bool) {
 		// The shared tenant is seeded by migrations, so the secret can reference it directly.
 		name := fmt.Sprintf("shared-userdata-%s", uuid.NewString()[:8])
 		created, err := secretsDao.Create().SetObject(privatev1.Secret_builder{
@@ -308,11 +341,20 @@ var _ = Describe("User data secret validation", func() {
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = validateUserDataSecret(ctx, logger, secretsDao, nil,
-			privatev1.SecretLocalReference_builder{Id: created.GetObject().GetId()}.Build())
+		ref := privatev1.SecretLocalReference_builder{Id: created.GetObject().GetId()}.Build()
+		var resolved *privatev1.SecretLocalReference
+		if inheritedEditableDefault {
+			resolved, err = validateUserDataSecretOfType(ctx, logger, secretsDao, nil, ref,
+				privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, referenceScope{}, true)
+		} else {
+			resolved, err = validateUserDataSecret(ctx, logger, secretsDao, nil, ref)
+		}
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		Expect(err.Error()).To(ContainSubstring("shared secrets cannot be used"))
-	})
+		Expect(resolved).To(BeNil())
+	},
+		Entry("strict validation", false),
+		Entry("inherited editable default with the opposite user-data type", true),
+	)
 
 	It("rejects a Secret owned by another tenant", func() {
 		const otherTenant = "other-userdata-tenant"

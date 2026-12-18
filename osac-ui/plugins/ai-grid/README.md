@@ -123,18 +123,22 @@ plugin traffic.
 From `frontend/`, run `pnpm run generate:fulfillment` to regenerate the public
 Models, Subscriptions and Tenants bindings at `.fulfillment-api-version`.
 `pnpm run check:fulfillment` checks regeneration and compares the pinned
-descriptor against `.fulfillment-api-compatibility-version`. The initial
-compatibility baseline is the revised draft from
-[OSAC #2543](https://github.com/osac-project/osac/pull/2543), where
-`MODEL_PHASE_FAILED` is 3 and `MODEL_PHASE_PARTIALLY_AVAILABLE` is 4.
-The earlier draft used `MODEL_PHASE_PARTIAL` at 3 and
-`MODEL_PHASE_FAILED` at 4. Before activation, update the generator pin to the
-merged revision and run the descriptor check and plugin tests against that pin.
+descriptor against `.fulfillment-api-compatibility-version`. The original
+baseline from [OSAC #2543](https://github.com/osac-project/osac/pull/2543)
+established `MODEL_PHASE_FAILED` at 3 and
+`MODEL_PHASE_PARTIALLY_AVAILABLE` at 4. Both pins advanced together once to
+[OSAC #3246](https://github.com/osac-project/osac/pull/3246) at `43a56ab497db`.
+The reviewed change removes the reservations for Metadata fields 10 and 11
+and the names `display_name` and `description`. The new definition adds
+`optional string description` at field 10 and matches upstream `main`.
+CI checks future source pin updates against this baseline. Before production
+activation, update the source pin to the merged revision and run the
+descriptor check and plugin tests against it.
 
 ## Public catalog compatibility
 
-The catalog comparison used Ryan Johnson's fork at `53d102d7f` and the pinned
-Fulfillment server at `f45019d0`. The shared Models wizard validates HTTP(S)
+The catalog comparison used Ryan Johnson's fork at `53d102d7f` and the
+Fulfillment draft at `f45019d0`. The shared Models wizard validates HTTP(S)
 sources and 0–99 fixed replicas on the public API path. It sends the nested
 model URI with explicit cluster-name placement. Model details distinguish
 requested placement, including a single `name` label, from cluster reports.

@@ -218,6 +218,19 @@ def test_reuses_a_definition_when_the_name_has_multiple_matches(tmp_path, nico):
     assert nico.writes == []
 
 
+def test_reuses_the_definition_at_the_claimed_site(tmp_path, nico):
+    payload = expected_payload()
+    other_site = definition(payload, siteAssociations=[site_association(OTHER_SITE, "Synced")])
+    claimed_site = definition(payload)
+    nico.definitions = [other_site, claimed_site]
+
+    result, os_id = run_preparation(tmp_path / "job", nico)
+
+    assert result.returncode == 0, result.stdout
+    assert os_id == claimed_site["id"]
+    assert nico.writes == []
+
+
 @pytest.mark.parametrize("outcome", ["after", "before"])
 def test_create_failure_stops_preparation_and_a_later_job_can_reuse_a_definition(tmp_path, nico, outcome):
     nico.fail_create = outcome

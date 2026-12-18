@@ -1,16 +1,64 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import uuid
 
 import pytest
 
-from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message, wait_for_virtual_network_deletion
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.runner import poll_until
+from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.networking_lifecycle_helpers import create_and_wait_for_virtual_network
 
 pytestmark = pytest.mark.sanity
+
+
+DELETION_TEST_FINALIZER = "osac-5852-e2e"
+
+
+def _set_deletion_test_finalizer(private_grpc: GRPCClient, vn_id: str, *, present: bool) -> None:
+    """Hold or release the VirtualNetwork, rereading after concurrent controller updates."""
+
+    def update_finalizers() -> bool:
+        object_ = private_grpc.call(service=f"{PRIVATE_API}.VirtualNetworks/Get", data={"id": vn_id})["object"]
+        metadata = object_["metadata"]
+        finalizers = metadata.get("finalizers", [])
+        if (DELETION_TEST_FINALIZER in finalizers) == present:
+            return True
+        if present:
+            finalizers = [*finalizers, DELETION_TEST_FINALIZER]
+        else:
+            finalizers = [value for value in finalizers if value != DELETION_TEST_FINALIZER]
+        try:
+            private_grpc.call(
+                service=f"{PRIVATE_API}.VirtualNetworks/Update",
+                data={
+                    "object": {
+                        "id": vn_id,
+                        "metadata": {"finalizers": finalizers, "version": metadata.get("version", 0)},
+                    },
+                    "updateMask": {"paths": ["metadata.finalizers"]},
+                    "lock": True,
+                },
+            )
+        except subprocess.CalledProcessError as exc:
+            if re.search(r"(?m)^\s*Code:\s*Aborted\s*$", (exc.stderr or "") + "\n" + (exc.stdout or "")):
+                return False
+            raise
+        return True
+
+    poll_until(
+        fn=update_finalizers,
+        until=bool,
+        retries=10,
+        delay=1,
+        description="VirtualNetwork test finalizer",
+        resource_kind=WaitResourceKind.VIRTUAL_NETWORK,
+        resource_id=vn_id,
+    )
 
 
 class TestVirtualNetworkProjectScopedUniqueness:
@@ -31,25 +79,40 @@ class TestVirtualNetworkProjectScopedUniqueness:
                 jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
 
     def test_duplicate_name_during_deletion_rejected(
-        self, jwt_grpc_tenant1: GRPCClient, k8s_hub_client: K8sClient
+        self, jwt_grpc_tenant1: GRPCClient, private_grpc: GRPCClient, k8s_hub_client: K8sClient
     ) -> None:
         vn_name = f"del-dup-{uuid.uuid4().hex[:8]}"
         vn_id, cr_name = create_and_wait_for_virtual_network(jwt_grpc_tenant1, k8s_hub_client, vn_name, "172.23.0.0/16")
         duplicate_vn_id: str | None = None
+        finalizer_present = False
+        deletion_accepted = False
         try:
+            finalizer_present = True
+            _set_deletion_test_finalizer(private_grpc, vn_id, present=True)
             jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
-            vn_id = None
+            deletion_accepted = True
+
+            held = private_grpc.call(service=f"{PRIVATE_API}.VirtualNetworks/Get", data={"id": vn_id})["object"]
+            assert held["metadata"].get("deletionTimestamp"), "VirtualNetwork should be deleting"
 
             with pytest.raises(subprocess.CalledProcessError) as exc_info:
                 duplicate_vn_id = jwt_grpc_tenant1.create_virtual_network(name=vn_name, ipv4_cidr="172.28.0.0/16")
             assert_grpc_rejected(exc_info, "AlreadyExists")
 
+            _set_deletion_test_finalizer(private_grpc, vn_id, present=False)
+            finalizer_present = False
             wait_for_virtual_network_deletion(k8s=k8s_hub_client, name=cr_name)
+            vn_id = None
         finally:
+            if vn_id is not None and finalizer_present:
+                _set_deletion_test_finalizer(private_grpc, vn_id, present=False)
+                finalizer_present = False
+            if vn_id is not None and not deletion_accepted:
+                jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
+            if vn_id is not None:
+                wait_for_virtual_network_deletion(k8s=k8s_hub_client, name=cr_name)
             if duplicate_vn_id is not None:
                 jwt_grpc_tenant1.delete_virtual_network(vn_id=duplicate_vn_id)
-            if vn_id is not None:
-                jwt_grpc_tenant1.delete_virtual_network(vn_id=vn_id)
 
     def test_same_name_different_tenants_succeeds(
         self, jwt_grpc_tenant1: GRPCClient, jwt_grpc_tenant2: GRPCClient

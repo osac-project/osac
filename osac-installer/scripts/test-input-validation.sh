@@ -240,6 +240,52 @@ join_continuations() {
        { print acc $0; acc = "" }' || [ $? -eq 141 ]
 }
 
+# DRY_RUN redirects only the composite install target. The render uses the
+# caller's dry-run domain, while a standalone install still discovers and uses
+# the live cluster domain.
+echo "checking mcp-domain-selection (dry-run renders and live targets differ)"
+dry_mcp_plan="${TMP_DIR}/dry-mcp.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac DRY_RUN=1 \
+  DRY_RUN_CLUSTER_DOMAIN=dry.example.com DRY_RUN_OCP_VERSION=4.22 \
+  >"${dry_mcp_plan}" 2>"${TMP_DIR}/dry-mcp.err" \
+  || fail "make -n install DRY_RUN=1 failed"
+join_continuations <"${dry_mcp_plan}" | grep -Fq \
+  'service.mcp.externalHostname=fulfillment-mcp-server-osac.dry.example.com' \
+  || fail "mcp-domain-selection: the dry-run render omits the dry-run domain"
+if join_continuations <"${dry_mcp_plan}" | grep -Fq 'fulfillment-mcp-server-osac.apps.example.com'; then
+  fail "mcp-domain-selection: the dry-run render uses the live cluster domain"
+fi
+
+live_mcp_plan="${TMP_DIR}/live-mcp.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-osac \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac DRY_RUN=1 \
+  DRY_RUN_CLUSTER_DOMAIN=dry.example.com DRY_RUN_OCP_VERSION=4.22 \
+  >"${live_mcp_plan}" 2>"${TMP_DIR}/live-mcp.err" \
+  || fail "make -n install-osac DRY_RUN=1 failed"
+join_continuations <"${live_mcp_plan}" | grep -Fq \
+  'service.mcp.externalHostname=fulfillment-mcp-server-osac.apps.example.com' \
+  || fail "mcp-domain-selection: standalone install-osac omits the live domain"
+if join_continuations <"${live_mcp_plan}" | grep -Fq 'fulfillment-mcp-server-osac.dry.example.com'; then
+  fail "mcp-domain-selection: standalone install-osac uses the dry-run domain"
+fi
+
+mixed_mcp_plan="${TMP_DIR}/mixed-mcp.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install install-osac \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac DRY_RUN=1 \
+  DRY_RUN_CLUSTER_DOMAIN=dry.example.com DRY_RUN_OCP_VERSION=4.22 \
+  >"${mixed_mcp_plan}" 2>"${TMP_DIR}/mixed-mcp.err" \
+  || fail "make -n install install-osac DRY_RUN=1 failed"
+join_continuations <"${mixed_mcp_plan}" | grep 'helm template osac' \
+  | grep -Fq 'service.mcp.externalHostname=fulfillment-mcp-server-osac.dry.example.com' \
+  || fail "mcp-domain-selection: mixed goals render the live MCP domain"
+join_continuations <"${mixed_mcp_plan}" | grep 'helm upgrade --install osac' \
+  | grep -Fq 'service.mcp.externalHostname=fulfillment-mcp-server-osac.apps.example.com' \
+  || fail "mcp-domain-selection: mixed goals install the dry-run MCP domain"
+
 mc_plan="${TMP_DIR}/multicluster.plan"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
@@ -386,6 +432,32 @@ while IFS= read -r infra_cmd; do
     *) fail "install-infra (openshift): INFRA_HELM_ARGS missing from: ${infra_cmd}" ;;
   esac
 done <<<"${infra_arg_cmds}"
+
+# The VMaaS CI MCP arguments must wait for DOMAIN to be discovered from the
+# cluster. Immediate expansion captures the empty pre-install value and emits
+# the invalid Route host "fulfillment-mcp-server-<namespace>.".
+mcp_infra_plan="${TMP_DIR}/mcp-domain-infra.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-infra \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    >"${mcp_infra_plan}" 2>/dev/null || fail "make -n install-infra (vmaas-ci) failed"
+join_continuations <"${mcp_infra_plan}" \
+  | grep -F 'keycloak.devFixtures.mcpResourceURL=https://fulfillment-mcp-server-osac.apps.example.com/' \
+  || fail "install-infra (vmaas-ci): the MCP resource URL lost the cluster domain"
+
+mcp_instance_plan="${TMP_DIR}/mcp-domain-instance.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    >"${mcp_instance_plan}" 2>/dev/null || fail "make -n install-osac (vmaas-ci) failed"
+helm_upgrade=$(join_continuations <"${mcp_instance_plan}" \
+  | grep -F 'helm upgrade --install osac ' | tail -1)
+[ -n "${helm_upgrade}" ] \
+  || fail "install-osac (vmaas-ci): no OSAC install command in the plan"
+case "${helm_upgrade}" in
+  *'service.mcp.externalHostname=fulfillment-mcp-server-osac.apps.example.com'*) ;;
+  *) fail "install-osac (vmaas-ci): the MCP hostname lost the cluster domain" ;;
+esac
 
 # Gate/install parity for OIDC_IDP_CA_HELM_ARGS: every helm command
 # touching osac-infra in the install plan -- the gate's render, the

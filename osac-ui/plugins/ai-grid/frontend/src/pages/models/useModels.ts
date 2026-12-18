@@ -158,11 +158,13 @@ export const useModelWrites = (): ModelWrites => {
       pendingPublicSave.current = controller;
       return controller.signal;
     };
-    const checkPlacement = async (service: Transport, clusters: string[], signal: AbortSignal) => {
+    const checkPlacement = async (service: Transport, clusters: string[], existing: string[], signal: AbortSignal) => {
       signal.throwIfAborted();
       if (!clusters.length) throw new ConnectError('Select at least one cluster.', Code.InvalidArgument);
+      const added = clusters.filter((name) => !existing.includes(name));
+      if (!added.length) return;
       const eligible = await loadFulfillmentPlacementClusters(service, signal);
-      const removed = clusters.filter((name) => !eligible.includes(name));
+      const removed = added.filter((name) => !eligible.includes(name));
       if (removed.length) {
         throw new ConnectError(
           `Selected clusters are no longer available: ${removed.join(', ')}.`,
@@ -177,7 +179,7 @@ export const useModelWrites = (): ModelWrites => {
             const signal = beginPublicSave();
             const request = fulfillmentCreateRequestOf(input);
             const expected = await sentFulfillmentModelFields(request.object);
-            await checkPlacement(fulfillment, input.clusters, signal);
+            await checkPlacement(fulfillment, input.clusters, [], signal);
             signal.throwIfAborted();
             return submitWrite(
               {
@@ -241,7 +243,8 @@ export const useModelWrites = (): ModelWrites => {
                 }
               : request;
             const expected = await sentFulfillmentModelFields(publicRequest.object, publicRequest.updateMask?.paths);
-            if (spec.placement) await checkPlacement(fulfillment, input.clusters, signal);
+            if (spec.placement)
+              await checkPlacement(fulfillment, input.clusters, model.placementClusters ?? [], signal);
             signal.throwIfAborted();
             return submitWrite(
               {

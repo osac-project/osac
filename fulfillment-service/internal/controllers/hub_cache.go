@@ -66,6 +66,9 @@ type hubCache struct {
 }
 
 type HubEntry struct {
+	// Name is the Hub record's name: the registered cluster name that OSAC uses
+	// as cluster.id when a task targets this hub.
+	Name      string
 	Namespace string
 	Client    clnt.Client
 }
@@ -211,6 +214,7 @@ func (r *hubCache) create(ctx context.Context, id string, mapper meta.RESTMapper
 		return
 	}
 	result = &HubEntry{
+		Name:      hub.GetMetadata().GetName(),
 		Namespace: hub.GetSpec().GetNamespace(),
 		Client:    client,
 	}

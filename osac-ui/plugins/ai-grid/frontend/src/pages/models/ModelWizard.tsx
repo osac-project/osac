@@ -271,8 +271,12 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
   // True from entering the Clusters step until its placement clusters reload answers; Next waits for it.
   const [reloadingPlacementClusters, setReloadingPlacementClusters] = useState(false);
   const reloadRef = useRef(0);
-  // Chosen clusters that a reload no longer offers. They stay as chips, so the user sees why Next is disabled.
-  const goneClusters = placementClustersLoaded ? clusterNames.filter((name) => !placementClusters.includes(name)) : [];
+  // Unavailable selections stay visible as chips. Fulfillment permits existing placements to remain.
+  const unavailableClusters = placementClustersLoaded
+    ? clusterNames.filter((name) => !placementClusters.includes(name))
+    : [];
+  const retainedClusters = writeTransport ? (model?.placementClusters ?? []) : [];
+  const goneClusters = unavailableClusters.filter((name) => !retainedClusters.includes(name));
   // Like the text fields, Clusters shows its error only once the user has changed it.
   const [clusterNamesTouched, setClusterNamesTouched] = useState(false);
   const { data: nameDescData, onDataChange: onNameDescChange } = useK8sNameDescriptionFieldData({
@@ -588,7 +592,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
       return <Spinner size="lg" aria-label="Loading clusters" />;
     }
     // With chosen clusters to show, the field stays, so the user can see and remove them.
-    if (placementClusters.length === 0 && goneClusters.length === 0) {
+    if (placementClusters.length === 0 && unavailableClusters.length === 0) {
       return (
         <Alert isInline variant="warning" title="No clusters available">
           {fulfillmentCreate ? (
@@ -620,7 +624,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
               description: clusterDescriptions.get(name),
               selected: clusterNames.includes(name),
             })),
-            ...goneClusters.map((name) => ({
+            ...unavailableClusters.map((name) => ({
               id: name,
               name,
               selected: true,

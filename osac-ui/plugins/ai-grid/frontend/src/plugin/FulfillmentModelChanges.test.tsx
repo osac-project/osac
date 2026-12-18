@@ -89,7 +89,7 @@ const setup = (path: string, fixture: Fixture = {}) => {
         return Response.json({ items, size: items.length, total: items.length });
       }
       case `${modelsRpc}/Update`: {
-        const input: { object: { spec: { model: typeof fixtureModel.spec.model } } } = JSON.parse(
+        const input: { object: { spec: Partial<typeof fixtureModel.spec> } } = JSON.parse(
           await new Response(init?.body).text(),
         );
         updates.push(input);
@@ -97,7 +97,7 @@ const setup = (path: string, fixture: Fixture = {}) => {
         model = {
           ...model,
           metadata: { ...model.metadata, version: model.metadata.version + 1 },
-          spec: { ...model.spec, model: input.object.spec.model },
+          spec: { ...model.spec, ...input.object.spec },
         };
         return Response.json({ object: model });
       }
@@ -269,6 +269,39 @@ it('shows and preserves public name-label placement before any cluster reports',
   expect(await screen.findByRole('combobox', { name: 'Clusters' })).toBeEnabled();
   expect(screen.getByText('public-target', { exact: true })).toBeVisible();
   expect(updates).toEqual([]);
+});
+
+it('adds an eligible cluster while retaining a cluster already in the public placement', async () => {
+  const user = userEvent.setup();
+  const { updates, setTargets } = setup(`${base}/view/${id}`);
+  setTargets(['other-target']);
+  await openAction(user, 'Edit');
+  const wizard = within(await screen.findByRole('navigation', { name: 'Wizard steps' }));
+  await user.click(wizard.getByRole('button', { name: 'Clusters' }));
+  await user.click(await screen.findByRole('combobox', { name: 'Clusters' }));
+  await user.click(await screen.findByRole('option', { name: 'other-target' }));
+  await user.keyboard('{Escape}');
+  await user.click(wizard.getByRole('button', { name: 'Review' }));
+  await user.click(await screen.findByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByRole('heading', { level: 1, name })).toBeVisible();
+
+  expect(updates).toEqual([
+    {
+      object: {
+        id,
+        metadata: { name: id, version: 7 },
+        spec: {
+          placement: {
+            labelSelector: {
+              matchExpressions: [{ key: 'name', operator: 'In', values: ['other-target', 'public-target'] }],
+            },
+          },
+        },
+      },
+      updateMask: 'spec.placement',
+      lock: true,
+    },
+  ]);
 });
 
 it('holds a placement change when the selected cluster name becomes ambiguous', async () => {

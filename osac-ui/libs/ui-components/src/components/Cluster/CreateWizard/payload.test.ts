@@ -27,6 +27,16 @@ const clusterCatalogItemInit: MessageInitShape<typeof ClusterCatalogItemSchema> 
 const clusterCatalogItem = create(ClusterCatalogItemSchema, clusterCatalogItemInit);
 
 describe('buildClusterCreatePayload', () => {
+  it('omits an empty pull secret so the cluster template default can be inherited', () => {
+    const values = {
+      ...createEmptyClusterValues(),
+      catalogItemReference: { name: clusterCatalogItem.title, id: clusterCatalogItem.id },
+      metadata: { name: 'my-cluster', project: '' },
+    };
+
+    expect(buildClusterCreatePayload(values).spec).not.toHaveProperty('pullSecretSecret');
+  });
+
   it('builds catalog-item create payload with node sets keyed by user-defined IDs', () => {
     const row = createEmptyNodeSetRow();
     const values = {

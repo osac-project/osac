@@ -14,6 +14,7 @@ interface SecretSelectionFieldProps {
   fieldId?: string;
   isRequired?: boolean;
   isDisabled?: boolean;
+  excludeTenant?: string;
   placeholder?: string;
   asFormGroup?: boolean;
 }
@@ -25,11 +26,15 @@ const SecretSelectionField = ({
   fieldId = name.replace(/\./g, '-'),
   isRequired,
   isDisabled,
+  excludeTenant,
   placeholder,
   asFormGroup = true,
 }: SecretSelectionFieldProps) => {
   const { data, isLoading, error } = useListResource(Secrets, { filter });
   const { t } = useTranslation();
+  const secrets = excludeTenant
+    ? data?.items.filter((secret) => secret.metadata?.tenant !== excludeTenant)
+    : data?.items;
 
   return (
     <>
@@ -42,9 +47,9 @@ const SecretSelectionField = ({
         isDisabled={isDisabled || !!error}
         placeholder={placeholder}
         options={
-          data?.items.length
+          secrets?.length
             ? [
-                ...(data?.items || []).map((d) => ({
+                ...secrets.map((d) => ({
                   value: d.metadata?.name || '',
                   label: d.metadata?.name || '',
                 })),

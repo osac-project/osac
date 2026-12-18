@@ -17,13 +17,14 @@ const PullSecretField = ({ name, project, isDisabled = false }: PullSecretFieldP
       filter={cel<Secret>((filter) =>
         filter.and(
           filter.field('metadata.project').equals(project),
+          filter.field('metadata.tenant').notEquals('shared'),
           filter.field('type').equals(SecretType.PULL_SECRET),
         ),
       )}
+      excludeTenant="shared"
       label={t('Pull secret secret')}
       name={name}
       fieldId={name.replace(/\./g, '-')}
-      isRequired
       isDisabled={isDisabled}
     />
   );

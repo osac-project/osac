@@ -156,6 +156,72 @@ Any route from the chart, including this default, replaces an
 `OSAC_VENDOR_CONTROLLERS` value in the config Secret. Before enabling
 `csiInstall`, move the routes from the Secret to `vendorControllers`.
 
+### Read-only VAST block recovery
+
+The operator writes the selected VAST block backend, CSI request name and
+exact VMS volume name to Volume status before sending CSI `CreateVolume`.
+Block lookup uses labeled
+backend Secrets in `OSAC_STORAGE_CONFIG_NAMESPACE`. A tenant-wide alias is
+excluded. A recorded backend or a single tier association selects the
+backend. Without either, lookup requires a unique eligible Secret. A tier
+with multiple associations is ambiguous. Cleanup of an older block Volume
+requires evidence of its original backend binding.
+
+Upgrading requires an environment without pre-existing legacy VAST block
+Volumes. In-place upgrades with those Volumes are unsupported, and the
+operator provides no migration or fallback for them.
+
+Before the checkpoint, `VASTBlockSecretMissing` means the Volume is waiting
+for an eligible backend Secret and will retry every 30 seconds. Multiple
+matches and invalid Secret data fail provisioning. If the CSI controller is
+unreachable before sending the create request, `VASTBlockControllerUnreachable`
+reports the connection failure and retries on the same interval.
+
+Defining an administrator-verified VMS public-key rollover procedure is an
+immediate follow-up. Keep `OSAC_VAST_BLOCK_RECOVERY_ROUTES` unset for real arrays
+until that procedure is in place.
+
+To enable direct VMS lookup for a backend, set
+`OSAC_VAST_BLOCK_RECOVERY_ROUTES` in the operator's existing configuration
+Secret to comma-separated `backend-id=host[:port]` entries. Use the VMS
+**management** endpoint in the backend Secret. The CSI Service route and
+storage data VIP are separate, and neither grants the operator pod access to
+VMS. The operator needs DNS and HTTPS egress to the approved management host.
+This setting does not provision a route or alter network policy.
+
+The operator checks the server name and TLS chain using system roots. For a
+private CA, set `OSAC_VAST_BLOCK_RECOVERY_CA_FILE` to a mounted PEM file.
+The existing operator CA mount at `/etc/ca-bundle/bundle.pem` is suitable
+when it contains the VMS CA. There is no verification opt-out. Only routes
+listed here receive direct VMS requests. For those routes, the operator verifies
+the tenant's block view before CSI create and records its VMS identity, an
+endpoint digest and the TLS public-key fingerprint. Recovery sends credentials
+only to the approved origin with the recorded TLS key. It checks the recorded
+view again before looking up the volume.
+
+After an uncertain create, the operator uses GET requests against the
+original VMS target. `VASTBlockPresenceVerified` means that VMS reports a
+single record matching the original name, view and requested size in the
+bound tenant. The Volume keeps its finalizer and its CSI handle stays unset
+while the original create outcome is uncertain. An empty or incomplete
+lookup also retains the finalizer. Volumes created without a verified VMS
+target require manual investigation if their create outcome is uncertain.
+
+`VASTBlockCreateUnresolved` records when the operator checkpointed the create.
+For existing full checkpoints without that condition, the clock starts on the
+first lookup reconcile. Once one hour has elapsed, a lookup that cannot verify
+exact presence sets its reason to `ManualInvestigationRequired`. This
+allows time for the original request and temporary outages to clear. The
+threshold only changes the diagnostic. Retries continue every 30 seconds, and
+exact presence remains visible through `VASTBlockPresenceVerified`.
+
+For read-only triage, inspect the Volume conditions and correlate the original
+request with the CSI controller's logs and approved VMS inventory. A
+`VASTBlockTLSKeyMismatch` during lookup or pinned deletion means the trusted
+leaf presented a different public key. Ask the storage administrator to
+confirm the certificate change and original binding. Renewal with the same
+key remains valid. Keep Volume status and finalizers intact during triage.
+
 ### Namespaces
 
 - `OSAC_CLUSTER_ORDER_NAMESPACE` — namespace for ClusterOrder resources

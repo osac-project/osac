@@ -177,6 +177,12 @@ type VolumeStatus struct {
 	// +kubebuilder:validation:Optional
 	VendorVolumeID string `json:"vendorVolumeID,omitempty"`
 
+	// VASTBlockCreate records the non-secret target and request identity before
+	// CSI create. Without a VendorVolumeID it represents an unresolved attempt.
+	// With a VendorVolumeID it binds subsequent cleanup to the original target.
+	// +optional
+	VASTBlockCreate *VASTBlockCreateIdentity `json:"vastBlockCreate,omitempty"`
+
 	// Provider identifies the registered VendorProvisioner implementation selected for this volume.
 	// Resolved during tier resolution at creation time.
 	// +kubebuilder:validation:Optional
@@ -204,6 +210,26 @@ type VolumeStatus struct {
 	// ProvisionedSizeGiB is the capacity last committed on the vendor array.
 	// +kubebuilder:validation:Optional
 	ProvisionedSizeGiB int64 `json:"provisionedSizeGiB,omitempty"`
+}
+
+// VASTBlockCreateIdentity is independent of the mutable tier and Secret data.
+// ViewID, ViewNQN and TLSKey are populated only after a verified VMS check.
+type VASTBlockCreateIdentity struct {
+	BackendID string `json:"backendID,omitempty"`
+	SecretUID string `json:"secretUID,omitempty"`
+	// EndpointKey hashes the normalized HTTPS authority, avoiding a copy of
+	// the Secret's endpoint in status.
+	EndpointKey string `json:"endpointKey"`
+	Tenant      string `json:"tenant"`
+	TenantID    int64  `json:"tenantID,omitempty"`
+	Subsystem   string `json:"subsystem"`
+	// Name is the CSI request name. ProviderName includes any VMS volume group.
+	Name         string `json:"name"`
+	ProviderName string `json:"providerName"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	ViewID       int64  `json:"viewID,omitempty"`
+	ViewNQN      string `json:"viewNQN,omitempty"`
+	TLSKey       string `json:"tlsKey,omitempty"`
 }
 
 // +kubebuilder:object:root=true

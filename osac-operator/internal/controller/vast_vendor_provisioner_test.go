@@ -61,6 +61,7 @@ type fakeCSIClient struct {
 	createReq  *csi.CreateVolumeRequest
 	createResp *csi.CreateVolumeResponse
 	createErr  error
+	onCreate   func()
 
 	deleteReq *csi.DeleteVolumeRequest
 	deleteErr error
@@ -72,6 +73,9 @@ type fakeCSIClient struct {
 
 func (f *fakeCSIClient) CreateVolume(_ context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
 	f.createReq = in
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 	return f.createResp, f.createErr
 }
 
@@ -101,7 +105,11 @@ func newProvisionerWithEndpoints(t *testing.T, csiCli *fakeCSIClient, secret *co
 	t.Helper()
 	builder := fake.NewClientBuilder()
 	if secret != nil {
-		builder = builder.WithObjects(secret)
+		backend := secret.DeepCopy()
+		backend.Name = "vast-tenant-config-acme-be-001"
+		backend.UID = "fixture-secret-uid"
+		backend.Labels = map[string]string{osacTenantKey: "acme", osacStorageProviderLabel: "vast", osacStorageBackendIDLabel: "be-001"}
+		builder = builder.WithObjects(secret, backend)
 	}
 	dialed := csiCli
 	return &VastVendorProvisioner{
@@ -187,6 +195,30 @@ func blockCreateReq() VendorCreateVolumeRequest {
 		SizeGiB:    10,
 		AccessMode: v1alpha1.VolumeAccessModeReadWriteOnce,
 		Protocol:   v1alpha1.VolumeProtocolBlock,
+	}
+}
+
+func TestCreateVolumeBlockWithOnlyScopedHubSecret(t *testing.T) {
+	// The hub publishes the backend Secret without a tenant-wide alias.
+	secret := fullSecret()
+	secret.Name = "vast-tenant-config-acme-be-001"
+	secret.Labels = map[string]string{
+		osacTenantKey: "acme", osacStorageProviderLabel: "vast", osacStorageBackendIDLabel: "be-001",
+	}
+	cli := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-vol-1"}}}
+	provisioner, err := NewVastVendorProvisioner(fake.NewClientBuilder().WithObjects(secret).Build(), secret.Namespace, perProtocolEndpoints())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioner.dial = func(context.Context, string) (vendorCSIClient, func() error, error) {
+		return cli, func() error { return nil }, nil
+	}
+	response, err := provisioner.CreateVolume(t.Context(), blockCreateReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.VendorVolumeID != "vendor-vol-1" || cli.createReq.GetSecrets()["endpoint"] != "vms.example.com" {
+		t.Fatal("create did not use the backend Secret and return the CSI handle")
 	}
 }
 
@@ -489,6 +521,7 @@ func TestDeleteVolumeNFSRoutesByProtocol(t *testing.T) {
 	p, cli = newProvisionerWithEndpoints(t, &fakeCSIClient{}, fullSecret(), map[string]string{"vast": "legacy.svc:50051"})
 	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		VASTBlockCreate: fixtureBlockBinding(),
 	}); err != nil {
 		t.Fatalf("empty-protocol delete error: %v", err)
 	}
@@ -499,6 +532,7 @@ func TestDeleteVolumeNFSRoutesByProtocol(t *testing.T) {
 	p, _ = newProvisionerWithEndpoints(t, &fakeCSIClient{deleteErr: fallbackFailure}, fullSecret(), perProtocolEndpoints())
 	err = p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme", Protocol: v1alpha1.VolumeProtocolBlock,
+		VASTBlockCreate: fixtureBlockBinding(),
 	})
 	if err == nil || errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
 		t.Errorf("block delete error = %v, want a non-sentinel error", err)
@@ -561,6 +595,7 @@ func TestDeleteVolumeSuccess(t *testing.T) {
 	p, cli := newProvisioner(t, &fakeCSIClient{}, fullSecret())
 	err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		VASTBlockCreate: fixtureBlockBinding(),
 	})
 	if err != nil {
 		t.Fatalf("DeleteVolume error: %v", err)
@@ -580,6 +615,7 @@ func TestDeleteVolumeNotFoundIsSuccess(t *testing.T) {
 	p, _ := newProvisioner(t, &fakeCSIClient{deleteErr: grpcstatus.Error(codes.NotFound, "gone")}, fullSecret())
 	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		VASTBlockCreate: fixtureBlockBinding(),
 	}); err != nil {
 		t.Fatalf("NotFound should be treated as success, got %v", err)
 	}
@@ -589,13 +625,14 @@ func TestDeleteVolumeVendorError(t *testing.T) {
 	p, _ := newProvisioner(t, &fakeCSIClient{deleteErr: grpcstatus.Error(codes.Internal, "boom")}, fullSecret())
 	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
 		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		VASTBlockCreate: fixtureBlockBinding(),
 	}); err == nil {
 		t.Fatalf("expected vendor error to propagate, got nil")
 	}
 }
 
 // closedLocalEndpoint returns a loopback address nothing listens on.
-func closedLocalEndpoint(t *testing.T) string {
+func closedLocalEndpoint(t testing.TB) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -619,6 +656,7 @@ func TestUnreachableVendorControllerIsAKnownFailure(t *testing.T) {
 		"CreateVolume": createErr,
 		"DeleteVolume": p.DeleteVolume(t.Context(), VendorDeleteVolumeRequest{
 			VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+			VASTBlockCreate: fixtureBlockBinding(),
 		}),
 		"CheckReachable": p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock),
 	}
@@ -641,6 +679,10 @@ func TestCheckReachableReportsMissingRoute(t *testing.T) {
 	if err := p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock); err != nil {
 		t.Fatalf("expected a reachable controller, got %v", err)
 	}
+}
+
+func fixtureBlockBinding() *v1alpha1.VASTBlockCreateIdentity {
+	return &v1alpha1.VASTBlockCreateIdentity{BackendID: "be-001", Tenant: "acme", EndpointKey: vastEndpointKey("vms.example.com")}
 }
 
 func TestNewVastVendorProvisionerFailFast(t *testing.T) {

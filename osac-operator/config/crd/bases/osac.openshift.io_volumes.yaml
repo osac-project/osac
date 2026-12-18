@@ -277,6 +277,52 @@ spec:
                   phase last changed.
                 format: date-time
                 type: string
+              vastBlockCreate:
+                description: |-
+                  VASTBlockCreate records the non-secret target and request identity before
+                  CSI create. Without a VendorVolumeID it represents an unresolved attempt.
+                  With a VendorVolumeID it binds subsequent cleanup to the original target.
+                properties:
+                  backendID:
+                    type: string
+                  endpointKey:
+                    description: |-
+                      EndpointKey hashes the normalized HTTPS authority, avoiding a copy of
+                      the Secret's endpoint in status.
+                    type: string
+                  name:
+                    description: Name is the CSI request name. ProviderName includes
+                      any VMS volume group.
+                    type: string
+                  providerName:
+                    type: string
+                  secretUID:
+                    type: string
+                  sizeBytes:
+                    format: int64
+                    type: integer
+                  subsystem:
+                    type: string
+                  tenant:
+                    type: string
+                  tenantID:
+                    format: int64
+                    type: integer
+                  tlsKey:
+                    type: string
+                  viewID:
+                    format: int64
+                    type: integer
+                  viewNQN:
+                    type: string
+                required:
+                - endpointKey
+                - name
+                - providerName
+                - sizeBytes
+                - subsystem
+                - tenant
+                type: object
               vendorContext:
                 additionalProperties:
                   type: string

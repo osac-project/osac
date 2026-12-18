@@ -233,7 +233,8 @@ names them:
 tiers that were not ready when storage was installed were skipped: "gold"
 ```
 
-The StorageClass names the tier and the tenant and nothing about VAST:
+The StorageClass names only the tier and nothing about VAST. The tenant comes
+from the cluster's OSAC CSI controller, which serves only that tenant:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -241,19 +242,13 @@ kind: StorageClass
 metadata:
   name: osac-acme-gold
   labels:
-    app.kubernetes.io/managed-by: osac-aap
     osac.openshift.io/managed-by: osac-csi-driver
-    osac.openshift.io/tenant: acme
-    osac.openshift.io/storage-tier: gold
-    osac.openshift.io/storage-protocol: nfs
 provisioner: csi.osac.openshift.io
 parameters:
-  tier: gold
-  tenant: acme
-  osac.openshift.io/tenant: acme
-  osac.openshift.io/storage-tier: gold
+  osac.tier: gold
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
+allowVolumeExpansion: false
 ```
 
 ## Lifecycle of a volume
@@ -474,7 +469,7 @@ VAST.
 |---|---|---|
 | Is the CSI driver installed for this cluster? | CSP | `oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> -o jsonpath='{.items[0].status.conditions}'`, condition `CSIDriverReady`. The cluster id is in the ID column of `osac get clusters`. Job history is in `status.csiInstallJobs` |
 | Is the StorageClass ready? | CSP | Same command, condition `ClusterStorageReady`. Job history is in `status.clusterStorageJobs` |
-| Is the StorageClass there? | Tenant | `oc get storageclass -l osac.openshift.io/tenant=<tenant>` |
+| Is the StorageClass there? | Tenant | `oc get storageclass -l osac.openshift.io/managed-by=osac-csi-driver` |
 | Why is my claim Pending? | Tenant | `oc describe pvc <name>`. Events come from `csi.osac.openshift.io` |
 | Why did provisioning fail? | CSP | `oc -n <osac-namespace> get vol`, then `oc describe vol <name>`: condition `VendorProvisioned`. Then the `vast-csi-controller-nfs` logs in `osac-csi-backends` |
 | Why does my pod not start? | Tenant | `oc describe pod <name>`, `FailedMount` events |

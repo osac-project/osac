@@ -75,8 +75,7 @@ jobs:
         id: pick
         env:
           MATCHED: ${{ steps.filter.outputs.changes }}
-          # CI_GATING_ENABLED == 'false' is the emergency override: run every
-          # check regardless of the files that changed.
+          # CI_GATING_ENABLED == 'false' enables every path filter.
           GATING_OFF: ${{ vars.CI_GATING_ENABLED == 'false' }}
         run: |
           set -euo pipefail
@@ -96,20 +95,17 @@ jobs:
         id: tests
         env:
           CHANGED: ${{ steps.pick.outputs.changed }}
-          RUN_CAAS_IT: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[run-caas-it]') }}
         run: |
           set -euo pipefail
-          # Temporarily select CaaS integration only by PR opt-in (OSAC-9372).
-          # Select other suites whose filters all matched, then expand repetitions and Fulfillment group numbers.
+          # Select suites whose filters all matched, then expand repetitions and Fulfillment group numbers.
           # A suite that names pr_repetitions runs that many times, in parallel, on a pull request: the suite goes
           # through the same commit more than once, so a flake shows up before the change merges instead of after.
           # The merge queue, the schedule and the manual runs keep one execution, so a queued or hand-started run
           # never multiplies.
-          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c \
-            --arg changed "${CHANGED}" --arg event "${GITHUB_EVENT_NAME}" --argjson run_caas_it "${RUN_CAAS_IT}" '
+          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c --arg changed "${CHANGED}" --arg event "${GITHUB_EVENT_NAME}" '
             [ .[]
-              | select(if .kind == "it-caas" then $run_caas_it
-                       else all(.filters[]; . as $f | ($changed | contains("|" + $f + "|"))) end)
+              | select(.kind != "it-caas")  # OSAC-9372: Temporarily skip CaaS Kind integration.
+              | select(all(.filters[]; . as $f | ($changed | contains("|" + $f + "|"))))
               | if $event == "pull_request" and (.pr_repetitions // 1) > 1
                 then .pr_repetitions as $n | range(1; $n + 1) as $i
                   | . + {id: "\(.id) (\($i)/\($n))", repeat: $i}

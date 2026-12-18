@@ -397,6 +397,8 @@ UI_HOSTNAME     = osac-ui-$(NS).$(DOMAIN)
 # Values file selection: kind uses kind-specific files, OpenShift uses profile files.
 # dev-full reuses the dev control-plane values, plus an overlay that disables
 # AAP-based networking provisioning and enables its local TopoLVM StorageClass.
+PROFILE_BASES := values/profile-bases.tsv
+PROFILE_BASE := $(shell awk -F '\t' -v profile='$(PROFILE)' '$$1 == profile { print $$2 }' $(PROFILE_BASES))
 INSTANCE_VALUES_EXTRA :=
 INSTANCE_HELM_ARGS :=
 INFRA_VALUES_EXTRA :=
@@ -412,14 +414,14 @@ INFRA_VALUES_EXTRA := -f values/dev/kind-infra-devfull.yaml
 # Keep the OpenShift LVMS operator off on Kind and enable its TopoLVM CSI path.
 INFRA_HELM_ARGS := --set topolvm.enabled=true --set lvms.enabled=false
 endif
-else ifeq ($(PROFILE),bmaas-netbox-ci)
-INFRA_VALUES         := values/bmaas-ci/infra.yaml
-INFRA_VALUES_EXTRA   := -f values/bmaas-netbox-ci/infra.yaml
-INSTANCE_VALUES      := values/bmaas-ci/instance.yaml
-INSTANCE_VALUES_EXTRA := -f values/bmaas-netbox-ci/instance.yaml
 else ifdef PROFILE
-INFRA_VALUES    := values/$(PROFILE)/infra.yaml
-INSTANCE_VALUES := values/$(PROFILE)/instance.yaml
+PROFILE_VALUES_BASE := $(or $(PROFILE_BASE),$(PROFILE))
+INFRA_VALUES    := values/$(PROFILE_VALUES_BASE)/infra.yaml
+INSTANCE_VALUES := values/$(PROFILE_VALUES_BASE)/instance.yaml
+ifneq ($(PROFILE_BASE),)
+INFRA_VALUES_EXTRA    := -f values/$(PROFILE)/infra.yaml
+INSTANCE_VALUES_EXTRA := -f values/$(PROFILE)/instance.yaml
+endif
 endif
 
 # install-multicluster's recipe passes the multicluster infra overlay to its
@@ -1998,14 +2000,13 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 
 .PHONY: helm-validate
 helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
-	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
-	@# block); validate the same combination the installer deploys.
+	@# Validate the same base and overlay combination selected for installation.
 	@for d in values/*/; do \
 		infra="$${d}infra.yaml"; \
 		extra=""; \
-		case "$${d%/}" in \
-			values/bmaas-netbox-ci) extra="--values values/bmaas-ci/infra.yaml";; \
-		esac; \
+		profile="$${d%/}"; profile="$${profile#values/}"; \
+		base="$$(awk -F '\t' -v profile="$$profile" '$$1 == profile { print $$2 }' values/profile-bases.tsv)"; \
+		if [ -n "$$base" ]; then extra="--values values/$$base/infra.yaml"; fi; \
 		[ -f "$$infra" ] && echo "Validating $$infra..." && \
 			helm template osac-deps $(DEPS_CHART) $$extra --values "$$infra" && \
 			helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra"; \

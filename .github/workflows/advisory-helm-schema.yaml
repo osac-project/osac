@@ -1,0 +1,82 @@
+name: Advisory Helm and schema checks
+
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+
+permissions:
+  contents: read  # checkout only
+
+jobs:
+  helm-schema:
+    name: Advisory Helm and strict schema checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        id: setup-helm
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+
+      - name: Set up Python
+        id: setup-python
+        uses: ./.github/actions/setup-python
+
+      - name: Install pinned YAML parser
+        id: install-yaml-parser
+        run: python3 -m pip install 'PyYAML==6.0.3'
+
+      - name: Prepare infrastructure Helm charts
+        id: prepare-infra
+        uses: ./.github/actions/prepare-helm-infra
+
+      - name: Prepare devstack Helm charts
+        id: prepare-devstack
+        uses: ./.github/actions/prepare-helm-devstack
+
+      - name: Build installer chart dependencies
+        id: build-installer-dependencies
+        working-directory: osac-installer
+        run: timeout --kill-after=10s 5m helm dependency build charts/osac/
+
+      - name: Run advisory Helm and schema checks
+        if: ${{ always() }}
+        env:
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          HELM_SETUP_RESULT: ${{ steps.setup-helm.outcome }}
+          PYTHON_SETUP_RESULT: ${{ steps.setup-python.outcome }}
+          YAML_PARSER_RESULT: ${{ steps.install-yaml-parser.outcome }}
+          INFRA_SETUP_RESULT: ${{ steps.prepare-infra.outcome }}
+          DEVSTACK_SETUP_RESULT: ${{ steps.prepare-devstack.outcome }}
+          DEPENDENCY_BUILD_RESULT: ${{ steps.build-installer-dependencies.outcome }}
+        run: |
+          set -uo pipefail
+          for result in "${CHECKOUT_RESULT}" "${HELM_SETUP_RESULT}" "${PYTHON_SETUP_RESULT}" \
+            "${YAML_PARSER_RESULT}" "${INFRA_SETUP_RESULT}" "${DEVSTACK_SETUP_RESULT}" \
+            "${DEPENDENCY_BUILD_RESULT}"; do
+            if [[ "${result}" != success ]]; then
+              detail="checkout=${CHECKOUT_RESULT}, Helm=${HELM_SETUP_RESULT}, Python=${PYTHON_SETUP_RESULT}, YAML=${YAML_PARSER_RESULT}, infra=${INFRA_SETUP_RESULT}, devstack=${DEVSTACK_SETUP_RESULT}, installer-dependencies=${DEPENDENCY_BUILD_RESULT}"
+              echo "## Advisory Helm and schema checks" >> "$GITHUB_STEP_SUMMARY"
+              echo "**State: INCOMPLETE** — prerequisite setup did not complete (${detail})." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning title=advisory-helm-schema::INCOMPLETE: prerequisite setup did not complete."
+              exit 0
+            fi
+          done
+          set +e
+          timeout --signal=TERM --kill-after=30s 35m python3 tools/advisory-helm-schema-checks.py
+          status=$?
+          if [[ "${status}" == 124 || "${status}" == 137 ]]; then
+            echo "**State: INCOMPLETE** — schema checks reached their 35-minute command deadline." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=advisory-helm-schema::INCOMPLETE: runner reached its command deadline."
+          elif [[ "${status}" != 0 ]]; then
+            echo "**State: INCOMPLETE** — schema runner exited ${status}; see the log." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=advisory-helm-schema::INCOMPLETE: runner exited unexpectedly."
+          fi
+          exit 0

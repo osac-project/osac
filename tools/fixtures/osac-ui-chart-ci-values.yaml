@@ -1,0 +1,13 @@
+# Render-only values for direct osac-ui chart checks. These ConfigMaps are
+# supplied by the installer in real deployments; only their names are needed
+# to satisfy the chart's required volume references during an offline render.
+auth:
+  oidcIssuerURL: https://identity.example.com/realms/osac
+  certs:
+    caBundle:
+      configMap: osac-auth-ca-bundle
+api:
+  fulfillment:
+    certs:
+      caBundle:
+        configMap: osac-api-ca-bundle

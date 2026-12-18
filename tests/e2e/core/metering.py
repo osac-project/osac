@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import StuckState, poll_until
+from tests.e2e.core.runner import StuckState, poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,33 @@ def parse_time(s: str) -> datetime:
 # carry whole seconds, but they come from different clocks: comparisons between
 # the two allow one second of cross-clock truncation.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
+
+
+def get_echo_buffer_capacity(k8s: K8sClient, pod_name: str) -> int:
+    """Read the active echo adapter's buffer size, including its default."""
+    value = run(
+        *k8s.base_args(),
+        "-n",
+        k8s.namespace,
+        "exec",
+        pod_name,
+        "-c",
+        "echo-adapter",
+        "--",
+        "sh",
+        "-c",
+        'printf %s "${ECHO_BUFFER_SIZE:-}"',
+    ).strip()
+    if not value:
+        return 1000
+    try:
+        capacity = int(value)
+    except ValueError as exc:
+        raise ValueError(f"INCONCLUSIVE: invalid echo adapter buffer capacity {value!r}") from exc
+    if capacity <= 0:
+        raise ValueError(f"INCONCLUSIVE: invalid echo adapter buffer capacity {value!r}")
+    return capacity
+
 
 # Release observations are taken on the test runner's clock after the resource
 # is confirmed gone, so they include polling delay and cross-clock skew. Allow

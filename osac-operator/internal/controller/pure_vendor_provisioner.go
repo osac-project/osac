@@ -24,7 +24,10 @@ import (
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -76,6 +79,11 @@ const pureCSIOperationTimeout = 5 * time.Minute
 // array.
 var ErrPureTenantConfig = errors.New("pure tenant configuration")
 
+// pureVendorDialer opens a connection to a per-tenant Pure CSI controller
+// endpoint and returns a client plus a close function. Production uses
+// dialPureVendorController; tests inject a fake.
+type pureVendorDialer func(ctx context.Context, endpoint string) (vendorCSIClient, func() error, error)
+
 // PureVendorProvisioner is the production VendorProvisioner for Pure FlashBlade.
 // It provisions volumes by calling a per-tenant Portworx CSI controller over gRPC.
 //
@@ -101,7 +109,7 @@ type PureVendorProvisioner struct {
 	// configNamespace is where the hub "pure-tenant-config-<tenant>" Secrets
 	// live (OSAC_STORAGE_CONFIG_NAMESPACE).
 	configNamespace string
-	dial            vendorDialer
+	dial            pureVendorDialer
 }
 
 // NewPureVendorProvisioner constructs a PureVendorProvisioner and fails fast on
@@ -116,7 +124,7 @@ func NewPureVendorProvisioner(reader client.Reader, configNamespace string) (*Pu
 	return &PureVendorProvisioner{
 		reader:          reader,
 		configNamespace: configNamespace,
-		dial:            dialVendorController,
+		dial:            dialPureVendorController,
 	}, nil
 }
 
@@ -318,6 +326,29 @@ func (p *PureVendorProvisioner) readTenantConfig(ctx context.Context, tenant str
 		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyTenantUIDHash)
 	}
 	return cfg, nil
+}
+
+// dialPureVendorController is the production pureVendorDialer. Per-tenant Pure
+// controllers are reached over plaintext in-cluster gRPC.
+//
+// grpc.NewClient connects lazily, so the connection is established here, before
+// any request is built. A caller that gets a client knows its request can be
+// sent; a caller that gets ErrVendorControllerUnreachable knows nothing was.
+func dialPureVendorController(ctx context.Context, endpoint string) (vendorCSIClient, func() error, error) {
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, vendorControllerConnectTimeout)
+	defer cancel()
+	conn.Connect()
+	for state := conn.GetState(); state != connectivity.Ready; state = conn.GetState() {
+		if state == connectivity.TransientFailure || !conn.WaitForStateChange(ctx, state) {
+			closeVendorConnection(ctx, conn.Close)
+			return nil, nil, ErrVendorControllerUnreachable
+		}
+	}
+	return csi.NewControllerClient(conn), conn.Close, nil
 }
 
 // nfsVolumeCapability builds an NFS CSI volume capability from the CRD access mode.

@@ -68,7 +68,7 @@ For the meaning of each condition and its reasons, see
 
 ## Adding a tier later
 
-New tiers can be configured after a tenant is onboarded:
+New tiers can be configured after a tenant is onboarded. For VMs:
 
 - OSAC reconciles the new tier on its next pass and records its resolved
   class in the tenant status.
@@ -76,6 +76,9 @@ New tiers can be configured after a tenant is onboarded:
   additions.
 - A workload requesting the new tier uses its current resolution at
   provisioning time.
+
+A CLaaS cluster gets the tiers that are ready when it is installed. A tier
+added later applies to new clusters only.
 
 ## VAST NFS preparation for CLaaS
 
@@ -162,7 +165,8 @@ OSAC tenant or backend name.
 | Workload creation fails on a tier that previously worked | The tier's class changed or was removed after onboarding | Re-check `status.storageClasses`; provisioning uses the current resolved classes |
 
 For NetApp-specific diagnostics, see
-[guides/csp-managed-netapp-shared.md](csp-managed-netapp-shared.md).
+[guides/csp-managed-netapp-shared.md](csp-managed-netapp-shared.md). For VAST
+NFS on CLaaS clusters, see [guides/claas-vast-nfs.md](claas-vast-nfs.md).
 
 ## See also
 

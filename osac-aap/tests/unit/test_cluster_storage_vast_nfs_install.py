@@ -55,7 +55,8 @@ if kind == "Deployment":
         with open(os.environ["OSAC_MODULE_CAPTURE"]) as capture:
             upgraded = '"module": "helm"' in capture.read()
         found = name in state["hub_deployments"] or upgraded
-        done(resources=[{"metadata": {"name": name}, "status": {"availableReplicas": 1}}] if found else [])
+        available = 0 if name in state["unavailable"] else 1
+        done(resources=[{"metadata": {"name": name}, "status": {"availableReplicas": available}}] if found else [])
     done(resources=[{"metadata": {"name": n}} for n in state["hub_deployments"]])
 done(resources=[])
 """
@@ -65,7 +66,8 @@ OTHER_TIER = {"name": "silver", "protocol": "block", "provider": "netapp", "back
 GUEST_VALUES = {"mode": "guestNode", "image": {"tag": "lab"}}
 
 
-def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(), helm_fails=()):
+def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(), helm_fails=(),
+                 unavailable=()):
     """Run the playbook for a ClusterOrder; return (rc, output, recorded calls)."""
     modules = tmp_path / "ansible_collections/kubernetes/core/plugins/modules"
     modules.mkdir(parents=True)
@@ -93,6 +95,7 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
             "guest_values": guest_values,
             "hub_deployments": list(hub_deployments),
             "helm_fails": list(helm_fails),
+            "unavailable": list(unavailable),
         }),
         "POD_NAMESPACE": "osac", "POD_NAME": "job", "POD_UID": "job-uid",
     })
@@ -148,6 +151,16 @@ def test_leaves_an_existing_hub_controller_alone(tmp_path):
 
     assert rc == 0, output
     assert list(helm_upgrades(calls)) == ["osac-csi-node"]
+
+
+def test_waits_only_for_the_vast_nfs_controller(tmp_path):
+    rc, output, calls = run_playbook(
+        tmp_path, [NFS_TIER], hub_deployments=["trident-csi-controller"],
+        unavailable=["trident-csi-controller"],
+    )
+
+    assert rc == 0, output
+    assert storage_classes(calls) == ["osac-tenant-a-gold"]
 
 
 def test_installs_nothing_without_a_vast_nfs_tier(tmp_path):

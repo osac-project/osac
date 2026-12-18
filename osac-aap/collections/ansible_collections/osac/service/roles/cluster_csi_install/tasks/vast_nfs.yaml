@@ -46,6 +46,22 @@
             enabled: true
         # Both charts are published together, so one pin covers them.
         storage_provider_csi_backends_chart_version: "{{ cluster_csi_install_chart_version }}"
+        # The release also runs other tenants' controllers; wait only for NFS below.
+        storage_provider_csi_backends_wait_for_controllers: false
+
+    - name: Wait for the VAST NFS controller
+      when: _cluster_csi_install_vast_nfs_controller.resources | length == 0
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: vast-csi-controller-nfs
+        namespace: osac-csi-backends
+      register: _cluster_csi_install_vast_nfs_ready
+      retries: 30
+      delay: 10
+      until: >-
+        _cluster_csi_install_vast_nfs_ready.resources | length > 0
+        and (_cluster_csi_install_vast_nfs_ready.resources[0].status.availableReplicas | default(0) | int) > 0
 
     - name: Add the VAST NFS node plugin to the guest node release
       kubernetes.core.helm:

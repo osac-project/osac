@@ -21,7 +21,7 @@ permissions: {}
 
 jobs:
   comment:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@0c0c100b3a38e024148a07955a295f19ff382d62  # v1.3.22
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@d98ad6ca823c0205c756373c9e109f86ee57645e  # v1.3.23
     permissions: {}
     with:
       queue-conflict: report

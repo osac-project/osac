@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"time"
 
+	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
@@ -36,7 +37,7 @@ import (
 )
 
 var _ = Describe("Role binding authorization", Label("area:core"), func() {
-	It("grants system-wide tenant listing while a tenant admin is in admins", func(ctx context.Context) {
+	It("grants system-wide tenant listing while a tenant admin is in admins", ginkgo.Serial, func(ctx context.Context) {
 		const roleName = "tenant-admin"
 		username := fmt.Sprintf("role-binding-auth-%s", uuid.New()[24:32])
 
@@ -232,14 +233,10 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		groupMembershipAdded = true
 		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeTrue())
 
-		By("A fresh login with both grants can list the user's own tenant and an unrelated tenant")
+		By("A fresh login with both grants can list every tenant")
 		groupAdminConnection := newInternalUserConnection()
-		// Limit the list to stable fixtures so unrelated tenant cleanup cannot affect the result.
-		tenantFilter := fmt.Sprintf("this.id == %q || this.id == %q", usersGroup, otherTenantID)
 		groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
-			ctx, privatev1.TenantsListRequest_builder{
-				Filter: &tenantFilter,
-			}.Build(),
+			ctx, privatev1.TenantsListRequest_builder{}.Build(),
 		)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -275,12 +272,23 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 			}
 		}, time.Minute, time.Second).Should(Succeed())
 
+		platformTenantResponse, err := tenantsClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
+		for _, tenant := range platformTenantResponse.GetItems() {
+			platformTenantIDs = append(platformTenantIDs, tenant.GetId())
+		}
+
 		// Both tenants must be visible in the elevated user's list.
 		groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
 		for _, tenant := range groupTenantResponse.GetItems() {
 			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
 		}
-		Expect(groupTenantIDs).To(ConsistOf(usersGroup, otherTenantID))
+		Expect(platformTenantIDs).ToNot(BeEmpty())
+		Expect(platformTenantIDs).To(ContainElements(usersGroup, otherTenantID))
+		// Run serially so another spec cannot delete a tenant between snapshots;
+		// the complete comparison detects both missing and extra results.
+		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
 
 		Eventually(func(g Gomega) {
 			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bootstrapBindingID}.Build())

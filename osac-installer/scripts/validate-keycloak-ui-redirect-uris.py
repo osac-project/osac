@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,7 @@ case "${args}" in
   *"-o jsonpath="*osac-admin*)      printf '%s' "$(printf 'admin-secret' | base64)" ;;
   *"-o jsonpath="*osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)" ;;
   *"-o jsonpath="*osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)" ;;
-  *"-o jsonpath="*osac-aap-secret-reader*) printf '1 %s' "$(printf 'aap-reader-fixture' | base64)" ;;
+  *"-o jsonpath="*osac-aap-secret-reader*) printf '1|%s' "$(printf 'aap-reader-fixture' | base64)" ;;
   *"create secret"*)                exit 0 ;;
   *"get secret"*)                   exit 1 ;;  # existence check: force the "generate" branch
   *)                                exit 0 ;;
@@ -103,12 +104,24 @@ def run_script(script: pathlib.Path, env: dict[str, str]) -> int:
 
 
 def helm_template(*args: str) -> str:
-    return subprocess.run(
-        ["helm", "template", str(CHART_DIR), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    """Render the chart using a temporary mode-0600 Keycloak admin password file."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        password_file = pathlib.Path(tmpdir) / "keycloak-admin-password"
+        password_file.write_text(secrets.token_urlsafe(32), encoding="utf-8")
+        password_file.chmod(0o600)
+        return subprocess.run(
+            [
+                "helm",
+                "template",
+                str(CHART_DIR),
+                "--set-file",
+                f"keycloak.adminPassword={password_file}",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
 
 
 def render_ui_url(manifest: str) -> str | None:

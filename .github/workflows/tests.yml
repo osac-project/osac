@@ -220,6 +220,9 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Prepare Keycloak CI credentials
+        if: inputs.kind == 'it-caas'
+        run: bash .github/scripts/keycloak-ci-credentials.sh
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-caas'
         # Best effort: only the prepull step uses this checkout, and it warns
@@ -348,6 +351,9 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      - name: Prepare Keycloak CI credentials
+        if: inputs.kind == 'it-fulfillment-service'
+        run: bash .github/scripts/keycloak-ci-credentials.sh
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'it-fulfillment-service'
         with:
@@ -387,7 +393,8 @@ jobs:
         timeout-minutes: 15
         env:
           CONTAINER_TOOL: docker
-        run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+        run: |
+          make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-fulfillment-service'
         continue-on-error: true
@@ -446,22 +453,26 @@ jobs:
         if: inputs.kind == 'it-fulfillment-service'
         timeout-minutes: 65
         env: *fulfillment-env
-        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-service-only
+        run: |
+          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-service-only
       - name: Run networking-operator tests
         if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:networking')
         timeout-minutes: 10
         env: *fulfillment-env
-        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-networking FULFILLMENT_GINKGO_TIMEOUT=5m
+        run: |
+          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-networking FULFILLMENT_GINKGO_TIMEOUT=5m
       - name: Run BMaaS-disabled tests
         if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:core')
         timeout-minutes: 10
         env: *fulfillment-env
-        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-bmaas-disabled FULFILLMENT_GINKGO_TIMEOUT=5m
+        run: |
+          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-bmaas-disabled FULFILLMENT_GINKGO_TIMEOUT=5m
       - name: Run compute-storage tests
         if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:storage')
         timeout-minutes: 15
         env: *fulfillment-env
-        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-compute-storage FULFILLMENT_GINKGO_TIMEOUT=10m
+        run: |
+          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-compute-storage FULFILLMENT_GINKGO_TIMEOUT=10m
       - name: Collect diagnostic logs
         if: inputs.kind == 'it-fulfillment-service' && failure()
         run: |
@@ -874,10 +885,13 @@ jobs:
         if: inputs.kind == 'it-osac-installer'
         working-directory: osac-installer
         run: |
-          helm template osac-deps charts/osac-deps/ --values values/dev/infra.yaml
-          helm template osac-infra charts/osac-infra/ --values values/dev/infra.yaml \
-            --set trustManager.upstream.enabled=true
-          helm template osac charts/osac/ --values values/dev/kind-instance.yaml \
+          # Keep rendered Secrets and value-bearing Helm errors out of CI logs.
+          source scripts/lib.sh
+          render_chart_offline osac-deps charts/osac-deps/ --values values/dev/infra.yaml
+          render_chart_offline osac-infra charts/osac-infra/ --values values/dev/infra.yaml \
+            --set trustManager.upstream.enabled=true \
+            --set keycloak.devFixtures.enabled=true
+          render_chart_offline osac charts/osac/ --values values/dev/kind-instance.yaml \
             --set-string global.osacDeploymentId=ci/osac
 
       # Same real command (and cluster: `make install-infra` creates its own

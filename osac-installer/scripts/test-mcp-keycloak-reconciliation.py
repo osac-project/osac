@@ -709,11 +709,10 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             if doc.get("kind") == "ConfigMap" and doc.get("metadata", {}).get("name") == "keycloak-password-setup"
         )
         password_script = password_config["data"]["set-passwords.sh"]
-        curl_commands = [line.strip() for line in password_script.splitlines() if line.lstrip().startswith("curl ")]
-        self.assertEqual(curl_commands, ['curl --cacert "${KEYCLOAK_CA_FILE}" "$@"'])
-        for curl_command in curl_commands:
-            self.assertNotRegex(curl_command, r"(^|\s)-k(\s|$)")
-            self.assertNotIn("--insecure", curl_command)
+        curl_helper = 'keycloak_curl() { curl --cacert "${KEYCLOAK_CA_FILE}" "$@"; }'
+        self.assertIn(curl_helper, password_script)
+        self.assertNotRegex(password_script, r"curl\s+[^\n]*(^|\s)-k(\s|$)")
+        self.assertNotIn("curl --insecure", password_script)
         self.assertIn("python3 /mcp-reconciler/reconcile_mcp_exchange_client.py", password_script)
         self.assertEqual(password_job["spec"]["template"]["spec"]["automountServiceAccountToken"], False)
         self.assertIn("runAsNonRoot", password_job["spec"]["template"]["spec"]["securityContext"])
@@ -726,7 +725,14 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         credential_environment = {item["name"]: item["value"] for item in credential_container["env"]}
         self.assertEqual(credential_environment["MCP_RESOURCE_URL"], "https://mcp.osac.localhost:8443/")
 
-        no_fixture_documents = render_documents(["--set", "keycloak.devFixtures.enabled=false"])
+        no_fixture_documents = render_documents(
+            [
+                "--set",
+                "keycloak.devFixtures.enabled=false",
+                "--set-string",
+                "keycloak.adminPassword=test-only-admin-password",
+            ]
+        )
         self.assertTrue(
             any(
                 doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
@@ -819,7 +825,14 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         mcp_resource_url = scope_environment["MCP_RESOURCE_URL"]["value"]
         self.assertEqual(mcp_resource_url, "https://mcp.osac.localhost:8443/")
         unconfigured_documents = render_documents(
-            ["--set", "keycloak.devFixtures.enabled=false", "--set", "keycloak.mcpResourceURL="]
+            [
+                "--set",
+                "keycloak.devFixtures.enabled=false",
+                "--set-string",
+                "keycloak.adminPassword=test-only-admin-password",
+                "--set",
+                "keycloak.mcpResourceURL=",
+            ]
         )
         unconfigured_job = next(
             doc

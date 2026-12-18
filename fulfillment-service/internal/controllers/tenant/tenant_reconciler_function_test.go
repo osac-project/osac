@@ -1294,6 +1294,29 @@ var _ = Describe("Deletion", func() {
 		Expect(tenant.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.TenantLifecycle))
 	})
 
+	It("retries promptly while default networking is deleting", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-123",
+			Metadata: privatev1.Metadata_builder{
+				Name:              "test-org",
+				Finalizers:        []string{finalizers.TenantLifecycle},
+				DeletionTimestamp: timestamppb.New(time.Now()),
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{}.Build(),
+		}.Build()
+		reconciler.defaultNetwork = testDefaultNetworkingLifecycleManager{
+			deleteFunc: func(context.Context, string) error {
+				return defaultnetworking.ErrResourcesDeleting
+			},
+		}
+
+		err := (&task{r: reconciler, tenant: tenant}).delete(ctx)
+		Expect(err).To(MatchError(ContainSubstring("failed to delete default networking")))
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(tenantDeletionRetryInterval))
+	})
+
 	It("deletes tenant users before requesting project deletion", func() {
 		deletionTimestamp := timestamppb.New(time.Now())
 		tenant := privatev1.Tenant_builder{
@@ -1350,6 +1373,9 @@ var _ = Describe("Deletion", func() {
 		task := &task{r: reconciler, tenant: tenant}
 		err := task.delete(ctx)
 		Expect(err).To(MatchError(ContainSubstring("tenant users are still pending deletion")))
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(tenantDeletionRetryInterval))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
@@ -1406,7 +1432,7 @@ var _ = Describe("Deletion", func() {
 		Expect(err).To(MatchError(ContainSubstring("tenant quota rows are still pending deletion")))
 		var retryable interface{ RequeueAfter() time.Duration }
 		Expect(errors.As(err, &retryable)).To(BeTrue())
-		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(retryable.RequeueAfter()).To(Equal(tenantDeletionRetryInterval))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
@@ -1711,7 +1737,7 @@ var _ = Describe("Deletion", func() {
 		Expect(err.Error()).To(ContainSubstring("project(s) pending deletion"))
 		retryable, ok := err.(interface{ RequeueAfter() time.Duration })
 		Expect(ok).To(BeTrue(), "pending project deletion must trigger a tenant retry")
-		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(retryable.RequeueAfter()).To(Equal(tenantDeletionRetryInterval))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 

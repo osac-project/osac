@@ -697,6 +697,9 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	needsPowerUpdate := desiredOn != currentlyOn
 	if !needsPowerUpdate {
 		log.Info("Power state already matches desired", "runStrategy", bareMetalInstance.Spec.RunStrategy, "power_state", powerStatus.State)
+		if err := r.clearPendingPower(ctx, bareMetalInstance, powerStatus); err != nil {
+			log.Info("failed to clear pending power record", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		}
 		return false, nil
 	}
 
@@ -707,8 +710,13 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
+	// Best-effort record: the write proceeds if persistence fails.
+	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
+		log.Info("failed to record pending power request", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+	}
+
 	log.Info("Powering "+action+" node", "nodeID", bareMetalInstance.Spec.ExternalHostID)
-	if err := r.ManagementClient.SetPowerState(ctx, bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
+	if err := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			log.Info("Node is transitioning (conflict), will retry",
 				"nodeID", bareMetalInstance.Spec.ExternalHostID)
@@ -719,6 +727,46 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	}
 
 	return true, nil
+}
+
+// PendingPowerAnnotation records an outstanding Machine power request so the
+// release flow (OSAC-8778) can wait until the provider can no longer apply it.
+const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
+
+// updateMetadataPreservingStatus updates the BMI and restores the in-memory
+// status that r.Update's response overwrites with the cluster's stored copy.
+func (r *BareMetalInstanceReconciler) updateMetadataPreservingStatus(ctx context.Context, bmi *v1alpha1.BareMetalInstance) error {
+	status := *bmi.Status.DeepCopy()
+	if err := r.Update(ctx, bmi); err != nil {
+		return err
+	}
+	bmi.Status = status
+	return nil
+}
+
+// setPendingPower records the outstanding power target so release can wait
+// until the provider can no longer apply the change.
+func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target management.PowerState) error {
+	value := string(target)
+	if bmi.Annotations[PendingPowerAnnotation] == value {
+		return nil
+	}
+	if bmi.Annotations == nil {
+		bmi.Annotations = map[string]string{}
+	}
+	bmi.Annotations[PendingPowerAnnotation] = value
+	return r.updateMetadataPreservingStatus(ctx, bmi)
+}
+
+// clearPendingPower removes the record only when the observed settled state
+// matches the recorded target; a still-in-flight request must keep it.
+func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
+	recorded, present := bmi.Annotations[PendingPowerAnnotation]
+	if !present || powerStatus.IsTransitioning || string(powerStatus.State) != recorded {
+		return nil
+	}
+	delete(bmi.Annotations, PendingPowerAnnotation)
+	return r.updateMetadataPreservingStatus(ctx, bmi)
 }
 
 // provisionRetryMessagePrefix is the operator-facing prefix for retryable
@@ -1365,7 +1413,7 @@ func (r *BareMetalInstanceReconciler) triggerRestart(ctx context.Context, bareMe
 	hostID := bareMetalInstance.Spec.ExternalHostID
 
 	// Trigger restart through management backend
-	if err := r.ManagementClient.TriggerRestart(ctx, hostID); err != nil {
+	if err := r.ManagementClient.TriggerRestart(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), hostID); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			// The host is busy transitioning; the restart was NOT triggered. This is
 			// benign backpressure, not a failure — we swallow the error and requeue to

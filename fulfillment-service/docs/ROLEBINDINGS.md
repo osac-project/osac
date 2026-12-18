@@ -15,31 +15,18 @@ individual requests.
 
 ## How assignments take effect
 
-On deployments that authorize users from Keycloak claims, Fulfillment
-reconciles user bindings to Keycloak realm roles. Use a supported built-in
-role such as `tenant-admin`, wait for the binding to become ready, and have
-the user refresh their access token. After removing a binding, the user must
-obtain a new token to pick up the updated claims. See
-[Role assignments](AUTH.md#role-assignments).
-
-On deployments with live RoleBinding authorization for users (OSAC-8870),
-Fulfillment reads committed bindings on the next API request with the
-recipient's current access token. Permissions from multiple bindings combine
-within each tenant. A binding to the built-in `cloud-provider-admin` Role in
+Fulfillment reads committed bindings at request time.
+Permissions from multiple bindings combine within each tenant. 
+A binding to the built-in `cloud-provider-admin` Role in
 `system` grants deployment-wide administration.
 
 ## Default access
 
 Users with no elevated or reader assignment receive the `tenant-user`
-baseline. On deployments with live RoleBinding authorization for users,
-the baseline applies within a tenant until the user has an explicit binding
+baseline. The baseline applies within a tenant until the user has an explicit binding
 there. The user's explicit bindings then supply their tenant permissions.
 
 ## Assign a Role to a User
-
-The custom Role example requires live RoleBinding authorization for users
-(OSAC-8870). On Keycloak-based deployments, use a supported built-in role in
-`shared` and follow the token refresh steps above.
 
 Run the commands from any directory in Bash with `osac` signed in to the
 public API as a tenant administrator or user with sufficient permissions.

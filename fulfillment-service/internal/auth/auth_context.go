@@ -33,6 +33,7 @@ const (
 	authenticationMethodContextKey
 	roleMutationDecisionContextKey
 	mutationTargetContextKey
+	validatedReferenceContextKey
 )
 
 const (
@@ -50,6 +51,17 @@ func ContextWithSubject(parent context.Context, subject *Subject) context.Contex
 // during the same request still uses the ordinary visibility.
 func ContextForMutationTarget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, mutationTargetContextKey, true)
+}
+
+// ContextForValidatedReference marks server-side operations on a reference
+// that the request already validated as permissible, such as ExternalIPPool
+// capacity bookkeeping during an allocation. The data access layer still tags
+// such writes as mutation targets; this marker keeps ordinary shared
+// visibility for them. It is set only by server code and never derived from
+// request input. It does not allow user-directed mutations of shared objects:
+// those still require an explicit grant in the shared tenant.
+func ContextForValidatedReference(ctx context.Context) context.Context {
+	return context.WithValue(ctx, validatedReferenceContextKey, true)
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.

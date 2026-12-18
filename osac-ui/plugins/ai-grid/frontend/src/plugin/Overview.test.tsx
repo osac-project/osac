@@ -42,6 +42,7 @@ const History = () => {
 };
 
 const setup = (initialPath: string, listModels = () => Response.json({ items: [model] }), apiRouting?: string) => {
+  const publicModels = '/api/fulfillment/osac.public.v1.Models';
   vi.stubGlobal('fetch', async (url: string, request?: RequestInit) => {
     const { pathname, searchParams } = new URL(url, window.location.origin);
     const prefix = '/api/plugin/ai-grid-provider-console';
@@ -53,8 +54,12 @@ const setup = (initialPath: string, listModels = () => Response.json({ items: [m
       case `${prefix}/ai_grid.v1.Clusters/List`:
         return Response.json({ items: clusters });
       case `${prefix}/ai_grid.v1.Models/List`:
+        if (apiRouting) throw new Error('Overview must use the selected Fulfillment Models API.');
+        return listModels();
+      case `${publicModels}/List`:
         return listModels();
       case `${prefix}/ai_grid.v1.Models/Get`:
+      case `${publicModels}/Get`:
         expect(searchParams.get('message') ?? (await new Response(request?.body).text())).toBe(
           JSON.stringify({ id: model.id }),
         );
@@ -146,12 +151,17 @@ it('shows an empty model catalog and allows switching back to cluster pins', asy
   expect(screen.getByRole('button', { name: 'Map pin site-b' })).toBeVisible();
 });
 
-it('keeps Overview on cluster inventory while Models routes to Fulfillment', async () => {
-  const listModels = vi.fn(() => Response.json({ items: [model] }));
-  setup(selection, listModels, '{"models":"fulfillment"}');
+it('recovers the same bookmarked model from Fulfillment without losing cluster pins during a failure', async () => {
+  let reply = () => Response.json({ code: 'unavailable', message: 'Models are unavailable' }, { status: 503 });
+  setup(selection, () => reply(), '{"models":"fulfillment"}');
 
   expect(await screen.findByRole('button', { name: 'Map pin site-b' })).toBeVisible();
-  expect(screen.queryByRole('group', { name: 'Show' })).not.toBeInTheDocument();
-  expect(screen.queryByText('Unable to load models')).not.toBeInTheDocument();
-  expect(listModels).not.toHaveBeenCalled();
+  expect(await screen.findByText('Unable to load models')).toBeVisible();
+  reply = () => Response.json({ total: 1, size: 1, items: [model] });
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('heading', { name: 'Model configuration' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Map pin site-a' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Map pin site-b' })).toBeNull();
+  await userEvent.click(screen.getByRole('link', { name: 'View model details' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Vision model' })).toBeVisible();
 });

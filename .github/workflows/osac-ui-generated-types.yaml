@@ -79,5 +79,8 @@ jobs:
       - name: Check generated bindings and descriptor compatibility
         run: pnpm run check:fulfillment
 
+      - name: Test Fulfillment Models
+        run: pnpm test --maxWorkers=2 src/plugin/FulfillmentModelCreate.test.tsx src/notifications/FulfillmentModelWatches.test.tsx
+
       - name: Check Fulfillment proxy fixtures
         run: pnpm test src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx

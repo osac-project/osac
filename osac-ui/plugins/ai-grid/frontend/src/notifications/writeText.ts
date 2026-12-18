@@ -37,6 +37,7 @@ export type WriteTarget = {
   name: string;
   /** For an update: the version the write was sent at, which a landed update moves on from. */
   version?: number;
+  initialStatus?: string;
   /** What the write sent (writeFields.ts), which a read-back must find to confirm it. */
   expected?: WriteFields;
   /** For a model: the clusters the write deploys it to, or removes it from. */
@@ -151,6 +152,9 @@ export const READY_MINUTES = 30;
 /** The info entry while the write is out: the form left before the backend answered. */
 export const pendingText = (t: WriteTarget): Text => {
   const s = subjects[t.subject];
+  if (t.origin === 'fulfillment' && t.subject === 'model') {
+    return { title: `Request sent for model ${t.name}`, message: 'Waiting for Fulfillment to confirm the operation.' };
+  }
   if (t.op === 'delete') {
     return { title: `Deleting ${s.object} ${t.name}`, message: "You'll be notified when it's deleted from Git." };
   }
@@ -165,6 +169,8 @@ export const pendingText = (t: WriteTarget): Text => {
  */
 const nextStep = (t: WriteTarget): string => {
   if (t.subject === 'model') {
+    if (t.origin === 'fulfillment' && t.op === 'create')
+      return `Check its status on Models as it deploys to ${clustersOf(t)}.`;
     if (t.op === 'create') return `It's being deployed to ${clustersOf(t)}. You'll be notified when it's ready.`;
     if (t.op === 'update') return `They're being rolled out to ${clustersOf(t)}.`;
     return `It's being removed from ${clustersOf(t)}.`;

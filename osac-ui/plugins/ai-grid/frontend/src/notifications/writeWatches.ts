@@ -164,6 +164,7 @@ export const nextHistory = (history: StatusHistory, answer: ReadAnswer | undefin
  */
 export type ReadAnswer = {
   version: number;
+  deleting?: boolean;
   fields?: WriteFields;
   model?: ModelView;
   subscription?: SubscriptionStatusView;

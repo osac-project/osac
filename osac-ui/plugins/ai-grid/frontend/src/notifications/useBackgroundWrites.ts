@@ -24,6 +24,7 @@ export type WriteOutcome = 'done' | 'pending';
  */
 export type WriteDraft = {
   key: string;
+  origin?: WriteTarget['origin'];
   subject: WriteSubject;
   values: unknown;
   error: string;
@@ -43,6 +44,7 @@ export type BackgroundWritesValue = {
     target: WriteTarget & { draft?: unknown },
     send: () => Promise<A>,
     idOf?: (answer: A) => string | undefined,
+    versionOf?: (answer: A) => number | undefined,
   ) => Promise<WriteOutcome>;
   /**
    * A write the page sent itself and the backend confirmed, a cluster's labels, which the backend

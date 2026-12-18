@@ -38,7 +38,15 @@ import { PageHeader } from '../../components/PageHeader';
 import { ReadOnlyField } from '../../components/ReadOnlyField';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
-import { fieldMessage, modelFieldsSchema, requireImageWithoutNvidia } from '../../validation';
+import {
+  fieldMessage,
+  fulfillmentModelFieldsSchema,
+  modelFieldsSchema,
+  requireImageWithoutNvidia,
+} from '../../validation';
+import { ModelScalingFields } from './fields/ModelScalingFields';
+import { modelScalingOf, type ModelScalingFieldsValue } from './fulfillmentModelCreate';
+import { useModelWriteTransport } from './modelReadTransport';
 import { RuntimeArgsField } from './fields/RuntimeArgsField';
 import { filterRuntimeArgsForContainer, runtimeArgsOf, type RuntimeArgsFieldData } from './fields/runtimeArgs';
 import {
@@ -205,6 +213,10 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
   const { modelsPath, modelViewPath } = useCatalogPages();
   const navigate = useNavigate();
   const editing = !!model;
+  const writeTransport = useModelWriteTransport();
+  const fulfillmentCreate = !!writeTransport && !editing;
+  const fieldsSchema = writeTransport ? fulfillmentModelFieldsSchema : modelFieldsSchema;
+  const minimumReplicas = writeTransport ? 0 : 1;
   // A deploy the backend refused after the wizard had left reopens it (the toast's ?draft= link)
   // with exactly what was submitted, on Review, with the refusal as the form's error.
   const { draftOf } = useBackgroundWrites();
@@ -212,7 +224,9 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
   const [draft] = useState(() => {
     const id = model ? null : searchParams.get('draft');
     const kept = id ? draftOf(id) : undefined;
-    return kept?.subject === 'model' && isModelDraft(kept.values)
+    return kept?.subject === 'model' &&
+      (kept.origin ?? 'provider') === (fulfillmentCreate ? 'fulfillment' : 'provider') &&
+      isModelDraft(kept.values)
       ? { values: kept.values, error: kept.error }
       : undefined;
   });
@@ -274,6 +288,14 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
   });
   const [modelUri, setModelUri] = useState(start.modelUri);
   const [replicas, setReplicas] = useState(start.replicas);
+  const [runtime, setRuntime] = useState(draft?.values.runtime ?? '');
+  const [autoscale, setAutoscale] = useState(draft?.values.autoscale ?? false);
+  const [scalingFields, setScalingFields] = useState<ModelScalingFieldsValue>({
+    minReplicas: draft?.values.minReplicas ?? '1',
+    maxReplicas: draft?.values.maxReplicas ?? '3',
+    triggers: draft?.values.triggers ?? '',
+  });
+  const scaling = fulfillmentCreate && autoscale ? modelScalingOf(scalingFields) : undefined;
   // Presets an edit removes (spec.base_refs); none can be added.
   const [removePresets, setRemovePresets] = useState(false);
   const presets = model?.baseRefs.join(', ');
@@ -355,6 +377,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
     modelUri: modelUri.trim(),
     runtimeImage,
     replicas: Number(replicas),
+    ...(fulfillmentCreate ? { runtime: runtime.trim(), scaling } : {}),
     cpu,
     memory,
     accelerator,
@@ -377,18 +400,15 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
       (hardwareId !== undefined && hardwareId !== defaultHw?.id) ||
       replicas !== defaults.replicas ||
       runtimeArgs.enabled ||
+      (fulfillmentCreate && (!!runtime || autoscale)) ||
       clusterNames.length > 0;
   const detailsPath = model ? modelViewPath(model.id) : '';
   const leave = () => navigate(model ? detailsPath : modelsPath);
   const [requestLeave, discardModal] = useConfirmDiscard(isDirty && !saving, leave);
 
   // Every field this checks is required, so a field the user left empty says so.
-  const shownError = (field: keyof typeof modelFieldsSchema.shape, value: string, parse?: (text: string) => unknown) =>
-    !touched.has(field)
-      ? undefined
-      : value.trim()
-        ? fieldMessage(modelFieldsSchema.shape[field], value, parse)
-        : 'Required';
+  const shownError = (field: keyof typeof fieldsSchema.shape, value: string, parse?: (text: string) => unknown) =>
+    !touched.has(field) ? undefined : value.trim() ? fieldMessage(fieldsSchema.shape[field], value, parse) : 'Required';
   // The deploy wizard's limits apply to a value an edit sets, not to one the model already has,
   // which the backend took.
   const kept = (value: string, stored: string | undefined) => editing && value.trim() === (stored ?? '');
@@ -414,7 +434,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
     ? undefined
     : imageMissing
       ? 'Required'
-      : fieldMessage(modelFieldsSchema.shape.runtimeImage, runtimeImage);
+      : fieldMessage(fieldsSchema.shape.runtimeImage, runtimeImage);
   const replicasError = shownError('replicas', replicas, Number);
   // A model deployed without a CPU or memory request keeps none until one is entered.
   const cpuRequired = !own || own.cpu !== undefined;
@@ -428,7 +448,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
   const cpuError = resourceError('cpu', cpu, cpuRequired, model?.cpu);
   const memoryError = resourceError('memory', memory, memoryRequired, model?.memory);
   const resourceValid = (field: 'cpu' | 'memory', value: string, required: boolean, stored?: string) =>
-    kept(value, stored) || (value.trim() === '' ? !required : modelFieldsSchema.shape[field].safeParse(value).success);
+    kept(value, stored) || (value.trim() === '' ? !required : fieldsSchema.shape[field].safeParse(value).success);
   // Hardware with an accelerator needs at least one: without it the model can't use the hardware.
   const acceleratorsValid =
     /^\d+$/.test(accelerators) && Number(accelerators) >= 1 && Number(accelerators) <= MAX_ACCELERATORS;
@@ -441,25 +461,32 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
           ? undefined
           : `Enter a number from 1 to ${MAX_ACCELERATORS}.`;
   const sourceValid =
-    kept(modelUri, model?.modelUri) || modelFieldsSchema.pick({ modelUri: true }).safeParse({ modelUri }).success;
+    kept(modelUri, model?.modelUri) || fieldsSchema.pick({ modelUri: true }).safeParse({ modelUri }).success;
   // The source is checked above; an edit checks the fields it can change, each as Deploy does.
+  const runtimeValid = !/\s/.test(runtime.trim());
   const deploymentValid = editing
-    ? modelFieldsSchema
+    ? fieldsSchema
         .pick({ displayName: true, description: true })
         .safeParse({ displayName: input.displayName, description: input.description }).success &&
-      modelFieldsSchema.shape.runtimeImage.safeParse(input.runtimeImage).success &&
+      fieldsSchema.shape.runtimeImage.safeParse(input.runtimeImage).success &&
       !imageMissing &&
       resourceValid('cpu', cpu, cpuRequired, model?.cpu) &&
       resourceValid('memory', memory, memoryRequired, model?.memory) &&
       (!accelerator || acceleratorsKept || acceleratorsValid) &&
       (!replicasEditable ||
         replicas === start.replicas ||
-        (replicas !== '' && modelFieldsSchema.shape.replicas.safeParse(input.replicas).success))
+        (replicas !== '' && fieldsSchema.shape.replicas.safeParse(input.replicas).success))
     : hardware !== undefined &&
-      replicas !== '' &&
+      (fulfillmentCreate && autoscale
+        ? !!scaling
+        : replicas !== '' && fieldsSchema.shape.replicas.safeParse(input.replicas).success) &&
+      (!fulfillmentCreate || runtimeValid) &&
       (!accelerator || acceleratorsValid) &&
-      modelFieldsSchema.omit({ locations: true }).strip().superRefine(requireImageWithoutNvidia).safeParse(input)
-        .success;
+      fieldsSchema
+        .omit({ locations: true, replicas: true })
+        .strip()
+        .superRefine(requireImageWithoutNvidia)
+        .safeParse(input).success;
   // An edit that keeps its clusters doesn't depend on which clusters are offered right now.
   const clusterNamesChanged = !editing || !sameSet(clusterNames, start.clusterNames);
   const clusterNamesValid =
@@ -496,6 +523,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
           description: nameDescData.description,
           modelUri,
           replicas,
+          ...(fulfillmentCreate ? { runtime, autoscale, ...scalingFields } : {}),
           hardwareId: hardware?.id,
           image: imageInput,
           cpu: cpuInput,
@@ -563,7 +591,9 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
     if (placementClusters.length === 0 && goneClusters.length === 0) {
       return (
         <Alert isInline variant="warning" title="No clusters available">
-          {unlistedMembers.length > 0 ? (
+          {fulfillmentCreate ? (
+            'There are no eligible clusters for deployment.'
+          ) : unlistedMembers.length > 0 ? (
             <>
               {listedClustersRule} {notListedText(unlistedMembers)}
             </>
@@ -604,8 +634,14 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
           isDisabled={saving}
         />
         <Help>
-          Select the AI grid clusters where the model will run. {listedClustersRule}
-          {unlistedMembers.length > 0 && ` ${notListedText(unlistedMembers)}`}
+          Select the AI grid clusters where the model will run.
+          {!fulfillmentCreate && (
+            <>
+              {' '}
+              {listedClustersRule}
+              {unlistedMembers.length > 0 && ` ${notListedText(unlistedMembers)}`}
+            </>
+          )}
         </Help>
       </FormGroup>
     );
@@ -717,7 +753,16 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
             runtimeImage.trim() || (presetsKept ? undefined : DEFAULT_IMAGE)
           ),
         },
-        { term: 'Replicas', value: replicasEditable ? replicas : 'Autoscaled' },
+        { term: 'Serving runtime', value: input.runtime },
+        {
+          term: 'Replicas',
+          value: scaling
+            ? `${scaling.minReplicas}–${scaling.maxReplicas} (autoscaled)`
+            : replicasEditable
+              ? replicas
+              : 'Autoscaled',
+        },
+        { term: 'KEDA triggers', value: scaling?.triggers.map(({ type }) => type).join(', ') },
         { term: 'CPU', value: cpu },
         { term: 'Memory', value: memory },
         ...acceleratorItems,
@@ -812,7 +857,9 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
                   isRequired
                 />
                 <Help id="model-uri-help" error={modelUriError}>
-                  For example, hf://org/model, oci://registry/model:tag, s3://bucket/path, or pvc://claim/path.
+                  {writeTransport
+                    ? 'For example, hf://org/model or https://models.example/model.'
+                    : 'For example, hf://org/model, oci://registry/model:tag, s3://bucket/path, or pvc://claim/path.'}
                 </Help>
               </FormGroup>
               {model && (
@@ -892,12 +939,43 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
                         : "Enter a vLLM image for the model's hardware."}
                 </Help>
               </FormGroup>
-              {replicasEditable ? (
+              {fulfillmentCreate && (
+                <>
+                  <FormGroup label="Serving runtime" fieldId="model-serving-runtime">
+                    <TextInput
+                      id="model-serving-runtime"
+                      value={runtime}
+                      onChange={(_event, value) => setRuntime(value)}
+                      aria-describedby="model-serving-runtime-help"
+                      validated={runtimeValid ? 'default' : 'error'}
+                    />
+                    <Help
+                      id="model-serving-runtime-help"
+                      error={runtimeValid ? undefined : 'Enter a runtime name without spaces.'}
+                    >
+                      Leave blank to use the cluster default.
+                    </Help>
+                  </FormGroup>
+                  <Checkbox
+                    id="model-autoscale"
+                    label="Autoscale with KEDA"
+                    isChecked={autoscale}
+                    onChange={(_event, value) => setAutoscale(value)}
+                  />
+                </>
+              )}
+              {fulfillmentCreate && autoscale ? (
+                <ModelScalingFields
+                  value={scalingFields}
+                  onChange={setScalingFields}
+                  showError={!!scalingFields.triggers && !scaling}
+                />
+              ) : replicasEditable ? (
                 <FormGroup label="Replicas" fieldId="deployment-replicas" isRequired>
                   <CountInput
                     id="deployment-replicas"
                     label="Replicas"
-                    min={1}
+                    min={minimumReplicas}
                     max={99}
                     value={replicas}
                     onChange={setReplicas}
@@ -906,7 +984,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
                     validated={replicasError ? 'error' : 'default'}
                   />
                   <Help id="deployment-replicas-help" error={replicasError}>
-                    From 1 to 99.
+                    From {minimumReplicas} to 99.
                   </Help>
                 </FormGroup>
               ) : (

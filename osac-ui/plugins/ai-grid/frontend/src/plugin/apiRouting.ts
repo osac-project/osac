@@ -1,5 +1,6 @@
 import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { unconfirmedWriteBlock, type WriteSubject } from '../notifications/writeText';
+import { mixedModelDeletionReason } from '../pages/models/modelReadTransport';
 import { z } from '../validation/zod';
 
 const service = z.enum(['provider', 'fulfillment']).default('provider');
@@ -38,11 +39,16 @@ export const guardApiRouting =
       }
       const read = request.method.name.startsWith('Get') || request.method.name.startsWith('List');
       if (!read) {
+        if (group === 'models' && request.method.name === 'Delete' && routing.models !== routing.subscriptions) {
+          throw new ConnectError(mixedModelDeletionReason, Code.FailedPrecondition);
+        }
         // Model and subscription writes check before starting their own pending record in submitWrite.
         if (group === 'clusters' && hasUnconfirmedWrite?.('cluster')) {
           throw new ConnectError(unconfirmedWriteBlock('cluster'), Code.FailedPrecondition);
         }
-        if (writesArePaused(routing, group) || service === 'fulfillment') {
+        const publicModelWrite =
+          import.meta.env.DEV && group === 'models' && ['Create', 'Update', 'Delete'].includes(request.method.name);
+        if (writesArePaused(routing, group) || (service === 'fulfillment' && !publicModelWrite)) {
           throw new ConnectError(`Writes to ${group} are paused.`, Code.FailedPrecondition);
         }
       }

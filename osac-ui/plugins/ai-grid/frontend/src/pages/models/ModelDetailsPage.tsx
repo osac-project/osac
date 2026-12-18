@@ -4,6 +4,7 @@ import { ServiceError } from '../../api/ConsoleService';
 import { DetailsList } from '../../components/DetailsList';
 import { DetailsSection } from '../../components/DetailsSection';
 import { RelativeTime } from '../../components/RelativeTime';
+import { RefreshButton } from '../../components/RefreshButton';
 import { PageStateSection } from '../../components/states/PageStateSection';
 import { SectionEmptyState } from '../../components/states/SectionEmptyState';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
@@ -19,6 +20,7 @@ import { availabilityOf, rolloutExplanation } from './modelStatusInfo';
 import { titleOf } from './modelView';
 import { useDeleteModel } from './useDeleteModel';
 import { useModel } from './useModels';
+import { useModelReadTransport, useModelWriteTransport } from './modelReadTransport';
 import { acceleratorsText, imageNameFor, runtimeImageText } from './modelHardware';
 import { RuntimeImageValue } from './RuntimeImageValue';
 import { useClusterList } from '../clusters/useClusters';
@@ -30,12 +32,14 @@ import { useClusterList } from '../clusters/useClusters';
 export const ModelDetailsPage: React.FC = () => {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { data: loadedModel, loaded, error, refresh } = useModel(id);
+  const { data: loadedModel, loaded, error, refresh, isFetching } = useModel(id);
   const clusterList = useClusterList();
   const clusters = clusterList.data;
   const { user, config } = useConsoleSession();
   const { modelsPath, modelEditPath, modelMapPath } = useCatalogPages();
-  const canWrite = !!user?.isProviderAdmin;
+  const publicModel = !!useModelReadTransport();
+  const writeTransport = useModelWriteTransport();
+  const canWrite = !!user?.isProviderAdmin && (!publicModel || !!writeTransport);
   // A 404 means the deployment is gone, even when an earlier answer is still held (PageStateSection
   // shows the not-found state then).
   const model = error instanceof ServiceError && error.status === 404 ? undefined : loadedModel;
@@ -44,6 +48,18 @@ export const ModelDetailsPage: React.FC = () => {
     onDeleted: () => navigate(modelsPath),
   });
   const title = model ? titleOf(model) : id;
+  const actions = model && canWrite && (
+    <SimpleMenuActions
+      toggleLabel="Actions"
+      ariaLabel={`Actions for ${title}`}
+      testId="model-actions"
+      dropdownItems={[
+        { key: 'edit', label: 'Edit', onClick: () => navigate(modelEditPath(model.id)) },
+        { isSpacer: true },
+        { key: 'delete', label: 'Delete', isDanger: true, onClick: () => confirmDelete(model) },
+      ]}
+    />
+  );
 
   const body = () => {
     if (!model) {
@@ -78,6 +94,10 @@ export const ModelDetailsPage: React.FC = () => {
               { term: 'Description', value: model.description },
               { term: 'Model', value: model.modelName },
               { term: 'Model URI', value: model.modelUri },
+              ...(model.servingRuntime ? [{ term: 'Serving runtime', value: model.servingRuntime }] : []),
+              ...(publicModel && model.placementClusters?.length
+                ? [{ term: 'Requested clusters', value: model.placementClusters.join(', ') }]
+                : []),
               // What the model has, not a match against today's hardware list, which may have changed.
               ...(model.baseRefs.length > 0 ? [{ term: 'Presets', value: model.baseRefs.join(', ') }] : []),
               { term: 'CPU', value: model.cpu },
@@ -98,6 +118,18 @@ export const ModelDetailsPage: React.FC = () => {
             ]}
           />
         </DetailsSection>
+        {model.routing && (
+          <DetailsSection title="Routing">
+            <DetailsList
+              aria-label="Routing"
+              items={[
+                { term: 'Gateways', value: model.routing.gateways.join(', ') || undefined },
+                { term: 'Managed route', value: model.routing.managed ? 'Enabled' : 'Disabled' },
+                { term: 'Scheduler', value: model.routing.scheduled ? 'Enabled' : 'Disabled' },
+              ]}
+            />
+          </DetailsSection>
+        )}
         <DetailsSection title="Availability">
           {model.ingress.length > 0 ? (
             <Stack hasGutter data-testid="model-maas-endpoint">
@@ -120,6 +152,8 @@ export const ModelDetailsPage: React.FC = () => {
                 <Link to={`${modelMapPath}?model=${encodeURIComponent(model.id)}`}>View on the AI grid map</Link>
               )}
             </Stack>
+          ) : publicModel && model.placementClusters?.length ? (
+            <SectionEmptyState title="Waiting for cluster reports" />
           ) : (
             <SectionEmptyState title="No clusters selected">
               {model.placed
@@ -138,18 +172,13 @@ export const ModelDetailsPage: React.FC = () => {
         title={title}
         status={model && <ModelStatusLabel model={model} />}
         headerAction={
-          model &&
-          canWrite && (
-            <SimpleMenuActions
-              toggleLabel="Actions"
-              ariaLabel={`Actions for ${title}`}
-              testId="model-actions"
-              dropdownItems={[
-                { key: 'edit', label: 'Edit', onClick: () => navigate(modelEditPath(model.id)) },
-                { isSpacer: true },
-                { key: 'delete', label: 'Delete', isDanger: true, onClick: () => confirmDelete(model) },
-              ]}
-            />
+          publicModel && model ? (
+            <Flex gap={{ default: 'gapSm' }}>
+              <RefreshButton onRefresh={() => void refresh()} isRefreshing={isFetching} />
+              {actions}
+            </Flex>
+          ) : (
+            actions
           )
         }
         breadcrumb={

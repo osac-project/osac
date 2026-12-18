@@ -6,11 +6,8 @@
 import { useMemo } from 'react';
 import { create as createMessage, toJsonString, type MessageInitShape } from '@bufbuild/protobuf';
 import { callUnaryMethod, useQuery, useTransport } from '@connectrpc/connect-query';
-import { skipToken } from '@tanstack/react-query';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
 import { sentSubscriptionFields } from '../../notifications/writeFields';
-import type { ModelsListResponse } from '../../gen/ai_grid/v1/models_service_pb';
-import { list as listModels } from '../../gen/ai_grid/v1/models_service-Models_connectquery';
 import type { Subscription } from '../../gen/ai_grid/v1/subscription_type_pb';
 import {
   SubscriptionsCreateRequestSchema,
@@ -26,12 +23,11 @@ import {
   update,
 } from '../../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
 import { useLoadOptions, useLoaded, type Loaded } from '../clusters/useClusters';
-import { displayNameOf, toModelView, type ModelView } from '../models/modelView';
+import { displayNameOf } from '../models/modelView';
 import { changingSubscriptionInfoOf, changingSubscriptionOf } from './subscriptionText';
 
 const subscriptionItems = (answer: SubscriptionsListResponse | undefined) => answer?.items ?? [];
 const subscriptionInfo = (answer: SubscriptionsGetResponse | undefined) => (answer?.object ? answer : undefined);
-const modelViews = (answer: ModelsListResponse | undefined) => answer?.items.map(toModelView) ?? [];
 
 /** The subscriptions in the answer still changing (changingSubscriptionOf); undefined when none is. */
 const anyUnsettled = (answer: SubscriptionsListResponse) =>
@@ -41,27 +37,7 @@ const anyUnsettled = (answer: SubscriptionsListResponse) =>
 export const useSubscriptionList = (): Loaded<Subscription[]> =>
   useLoaded(useQuery(list, {}, useLoadOptions(anyUnsettled)), subscriptionItems);
 
-/**
- * The CEL filter for the models with these ids (Model.id, DNS labels, so they need no escaping;
- * any other value is left out). The backend evaluates it (Models/List, listModelItems).
- */
-export const modelsFilter = (ids: string[]) =>
-  `this.id in [${ids
-    .filter((id) => /^[a-z0-9-]+$/.test(id))
-    .map((id) => `"${id}"`)
-    .join(', ')}]`;
-
-/**
- * The models with these ids, from Models/List with a CEL filter on their ids: the models the
- * subscriptions on screen name, not the whole fleet. No ids, no call: an empty list.
- */
-export const useModelsByIds = (ids: string[]): Loaded<ModelView[]> => {
-  const models = useLoaded(
-    useQuery(listModels, ids.length ? { filter: modelsFilter(ids) } : skipToken, useLoadOptions()),
-    modelViews,
-  );
-  return ids.length ? models : { ...models, loaded: true };
-};
+export { useModelsByIds } from '../models/useModels';
 
 /**
  * One subscription with its auth policies and model registrations, from Subscriptions/Get. By

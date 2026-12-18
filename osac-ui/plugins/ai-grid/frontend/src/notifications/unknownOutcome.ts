@@ -35,3 +35,9 @@ export const isUnknownOutcome = (err: unknown): boolean => {
   }
   return isNetworkFailure(err);
 };
+
+// A public handler can fail while mapping or enriching the response, after its database write.
+export const isUnknownFulfillmentOutcome = (err: unknown) => {
+  const code = ConnectError.from(err).code;
+  return isUnknownOutcome(err) || code === Code.Internal || code === Code.DataLoss || code === Code.Unknown;
+};

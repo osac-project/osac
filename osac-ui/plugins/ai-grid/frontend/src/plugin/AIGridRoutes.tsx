@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { PageSection } from '@patternfly/react-core';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { ServiceError } from '../api/ConsoleService';
 import { ByParams } from '../components/ByParams';
 import { NoticeToast } from '../components/NoticeToast';
@@ -12,16 +12,18 @@ import { NotFoundState } from '../components/states/NotFoundState';
 import { useConsoleSession } from '../context/useConsoleSession';
 import { CatalogPagesContext } from '../pages/catalogPages';
 import { ClusterPagesContext } from '../pages/clusters/clusterPages';
-import { AI_GRID_PATH } from './pluginPaths';
+import { pluginModelPaths, pluginModelRoutes, pluginSectionPath, pluginSections } from './pluginPaths';
 import { PluginConfigProvider } from './PluginConfigProvider';
 import { PLUGIN_PERSES_API, pluginConsoleService } from './pluginConsoleService';
 
-const OVERVIEW_PATH = `${AI_GRID_PATH}/overview`;
-const clusterPages = { listPath: `${AI_GRID_PATH}/clusters`, title: 'Grid clusters', showSkeleton: true };
+const OVERVIEW_PATH = pluginSectionPath('overview');
+const clusterPages = { listPath: pluginSectionPath('clusters'), title: 'Grid clusters', showSkeleton: true };
 
 const catalogPages = {
-  modelsPath: `${AI_GRID_PATH}/models`,
-  subscriptionsPath: `${AI_GRID_PATH}/subscriptions`,
+  ...pluginModelPaths,
+  modelsPath: pluginSectionPath('models'),
+  modelMapPath: OVERVIEW_PATH,
+  subscriptionsPath: pluginSectionPath('subscriptions'),
   showSkeleton: true,
 };
 
@@ -57,6 +59,9 @@ const MonitoringPage = lazy(() =>
   import('../pages/monitoring/MonitoringPage').then((m) => ({ default: m.MonitoringPage })),
 );
 const OverviewPage = lazy(() => import('./OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const ClusterOverviewPage = import.meta.env.DEV
+  ? lazy(() => import('./OverviewPage').then((m) => ({ default: m.ClusterOverviewPage })))
+  : OverviewPage;
 const ClustersPage = lazy(() => import('../pages/clusters/ClustersPage').then((m) => ({ default: m.ClustersPage })));
 const ClusterDetailsPage = lazy(() =>
   import('../pages/clusters/ClusterDetailsPage').then((m) => ({ default: m.ClusterDetailsPage })),
@@ -67,6 +72,16 @@ const PluginNotFound = () => (
     <NotFoundState what="Page" headingLevel="h1" listPath={OVERVIEW_PATH} listLabel="Overview" />
   </PageSection>
 );
+
+const PluginRedirect = ({ to }: { to: string }) => {
+  const { search, hash, state } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} state={state} replace />;
+};
+
+const LegacyModelRedirect = ({ pathFor }: { pathFor: (id: string) => string }) => {
+  const { id } = useParams<'id'>();
+  return id ? <PluginRedirect to={pathFor(id)} /> : <PluginNotFound />;
+};
 
 const ProviderAdminRoutes = () => {
   const { user, userLoaded, userError, checkSession } = useConsoleSession();
@@ -102,15 +117,18 @@ const ProviderAdminRoutes = () => {
         <PageErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageLoading label="Loading page" />}>
             <Routes>
-              <Route index element={<Navigate to={OVERVIEW_PATH} replace />} />
-              <Route path="overview" element={<OverviewPage />} />
+              <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
               <Route
-                path="monitoring"
+                path={pluginSections.overview}
+                element={fulfillmentModelsEnabled ? <ClusterOverviewPage /> : <OverviewPage />}
+              />
+              <Route
+                path={pluginSections.monitoring}
                 element={<MonitoringPage service={pluginConsoleService} persesApiPrefix={PLUGIN_PERSES_API} />}
               />
-              <Route path="clusters" element={<ClustersPage />} />
+              <Route path={pluginSections.clusters} element={<ClustersPage />} />
               <Route
-                path="clusters/:name"
+                path={`${pluginSections.clusters}/:name`}
                 element={
                   <ByParams>
                     <ClusterDetailsPage />
@@ -119,17 +137,20 @@ const ProviderAdminRoutes = () => {
               />
               {fulfillmentModelsEnabled ? (
                 <>
-                  <Route path="models" element={<FulfillmentModelsPage />} />
-                  <Route path="models/deploy" element={<PluginNotFound />} />
-                  <Route path="models/:id/edit" element={<PluginNotFound />} />
-                  <Route
-                    path="models/:id"
-                    element={
-                      <ByParams>
-                        <FulfillmentModelDetailsPage />
-                      </ByParams>
-                    }
-                  />
+                  <Route path={pluginSections.models} element={<FulfillmentModelsPage />} />
+                  <Route path={pluginModelRoutes.deploy} element={<PluginNotFound />} />
+                  <Route path={pluginModelRoutes.edit} element={<PluginNotFound />} />
+                  {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
+                    <Route
+                      key={path}
+                      path={path}
+                      element={
+                        <ByParams>
+                          <FulfillmentModelDetailsPage />
+                        </ByParams>
+                      }
+                    />
+                  ))}
                 </>
               ) : (
                 <Route
@@ -139,18 +160,21 @@ const ProviderAdminRoutes = () => {
                     </PluginConfigProvider>
                   }
                 >
-                  <Route path="models" element={<ModelsPage />} />
-                  <Route path="models/deploy" element={<ModelWizard />} />
+                  <Route path={pluginSections.models} element={<ModelsPage />} />
+                  <Route path={pluginModelRoutes.deploy} element={<ModelWizard />} />
+                  {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (
+                    <Route
+                      key={path}
+                      path={path}
+                      element={
+                        <ByParams>
+                          <ModelDetailsPage />
+                        </ByParams>
+                      }
+                    />
+                  ))}
                   <Route
-                    path="models/:id"
-                    element={
-                      <ByParams>
-                        <ModelDetailsPage />
-                      </ByParams>
-                    }
-                  />
-                  <Route
-                    path="models/:id/edit"
+                    path={pluginModelRoutes.edit}
                     element={
                       <ByParams>
                         <ModelEditPage />
@@ -159,10 +183,10 @@ const ProviderAdminRoutes = () => {
                   />
                 </Route>
               )}
-              <Route path="subscriptions" element={<SubscriptionsPage />} />
-              <Route path="subscriptions/create" element={<CreateSubscriptionPage />} />
+              <Route path={pluginSections.subscriptions} element={<SubscriptionsPage />} />
+              <Route path={`${pluginSections.subscriptions}/create`} element={<CreateSubscriptionPage />} />
               <Route
-                path="subscriptions/edit/:id"
+                path={`${pluginSections.subscriptions}/edit/:id`}
                 element={
                   <ByParams>
                     <EditSubscriptionPage />
@@ -170,11 +194,25 @@ const ProviderAdminRoutes = () => {
                 }
               />
               <Route
-                path="subscriptions/view/:id"
+                path={`${pluginSections.subscriptions}/view/:id`}
                 element={
                   <ByParams>
                     <ViewSubscriptionPage />
                   </ByParams>
+                }
+              />
+              <Route
+                path={pluginModelRoutes.legacyEditView}
+                element={<PluginRedirect to={pluginModelPaths.modelEditPath('view')} />}
+              />
+              <Route
+                path={`${pluginSections.models}/*`}
+                element={
+                  <Routes>
+                    <Route path=":id" element={<LegacyModelRedirect pathFor={pluginModelPaths.modelViewPath} />} />
+                    <Route path=":id/edit" element={<LegacyModelRedirect pathFor={pluginModelPaths.modelEditPath} />} />
+                    <Route path="*" element={<PluginNotFound />} />
+                  </Routes>
                 }
               />
               <Route path="*" element={<PluginNotFound />} />

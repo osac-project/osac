@@ -7,7 +7,7 @@
 // the org admin's view, the description sits under the name, and the Groups and Models counts
 // open the row's groups or its models with their clusters and token limits (compound expansion).
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { createPath, Link, useLocation, useNavigate } from 'react-router-dom';
 import { Tooltip } from '@patternfly/react-core';
 import { ExpandableRowContent, TableText, Tbody, Td, Tr } from '@patternfly/react-table';
 import type { ModelView } from '../../models/modelView';
@@ -56,6 +56,7 @@ export const SubscriptionTableRow: React.FC<Props> = ({
   onDelete,
 }) => {
   const navigate = useNavigate();
+  const state = { returnTo: createPath(useLocation()) };
   const { subscriptionsPath } = useCatalogPages();
   const [expanded, setExpanded] = useState<Panel>();
   const groups = groupsOf(subscription);
@@ -107,7 +108,9 @@ export const SubscriptionTableRow: React.FC<Props> = ({
                 <span data-testid="subscription-name">{title}</span>
               ) : (
                 <Tooltip content={`Resource name: ${subscription.id}`}>
-                  <Link to={getSubscriptionViewUrl(subscription.id, subscriptionsPath)}>{title}</Link>
+                  <Link to={getSubscriptionViewUrl(subscription.id, subscriptionsPath)} state={state}>
+                    {title}
+                  </Link>
                 </Tooltip>
               )
             }
@@ -138,13 +141,13 @@ export const SubscriptionTableRow: React.FC<Props> = ({
                 {
                   key: 'view',
                   label: 'View details',
-                  onClick: () => navigate(getSubscriptionViewUrl(subscription.id, subscriptionsPath)),
+                  onClick: () => navigate(getSubscriptionViewUrl(subscription.id, subscriptionsPath), { state }),
                 },
                 {
                   key: 'edit',
                   label: 'Edit',
                   disabledReason: deletingReason,
-                  onClick: () => navigate(getSubscriptionEditUrl(subscription.id, subscriptionsPath)),
+                  onClick: () => navigate(getSubscriptionEditUrl(subscription.id, subscriptionsPath), { state }),
                 },
                 { isSpacer: true },
                 {

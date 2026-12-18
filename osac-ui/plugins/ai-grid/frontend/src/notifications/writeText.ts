@@ -105,7 +105,15 @@ const subjects: Record<
 
 type Text = { title: string; message?: string; actions?: NotificationLink[] };
 
+const viewModelAction = (id: string): NotificationLink => ({
+  title: 'View model',
+  to: modelPath({ id }),
+  // The standalone details path for this ID is also the creation path.
+  ...(id === 'deploy' ? { modelView: true } : {}),
+});
+
 const viewAction = (t: WriteTarget): NotificationLink => {
+  if (t.subject === 'model') return viewModelAction(t.id);
   const s = subjects[t.subject];
   return { title: `View ${s.object}`, to: s.view(t.id) };
 };
@@ -276,7 +284,7 @@ export const goneText = (t: WriteTarget): Text => ({
 /** A deployed model became ready, on these clusters (none for a model on the hub alone). */
 export const modelReadyText = (id: string, name: string, clusters: string[]): Text => ({
   title: clusters.length ? `Model ${name} is ready on ${listOf(clusters)}` : `Model ${name} is ready`,
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /**
@@ -289,7 +297,7 @@ export const modelNotReadyText = (id: string, name: string, clusters: string[]):
   message: clusters.length
     ? `It isn't ready on ${listOf(clusters)} ${READY_MINUTES} minutes after it was saved to Git. Open the model to check each cluster's status.`
     : `It isn't ready ${READY_MINUTES} minutes after it was saved to Git. Open the model to check its status.`,
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** What a status watch says when its last read failed: nothing about the status it couldn't read. */
@@ -303,14 +311,14 @@ const unreadStatus = (object: string) =>
 export const modelUnconfirmedText = (id: string, name: string): Text => ({
   title: `Unable to confirm model ${name} is ready`,
   message: unreadStatus('model'),
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** A deployed model failed: why, in the words the model's page uses. */
 export const modelFailedText = (id: string, name: string, why: string | undefined): Text => ({
   title: `Unable to deploy model ${name}`,
   message: why ?? 'The model failed to deploy. Open it for details.',
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /** A message as the end of a sentence of ours: trimmed, without its own final period. */
@@ -335,7 +343,7 @@ export const modelUnavailableText = (
   return {
     title: `Model ${name} is running but isn't available to users`,
     message: `${runs}${maas} Open the model to check its status.`,
-    actions: [{ title: 'View model', to: modelPath({ id }) }],
+    actions: [viewModelAction(id)],
   };
 };
 
@@ -343,7 +351,7 @@ export const modelUnavailableText = (
 export const modelChangesFailedText = (id: string, name: string, why: string | undefined): Text => ({
   title: `Unable to roll out changes to model ${name}`,
   message: why ?? 'The model failed after the changes were saved to Git. Open it for details.',
-  actions: [{ title: 'View model', to: modelPath({ id }) }],
+  actions: [viewModelAction(id)],
 });
 
 /**

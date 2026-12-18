@@ -56,6 +56,7 @@ export const GridPage: React.FC<Props> = ({ map, models, title = 'AI grid', load
 
   // Until the config loads there is no basemap; if it can't be read, the map says tiles are unavailable. An empty tile URL draws the bundled land outline.
   const tiles = config ? tileLayerConfig(config) : configError ? null : undefined;
+  const modelInventory = models?.updatedAt !== undefined ? models.data : undefined;
   const modelsError = models?.error && modelsErrorOf(models.error);
   const updatedAt = map.updatedAt ? new Date(map.updatedAt).toISOString() : undefined;
 
@@ -102,7 +103,7 @@ export const GridPage: React.FC<Props> = ({ map, models, title = 'AI grid', load
         {!map.loaded
           ? loadingContent
           : map.clusters && (
-              <GridFleetView clusters={map.clusters} models={models?.data} modelsError={modelsError} tiles={tiles} />
+              <GridFleetView clusters={map.clusters} models={modelInventory} modelsError={modelsError} tiles={tiles} />
             )}
       </Stack>
     </PageStateSection>

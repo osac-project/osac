@@ -84,6 +84,7 @@ type Props = {
    */
   draft?: { subscription: Subscription; error: string };
   returnTo?: string;
+  returnState?: { returnTo: string };
 };
 
 const MAX_PRIORITY = 1000000;
@@ -147,6 +148,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   models: availableModels,
   subscriptionInfo,
   returnTo,
+  returnState,
   draft,
 }) => {
   const navigate = useNavigate();
@@ -267,7 +269,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   });
   const [initialValues] = useState(formValues);
   const isDirty = formValues !== initialValues;
-  const leave = () => navigate(returnTo ?? subscriptionsPath);
+  const leave = () => navigate(returnTo ?? subscriptionsPath, { state: returnState });
   const [requestLeave, discardModal] = useConfirmDiscard(isDirty && !isSubmitting, leave);
 
   const canSubmit =
@@ -363,7 +365,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
       }
       // A created subscription replaces its create form in history, so Back doesn't land on it, empty.
       // The notification center says how the write went (useBackgroundWrites).
-      navigate(returnTo ?? subscriptionsPath, { replace: !isEditing });
+      navigate(returnTo ?? subscriptionsPath, { replace: !isEditing, state: returnState });
     } catch (e) {
       const error = describeError(e);
       const taken =

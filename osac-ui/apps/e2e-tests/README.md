@@ -11,6 +11,32 @@ browser flow through the deployed UI, authentication, proxy, and fulfillment
 service. The separate `helper-tests/` directory checks the shared helpers in an
 isolated browser with simulated responses.
 
+## AI grid routing with production bundles
+
+The AI grid browser suite loads the built OSAC shell, the AI grid federated
+remote, and the standalone console through Playwright request interception.
+Run from `osac-ui/` to build and test all three artifacts from the same revision:
+
+```sh
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --filter @osac/app-frontend build
+(
+  cd plugins/ai-grid/frontend
+  pnpm install --frozen-lockfile
+  pnpm exec vite build --config vite.plugin.config.ts --outDir node_modules/.osac-shell-test/plugin
+  pnpm exec vite build --outDir node_modules/.osac-shell-test/standalone
+)
+pnpm --filter @osac/e2e-tests exec playwright install chromium
+pnpm --filter @osac/e2e-tests test:ai-grid
+```
+
+The suite intercepts session, provider, and Perses API responses, keeps writes
+in test memory, and serves remote assets from a separate browser origin. It
+does not require a local server or deployment credentials. Use the deployed
+E2E harness to verify live proxy authorization, authentication, and CSP headers.
+Failed browser tests preserve traces in `apps/playwright/test-results/ai-grid/`.
+
 ## Directory structure
 
 ```text

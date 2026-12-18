@@ -33,11 +33,11 @@ import {
   VariableProviderWithQueryParams,
 } from '@perses-dev/dashboards';
 import { QueryParamProvider } from 'use-query-params';
-import { ReactRouter6Adapter } from 'use-query-params/adapters/react-router-6';
 import { PageLoading } from '../../components/PageLoading';
 import { LoadFailedAlert } from '../../components/states/LoadFailedAlert';
 import { StaleDataAlert } from '../../components/states/StaleDataAlert';
 import { ClusterDetailsVariables } from './ClusterDetailsVariables';
+import MonitoringQueryAdapter from './MonitoringQueryAdapter';
 import { useClusterLookup } from './useClusterLookup';
 import { useOrganizationNames } from './useOrganizationNames';
 import { hasOrganizationVariable, organizationLabels, withOrganizationNames } from './organizationVariable';
@@ -214,7 +214,7 @@ const PersesDashboardView: React.FC<Props> = ({ dashboard, datasourceApi, queryC
       )}
       <StackItem>
         <QueryClientProvider client={queryClient}>
-          <QueryParamProvider adapter={ReactRouter6Adapter}>
+          <QueryParamProvider adapter={MonitoringQueryAdapter}>
             <ThemeProvider theme={muiTheme}>
               <ChartsProvider chartsTheme={chartsTheme}>
                 <SnackbarProvider anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} variant="default">

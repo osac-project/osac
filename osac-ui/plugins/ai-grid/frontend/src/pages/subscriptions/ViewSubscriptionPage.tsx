@@ -5,7 +5,7 @@
 // Telemetry is dropped; a viewer gets no actions; the console adds the Organization. The page
 // has one view, so it shows its sections without odh-dashboard's single "Details" tab, and its status
 // beside its title, as every details page does. It reads Subscriptions/Get over Connect.
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { createPath, Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem, Flex } from '@patternfly/react-core';
 import { MaasModelsSection } from '../../components/MaasModelsSection';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
@@ -33,13 +33,14 @@ import { OrganizationName } from './OrganizationName';
 import { SubscriptionDetailsSection } from './viewSubscription/SubscriptionDetailsSection';
 import { SubscriptionGroupsSection } from './viewSubscription/SubscriptionGroupsSection';
 
-type ActionsProps = { subscription: Subscription; returnTo: string };
+type ActionsProps = { subscription: Subscription; listReturnTo: string };
 
-const SubscriptionActions: React.FC<ActionsProps> = ({ subscription, returnTo }) => {
+const SubscriptionActions: React.FC<ActionsProps> = ({ subscription, listReturnTo }) => {
   const navigate = useNavigate();
+  const returnTo = createPath(useLocation());
   const { subscriptionsPath } = useCatalogPages();
   const [confirmDelete, deleteDialog] = useDeleteSubscription({
-    onDeleted: () => void navigate(returnTo),
+    onDeleted: () => void navigate(listReturnTo, { replace: true }),
   });
   const deleting = isDeleting(subscription);
   return (
@@ -53,7 +54,9 @@ const SubscriptionActions: React.FC<ActionsProps> = ({ subscription, returnTo })
             key: 'edit',
             label: 'Edit',
             onClick: () =>
-              navigate(getSubscriptionEditUrl(subscription.id, subscriptionsPath), { state: { returnTo } }),
+              navigate(getSubscriptionEditUrl(subscription.id, subscriptionsPath), {
+                state: { returnTo, listReturnTo },
+              }),
             isDisabled: deleting,
           },
           { isSpacer: true },
@@ -105,7 +108,9 @@ export const ViewSubscriptionPage: React.FC = () => {
           <BreadcrumbItem isActive>{title}</BreadcrumbItem>
         </Breadcrumb>
       }
-      headerAction={subscription && canWrite && <SubscriptionActions subscription={subscription} returnTo={backUrl} />}
+      headerAction={
+        subscription && canWrite && <SubscriptionActions subscription={subscription} listReturnTo={backUrl} />
+      }
       loaded={loaded}
       error={error}
       onRetry={() => void refresh()}

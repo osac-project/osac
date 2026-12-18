@@ -18,7 +18,7 @@ const columns = ['Name', 'Serving profile', 'Clusters', 'Created', 'Status'];
 
 export const FulfillmentModelsPage = () => {
   const { data: models, loaded, error, isFetching, refresh } = useFulfillmentModels();
-  const { modelsPath } = useCatalogPages();
+  const { modelViewPath } = useCatalogPages();
   const [filter, setFilter] = useState('');
   const rows = models.filter((model) => model.id.toLowerCase().includes(filter.trim().toLowerCase()));
 
@@ -85,7 +85,7 @@ export const FulfillmentModelsPage = () => {
                   pageRows.map((model) => (
                     <Tr key={model.id}>
                       <Td dataLabel="Name">
-                        <Link to={`${modelsPath}/${encodeURIComponent(model.id)}`}>{model.id}</Link>
+                        <Link to={modelViewPath(model.id)}>{model.id}</Link>
                       </Td>
                       <Td dataLabel="Serving profile">{model.spec?.servingProfile || EMPTY_VALUE}</Td>
                       <Td dataLabel="Clusters">{model.spec?.placement?.clusters.join(', ') || EMPTY_VALUE}</Td>

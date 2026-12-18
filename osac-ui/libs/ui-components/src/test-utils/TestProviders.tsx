@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { I18nextProvider } from 'react-i18next';
-import { RouterProvider, createMemoryRouter } from 'react-router-dom';
+import { type InitialEntry, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { Transport } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type RenderOptions, type RenderResult, render } from '@testing-library/react';
@@ -44,7 +44,7 @@ export type TestProvidersProps = {
   apiFixtures?: MockApiFixtures;
   transport?: Transport;
   transportOverrides?: MockTransportOverrides;
-  routerEntries?: string[];
+  routerEntries?: InitialEntry[];
   session?: TestSession;
   queryClient?: QueryClient;
 };
@@ -113,7 +113,7 @@ export type RenderWithProvidersOptions = Omit<RenderOptions, 'wrapper'> & {
   apiFixtures?: MockApiFixtures;
   transport?: Transport;
   transportOverrides?: MockTransportOverrides;
-  routerEntries?: string[];
+  routerEntries?: InitialEntry[];
   session?: TestSession;
   queryClient?: QueryClient;
 };

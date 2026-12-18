@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Flex } from '@patternfly/react-core';
-import PencilAltIcon from '@patternfly/react-icons/dist/esm/icons/pencil-alt-icon';
+import { Dropdown, DropdownItem, DropdownList, MenuToggle } from '@patternfly/react-core';
 
 import type { Tenant } from '@osac/types/private';
 import { Tenants } from '@osac/types/private';
@@ -19,6 +18,7 @@ interface TenantDetailsActionButtonsProps {
 const TenantDetailsActionButtons = ({ tenant }: TenantDetailsActionButtonsProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const deleteTenant = useDeleteResource(Tenants);
   const tenantName = tenant.metadata?.name ?? tenant.id;
@@ -38,20 +38,36 @@ const TenantDetailsActionButtons = ({ tenant }: TenantDetailsActionButtonsProps)
           variables={{ id: tenant.id }}
         />
       )}
-      <Flex
-        justifyContent={{ default: 'justifyContentFlexEnd' }}
-        spaceItems={{ default: 'spaceItemsSm' }}
-        flexWrap={{ default: 'wrap' }}
+      <Dropdown
+        isOpen={open}
+        onOpenChange={setOpen}
+        toggle={(ref) => (
+          <MenuToggle ref={ref} isExpanded={open} onClick={() => setOpen((current) => !current)}>
+            {t('Actions')}
+          </MenuToggle>
+        )}
+        popperProps={{ position: 'right' }}
       >
-        <Button
-          variant="secondary"
-          icon={<PencilAltIcon />}
-          onClick={() => navigate(tenantEditPath(tenant.id))}
-        >
-          {t('Edit')}
-        </Button>
-        <DeleteResourceButton showIcon onClick={() => setDeleteOpen(true)} />
-      </Flex>
+        <DropdownList>
+          <DropdownItem
+            onClick={() => {
+              navigate(tenantEditPath(tenant.id));
+              setOpen(false);
+            }}
+          >
+            {t('Edit')}
+          </DropdownItem>
+          <DeleteResourceButton
+            isDropdown
+            onClick={() => {
+              setDeleteOpen(true);
+              setOpen(false);
+            }}
+          >
+            {t('Remove')}
+          </DeleteResourceButton>
+        </DropdownList>
+      </Dropdown>
     </>
   );
 };

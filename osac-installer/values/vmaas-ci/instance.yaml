@@ -61,6 +61,8 @@ service:
   externalHostname: ""  # Set dynamically by make install-osac
   internalHostname: ""  # Set dynamically by make install-osac
   variant: openshift
+  mcp:
+    exchangeCredentialsSecret: osac-mcp-exchange-credentials
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service

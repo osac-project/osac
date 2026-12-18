@@ -20,8 +20,15 @@ type Subject struct {
 	// User is the name of the user.
 	User string
 
-	// Tenant is the subject's home tenant. It is empty when the home tenant is unknown.
+	// Tenant is the subject's tenant for authorization.
 	Tenant string
+
+	// PlatformScoped reports whether authorization replaced Tenant with the system tenant.
+	PlatformScoped bool
+
+	// HomeTenant is the subject's home tenant when PlatformScoped is true.
+	// An empty value then means the home tenant is unknown.
+	HomeTenant string
 
 	// Tenants is the set of tenants visible to the subject, before tenancy logic adds shared.
 	// It may be the universal set if all tenants are visible.
@@ -35,4 +42,11 @@ type Subject struct {
 
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
+
+	// ServiceAccountName is the account name when authorization identifies a JWT service account.
+	ServiceAccountName string
+
+	// ServiceAccountID is the resource ID when the subject is a Fulfillment-managed service
+	// account. It is empty for service accounts that aren't Fulfillment resources.
+	ServiceAccountID string
 }

@@ -135,8 +135,8 @@ func (i *GrpcJitProvisioningInterceptor) provisionIfNeeded(ctx context.Context) 
 		// No subject means anonymous or unauthenticated request - skip provisioning
 		return nil
 	}
-	if subject.ManagedServiceAccount {
-		// Managed service accounts are not tenant users.
+	if subject.ManagedServiceAccount || subject.ServiceAccountName != "" {
+		// JWT service accounts are not tenant users.
 		return nil
 	}
 

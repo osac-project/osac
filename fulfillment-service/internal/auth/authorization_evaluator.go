@@ -51,14 +51,23 @@ type UserRoleResolver func(context.Context, []string, string, string) (map[strin
 
 // AuthzDecision contains the result of an authorization evaluation.
 type AuthzDecision struct {
-	Allowed                  bool
-	Reason                   string
-	SubjectUser              string
-	SubjectTenant            string
+	Allowed       bool
+	Reason        string
+	SubjectUser   string
+	SubjectTenant string
+	// PlatformScoped reports whether SubjectTenant was replaced with the system tenant.
+	PlatformScoped bool
+	// SubjectHomeTenant is the original home tenant for platform-scoped subjects.
+	// An empty value means the home tenant is unknown when PlatformScoped is true.
+	SubjectHomeTenant        string
 	SubjectTenants           []string
 	TenantAdminTenants       []string
 	RestrictSharedVisibility bool
 	ManagedServiceAccount    bool
+	ServiceAccountName       string
+	// ServiceAccountID is the resource ID of the managed service account identified by
+	// authorization. It is empty for service accounts that aren't Fulfillment resources.
+	ServiceAccountID string
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants map[string]*authz.Grants
 }
@@ -371,7 +380,7 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 		platformAdmin := assignment.tenant == SystemTenant && IsBuiltInHumanRole(assignment.key, CloudProviderAdminRole)
 		providerIDP := !mutation && IsBuiltInHumanRole(assignment.key, CloudProviderIDPManagerRole)
 		if platformAdmin || providerIDP {
-			s.usePlatformScope()
+			s.usePlatformScope("")
 			decision.Allowed = true
 			return decision
 		}

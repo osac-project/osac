@@ -27,6 +27,7 @@ import {
   refKey,
   refTitleOf,
   registrationStatusOf,
+  subscriptionPhaseOf,
   toTokenLimits,
 } from './subscriptionText';
 import { displayNameOf } from '../models/modelView';
@@ -108,7 +109,11 @@ export const ViewSubscriptionPage: React.FC = () => {
       status={
         subscription && (
           <span data-testid="subscription-phase">
-            <PhaseLabel phase={subscription.status?.phase} statusMessage={ready.statusMessage} reason={ready.reason} />
+            <PhaseLabel
+              phase={subscriptionPhaseOf(subscription)}
+              statusMessage={ready.statusMessage}
+              reason={ready.reason}
+            />
           </span>
         )
       }

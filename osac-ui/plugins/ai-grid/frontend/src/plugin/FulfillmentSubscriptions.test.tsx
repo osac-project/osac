@@ -187,6 +187,53 @@ it('follows stable model and tenant IDs and displays public subscription readine
   expect(requests.some((path) => path.startsWith(`${prefix}/ai_grid.v1.Subscriptions/`))).toBe(false);
 });
 
+it('shows Git persistence without claiming live subscription or policy readiness', async () => {
+  const user = userEvent.setup();
+  const account = subscription('research', 'Research access');
+  const ready = {
+    type: 'Ready',
+    status: 'CONDITION_STATUS_TRUE',
+    reason: 'SavedToGit',
+    message: 'Saved to Git; MaaS Hub catalog observations are unavailable, so live status cannot be mirrored.',
+  };
+  const result = {
+    ...account,
+    spec: { ...account.spec, modelRefs: [{ name: 'granite', namespace: 'models-as-a-service' }] },
+    status: {
+      phase: 'Active',
+      conditions: [ready, { type: 'Mirrored', status: 'CONDITION_STATUS_FALSE', reason: 'ObservationsUnavailable' }],
+    },
+  };
+  setup(listPath, (path) => {
+    if (path === `${tenantRpc}/List`) return tenantList();
+    if (path === `${tenantRpc}/Get`) return Response.json({ object: tenant });
+    if (path === `${subscriptionsRpc}/List`) return Response.json({ items: [result], size: 1, total: 1 });
+    if (path === `${subscriptionsRpc}/Get`) {
+      return Response.json({
+        object: result,
+        authPolicies: [{ id: 'research-policy' }],
+        modelRegistrations: [
+          {
+            name: 'granite',
+            namespace: 'models-as-a-service',
+            conditions: [{ ...ready, status: 'CONDITION_STATUS_UNSPECIFIED' }],
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected request to ${path}`);
+  });
+
+  const link = await screen.findByRole('link', { name: 'Research access' });
+  expect(within(screen.getByRole('grid', { name: 'Subscriptions' })).getByText('Saved to Git')).toBeVisible();
+  await user.click(link);
+  expect(await screen.findByRole('heading', { name: 'Research access', level: 1 })).toBeVisible();
+  expect(within(screen.getByTestId('subscription-phase')).getByText('Saved to Git')).toBeVisible();
+  expect(within(screen.getByTestId('subscription-auth-policies')).getByText('Unknown')).toBeVisible();
+  expect(within(screen.getByRole('grid', { name: 'subscription models' })).getByText('Saved to Git')).toBeVisible();
+  expect(screen.queryByText('Active')).not.toBeInTheDocument();
+});
+
 it.each([
   [listPath, 'List', 403, 'permission_denied', 'No access'],
   [listPath, 'List', 503, 'unavailable', 'Unable to load subscriptions'],

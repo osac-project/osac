@@ -287,6 +287,8 @@ jobs:
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           EXTRA_VALUES: ${{ inputs.extra_values }}
+          # Avoid HTTP/2 stream resets during checksum lookups in the fixture CLI build.
+          GODEBUG: http2client=0
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify

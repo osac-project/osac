@@ -527,6 +527,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			{"vendor/owned": "x"},
 			{"ai-grid/invalid key": "x"},
 			{"ai-grid/latitude": "north"},
+			{"ai-grid/latitude": "1e1"},
 			{"ai-grid/longitude": "181"},
 		} {
 			Expect(validateMaaSManagedClusterAnnotations(privatev1.MaasSpokeConfig_builder{

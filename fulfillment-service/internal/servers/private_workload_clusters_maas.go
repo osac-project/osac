@@ -17,6 +17,7 @@ package servers
 import (
 	"context"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+var maaSDecimalCoordinatePattern = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
 
 func validateMaaSWorkloadCluster(object *privatev1.WorkloadCluster) error {
 	spec := object.GetSpec()
@@ -122,6 +125,9 @@ func validateMaaSManagedClusterAnnotations(spoke *privatev1.MaasSpokeConfig) err
 		value := strings.TrimSpace(spoke.GetManagedCluster().GetAnnotations()[coordinate.key])
 		if value == "" {
 			continue
+		}
+		if !maaSDecimalCoordinatePattern.MatchString(value) {
+			return status.Errorf(codes.InvalidArgument, "ManagedCluster annotation %q must be a decimal number between %v and %v", coordinate.key, -coordinate.limit, coordinate.limit)
 		}
 		parsed, err := strconv.ParseFloat(value, 64)
 		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || math.Abs(parsed) > coordinate.limit {

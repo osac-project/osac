@@ -742,14 +742,20 @@ func TestUpdateRegistrationObservationReadsGPUInventoryAfterManagedClusterPatch(
 		Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total, "status must use inventory refreshed by the patch")
 }
 
-func TestDiscoveryPreservesUnparseableCoordinateAnnotations(t *testing.T) {
+func TestDiscoveryLeavesAnnotationsUnmanagedWhenCoordinatesAreInvalid(t *testing.T) {
 	observed := map[string]string{
 		"ai-grid/site-name": "north", maasLatitudeAnnotation: "north", maasLongitudeAnnotation: "-74.0",
 	}
 	got := desiredManagedClusterAnnotationsFromObserved(observed)
-	require.Equal(t, observed, got)
+	require.Empty(t, got, "invalid coordinates must not become desired annotations on discovery")
 	require.Empty(t, managedClusterAnnotationsPatch(observed, got),
-		"discovery must not clear an existing annotation it cannot normalize into status")
+		"leaving annotations unmanaged must not remove values already on ACM")
+	require.NotEmpty(t, managedClusterObservedLocation(observed, "", "").Problem,
+		"the status builder reports the invalid location separately")
+
+	valid := map[string]string{"ai-grid/site-name": "north", maasLatitudeAnnotation: "40.7", maasLongitudeAnnotation: "-74.0"}
+	require.Equal(t, valid, desiredManagedClusterAnnotationsFromObserved(valid),
+		"discovery copies valid MaaS annotations")
 }
 
 func TestUpdateRegistrationObservationBindsIdentityAndAppliesDesiredLabels(t *testing.T) {
@@ -1158,6 +1164,39 @@ func TestUnacceptedManagedClusterWithoutIdentityPreservesPinnedObservation(t *te
 	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(
 		t, kubeClient, "osac", registration.GetId(), managedClusterReconciledCondition,
 	).Status, "matching configuration on an unverified replacement is not reconciled")
+}
+
+func TestFirstAcceptedManagedClusterIdentityPinClearsPriorObservation(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("new-identity", nil)
+	client := projectedSpokeTestClientForRegistration(t, registration, "")
+	projected := getWorkloadClusterForTest(t, client, registration.GetId())
+	projected.Status.MaaSSpokeStatus = &v1alpha1.MaaSSpokeStatus{ManagedCluster: &v1alpha1.MaaSManagedClusterStatus{
+		State: "READY", Role: "inference", GPUs: &v1alpha1.MaaSGPUInventory{Total: 2},
+	}}
+	projected.Status.Conditions = []v1alpha1.WorkloadClusterCondition{{
+		Type: availableCondition, Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
+	}}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	projected = getWorkloadClusterForTest(t, client, registration.GetId())
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, namespace: "osac"}
+
+	identity, verified, err := reconciler.prepareManagedClusterIdentity(
+		t.Context(), testObservationHub(), registration, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+		managedCluster, "", types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, projected, true,
+	)
+
+	require.NoError(t, err)
+	require.True(t, verified)
+	require.Equal(t, "new-identity", identity)
+	stored := getWorkloadClusterForTest(t, client, registration.GetId())
+	observed := stored.Status.MaaSSpokeStatus.ManagedCluster
+	require.Equal(t, "new-identity", observed.Identity)
+	require.Empty(t, observed.State, "the first pin must not retain an observation from an unbound cluster")
+	require.Empty(t, observed.Role)
+	require.Nil(t, observed.GPUs)
+	require.Equal(t, "ManagedClusterAvailable", stored.Status.Conditions[0].Reason,
+		"pinning the MaaS observation must preserve generic WorkloadCluster conditions")
 }
 
 func TestUnacceptedUnboundSpokeDoesNotPinManagedClusterIdentity(t *testing.T) {
@@ -2650,19 +2689,19 @@ func TestManagedClusterProvisioningUsesNameKeyedPolicyAcrossIdentityChange(t *te
 	status, changed := managedClusterProvisioningForIdentity("site-a", "identity-b", provisioning, identities, "policy-rv-1")
 
 	require.True(t, changed)
-	require.Equal(t, "Compliant", status,
-		"AI Grid's Ready Policy exposes provisioning by ManagedCluster name, matching the backend mapper")
+	require.Empty(t, status, "a replacement identity must not inherit the previous Policy result")
+	require.NotContains(t, provisioning, "site-a")
 	require.Equal(t, "identity-b", identities["site-a"].identity)
 
-	provisioning["site-a"] = "NonCompliant"
+	provisioning["site-a"] = "Compliant" // A fresh Policy read still maps by ManagedCluster name.
 	status, changed = managedClusterProvisioningForIdentity("site-a", "identity-b", provisioning, identities, "policy-rv-1")
 	require.False(t, changed)
-	require.Equal(t, "NonCompliant", status, "the current Policy row is exposed by name")
+	require.Equal(t, "Compliant", status, "a fresh Policy row is still exposed by name")
 
 	status, changed = managedClusterProvisioningForIdentity("site-a", "identity-a", provisioning, identities, "policy-rv-2")
 	require.True(t, changed)
-	require.Equal(t, "NonCompliant", status,
-		"the API does not provide an identity marker to associate a Policy row with a particular ManagedCluster UID")
+	require.Empty(t, status, "a second identity replacement must invalidate the refreshed Policy result")
+	require.NotContains(t, provisioning, "site-a")
 }
 
 func TestMaaSManagedClusterNotFoundClearsProvisioningCache(t *testing.T) {
@@ -2696,8 +2735,35 @@ func TestMaaSManagedClusterNotFoundClearsProvisioningCache(t *testing.T) {
 		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
 		&invalidationRevision,
 	))
-	require.EqualValues(t, 1, invalidationRevision.Load(), "repeated NotFound does not create another invalidation")
+	require.EqualValues(t, 2, invalidationRevision.Load(), "each confirmed NotFound invalidates snapshots that may be in flight")
 	require.Equal(t, maasProvisioningIdentity{identity: "identity-a"}, identities["site-a"])
+}
+
+func TestMaaSManagedClusterNotFoundInvalidatesSnapshotWithoutCachedPolicyRow(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
+	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	})
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+	defer queue.ShutDown()
+	provisioning := map[string]string{}
+	identities := map[string]maasProvisioningIdentity{}
+	policyResourceID := ""
+	expiresAt := time.Now().Add(time.Hour)
+	var invalidationRevision atomic.Uint64
+
+	err := reconciler.processMaaSSpokeQueueKey(
+		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
+		&invalidationRevision,
+	)
+
+	require.NoError(t, err)
+	require.Empty(t, provisioning)
+	require.EqualValues(t, 1, invalidationRevision.Load(),
+		"a confirmed absence invalidates an older Policy snapshot even when no row was cached")
 }
 
 func TestMaaSManagedClusterNotFoundClearsObservationAndKeepsIdentity(t *testing.T) {
@@ -3111,6 +3177,7 @@ func TestMaaSGPUSearchWorkerDropsRetryAfterSpokeProjectionIsRemoved(t *testing.T
 	)
 	observedQueue := &observingMaaSSearchQueue{
 		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 1),
+		recordOnlyAfter: true,
 	}
 	search := &maaSGPUSearchStub{err: errors.New("temporary Search failure"), onQuery: func(string) {
 		object := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: key.registrationID, Namespace: "osac"}}

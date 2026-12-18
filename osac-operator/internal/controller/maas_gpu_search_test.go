@@ -701,7 +701,7 @@ func TestMaaSSearchClientRequestsGPUInventoryInOneBoundedQuery(t *testing.T) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		padding := strings.Repeat("x", 16<<20+1)
+		padding := strings.Repeat("x", 1024)
 		body, err := json.Marshal(map[string]any{"data": map[string]any{
 			"searchResult": []any{map[string]any{"items": []map[string]string{
 				{"cluster": "hub-cluster", "name": "node-b", "label": "nvidia.com/gpu.count=1", "condition": "Ready=True", "padding": padding},

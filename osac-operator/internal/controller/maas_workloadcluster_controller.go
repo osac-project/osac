@@ -1353,7 +1353,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeWithSearch(
 		return false, false, errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), maasSpokeUnreachableReason,
 			"MaaS credentials are not authorized to read the registered ACM ManagedCluster."))
 	case apierrors.IsNotFound(err):
-		_, invalidated := provisioning[name]
+		invalidated := true
 		delete(provisioning, name)
 		return false, invalidated, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), managedClusterNotFoundReason, "ACM ManagedCluster was not found")
 	default:
@@ -1370,9 +1370,13 @@ func managedClusterProvisioningForIdentity(
 	}
 	previous, observed := identities[name]
 	identities[name] = maasProvisioningIdentity{identity: identity}
-	// AI Grid's Policy exposes this result by cluster name only, as does its
-	// backend mapper; it has no identity marker to support a stronger join.
-	return provisioning[name], observed && previous.identity != identity
+	identityChanged := observed && previous.identity != identity
+	if identityChanged {
+		// Policy is keyed by cluster name, so a new ManagedCluster identity must
+		// wait for a fresh Policy read instead of inheriting the prior cache row.
+		delete(provisioning, name)
+	}
+	return provisioning[name], identityChanged
 }
 
 func (r *MaaSWorkloadClusterReconciler) reportSpokeReadFailure(
@@ -1706,6 +1710,7 @@ func (r *MaaSWorkloadClusterReconciler) prepareManagedClusterIdentity(
 		// Only pin the first identity after ACM accepts the ManagedCluster. A
 		// rejected same-name object must not block a later accepted replacement.
 		base := projected.DeepCopy()
+		projected.Status.MaaSSpokeStatus = &v1alpha1.MaaSSpokeStatus{}
 		setObservedManagedClusterIdentity(&projected.Status, identity)
 		if _, err := r.patchWorkloadClusterStatus(ctx, base, projected); err != nil {
 			return "", false, err
@@ -2156,6 +2161,9 @@ func desiredManagedClusterLabelsFromObserved(observed map[string]string) map[str
 }
 
 func desiredManagedClusterAnnotationsFromObserved(observed map[string]string) map[string]string {
+	if _, _, _, problem := managedClusterAnnotationCoordinates(observed); problem != "" {
+		return nil
+	}
 	desired := make(map[string]string)
 	for key, value := range observed {
 		if strings.HasPrefix(key, "ai-grid/") {

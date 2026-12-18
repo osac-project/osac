@@ -194,6 +194,49 @@ func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterReadFailure(t *tes
 		"the fresh read failure condition still reaches Fulfillment")
 }
 
+func TestWorkloadClusterFeedbackPreservesVerifiedObservationOnIdentityFailure(t *testing.T) {
+	for _, test := range []struct {
+		reason        string
+		wantLastState bool
+	}{
+		{reason: "ManagedClusterIdentityUnavailable", wantLastState: true},
+		{reason: "ManagedClusterIdentityMismatch", wantLastState: true},
+		{reason: managedClusterNotFoundReason},
+	} {
+		t.Run(test.reason, func(t *testing.T) {
+			registration := testMaaSSpokeRegistration("registration-id", "identity-pinned")
+			registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
+				MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+					Identity: "identity-pinned", State: "READY", Role: "inference",
+					Gpus: privatev1.MaasGPUInventory_builder{Total: 2}.Build(),
+				}.Build()}.Build(),
+			}.Build())
+			projected := testProjectedSpokeForRegistration(t, registration, "identity-pinned")
+			projected.Generation = 3
+			projected.Status.ObservedGeneration = 3
+			projected.Status.MaaSSpokeStatus.ManagedCluster = &v1alpha1.MaaSManagedClusterStatus{Identity: "identity-pinned"}
+			projected.Status.Conditions = []v1alpha1.WorkloadClusterCondition{{
+				Type: managedClusterReconciledCondition, Status: metav1.ConditionUnknown, Reason: test.reason,
+			}}
+
+			require.NoError(t, syncWorkloadClusterStatus(t.Context(), projected, registration))
+
+			observed := registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
+			if test.wantLastState {
+				require.Equal(t, "READY", observed.GetState())
+				require.Equal(t, "inference", observed.GetRole())
+				require.Equal(t, int32(2), observed.GetGpus().GetTotal())
+			} else {
+				require.Empty(t, observed.GetState(), "confirmed NotFound keeps its existing clear-observation behavior")
+				require.Empty(t, observed.GetRole())
+				require.Nil(t, observed.GetGpus())
+			}
+			require.Equal(t, test.reason, registration.GetStatus().GetConditions()[0].GetReason(),
+				"the current identity failure condition still reaches Fulfillment")
+		})
+	}
+}
+
 func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterHubProbeFailure(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "identity-pinned")
 	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetState("READY")

@@ -219,7 +219,8 @@ func maasSpokeReadFailed(status v1alpha1.WorkloadClusterStatus) bool {
 			continue
 		}
 		switch condition.Reason {
-		case managedClusterReadFailed, maasSpokeUnreachableReason, maasHubWatchUnavailableReason, maasHubUnreachableReason:
+		case managedClusterReadFailed, maasSpokeUnreachableReason, maasHubWatchUnavailableReason, maasHubUnreachableReason,
+			"ManagedClusterIdentityUnavailable", "ManagedClusterIdentityMismatch":
 			return true
 		}
 	}

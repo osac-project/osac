@@ -22,10 +22,6 @@ import (
 )
 
 var _ = DescribeMigration("Nest MaaS WorkloadCluster configuration", func() {
-	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
-	})
-
 	It("moves flat spoke fields and removes the unused Hub namespace", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, `
 			insert into workload_clusters (id, name, tenant, data) values

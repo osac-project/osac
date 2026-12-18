@@ -49,7 +49,7 @@ jobs:
           fi
 
   ai-grid-fulfillment:
-    name: AI grid Fulfillment contract
+    name: AI grid contracts and routes
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -80,7 +80,12 @@ jobs:
         run: pnpm run check:fulfillment
 
       - name: Test Fulfillment Models
-        run: pnpm test --maxWorkers=2 src/plugin/FulfillmentModelCreate.test.tsx src/notifications/FulfillmentModelWatches.test.tsx
+        run: >-
+          pnpm test --maxWorkers=2 src/plugin/FulfillmentModelCreate.test.tsx
+          src/notifications/FulfillmentModelWatches.test.tsx src/plugin/FulfillmentModelChanges.test.tsx
 
-      - name: Check Fulfillment proxy fixtures
-        run: pnpm test src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx
+      - name: Check AI grid routes
+        run: >-
+          pnpm test --maxWorkers=2 src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx
+          src/plugin/FulfillmentSubscriptions.test.tsx src/plugin/FulfillmentSubscriptionWrites.test.tsx
+          src/plugin/FulfillmentSubscriptionWatches.test.tsx

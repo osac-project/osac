@@ -42,7 +42,7 @@ const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid
     [],
   );
   const canReadPublic = import.meta.env.DEV && !!owner && !!routing;
-  const fulfillmentModelTransport = useMemo(
+  const fulfillmentStatusTransport = useMemo(
     () =>
       canReadPublic
         ? createConsoleTransport({
@@ -50,9 +50,12 @@ const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid
             checkSession,
             guards: [
               (next) => (request) => {
-                if (request.service.typeName !== 'osac.public.v1.Models' || request.method.name !== 'Get') {
+                if (
+                  !['osac.public.v1.Models', 'osac.public.v1.Subscriptions'].includes(request.service.typeName) ||
+                  request.method.name !== 'Get'
+                ) {
                   throw new ConnectError(
-                    'Only public model status checks are allowed on this connection.',
+                    'Only public model and subscription status checks are allowed on this connection.',
                     Code.PermissionDenied,
                   );
                 }
@@ -75,7 +78,7 @@ const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid
           storage={browserStorage}
           owner={owner}
           recoveryPolicy={recoveryPolicy}
-          fulfillmentModelTransport={fulfillmentModelTransport}
+          fulfillmentStatusTransport={fulfillmentStatusTransport}
         >
           {owner && <PluginNotifications showTrigger={inAIGrid} />}
           {children}

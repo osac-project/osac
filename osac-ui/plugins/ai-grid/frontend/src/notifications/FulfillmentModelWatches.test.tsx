@@ -87,7 +87,7 @@ const setup = (read: () => MessageInitShape<typeof ModelSchema> | undefined, sto
             storage={storage.get}
             owner="operator"
             now={() => clock}
-            fulfillmentModelTransport={fulfillmentModelTransport}
+            fulfillmentStatusTransport={fulfillmentModelTransport}
             recoveryPolicy={recoveryPolicy}
           >
             <Capture />

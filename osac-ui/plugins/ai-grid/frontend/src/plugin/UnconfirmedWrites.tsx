@@ -25,7 +25,7 @@ const UnconfirmedWrites = ({ routing }: { routing: ApiRouting }) => {
             title={`Unconfirmed ${subject} operation for ${name}`}
             actionLinks={
               <>
-                {(origin === 'provider' || subject === 'model') && (
+                {(origin === 'provider' || subject !== 'cluster') && (
                   <AlertActionLink onClick={() => recheckUnconfirmedWrite(key)}>
                     {origin === 'provider' ? 'Recheck at provider' : 'Recheck at Fulfillment'}
                   </AlertActionLink>

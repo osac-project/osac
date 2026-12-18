@@ -1,4 +1,5 @@
 import { generatePath, matchPath, parsePath } from 'react-router-dom';
+import { SUBSCRIPTION_NOTIFICATION_SOURCE } from '../notifications/fulfillmentSubscriptionWatch';
 import { MODEL_NOTIFICATION_SOURCE } from '../notifications/fulfillmentModelWatch';
 import type { NotificationLink } from '../notifications/useNotifications';
 
@@ -44,11 +45,13 @@ export const pluginActionPath = ({ to, modelView }: NotificationLink) => {
   const { pathname = '', search = '', hash = '' } = parsePath(to);
   const mounted = pathname.startsWith(`${AI_GRID_PATH}/`);
   const relative = mounted ? pathname.slice(AI_GRID_PATH.length) : pathname;
-  const modelPath = !!matchPath('/models/*', relative);
+  const sourceKey = matchPath('/models/*', relative)
+    ? MODEL_NOTIFICATION_SOURCE
+    : matchPath('/subscriptions/*', relative)
+      ? SUBSCRIPTION_NOTIFICATION_SOURCE
+      : undefined;
   const source =
-    modelPath && !new URLSearchParams(search).has(MODEL_NOTIFICATION_SOURCE)
-      ? `${search ? '&' : '?'}${MODEL_NOTIFICATION_SOURCE}=provider`
-      : '';
+    sourceKey && !new URLSearchParams(search).has(sourceKey) ? `${search ? '&' : '?'}${sourceKey}=provider` : '';
   const suffix = `${search}${source}${hash}`;
 
   if (matchPath(`/${pluginModelRoutes.deploy}`, relative)) {

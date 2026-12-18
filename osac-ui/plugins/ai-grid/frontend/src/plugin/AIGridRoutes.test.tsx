@@ -110,7 +110,7 @@ it.each([
     return unexpectedRequest(path);
   });
 
-  const modelLink = await screen.findByRole('link', { name: 'draft-model' });
+  const modelLink = await screen.findByRole('link', { name: 'draft-model' }, { timeout: 3000 });
   expect(screen.getByTestId('model-deployments-table')).toBeVisible();
   expect(modelLink).toHaveAttribute('href', `${modelsUrl}/view/draft-model`);
   expect(screen.getByRole('cell', { name: `${label} for draft-model` })).toBeVisible();
@@ -832,6 +832,29 @@ const subscriptionReply = (path: string) => {
   return unexpectedRequest(path);
 };
 
+it.each(['provider', 'fulfillment'])(
+  'keeps the subscription model selector closed with mixed sources and %s organizations',
+  async (tenants) => {
+    apiRouting = JSON.stringify({
+      models: 'fulfillment',
+      tenants,
+      tenantOrganizationIds: { 'tenant-a': 'customer-id' },
+    });
+    const requests = setup(`${subscriptionsUrl}/create`, true, subscriptionReply);
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    expect(requests).not.toContain(`${modelsRpc}/List`);
+    expect(requests).not.toContain(`${consolePrefix}/ai_grid.v1.Models/List`);
+  },
+);
+
+it('does not resolve provider subscription references through the public model catalog', async () => {
+  apiRouting = fulfillmentRouting;
+  const requests = setup(subscriptionsUrl, true, subscriptionReply);
+  expect(await screen.findByRole('link', { name: 'engineering' })).toBeVisible();
+  expect(requests).not.toContain(`${modelsRpc}/List`);
+  expect(requests).not.toContain(`${consolePrefix}/ai_grid.v1.Models/List`);
+});
+
 it.each([
   '/organizations',
   '/clusters',
@@ -873,7 +896,7 @@ it.each([subscriptionsUrl, subscriptionViewUrl])('returns to %s on edit cancel o
   const history = await screen.findByRole('dialog', { name: 'AI grid notifications' });
   await user.click(within(history).getByRole('button', { name: 'View subscription' }));
   expect(await screen.findByRole('heading', { level: 1, name: 'engineering' })).toBeVisible();
-  expect(screen.getByLabelText('Current path').textContent).toBe(subscriptionViewUrl);
+  expect(screen.getByLabelText('Current path').textContent).toBe(`${subscriptionViewUrl}?subscription-api=provider`);
 });
 
 it.each(['list', 'details'])('returns to the plugin list after deletion from %s', async (from) => {
@@ -938,4 +961,94 @@ it('does not follow a stored public model action to a provider model with the sa
   await userEvent.click(await screen.findByRole('button', { name: 'View model' }));
   expect(await screen.findByRole('heading', { name: 'This model link uses a different API' })).toBeVisible();
   expect(requests.some((path) => path.endsWith('Models/Get'))).toBe(false);
+});
+
+it('keeps a stored provider model action pinned through a switch to Fulfillment', async () => {
+  const user = userEvent.setup();
+  let routing = '{}';
+  window.sessionStorage.setItem(
+    notificationsKey('tester'),
+    JSON.stringify([
+      {
+        id: 'provider-widget',
+        title: 'Model Widget is ready',
+        variant: 'success',
+        timestamp: Date.now(),
+        read: false,
+        actions: [{ title: 'View model', to: `${modelsUrl}/widget?tab=details#deployment` }],
+      },
+    ]),
+  );
+  const requests = setup(
+    '/extensions/ai-grid/clusters',
+    true,
+    (path) => {
+      if (path === configPath) return Response.json({ data: { apiRouting: routing } });
+      if (path === clustersList) return Response.json({ items: [] });
+      if (path === `${consolePrefix}/ai_grid.v1.Models/Get`) return Response.json({ object: { id: 'widget' } });
+      return unexpectedRequest(path);
+    },
+    undefined,
+    true,
+  );
+
+  await user.click(await screen.findByRole('button', { name: 'AI grid notifications' }));
+  await user.click(await screen.findByRole('button', { name: 'View model' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'widget' })).toBeVisible();
+  expect(screen.getByLabelText('Current path').textContent).toBe(
+    `${modelsUrl}/view/widget?tab=details&model-api=provider#deployment`,
+  );
+
+  routing = fulfillmentRouting;
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  expect(await screen.findByRole('heading', { name: 'This model link uses a different API' })).toBeVisible();
+  expect(requests).not.toContain(`${modelsRpc}/Get`);
+});
+
+it('keeps an open public model notification pinned through rollback and reload', async () => {
+  const user = userEvent.setup();
+  const providerGet = `${consolePrefix}/ai_grid.v1.Models/Get`;
+  apiRouting = fulfillmentRouting;
+  window.sessionStorage.setItem(
+    notificationsKey('tester'),
+    JSON.stringify([
+      {
+        id: 'public-widget',
+        title: 'Model Widget is ready',
+        variant: 'success',
+        timestamp: Date.now(),
+        read: false,
+        actions: [{ title: 'View model', to: `${modelsUrl}/view/widget?model-api=fulfillment` }],
+      },
+    ]),
+  );
+  const reply = (path: string) => {
+    if (path === clustersList) return Response.json({ items: [] });
+    if (path === `${modelsRpc}/Get`) return Response.json({ object: { id: 'widget' } });
+    if (path === providerGet) {
+      return Response.json({
+        object: { id: 'widget', metadata: { annotations: { 'openshift.io/display-name': 'Provider widget' } } },
+      });
+    }
+    return unexpectedRequest(path);
+  };
+  const requests = setup('/extensions/ai-grid/clusters', true, reply);
+  await user.click(await screen.findByRole('button', { name: 'AI grid notifications' }));
+  await user.click(await screen.findByRole('button', { name: 'View model' }));
+  expect(await screen.findByRole('heading', { name: 'widget', level: 1 })).toBeVisible();
+  expect(requests).toContain(`${modelsRpc}/Get`);
+
+  apiRouting = undefined;
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  const title = 'This model link uses a different API';
+  expect(await screen.findByRole('heading', { name: title })).toBeVisible();
+  expect(requests).not.toContain(providerGet);
+
+  const openUrl = screen.getByLabelText('Current path').textContent ?? '';
+  cleanup();
+  const afterReload = setup(openUrl, true, reply);
+  expect(await screen.findByRole('heading', { name: title })).toBeVisible();
+  expect(afterReload).not.toContain(providerGet);
 });

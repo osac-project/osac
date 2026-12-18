@@ -4,7 +4,8 @@
 // upstream commit: 8051fbbea117457b4da4074fb2856b732e6677a4
 // The console adds the Organization field: required on create, kept on edit. Telemetry is dropped.
 // It writes Subscriptions/Create and Update over Connect.
-import { useOrganizationDirectory } from '../../organizations/tenantDirectory';
+import { useOrganizationDirectory, useVerifiedTenant } from '../../organizations/tenantDirectory';
+import { subscriptionDeploymentStatus } from '../../../notifications/fulfillmentSubscriptionWatch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -65,6 +66,7 @@ import {
 } from '../subscriptionText';
 import { DESCRIPTION, DISPLAY_NAME, displayNameOf, type ModelView } from '../../models/modelView';
 import { useModelReadTransport } from '../../models/modelReadTransport';
+import { useSubscriptionWriteTransport } from '../subscriptionReadTransport';
 import { useSubscriptionWrites } from '../useSubscriptions';
 import { useClusterList } from '../../clusters/useClusters';
 import { ModelStatusModal } from '../../models/ModelStatusModal';
@@ -100,6 +102,7 @@ const ORGANIZATION_REQUIRED = 'Select an organization.';
  * internal/servers/subscription_mapper.go). An existing subscription keeps its id.
  */
 const MAX_ID_LENGTH = 49;
+const MAX_PUBLIC_ID_LENGTH = 56;
 /** On create: the name sent may not be the subscription's name (backend PR 89). */
 const NAME_SUFFIX_HELP = 'The AI grid backend may add a short suffix to the resource name to make it unique.';
 
@@ -166,6 +169,8 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     migrated: migratedOrganizations,
   } = useOrganizationDirectory();
   const modelsUseFulfillment = !!useModelReadTransport();
+  const publicWrites = !!useSubscriptionWriteTransport();
+  const incompatibleSources = modelsUseFulfillment && !publicWrites;
   const { createSubscription, updateSubscription } = useSubscriptionWrites();
   // One Subscriptions/Create request_token for every submit from this form: a submit whose answer
   // the form couldn't tell (Unavailable) may have created the subscription, and submitting again
@@ -176,6 +181,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   // What the fields start from: the subscription being edited, or a refused create's draft.
   const initial = subscription ?? draft?.subscription;
 
+  const maxLength = publicWrites ? MAX_PUBLIC_ID_LENGTH : MAX_ID_LENGTH;
   const { data: nameDescData, onDataChange: onNameDescChange } = useK8sNameDescriptionFieldData(
     initial
       ? {
@@ -185,28 +191,38 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
             description: descriptionOf(initial),
           },
           // A draft's name stays editable: a taken one is a reason the backend refuses a create.
-          ...(subscription ? {} : { maxLength: MAX_ID_LENGTH, editableK8sName: true }),
+          ...(subscription ? {} : { maxLength, editableK8sName: true }),
         }
-      : { maxLength: MAX_ID_LENGTH },
+      : { maxLength },
   );
 
+  const initialGroups = useMemo(() => {
+    if (!initial) return [];
+    const tenantPrefix = `${organizationIdOf(initial)}/`;
+    return groupsOf(initial).map((group) =>
+      publicWrites && group.startsWith(tenantPrefix) ? group.slice(tenantPrefix.length) : group,
+    );
+  }, [initial, publicWrites]);
   const [selectedGroups, setSelectedGroups] = useState<SelectionOptions[]>(() =>
-    (initial ? groupsOf(initial) : []).map((name) => ({ id: name, name, selected: true })),
+    initialGroups.map((name) => ({ id: name, name, selected: true })),
+  );
+  const [selectedUsers, setSelectedUsers] = useState<SelectionOptions[]>(() =>
+    (initial?.spec?.owner?.users ?? []).map((name) => ({ id: name, name, selected: true })),
   );
   const [groupsTouched, setGroupsTouched] = useState(false);
   const [modelsTouched, setModelsTouched] = useState(false);
   const savedOrganizationId = subscription ? organizationIdOf(subscription) : '';
   const [organizationId, setOrganizationId] = useState(initial ? organizationIdOf(initial) : '');
+  const organizationMapped = organizations.some((entry) => entry.tenantId === organizationId);
+  const organizationVerified = useVerifiedTenant(publicWrites && organizationMapped ? organizationId : undefined);
   // A subscription saved without an organization opens with Save disabled, so it says why straight
   // away instead of waiting for the field to be touched.
   const [organizationTouched, setOrganizationTouched] = useState(!!subscription && !organizationId);
   const [priority, setPriority] = useState<number | undefined>(initial?.spec?.priority ?? 0);
+  const [inferencePriority, setInferencePriority] = useState(initial?.spec?.inferencePriority);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(draft?.error ?? null);
-  // The subscription an earlier submit from this form created, when a later submit with the same
-  // request_token but other values gets AlreadyExists (backend PR 89): named and linked in plain
-  // words instead of the backend's message.
-  const [createdEarlier, setCreatedEarlier] = useState<string | null>(null);
+  const [conflictingId, setConflictingId] = useState<string | null>(null);
 
   const [initialModels] = useState<SubscriptionModelEntry[]>(() =>
     initial ? buildInitialModels(initial, availableModels, !!subscription) : [],
@@ -224,6 +240,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     handleRemoveModel,
     handleRemoveModels,
     handleSaveRateLimits,
+    setUnlimited,
     handleCloseRateLimitsModal,
   } = useSubscriptionModels(initialModels);
 
@@ -244,18 +261,39 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   const isNameValid = isK8sNameDescriptionDataValid(nameDescData);
   const selectedGroupNames = selectedGroups.filter((g) => g.selected).map((g) => String(g.id));
 
-  const initialGroupNames = useMemo(() => new Set(subscription ? groupsOf(subscription) : []), [subscription]);
+  const userNames = selectedUsers.filter((user) => user.selected).map((user) => String(user.id).trim());
+  const invalidPublicGroup = selectedGroupNames.some(
+    (group) =>
+      !group.trim() ||
+      group.includes('/') ||
+      (group.startsWith('system:') && !['system:cluster-admins', 'system:masters'].includes(group)),
+  );
+  const publicOwnerError = invalidPublicGroup
+    ? 'Enter unqualified group names or a supported OpenShift system group.'
+    : userNames.some((name) => !name)
+      ? 'Enter a name for each user.'
+      : !selectedGroupNames.length && !userNames.length
+        ? 'Add at least one group or user.'
+        : undefined;
+  const inferencePriorityValid =
+    inferencePriority === undefined ||
+    (Number.isInteger(inferencePriority) && inferencePriority >= -2147483648 && inferencePriority <= 2147483647);
+
+  const initialGroupNames = useMemo(() => new Set(initialGroups), [initialGroups]);
   const initialModelKeys = useMemo(() => new Set(initialModels.map(entryKey)), [initialModels]);
   const groupsChanged =
     isEditing &&
     (selectedGroupNames.length !== initialGroupNames.size || selectedGroupNames.some((g) => !initialGroupNames.has(g)));
   const modelsChanged =
     isEditing && (models.length !== initialModelKeys.size || models.some((m) => !initialModelKeys.has(entryKey(m))));
-  const showPolicyWarning = isEditing && (groupsChanged || modelsChanged);
+  const savedUsers = subscription?.spec?.owner?.users ?? [];
+  const usersChanged =
+    publicWrites && (userNames.length !== savedUsers.length || userNames.some((name) => !savedUsers.includes(name)));
+  const showPolicyWarning = isEditing && (groupsChanged || usersChanged || modelsChanged);
 
   const fieldErrors = fieldErrorsOf(subscriptionFormSchema, {
     priority: priority == null || Number.isNaN(priority) ? Number.NaN : priority,
-    groups: selectedGroupNames,
+    groups: publicWrites && !selectedGroupNames.length ? userNames : selectedGroupNames,
     models,
   });
   const isPriorityValid = priority != null && !Number.isNaN(priority);
@@ -266,17 +304,19 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
 
   // What the user can change, so Cancel asks before discarding it and an unchanged edit can't be saved
   // (as the organization and model forms do).
-  const formValues = JSON.stringify({
+  const formValues = {
     name: nameDescData.name,
     k8sName: nameDescData.k8sName.value,
     description: nameDescData.description,
     groups: selectedGroupNames,
+    users: userNames,
+    inferencePriority,
     organizationId,
     priority: priority == null || Number.isNaN(priority) ? null : priority,
     models: models.map((m) => [entryKey(m), m.tokenRateLimits, m.unlimited]),
-  });
+  };
   const [initialValues] = useState(formValues);
-  const isDirty = formValues !== initialValues;
+  const isDirty = JSON.stringify(formValues) !== JSON.stringify(initialValues);
   const leave = () => navigate(returnTo ?? subscriptionsPath, { state: returnState });
   const [requestLeave, discardModal] = useConfirmDiscard(isDirty && !isSubmitting, leave);
 
@@ -287,20 +327,25 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
     allModelsHaveRateLimits &&
     isPriorityValid &&
     !organizationMissing &&
-    (!migratedOrganizations || organizationLocked || organizations.some(({ id }) => id === organizationId)) &&
+    (publicWrites
+      ? organizationVerified && inferencePriorityValid && !publicOwnerError
+      : !migratedOrganizations || organizationLocked || organizations.some(({ id }) => id === organizationId)) &&
     !isSubmitting;
 
   // The organization select lists the organizations by name; an edited subscription keeps its
   // organization even when the backend no longer lists it.
   const organizationOptions = useMemo(() => {
     const options = organizations
-      .map((o) => ({ value: o.id, label: o.name }))
+      .flatMap((o) => {
+        const value = publicWrites ? o.tenantId : o.id;
+        return value ? [{ value, label: o.name }] : [];
+      })
       .sort((a, b) => a.label.localeCompare(b.label));
     if (savedOrganizationId && !options.some((o) => o.value === savedOrganizationId)) {
       options.push({ value: savedOrganizationId, label: savedOrganizationId });
     }
     return options;
-  }, [organizations, savedOrganizationId]);
+  }, [organizations, publicWrites, savedOrganizationId]);
 
   /**
    * The annotations to write: on an edit the whole map as loaded (an Update replaces the map), with
@@ -322,27 +367,39 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   };
 
   const handleSubmit = async () => {
-    if (modelsUseFulfillment || priority == null || Number.isNaN(priority)) {
+    if (!canSubmit || incompatibleSources || priority == null || Number.isNaN(priority)) {
       return;
     }
     setIsSubmitting(true);
     setSubmitError(null);
+    setConflictingId(null);
     // The whole spec: what the form edits, and as loaded what it doesn't (users, token metadata,
-    // inference priority, guardrails), since the mask names spec as a whole.
+    // inference priority, guardrails), because the provider mask names spec as a whole.
     const loaded = subscription?.spec;
     const spec: MessageInitShape<typeof SubscriptionSpecSchema> = {
-      owner: { groups: selectedGroupNames, users: loaded?.owner?.users ?? [] },
+      owner: { groups: selectedGroupNames, users: publicWrites ? userNames : (loaded?.owner?.users ?? []) },
       modelRefs: models.map(refPayload),
       priority,
       organization: { id: organizationId },
       tokenMetadata: loaded?.tokenMetadata,
-      inferencePriority: loaded?.inferencePriority,
+      inferencePriority: publicWrites ? inferencePriority : loaded?.inferencePriority,
       guardrails: loaded?.guardrails ?? [],
     };
     // The name the notification center uses if the write outlasts the form.
     const shownName = nameDescData.name.trim() || nameDescData.k8sName.value;
     try {
       if (subscription) {
+        const compare = (key: keyof typeof formValues) =>
+          JSON.stringify(formValues[key]) !== JSON.stringify(initialValues[key]);
+        const paths = publicWrites
+          ? [
+              ...(compare('name') || compare('description') ? ['metadata.annotations'] : []),
+              ...(compare('groups') || compare('users') ? ['spec.owner'] : []),
+              ...(compare('priority') ? ['spec.priority'] : []),
+              ...(compare('inferencePriority') ? ['spec.inference_priority'] : []),
+              ...(compare('models') ? ['spec.model_refs'] : []),
+            ]
+          : ['spec', 'metadata.annotations'];
         await updateSubscription(
           {
             object: {
@@ -350,11 +407,12 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
               metadata: { annotations: annotationsPayload(), version: subscription.metadata?.version ?? 0 },
               spec,
             },
-            updateMask: { paths: ['spec', 'metadata.annotations'] },
+            updateMask: { paths },
             // The backend answers Aborted when the subscription changed since it was read.
             lock: true,
           },
           shownName,
+          publicWrites && subscriptionInfo ? subscriptionDeploymentStatus(subscriptionInfo) : undefined,
         );
       } else {
         const id = nameDescData.k8sName.value;
@@ -363,7 +421,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
         // The subscription as sent, kept should the backend refuse it after the form has left, and
         // the organization's name as the select shows it, for the notification that it is active
         // (none when the organizations didn't load).
-        const organization = organizations.find((o) => o.id === organizationId);
+        const organization = organizations.find((o) => (publicWrites ? o.tenantId : o.id) === organizationId);
         await createSubscription(
           { object },
           shownName,
@@ -379,9 +437,11 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
       const error = describeError(e);
       const taken =
         !isEditing && e instanceof ConnectError && e.code === Code.AlreadyExists
-          ? /request_token already created Subscription "([^"]+)"/.exec(e.rawMessage)?.[1]
+          ? publicWrites
+            ? nameDescData.k8sName.value
+            : /request_token already created Subscription "([^"]+)"/.exec(e.rawMessage)?.[1]
           : undefined;
-      setCreatedEarlier(taken ?? null);
+      setConflictingId(taken ?? null);
       setSubmitError(
         error.kind === 'notAvailable'
           ? `${isEditing ? 'Saving' : 'Creating'} subscriptions is not available on this AI grid backend.`
@@ -420,7 +480,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
   // submit button names the models that still lack one, as a disabled delete or row action says why
   // (DeleteModal, SimpleMenuActions).
   const modelsWithoutLimits = rows.filter((r) => !r.unlimited && r.tokenRateLimits.length === 0).map((r) => r.title);
-  const submitBlockedReason = modelsUseFulfillment
+  const submitBlockedReason = incompatibleSources
     ? 'Model and subscription APIs must use the same service to save subscriptions.'
     : !isSubmitting && modelsWithoutLimits.length > 0
       ? `Add a token limit to ${listOf(modelsWithoutLimits)}.`
@@ -461,6 +521,8 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
         </HelperText>
       </FormHelperText>
     );
+  } else if (publicWrites && organizationId && !organizationVerified) {
+    organizationHelper = errorText('Choose a verified OSAC tenant with an organization mapping.');
   } else if (savedOrganizationGone) {
     organizationHelper = (
       <FormHelperText>
@@ -482,7 +544,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
           data={nameDescData}
           onDataChange={onNameDescChange}
           dataTestId="subscription-name-desc"
-          {...(isEditing ? {} : { nameHelperText: NAME_SUFFIX_HELP })}
+          {...(!isEditing && !publicWrites ? { nameHelperText: NAME_SUFFIX_HELP } : {})}
         />
 
         <FormGroup label="Organization" fieldId="subscription-organization" isRequired={!organizationLocked}>
@@ -550,7 +612,19 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
           </FormHelperText>
         </FormGroup>
 
-        <FormGroup label="Groups" fieldId="subscription-groups" isRequired>
+        {publicWrites && (
+          <FormGroup label="Inference priority" fieldId="subscription-inference-priority">
+            <TextInput
+              id="subscription-inference-priority"
+              type="number"
+              value={inferencePriority ?? ''}
+              onChange={(_event, value) => setInferencePriority(value === '' ? undefined : Number(value))}
+            />
+            {!inferencePriorityValid && errorText('Enter a whole number from −2,147,483,648 to 2,147,483,647.')}
+          </FormGroup>
+        )}
+
+        <FormGroup label="Groups" fieldId="subscription-groups" isRequired={!publicWrites}>
           <MultiSelection
             ariaLabel="Groups"
             toggleAriaLabel="Groups options"
@@ -564,7 +638,9 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
             createOptionMessage={(value) => `Add group "${value}"`}
             placeholder="Enter a group name"
           />
-          {groupsTouched && fieldErrors.groups ? (
+          {publicWrites && publicOwnerError ? (
+            errorText(publicOwnerError)
+          ) : groupsTouched && fieldErrors.groups ? (
             errorText(fieldErrors.groups)
           ) : (
             <FormHelperText>
@@ -578,6 +654,20 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
           {selectedGroupNames.includes(SYSTEM_AUTHENTICATED_GROUP) && <SystemAuthenticatedWarning />}
         </FormGroup>
 
+        {publicWrites && (
+          <FormGroup label="Users" fieldId="subscription-users">
+            <MultiSelection
+              ariaLabel="Users"
+              toggleAriaLabel="Users options"
+              value={selectedUsers}
+              setValue={setSelectedUsers}
+              isCreatable
+              createOptionMessage={(value) => `Add user "${value}"`}
+              placeholder="Enter a user name"
+            />
+          </FormGroup>
+        )}
+
         {showNoModelsWarning ? (
           <Alert variant="warning" isInline title="No models available" data-testid="no-models-warning">
             To create a subscription, first deploy a model from the Models page.
@@ -589,6 +679,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
             onAddModels={canAddModels ? () => setIsAddModelsModalOpen(true) : undefined}
             addModelsRef={addModelsRef}
             onEditLimits={(index) => setEditLimitsTarget(index)}
+            onToggleUnlimited={publicWrites ? setUnlimited : undefined}
             onRemoveModel={(index) => {
               setModelsTouched(true);
               handleRemoveModel(index);
@@ -616,7 +707,7 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
             }
             onAdd={(added) => {
               setModelsTouched(true);
-              handleAddModels(added);
+              handleAddModels(added, publicWrites ? initialModels : undefined);
             }}
             onRemove={(removed) => {
               setModelsTouched(true);
@@ -653,11 +744,13 @@ export const CreateSubscriptionForm: React.FC<Props> = ({
 
         {submitError && (
           <Alert variant="danger" isInline title={`Unable to ${isEditing ? 'update' : 'create'} subscription`}>
-            {createdEarlier ? (
+            {conflictingId ? (
               <>
-                An earlier submit from this form already created subscription{' '}
-                <Link to={getSubscriptionViewUrl(createdEarlier, subscriptionsPath)}>{createdEarlier}</Link>. Open it,
-                or start a new create.
+                {publicWrites ? 'Subscription ' : 'An earlier submit from this form already created subscription '}
+                <Link to={getSubscriptionViewUrl(conflictingId, subscriptionsPath)}>{conflictingId}</Link>
+                {publicWrites
+                  ? ' already exists. Enter a different resource name.'
+                  : '. Open it, or start a new create.'}
               </>
             ) : (
               submitError

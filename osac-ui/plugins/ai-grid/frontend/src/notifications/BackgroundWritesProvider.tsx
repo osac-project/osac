@@ -40,6 +40,8 @@ import {
 } from './useBackgroundWrites';
 import { useNotifications } from './useNotifications';
 import { NotificationResponseStatus, useNotificationWatcher } from './useNotificationWatcher';
+import { Subscriptions as FulfillmentSubscriptions } from '../gen-fulfillment/osac/public/v1/subscriptions_service_pb';
+import { FULFILLMENT_SUBSCRIPTION_CATALOG_KEY } from '../pages/subscriptions/subscriptionReadTransport';
 import {
   acceptedModelNotice,
   acceptedModelStage,
@@ -48,6 +50,14 @@ import {
   unverifiedModelNotice,
   type FulfillmentModelStage,
 } from './fulfillmentModelWatch';
+import {
+  acceptedSubscriptionNotice,
+  acceptedSubscriptionStage,
+  evaluateFulfillmentSubscription,
+  readFulfillmentSubscriptionStatus,
+  subscriptionNoticeAtOrigin,
+  unverifiedSubscriptionNotice,
+} from './fulfillmentSubscriptionWatch';
 import { fulfillmentModelFields, modelFields, subscriptionFields } from './writeFields';
 import {
   failedText,
@@ -184,7 +194,7 @@ const historyOf = (record: WatchRecord): StatusHistory => ({
 const statusStages: ReadonlySet<WatchRecord['stage']> = new Set(['ready', 'changes']);
 const isHeldWrite = (record: WatchRecord) =>
   record.unconfirmed &&
-  !(record.origin === 'fulfillment' && record.subject === 'model' && statusStages.has(record.stage));
+  !(record.origin === 'fulfillment' && record.subject !== 'cluster' && statusStages.has(record.stage));
 
 const isFields = (value: unknown) => isObject(value) && Object.values(value).every((v) => typeof v === 'string');
 
@@ -229,7 +239,7 @@ const isRecord = (value: unknown): value is WatchRecord =>
     value.stage === 'changes' ||
     (value.stage === 'deleting' &&
       value.origin === 'fulfillment' &&
-      value.subject === 'model' &&
+      value.subject !== 'cluster' &&
       value.op === 'delete')) &&
   // A Git write's, or a cluster's: the page sends a cluster's write itself, so its only stage is
   // the status watch that follows it (followWrite).
@@ -280,7 +290,7 @@ type Props = {
    * and when it changes the previous user's watches stop and leave the tab.
    */
   owner?: string;
-  fulfillmentModelTransport?: Transport;
+  fulfillmentStatusTransport?: Transport;
   recoveryPolicy?: {
     canReplayCreate: (subject: WriteSubject) => boolean | undefined;
     canRecordVerifiedOutcome: (subject: WriteSubject) => boolean;
@@ -296,7 +306,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   storage,
   owner,
   recoveryPolicy,
-  fulfillmentModelTransport,
+  fulfillmentStatusTransport,
   formWait = defaultFormWait,
   now = Date.now,
 }) => {
@@ -448,18 +458,23 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
   );
 
   const { startWatch, landed } = useMemo(() => {
-    function refreshFulfillmentModels() {
-      void queryClient.invalidateQueries({ queryKey: FULFILLMENT_MODEL_CATALOG_KEY });
+    function refreshFulfillment(subject: WriteSubject) {
+      const isModel = subject === 'model';
       void queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema: FulfillmentModels, cardinality: undefined }),
+        queryKey: isModel ? FULFILLMENT_MODEL_CATALOG_KEY : FULFILLMENT_SUBSCRIPTION_CATALOG_KEY,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: isModel
+          ? createConnectQueryKey({ schema: FulfillmentModels, cardinality: undefined })
+          : createConnectQueryKey({ schema: FulfillmentSubscriptions, cardinality: undefined }),
       });
     }
 
-    function retireEarlierModelWatches(target: WriteTarget, keepKey?: string) {
+    function retireEarlierFulfillmentWatches(target: WriteTarget, keepKey?: string) {
       const earlier = records.current.filter(
         (record) =>
           record.origin === 'fulfillment' &&
-          record.subject === 'model' &&
+          record.subject === target.subject &&
           record.id === target.id &&
           record.key !== keepKey,
       );
@@ -471,18 +486,19 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       return earlier.at(-1)?.notificationId;
     }
 
-    function startFulfillmentModelWatch(record: WatchRecord) {
+    function startFulfillmentWatch(record: WatchRecord) {
       const target = targetOf(record);
       const id = record.notificationId ?? outcomeId(record);
-      const publicTransport = fulfillmentModelTransport;
+      const publicTransport = fulfillmentStatusTransport;
+      const isModel = record.subject === 'model';
+      const atOrigin = isModel
+        ? (notice: ReturnType<typeof acceptedModelNotice>) => modelNoticeAtOrigin(notice, 'fulfillment')
+        : subscriptionNoticeAtOrigin;
+      const acceptedNotice = isModel ? acceptedModelNotice : acceptedSubscriptionNotice;
+      const acceptedStage = isModel ? acceptedModelStage : acceptedSubscriptionStage;
+      const unverifiedNotice = isModel ? unverifiedModelNotice : unverifiedSubscriptionNotice;
       if (!publicTransport) {
-        notify({
-          id,
-          ...modelNoticeAtOrigin(
-            unverifiedModelNotice(target, 'Fulfillment is unavailable for verification.'),
-            'fulfillment',
-          ),
-        });
+        notify({ id, ...atOrigin(unverifiedNotice(target, 'Fulfillment is unavailable for verification.')) });
         return;
       }
       let current = { ...record, notificationId: id };
@@ -491,65 +507,63 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         id: record.key,
         callbackDelay: READBACK_POLL_MS,
         callback: async (signal) => {
-          const decision = await evaluateFulfillmentModel(
-            target,
-            current.stage === 'sent' ? 'readback' : current.stage,
-            current.since,
-            now(),
-            async () => {
-              try {
-                const { object } = await callUnaryMethod(
-                  publicTransport,
-                  getFulfillmentModel,
-                  { id: target.id },
-                  { signal },
-                );
-                if (object?.id !== target.id || !object.metadata?.version) {
-                  throw new ConnectError('Fulfillment returned an unexpected model.', Code.DataLoss);
+          const stage = current.stage === 'sent' ? 'readback' : current.stage;
+          const decision = isModel
+            ? await evaluateFulfillmentModel(target, stage, current.since, now(), async () => {
+                try {
+                  const { object } = await callUnaryMethod(
+                    publicTransport,
+                    getFulfillmentModel,
+                    { id: target.id },
+                    { signal },
+                  );
+                  if (object?.id !== target.id || !object.metadata?.version) {
+                    throw new ConnectError('Fulfillment returned an unexpected model.', Code.DataLoss);
+                  }
+                  return {
+                    version: object.metadata.version,
+                    deleting: object.metadata.deletionTimestamp !== undefined,
+                    fields: stage === 'readback' && target.expected ? await fulfillmentModelFields(object) : undefined,
+                    model: toModelView(object),
+                  };
+                } catch (error) {
+                  if (ConnectError.from(error).code === Code.NotFound) return undefined;
+                  throw error;
                 }
-                return {
-                  version: object.metadata.version,
-                  deleting: object.metadata.deletionTimestamp !== undefined,
-                  fields:
-                    current.stage === 'readback' && target.expected ? await fulfillmentModelFields(object) : undefined,
-                  model: toModelView(object),
-                };
-              } catch (error) {
-                if (ConnectError.from(error).code === Code.NotFound) return undefined;
-                throw error;
-              }
-            },
-          );
+              })
+            : await evaluateFulfillmentSubscription(target, stage, current.since, now(), () =>
+                readFulfillmentSubscriptionStatus(publicTransport, target.id, signal),
+              );
           if (signal.aborted) return { status: NotificationResponseStatus.STOP };
 
           if (decision.kind === 'accepted') {
-            retireEarlierModelWatches(target, current.key);
-            const progress = acceptedModelNotice(target);
+            retireEarlierFulfillmentWatches(target, current.key);
+            const progress = acceptedNotice(target);
             current = {
               ...current,
-              stage: acceptedModelStage(target),
+              stage: acceptedStage(target),
               since: now(),
               unconfirmed: undefined,
               status: progress.title,
             };
             keep(current);
-            notify({ id, ...modelNoticeAtOrigin(progress, 'fulfillment') });
-            refreshFulfillmentModels();
+            notify({ id, ...atOrigin(progress) });
+            refreshFulfillment(record.subject);
             return { status: NotificationResponseStatus.REPOLL };
           }
           if (decision.kind === 'wait') {
             if (decision.notice && current.status !== decision.notice.title) {
               current = { ...current, status: decision.notice.title };
               keep(current);
-              if (decision.notice) notify({ id, ...modelNoticeAtOrigin(decision.notice, 'fulfillment') });
-              refreshFulfillmentModels();
+              notify({ id, ...atOrigin(decision.notice) });
+              refreshFulfillment(record.subject);
             }
             return { status: NotificationResponseStatus.REPOLL };
           }
 
-          if (decision.notice) notify({ id, ...modelNoticeAtOrigin(decision.notice, 'fulfillment') });
+          if (decision.notice) notify({ id, ...atOrigin(decision.notice) });
           registered.current.delete(current.key);
-          refreshFulfillmentModels();
+          refreshFulfillment(record.subject);
           if (decision.kind === 'hold') keep({ ...current, unconfirmed: true });
           else drop(current.key);
           return { status: NotificationResponseStatus.STOP };
@@ -564,8 +578,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
     function startWatchFn(record: WatchRecord) {
       keep({ ...record, origin: record.origin ?? 'provider' });
       if (record.origin === 'fulfillment') {
-        if (record.subject === 'model') {
-          startFulfillmentModelWatch(record);
+        if (record.subject !== 'cluster') {
+          startFulfillmentWatch(record);
           return;
         }
         notify({
@@ -742,30 +756,30 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       // The user's write landed: the pages poll what it changes fast again (useLoadOptions).
       noteUserAction();
       if (target.origin === 'fulfillment') {
-        if (target.subject === 'model') {
-          refreshFulfillmentModels();
-          if (noOp) {
-            notify({
-              id: notificationId,
-              variant: 'success',
-              title: `No changes were needed for model ${target.name}`,
-            });
-            return;
-          }
-          // A newer acknowledged operation supersedes the progress watch for the same object.
-          const previousNotificationId = retireEarlierModelWatches(target);
-          const progress = acceptedModelNotice(target);
-          const record: WatchRecord = {
-            ...target,
-            key: newKey(),
-            stage: acceptedModelStage(target),
-            since: now(),
-            status: progress.title,
-          };
-          const id = notificationId ?? previousNotificationId ?? outcomeId(record);
-          notify({ id, read: true, ...modelNoticeAtOrigin(progress, 'fulfillment') });
-          startWatchFn({ ...record, notificationId: id });
+        if (target.subject === 'cluster') return;
+        const isModel = target.subject === 'model';
+        refreshFulfillment(target.subject);
+        if (noOp) {
+          notify({
+            id: notificationId,
+            variant: 'success',
+            title: `No changes were needed for ${target.subject} ${target.name}`,
+          });
+          return;
         }
+        const previousNotificationId = retireEarlierFulfillmentWatches(target);
+        const progress = isModel ? acceptedModelNotice(target) : acceptedSubscriptionNotice(target);
+        const record: WatchRecord = {
+          ...target,
+          key: newKey(),
+          stage: isModel ? acceptedModelStage(target) : acceptedSubscriptionStage(target),
+          since: now(),
+          status: progress.title,
+        };
+        const id = notificationId ?? previousNotificationId ?? outcomeId(record);
+        const atOrigin = isModel ? modelNoticeAtOrigin(progress, 'fulfillment') : subscriptionNoticeAtOrigin(progress);
+        notify({ id, read: true, ...atOrigin });
+        startWatchFn({ ...record, notificationId: id });
         return;
       }
       refreshFn(target.subject);
@@ -813,7 +827,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
     unregisterNotification,
     queryClient,
     recoveryPolicy,
-    fulfillmentModelTransport,
+    fulfillmentStatusTransport,
   ]);
 
   // Storage is read once per user: when the user is first known (a reload resumes that user's
@@ -864,7 +878,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       const record = records.current.find((candidate) => candidate.key === key && isHeldWrite(candidate));
       if (!owner || ownerRef.current !== owner || !record || registered.current.has(key)) return;
       if (record.origin === 'fulfillment') {
-        if (record.subject === 'model') startWatch(record);
+        if (record.subject !== 'cluster') startWatch(record);
         return;
       }
       const target = targetOf(record);
@@ -942,7 +956,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
             record.stage === 'readback' ||
             record.stage === 'deleting' ||
             isHeldWrite(record) ||
-            (record.origin === 'fulfillment' && record.subject !== 'model')),
+            (record.origin === 'fulfillment' && record.subject === 'cluster')),
       ),
     [],
   );
@@ -954,7 +968,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         const held = records.current.filter(
           (record) =>
             record.subject === target.subject &&
-            record.subject === 'model' &&
+            record.subject !== 'cluster' &&
             record.origin === 'fulfillment' &&
             isHeldWrite(record) &&
             !registered.current.has(record.key),
@@ -962,8 +976,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
         for (const record of held) startWatch(record);
         throw new ConnectError(unconfirmedWriteBlock(target.subject), Code.FailedPrecondition);
       }
-      const publicModel = origin === 'fulfillment' && target.subject === 'model';
-      const uncertain = publicModel ? isUnknownFulfillmentOutcome : isUnknownOutcome;
+      const publicWrite = origin === 'fulfillment';
+      const uncertain = publicWrite ? isUnknownFulfillmentOutcome : isUnknownOutcome;
       const sentAt = now();
       const key = newKey();
       const started = generation.current;
@@ -984,8 +998,8 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       const handOver = () => notify({ variant: 'info', ...pendingText(target), read: true });
       const acknowledged = (result: Extract<Awaited<typeof answer>, { ok: true }>, notificationId?: string) => {
         const noOp =
-          publicModel && target.op === 'update' && result.version !== undefined && result.version === target.version;
-        if (!publicModel) {
+          publicWrite && target.op === 'update' && result.version !== undefined && result.version === target.version;
+        if (!publicWrite) {
           notify({
             id: notificationId,
             variant: 'success',
@@ -1043,19 +1057,16 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
               error: message,
             });
           }
-          notify({
-            id: notificationId,
-            variant: 'danger',
-            ...(publicModel
-              ? modelNoticeAtOrigin(
-                  {
-                    variant: 'danger',
-                    ...failedText(target, message, draft !== undefined && target.op === 'create' ? key : undefined),
-                  },
-                  'fulfillment',
-                )
-              : failedText(target, message, draft !== undefined && target.op === 'create' ? key : undefined)),
-          });
+          const failure = {
+            variant: 'danger' as const,
+            ...failedText(target, message, draft !== undefined && target.op === 'create' ? key : undefined),
+          };
+          const atOrigin = !publicWrite
+            ? failure
+            : target.subject === 'model'
+              ? modelNoticeAtOrigin(failure, 'fulfillment')
+              : subscriptionNoticeAtOrigin(failure);
+          notify({ id: notificationId, ...atOrigin });
         }
       });
       return 'pending';

@@ -71,6 +71,8 @@ class GitHubClientTest(unittest.TestCase):
                     client.get("repos/example-storage/controller", public=True)
                 self.assertNotIn("PRIVATE_ERROR_MARKER", str(raised.exception))
                 run.assert_not_called()
+                if isinstance(failure, HTTPError):
+                    self.assertTrue(failure.fp.closed, "Discard the response without deferred cleanup diagnostics")
         client.opener.open.side_effect = None
         client.opener.open.return_value = io.BytesIO(b"PRIVATE_INVALID_JSON_MARKER")
         with self.assertRaises(GitHubUnavailable) as raised:

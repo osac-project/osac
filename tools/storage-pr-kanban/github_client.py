@@ -73,6 +73,7 @@ class GitHubClient:
             with self.opener.open(request, timeout=self._remaining()) as response:
                 return json.load(response)
         except HTTPError as error:
+            error.close()
             raise GitHubUnavailable(error.code) from None
         except (URLError, OSError, ValueError):
             raise GitHubUnavailable() from None

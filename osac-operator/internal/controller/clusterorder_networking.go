@@ -104,10 +104,20 @@ func clusterIngressAddress(instance *v1alpha1.ClusterOrder) string {
 }
 
 func clusterEndpointDNSPublicationEstablished(instance *v1alpha1.ClusterOrder) bool {
-	if instance == nil || instance.Status.APIURL == "" || instance.Status.ConsoleURL == "" {
+	if instance == nil {
 		return false
 	}
 	for _, spec := range clusterEndpointDNSJobSpecs() {
+		if state := *markerDNSSlot(instance, spec.endpoint); state != nil {
+			// URLs can be withdrawn during a transient probe failure. A
+			// bootstrap-only ingress marker is not a completed endpoint.
+			if state.Phase != dnsPublished || state.AttachmentUID == "" {
+				return false
+			}
+		} else if (spec.endpoint == autoCreatedEndpointAPI && instance.Status.APIURL == "") ||
+			(spec.endpoint == autoCreatedEndpointIngress && instance.Status.ConsoleURL == "") {
+			return false
+		}
 		job := networktask.FindJob(instance.Status.Jobs, spec.publishTask, v1alpha1.NetworkJobManagerNone)
 		if job == nil || job.State != v1alpha1.NetworkJobStateSucceeded {
 			return false
@@ -245,6 +255,25 @@ func (r *ClusterOrderReconciler) getFulfillmentCluster(
 	return response.GetObject(), nil
 }
 
+// usesMarkerAwareEndpointDNS keeps persisted marker checkpoints authoritative
+// and does not adopt legacy publications when the flag is enabled.
+func (r *ClusterOrderReconciler) usesMarkerAwareEndpointDNS(instance *v1alpha1.ClusterOrder, endpoint string) bool {
+	return *markerDNSSlot(instance, endpoint) != nil || (r.MarkerAwareEndpointDNS &&
+		!clusterEndpointDNSPublicationMayHaveWritten(instance, clusterEndpointDNSJobSpecs(endpoint)[0]))
+}
+
+func (r *ClusterOrderReconciler) reportMissingHostedCluster(instance *v1alpha1.ClusterOrder) {
+	instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		metav1.ConditionFalse, "Waiting for the HostedCluster", managementPublicationPending)
+	if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
+		setClusterEndpointCondition(instance, metav1.ConditionTrue,
+			endpointReasonProvisioningDisabled, "Provider networking is disabled")
+	} else {
+		setClusterEndpointCondition(instance, metav1.ConditionFalse,
+			endpointReasonProgressing, "Waiting for the HostedCluster")
+	}
+}
+
 // reconcileClusterEndpointLifecycle owns endpoint discovery, ingress
 // reservation and the manager-free endpoint/DNS jobs for standard CaaS.
 func (r *ClusterOrderReconciler) reconcileClusterEndpointLifecycle(
@@ -254,16 +283,14 @@ func (r *ClusterOrderReconciler) reconcileClusterEndpointLifecycle(
 	autoExternalAccess bool,
 	fulfillmentDeleting ...bool,
 ) error {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
+		// Only final ingress publication sets the console URL, after the
+		// current DNS state and attachment hold are confirmed. Never keep a
+		// URL from an earlier pass when that publication does not run.
+		instance.Status.ConsoleURL = ""
+	}
 	if hc == nil {
-		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
-			metav1.ConditionFalse, "Waiting for the HostedCluster", managementPublicationPending)
-		if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
-			setClusterEndpointCondition(instance, metav1.ConditionTrue,
-				endpointReasonProvisioningDisabled, "Provider networking is disabled")
-		} else {
-			setClusterEndpointCondition(instance, metav1.ConditionFalse,
-				endpointReasonProgressing, "Waiting for the HostedCluster")
-		}
+		r.reportMissingHostedCluster(instance)
 		return nil
 	}
 
@@ -482,6 +509,17 @@ func (r *ClusterOrderReconciler) publishClusterAPIEndpointDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointAPI) {
+		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointAPI)
+		if ready {
+			if instance.Status.APIDNSRecordsPublishedTime == nil {
+				now := metav1.Now()
+				instance.Status.APIDNSRecordsPublishedTime = &now
+			}
+			instance.Status.APIURL = fmt.Sprintf("https://api.%s.%s:%d", hc.Name, hc.Spec.DNS.BaseDomain, hc.Status.ControlPlaneEndpoint.Port)
+		}
+		return ready, reason, message, err
+	}
 	apiReady, apiIP, apiFailure, err := r.externalEndpointReady(ctx, instance, autoCreatedEndpointAPI)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForAPIIP, err
@@ -566,6 +604,9 @@ func (r *ClusterOrderReconciler) publishClusterIngressBootstrapDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
+		return r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
+	}
 	ingressReady, ingressIP, ingressFailure, err := r.externalEndpointAddressReady(ctx, instance, autoCreatedEndpointIngress)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForIngressIPAllocation, err
@@ -642,11 +683,36 @@ func (r *ClusterOrderReconciler) publishClusterIngressBootstrapDNS(
 	return true, endpointReasonAsExpected, "Ingress bootstrap DNS record is published", nil
 }
 
+const clusterConsoleDNSPrefix = "console-openshift-console.apps."
+
 func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	ctx context.Context,
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.usesMarkerAwareEndpointDNS(instance, autoCreatedEndpointIngress) {
+		// Bootstrap publishes DNS before DNAT is configured. Do not expose a
+		// console URL until the attachment for that same address is ready.
+		instance.Status.ConsoleURL = ""
+		attachment, ip, failure, err := r.markerDNSAttachment(ctx, instance, autoCreatedEndpointIngress)
+		if failure != "" {
+			return false, endpointReasonExternalAccessFailed, failure, nil
+		}
+		if err != nil || attachment == nil || ip == nil {
+			return false, endpointReasonProgressing, endpointMessageWaitingForIngressIP, err
+		}
+		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
+		if ready && instance.Status.IngressDNS.ExternalIPUID == string(ip.UID) {
+			held, err := r.holdPublishedIngressAttachment(ctx, instance, attachment)
+			if err != nil || !held {
+				return false, endpointReasonProgressing, "Holding the ingress attachment for DNS cleanup", err
+			}
+			instance.Status.ConsoleURL = fmt.Sprintf("https://%s%s.%s", clusterConsoleDNSPrefix, hc.Name, hc.Spec.DNS.BaseDomain)
+		} else if ready {
+			return false, endpointReasonProgressing, endpointMessageWaitingForCurrentDNSAddress, nil
+		}
+		return ready, reason, message, err
+	}
 	ingressReady, ingressIP, ingressFailure, err := r.externalEndpointReady(ctx, instance, autoCreatedEndpointIngress)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForIngressIP, err
@@ -701,8 +767,8 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	}
 	markEndpointDNSPublishedAddress(instance, autoCreatedEndpointIngress, ingressIP)
 	if hc.Spec.DNS.BaseDomain != "" {
-		instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s",
-			hostedClusterName, hc.Spec.DNS.BaseDomain)
+		instance.Status.ConsoleURL = fmt.Sprintf("https://%s%s.%s",
+			clusterConsoleDNSPrefix, hostedClusterName, hc.Spec.DNS.BaseDomain)
 	}
 	return true, endpointReasonAsExpected, "Ingress DNS record is published", nil
 }
@@ -1363,6 +1429,44 @@ func endpointDNSHostedClusterNameForPublication(
 	return hc.Name, ""
 }
 
+func (r *ClusterOrderReconciler) resumeMarkerDNSCleanup(
+	ctx context.Context, instance *v1alpha1.ClusterOrder,
+) (map[string]bool, error) {
+	resumed := make(map[string]bool)
+	// The old attachment can disappear before we install the hold or after
+	// we remove it. Resume cleanup from the checkpoint, not the attachment.
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		state := *markerDNSSlot(instance, spec.endpoint)
+		if state == nil || state.Phase == dnsReleased {
+			continue
+		}
+		resume := state.Phase == dnsVerified || state.Phase == dnsDeleting
+		if !resume {
+			ip := &v1alpha1.ExternalIP{}
+			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.ExternalIPNS, Name: state.ExternalIPName}, ip)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return nil, err
+			}
+			resume = apierrors.IsNotFound(err) || string(ip.UID) != state.ExternalIPUID || !ip.DeletionTimestamp.IsZero()
+		}
+		if !resume && state.AttachmentUID != "" {
+			attachment := &v1alpha1.ExternalIPAttachment{}
+			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, attachment)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return nil, err
+			}
+			resume = apierrors.IsNotFound(err) || string(attachment.UID) != state.AttachmentUID
+		}
+		if resume {
+			if _, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state); err != nil {
+				return nil, err
+			}
+			resumed[spec.endpoint] = true
+		}
+	}
+	return resumed, nil
+}
+
 // reconcileDeletingAutomaticEndpointDNS holds each deleting automatic endpoint
 // attachment until that endpoint's published DNS records have been removed.
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
@@ -1370,6 +1474,10 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 ) (bool, ctrl.Result, error) {
 	if !clusterOrderUsesEndpointLifecycle(instance) {
 		return false, ctrl.Result{}, nil
+	}
+	resumed, err := r.resumeMarkerDNSCleanup(ctx, instance)
+	if err != nil {
+		return true, ctrl.Result{}, err
 	}
 	if handled, result, err := r.reconcileDeletingAutomaticAPIExternalIPDNS(ctx, instance); handled || err != nil {
 		return handled, result, err
@@ -1381,7 +1489,7 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 	if err != nil {
 		return true, ctrl.Result{}, err
 	}
-	deleting := false
+	deleting := len(resumed) != 0
 	deletingEndpoints := make(map[string]struct{})
 	for i := range attachments {
 		attachment := &attachments[i]
@@ -1389,6 +1497,13 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 			continue
 		}
 		deleting = true
+		endpoint := attachment.Labels[autoCreatedEndpointLabel]
+		if state := *markerDNSSlot(instance, endpoint); state != nil {
+			if err := r.reconcileDeletingMarkerDNSAttachment(ctx, instance, state, attachment, resumed[endpoint]); err != nil {
+				return true, ctrl.Result{}, err
+			}
+			continue
+		}
 		if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
 			deletingEndpoints[attachment.Labels[autoCreatedEndpointLabel]] = struct{}{}
 		}
@@ -1463,6 +1578,23 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 	return true, ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 }
 
+func (r *ClusterOrderReconciler) reconcileDeletingMarkerDNSAttachment(
+	ctx context.Context, instance *v1alpha1.ClusterOrder, state *v1alpha1.ClusterEndpointDNSStatus,
+	attachment *v1alpha1.ExternalIPAttachment, resumed bool,
+) error {
+	if state.AttachmentUID != string(attachment.UID) {
+		if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
+			return fmt.Errorf("deleting attachment does not match the persisted %s DNS hold", state.Kind)
+		}
+		return nil
+	}
+	if resumed {
+		return nil
+	}
+	_, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+	return err
+}
+
 // reconcileDeletingAutomaticAPIExternalIPDNS releases the API ExternalIP DNS
 // hold even when Fulfillment has already removed the corresponding attachment.
 // The attachment normally drives this cleanup, but deletion races can remove
@@ -1471,6 +1603,9 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticAPIExternalIPDNS(
 	ctx context.Context, instance *v1alpha1.ClusterOrder,
 ) (bool, ctrl.Result, error) {
+	if instance.Status.APIDNS != nil {
+		return false, ctrl.Result{}, nil
+	}
 	clusterID := instance.Labels[osacClusterOrderIDLabel]
 	var ips v1alpha1.ExternalIPList
 	if err := r.List(ctx, &ips, client.InNamespace(r.NetworkingNamespace), client.MatchingLabels{
@@ -1553,6 +1688,9 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticAPIExternalIPDNS(
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticIngressExternalIPDNS(
 	ctx context.Context, instance *v1alpha1.ClusterOrder,
 ) (bool, ctrl.Result, error) {
+	if instance.Status.IngressDNS != nil {
+		return false, ctrl.Result{}, nil
+	}
 	clusterID := instance.Labels[osacClusterOrderIDLabel]
 	var ips v1alpha1.ExternalIPList
 	if err := r.List(ctx, &ips, client.InNamespace(r.NetworkingNamespace), client.MatchingLabels{
@@ -1772,6 +1910,9 @@ func (r *ClusterOrderReconciler) releaseAutomaticEndpointDNSHolds(
 		if _, ok := selected[attachment.Labels[autoCreatedEndpointLabel]]; !ok {
 			continue
 		}
+		if *markerDNSSlot(instance, attachment.Labels[autoCreatedEndpointLabel]) != nil {
+			continue
+		}
 		if !controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
 			continue
 		}
@@ -1880,7 +2021,19 @@ func (r *ClusterOrderReconciler) cancelClusterEndpointJobsForDelete(
 		return true, 0, nil
 	}
 	if len(endpoints) == 0 {
-		return r.Engine.CancelForDelete(ctx, instance, kindClusterOrder)
+		return r.Engine.CancelForDeleteExcept(ctx, instance, kindClusterOrder, func(task string) bool {
+			for _, spec := range clusterEndpointDNSJobSpecs() {
+				if *markerDNSSlot(instance, spec.endpoint) == nil {
+					continue
+				}
+				for _, operation := range []string{dnsInitialize, dnsReplace, dnsPublish} {
+					if task == markerDNSTask(spec.endpoint, operation) {
+						return true
+					}
+				}
+			}
+			return false
+		})
 	}
 	specs := clusterEndpointDNSJobSpecs(endpoints...)
 	for _, spec := range specs {
@@ -1917,6 +2070,9 @@ func (r *ClusterOrderReconciler) removePublishedClusterDNSForEndpoints(
 	specs := clusterEndpointDNSJobSpecs(endpoints...)
 	cleanupSpecs := make([]clusterEndpointDNSJobSpec, 0, len(specs))
 	for _, spec := range specs {
+		if *markerDNSSlot(instance, spec.endpoint) != nil {
+			continue
+		}
 		if !networktask.Started(instance, spec.publishTask, v1alpha1.NetworkJobManagerNone) ||
 			!clusterEndpointDNSPublicationMayHaveWritten(instance, spec) {
 			continue

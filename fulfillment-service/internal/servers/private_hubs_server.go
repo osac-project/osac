@@ -22,19 +22,24 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 type PrivateHubsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
+	logger                       *slog.Logger
+	attributionLogic             auth.AttributionLogic
+	tenancyLogic                 auth.TenancyLogic
+	metricsRegisterer            prometheus.Registerer
+	filterDesc                   protoreflect.MessageDescriptor
+	clusterOrderHubClientFactory HubClientFactory
+	secretStore                  vault.SecretStore
 }
 
 var _ privatev1.HubsServer = (*PrivateHubsServer)(nil)
@@ -42,9 +47,11 @@ var _ privatev1.HubsServer = (*PrivateHubsServer)(nil)
 type PrivateHubsServer struct {
 	privatev1.UnimplementedHubsServer
 
-	logger     *slog.Logger
-	secretsDao *dao.GenericDAO[*privatev1.Secret]
-	generic    *GenericServer[*privatev1.Hub]
+	logger                       *slog.Logger
+	secretsDao                   *dao.GenericDAO[*privatev1.Secret]
+	generic                      *GenericServer[*privatev1.Hub]
+	clusterOrderHubClientFactory HubClientFactory
+	secretStore                  vault.SecretStore
 }
 
 func NewPrivateHubsServer() *PrivateHubsServerBuilder {
@@ -80,6 +87,18 @@ func (b *PrivateHubsServerBuilder) SetFilterDesc(value protoreflect.MessageDescr
 	return b
 }
 
+// SetClusterOrderHubClientFactory enables the empty namespace check for CaaS.
+func (b *PrivateHubsServerBuilder) SetClusterOrderHubClientFactory(value HubClientFactory) *PrivateHubsServerBuilder {
+	b.clusterOrderHubClientFactory = value
+	return b
+}
+
+// SetSecretStore allows admission to inspect Vault-backed kubeconfig data.
+func (b *PrivateHubsServerBuilder) SetSecretStore(value vault.SecretStore) *PrivateHubsServerBuilder {
+	b.secretStore = value
+	return b
+}
+
 func (b *PrivateHubsServerBuilder) Build() (result *PrivateHubsServer, err error) {
 	// Check parameters:
 	if b.logger == nil {
@@ -103,8 +122,10 @@ func (b *PrivateHubsServerBuilder) Build() (result *PrivateHubsServer, err error
 
 	// Create the server early so that we can use its functions to set up other objects:
 	s := &PrivateHubsServer{
-		logger:     b.logger,
-		secretsDao: secretsDao,
+		logger:                       b.logger,
+		secretsDao:                   secretsDao,
+		clusterOrderHubClientFactory: b.clusterOrderHubClientFactory,
+		secretStore:                  b.secretStore,
 	}
 
 	// Create the generic server:
@@ -146,7 +167,7 @@ func (s *PrivateHubsServer) Create(ctx context.Context,
 	if err = s.validateKubeconfigSecret(ctx, request.GetObject().GetSpec()); err != nil {
 		return
 	}
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.validateClusterOrderHubTarget)
 	return
 }
 
@@ -158,8 +179,25 @@ func (s *PrivateHubsServer) Update(ctx context.Context,
 	if err = s.validateKubeconfigSecret(ctx, request.GetObject().GetSpec()); err != nil {
 		return
 	}
-	err = s.generic.Update(ctx, request, &response)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.validateClusterOrderHubTarget)
 	return
+}
+
+func (s *PrivateHubsServer) validateClusterOrderHubTarget(ctx context.Context, current, candidate *privatev1.Hub) error {
+	config, err := s.clusterOrderHubConfig(ctx, candidate.GetSpec())
+	if errors.Is(err, controllers.ErrUnsafeHubKubeconfig) {
+		return grpcstatus.Error(grpccodes.InvalidArgument, err.Error())
+	}
+	if s.clusterOrderHubClientFactory == nil || (current != nil && proto.Equal(current.GetSpec(), candidate.GetSpec())) {
+		return nil
+	}
+	if err != nil {
+		// Placeholder or unreadable kubeconfigs keep their existing admission
+		// behavior. Hub clients apply the same safety check before use.
+		s.logger.WarnContext(ctx, "Skipping the ClusterOrder namespace check: cannot build a hub client", "error", err.Error())
+		return nil
+	}
+	return s.requireEmptyClusterOrderNamespace(ctx, current.GetSpec(), candidate.GetSpec(), config)
 }
 
 func (s *PrivateHubsServer) Delete(ctx context.Context,

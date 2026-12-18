@@ -39,6 +39,27 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 )
 
+func TestPreWriteRejectionObserverRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifact string
+		want           bool
+	}{
+		{name: "absent"},
+		{name: "null", artifact: `,"osac_dns_rejection":null`},
+		{name: "present", artifact: `,"osac_dns_rejection":{"status":"pre_write_rejected"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			observePreWriteRejection(Request{AcceptPreWriteRejection: func(json.RawMessage) { called = true }},
+				&aap.Job{Status: aapFailed, Artifacts: json.RawMessage(
+					`{"osac_error":{"message":"rejected","retryable":false}` + tc.artifact + `}`)})
+			if called != tc.want {
+				t.Fatalf("observer called = %v, want %v", called, tc.want)
+			}
+		})
+	}
+}
+
 // fakeAAP is an in-memory AAP.
 type fakeAAP struct {
 	mu        sync.Mutex

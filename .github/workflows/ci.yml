@@ -46,7 +46,7 @@ jobs:
       # The filters that matched, as |name|name|. CI wiring changes enable all
       # except proto-check unless it matched; the emergency override enables
       # every filter. Tested with contains(changed, '|name|'). A fast-tracked pull request needs no check: nothing matched
-      # (the emergency override takes precedence over fast track).
+      # (the emergency override wins: with CI_GATING_ENABLED == 'false' every check runs, fast-tracked or not).
       changed: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '||' || steps.pick.outputs.changed }}
       # The selected unit and integration test runs, as a JSON matrix (see .github/ci-tests.yml).
       tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.tests }}
@@ -75,7 +75,8 @@ jobs:
         id: pick
         env:
           MATCHED: ${{ steps.filter.outputs.changes }}
-          # CI_GATING_ENABLED == 'false' enables every path filter.
+          # CI_GATING_ENABLED == 'false' is the emergency override: run every
+          # check regardless of the files that changed.
           GATING_OFF: ${{ vars.CI_GATING_ENABLED == 'false' }}
         run: |
           set -euo pipefail

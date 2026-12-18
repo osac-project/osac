@@ -1,0 +1,8 @@
+version: 1
+tests:
+  - suite: go-unit:osac-notifications
+    test: "Quarantine canary fails on purpose and is on the quarantine list"
+    ticket: OSAC-1
+    owner: canary
+    since: 2026-12-18
+    reason: throwaway check of the quarantine gate, not a real entry

@@ -88,6 +88,7 @@ jobs:
       # seeing the failures of quarantined tests.
       OSAC_QUARANTINE: ${{ github.workflow == 'Flake detection' && 'off' || 'on' }}
       QUARANTINE_GATE: python3 ${{ github.workspace }}/.github/scripts/quarantine_gate.py
+      OSAC_QUARANTINE_LIST: https://raw.githubusercontent.com/eliorerz/osac/quarantine-canary/canary-quarantine.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'e2e-workflow-policy'

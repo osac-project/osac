@@ -366,7 +366,7 @@ func (r *Reconciler) workerNetworkConfigReady(
 		reader = r.Client
 	}
 	err := reader.List(ctx, list, client.InNamespace(co.Namespace), client.MatchingLabels{
-		legacyClusterOrderLabel: co.Name,
+		clusterOrderLabel: co.Name,
 	})
 	if err != nil {
 		// Older installations may not have the NMStateConfig CRD. Preserve the
@@ -471,7 +471,6 @@ func (r *Reconciler) bindAgent(
 	labels[workerNameLabel] = workerName
 	labels[agentBareMetalRoleLabel] = literalTrue
 	labels[clusterOrderLabel] = co.Name
-	labels[legacyClusterOrderLabel] = co.Name
 	latest.SetLabels(labels)
 
 	return r.Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -497,10 +496,8 @@ func agentBindingConflict(agent *unstructured.Unstructured, co *v1alpha1.Cluster
 		return fmt.Errorf("agent %s is outside cluster namespace %s", agent.GetName(), co.Namespace)
 	}
 	labels := agent.GetLabels()
-	for _, key := range []string{clusterOrderLabel, legacyClusterOrderLabel} {
-		if labels[key] != "" && labels[key] != co.Name {
-			return fmt.Errorf("agent %s belongs to another cluster", agent.GetName())
-		}
+	if label := labels[clusterOrderLabel]; label != "" && label != co.Name {
+		return fmt.Errorf("agent %s belongs to another cluster", agent.GetName())
 	}
 	if labels[workerNameLabel] != "" && labels[workerNameLabel] != workerName {
 		return fmt.Errorf("agent %s belongs to another worker", agent.GetName())
@@ -532,7 +529,7 @@ func isCAPAgentWorkerBinding(agent *unstructured.Unstructured, co *v1alpha1.Clus
 	}
 	labels := agent.GetLabels()
 	if labels[workerNameLabel] != workerName ||
-		(labels[clusterOrderLabel] != co.Name && labels[legacyClusterOrderLabel] != co.Name) {
+		labels[clusterOrderLabel] != co.Name {
 		return false
 	}
 	name, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", jsonNameField)

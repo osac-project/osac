@@ -17,7 +17,7 @@ The Cloud Provider Admin workflow uses the private API to discover accounts with
 create, or update tenant billing assignments. The private API also provides assignment `Signal` for
 administrators/controllers. Assignment reads and writes are additionally constrained by the
 authenticated subject's trusted tenant scope; current platform administrators have universal
-tenant scope, including holders of the provisioned `cloud-provider-admin` Keycloak realm role.
+tenant scope, including holders of a system `cloud-provider-admin` RoleBinding.
 There is no tenant self-service assignment read. The assignment's `metadata.tenant` is data, not
 an authorization credential. The private metering read and identity are owned by
 [OSAC-6888](https://redhat.atlassian.net/browse/OSAC-6888), not this administrative API.
@@ -158,7 +158,7 @@ never-known names.
 ## Authorization and attribution
 
 Billing endpoints are private and reachable only by platform admins (`is_admin`), including holders
-of the provisioned `cloud-provider-admin` Keycloak realm role. Assignment access is additionally
+of a system `cloud-provider-admin` RoleBinding. Assignment access is additionally
 limited to the subject's trusted tenant scope; platform admins have universal scope.
 `TenantBillingAssignments.Signal` is admin-only. No tenant role grants billing access.
 

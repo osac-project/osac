@@ -13,6 +13,7 @@ import (
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -160,6 +161,7 @@ func availableVolume(id, name string) *fulfillment.VolumeInfo {
 		VendorVolumeID: "vendor-" + id,
 		Protocol:       "nfs",
 		CapacityBytes:  1024,
+		OwnerClusterID: "test-cluster",
 	}
 }
 
@@ -427,6 +429,70 @@ func TestCreateVolume_AlreadyExists(t *testing.T) {
 	}
 }
 
+// existingVolumeController returns a controller for clusterID whose fulfillment
+// client reports AlreadyExists on create and then lists existing.
+func existingVolumeController(clusterID string, existing *fulfillment.VolumeInfo) *ControllerServer {
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return nil, status.Error(codes.AlreadyExists, "already exists")
+		},
+		listVolumesFn: func(_ context.Context, _ fulfillment.ListVolumesParams) ([]*fulfillment.VolumeInfo, error) {
+			return []*fulfillment.VolumeInfo{existing}, nil
+		},
+	}
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, clusterID)
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+	return cs
+}
+
+func TestCreateVolume_AlreadyExistsOwnerComparison(t *testing.T) {
+	tests := []struct {
+		name          string
+		configured    string
+		stored        string
+		wantAdopted   bool
+		wantInMessage []string
+	}{
+		{name: "same owner adopts", configured: "cluster-a", stored: "cluster-a", wantAdopted: true},
+		{name: "different owner refused", configured: "cluster-a", stored: "cluster-b",
+			wantInMessage: []string{`"cluster-a"`, `"cluster-b"`}},
+		{name: "stored without owner refused when a cluster is configured", configured: "cluster-a", stored: "",
+			wantInMessage: []string{`"cluster-a"`, `""`}},
+		{name: "stored owner refused when no cluster is configured", configured: "", stored: "cluster-b",
+			wantInMessage: []string{`""`, `"cluster-b"`}},
+		{name: "both without owner adopts", configured: "", stored: "", wantAdopted: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := availableVolume("existing-vol", "pvc-123")
+			existing.OwnerClusterID = tc.stored
+			cs := existingVolumeController(tc.configured, existing)
+
+			resp, err := cs.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"tier": "gold"},
+			})
+			if tc.wantAdopted {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if resp.Volume.VolumeId != "existing-vol" {
+					t.Errorf("expected volume ID 'existing-vol', got %q", resp.Volume.VolumeId)
+				}
+				return
+			}
+			assertCode(t, err, codes.AlreadyExists)
+			for _, want := range tc.wantInMessage {
+				if !strings.Contains(status.Convert(err).Message(), want) {
+					t.Errorf("message %q does not name owner %s", status.Convert(err).Message(), want)
+				}
+			}
+		})
+	}
+}
+
 func TestCreateVolume_AlreadyExistsWithDifferentProject(t *testing.T) {
 	vc := &mockVolumeClient{
 		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
@@ -639,6 +705,120 @@ func TestCreateVolume_CreateError(t *testing.T) {
 	}
 }
 
+// notFoundWithReason returns a NotFound error from fulfillment carrying an
+// ErrorInfo detail.
+func notFoundWithReason(t *testing.T, reason, domain string) error {
+	t.Helper()
+	st, err := status.New(codes.NotFound, "internal detail from fulfillment").
+		WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: domain})
+	if err != nil {
+		t.Fatalf("attaching error details: %v", err)
+	}
+	return st.Err()
+}
+
+// A StorageClass naming a storage tier that does not exist gets a message
+// built by the driver from the tier the StorageClass names. Nothing from the
+// fulfillment error reaches the caller.
+func TestCreateVolume_MissingTierNamesTheTier(t *testing.T) {
+	for name, params := range map[string]map[string]string{
+		"osac.tier":  {"osac.tier": "no-such-tier"},
+		"legacy key": {"tier": "no-such-tier"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", "osac")
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         params,
+			})
+			assertCode(t, err, codes.NotFound)
+			if got, want := status.Convert(err).Message(), `storage tier "no-such-tier" not found`; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Only fulfillment's missing tier reason names the tier. A NotFound without
+// it, or with another reason or domain, keeps the generic message.
+func TestCreateVolume_NotFoundWithoutTierReasonStaysGeneric(t *testing.T) {
+	for name, fulfillmentErr := range map[string]error{
+		"no reason":      status.Error(codes.NotFound, "internal detail from fulfillment"),
+		"other reason":   notFoundWithReason(t, "VOLUME_CREATE_NOT_PERSISTED", "osac"),
+		"other domain":   notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", "example.com"),
+		"missing domain": notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, fulfillmentErr
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"osac.tier": "gold"},
+			})
+			assertCode(t, err, codes.NotFound)
+			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Every other CreateVolume failure keeps the generic message and its code.
+func TestCreateVolume_OtherErrorsStayGeneric(t *testing.T) {
+	for _, code := range []codes.Code{
+		codes.Unavailable, codes.FailedPrecondition, codes.InvalidArgument,
+		codes.ResourceExhausted, codes.PermissionDenied, codes.Unknown,
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, status.Error(code, `storage tier "gold" is not active`)
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"osac.tier": "gold"},
+			})
+			assertCode(t, err, code)
+			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A volume that disappears while CreateVolume waits for it is not a missing
+// tier, so the poll keeps the generic message.
+func TestCreateVolume_NotFoundWhilePollingStaysGeneric(t *testing.T) {
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return &fulfillment.VolumeInfo{ID: "vol-1", State: fulfillment.VolumeStateCreating}, nil
+		},
+		getVolumeFn: func(_ context.Context, _ string) (*fulfillment.VolumeInfo, error) {
+			return nil, status.Error(codes.NotFound, "volume not found")
+		},
+	}
+	_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+		Name:               "pvc-123",
+		VolumeCapabilities: defaultCaps(),
+		Parameters:         map[string]string{"osac.tier": "gold"},
+	})
+	assertCode(t, err, codes.NotFound)
+	if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
+		t.Fatalf("error message = %q, want %q", got, want)
+	}
+}
+
 // --- DeleteVolume tests ---
 
 func TestDeleteVolume_Success(t *testing.T) {
@@ -717,6 +897,7 @@ func TestControllerPublishVolume_Success(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -806,6 +987,7 @@ func TestControllerPublishVolume_UnknownBackend(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	assertCode(t, err, codes.NotFound)
@@ -842,6 +1024,7 @@ func TestControllerPublishVolume_AlreadyExistsIsSuccess(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -864,6 +1047,7 @@ func TestControllerPublishVolume_UnimplementedIsSuccess(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -885,6 +1069,7 @@ func TestControllerPublishVolume_Error(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	assertCode(t, err, codes.Unavailable)
@@ -903,6 +1088,7 @@ func TestControllerPublishVolume_NoAttachBackendIsNoop(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "lvms",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "block",
 		},
 	})
 	if err != nil {
@@ -1245,6 +1431,69 @@ func TestControllerPublishVolume_ProtocolFromVolumeRecord(t *testing.T) {
 				t.Errorf("forwarded to vendor = %v, want %v", forwarded, tc.wantForwarded)
 			}
 		})
+	}
+}
+
+// A volume context can name the backend and the vendor volume but carry no
+// protocol, for example in a hand-written PV. Publish then routes by the
+// recorded protocol, as unpublish does, and by the bare key only when the
+// record has none either.
+func TestControllerPublishVolume_MissingProtocolUsesRecord(t *testing.T) {
+	noProtocol := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"}
+	emptyProtocol := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1", "osac.protocol": ""}
+	for _, tc := range []struct {
+		name          string
+		volumeContext map[string]string
+		recorded      string
+		wantForwarded bool
+	}{
+		{"no protocol, recorded nfs", noProtocol, "nfs", false},
+		{"empty protocol, recorded nfs", emptyProtocol, "nfs", false},
+		{"no protocol, recorded block", noProtocol, "block", true},
+		{"no protocol, none recorded", noProtocol, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vendor := &fakeVendorController{}
+			socket := startFakeVendorController(t, vendor)
+			vc := &mockVolumeClient{getVolumeFn: func(_ context.Context, id string) (*fulfillment.VolumeInfo, error) {
+				return vastVolume(id, tc.recorded), nil
+			}}
+			cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+			if _, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "vol-1",
+				NodeId:           "node-1",
+				VolumeCapability: singleCap(),
+				VolumeContext:    tc.volumeContext,
+			}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if forwarded := vendor.lastPublish() != nil; forwarded != tc.wantForwarded {
+				t.Errorf("forwarded to vendor = %v, want %v", forwarded, tc.wantForwarded)
+			}
+		})
+	}
+}
+
+// When the recorded protocol cannot be read, publish fails instead of guessing
+// the bare route.
+func TestControllerPublishVolume_MissingProtocolLookupFails(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	vc := &mockVolumeClient{getVolumeFn: func(context.Context, string) (*fulfillment.VolumeInfo, error) {
+		return nil, status.Error(codes.Unavailable, "fulfillment is down")
+	}}
+	cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+	_, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId:         "vol-1",
+		NodeId:           "node-1",
+		VolumeCapability: singleCap(),
+		VolumeContext:    map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"},
+	})
+	assertCode(t, err, codes.Unavailable)
+	if vendor.lastPublish() != nil {
+		t.Error("vendor must not receive a publish request")
 	}
 }
 

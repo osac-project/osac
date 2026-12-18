@@ -1,0 +1,138 @@
+suite: "caller change: dial the Gateway's Service in gatewayapi mode"
+templates:
+  - charts/service/templates/controller/deployment.yaml
+  - charts/service/templates/mcp-server/deployment.yaml
+  - charts/service/templates/rest-gateway/deployment.yaml
+  - charts/service/templates/gateway-api/certificate.yaml
+  - charts/service/templates/route.yaml
+  - charts/ui/templates/configmap.yaml
+values:
+  - ../ci/default-values.yaml
+release:
+  name: osac
+  namespace: osac
+tests:
+  - it: dials the Gateway Service in gatewayapi mode (controller)
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[15]
+          value: "--grpc-server-address=osac-gateway-osac-openshift-default.openshift-ingress.svc:443"
+
+  - it: dials the fulfillment Service in envoy mode (controller)
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[15]
+          value: "--grpc-server-address=fulfillment-internal-api:8001"
+
+  - it: includes the Gateway Service DNS in the certificate SANs
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - equal:
+          path: spec.dnsNames[9]
+          value: "osac-gateway-osac-openshift-default.openshift-ingress.svc"
+
+  - it: dials the Gateway Service in gatewayapi mode (mcp-server)
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/mcp-server/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=osac-gateway-osac-openshift-default.openshift-ingress.svc:443"
+
+  - it: dials the fulfillment Service in envoy mode (mcp-server)
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/mcp-server/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=fulfillment-api:8000"
+
+  - it: dials the Gateway Service in gatewayapi mode (rest-gateway)
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/rest-gateway/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=osac-gateway-osac-openshift-default.openshift-ingress.svc:443"
+
+  - it: dials the fulfillment Service in envoy mode (rest-gateway)
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/rest-gateway/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=fulfillment-internal-api:8001"
+
+  - it: routes keep pointing at the fulfillment Services in gatewayapi mode
+    # OSAC-9197 PR 1: Routes stay on the release-namespace fulfillment
+    # Services (the Route API cannot target another namespace's Service);
+    # repointing them is deferred to the bridge-removal follow-up.
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/route.yaml
+    asserts:
+      - matchRegex:
+          path: spec.to.name
+          pattern: "^fulfillment-(internal-)?api$"
+
+  - it: routes point at the fulfillment Services in envoy mode
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/route.yaml
+    asserts:
+      - matchRegex:
+          path: spec.to.name
+          pattern: "^fulfillment-(internal-)?api$"
+
+  - it: UI proxy dials the Gateway Service in gatewayapi mode
+    set:
+      global.ingressDriver: gatewayapi
+    templates:
+      - charts/ui/templates/configmap.yaml
+    asserts:
+      - equal:
+          path: data.FULFILLMENT_API_URL
+          value: https://osac-gateway-osac-openshift-default.openshift-ingress.svc:443
+
+  - it: UI proxy dials the fulfillment Service in envoy mode
+    set:
+      global.ingressDriver: envoy
+    templates:
+      - charts/ui/templates/configmap.yaml
+    asserts:
+      - equal:
+          path: data.FULFILLMENT_API_URL
+          value: https://fulfillment-internal-api:8001
+
+  - it: explicit UI fulfillment URL overrides the gatewayapi derivation
+    set:
+      global.ingressDriver: gatewayapi
+      ui.api.fulfillment.url: https://my-proxy.example.com:8443
+    templates:
+      - charts/ui/templates/configmap.yaml
+    asserts:
+      - equal:
+          path: data.FULFILLMENT_API_URL
+          value: https://my-proxy.example.com:8443

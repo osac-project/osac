@@ -120,7 +120,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(adminConn)
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(adminConn)
 
-		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername)
+		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername, usersGroup)
 		projectConn, err := tool.MakeUserConnection(ctx, userUsername, usersPassword)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() { _ = projectConn.Close() })

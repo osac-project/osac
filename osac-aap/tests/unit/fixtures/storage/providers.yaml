@@ -29,6 +29,9 @@ osac_csi_storage:
   protocols: [block, nfs]
   driver_chart: osac-csi-driver/charts/csi-driver
   modes: [default]
+  # Protocols this role refuses for a provider (VAST block is not supported on CLaaS).
+  refused_protocols:
+    vast: [block]
   nfs_parameters:
     tier: nfs
     tenant: fstype-test

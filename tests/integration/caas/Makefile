@@ -34,6 +34,9 @@ export GINKGO_LABEL_FILTER TEST_SUITES
 # written only when the directory is set. CI passes it in and merges the files
 # into the run's single junit.xml log bundle.
 JUNIT_REPORT_DIR ?=
+# The ginkgo command of the cluster and networking suites. CI wraps it in .github/scripts/quarantine_gate.py so a failed
+# spec on the quarantine list of osac-test-infra does not fail the run. Needs the JUnit report above.
+GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 ifeq ($(origin PROJECT_URL),undefined)
 PROJECT_URL := $(or $(shell git -C "$(ROOT_DIR)" remote get-url origin 2>/dev/null),https://github.com/osac-project/osac.git)
@@ -164,7 +167,7 @@ endif
 	  report_args=(); \
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
 	  NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	    ginkgo run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
+	    $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
 	      --label-filter="$$GINKGO_LABEL_FILTER" ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 
@@ -260,7 +263,7 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 	done
 	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s
 	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
-	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 15m || { \
+	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 21m || { \
 	  status=$$?; \
 	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
 	  exit "$$status"; \

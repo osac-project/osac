@@ -22,9 +22,11 @@ OWNER_COMMENT = re.compile(
 )
 
 
-def _run(command: list[str], *, check: bool = True):
+def _run(
+    command: list[str], *, check: bool = True, input_text: str | None = None
+):
     try:
-        return network.run_command(command, check=check)
+        return network.run_command(command, check=check, input_text=input_text)
     except network.NetworkCommandError as error:
         raise NATGatewayProviderError(str(error)) from error
 
@@ -298,6 +300,11 @@ def _verify_owned_forward_chain() -> None:
             ]
         if agentless_net_external_ip._forwarding_rule_signature(rule) != agentless_net_external_ip._forwarding_rule_signature(expected):
             raise NATGatewayProviderError(f"{SNAT_FORWARD_CHAIN} contains a broad or malformed rule")
+
+
+def verify_snat_forward_chain_contents() -> None:
+    """Validate the SNAT chain's owned rules without checking hook position."""
+    _verify_owned_forward_chain()
 
 
 def verify_snat_forwarding_hook() -> None:

@@ -288,7 +288,7 @@ var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 		Expect(initialProject.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
 
 		secondWriterUsername := sshKeyProjectOwnerUsername
-		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername)
+		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername, usersGroup)
 		secondWriterTokenSource, err := tool.makeKeycloakTokenSource(
 			ctx, secondWriterUsername, usersPassword,
 		)

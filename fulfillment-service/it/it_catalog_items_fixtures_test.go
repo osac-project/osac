@@ -240,7 +240,7 @@ func catalogItemParameterPolicies() map[string]*publicv1.TemplateParameterPolicy
 }
 
 // Keycloak break-glass administration does not imply OSAC tenant-admin permissions.
-// Grant that realm role before logging in so the public API exercises genuine tenant scope.
+// Create the RoleBinding before logging in so the public API exercises genuine tenant scope.
 func createCatalogItemTenantAdminFixture(ctx context.Context) (string, *grpc.ClientConn) {
 	identity := createCatalogItemTenantAdminIdentityFixture(ctx)
 	return identity.TenantID, identity.Conn
@@ -263,11 +263,8 @@ func createCatalogItemTenantAdminIdentityFixture(ctx context.Context) metadataTe
 	_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 	Expect(err).NotTo(HaveOccurred())
 	waitForTenantSynced(ctx, tenants, id)
-	tenant, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
-	Expect(err).NotTo(HaveOccurred())
-
-	role := getOrCreateKeycloakTenantAdminRole(ctx)
-	assignKeycloakRealmRole(ctx, tenant.GetObject().GetStatus().GetBreakGlassUserId(), role)
+	Expect(tool.ensureUserRole(ctx, tool.InternalView().AdminConn(),
+		name, name+"-osac-break-glass", "tenant-admin")).To(Succeed())
 
 	_, token := loginAsBreakGlass(ctx, tenants, name, id)
 	publicConn, err := tool.makeGrpcConn(externalServiceAddr, token)
@@ -288,18 +285,38 @@ func createCatalogItemTenantAdminIdentityFixture(ctx context.Context) metadataTe
 
 func createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx context.Context, parameters []*privatev1.ComputeInstanceTemplateParameterDefinition) string {
 	GinkgoHelper()
-	instanceType := createComputeInstanceTypeFixture(ctx)
 	image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+	return createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 30, parameters)
+}
+
+func createComputeInstanceBootDiskTemplateFixture(ctx context.Context, imageID string, sizeGiB int32, parameters []*privatev1.ComputeInstanceTemplateParameterDefinition) string {
+	GinkgoHelper()
+	instanceType := createComputeInstanceTypeFixture(ctx)
 	tier := createCatalogItemStorageTierFixture(ctx)
 	return createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 		InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
-		DiskImage:    privatev1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
+		DiskImage:    privatev1.DiskImageReference_builder{Id: imageID, Tenant: "shared"}.Build(),
 		BootDisk: privatev1.ComputeInstanceDisk_builder{
-			SizeGib:     new(int32(30)),
+			SizeGib:     &sizeGiB,
 			StorageTier: privatev1.StorageTierReference_builder{Id: tier}.Build(),
 		}.Build(),
 		RunStrategy: new(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS),
 	}.Build(), parameters)
+}
+
+func registerBootVolumeImageFixture(ctx context.Context, minimum *int32) *publicv1.DiskImage {
+	GinkgoHelper()
+	client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+	image := publicDiskImageFixtureObject(resourceFixtureName(), "shared")
+	if minimum != nil {
+		image.GetSpec().SetMinimumBootVolumeSizeGib(*minimum)
+	}
+	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{Object: image}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	image = response.GetObject()
+	Expect(image.GetId()).NotTo(BeEmpty())
+	deferPublicDiskImageDeletion(client, image.GetId())
+	return image
 }
 
 func createCatalogItemClusterTemplateFixture(ctx context.Context, defaults *privatev1.ClusterTemplateSpecDefaults, parameters []*privatev1.ClusterTemplateParameterDefinition, tenants ...string) string {

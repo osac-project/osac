@@ -20,4 +20,26 @@ spec:
   no_log: true
   redis_mode: {{ .Values.aap.instance.redisMode }}
   route_tls_termination_mechanism: {{ .Values.aap.instance.routeTlsTerminationMechanism }}
+  {{- with .Values.aap.instance.postgresImage }}
+  {{- if not $.Values.aap.instance.postgresImageVersion }}
+  {{- fail "aap.instance.postgresImageVersion is required when aap.instance.postgresImage is set" }}
+  {{- end }}
+  postgres_image: {{ . | quote }}
+  postgres_image_version: {{ $.Values.aap.instance.postgresImageVersion | quote }}
+  {{- else }}
+  {{- if $.Values.aap.instance.postgresImageVersion }}
+  {{- fail "aap.instance.postgresImage is required when aap.instance.postgresImageVersion is set" }}
+  {{- end }}
+  {{- end }}
+  {{- with .Values.aap.instance.redisImage }}
+  {{- if not $.Values.aap.instance.redisImageVersion }}
+  {{- fail "aap.instance.redisImageVersion is required when aap.instance.redisImage is set" }}
+  {{- end }}
+  redis_image: {{ . | quote }}
+  redis_image_version: {{ $.Values.aap.instance.redisImageVersion | quote }}
+  {{- else }}
+  {{- if $.Values.aap.instance.redisImageVersion }}
+  {{- fail "aap.instance.redisImage is required when aap.instance.redisImageVersion is set" }}
+  {{- end }}
+  {{- end }}
 {{- end }}

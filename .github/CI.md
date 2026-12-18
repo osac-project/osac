@@ -48,6 +48,19 @@ that, which can take a few minutes, without holding the queue. Only the first fa
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
+### A queued pull request that conflicts with an entry ahead of it
+
+GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
+When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
+workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead is
+reported in the job summary (`queue-conflict: report`, today) or, with `remove`, the pull request is taken out of the queue,
+its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and the `Merge queue`
+row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns on again once the
+new commit is approved. A conflict with the base branch alone is GitHub's to report, and an entry ahead that does not merge
+on its own is not blamed. The report is in the job summary of the `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other
+run of the workflow) so the summary can be read.
+
 ## Optional: full regression tests on a pull request
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
@@ -170,6 +183,89 @@ the 120-minute job limit. CI sets `FULFILLMENT_GINKGO_TIMEOUT` for the Make invo
 phase's local default. Ginkgo deadlines include compilation and suite setup/cleanup; step limits also include deployment.
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
+
+## Quarantining a flaky test
+
+A test that fails at random can be quarantined without touching its code or this repository: add an entry to
+`quarantine/quarantine.yml` of osac-test-infra in a pull request there. The entry names the suite, the test, a ticket and the
+team that fixes it; the test stays quarantined until they do. The file explains each field and starts empty. The list is not
+in this repository on purpose: a change to it would need a pull request here with a full CI and E2E run, could not be fast
+tracked (`.github/` never is), and merging it would make the merge queue rebuild every entry behind it. A list-only pull
+request in osac-test-infra runs no E2E suite.
+
+- **How the list is read.** The Go gate fetches it from the main branch of osac-test-infra only after a suite has failed (a
+  green run makes no request), and the E2E tests fetch it when they start; a change takes effect when its pull request merges,
+  plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
+  an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
+  keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
+  (a file or an https URL) replaces the source, for a trial.
+
+- **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
+  suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
+  decides after the run from the JUnit report that Ginkgo writes: the job passes only when every failed spec is quarantined.
+  A compile error, a timeout (of the suite, or of a single spec), an interrupted or aborted spec, focused specs, a failed
+  `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
+  reads Ginkgo's own list of failed suites and counts the failed Go test functions, so a plain Go test that fails next to a
+  quarantined spec (in another package, or in the package of the suite) still fails the job,
+  and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
+  `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes. pytest applies that to every
+  phase of the test, so an error in one of its fixtures (set-up or tear-down) is ignored too.
+- **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the unit tests of
+  osac-operator and bare-metal-fulfillment-operator (`go-unit:osac-operator`, `go-unit:bare-metal-fulfillment-operator`; their
+  build workflows run them with `ginkgo run -r` through `make test GO_TEST=...`, while a plain `make test` is still `go test`),
+  the Ginkgo integration suites (`it-fulfillment-service`, `it-osac-operator`, `it-bare-metal-fulfillment-operator`, `it-caas`)
+  and every full-install suite of `tests/e2e` (`e2e`). Not covered: the Helm, shell and metering-contract tests.
+- **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
+  it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
+- **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
+
+## Operator integration Kind node image
+
+The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
+public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
+maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
+CI pulls anonymously.
+
+Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
+for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
+their pinned images available while older commits and merge queue runs can still use them. If a destination tag already
+exists, reuse it only if the digest matches. Choose an unused tag for a different digest.
+
+The example uses the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+Run the copy with authorized write access after checking the destination tag. `--all` copies the index and all its
+platform images. `--preserve-digests` makes the copy fail if the registry or client would change a digest.
+
+```bash
+tag=v1.35.0
+digest=sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+mirror=quay.io/osac-project/kind-node
+skopeo copy --all --preserve-digests --src-no-creds \
+  "docker://docker.io/kindest/node@$digest" "docker://$mirror:$tag"
+```
+
+In the same shell, use Skopeo's anonymous mode to verify that the raw index fetched by digest and by tag has the
+expected hash. Skopeo's `docker://` transport rejects a reference containing both a tag and a digest. Check the
+exact tag-and-digest reference in the Docker CI run described below.
+
+```bash
+(
+  set -euo pipefail
+  check_dir=$(mktemp -d)
+  trap 'rm -rf -- "$check_dir"' EXIT
+  for ref in "$mirror@$digest" "$mirror:$tag"; do
+    skopeo inspect --no-creds --raw "docker://$ref" > "$check_dir/index.json"
+    printf '%s  %s\n' "${digest#sha256:}" "$check_dir/index.json" | sha256sum --check
+  done
+  jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] |
+    index("linux/amd64") != null and index("linux/arm64") != null' "$check_dir/index.json"
+)
+```
+
+Update the operator step's `KIND_NODE_IMAGE` tag and digest together. On a clean Docker runner with an empty image
+cache and no registry credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds.
+Run the operator integration job on the candidate commit. Confirm `install-infra PLATFORM=kind PROFILE=dev NS=osac`
+creates a Ready Kind control-plane node using the pinned image and the `SUITE=operator` step passes. When the change
+enters the merge queue, confirm the operator integration job passes there on the merge commit as well.
 
 ## What you see on a pull request
 

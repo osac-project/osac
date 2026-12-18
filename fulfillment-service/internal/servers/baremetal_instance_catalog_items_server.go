@@ -91,10 +91,7 @@ func (b *BareMetalInstanceCatalogItemsServerBuilder) Build() (result *BareMetalI
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.BareMetalInstanceCatalogItem, *publicv1.BareMetalInstanceCatalogItem]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.BareMetalInstanceCatalogItem, *publicv1.BareMetalInstanceCatalogItem](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -121,6 +118,7 @@ func (b *BareMetalInstanceCatalogItemsServerBuilder) Build() (result *BareMetalI
 
 func (s *BareMetalInstanceCatalogItemsServer) List(ctx context.Context,
 	request *publicv1.BareMetalInstanceCatalogItemsListRequest) (response *publicv1.BareMetalInstanceCatalogItemsListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateRequest := &privatev1.BareMetalInstanceCatalogItemsListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
 	if request.HasLimit() {
@@ -135,6 +133,10 @@ func (s *BareMetalInstanceCatalogItemsServer) List(ctx context.Context,
 	}
 
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process bare metal instance catalog items")
+	}
 	publicItems := make([]*publicv1.BareMetalInstanceCatalogItem, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.BareMetalInstanceCatalogItem{}
@@ -179,6 +181,7 @@ func (s *BareMetalInstanceCatalogItemsServer) Get(ctx context.Context,
 
 func (s *BareMetalInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.BareMetalInstanceCatalogItemsCreateRequest) (response *publicv1.BareMetalInstanceCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

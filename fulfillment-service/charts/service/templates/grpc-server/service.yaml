@@ -32,3 +32,18 @@ spec:
   - name: metrics
     port: 8002
     targetPort: metrics
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: fulfillment-grpc-upstream
+spec:
+  type: ClusterIP
+  selector:
+    app: fulfillment-grpc-server
+  ports:
+  - name: grpc
+    port: 8000
+    targetPort: grpc

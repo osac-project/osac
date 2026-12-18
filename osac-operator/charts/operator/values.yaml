@@ -9,7 +9,7 @@ global:
 image:
   repository: ghcr.io/osac-project/osac-operator
   tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-  pullPolicy: Always
+  pullPolicy: IfNotPresent
 
 replicaCount: 1
 

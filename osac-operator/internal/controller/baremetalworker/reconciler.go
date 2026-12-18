@@ -294,7 +294,7 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	if crdExists(mgr, npGVK) {
 		npObj := &unstructured.Unstructured{}
 		npObj.SetGroupVersionKind(npGVK)
-		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(legacyClusterOrderLabel)))
+		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(clusterOrderLabel)))
 		log.Info("watching NodePool CRs for replica convergence")
 	} else {
 		log.Info("NodePool CRD not found, skipping NodePool watch")

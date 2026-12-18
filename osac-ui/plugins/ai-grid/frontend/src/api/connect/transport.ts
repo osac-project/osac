@@ -44,6 +44,7 @@ export type ConsoleTransportOptions = {
   checkSession?: () => void;
   /** The console's origin by default: the BFF relays /ai_grid.v1.* to the backend (bff/internal/relay). */
   baseUrl?: string;
+  guards?: Interceptor[];
   /** For tests. */
   fetch?: typeof globalThis.fetch;
 };
@@ -58,10 +59,11 @@ export const createConsoleTransport = ({
   checkSession,
   baseUrl = window.location.origin,
   fetch,
+  guards = [],
 }: ConsoleTransportOptions = {}): Transport =>
   createConnectTransport({
     baseUrl,
     useHttpGet: true,
-    interceptors: checkSession ? [sessionCheck(checkSession)] : [],
+    interceptors: checkSession ? [sessionCheck(checkSession), ...guards] : guards,
     ...(fetch ? { fetch } : {}),
   });

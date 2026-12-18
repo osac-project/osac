@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AlertActionCloseButton, Stack, Tab, TabTitleText, Tabs } from '@patternfly/react-core';
 import { CubesIcon } from '@patternfly/react-icons';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { useConsoleSession } from '../../context/useConsoleSession';
 import { PageLoading } from '../../components/PageLoading';
 import { useServiceData } from '../../hooks/useServiceData';
 import { RelayDatasourceApi } from './persesDatasourceApi';
+import { useRelaySessionCheck } from './relaySession';
 import { QueryClient } from '@tanstack/react-query';
 
 const PersesDashboardView = lazy(() => {
@@ -22,7 +23,11 @@ const PersesDashboardView = lazy(() => {
   return import('./PersesDashboardView');
 });
 
-type Props = { service: ConsoleService; persesApiPrefix?: string };
+type Props = {
+  service: ConsoleService;
+  persesApiPrefix?: string;
+  checkHubAuth?: (signal: AbortSignal) => Promise<boolean>;
+};
 
 const description = 'View monitoring dashboards for the AI grid clusters.';
 
@@ -31,19 +36,67 @@ const description = 'View monitoring dashboards for the AI grid clusters.';
  * Perses relay"): one tab per `dashboard-*` PersesDashboard in the configured project, selected
  * with `?dashboard=`. The monitoring team writes the dashboards; the console only shows them.
  */
-const PersesMonitoring: React.FC<Props & { project: string }> = ({ service, project, persesApiPrefix }) => {
+const PersesMonitoring: React.FC<Props & { project: string }> = ({
+  service,
+  project,
+  persesApiPrefix,
+  checkHubAuth,
+}) => {
   const datasourceApi = useMemo(() => new RelayDatasourceApi(Date.now, persesApiPrefix), [persesApiPrefix]);
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 0 } } }),
   );
-  const [dashboards, loaded, error, refresh] = useServiceData(() => service.listMonitoringDashboards(project), [], 0);
   // The relay's 401 may be Perses's own refusal (RelayedError), so it asks the console to check.
   const { checkSession } = useConsoleSession();
-  useEffect(() => {
-    if (error instanceof ServiceError && error.status === 401) {
+  const pendingHubAuth = useRef<{ controller: AbortController; verified: Promise<boolean> }>(undefined);
+  const [hubAuthError, setHubAuthError] = useState<Error>();
+  useLayoutEffect(
+    () => () => {
+      pendingHubAuth.current?.controller.abort();
+      pendingHubAuth.current = undefined;
+    },
+    [checkHubAuth],
+  );
+  const checkRelayedSession = useCallback(() => {
+    if (!checkHubAuth) {
       checkSession?.();
+      return;
     }
-  }, [error, checkSession]);
+    if (pendingHubAuth.current) return pendingHubAuth.current.verified;
+    const controller = new AbortController();
+    setHubAuthError(undefined);
+    const verified = checkHubAuth(controller.signal).then(
+      (redirecting) => {
+        if (redirecting || controller.signal.aborted) return false;
+        pendingHubAuth.current = undefined;
+        return true;
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return false;
+        pendingHubAuth.current = undefined;
+        setHubAuthError(cause instanceof Error ? cause : new Error('Unable to reach the console server.'));
+        checkSession?.();
+        return false;
+      },
+    );
+    pendingHubAuth.current = { controller, verified };
+    return verified;
+  }, [checkHubAuth, checkSession]);
+  useRelaySessionCheck(queryClient, checkRelayedSession);
+  const [dashboards, loaded, error, refresh] = useServiceData(
+    async () => {
+      try {
+        return await service.listMonitoringDashboards(project);
+      } catch (cause) {
+        if (cause instanceof ServiceError && cause.status === 401 && (await checkRelayedSession())) {
+          return service.listMonitoringDashboards(project);
+        }
+        throw cause;
+      }
+    },
+    [],
+    0,
+  );
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -65,6 +118,11 @@ const PersesMonitoring: React.FC<Props & { project: string }> = ({ service, proj
     }
     return (
       <Stack hasGutter>
+        {hubAuthError && (
+          <Alert isInline variant="danger" title="Unable to check hub authentication">
+            {hubAuthError.message}
+          </Alert>
+        )}
         <Tabs
           activeKey={selected.metadata.name}
           // A new tab starts from its own time range and variables: Perses's query parameters go.
@@ -134,7 +192,7 @@ const PersesMonitoring: React.FC<Props & { project: string }> = ({ service, proj
       title="Monitoring"
       description={description}
       loaded={loaded}
-      error={error}
+      error={error && (hubAuthError ?? error)}
       onRetry={() => void refresh()}
       subject="Dashboards"
       loadingLabel="Loading dashboards"
@@ -165,7 +223,7 @@ const MonitoringNotConfigured: React.FC = () => (
 );
 
 /** /monitoring: the hub's Perses dashboards when the BFF relays to a Perses, else what turns them on. */
-export const MonitoringPage: React.FC<Props> = ({ service, persesApiPrefix }) => {
+export const MonitoringPage: React.FC<Props> = ({ service, persesApiPrefix, checkHubAuth }) => {
   const [config, loaded, error, refresh] = useServiceData<ConsoleConfig | undefined>(
     () => service.getConfig(),
     undefined,
@@ -188,7 +246,12 @@ export const MonitoringPage: React.FC<Props> = ({ service, persesApiPrefix }) =>
   }
   if (config.monitoring.enabled) {
     return (
-      <PersesMonitoring service={service} project={config.monitoring.persesProject} persesApiPrefix={persesApiPrefix} />
+      <PersesMonitoring
+        service={service}
+        project={config.monitoring.persesProject}
+        persesApiPrefix={persesApiPrefix}
+        checkHubAuth={config.monitoring.hubOAuthEnabled ? checkHubAuth : undefined}
+      />
     );
   }
   return <MonitoringNotConfigured />;

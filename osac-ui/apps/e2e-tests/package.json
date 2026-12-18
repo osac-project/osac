@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test:helpers": "playwright test --config=playwright.helpers.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:ai-grid": "playwright test --config=playwright.ai-grid.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",

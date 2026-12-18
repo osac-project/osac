@@ -1,19 +1,9 @@
-import { useMemo } from 'react';
 import { useQuery } from '@connectrpc/connect-query';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
-import { createConsoleTransport } from '../../api/connect/transport';
-import { useConsoleSession } from '../../context/useConsoleSession';
 import { get, list } from '../../gen-fulfillment/osac/public/v1/models_service-Models_connectquery';
 import { ModelPhase, type Model } from '../../gen-fulfillment/osac/public/v1/model_type_pb';
 import { useLoaded, useLoadOptions } from '../../pages/clusters/useClusters';
-
-const useFulfillmentTransport = () => {
-  const { checkSession } = useConsoleSession();
-  return useMemo(
-    () => createConsoleTransport({ baseUrl: `${window.location.origin}/api/fulfillment`, checkSession }),
-    [checkSession],
-  );
-};
+import { useFulfillmentTransport } from '../fulfillmentTransport';
 
 export const useFulfillmentModels = () =>
   useLoaded(
@@ -31,7 +21,7 @@ const phaseLabels: Record<ModelPhase, string> = {
   [ModelPhase.UNSPECIFIED]: 'Unknown',
   [ModelPhase.PENDING]: 'Pending',
   [ModelPhase.READY]: 'Ready',
-  [ModelPhase.PARTIAL]: 'Partially ready',
+  [ModelPhase.PARTIALLY_AVAILABLE]: 'Partially ready',
   [ModelPhase.FAILED]: 'Failed',
 };
 

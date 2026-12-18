@@ -65,7 +65,7 @@ import { isModelDraft } from './modelDraft';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
 import { useModelWrites, usePlacementClusters } from './useModels';
 import { useCatalogPages } from '../catalogPages';
-import { deploymentNameFromUri, modelPath } from './modelUtils';
+import { deploymentNameFromUri } from './modelUtils';
 import { useClusterList } from '../clusters/useClusters';
 import type { ModelHardware } from '../../api/types';
 import { roleOf } from '../clusters/roles';
@@ -202,7 +202,7 @@ const ReviewStep: React.FC<{
  * changes sends only what changed (Models/Update with its mask).
  */
 export const ModelWizard: React.FC<Props> = ({ model }) => {
-  const { modelsPath } = useCatalogPages();
+  const { modelsPath, modelViewPath } = useCatalogPages();
   const navigate = useNavigate();
   const editing = !!model;
   // A deploy the backend refused after the wizard had left reopens it (the toast's ?draft= link)
@@ -378,7 +378,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
       replicas !== defaults.replicas ||
       runtimeArgs.enabled ||
       clusterNames.length > 0;
-  const detailsPath = model ? modelPath(model, modelsPath) : '';
+  const detailsPath = model ? modelViewPath(model.id) : '';
   const leave = () => navigate(model ? detailsPath : modelsPath);
   const [requestLeave, discardModal] = useConfirmDiscard(isDirty && !saving, leave);
 

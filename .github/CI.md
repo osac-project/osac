@@ -125,8 +125,8 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
   check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
   no tests.)
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
-- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
-  everything while it is on.
+- The emergency override (`CI_GATING_ENABLED == 'false'`) enables every path filter and takes precedence over fast track.
+  CaaS Kind integration still requires the title opt-in.
 - It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
   `.github/` or `CODEOWNERS` is never fast-tracked.
 - The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.
@@ -157,10 +157,13 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
-| `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
+| `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration tests (opt-in) |
 | `tests/e2e/` and the E2E workflows | the `E2E` suites the change affects (`e2e-policy.yml`) |
 
-The CaaS Kind integration test is separate from full-install `E2E`.
+The CaaS Kind integration tests are separate from full-install `E2E` and are temporarily skipped by default. To run
+the default, Netris, and AgentlessNet variants regardless of changed paths, add `[run-caas-it]` to the title of a
+non-fast-tracked pull request before opening it or pushing a new commit. Editing the title alone does not start a run.
+The merge queue always skips these variants, even for opted-in pull requests and when `CI_GATING_ENABLED` is `false`.
 
 ## A test suite that repeats on a pull request
 
@@ -338,7 +341,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
-- **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
+- **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` enables every `CI` path filter.
 - `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the nine `E2E <Suite> PR suite` workflows
   (`e2e-pr-rerun.yml` lists the same nine); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code

@@ -62,7 +62,7 @@ permissions: {}
 
 jobs:
   decide:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@d98ad6ca823c0205c756373c9e109f86ee57645e  # v1.3.23
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
     with:
       lines-kind: statuses
       # An approval turns on auto-merge, which queues the pull request. Set the repository variable OSAC_AUTO_MERGE to

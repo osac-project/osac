@@ -65,8 +65,8 @@ operator:
     # Production: pin to a specific SHA or release tag.
     # Development: use "latest".
     tag: latest
-    # "Always" recommended for development; "IfNotPresent" for production.
-    pullPolicy: Always
+    # "IfNotPresent" is the default; set "Always" for mutable development tags.
+    pullPolicy: IfNotPresent
 
   replicaCount: 1
 
@@ -184,7 +184,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0

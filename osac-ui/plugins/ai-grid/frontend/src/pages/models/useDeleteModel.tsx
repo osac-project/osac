@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Stack } from '@patternfly/react-core';
 import { ServiceError } from '../../api/ConsoleService';
 import { DeleteModal } from '../../components/DeleteModal';
-import { mixedModelDeletionReason, useModelReadTransport } from './modelReadTransport';
+import { useSharedCatalogSource } from '../subscriptions/subscriptionReadTransport';
+import { mixedModelDeletionReason } from './modelReadTransport';
 import { ReferencingSubscriptions } from './ModelReferences';
 import { titleOf, type ModelView } from './modelView';
 import { useModelWrites } from './useModels';
@@ -27,8 +28,7 @@ export const useDeleteModel = ({
   onDeleted: () => void;
 }): [(model: ModelView) => void, React.ReactNode] => {
   const writes = useModelWrites();
-  // Subscriptions still use the provider catalog in this plugin.
-  const mixedCatalogs = !!useModelReadTransport();
+  const mixedCatalogs = !useSharedCatalogSource();
   const [selected, setSelected] = useState<ModelView>();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<Error>();

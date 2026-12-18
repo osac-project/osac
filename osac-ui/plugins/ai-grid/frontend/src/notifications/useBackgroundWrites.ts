@@ -24,8 +24,8 @@ export type WriteOutcome = 'done' | 'pending';
  */
 export type WriteDraft = {
   key: string;
-  origin?: WriteTarget['origin'];
   subject: WriteSubject;
+  origin?: WriteOrigin;
   values: unknown;
   error: string;
 };

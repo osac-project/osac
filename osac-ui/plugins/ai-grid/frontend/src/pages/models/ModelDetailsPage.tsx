@@ -11,6 +11,8 @@ import { SimpleMenuActions } from '../../components/SimpleMenuActions';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useCatalogPages } from '../catalogPages';
 import { modelNotFound } from './modelUtils';
+import { ModelSubscriptionLinks } from './ModelSubscriptionLinks';
+import { useSubscriptionReadTransport } from '../subscriptions/subscriptionReadTransport';
 import { ClusterLoadNote } from './ClusterLoadNote';
 import { ModelClustersTable } from './ModelClustersTable';
 import { ModelMaaSTable } from './ModelMaaSTable';
@@ -39,6 +41,7 @@ export const ModelDetailsPage: React.FC = () => {
   const { modelsPath, modelEditPath, modelMapPath } = useCatalogPages();
   const publicModel = !!useModelReadTransport();
   const writeTransport = useModelWriteTransport();
+  const publicSubscriptions = !!useSubscriptionReadTransport();
   const canWrite = !!user?.isProviderAdmin && (!publicModel || !!writeTransport);
   // A 404 means the deployment is gone, even when an earlier answer is still held (PageStateSection
   // shows the not-found state then).
@@ -142,6 +145,7 @@ export const ModelDetailsPage: React.FC = () => {
             </SectionEmptyState>
           )}
         </DetailsSection>
+        {publicSubscriptions && <ModelSubscriptionLinks modelId={model.id} />}
         <DetailsSection title="Clusters">
           {model.clusters.length || model.selectedClusters.length ? (
             // model-clusters names the section either way: each cluster's sync and deployment once

@@ -65,6 +65,16 @@ export const organizationRefOf = (
   return { ...tenant, id, name: tenant?.name ?? id, missing: isOrganizationMissing(id, organizations, known) };
 };
 
+/** Public Subscriptions identifies the owning OSAC Tenant, not the provider organization. */
+export const organizationRefForTenant = (
+  subscription: Subscription,
+  organizations: OrganizationDirectoryEntry[],
+): OrganizationRef => {
+  const id = organizationIdOf(subscription);
+  const tenant = organizations.find((entry) => entry.tenantId === id);
+  return { ...tenant, id, name: tenant?.name ?? id, missing: false };
+};
+
 export const MISSING_ORGANIZATION = 'Organization not found';
 
 /** What the pages show for the organization (OrganizationName), as the list sorts it. */

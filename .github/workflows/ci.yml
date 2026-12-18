@@ -144,6 +144,36 @@ jobs:
       issues: write
     uses: ./.github/workflows/pre-commit.yaml
 
+  advisory-linters:
+    name: Advisory ShellCheck, actionlint, and Hadolint
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    permissions:
+      contents: read  # checkout only
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan tracked files
+        if: ${{ !cancelled() }}
+        env:
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+        run: |
+          set -uo pipefail
+          if [[ "${CHECKOUT_RESULT}" != success ]]; then
+            echo "**Advisory linters: INCOMPLETE** — checkout did not complete." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          status=0
+          timeout --kill-after=20s 8m python3 tools/advisory-linters.py || status=$?
+          if [[ "${status}" == 124 || "${status}" == 137 ]]; then
+            echo "**Advisory linters: INCOMPLETE** — scan reached its 8-minute deadline." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${status}" != 0 ]]; then
+            echo "**Advisory linters: INCOMPLETE** — runner exited ${status}; see the scan log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   dependency-review:
     name: dependency-review
     needs: plan

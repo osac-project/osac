@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Formik } from 'formik';
+import { Formik, useFormikContext } from 'formik';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -45,14 +45,31 @@ const emptyTestValues = (useDefaultNetwork = true): TestFormValues => ({
   },
 });
 
-const renderFields = (initialValues?: TestFormValues, isDisabled = false) =>
+const NetworkAttachmentValue = () => {
+  const { values } = useFormikContext<TestFormValues>();
+  return (
+    <output aria-label="security-groups-value">
+      {JSON.stringify(values.spec.networkAttachment.value.securityGroups)}
+    </output>
+  );
+};
+
+const renderFields = (
+  initialValues?: TestFormValues,
+  isDisabled = false,
+  autoSelectSingleSecurityGroup = false,
+) =>
   renderWithProviders(
     <Formik initialValues={initialValues ?? emptyTestValues()} onSubmit={() => undefined}>
-      <NetworkFields
-        networkAttachmentName="spec.networkAttachment"
-        externalIpAttachmentName="spec.autoExternalIpAttachment"
-        isDisabled={isDisabled}
-      />
+      <>
+        <NetworkFields
+          networkAttachmentName="spec.networkAttachment"
+          externalIpAttachmentName="spec.autoExternalIpAttachment"
+          isDisabled={isDisabled}
+          autoSelectSingleSecurityGroup={autoSelectSingleSecurityGroup}
+        />
+        <NetworkAttachmentValue />
+      </>
     </Formik>,
   );
 
@@ -84,6 +101,53 @@ describe('NetworkAttachmentFields', () => {
     expect(screen.getByText('Virtual network')).toBeInTheDocument();
     expect(screen.getByText('Subnet')).toBeInTheDocument();
     expect(screen.getByText('Security groups')).toBeInTheDocument();
+  });
+
+  it('auto-selects the sole ready security group when enabled for a workload', async () => {
+    const initialValues = emptyTestValues(false);
+    initialValues.spec.networkAttachment = provisioningFieldValue({
+      ...initialValues.spec.networkAttachment.value,
+      virtualNetwork: { id: 'vn-1', name: 'vn-prod' },
+    });
+
+    renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <>
+          <NetworkFields
+            networkAttachmentName="spec.networkAttachment"
+            externalIpAttachmentName="spec.autoExternalIpAttachment"
+            autoSelectSingleSecurityGroup
+          />
+          <NetworkAttachmentValue />
+        </>
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-1',
+              metadata: { name: 'vn-prod' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-1',
+              metadata: { name: 'sg-web' },
+              spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('security-groups-value')).toHaveTextContent(
+        '[{"id":"sg-1","name":"sg-web"}]',
+      ),
+    );
   });
 
   it('hides pickers when switching back to tenant default', async () => {

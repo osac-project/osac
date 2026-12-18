@@ -52,13 +52,13 @@
       ansible.builtin.assert:
         that:
           - aap_nico_client_secret_configured
-          - aap_nico_api_url is match('^https://')
+          - aap_nico_api_url is match('^https?://')
           - aap_nico_org | length > 0
-          - aap_nico_token_url is match('^https://')
+          - aap_nico_token_url is match('^https?://')
           - aap_nico_client_id | length > 0
         fail_msg: >-
           OSAC_AAP_NICO_ENABLED is true but the AAP NICo configuration is incomplete.
-          Provide an HTTPS API URL and token URL, a non-empty organization and client ID,
+          Provide HTTP or HTTPS URLs for the API and token endpoint, a non-empty organization and client ID,
           and a client secret.
 
 - name: OSAC AAP

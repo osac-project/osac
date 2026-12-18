@@ -1486,45 +1486,8 @@
             },
             "nicoCredentialsSecretName": {
               "type": "string",
-              "description": "Secret name that carries the NICo OAuth configuration to AAP config-as-code.",
+              "description": "Secret name that carries the bmf.nico OAuth configuration to AAP config-as-code.",
               "default": "aap-nico-credentials"
-            },
-            "nico": {
-              "type": "object",
-              "description": "NICo OAuth identity used by AAP. This is independent of the BMF NICo inventory backend.",
-              "additionalProperties": false,
-              "properties": {
-                "enabled": {
-                  "type": "boolean",
-                  "description": "Register the NICo credential in AAP",
-                  "default": false
-                },
-                "apiUrl": {
-                  "type": "string",
-                  "description": "HTTPS NICo API URL used by AAP",
-                  "default": ""
-                },
-                "org": {
-                  "type": "string",
-                  "description": "NICo organization used by AAP",
-                  "default": ""
-                },
-                "tokenUrl": {
-                  "type": "string",
-                  "description": "HTTPS OAuth token URL used by AAP",
-                  "default": ""
-                },
-                "clientId": {
-                  "type": "string",
-                  "description": "OAuth client ID used by AAP",
-                  "default": ""
-                },
-                "clientSecret": {
-                  "type": "string",
-                  "description": "OAuth client secret used by AAP",
-                  "default": ""
-                }
-              }
             },
             "eeImagePull": {
               "type": "string",
@@ -2409,11 +2372,11 @@
         },
         "nico": {
           "type": "object",
-          "description": "NICo Machine inventory for BMaaS.",
+          "description": "NICo Machine inventory and shared OAuth identity for bare-metal provisioning.",
           "properties": {
             "enabled": { "type": "boolean", "default": false },
             "url": { "type": "string", "description": "NICo REST API base URL." },
-            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
+            "org": { "type": "string", "description": "NICo organization for BMF inventory and AAP provisioning." },
             "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
             "hostClass": { "type": "string", "default": "nico" },
             "credentials": {

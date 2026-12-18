@@ -602,10 +602,10 @@ def preflight_report(docs: list[dict[str, Any]]) -> dict[str, Any]:
     raise AssertionError("no preflight report ConfigMap rendered")
 
 
-def check_nico_inventory() -> None:
+def check_nico_wiring() -> None:
     args = (
         "--values", str(OSAC_DEFAULT_VALUES),
-        "--set", "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "--set", "global.services.bmaas.enabled=true,global.networking.provisioningEnabled=false,bmf.nico.enabled=true",
         "--set", "bmf.nico.url=https://nico.example,bmf.nico.org=osac",
         "--set", "bmf.nico.credentials.tokenUrl=https://idp.example/token",
         "--set", "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
@@ -619,12 +619,40 @@ def check_nico_inventory() -> None:
     assert options["machinePoolSelector"] == {"pool": "osac"}
     assert options["credentials"]["clientSecretFile"] == "/etc/osac/inventory/client-secret"
     assert resource(docs, "Secret", secret_name)["stringData"]["client-secret"] == "test"
-    http_config = embedded_config(
-        render("osac", OSAC_CHART, *args, "--set", "bmf.nico.url=http://nico.example"),
-        secret_name,
-        "inventory.yaml",
+
+    aap_secret_name = "aap-nico-credentials"
+    aap_data = resource(docs, "Secret", aap_secret_name)["stringData"]
+    assert aap_data == {
+        "OSAC_AAP_NICO_ENABLED": "true",
+        "OSAC_AAP_NICO_API_URL": options["url"],
+        "OSAC_AAP_NICO_ORG": options["org"],
+        "OSAC_AAP_NICO_TOKEN_URL": options["credentials"]["tokenUrl"],
+        "OSAC_AAP_NICO_CLIENT_ID": options["credentials"]["clientId"],
+        "OSAC_AAP_NICO_CLIENT_SECRET": "test",
+    }
+
+    custom_name = "custom-nico-credentials"
+    custom_docs = render(
+        "osac", OSAC_CHART, *args, "--set", f"aap.configAsCode.nicoCredentialsSecretName={custom_name}"
     )
-    assert http_config["options"]["nico"]["url"] == "http://nico.example"
+    assert resource(custom_docs, "Secret", custom_name)["stringData"] == aap_data
+    assert_resource_absent(custom_docs, "Secret", aap_secret_name)
+
+    for setting in ("bmf.nico.enabled=false", "global.services.bmaas.enabled=false"):
+        disabled_docs = render("osac", OSAC_CHART, *args, "--set", setting)
+        assert_resource_absent(disabled_docs, "Secret", aap_secret_name)
+
+    http_docs = render(
+        "osac",
+        OSAC_CHART,
+        *args,
+        "--set",
+        "bmf.nico.url=http://nico.example,bmf.nico.credentials.tokenUrl=http://idp.example/token",
+    )
+    http_config = embedded_config(http_docs, secret_name, "inventory.yaml")["options"]["nico"]
+    http_aap = resource(http_docs, "Secret", aap_secret_name)["stringData"]
+    assert http_aap["OSAC_AAP_NICO_API_URL"] == http_config["url"] == "http://nico.example"
+    assert http_aap["OSAC_AAP_NICO_TOKEN_URL"] == http_config["credentials"]["tokenUrl"] == "http://idp.example/token"
     assert_helm_failure(
         "must start with http:// or https://",
         "osac",
@@ -668,56 +696,6 @@ def check_nico_inventory() -> None:
         "--set-string",
         "bmf.nico.machinePoolSelector.pool=osac",
     )
-
-
-def check_nico_aap_secret() -> None:
-    """The installer must publish the NICo identity for AAP config-as-code."""
-    args = (
-        "--values",
-        str(OSAC_DEFAULT_VALUES),
-        "--set",
-        "global.services.bmaas.enabled=true,aap.configAsCode.nico.enabled=true,bmf.metal3.namespace=host-inventory",
-        "--set",
-        "aap.configAsCode.nico.apiUrl=https://nico.example,aap.configAsCode.nico.org=osac",
-        "--set",
-        "aap.configAsCode.nico.tokenUrl=https://idp.example/token",
-        "--set",
-        "aap.configAsCode.nico.clientId=aap,aap.configAsCode.nico.clientSecret=test",
-        "--set",
-        "bmf.metal3.enabled=true",
-    )
-    docs = render("osac", OSAC_CHART, *args)
-    secret = resource(docs, "Secret", "aap-nico-credentials")
-    assert secret["stringData"] == {
-        "OSAC_AAP_NICO_ENABLED": "true",
-        "OSAC_AAP_NICO_API_URL": "https://nico.example",
-        "OSAC_AAP_NICO_ORG": "osac",
-        "OSAC_AAP_NICO_TOKEN_URL": "https://idp.example/token",
-        "OSAC_AAP_NICO_CLIENT_ID": "aap",
-        "OSAC_AAP_NICO_CLIENT_SECRET": "test",
-    }
-
-    custom_name = "custom-nico-credentials"
-    custom_docs = render(
-        "osac",
-        OSAC_CHART,
-        *args,
-        "--set",
-        f"aap.configAsCode.nicoCredentialsSecretName={custom_name}",
-    )
-    custom_secret = resource(custom_docs, "Secret", custom_name)
-    assert custom_secret["stringData"] == secret["stringData"]
-    assert_resource_absent(custom_docs, "Secret", "aap-nico-credentials")
-
-    disabled_docs = render(
-        "osac",
-        OSAC_CHART,
-        "--values",
-        str(OSAC_DEFAULT_VALUES),
-        "--set",
-        "global.services.bmaas.enabled=true,aap.configAsCode.nico.enabled=false",
-    )
-    assert_resource_absent(disabled_docs, "Secret", "aap-nico-credentials")
 
 
 def check_osac_wiring(temp_dir: pathlib.Path) -> None:
@@ -832,8 +810,7 @@ def main() -> None:
         check_bmf_ca_bundle_is_opt_in()
         check_bmf_custom_token_key(netbox_values)
         check_bmf_without_ca(netbox_values)
-        check_nico_inventory()
-        check_nico_aap_secret()
+        check_nico_wiring()
         check_bmf_metal3()
         check_bmf_bcm()
         check_bmf_invalid_values(netbox_values)

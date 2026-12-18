@@ -369,10 +369,10 @@ AAP credential and launch a fresh job to use the new credential file.
 
 #### NICo OAuth credentials
 
-When `aap.configAsCode.nico.enabled` is true, the OSAC chart renders the
-`aap-nico-credentials` Secret from the AAP NICo configuration. This setting is
-independent of `bmf.nico.enabled`. AAP bootstrap reads that Secret and
-registers the `aap_prefix-nico` credential. The
+When `global.services.bmaas.enabled` and `bmf.nico.enabled` are true, the OSAC
+chart renders the `aap-nico-credentials` Secret from the same `bmf.nico`
+settings the Bare Metal Fulfillment operator uses. AAP bootstrap reads that
+Secret and registers the `aap_prefix-nico` credential. The
 `aap_prefix` value comes from `AAP_PREFIX`; when that is unset, it uses
 `AAP_ORGANIZATION_NAME`, which defaults to `osac`. The credential is attached
 to `aap_prefix-create-bare-metal-instance` and
@@ -386,9 +386,8 @@ secret to a protected file and injects its path through
 `NVIDIA_NICO_CLIENT_SECRET_FILE`. Keep the client secret out of job extra vars
 and logs.
 
-To rotate the credential, update `aap.configAsCode.nico.clientSecret` and
-rerun the platform bootstrap. Launch a fresh bare-metal lifecycle job to use
-the new file.
+To rotate the credential, update `bmf.nico.credentials.clientSecret` and run
+a platform upgrade. Launch a fresh bare-metal lifecycle job to use the new file.
 
 #### Bootstrap AAP configuration
 

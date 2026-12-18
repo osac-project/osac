@@ -356,14 +356,8 @@ aap:
     secret: "config-as-code-ig"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+    # The chart renders this Secret from bmf.nico.
     nicoCredentialsSecretName: "aap-nico-credentials"
-    nico:
-      enabled: false
-      apiUrl: ""
-      org: ""
-      tokenUrl: ""
-      clientId: ""
-      clientSecret: ""
 
   # AAP instance groups.
   instanceGroups:
@@ -472,6 +466,18 @@ bmf:
     tokenValue: ""
     # [OPTIONAL] PEM CA certificate stored in a dedicated Secret and mounted read-only.
     caCert: ""
+
+  # One OAuth identity for BMF inventory and AAP bare-metal jobs.
+  nico:
+    enabled: false
+    url: ""
+    org: ""
+    credentials:
+      tokenUrl: ""
+      clientId: ""
+      clientSecret: ""
+    # Set the labels of the dedicated Machine pool when enabling NICo.
+    machinePoolSelector: {}
 
 # ---------------------
 # BMF Secret API client

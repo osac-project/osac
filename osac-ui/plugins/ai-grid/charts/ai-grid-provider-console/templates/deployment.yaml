@@ -1,3 +1,6 @@
+{{- $perses := .Values.console.perses | default dict -}}
+{{- $persesCA := and $perses.url $perses.caBundleConfigMapName -}}
+{{- $persesCAKey := $perses.caBundleKey | default "ca.crt" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,6 +29,10 @@ spec:
       serviceAccountName: {{ include "console.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.console.hostAliases }}
+      hostAliases:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
@@ -175,7 +182,7 @@ spec:
               value: /etc/ai-grid/oidc-ca/{{ .Values.console.plugin.caBundleKey }}
             {{- end }}
             {{- end }}
-            {{- with .Values.console.perses }}
+            {{- with $perses }}
             {{- if .url }}
             # The Monitoring page: the BFF relays /perses/api to this Perses with the caller's token.
             - name: PERSES_URL
@@ -184,9 +191,16 @@ spec:
             # reads one project, whose dashboards and datasources only provider admins may write.
             - name: PERSES_PROJECT
               value: {{ required "console.perses.project must be set with console.perses.url: the one Perses project Monitoring reads, whose dashboards and datasources only provider admins may write" .project | quote }}
-            {{- with .caFile }}
-            - name: PERSES_CA_FILE
+            {{- with .serverName }}
+            - name: PERSES_SERVER_NAME
               value: {{ . | quote }}
+            {{- end }}
+            {{- if $persesCA }}
+            - name: PERSES_CA_FILE
+              value: {{ printf "/etc/ai-grid/hub-perses-ca/%s" $persesCAKey | quote }}
+            {{- else if .caFile }}
+            - name: PERSES_CA_FILE
+              value: {{ .caFile | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -221,14 +235,21 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          {{- if .Values.console.plugin.enabled }}
+          {{- if or .Values.console.plugin.enabled $persesCA }}
           volumeMounts:
+            {{- if .Values.console.plugin.enabled }}
             - name: tls
               mountPath: /etc/tls/private
               readOnly: true
             {{- if .Values.console.plugin.caBundleConfigMapName }}
             - name: oidc-ca
               mountPath: /etc/ai-grid/oidc-ca
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if $persesCA }}
+            - name: hub-perses-ca
+              mountPath: /etc/ai-grid/hub-perses-ca
               readOnly: true
             {{- end }}
           {{- end }}
@@ -340,6 +361,14 @@ spec:
             items:
               - key: {{ .Values.console.plugin.caBundleKey }}
                 path: {{ .Values.console.plugin.caBundleKey }}
+        {{- end }}
+        {{- if $persesCA }}
+        - name: hub-perses-ca
+          configMap:
+            name: {{ $perses.caBundleConfigMapName | quote }}
+            items:
+              - key: {{ $persesCAKey | quote }}
+                path: {{ $persesCAKey | quote }}
         {{- end }}
         {{- with include "console.trustedCABundleName" . }}
         # Required, like the token: Go reads its CAs once per process, the first time it verifies a

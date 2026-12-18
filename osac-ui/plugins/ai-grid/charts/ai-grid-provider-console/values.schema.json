@@ -101,6 +101,23 @@
             }
           ]
         },
+        "hostAliases": {
+          "description": "Pod-local hostname mappings for hosts such as a remote Perses service.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ip", "hostnames"],
+            "properties": {
+              "ip": { "type": "string", "minLength": 1 },
+              "hostnames": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
         "logLevel": {
           "description": "The BFF's LOG_LEVEL, which it reads in either case.",
           "type": "string",
@@ -113,6 +130,9 @@
           "properties": {
             "url": { "type": "string" },
             "project": { "type": "string" },
+            "serverName": { "type": "string" },
+            "caBundleConfigMapName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" },
+            "caBundleKey": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9._-]+$", "not": { "pattern": "^(\\.|\\.\\..*)$" } },
             "caFile": { "type": "string" }
           }
         },

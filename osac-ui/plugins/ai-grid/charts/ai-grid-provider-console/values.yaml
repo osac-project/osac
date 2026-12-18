@@ -92,6 +92,8 @@ console:
     # Optional ConfigMap containing the CA certificate for a private Keycloak issuer.
     caBundleConfigMapName: ""
     caBundleKey: ca.crt
+  # Pod-local hostname mappings, for example to a remote Perses load balancer.
+  hostAliases: []
   # The Monitoring page's Perses (docs/bff.md, "The Perses relay"): its dashboard-*-admin
   # dashboards are the page's tabs. Empty url: Monitoring says it is not set up and names these.
   perses:
@@ -108,9 +110,15 @@ console:
     # PersesGlobalDatasources, and the global datasources must point only at the hub's own Thanos
     # and Loki.
     project: ""
+    # Expected TLS server name when the URL host differs (port-forward / hostAlias). Empty: URL host.
+    serverName: ""
+    # ConfigMap with the hub service CA (preferred over caFile when the console is not on the hub).
+    # Mounted at /etc/ai-grid/hub-perses-ca/<caBundleKey>; sets PERSES_CA_FILE to that path.
+    caBundleConfigMapName: ""
+    caBundleKey: ca.crt
     # The CA that verifies the server's certificate. The default is OpenShift's service CA, which
     # every pod gets next to its ServiceAccount token and which issues the Cluster Observability
-    # Operator's Perses certificate. Empty: the system roots.
+    # Operator's Perses certificate. Empty: the system roots. Ignored when caBundleConfigMapName is set.
     caFile: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
   # The Deploy model wizard (README.md, "Model hardware").
   models:

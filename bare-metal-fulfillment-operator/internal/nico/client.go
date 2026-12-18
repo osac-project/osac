@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -85,16 +86,18 @@ type Config struct {
 
 // Machine is the subset of the NICo Machine resource the inventory adapter uses.
 type Machine struct {
-	ID                string             `json:"id"`
-	SiteID            string             `json:"siteId,omitempty"`
-	InstanceTypeID    string             `json:"instanceTypeId,omitempty"`
-	InstanceID        *string            `json:"instanceId,omitempty"`
-	TenantID          *string            `json:"tenantId,omitempty"`
-	SerialNumber      string             `json:"serialNumber,omitempty"`
-	Status            string             `json:"status,omitempty"`
-	Labels            map[string]string  `json:"labels,omitempty"`
-	MachineInterfaces []MachineInterface `json:"machineInterfaces,omitempty"`
-	Metadata          *MachineMetadata   `json:"metadata,omitempty"`
+	ID                       string             `json:"id"`
+	SiteID                   string             `json:"siteId,omitempty"`
+	InstanceTypeID           string             `json:"instanceTypeId,omitempty"`
+	InstanceID               *string            `json:"instanceId,omitempty"`
+	TenantID                 *string            `json:"tenantId,omitempty"`
+	SerialNumber             string             `json:"serialNumber,omitempty"`
+	Status                   string             `json:"status,omitempty"`
+	Labels                   map[string]string  `json:"labels,omitempty"`
+	ControllerMachineID      *string            `json:"controllerMachineId,omitempty"`
+	InfrastructureProviderID *string            `json:"infrastructureProviderId,omitempty"`
+	MachineInterfaces        []MachineInterface `json:"machineInterfaces,omitempty"`
+	Metadata                 *MachineMetadata   `json:"metadata,omitempty"`
 }
 
 // Assigned reports whether an Instance currently holds the machine.
@@ -174,15 +177,27 @@ func IsMachineLabelCountExceeded(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Reference == InvalidReferenceMachineLabels
 }
 
+// IsConflict reports whether err is a NICo 409 response, meaning another
+// power operation is already in progress.
+func IsConflict(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict
+}
+
 // Client is a concurrency-safe NICo REST client.
 type Client struct {
-	org        string
-	http       *http.Client
-	cfg        Config
-	machineAPI *sdk.MachineAPIService
+	org         string
+	http        *http.Client
+	cfg         Config
+	machineAPI  *sdk.MachineAPIService
+	instanceAPI *sdk.InstanceAPIService
+	providerAPI *sdk.InfrastructureProviderAPIService
 
 	mu    sync.Mutex
 	token *oauth2.Token
+	// provider caches the infrastructure provider resolved for the configured
+	// org. It is read under mu.
+	provider *InfrastructureProvider
 }
 
 // New validates cfg and returns a client.
@@ -239,11 +254,14 @@ func New(cfg Config) (*Client, error) {
 	sdkConfig.Servers = sdk.ServerConfigurations{{URL: strings.TrimRight(cfg.URL, "/")}}
 	sdkConfig.HTTPClient = httpClient
 
+	api := sdk.NewAPIClient(sdkConfig)
 	return &Client{
-		org:        cfg.Org,
-		http:       httpClient,
-		cfg:        cfg,
-		machineAPI: sdk.NewAPIClient(sdkConfig).MachineAPI,
+		org:         cfg.Org,
+		http:        httpClient,
+		cfg:         cfg,
+		machineAPI:  api.MachineAPI,
+		instanceAPI: api.InstanceAPI,
+		providerAPI: api.InfrastructureProviderAPI,
 	}, nil
 }
 
@@ -353,6 +371,225 @@ func (c *Client) PatchMachineLabels(ctx context.Context, machineID string, label
 	return &result, nil
 }
 
+// Machine power actions accepted by the NICo Machine power endpoint.
+const (
+	// MachinePowerActionOn powers the Machine on.
+	MachinePowerActionOn = "On"
+	// MachinePowerActionForceOff powers the Machine off even when an Instance
+	// is attached.
+	MachinePowerActionForceOff = "ForceOff"
+)
+
+// Tray power observations reported for the hardware hosting a Machine.
+const (
+	TrayPowerStateOn          = "On"
+	TrayPowerStateOff         = "Off"
+	TrayPowerStatePoweringOn  = "PoweringOn"
+	TrayPowerStatePoweringOff = "PoweringOff"
+)
+
+// InstanceStatusReady is the NICo instance status for a provisioned Instance.
+const InstanceStatusReady = string(sdk.INSTANCESTATUS_READY)
+
+// Instance is the subset of the NICo Instance resource used for restarts.
+type Instance struct {
+	ID        string            `json:"id,omitempty"`
+	MachineID string            `json:"machineId,omitempty"`
+	Status    string            `json:"status,omitempty"`
+	Labels    map[string]string `json:"labels,omitempty"`
+}
+
+// InfrastructureProvider identifies the provider organization hosting
+// Machines. Machine and tray power operations run in the provider org.
+type InfrastructureProvider struct {
+	ID  string `json:"id,omitempty"`
+	Org string `json:"org,omitempty"`
+}
+
+// CurrentInfrastructureProvider resolves the infrastructure provider serving
+// the configured organization. The first call contacts NICo; later calls
+// reuse the cached result.
+func (c *Client) CurrentInfrastructureProvider(ctx context.Context) (*InfrastructureProvider, error) {
+	c.mu.Lock()
+	cached := c.provider
+	c.mu.Unlock()
+	if cached != nil {
+		return cached, nil
+	}
+	provider, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.InfrastructureProvider, *http.Response, error) {
+		return c.providerAPI.GetCurrentInfrastructureProvider(ctx, c.org).Execute()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil || provider.Org == nil || *provider.Org == "" {
+		return nil, errors.New("nico infrastructure provider response was empty")
+	}
+	resolved := &InfrastructureProvider{ID: valueOrZero(provider.Id), Org: *provider.Org}
+	c.mu.Lock()
+	c.provider = resolved
+	c.mu.Unlock()
+	return resolved, nil
+}
+
+// MachinePowerControl applies a Redfish power action to a Machine in the
+// provider org. The request acknowledges any attached Instance because BMF
+// verifies allocation ownership before requesting a power change.
+func (c *Client) MachinePowerControl(ctx context.Context, providerOrg, machineID, action string) error {
+	if machineID == "" {
+		return errors.New("machine id is required")
+	}
+	if providerOrg == "" {
+		return errors.New("provider org is required")
+	}
+	acknowledge := true
+	_, resp, err := callWithAuthRetry(c, ctx, func(ctx context.Context) (*sdk.MessageResponse, *http.Response, error) {
+		return c.machineAPI.MachinePowerControlMachine(ctx, providerOrg, machineID).
+			MachinePowerControlRequest(sdk.MachinePowerControlRequest{
+				Action:                      action,
+				AcknowledgeAttachedInstance: &acknowledge,
+			}).
+			Execute()
+	})
+	if err != nil {
+		return asAPIError(resp, err)
+	}
+	return nil
+}
+
+// trayPower is the subset of the documented tray power payload that the
+// adapter reads. The endpoint separates the live hardware observation
+// (actual) from the stored host policy (desired) and outstanding work.
+type trayPower struct {
+	Actual struct {
+		State *string `json:"state"`
+		Error *string `json:"error"`
+	} `json:"actual"`
+}
+
+// GetTrayPower returns the observed power state of the tray hosting the
+// Machine's controller hardware. The controller machine ID is the tray
+// component ID the endpoint accepts.
+//
+// The generated SDK exposes the tray power write (PATCH) but not the read
+// (GET), so the read is a direct request to the documented endpoint:
+//
+//	GET /v2/org/{org}/nico/tray/{componentId}/power?siteId={siteId}
+func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error) {
+	if controllerMachineID == "" {
+		return "", errors.New("controller machine id is required")
+	}
+	if providerOrg == "" {
+		return "", errors.New("provider org is required")
+	}
+	if siteID == "" {
+		return "", errors.New("site id is required")
+	}
+	power, _, err := doGET(ctx, c, func(ctx context.Context) (*trayPower, *http.Response, error) {
+		return c.getTrayPower(ctx, providerOrg, controllerMachineID, siteID)
+	})
+	if err != nil {
+		return "", err
+	}
+	if power == nil || power.Actual.State == nil {
+		if power != nil && power.Actual.Error != nil {
+			return "", fmt.Errorf("nico tray power read failed: %s", *power.Actual.Error)
+		}
+		return "", errors.New("nico tray power response reported no state")
+	}
+	return *power.Actual.State, nil
+}
+
+// getTrayPower performs one request against the tray power endpoint. The
+// caller supplies the OIDC token through sdk.ContextAccessToken so the shared
+// retry and token-refresh helpers apply.
+func (c *Client) getTrayPower(ctx context.Context, providerOrg, trayID, siteID string) (*trayPower, *http.Response, error) {
+	endpoint := strings.TrimRight(c.cfg.URL, "/") +
+		"/v2/org/" + url.PathEscape(providerOrg) +
+		"/nico/tray/" + url.PathEscape(trayID) + "/power"
+	query := url.Values{}
+	query.Set("siteId", siteID)
+	endpoint += "?" + query.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("Accept", "application/json")
+	if token, ok := ctx.Value(sdk.ContextAccessToken).(string); ok && token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, response, err
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, response, decodeAPIError(response.StatusCode, body)
+	}
+	var power trayPower
+	if err := json.Unmarshal(body, &power); err != nil {
+		return nil, response, fmt.Errorf("decoding nico tray power response: %w", err)
+	}
+	return &power, response, nil
+}
+
+// GetInstance returns the Instance in the tenant org.
+func (c *Client) GetInstance(ctx context.Context, tenantOrg, instanceID string) (*Instance, error) {
+	if instanceID == "" {
+		return nil, errors.New("instance id is required")
+	}
+	if tenantOrg == "" {
+		return nil, errors.New("tenant org is required")
+	}
+	instance, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.Instance, *http.Response, error) {
+		return c.instanceAPI.GetInstance(ctx, tenantOrg, instanceID).Execute()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if instance == nil {
+		return nil, errors.New("nico instance response was empty")
+	}
+	result := Instance{ID: valueOrZero(instance.Id), Labels: instance.Labels}
+	if instance.Status != nil {
+		result.Status = string(*instance.Status)
+	}
+	if machineID := instance.MachineId.Get(); machineID != nil {
+		result.MachineID = *machineID
+	}
+	return &result, nil
+}
+
+// TriggerInstanceReboot requests a reboot of the tenant's Instance and
+// returns without waiting for the Instance to return to Ready.
+func (c *Client) TriggerInstanceReboot(ctx context.Context, tenantOrg, instanceID string) error {
+	if instanceID == "" {
+		return errors.New("instance id is required")
+	}
+	if tenantOrg == "" {
+		return errors.New("tenant org is required")
+	}
+	reboot := true
+	nullableReboot := sdk.NewNullableBool(&reboot)
+	_, resp, err := callWithAuthRetry(c, ctx, func(ctx context.Context) (*sdk.Instance, *http.Response, error) {
+		return c.instanceAPI.UpdateInstance(ctx, tenantOrg, instanceID).
+			InstanceUpdateRequest(sdk.InstanceUpdateRequest{
+				TriggerReboot: *nullableReboot,
+			}).
+			Execute()
+	})
+	if err != nil {
+		return asAPIError(resp, err)
+	}
+	return nil
+}
+
 // doGET performs a GET with bounded retries on transient failures.
 func doGET[T any](ctx context.Context, c *Client, call func(context.Context) (T, *http.Response, error)) (T, *http.Response, error) {
 	var zero T
@@ -386,7 +623,10 @@ func callWithAuthRetry[T any](c *Client, ctx context.Context, call func(context.
 	}
 	token, err = c.accessToken(ctx, token)
 	if err != nil {
-		return zero, resp, err
+		// Return a nil response so the caller's asAPIError does not
+		// classify the failure from the stale API 401 — the refresh error
+		// is the actual cause and must surface unchanged.
+		return zero, nil, err
 	}
 	return call(context.WithValue(ctx, sdk.ContextAccessToken, token))
 }
@@ -486,13 +726,15 @@ func machineFromSDK(m *sdk.Machine) Machine {
 		return Machine{}
 	}
 	machine := Machine{
-		ID:             valueOrZero(m.Id),
-		SiteID:         valueOrZero(m.SiteId),
-		InstanceTypeID: valueOrZero(m.InstanceTypeId.Get()),
-		InstanceID:     m.InstanceId.Get(),
-		TenantID:       m.TenantId.Get(),
-		SerialNumber:   valueOrZero(m.SerialNumber.Get()),
-		Labels:         m.Labels,
+		ID:                       valueOrZero(m.Id),
+		SiteID:                   valueOrZero(m.SiteId),
+		InstanceTypeID:           valueOrZero(m.InstanceTypeId.Get()),
+		InstanceID:               m.InstanceId.Get(),
+		TenantID:                 m.TenantId.Get(),
+		SerialNumber:             valueOrZero(m.SerialNumber.Get()),
+		Labels:                   m.Labels,
+		ControllerMachineID:      m.ControllerMachineId,
+		InfrastructureProviderID: m.InfrastructureProviderId,
 	}
 	if m.Status != nil {
 		machine.Status = string(*m.Status)

@@ -78,6 +78,23 @@ wrong guess only falls back to the capabilities answer.
 {{- end -}}
 
 {{/*
+Secrets the release creates itself (directly or through its Certificates), as a
+JSON list. The database ones are named off osac.pgPrefix, a fixed literal, and
+not off osac.fullname, which changes with the release and chart names; the
+db-init certificate follows the fullname. The names depend only on values and
+release data, so osac-install renders this same template offline instead of
+keeping its own copy of the list.
+*/}}
+{{- define "osac.preflight.owned" -}}
+{{- $pg := include "osac.pgPrefix" . -}}
+{{- $owned := list (printf "%s-db-config" $pg) (printf "%s-db-client-cert" $pg) (printf "%s-db-metering-config" $pg) (printf "%s-db-metering-client-cert" $pg) (printf "%s-db-init-cert" (include "osac.fullname" .)) -}}
+{{- if include "osac.provisionFulfillmentKafkaUser" . -}}
+  {{- $owned = append $owned (include "osac.fulfillmentKafkaSecretName" .) -}}
+{{- end -}}
+{{- $owned | toJson -}}
+{{- end -}}
+
+{{/*
 Facts about the run that every check shares, as JSON: validation switch,
 mode, skips, reachability, platform and whether a deployed revision exists.
 */}}
@@ -124,17 +141,7 @@ Release Secrets are read by name, newest first, instead of listing the namespace
 {{- end -}}
 {{/* The metering service is always deployed. */}}
 {{- $_ := set $features "metering" true -}}
-{{/*
-Secrets the release creates itself (directly or through its Certificates). The
-database ones are named off osac.pgPrefix, a fixed literal, and not off
-osac.fullname, which changes with the release and chart names; the db-init
-certificate follows the fullname.
-*/}}
-{{- $pg := include "osac.pgPrefix" $root -}}
-{{- $owned := list (printf "%s-db-config" $pg) (printf "%s-db-client-cert" $pg) (printf "%s-db-metering-config" $pg) (printf "%s-db-metering-client-cert" $pg) (printf "%s-db-init-cert" (include "osac.fullname" $root)) -}}
-{{- if include "osac.provisionFulfillmentKafkaUser" $root -}}
-  {{- $owned = append $owned (include "osac.fulfillmentKafkaSecretName" $root) -}}
-{{- end -}}
+{{- $owned := include "osac.preflight.owned" $root | fromJsonArray -}}
 {{- $openshift := false -}}
 {{- if $online -}}
   {{- if or ($root.Capabilities.APIVersions.Has "security.openshift.io/v1") (ne (include "osac.preflight.served" (dict "root" $root "apiVersion" "security.openshift.io/v1" "kind" "SecurityContextConstraints")) "") -}}

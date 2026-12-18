@@ -857,9 +857,9 @@ jmespath==1.1.0 \
     #   boto3
     #   botocore
     #   openstacksdk
-jsonpatch==1.33 \
-    --hash=sha256:0ae28c0cd062bbd8b8ecc26d7d164fbbea9652a1a3693f3b956c1eae5145dade \
-    --hash=sha256:9fcd4009c41e6d12348b4a0ff2563ba56a2923a7dfee731d004e212e1ee5030c
+jsonpatch==1.49 \
+    --hash=sha256:2d8558b2e1cb9a5a21b8cfadb295e22d447633673773e9e74b087bd156aa76b1 \
+    --hash=sha256:6cda5c2a85f8be92056a05122e57aedfe5e7580ff9e0c62624071cd5f45465cb
     # via
     #   openstacksdk
 jsonpointer==3.1.1 \

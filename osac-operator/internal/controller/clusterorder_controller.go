@@ -33,6 +33,7 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
@@ -1783,12 +1784,114 @@ func (r *ClusterOrderReconciler) handleDeprovisioning(ctx context.Context, insta
 		ctrllog.FromContext(ctx).Info("no provisioning provider configured, skipping deprovisioning")
 		return ctrl.Result{}, nil
 	}
-	result, done, err := provisioning.RunDeprovisioningLifecycle(ctx, r.ProvisioningProvider, instance,
-		&instance.Status.ProvisioningJobs, r.MaxJobHistory, r.StatusPollInterval)
+	key := client.ObjectKeyFromObject(instance)
+	previousJobs := append([]v1alpha1.JobStatus(nil), instance.Status.ProvisioningJobs...)
+	result, done, err := provisioning.RunDeprovisioningLifecycleWithCallbacks(ctx, r.ProvisioningProvider, instance,
+		&instance.Status.ProvisioningJobs, r.MaxJobHistory, r.StatusPollInterval,
+		&provisioning.DeprovisionLifecycleCallbacks{
+			CheckAPIServer: func() (bool, error) {
+				fresh := &v1alpha1.ClusterOrder{}
+				found, err := provisioning.CheckAPIServerForNonTerminalDeprovisionJob(ctx, r.apiReader, key, fresh,
+					func(obj client.Object) []v1alpha1.JobStatus {
+						return obj.(*v1alpha1.ClusterOrder).Status.ProvisioningJobs
+					})
+				if err != nil {
+					return false, err
+				}
+				if fresh.UID != instance.UID {
+					return false, fmt.Errorf("ClusterOrder %s identity changed before deprovision trigger", key)
+				}
+				if found {
+					instance.Status.ProvisioningJobs = mergeClusterOrderJobHistory(
+						previousJobs, instance.Status.ProvisioningJobs, fresh.Status.ProvisioningJobs, r.MaxJobHistory)
+					instance.ResourceVersion = fresh.ResourceVersion
+				}
+				return found, nil
+			},
+			OnTrigger: func() error {
+				jobs, resourceVersion, err := r.patchDeprovisionJobsWithRetry(
+					ctx, key, instance.UID, previousJobs, instance.Status.ProvisioningJobs, r.MaxJobHistory)
+				if err != nil {
+					return err
+				}
+				instance.Status.ProvisioningJobs = jobs
+				instance.ResourceVersion = resourceVersion
+				return nil
+			},
+		})
 	if err != nil || !done {
 		return result, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// patchDeprovisionJobsWithRetry persists only ClusterOrder job history after
+// an AAP launch. Merging against a fresh API read and using an optimistic-lock
+// patch preserves unrelated status written concurrently by other controllers.
+func (r *ClusterOrderReconciler) patchDeprovisionJobsWithRetry(
+	ctx context.Context,
+	key client.ObjectKey,
+	uid types.UID,
+	previousJobs, desiredJobs []v1alpha1.JobStatus,
+	maxHistory int,
+) ([]v1alpha1.JobStatus, string, error) {
+	var mergedJobs []v1alpha1.JobStatus
+	var resourceVersion string
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &v1alpha1.ClusterOrder{}
+		if err := r.apiReader.Get(ctx, key, latest); err != nil {
+			return err
+		}
+		if latest.UID != uid {
+			return fmt.Errorf("ClusterOrder %s identity changed while persisting deprovision job", key)
+		}
+		base := latest.DeepCopy()
+		latest.Status.ProvisioningJobs = mergeClusterOrderJobHistory(
+			previousJobs, desiredJobs, latest.Status.ProvisioningJobs, maxHistory)
+		mergedJobs = append([]v1alpha1.JobStatus(nil), latest.Status.ProvisioningJobs...)
+		if equality.Semantic.DeepEqual(base.Status.ProvisioningJobs, latest.Status.ProvisioningJobs) {
+			resourceVersion = latest.ResourceVersion
+			return nil
+		}
+		if err := r.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			return err
+		}
+		resourceVersion = latest.ResourceVersion
+		return nil
+	})
+	return mergedJobs, resourceVersion, err
+}
+
+// mergeClusterOrderJobHistory applies this reconcile's job changes while
+// retaining newer job results or attempts written since its initial read.
+func mergeClusterOrderJobHistory(
+	previous, desired, current []v1alpha1.JobStatus,
+	maxHistory int,
+) []v1alpha1.JobStatus {
+	if equality.Semantic.DeepEqual(previous, current) {
+		return desired
+	}
+	appended := false
+	for _, job := range desired {
+		before := provisioning.FindJobByID(previous, job.JobID)
+		stored := provisioning.FindJobByID(current, job.JobID)
+		switch {
+		case before == nil && stored == nil:
+			current = append(current, job)
+			appended = true
+		case before != nil && stored != nil && equality.Semantic.DeepEqual(*before, *stored):
+			*stored = job
+		}
+	}
+	if appended {
+		slices.SortStableFunc(current, func(a, b v1alpha1.JobStatus) int {
+			return a.Timestamp.Time.Compare(b.Timestamp.Time)
+		})
+		if maxHistory > 0 && len(current) > maxHistory {
+			current = current[len(current)-maxHistory:]
+		}
+	}
+	return current
 }
 
 // initializeStatusConditions initializes the conditions that haven't already been initialized.

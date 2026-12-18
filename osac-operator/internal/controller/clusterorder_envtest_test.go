@@ -576,8 +576,7 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 			result, err := reconciler.handleDeprovisioning(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(statusPollInterval))
-			Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
-
+			instance = getClusterOrder(name)
 			job := provisioning.FindLatestJobByType(instance.Status.ProvisioningJobs, osacv1alpha1.JobTypeDeprovision)
 			Expect(job).NotTo(BeNil())
 			Expect(job.BlockDeletionOnFailure).To(BeTrue())
@@ -590,6 +589,33 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 			Expect(result.RequeueAfter).To(BeZero(), "should proceed with deletion")
 		})
 
+		It("does not launch a second delete job when a stale reconcile sees API-server history", func() {
+			const name = "cluster-order-no-duplicate-deprovision"
+			instance := newTestClusterOrder(name)
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, instance)).To(Succeed()) })
+
+			result, err := reconciler.handleDeprovisioning(ctx, instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(statusPollInterval))
+
+			// The launch is flushed before this second pass, so even a stale
+			// informer object without job history observes it through APIReader.
+			staleInstance := newTestClusterOrder(name)
+			staleInstance.UID = instance.UID
+			staleInstance.ResourceVersion = instance.ResourceVersion
+			result, err = reconciler.handleDeprovisioning(ctx, staleInstance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(statusPollInterval))
+			Expect(provider.deprovisionCallCount).To(Equal(1))
+			Expect(provisioning.FindLatestJobByType(staleInstance.Status.ProvisioningJobs,
+				osacv1alpha1.JobTypeDeprovision)).NotTo(BeNil())
+
+			stored := getClusterOrder(name)
+			Expect(provisioning.FindLatestJobByType(stored.Status.ProvisioningJobs,
+				osacv1alpha1.JobTypeDeprovision)).NotTo(BeNil())
+		})
+
 		It("should block deletion when deprovision fails with BlockDeletionOnFailure", func() {
 			const name = "cluster-order-deprovision-blocked"
 			instance := newTestClusterOrder(name)
@@ -600,7 +626,6 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 
 			_, err := reconciler.handleDeprovisioning(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
 
 			provider.setDeprovisionJobState(osacv1alpha1.JobStateFailed, "Cleanup failed")
 			instance = getClusterOrder(name)

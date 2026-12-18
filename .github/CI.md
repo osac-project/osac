@@ -219,6 +219,54 @@ request in osac-test-infra runs no E2E suite.
   it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
 - **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
 
+## Operator integration Kind node image
+
+The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
+public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
+maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
+CI pulls anonymously.
+
+Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
+for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
+their pinned images available while older commits and merge queue runs can still use them. If a destination tag already
+exists, reuse it only if the digest matches. Choose an unused tag for a different digest.
+
+The example uses the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+Run the copy with authorized write access after checking the destination tag. `--all` copies the index and all its
+platform images. `--preserve-digests` makes the copy fail if the registry or client would change a digest.
+
+```bash
+tag=v1.35.0
+digest=sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+mirror=quay.io/osac-project/kind-node
+skopeo copy --all --preserve-digests --src-no-creds \
+  "docker://docker.io/kindest/node@$digest" "docker://$mirror:$tag"
+```
+
+In the same shell, use Skopeo's anonymous mode to verify that the raw index fetched by digest and by tag has the
+expected hash. Skopeo's `docker://` transport rejects a reference containing both a tag and a digest. Check the
+exact tag-and-digest reference in the Docker CI run described below.
+
+```bash
+(
+  set -euo pipefail
+  check_dir=$(mktemp -d)
+  trap 'rm -rf -- "$check_dir"' EXIT
+  for ref in "$mirror@$digest" "$mirror:$tag"; do
+    skopeo inspect --no-creds --raw "docker://$ref" > "$check_dir/index.json"
+    printf '%s  %s\n' "${digest#sha256:}" "$check_dir/index.json" | sha256sum --check
+  done
+  jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] |
+    index("linux/amd64") != null and index("linux/arm64") != null' "$check_dir/index.json"
+)
+```
+
+Update the operator step's `KIND_NODE_IMAGE` tag and digest together. On a clean Docker runner with an empty image
+cache and no registry credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds.
+Run the operator integration job on the candidate commit. Confirm `install-infra PLATFORM=kind PROFILE=dev NS=osac`
+creates a Ready Kind control-plane node using the pinned image and the `SUITE=operator` step passes. When the change
+enters the merge queue, confirm the operator integration job passes there on the merge commit as well.
+
 ## What you see on a pull request
 
 `CI` is one check. Open it to see which parts ran: a part your change does not touch shows as skipped inside that run,

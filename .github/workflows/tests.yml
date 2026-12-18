@@ -116,7 +116,12 @@ jobs:
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py tests/workflow_policy/test_quarantine.py tests/workflow_policy/test_maas_e2e_wiring.py
+        run: >-
+          uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
+          tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+          tests/workflow_policy/test_quarantine.py
+          tests/workflow_policy/test_maas_e2e_wiring.py
+          tests/workflow_policy/test_kind_node_image_policy.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -544,6 +549,8 @@ jobs:
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
       - name: Check out osac-test-infra

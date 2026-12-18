@@ -11,8 +11,12 @@ create_kind_cluster() (
     local cli="$1" name="$2" config="$3" directory
     directory=$(mktemp -d "${TMPDIR:-/tmp}/osac-kind-create-XXXXXX") || return 1
     trap 'rm -rf -- "${directory}"' EXIT
-    "${cli}" create cluster --name "${name}" --config "${config}" --wait 60s \
-        --kubeconfig "${directory}/config"
+    local -a args=(create cluster --name "${name}" --config "${config}" --wait 60s
+        --kubeconfig "${directory}/config")
+    if [[ -n "${KIND_NODE_IMAGE:-}" ]]; then
+        args+=(--image "${KIND_NODE_IMAGE}")
+    fi
+    "${cli}" "${args[@]}"
 )
 
 # Prepare only a verified local Linux engine host; never persist sysctl changes.

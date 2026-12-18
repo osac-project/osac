@@ -209,6 +209,8 @@ spec:
                 description: |-
                   TemplateParameters is a JSON-encoded map of the parameter values for the
                   selected host template.
+                  The complete value is immutable after creation; change it by recreating
+                  the instance.
                 type: string
             required:
             - externalHostID
@@ -222,6 +224,10 @@ spec:
             - message: secureBoot is immutable
               rule: '(has(self.secureBoot) ? self.secureBoot : "") == (has(oldSelf.secureBoot)
                 ? oldSelf.secureBoot : "")'
+            - message: templateParameters are immutable after creation
+              rule: '(has(self.templateParameters) ? self.templateParameters : "")
+                == (has(oldSelf.templateParameters) ? oldSelf.templateParameters :
+                "")'
           status:
             description: BareMetalInstanceStatus defines the observed state of BareMetalInstance.
             properties:

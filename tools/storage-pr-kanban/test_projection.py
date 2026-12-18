@@ -297,7 +297,8 @@ class ProjectionTest(unittest.TestCase):
         classic = {"required_pull_request_reviews": {
             "require_code_owner_reviews": True, "required_approving_review_count": 1},
             "required_status_checks": {"contexts": []}}
-        for rule in ({"type": "required_status_checks", "parameters": None},
+        for rule in ({}, {"type": None}, {"type": 42}, {"type": ""},
+                     {"type": "required_status_checks", "parameters": None},
                      {"type": "required_status_checks", "parameters": []},
                      {"type": "required_status_checks", "parameters": {}},
                      {"type": "required_status_checks", "parameters": {"required_status_checks": None}},
@@ -310,6 +311,15 @@ class ProjectionTest(unittest.TestCase):
                 self.assertIsNone(card["policy"]["rules"]["value"])
                 self.assertTrue(card["policy"]["classic"]["value"]["code_owner_review"])
                 self.assertEqual(card["owner_groups"]["value"][0]["requirement"], "verified")
+
+    def test_non_review_rules_do_not_invent_review_requirements(self):
+        card = self.project(proof=evidence(rules=[{"type": "creation"}]))
+        self.assertEqual(card["policy"]["rules"]["status"], "known")
+        self.assertEqual(card["policy"]["rules"]["value"], {
+            "code_owner_review": False, "approving_reviews": 0,
+            "required_checks": [], "additional_reviewers": False,
+        })
+        self.assertEqual(card["required_group_status"], "not_verified")
 
     def test_malformed_classic_policy_is_unavailable_without_erasing_rules(self):
         rules = [{"type": "pull_request", "parameters": {"require_code_owner_review": True}}]

@@ -150,7 +150,7 @@ def policy_observation(repo, base, evidence, kind):
     raw = evidence.get(kind)
     value = None
     if kind == "rules" and isinstance(raw, list):
-        if any(not isinstance(r, dict) for r in raw):
+        if any(not isinstance(r, dict) or not isinstance(r.get("type"), str) or not r["type"] for r in raw):
             return observation(None, source, evidence.get(kind + "_at"))
         rules = [r.get("parameters", {}) for r in raw if r.get("type") == "pull_request"]
         check_rules = [r.get("parameters") for r in raw if r.get("type") == "required_status_checks"]

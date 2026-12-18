@@ -16,7 +16,7 @@ individual requests.
 ## How assignments take effect
 
 Fulfillment reads committed bindings at request time.
-Permissions from multiple bindings combine within each tenant. 
+Permissions from multiple bindings combine within each tenant.
 A binding to the built-in `cloud-provider-admin` Role in
 `system` grants deployment-wide administration.
 

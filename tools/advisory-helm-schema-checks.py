@@ -50,6 +50,10 @@ AAP_SCHEMA_SHA256 = "93496ee478f0a27f1f47ee72c6388fcd389a4248b9ac0d2769fcd42f980
 LOCAL_CRD_SCHEMA = str(ROOT / "tools/fixtures/kubeconform-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json")
 KUBERNETES_CRD_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/apiextensions.k8s.io/customresourcedefinition_v1.json"
 KUBERNETES_CRD_SCHEMA_SHA256 = "a67241524c6f05eb9d7e2755d1cf4755119b9bb8f5b5fd25075c9bdc7c33eb71"
+LOCAL_SCHEMA_COVERAGE_LIMITATION = (
+    "the pinned CustomResourceDefinition and AnsibleAutomationPlatform schemas are partial field overlays; "
+    "they do not establish complete API validation"
+)
 OPENSHIFT_SCHEMA_ASSETS = {
     "route-route-v1.json": (
         "https://openshiftjsonschema.dev/v4.17.0-standalone-strict/route-route-v1.json",
@@ -90,8 +94,13 @@ def verify_schema_assets(report: Report) -> bool:
         report.add(
             "Pinned local schema assets",
             "clean",
-            "apiextensions.k8s.io/v1 and aap.ansible.com/v1alpha1 schema SHA-256 digests verified",
+            "apiextensions.k8s.io/v1 and aap.ansible.com/v1alpha1 schema asset SHA-256 digests verified",
             time.monotonic() - started,
+        )
+        report.add(
+            "Local custom-resource schema coverage",
+            "partial",
+            LOCAL_SCHEMA_COVERAGE_LIMITATION,
         )
         return True
     except Exception as error:
@@ -423,6 +432,9 @@ BAD_CUSTOM_RESOURCE_DEFINITION = CUSTOM_RESOURCE_DEFINITION.replace("scope: Name
 BAD_CRD_REQUIRED_FIELD = CUSTOM_RESOURCE_DEFINITION.replace(
     "          required:\n            - displayName", "          required: true"
 )
+PARTIAL_SCHEMA_CRD_PROPERTIES = CUSTOM_RESOURCE_DEFINITION.replace(
+    "          required:\n            - displayName", "          properties: not-an-object\n          required:\n            - displayName"
+)
 ANSIBLE_AUTOMATION_PLATFORM = """apiVersion: aap.ansible.com/v1alpha1
 kind: AnsibleAutomationPlatform
 metadata:
@@ -445,6 +457,9 @@ spec:
 """
 BAD_ANSIBLE_AUTOMATION_PLATFORM = ANSIBLE_AUTOMATION_PLATFORM.replace("no_log: true", 'no_log: "true"')
 BAD_AAP_API_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace("    replicas: 1", '    replicas: "1"')
+PARTIAL_SCHEMA_AAP_REDIS_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "  controller:\n", '  redis:\n    replicas: "3"\n  controller:\n'
+)
 
 
 def check_schema_fixture(
@@ -598,6 +613,7 @@ def check_yaml_scalar_construction_fixture(scratch: Path, report: Report) -> boo
                 inputs_complete=True,
                 input_preflight_complete=preflight_complete,
                 fixtures_complete=True,
+                schema_coverage_complete=True,
             )
             final_scan_state = fixture_report.items[-1]["state"] if fixture_report.items else "missing"
             prior_row_preserved = any(item["name"] == "Prior schema fixture row" for item in fixture_report.items)
@@ -622,6 +638,57 @@ def check_yaml_scalar_construction_fixture(scratch: Path, report: Report) -> boo
         return passed
     except Exception as error:
         report.add("YAML scalar construction fixture", "incomplete", str(error), time.monotonic() - started)
+        return False
+
+
+def check_partial_schema_coverage_fixture(
+    kubeconform: Path,
+    scratch: Path,
+    cache: Path,
+    report: Report,
+) -> bool:
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="advisory-partial-schema-fixture-", dir=scratch) as temp:
+            manifests = Path(temp) / "manifests"
+            fixture = write_fixture(
+                manifests,
+                "partial-overlays.yaml",
+                PARTIAL_SCHEMA_CRD_PROPERTIES + "---\n" + PARTIAL_SCHEMA_AAP_REDIS_REPLICAS,
+            )
+            fixture_report = Report(None)
+            report_kubeconform(
+                "Kubeconform partial custom-resource schema fixture",
+                kubeconform,
+                fixture.parent,
+                KUBERNETES_SCHEMA,
+                "1.30.0",
+                cache,
+                fixture_report,
+                inputs_complete=True,
+                input_preflight_complete=True,
+                fixtures_complete=True,
+                schema_coverage_complete=False,
+            )
+            item = fixture_report.items[-1] if fixture_report.items else {}
+            state = item.get("state", "missing")
+            detail = str(item.get("detail", ""))
+            passed = (
+                state == "incomplete"
+                and "underlying result: 2 valid" in detail
+                and LOCAL_SCHEMA_COVERAGE_LIMITATION in detail
+            )
+        report.add(
+            "Partial custom-resource schema coverage fixture",
+            "clean" if passed else "incomplete",
+            "Kubeconform accepts both known overlay gaps, and the production report remains INCOMPLETE"
+            if passed
+            else f"expected an underlying clean scan downgraded to INCOMPLETE; state={state}; detail={detail}",
+            time.monotonic() - started,
+        )
+        return passed
+    except Exception as error:
+        report.add("Partial custom-resource schema coverage fixture", "incomplete", str(error), time.monotonic() - started)
         return False
 
 
@@ -702,10 +769,23 @@ def run_fixtures(
             "Kubernetes", "OpenShift", "OpenShift Kubernetes fallback", "CRD",
             "Kubernetes CustomResourceDefinition", "Kubernetes CRD required field",
             "AnsibleAutomationPlatform", "AnsibleAutomationPlatform API replicas", "handoff",
+            "Partial custom-resource schema coverage",
         ):
             statuses[name] = False
             report.add(f"Kubeconform {name} fixture", "incomplete", "pinned Kubeconform is unavailable")
         return statuses
+
+    if schemas_ready:
+        statuses["Partial custom-resource schema coverage"] = check_partial_schema_coverage_fixture(
+            kubeconform, scratch, cache, report
+        )
+    else:
+        statuses["Partial custom-resource schema coverage"] = False
+        report.add(
+            "Partial custom-resource schema coverage fixture",
+            "incomplete",
+            "pinned local schema assets failed integrity verification",
+        )
 
     statuses["Kubernetes"] = check_schema_fixture(
         "Kubeconform Kubernetes",
@@ -904,6 +984,7 @@ def report_kubeconform(
     inputs_complete: bool = True,
     input_preflight_complete: bool = True,
     fixtures_complete: bool = True,
+    schema_coverage_complete: bool = False,
 ) -> None:
     started = time.monotonic()
     try:
@@ -965,7 +1046,7 @@ def report_kubeconform(
             detail = (
                 f"{summary['valid']} valid; no invalid resources or schema errors; {len(expected_skipped)} handoff(s)"
             )
-        if not inputs_complete or not input_preflight_complete or not fixtures_complete:
+        if not inputs_complete or not input_preflight_complete or not fixtures_complete or not schema_coverage_complete:
             state = "incomplete"
             reasons = []
             if not inputs_complete:
@@ -974,6 +1055,8 @@ def report_kubeconform(
                 reasons.append("one or more rendered YAML files failed the shared duplicate-key/parse preflight")
             if not fixtures_complete:
                 reasons.append("a known-clean/known-bad schema fixture did not verify")
+            if not schema_coverage_complete:
+                reasons.append(LOCAL_SCHEMA_COVERAGE_LIMITATION)
             detail = f"PARTIAL/UNVERIFIED; underlying result: {detail}; " + "; ".join(reasons)
         report.add(name, state, detail, time.monotonic() - started)
     except Exception as error:
@@ -1081,10 +1164,12 @@ def render_and_validate(
                 for key in (
                     "Kubernetes", "CRD", "Kubernetes CustomResourceDefinition",
                     "Kubernetes CRD required field", "AnsibleAutomationPlatform",
-                    "AnsibleAutomationPlatform API replicas", "handoff", "duplicate YAML keys",
+                    "AnsibleAutomationPlatform API replicas", "Partial custom-resource schema coverage",
+                    "handoff", "duplicate YAML keys",
                     "YAML scalar construction",
                 )
             ),
+            schema_coverage_complete=False,
         )
         if openshift_schema:
             report_kubeconform(
@@ -1103,10 +1188,12 @@ def render_and_validate(
                     for key in (
                         "OpenShift", "OpenShift Kubernetes fallback", "Kubernetes CustomResourceDefinition",
                         "Kubernetes CRD required field", "AnsibleAutomationPlatform",
-                        "AnsibleAutomationPlatform API replicas", "duplicate YAML keys",
+                        "AnsibleAutomationPlatform API replicas", "Partial custom-resource schema coverage",
+                        "duplicate YAML keys",
                         "YAML scalar construction",
                     )
                 ),
+                schema_coverage_complete=False,
             )
         else:
             report.add("Kubeconform OpenShift 4.17", "incomplete", "verified OpenShift schemas are unavailable")

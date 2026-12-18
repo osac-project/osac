@@ -163,11 +163,10 @@ func (s *PrivateRolesServer) Delete(ctx context.Context,
 		}
 	}
 
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.RolesDeleteResponse{Object: object}
 	return
 }
 

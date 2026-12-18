@@ -251,12 +251,13 @@ func (f *netFakeAAP) cancelledJobs() []int {
 // netHarness is one networking namespace with an engine on the fake AAP.
 type netHarness struct {
 	ns     string
+	tenant string
 	aap    *netFakeAAP
 	engine *networktask.Engine
 }
 
 func newNetHarness(enabled bool) *netHarness {
-	h := &netHarness{ns: crdTestName("net"), aap: newNetFakeAAP()}
+	h := &netHarness{ns: crdTestName("net"), tenant: "tenant-a", aap: newNetFakeAAP()}
 	Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: h.ns}})).To(Succeed())
 	h.engine = networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
 		TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: enabled,
@@ -282,7 +283,7 @@ func (h *netHarness) meta(kind, id string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{
 		Name: crdTestName(strings.ToLower(kind)) + "-" + id, Namespace: h.ns,
 		Labels:      map[string]string{networktask.IDLabel(kind): id},
-		Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"},
+		Annotations: map[string]string{networktask.TenantAnnotation: h.tenant},
 	}
 }
 

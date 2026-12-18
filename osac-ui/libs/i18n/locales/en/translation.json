@@ -1049,6 +1049,8 @@
   "Override": "Override",
   "Override ({{unit}})": "Override ({{unit}})",
   "Overview": "Overview",
+  "Owner": "Owner",
+  "Owner Type": "Owner Type",
   "Ownership mode": "Ownership mode",
   "Parent project": "Parent project",
   "Password": "Password",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import subprocess
 import time
 import warnings
@@ -405,7 +406,11 @@ def jwt_tenant(jwt_username: str) -> str:
     The mapping mirrors ensure_jwt_users: every fixture user of tenant1 maps
     to the tenant1 tenant, and tenant2's users to tenant2.
     """
-    return f"tenant{jwt_username.removeprefix('tenant').split('_')[0]}"
+    return _tenant_for_jwt_username(jwt_username)
+
+
+def _tenant_for_jwt_username(username: str) -> str:
+    return f"tenant{username.removeprefix('tenant').split('_')[0]}"
 
 
 @pytest.fixture(scope="session")
@@ -872,6 +877,105 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     # Collect-only does not execute metering fixtures or contact the adapter.
     if session.config.getoption("collectonly"):
         return
+    # The resilience test restarts shared services. Guard at collection time,
+    # before the suite's autouse fixtures create resources or seed quota.
+    resilience = [
+        item
+        for item in session.items
+        if item.path.resolve() == Path(__file__).resolve().parent / "vmaas" / "sanity" / "test_metering_restart.py"
+    ]
+    if resilience and os.environ.get("OSAC_METERING_RESILIENCE_E2E") == "true":
+        if (
+            len(resilience) != len(session.items)
+            or hasattr(session.config, "workerinput")
+            or session.config.getoption("numprocesses", default=0) not in (0, None)
+        ):
+            raise pytest.UsageError("Run the metering resilience test alone with -n 0")
+        missing = [name for name in resilience[0].module._REQUIRED if not os.environ.get(name)]
+        if missing:
+            raise pytest.UsageError("Metering resilience prerequisites missing: " + ", ".join(missing))
+        config_override = resilience[0].module._override("OSAC_RESILIENCE_KCAT_CONFIG")
+        if config_override == "/path/to/read-only-kcat.conf":
+            config_override = None
+        config_path = Path(config_override) if config_override else None
+        if config_path is not None and (not config_path.is_file() or not os.access(config_path, os.R_OK)):
+            raise pytest.UsageError("OSAC_RESILIENCE_KCAT_CONFIG must name a readable file")
+        if config_path is not None and not shutil.which("kcat"):
+            raise pytest.UsageError("A local kcat executable is required with OSAC_RESILIENCE_KCAT_CONFIG")
+        try:
+            delivery_delay = int(os.environ["OSAC_RESILIENCE_DELIVERY_DELAY_SECONDS"])
+        except ValueError:
+            raise pytest.UsageError("OSAC_RESILIENCE_DELIVERY_DELAY_SECONDS must be a nonnegative integer") from None
+        if delivery_delay < 0:
+            raise pytest.UsageError("OSAC_RESILIENCE_DELIVERY_DELAY_SECONDS must be a nonnegative integer")
+        # Check Kafka access before the autouse fixtures touch the lab.
+        from tests.e2e.core.metering_resilience_io import (
+            ConsumerLagUnavailable,
+            KafkaConsumerLag,
+            KafkaEvidence,
+            TemporaryKafkaConfig,
+            TemporaryKcatPod,
+        )
+
+        tenant = _tenant_for_jwt_username(env("OSAC_JWT_USERNAME", "tenant1_admin"))
+        configured_tenant = os.environ.get("OSAC_RESILIENCE_TENANT")
+        if configured_tenant is not None and configured_tenant != tenant:
+            raise pytest.UsageError("OSAC_RESILIENCE_TENANT differs from the authenticated E2E user's tenant")
+        try:
+            hub = K8sClient(namespace=env("OSAC_NAMESPACE"))
+            discovery = resilience[0].module._discover(hub)
+            if config_path is None:
+                temporary = TemporaryKafkaConfig(
+                    hub=hub,
+                    namespace=discovery.kafka_namespace,
+                    cluster=discovery.kafka_cluster,
+                    meter_pod=discovery.metering_pod,
+                    tenant=tenant,
+                    event_topic=f"{discovery.event_prefix}{tenant}",
+                    consumer_group=discovery.echo_group,
+                )
+                session.config.add_cleanup(temporary.close)
+                config_path = temporary.create()
+                pod = TemporaryKcatPod(
+                    hub=hub,
+                    namespace=discovery.kafka_namespace,
+                    secret_name=temporary.name,
+                    username=temporary.name,
+                    ca_bundle=(config_path.parent / "ca.pem").read_text(),
+                    image=resilience[0].module._override("OSAC_RESILIENCE_KCAT_IMAGE"),
+                )
+                session.config.add_cleanup(pod.close)
+                pod.create()
+                observer = KafkaEvidence(
+                    brokers=discovery.brokers, config=pod.config_path, prefix=pod.command_prefix, check=pod.check
+                )
+            else:
+                observer = KafkaEvidence(brokers=discovery.brokers, config=str(config_path))
+            for topic in (f"osac.metering.heartbeat.{tenant}", f"osac.metering.dlq.{tenant}"):
+                observer.verify_topic(topic)
+                observer.snapshot(topic)
+            source_topic = f"{discovery.event_prefix}{tenant}"
+            observer.verify_topic(source_topic)
+            observer.source_snapshot(source_topic, last=True)
+            lag = KafkaConsumerLag(
+                hub=hub,
+                namespace=discovery.kafka_namespace,
+                cluster=discovery.kafka_cluster,
+                brokers=discovery.internal_brokers,
+                group=discovery.echo_group,
+                config=config_path,
+            )
+            try:
+                lag.sample(f"osac.metering.heartbeat.{tenant}")
+            except ConsumerLagUnavailable as exc:
+                # A new tenant may not yet have a committed offset; a query
+                # failure, including an authorization failure, is still fatal.
+                if exc.reason != "no_committed_offset":
+                    raise
+            session.config.stash[resilience[0].module._KAFKA_OBSERVER_KEY] = observer
+            session.config.stash[resilience[0].module._KAFKA_CONFIG_KEY] = config_path
+        except Exception as exc:
+            raise pytest.UsageError(f"Metering resilience discovery or Kafka preflight failed: {exc}") from None
     metering_tests = [item for item in session.items if item.get_closest_marker("metering")]
     if metering_tests and not os.environ.get("METERING_ADAPTER_URL"):
         try:

@@ -134,6 +134,15 @@ var _ = Describe("TranslateEvent", func() {
 		dataObj := decoded["data"].(map[string]any)
 		Expect(dataObj).NotTo(HaveKey("last_applied_offset"))
 		Expect(dataObj).NotTo(HaveKey("rules_revision"))
+		// Also verify historical v1 heartbeat CloudEvents translate identically
+		// to the locked Cost Management v1 contract.
+		ceV1 := ce.Clone()
+		ceV1.SetType(EventTypeHeartbeat)
+		translatedV1, err := TranslateEvent(ceV1)
+		Expect(err).NotTo(HaveOccurred())
+		rawV1, err := json.Marshal(translatedV1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rawV1).To(MatchJSON(expectedJSON))
 	})
 
 	It("translates every OSAC resource type including negative correction quantities", func() {
@@ -309,7 +318,7 @@ var _ = Describe("TranslateEvent", func() {
 			*ce = fresh
 		}),
 		Entry("unsupported CloudEvent type (future schema version)", func(ce *cloudevents.Event) {
-			ce.SetType("osac.resource.heartbeat.v2")
+			ce.SetType("osac.resource.heartbeat.v3")
 		}),
 		Entry("legacy lifecycle CloudEvent type", func(ce *cloudevents.Event) {
 			ce.SetType("osac.resource.created.v1")

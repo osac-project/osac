@@ -18,6 +18,10 @@ package costmanagement
 // version locked by this adapter.
 const ContractVersion = "v1"
 
+// EventTypeHeartbeat is the locked CloudEvent type emitted to Cost Management
+// for resource heartbeat usage events under ContractVersion "v1".
+const EventTypeHeartbeat = "osac.resource.heartbeat.v1"
+
 // EventTypeInferenceUsage is the CloudEvent type for MaaS inference usage
 // delivered on the shared inference topic.
 const EventTypeInferenceUsage = "osac.inference.usage.v1"

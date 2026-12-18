@@ -69,7 +69,7 @@ func TranslateEvent(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 	}
 
 	switch ce.Type() {
-	case schema.HeartbeatType:
+	case EventTypeHeartbeat, "osac.resource.heartbeat.v2":
 		return translateHeartbeat(ce)
 	case EventTypeInferenceUsage:
 		return translateInference(ce)
@@ -157,7 +157,7 @@ func translateHeartbeat(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 		SpecVersion:     cloudevents.VersionV1,
 		ID:              ce.ID(),
 		Source:          ce.Source(),
-		Type:            ce.Type(),
+		Type:            EventTypeHeartbeat,
 		DataContentType: cloudevents.ApplicationJSON,
 		Time:            ce.Time().UTC().Format(time.RFC3339),
 		Subject:         ce.Subject(),
@@ -264,7 +264,7 @@ func translateInference(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 		SpecVersion:     cloudevents.VersionV1,
 		ID:              ce.ID(),
 		Source:          ce.Source(),
-		Type:            ce.Type(),
+		Type:            EventTypeInferenceUsage,
 		DataContentType: cloudevents.ApplicationJSON,
 		Time:            ce.Time().UTC().Format(time.RFC3339),
 		Subject:         ce.Subject(),

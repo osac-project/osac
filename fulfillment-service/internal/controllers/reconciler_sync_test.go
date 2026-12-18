@@ -112,6 +112,22 @@ var _ = Describe("Reconciler", func() {
 		Consistently(service.listCalls.Load, 100*time.Millisecond).Should(BeZero())
 	})
 
+	It("re-reads only the target of a related event", func() {
+		builder.SetSync(false).SetRelatedObject(func(event *privatev1.Event) *privatev1.Tenant {
+			return privatev1.Tenant_builder{Id: event.GetVolume().GetMetadata().GetTenant()}.Build()
+		})
+		start()
+
+		service.events <- privatev1.Event_builder{
+			Volume: privatev1.Volume_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "volume-tenant"}.Build(),
+			}.Build(),
+		}.Build()
+		Eventually(reconciled).Should(Receive(Equal("volume-tenant")))
+		Expect(service.getCalls.Load()).To(Equal(int32(1)))
+		Expect(service.listCalls.Load()).To(BeZero())
+	})
+
 	DescribeTable("Reconciles dependencies from events when sync is disabled", func(event *privatev1.Event) {
 		service.items = []*privatev1.Tenant{privatev1.Tenant_builder{Id: "dependent-tenant"}.Build()}
 		builder.SetSync(false)

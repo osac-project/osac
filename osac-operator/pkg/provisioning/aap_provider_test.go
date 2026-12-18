@@ -97,26 +97,9 @@ var _ = Describe("AAPProvider", func() {
 				aapClient.getTemplateFunc = func(ctx context.Context, templateName string) (*aap.Template, error) {
 					return &aap.Template{ID: 1, Name: templateName, Type: aap.TemplateTypeJob}, nil
 				}
-				aapClient.launchJobTemplateFunc = func(ctx context.Context, req aap.LaunchJobTemplateRequest) (*aap.LaunchJobTemplateResponse, error) {
-					launches++
-					Expect(req.TemplateName).To(Equal("provision-job"))
-					Expect(req.ExtraVars).To(HaveKey("osac_job_vars"))
-					payload := extractJobVarsResource(req.ExtraVars)
-					// Verify serialized resource contains the ObjectMeta fields under "metadata"
-					Expect(payload).To(HaveKey("metadata"))
-					metadata := payload["metadata"].(map[string]any)
-					Expect(metadata).To(HaveKeyWithValue("name", "test-resource"))
-					Expect(metadata).To(HaveKeyWithValue("namespace", "default"))
-					spec := payload["spec"].(map[string]any)
-					Expect(spec["diskVolumeIDs"]).To(Equal(map[string]any{
-						"boot":   "volume-boot",
-						"disk-1": "volume-data-1",
-					}))
-					return &aap.LaunchJobTemplateResponse{JobID: 123}, nil
-				}
 			})
 
-			It("preserves projected disk and user data references after a failed launch and retry", func() {
+			It("preserves the projected user data reference after a failed launch and retry", func() {
 				instance := &v1alpha1.ComputeInstance{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "test-resource",
@@ -124,21 +107,15 @@ var _ = Describe("AAPProvider", func() {
 					},
 					Spec: v1alpha1.ComputeInstanceSpec{
 						UserDataFulfillmentSecretRef: &v1alpha1.FulfillmentSecretReference{ID: "user-data-id"},
-						DiskVolumeIDs: map[string]string{
-							"boot":   "volume-boot",
-							"disk-1": "volume-data-1",
-						},
 					},
 				}
 				aapClient.launchJobTemplateFunc = func(_ context.Context, req aap.LaunchJobTemplateRequest) (*aap.LaunchJobTemplateResponse, error) {
 					launches++
 					Expect(req.TemplateName).To(Equal("provision-job"))
 					payload := extractJobVarsResource(req.ExtraVars)
+					Expect(payload["metadata"]).To(HaveKeyWithValue("name", "test-resource"))
+					Expect(payload["metadata"]).To(HaveKeyWithValue("namespace", "default"))
 					spec := payload["spec"].(map[string]any)
-					Expect(spec["diskVolumeIDs"]).To(Equal(map[string]any{
-						"boot":   "volume-boot",
-						"disk-1": "volume-data-1",
-					}))
 					Expect(spec["userDataFulfillmentSecretRef"]).To(Equal(map[string]any{"id": "user-data-id"}))
 					Expect(spec).NotTo(HaveKey("userDataSecretRef"))
 					Expect(req.CredentialIDs).To(BeEmpty())

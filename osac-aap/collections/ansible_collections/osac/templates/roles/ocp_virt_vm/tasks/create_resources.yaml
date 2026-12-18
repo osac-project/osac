@@ -1,19 +1,4 @@
 ---
-- name: Require boot disk Volume ID
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('boot', '') | default('', true) | length > 0
-    fail_msg: ComputeInstance boot disk has no Volume ID
-
-- name: Require additional disk Volume IDs
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('disk-' ~ (idx + 1), '') | default('', true) | length > 0
-    fail_msg: ComputeInstance disk-{{ idx + 1 }} has no Volume ID
-  loop: "{{ vm_additional_disks | default([]) }}"
-  loop_control:
-    index_var: idx
-
 - name: Require ComputeInstance tenant annotation for VM resources
   ansible.builtin.assert:
     that:
@@ -68,7 +53,6 @@
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
         annotations:
-          osac.openshift.io/storage-volume-id: "{{ vm_disk_volume_ids['boot'] }}"
           osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
       spec:
         source: "{{ vm_root_disk_source }}"
@@ -93,7 +77,6 @@
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
         annotations:
-          osac.openshift.io/storage-volume-id: "{{ vm_disk_volume_ids['disk-' ~ (idx + 1)] }}"
           osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
       spec:
         source:

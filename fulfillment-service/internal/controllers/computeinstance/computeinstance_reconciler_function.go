@@ -107,6 +107,8 @@ type function struct {
 	networkingCleanup           controllers.WorkloadNetworkingCleanup
 	computeInstancesClient      privatev1.ComputeInstancesClient
 	volumesClient               privatev1.VolumesClient
+	storageTiersClient          privatev1.StorageTiersClient
+	storageBackendsClient       privatev1.StorageBackendsClient
 	externalIPsClient           privatev1.ExternalIPsClient
 	externalIPAttachmentsClient privatev1.ExternalIPAttachmentsClient
 	hubsClient                  privatev1.HubsClient
@@ -122,7 +124,6 @@ type task struct {
 	savedDiskHandoffStatus *privatev1.ComputeInstanceStatus
 	diskHandoffRead        *privatev1.ComputeInstance
 	diskHandoffSaveFailed  bool
-	registeredVolumes      []*privatev1.ComputeInstanceVolume
 	hubId                  string
 	hubNamespace           string
 	hubClient              clnt.Client
@@ -175,6 +176,8 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		networkingCleanup:           controllers.NewWorkloadNetworkingCleanup(b.connection),
 		computeInstancesClient:      privatev1.NewComputeInstancesClient(b.connection),
 		volumesClient:               privatev1.NewVolumesClient(b.connection),
+		storageTiersClient:          privatev1.NewStorageTiersClient(b.connection),
+		storageBackendsClient:       privatev1.NewStorageBackendsClient(b.connection),
 		externalIPsClient:           privatev1.NewExternalIPsClient(b.connection),
 		externalIPAttachmentsClient: privatev1.NewExternalIPAttachmentsClient(b.connection),
 		hubsClient:                  privatev1.NewHubsClient(b.connection),
@@ -350,6 +353,7 @@ func (t *task) update(ctx context.Context) error {
 	if !ready {
 		return nil
 	}
+	workloadExists := object != nil
 
 	// Prepare the changes to the spec:
 	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
@@ -376,7 +380,7 @@ func (t *task) update(ctx context.Context) error {
 			},
 			Spec: spec,
 		}
-		if len(t.registeredVolumes) > 0 {
+		if t.diskHandoffRead != nil {
 			// Save the disk handoff only after spec preparation succeeds, and
 			// before creating the Kubernetes CI enables operator feedback.
 			if err = t.persistDiskHandoff(ctx); err != nil {
@@ -440,6 +444,11 @@ func (t *task) update(ctx context.Context) error {
 	if err := t.ensureUserDataSecret(ctx, object); err != nil {
 		t.userDataSecretFailed = true
 		return err
+	}
+	if workloadExists {
+		if err := t.syncOwnedVolumeIDs(ctx); err != nil {
+			return controllers.RequeueAfter(err, time.Second)
+		}
 	}
 
 	return nil
@@ -540,23 +549,33 @@ func (t *task) persistUserDataSecretFailure(ctx context.Context) (*privatev1.Com
 }
 
 func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
-	reconcileRegistration := workloadAbsent && t.computeInstance.GetSpec().GetBootDisk() != nil
-	if !reconcileRegistration && len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
+	var required map[string]bool
+	if workloadAbsent && t.computeInstance.GetSpec().HasBootDisk() {
+		var err error
+		required, err = t.diskRegistrationOwners(ctx)
+		if err != nil {
+			return false, diskRegistrationRetry(err)
+		}
+	} else if len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
+		// Only the disks Fulfillment actually registered need to be revisited.
+		// The live catalog can change after the workload is created.
+		required = diskRegistrationIntentKeys(t.computeInstance)
 		prepared, err := prepareDiskRegistrations(t.computeInstance)
 		if err != nil {
 			return false, err
 		}
-		complete, err := diskRegistrationsComplete(t.computeInstance, prepared)
+		complete, _, _, err := diskRegistrationProgress(t.computeInstance, selectDiskRegistrations(prepared, required))
 		if err != nil {
 			return false, err
 		}
-		reconcileRegistration = !complete
-	}
-	if !reconcileRegistration {
+		if complete {
+			return true, nil
+		}
+	} else {
 		return true, nil
 	}
-	registrationErr := ReconcileDiskRegistrations(
-		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId())
+	registrationErr := reconcileDiskRegistrations(
+		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId(), required)
 	latest, err := getComputeInstanceForDiskRegistration(ctx, t.r.computeInstancesClient, t.computeInstance.GetId())
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -567,7 +586,11 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
 	}
-	complete, reason, message, err := diskRegistrationProgress(latest)
+	prepared, err := prepareDiskRegistrations(latest)
+	if err != nil {
+		return false, diskRegistrationRetry(err)
+	}
+	complete, reason, message, err := diskRegistrationProgress(latest, selectDiskRegistrations(prepared, required))
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending",
@@ -587,7 +610,6 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !complete {
 		return false, diskRegistrationRetry(nil)
 	}
-	t.registeredVolumes = latest.GetStatus().GetVolumes()
 	return true, nil
 }
 
@@ -1164,34 +1186,6 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		spec.AdditionalDisks = operatorDisks
 	}
-	if err := t.addDiskVolumeIDs(spec); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
-	volumeEntries := t.computeInstance.GetStatus().GetVolumes()
-	if t.registeredVolumes != nil {
-		volumeEntries = t.registeredVolumes
-	}
-	volumes, err := diskVolumesByKey(volumeEntries)
-	if err != nil {
-		return err
-	}
-	if len(volumes) == 0 {
-		return nil
-	}
-
-	diskVolumeIDs := make(map[string]string, len(volumes))
-	for key, volume := range volumes {
-		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
-		}
-		diskVolumeIDs[key] = volume.GetVolumeId()
-	}
-	spec.DiskVolumeIDs = diskVolumeIDs
 	return nil
 }
 

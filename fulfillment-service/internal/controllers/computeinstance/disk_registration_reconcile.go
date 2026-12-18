@@ -44,6 +44,16 @@ func ReconcileDiskRegistrations(
 	volumesClient privatev1.VolumesClient,
 	computeInstanceID string,
 ) error {
+	return reconcileDiskRegistrations(ctx, computeInstancesClient, volumesClient, computeInstanceID, nil)
+}
+
+func reconcileDiskRegistrations(
+	ctx context.Context,
+	computeInstancesClient privatev1.ComputeInstancesClient,
+	volumesClient privatev1.VolumesClient,
+	computeInstanceID string,
+	required map[string]bool,
+) error {
 	if computeInstancesClient == nil {
 		return fmt.Errorf("ComputeInstances client is not configured")
 	}
@@ -65,6 +75,7 @@ func ReconcileDiskRegistrations(
 	if err != nil {
 		return err
 	}
+	prepared = selectDiskRegistrations(prepared, required)
 
 	t := &task{r: &function{computeInstancesClient: computeInstancesClient}, computeInstance: current}
 	if !current.GetMetadata().HasDeletionTimestamp() {
@@ -563,39 +574,19 @@ func diskRegistrationRequestMatches(volume *privatev1.Volume, request *privatev1
 		volume.GetStatus().GetState() == privatev1.VolumeState_VOLUME_STATE_DELETED {
 		return false
 	}
-	return proto.Equal(volume.GetSpec(), expected.GetSpec())
-}
-
-func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, error) {
-	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
-	if err != nil {
-		return false, err
+	spec := volume.GetSpec()
+	// The API fills in the owner reference's name. Registration identifies
+	// the owning ComputeInstance by ID and compares the rest of the spec exactly.
+	if spec.GetComputeInstance().GetName() != "" {
+		spec = proto.CloneOf(spec)
+		spec.GetComputeInstance().SetName("")
 	}
-	volumes, err := diskVolumesByKey(instance.GetStatus().GetVolumes())
-	if err != nil {
-		return false, err
-	}
-	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
-		return false, err
-	}
-	for _, candidate := range prepared {
-		registration := registrations[candidate.diskKey]
-		volume := volumes[candidate.diskKey]
-		if registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED ||
-			volume == nil || volume.GetVolumeId() == "" {
-			return false, nil
-		}
-	}
-	return true, nil
+	return proto.Equal(spec, expected.GetSpec())
 }
 
 // diskRegistrationProgress describes only durable registration state. In
 // particular, a transport error is never included in the public condition.
-func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string, string, error) {
-	prepared, err := prepareDiskRegistrations(instance)
-	if err != nil {
-		return false, "", "", err
-	}
+func diskRegistrationProgress(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, string, string, error) {
 	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
 	if err != nil {
 		return false, "", "", err

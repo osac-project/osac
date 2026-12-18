@@ -48,10 +48,12 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 			Expect(request.GetObject().GetMetadata().GetProject()).To(BeEmpty())
 			Expect(request.GetObject().GetSpec().GetStorageTier()).To(Equal("vm-boot"))
 			Expect(request.GetObject().GetSpec().GetSizeGib()).To(Equal(int64(40)))
+			Expect(request.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(diskRegistrationTestID))
 			Expect(request.GetObject().GetSpec().GetTopology().GetSegments()).To(Equal(map[string]string{
 				"osac.io/node": "osac-volume-registration-pending",
 			}))
 			volume := registrationTestVolume(request, "volume-boot", "system")
+			volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			return privatev1.VolumesCreateResponse_builder{Object: volume}.Build(), nil
 		}
 
@@ -117,6 +119,41 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		}))
 	})
 
+	DescribeTable("does not dispatch Create if registration persistence fails", func(failOnUpdate int) {
+		computeClient, volumesClient := registrationTestClients()
+		writeErr := status.Error(codes.Internal, "database write failed")
+		computeClient.failBeforeUpdateCalls = map[int]error{failOnUpdate: writeErr}
+
+		err := ReconcileDiskRegistrations(context.Background(), computeClient, volumesClient, diskRegistrationTestID)
+		Expect(err).To(MatchError(writeErr))
+		Expect(volumesClient.createRequests).To(BeEmpty())
+	},
+		Entry("intent write", 1),
+		Entry("attempted marker write", 2),
+	)
+
+	It("dispatches Create once when two attempts claim the same version", func() {
+		computeClient, volumesClient := registrationTestClients()
+		computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
+			privatev1.ComputeInstanceVolumeRegistration_builder{
+				DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
+			}.Build(),
+		})
+		snapshot := proto.Clone(computeClient.object).(*privatev1.ComputeInstance)
+		prepared, err := prepareDiskRegistrations(snapshot)
+		Expect(err).NotTo(HaveOccurred())
+		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
+		}
+
+		for range 2 {
+			Expect(createDiskRegistration(context.Background(), computeClient, volumesClient,
+				diskRegistrationTestID, snapshot, prepared[0])).To(Succeed())
+		}
+		Expect(volumesClient.createRequests).To(HaveLen(1))
+		Expect(registrationStates(computeClient.object)["boot"]).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
+	})
+
 	It("recovers a committed Create after a lost response and restart", func() {
 		computeClient, volumesClient := registrationTestClients()
 		var committed *privatev1.Volume
@@ -161,6 +198,11 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				}.Build())
 				computeClient.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
 					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "existing-boot"}.Build(),
+				})
+				computeClient.object.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
+					privatev1.ComputeInstanceVolumeRegistration_builder{
+						DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED,
+					}.Build(),
 				})
 			}
 			createCalls := 0
@@ -288,6 +330,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 				preparedDiskRegistrationForTest().request,
 			)))
 			volume := registrationTestVolume(request, "volume-existing", "system")
+			volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			return registrationTestListResponse([]*privatev1.Volume{volume}, 1), nil
 		}
 
@@ -345,6 +388,12 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 		Entry("mismatched spec", func(volumes *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
 			return oneRegistrationVolumeResponse(func(volume *privatev1.Volume) {
 				volume.GetSpec().SetSizeGib(99)
+			})
+		}, false),
+		Entry("wrong ComputeInstance owner", func(_ *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			return oneRegistrationVolumeResponse(func(volume *privatev1.Volume) {
+				volume.GetSpec().GetComputeInstance().SetId("other-compute-instance")
+				volume.GetSpec().GetComputeInstance().SetName("test-vm")
 			})
 		}, false),
 		Entry("mismatched topology", func(_ *registrationVolumesClient) func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
@@ -629,7 +678,7 @@ var _ = Describe("ReconcileDiskRegistrations", func() {
 func diskRegistrationCompleteForTest(instance *privatev1.ComputeInstance) bool {
 	prepared, err := prepareDiskRegistrations(instance)
 	Expect(err).NotTo(HaveOccurred())
-	complete, err := diskRegistrationsComplete(instance, prepared)
+	complete, _, _, err := diskRegistrationProgress(instance, prepared)
 	Expect(err).NotTo(HaveOccurred())
 	return complete
 }

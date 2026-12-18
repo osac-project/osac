@@ -161,7 +161,6 @@ def test_compute_instance_multiple_disks_different_tiers(
         volume_ids = {volume["diskKey"]: volume["volumeId"] for volume in saved_volumes}
         assert set(volume_ids) == {"boot", "disk-1", "disk-2"}
         assert all(volume_ids.values()) and len(set(volume_ids.values())) == 3
-        assert cr["spec"]["diskVolumeIDs"] == volume_ids
 
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
         assert vm_namespace, f"ComputeInstance {ci_name} has no VM namespace"
@@ -184,9 +183,9 @@ def test_compute_instance_multiple_disks_different_tiers(
         for key, dv_name in dv_names.items():
             volume = private_grpc.call(service=f"{PRIVATE_API}.Volumes/Get", data={"id": volume_ids[key]})["object"]
             assert volume["id"] == volume_ids[key]
+            assert volume["spec"]["computeInstance"]["id"] == uuid
 
             dv = k8s_virt_client.get_json(resource="datavolume", name=dv_name, namespace=vm_namespace)
-            assert dv["metadata"]["annotations"]["osac.openshift.io/storage-volume-id"] == volume_ids[key]
             assert dv["metadata"]["annotations"].get(tenant_annotation) == tenant, (
                 f"DataVolume {dv_name} tenant annotation does not match {ci_name}"
             )

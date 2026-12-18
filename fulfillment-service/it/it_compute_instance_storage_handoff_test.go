@@ -63,12 +63,11 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		instance := fixture.createInstance(ctx)
 		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
-		expectComputeStorageLaunch(job, parent, ids, fixture)
+		expectComputeStorageLaunch(job, parent, fixture)
 
-		By("persisting the same IDs and provisioning job on the managed resource")
+		By("recording the provisioning job on the managed resource")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.Spec.DiskVolumeIDs).To(Equal(ids))
 			g.Expect(cr.Status.Jobs).To(ContainElement(WithTransform(
 				func(item osacv1alpha1.NetworkJobStatus) string { return item.JobID },
 				Equal(strconv.Itoa(job.ID)),
@@ -221,7 +220,6 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		By("waiting for the real operator to report the requested tier is not usable")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.Spec.DiskVolumeIDs).To(Equal(ids))
 			condition := meta.FindStatusCondition(cr.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionProvisioned))
 			g.Expect(condition).NotTo(BeNil())
 			g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
@@ -241,7 +239,7 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			fixture.removeLastClass(ctx)
 		}
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
-		expectComputeStorageLaunch(job, parent, ids, fixture)
+		expectComputeStorageLaunch(job, parent, fixture)
 		expectComputeStorageRecordAttributes(ctx, parent, ids, fixture)
 	},
 		Entry("missing additional-disk class", 0),
@@ -310,10 +308,9 @@ func waitComputeStorageLaunch(ctx context.Context, id, template string) computeS
 	return waitComputeStorageLaunchAfter(ctx, id, template, 0, opTimeout)
 }
 
-func expectComputeStorageLaunch(job computeStorageCapture, parent *privatev1.ComputeInstance, ids map[string]string, fixture *computeStorageFixture) {
+func expectComputeStorageLaunch(job computeStorageCapture, parent *privatev1.ComputeInstance, fixture *computeStorageFixture) {
 	GinkgoHelper()
 	vars := job.Payload.ExtraVars.JobVars
-	Expect(vars.Resource.Spec.DiskVolumeIDs).To(Equal(ids))
 	Expect(vars.Resource.Annotations["osac.openshift.io/tenant"]).To(Equal(parent.GetMetadata().GetTenant()))
 	Expect(vars.Resource.Spec.BootDisk.StorageTier).To(Equal(fixture.tierNames[0]))
 	Expect(vars.Resource.Spec.AdditionalDisks).To(HaveLen(1))

@@ -40,6 +40,79 @@ type preparedDiskRegistration struct {
 	request *privatev1.VolumesCreateRequest
 }
 
+type diskRegistrationInput struct {
+	key  string
+	disk *privatev1.ComputeInstanceDisk
+}
+
+func diskRegistrationInputs(spec *privatev1.ComputeInstanceSpec) []diskRegistrationInput {
+	inputs := []diskRegistrationInput{{key: "boot", disk: spec.GetBootDisk()}}
+	for index, disk := range spec.GetAdditionalDisks().GetItems() {
+		inputs = append(inputs, diskRegistrationInput{key: "disk-" + strconv.Itoa(index+1), disk: disk})
+	}
+	return inputs
+}
+
+// diskRegistrationOwners selects only the disks Fulfillment needs to register.
+func (t *task) diskRegistrationOwners(ctx context.Context) (map[string]bool, error) {
+	required := make(map[string]bool)
+	tiers := make(map[string]bool)
+	backends := make(map[string]bool)
+	for _, input := range diskRegistrationInputs(t.computeInstance.GetSpec()) {
+		tierID := input.disk.GetStorageTier().GetId()
+		if tierID == "" {
+			return nil, fmt.Errorf("disk %q has no resolved StorageTier ID", input.key)
+		}
+		register, found := tiers[tierID]
+		if !found {
+			tier, err := t.r.storageTiersClient.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
+			if err != nil {
+				return nil, fmt.Errorf("get StorageTier for disk %q: %w", input.key, err)
+			}
+			associations := tier.GetObject().GetSpec().GetBackends()
+			if len(associations) != 1 || associations[0].GetBackendId() == "" {
+				return nil, fmt.Errorf("StorageTier for disk %q must have one StorageBackend", input.key)
+			}
+			backendID := associations[0].GetBackendId()
+			register, found = backends[backendID]
+			if !found {
+				backend, err := t.r.storageBackendsClient.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: backendID}.Build())
+				if err != nil {
+					return nil, fmt.Errorf("get StorageBackend for disk %q: %w", input.key, err)
+				}
+				spec := backend.GetObject().GetSpec()
+				if spec.GetProvider() == "" {
+					return nil, fmt.Errorf("StorageBackend for disk %q has no provider", input.key)
+				}
+				register = spec.GetCspManaged() || spec.GetProvider() == "lvms"
+				backends[backendID] = register
+			}
+			tiers[tierID] = register
+		}
+		if register {
+			required[input.key] = true
+		}
+	}
+	return required, nil
+}
+
+func diskRegistrationIntentKeys(instance *privatev1.ComputeInstance) map[string]bool {
+	required := make(map[string]bool)
+	for _, intent := range instance.GetStatus().GetVolumeRegistration() {
+		required[intent.GetDiskKey()] = true
+	}
+	return required
+}
+
+func selectDiskRegistrations(prepared []preparedDiskRegistration, required map[string]bool) []preparedDiskRegistration {
+	if required == nil {
+		return prepared
+	}
+	return slices.DeleteFunc(prepared, func(candidate preparedDiskRegistration) bool {
+		return !required[candidate.diskKey]
+	})
+}
+
 // prepareDiskRegistrations derives every request from the persisted disk fields.
 // It validates the complete set before returning any request, so a caller cannot
 // dispatch an earlier disk when a later disk is invalid.
@@ -55,19 +128,7 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		return nil, fmt.Errorf("ComputeInstance '%s' must have a tenant for disk registration", instance.GetId())
 	}
 
-	type diskInput struct {
-		key  string
-		disk *privatev1.ComputeInstanceDisk
-	}
-
-	inputs := []diskInput{{key: "boot", disk: instance.GetSpec().GetBootDisk()}}
-	for index, disk := range instance.GetSpec().GetAdditionalDisks().GetItems() {
-		inputs = append(inputs, diskInput{
-			key:  "disk-" + strconv.Itoa(index+1),
-			disk: disk,
-		})
-	}
-
+	inputs := diskRegistrationInputs(instance.GetSpec())
 	prepared := make([]preparedDiskRegistration, 0, len(inputs))
 	for _, input := range inputs {
 		if input.disk == nil {
@@ -94,9 +155,10 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 				Project: metadata.GetProject(),
 			}.Build(),
 			Spec: privatev1.VolumeSpec_builder{
-				StorageTier: input.disk.GetStorageTier().GetName(),
-				SizeGib:     int64(input.disk.GetSizeGib()),
-				AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				StorageTier:     input.disk.GetStorageTier().GetName(),
+				SizeGib:         int64(input.disk.GetSizeGib()),
+				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build(),
 				// LVMS requires a node in the Volume API before AAP selects placement.
 				// This is not the VM/DataVolume node; keep it stable for exact-spec recovery.
 				Topology: privatev1.VolumeTopology_builder{
@@ -110,88 +172,6 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		})
 	}
 	return prepared, nil
-}
-
-// prepareAndClaimDiskRegistration persists the intent list and then atomically
-// changes one eligible disk to UNKNOWN before returning its Create request.
-func (t *task) prepareAndClaimDiskRegistration(ctx context.Context) (*privatev1.VolumesCreateRequest, bool, error) {
-	if t.r == nil || t.r.computeInstancesClient == nil {
-		return nil, false, fmt.Errorf("ComputeInstances client is not configured")
-	}
-	if t.computeInstance == nil || t.computeInstance.GetId() == "" {
-		return nil, false, fmt.Errorf("ComputeInstance is required for disk registration")
-	}
-
-	getResponse, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
-		Id: t.computeInstance.GetId(),
-	}.Build())
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to read ComputeInstance '%s' before disk registration: %w", t.computeInstance.GetId(), err)
-	}
-	if getResponse == nil {
-		return nil, false, fmt.Errorf("ComputeInstances Get returned no response for '%s'", t.computeInstance.GetId())
-	}
-	current := getResponse.GetObject()
-	if current == nil {
-		return nil, false, fmt.Errorf("ComputeInstance '%s' was not returned before disk registration", t.computeInstance.GetId())
-	}
-	if !canPrepareDiskRegistration(current) {
-		return nil, false, nil
-	}
-
-	prepared, err := prepareDiskRegistrations(current)
-	if err != nil {
-		return nil, false, err
-	}
-
-	current, conflict, err := t.persistDiskRegistrationIntents(ctx, current, prepared)
-	if err != nil || conflict {
-		return nil, false, err
-	}
-
-	registrationByKey, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
-	if err != nil {
-		return nil, false, err
-	}
-	volumeByKey, err := diskVolumesByKey(current.GetStatus().GetVolumes())
-	if err != nil {
-		return nil, false, err
-	}
-
-	for _, candidate := range prepared {
-		if volume, exists := volumeByKey[candidate.diskKey]; exists {
-			if volume.GetVolumeId() == "" {
-				return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID",
-					current.GetId(), candidate.diskKey)
-			}
-			continue
-		}
-
-		registration := registrationByKey[candidate.diskKey]
-		if registration == nil {
-			return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' has no persisted registration intent",
-				current.GetId(), candidate.diskKey)
-		}
-		if registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED &&
-			registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE {
-			continue
-		}
-		if !canPrepareDiskRegistration(current) {
-			return nil, false, nil
-		}
-
-		claimed, err := claimDiskRegistration(ctx, t.r.computeInstancesClient, current, candidate)
-		if err != nil {
-			return nil, false, fmt.Errorf("failed to commit attempted marker for ComputeInstance '%s' disk '%s': %w",
-				current.GetId(), candidate.diskKey, err)
-		}
-		if claimed {
-			return candidate.request, true, nil
-		}
-		return nil, false, nil
-	}
-
-	return nil, false, nil
 }
 
 func canPrepareDiskRegistration(instance *privatev1.ComputeInstance) bool {
@@ -237,13 +217,13 @@ func (t *task) persistDiskRegistrationIntents(
 			continue
 		}
 
-		state := privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED
 		if _, hasVolume := volumeByKey[disk.diskKey]; hasVolume {
-			state = privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED
+			return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' already has a Volume ID without a Fulfillment registration intent",
+				current.GetId(), disk.diskKey)
 		}
 		registration = privatev1.ComputeInstanceVolumeRegistration_builder{
 			DiskKey: disk.diskKey,
-			State:   state,
+			State:   privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED,
 		}.Build()
 		registrations = append(registrations, registration)
 		registrationByKey[disk.diskKey] = registration
@@ -307,8 +287,14 @@ func validateDiskRegistrationKeys(
 			return fmt.Errorf("ComputeInstance '%s' has registration state for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
+	// Volume IDs from CSI feedback can belong to any declared disk, while
+	// Fulfillment's registration intents belong to the selected subset.
+	disks := make(map[string]bool)
+	for _, input := range diskRegistrationInputs(instance.GetSpec()) {
+		disks[input.key] = true
+	}
 	for diskKey := range volumes {
-		if !required[diskKey] {
+		if !disks[diskKey] {
 			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}
@@ -344,7 +330,12 @@ func claimDiskRegistration(
 	registration.SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN)
 	updated := proto.Clone(current).(*privatev1.ComputeInstance)
 	updated.GetStatus().SetVolumeRegistration(registrations)
-	_, reason, message, err := diskRegistrationProgress(updated)
+	prepared, err := prepareDiskRegistrations(updated)
+	if err != nil {
+		return false, err
+	}
+	prepared = selectDiskRegistrations(prepared, diskRegistrationIntentKeys(updated))
+	_, reason, message, err := diskRegistrationProgress(updated, prepared)
 	if err != nil {
 		return false, err
 	}
@@ -397,14 +388,25 @@ func diskRegistrationByKey(
 
 func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*privatev1.ComputeInstanceVolume, error) {
 	byKey := make(map[string]*privatev1.ComputeInstanceVolume, len(volumes))
+	seenIDs := make(map[string]bool, len(volumes))
 	for _, volume := range volumes {
-		if volume == nil || volume.GetDiskKey() == "" {
+		if volume == nil || (volume.GetDiskKey() == "" && volume.GetVolumeId() == "") {
 			return nil, fmt.Errorf("ComputeInstance has an invalid disk Volume entry")
 		}
-		if _, exists := byKey[volume.GetDiskKey()]; exists {
-			return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", volume.GetDiskKey())
+		if id := volume.GetVolumeId(); id != "" {
+			if seenIDs[id] {
+				return nil, fmt.Errorf("volume ID %q is recorded for more than one disk", id)
+			}
+			seenIDs[id] = true
 		}
-		byKey[volume.GetDiskKey()] = volume
+		// Volume API ownership identifies the VM. Only direct registrations
+		// also have a persisted association with a specific disk.
+		if key := volume.GetDiskKey(); key != "" {
+			if _, exists := byKey[key]; exists {
+				return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", key)
+			}
+			byKey[key] = volume
+		}
 	}
 	return byKey, nil
 }

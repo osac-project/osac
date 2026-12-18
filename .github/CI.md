@@ -53,13 +53,16 @@ dependency review) do not stop an entry. When every suite passed, `result` write
 GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
 When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
 workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
-result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead is
-reported in the job summary (`queue-conflict: report`, today) or, with `remove`, the pull request is taken out of the queue,
-its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and the `Merge queue`
-row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns on again once the
-new commit is approved. A conflict with the base branch alone is GitHub's to report, and an entry ahead that does not merge
-on its own is not blamed. The report is in the job summary of the `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other
-run of the workflow) so the summary can be read.
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead
+takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
+the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
+the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
+on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
+conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
+`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
+`E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
+summary can be read.
 
 ## Optional: full regression tests on a pull request
 

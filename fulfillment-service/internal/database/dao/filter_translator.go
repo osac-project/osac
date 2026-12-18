@@ -133,6 +133,9 @@ type filterTranslatorResult struct {
 	// enumDesc is the descriptor of the enum type. Set when the result is an enum field extracted from JSON.
 	enumDesc protoreflect.EnumDescriptor
 
+	// enumFieldPath is the user-facing CEL path for an enum field.
+	enumFieldPath string
+
 	// mapIndexOperand is the SQL for the map operand, if this is a map index result.
 	mapIndexOperand string
 
@@ -281,7 +284,7 @@ func (b *FilterTranslatorBuilder) createCelEnv() (result *cel.Env, err error) {
 func (t *FilterTranslator) Translate(ctx context.Context, filter string, baseArgs int) (sql string, args []any, err error) {
 	tree, issues := t.celEnv.Compile(filter)
 	if issues != nil {
-		err = issues.Err()
+		err = t.userFriendlyCompileError(filter, issues.Err())
 		if err != nil {
 			return
 		}
@@ -793,14 +796,14 @@ func (t *FilterTranslator) resolveEnumName(enumDesc protoreflect.EnumDescriptor,
 }
 
 func (t *FilterTranslator) translateEnumEquals(leftTr, rightTr filterTranslatorResult) (result filterTranslatorResult, err error) {
-	enumDesc, intVal, fieldSql, ok := t.extractEnumComparison(leftTr, rightTr)
+	enumField, intVal, fieldSql, ok := t.extractEnumComparison(leftTr, rightTr)
 	if !ok {
 		err = t.checkUnsupportedEnumComparison(leftTr, rightTr)
 		return
 	}
-	name, found := t.resolveEnumName(enumDesc, intVal)
+	name, found := t.resolveEnumName(enumField.enumDesc, intVal)
 	if !found {
-		err = fmt.Errorf("unknown enum value %d for %s", intVal, enumDesc.FullName())
+		err = invalidEnumValueError(enumField, intVal)
 		return
 	}
 	text, escaped := t.translateString(name, "")
@@ -815,14 +818,14 @@ func (t *FilterTranslator) translateEnumEquals(leftTr, rightTr filterTranslatorR
 }
 
 func (t *FilterTranslator) translateEnumNotEquals(leftTr, rightTr filterTranslatorResult) (result filterTranslatorResult, err error) {
-	enumDesc, intVal, fieldSql, ok := t.extractEnumComparison(leftTr, rightTr)
+	enumField, intVal, fieldSql, ok := t.extractEnumComparison(leftTr, rightTr)
 	if !ok {
 		err = t.checkUnsupportedEnumComparison(leftTr, rightTr)
 		return
 	}
-	name, found := t.resolveEnumName(enumDesc, intVal)
+	name, found := t.resolveEnumName(enumField.enumDesc, intVal)
 	if !found {
-		err = fmt.Errorf("unknown enum value %d for %s", intVal, enumDesc.FullName())
+		err = invalidEnumValueError(enumField, intVal)
 		return
 	}
 	text, escaped := t.translateString(name, "")
@@ -838,30 +841,24 @@ func (t *FilterTranslator) translateEnumNotEquals(leftTr, rightTr filterTranslat
 
 func (t *FilterTranslator) checkUnsupportedEnumComparison(leftTr, rightTr filterTranslatorResult) error {
 	if leftTr.enumDesc != nil && rightTr.kind == filterTranslatorNumericKind {
-		return fmt.Errorf(
-			"comparison of enum '%s' requires a literal integer value",
-			leftTr.enumDesc.FullName(),
-		)
+		return fmt.Errorf("comparison of enum field '%s' requires a literal integer value", enumFieldLabel(leftTr))
 	}
 	if rightTr.enumDesc != nil && leftTr.kind == filterTranslatorNumericKind {
-		return fmt.Errorf(
-			"comparison of enum '%s' requires a literal integer value",
-			rightTr.enumDesc.FullName(),
-		)
+		return fmt.Errorf("comparison of enum field '%s' requires a literal integer value", enumFieldLabel(rightTr))
 	}
 	return nil
 }
 
 func (t *FilterTranslator) extractEnumComparison(leftTr, rightTr filterTranslatorResult) (
-	enumDesc protoreflect.EnumDescriptor, intVal int64, fieldSql string, ok bool,
+	enumField filterTranslatorResult, intVal int64, fieldSql string, ok bool,
 ) {
 	if leftTr.enumDesc != nil && rightTr.hasIntValue {
-		return leftTr.enumDesc, rightTr.intValue, leftTr.sql, true
+		return leftTr, rightTr.intValue, leftTr.sql, true
 	}
 	if rightTr.enumDesc != nil && leftTr.hasIntValue {
-		return rightTr.enumDesc, leftTr.intValue, rightTr.sql, true
+		return rightTr, leftTr.intValue, rightTr.sql, true
 	}
-	return nil, 0, "", false
+	return filterTranslatorResult{}, 0, "", false
 }
 
 func (t *filterTranslation) translateInList(key ast.Expr, list ast.ListExpr) (result filterTranslatorResult, err error) {
@@ -890,15 +887,12 @@ func (t *filterTranslation) translateInList(key ast.Expr, list ast.ListExpr) (re
 	if keyTr.enumDesc != nil {
 		for i, valueTr := range valueTrs {
 			if !valueTr.hasIntValue {
-				err = fmt.Errorf(
-					"comparison of enum '%s' requires a literal integer value",
-					keyTr.enumDesc.FullName(),
-				)
+				err = fmt.Errorf("comparison of enum field '%s' requires a literal integer value", enumFieldLabel(keyTr))
 				return
 			}
 			name, found := t.resolveEnumName(keyTr.enumDesc, valueTr.intValue)
 			if !found {
-				err = fmt.Errorf("unknown enum value %d for %s", valueTr.intValue, keyTr.enumDesc.FullName())
+				err = invalidEnumValueError(keyTr, valueTr.intValue)
 				return
 			}
 			text, escaped := t.translateString(name, "")
@@ -963,16 +957,16 @@ func (t *filterTranslation) translateInField(key ast.Expr, value ast.SelectExpr)
 		// Repeated enums are stored as names, while CEL uses integer values.
 		if valueTr.enumDesc != nil {
 			if !keyTr.hasIntValue {
-				err = fmt.Errorf("membership of enum '%s' requires a literal integer value", valueTr.enumDesc.FullName())
+				err = enumMembershipTypeError(valueTr, keyTr)
 				return
 			}
 			if keyTr.intValue == 0 {
-				err = fmt.Errorf("membership of enum '%s' does not support zero values stored as null", valueTr.enumDesc.FullName())
+				err = invalidEnumValueError(valueTr, keyTr.intValue)
 				return
 			}
 			name, found := t.resolveEnumName(valueTr.enumDesc, keyTr.intValue)
 			if !found {
-				err = fmt.Errorf("unknown enum value %d for %s", keyTr.intValue, valueTr.enumDesc.FullName())
+				err = invalidEnumValueError(valueTr, keyTr.intValue)
 				return
 			}
 			t.args = append(t.args, name)
@@ -1057,6 +1051,9 @@ func (t *filterTranslation) translateSelectField(expr ast.SelectExpr) (result fi
 	default:
 		err = fmt.Errorf("select of field '%s' of kind '%s' isn't supported", fieldName, operandTr.kind)
 		return
+	}
+	if err == nil && result.enumDesc != nil {
+		result.enumFieldPath = selectFieldPath(expr)
 	}
 	result.precedence = filterTranslatorMaxPrecedence
 	return

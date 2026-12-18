@@ -478,7 +478,19 @@ def resolve_external_ip_pool(
     is filled in place as soon as the ID is known, so a failed wait still leaves the ID to clean.
     """
     pool = record if record is not None else {}
-    items = private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List").get("items", [])
+    items: list[dict[str, Any]] = []
+    offset = 0
+    page_size = 100
+    while True:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.ExternalIPPools/List", data={"offset": offset, "limit": page_size}
+        )
+        page_items = response.get("items", [])
+        items.extend(page_items)
+        total = response.get("total", len(items))
+        offset += len(page_items)
+        if not page_items or offset >= total:
+            break
     existing = next((item for item in items if item.get("spec", {}).get("cidrs") == [cidr]), None)
     if existing is not None:
         pool.update(id=existing["id"], cidr=cidr, owned=False)

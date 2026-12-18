@@ -4,13 +4,16 @@ on:
   pull_request:
     paths:
       - "docs/pr-dashboard/**"
+      - "docs/storage-pr-kanban/**"
       - "presentations/**"
       - "tools/generate-site-index.py"
       - "tools/pr-notify/**"
+      - "tools/storage-pr-kanban/**"
       - "tools/test_generate_site_index.py"
       - "tools/test_pr_dashboard.js"
       - ".github/workflows/pr-dashboard-verify.yml"
       - ".github/workflows/pr-dashboard.yml"
+      - ".github/workflows/publish-site.yml"
   merge_group:
 
 concurrency:
@@ -43,6 +46,12 @@ jobs:
 
       - name: Test site index generator
         run: python3 tools/test_generate_site_index.py
+
+      - name: Install Storage kanban test dependencies
+        run: python3 -m pip install --disable-pip-version-check -r tools/storage-pr-kanban/requirements.txt
+
+      - name: Test Storage kanban collection and publication boundary
+        run: python3 -m unittest discover -s tools/storage-pr-kanban -p 'test_*.py'
 
       - name: Install presentation dependencies
         run: npm ci --prefix presentations

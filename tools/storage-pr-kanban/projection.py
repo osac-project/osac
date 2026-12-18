@@ -256,6 +256,13 @@ def validate_snapshot(snapshot, *, allow_fixture=False):
         raise ValueError("Fixture projection requires explicit acknowledgment")
     if snapshot["recent_merges"]["since"] > snapshot["recent_merges"]["until"]:
         raise ValueError("Invalid recent-merge window")
+    for name, merged in (("open_pull_requests", False), ("recent_merges", True)):
+        collection = snapshot[name]
+        expected = sum((card["lane"] == "merged") == merged for card in snapshot["cards"])
+        if collection["status"] == "known" and collection["count"] != expected:
+            raise ValueError("Known collection count must match its observed cards")
+        if collection["status"] == "unavailable" and collection["count"] is not None:
+            raise ValueError("Unavailable collections have no verified total")
     seen = set()
     for card in snapshot["cards"]:
         key = (card["repository"], card["number"])

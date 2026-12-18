@@ -10,6 +10,14 @@ from github_client import GitHubClient, GitHubUnavailable
 
 
 class GitHubClientTest(unittest.TestCase):
+    def test_exhausted_total_budget_does_not_issue_more_requests(self):
+        with patch("github_client.time.monotonic", return_value=100):
+            client = GitHubClient(budget_seconds=1)
+        with patch("github_client.time.monotonic", return_value=102), patch("github_client.subprocess.run") as run:
+            with self.assertRaises(GitHubUnavailable):
+                client.get("repos/example-storage/controller/pulls")
+        run.assert_not_called()
+
     def test_public_probe_never_uses_credentials_or_gh(self):
         client = GitHubClient()
         client.opener = Mock()

@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -22,10 +23,17 @@ class NoRedirect(HTTPRedirectHandler):
 class GitHubClient:
     """Only GitHub.com API endpoints; never return API errors or raw diagnostics."""
 
-    def __init__(self, timeout=15, max_pages=40):
+    def __init__(self, timeout=15, max_pages=40, budget_seconds=90):
         self.timeout = timeout
         self.max_pages = max_pages
+        self.deadline = time.monotonic() + budget_seconds
         self.opener = build_opener(NoRedirect)
+
+    def _remaining(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise GitHubUnavailable()
+        return min(self.timeout, remaining)
 
     @staticmethod
     def _endpoint(endpoint):
@@ -42,7 +50,7 @@ class GitHubClient:
             result = subprocess.run(
                 ["gh", "api", "--hostname", "github.com", *args],
                 input=json.dumps(payload) if payload is not None else None,
-                capture_output=True, text=True, timeout=self.timeout,
+                capture_output=True, text=True, timeout=self._remaining(),
                 check=False,
             )
             if result.returncode:
@@ -62,7 +70,7 @@ class GitHubClient:
             "User-Agent": "osac-storage-kanban-public-projection",
         })
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=self._remaining()) as response:
                 return json.load(response)
         except HTTPError as error:
             raise GitHubUnavailable(error.code) from None

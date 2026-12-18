@@ -1,0 +1,128 @@
+# Storage PR Kanban pilot
+
+The separate `/osac/storage-pr-kanban/` view shows a GitHub-only projection of
+Storage pull requests. It preserves the existing Storage author/repository
+scope by default and does not replace the
+[Storage dashboard](../../tools/pr-notify/config.storage.example.toml), its template, or any
+other dashboard's data. The existing Storage collector is open-only;
+this pilot fetches recent merges distinctly with an explicit UTC window.
+
+The [tool guide](../../tools/storage-pr-kanban/README.md) has fixture commands,
+the exact later publication-data-path procedure and privacy checks.
+The [schema](schema.json) is the versioned public interface. The
+[HTML source](index.html) is an honest unavailable-state template, populated
+only by the pilot assembler.
+
+## What each lane means
+
+| Lane | Evidence |
+| --- | --- |
+| Draft/WIP | GitHub reports a draft PR. |
+| Needs review/approval | Native review decision needs review/changes, or is unavailable. Unknown is not a proven unmet group requirement. |
+| On hold | A public `hold` or `on-hold` label. Independent and optional; it overrides open draft/queue placement without discarding the queue observation. |
+| Approved → waiting on CI/queue | GitHub's current `reviewDecision` is `APPROVED`, with no observed queue membership. Queue membership may still be unavailable. Custom approval gates are not certified. |
+| Merge queued | Positive `PullRequest.isInMergeQueue` observation. Numeric position requires a separately bound `MergeQueueEntry`. |
+| Recently merged | `merged_at` falls within the selected inclusive window. Closed without merge is excluded. |
+
+Merged takes precedence over open lanes. The head status rollup is explicitly
+**Head CI**, not merge-group CI, a proof of required-check success, or queue rank.
+All states are snapshots. Collection is not atomic across API calls; timestamps
+describe the individual observations, not a guaranteed simultaneous state.
+
+## Requests, owners and enforcement
+
+Pending individual and team review requests come from the public requested-
+reviewers endpoint. They are not PR assignees. A complete matching GraphQL
+observation can add `ReviewRequest.asCodeOwner`: **code-owner origin only**.
+It does not mean required, unmet, or manually requested; `false` does not prove
+a human manually made the request. Requested `wg-*` teams are never promoted
+to required groups by name. Maintainers remain their own candidate/request;
+no team membership is inferred from usernames or collected from rosters.
+
+`PullRequestReview.onBehalfOf` identifies teams represented by a review; it
+does not establish a current requirement or author affiliation. A public team
+name and `privacy: VISIBLE` alone do not prove that this association is public.
+This pilot withholds nonempty associations. A known empty public review history
+can establish an empty representation list; otherwise it stays unavailable.
+Review history is not used to infer current required groups or satisfaction.
+
+Base CODEOWNERS provides **candidate path owners**. The pilot applies the last
+matching rule and keeps alternatives as `any_of`: `@team-a @team-b` does not
+mean both teams must approve. Unsupported patterns, email owners, renamed
+paths, incomplete file lists or unavailable base content make this enrichment
+unavailable. It uses the PR's observed base SHA and GitHub's file precedence:
+`.github/CODEOWNERS`, root `CODEOWNERS`, then `docs/CODEOWNERS`.
+
+Only a positive native code-owner rule for the actual base branch, together
+with complete matching changed paths and versioned base CODEOWNERS, produces
+an evidenced owner-alternative requirement. The data retains the native rule
+URL and CODEOWNERS commit/line. It does not certify owner eligibility, bypasses,
+whether the requirement is unmet, or which alternative will satisfy it.
+Other required-reviewer rules are signaled without exporting their identities.
+Otherwise the display says **Code-owner request** or
+**Required group not verified**. No requested team is presented as every
+required owner.
+
+### Public enforcement evidence and its limits
+
+Implementation research on 2026-12-18 read the public
+[`rules/branches/main` endpoint](https://api.github.com/repos/osac-project/osac/rules/branches/main).
+The surfaced PR rule reported `require_code_owner_review=false`, zero required
+approvals and no explicit required reviewers; its required checks included
+`CI`, `jira-reference` and `E2E`, with a merge queue. This is a dated observation
+of that source, **not** a conclusion that owner approval is optional.
+The anonymous
+[classic protection endpoint](https://api.github.com/repos/osac-project/osac/branches/main/protection)
+returned 401, so classic protection remains unknown.
+
+Complementary public evidence exists in [CI.md](../../.github/CI.md), the
+[base E2E workflow](../../.github/workflows/e2e-pr.yml), and its pinned
+`osac-ci` implementation at `17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1`:
+[approval evaluation](https://github.com/osac-project/osac-ci/blob/17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1/src/osac_ci/rules/approval.py),
+[planner](https://github.com/osac-project/osac-ci/blob/17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1/src/osac_ci/planner.py), and
+[rule documentation](https://github.com/osac-project/osac-ci/blob/17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1/docs/RULES.md).
+These contain exact-head/write-permission and code-owner approval machinery.
+That machinery is not enough to assign a currently required WG to an arbitrary
+PR. The pilot does not reconstruct custom CI/team membership policy; it keeps
+custom requirements unverified rather than extrapolating from review history.
+
+## Queue evidence
+
+GitHub documents
+[`MergeQueueEntry.position` and `state`](https://docs.github.com/en/graphql/reference/objects#mergequeueentry).
+An exact position is exported only when the GraphQL repository is public,
+the PR/head/base match the observed public PR, and the queue entry references
+the same PR, repository and base. The queue object itself has no base-ref-name
+field; the binding uses its PR. Positions require a positive integer, a known
+entry state and an observation timestamp. They belong only to that repo/base.
+
+Missing/denied/mismatched entry evidence yields **Position unavailable**, even
+when membership is known. There is no global rank. Card order and CI run counts
+never establish position. CI Observe event-derived membership does not supply
+this position evidence and is not a data source for this pilot. The intended
+publishing credential's GraphQL access has not been live-qualified.
+
+## Public projection and remaining gates
+
+The allowlist schema rejects extra fields and nonpublic visibility. Repository
+visibility is checked anonymously before reads and again before export. Team
+requests require anonymous public evidence; secret/unproven team details are
+withheld. Bodies may be read for existing effective-author filtering but are
+never emitted. Raw responses, credentials, private metadata, assignees, team
+rosters and internal groupings are not output fields. Policy and owner fields
+are projections, not raw API blobs. Schema validation alone is not proof of a
+source's public accessibility; the collector's visibility boundary is required.
+
+`known` empty lists differ from `unavailable`/`null`. Collection totals are only
+known when complete and must match the observed cards. Top-level availability
+describes primary collection coverage; individual enrichment can be unavailable
+even when the primary PR lists are complete. Enrichment failure cannot silently
+erase the uncertainty or turn CI into an approval/queue observation.
+
+This implementation has synthetic contract tests and a fictional static smoke
+preview. Intended-credential access, live queue comparisons, rate-limit behavior,
+custom enforcement coverage, full hosted workflow execution and Pages delivery
+remain later validation/publication gates. Public scope and any dependency PR
+allowlist need an explicit pilot review. Human DCO certification and contribution
+ownership follow the [AI policy](../AI-POLICY.md) before publication. This pilot
+adds no work-tracker integration, messaging content or scheduler.

@@ -88,7 +88,32 @@
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "count": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     },
     "recent_merges": {
       "type": "object",
@@ -123,7 +148,32 @@
         "until": {
           "$ref": "#/$defs/timestamp"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "count": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     },
     "cards": {
       "type": "array",

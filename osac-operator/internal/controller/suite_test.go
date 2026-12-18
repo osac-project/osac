@@ -98,10 +98,17 @@ func waitForIndexedClientObjectGone(obj client.Object) {
 func TestControllers(t *testing.T) {
 	RegisterFailHandler(Fail)
 
+	// The exact DST label filter selects specs with no Envtest dependencies.
+	suite, _ := GinkgoConfiguration()
+	if suite.LabelFilter != computeInstanceDSTLabel {
+		BeforeSuite(startControllerEnvtest)
+		AfterSuite(stopControllerEnvtest)
+	}
+
 	RunSpecs(t, "Controller Suite")
 }
 
-var _ = BeforeSuite(func() {
+func startControllerEnvtest() {
 	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
 
 	ctx, cancel = context.WithCancel(context.TODO())
@@ -182,14 +189,14 @@ var _ = BeforeSuite(func() {
 	}()
 	ok := localMgr.GetCache().WaitForCacheSync(ctx)
 	Expect(ok).To(BeTrue())
-})
+}
 
-var _ = AfterSuite(func() {
+func stopControllerEnvtest() {
 	By("tearing down the test environment")
 	cancel()
 	err := testEnv.Stop()
 	Expect(err).NotTo(HaveOccurred())
-})
+}
 
 // noopProvisioningProvider is a no-op provisioning provider for tests that need a provider
 // but don't test provisioning behavior.

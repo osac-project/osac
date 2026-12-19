@@ -1,0 +1,7 @@
+---
+# A Subnet owns no ONES object (create_subnet only checks the tenant); the
+# tenant is deleted with its VirtualNetwork.
+- name: Skip the Subnet delete on ONES
+  ansible.builtin.include_tasks: _noop.yaml
+  vars:
+    ones_noop: the tenant of the Subnet is deleted with its VirtualNetwork

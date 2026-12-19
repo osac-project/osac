@@ -1,0 +1,10 @@
+---
+# ONES serves physical networks only: a network_type fails as final.
+- name: Check the network type
+  vars:
+    _ones_network_type_error: "{{ osac_job_vars | osac.templates.ones_network_type_error }}"
+    ones_fail:
+      message: "{{ _ones_network_type_error }}"
+      retryable: false
+  when: _ones_network_type_error | length > 0
+  ansible.builtin.include_tasks: _fail.yaml

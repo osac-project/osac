@@ -1,0 +1,61 @@
+---
+# NATGateway -> the NAT pool of the VirtualNetwork's ONES tenant at the Aviz
+# Gateway: outbound traffic leaves as external_ip.address (source NAT) and no
+# new inbound connection is allowed. Sent as
+# PUT .../tenants/<t>/gateway/internet-access {enabled: true, pool: [address],
+# session_limit: ONES_NAT_SESSION_LIMIT, announce_pool: ONES_NAT_ANNOUNCE_POOL};
+# the PUT merges, so the tenant's elastic IPs are kept, and a rerun sends it
+# again. An ONES Fabric Manager without that route gets the legacy
+# PUT .../gateways/<ONES_GATEWAY>/tenants/<t>/internet-access. The tenant must
+# carry our owner marker. A tenant ONES has not put on the gateway yet (today:
+# until its first server, ONES capability O7) is retryable. An address another
+# tenant uses at the gateway is final. nat_gateway_context is not used. No
+# result.
+- name: Create the NATGateway on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric, gateway]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+      vars:
+        ones_require_parents: [virtual_network]
+
+    - name: Read the ExternalIP address
+      ansible.builtin.set_fact:
+        _ones_nat: "{{ osac_job_vars | osac.templates.ones_nat_plan }}"
+
+    - name: Stop on an invalid ExternalIP input
+      when: _ones_nat.error | length > 0
+      ansible.builtin.include_tasks: _fail.yaml
+      vars:
+        ones_fail:
+          message: "{{ _ones_nat.error }}"
+          retryable: false
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Turn on internet access of the tenant
+      aviz.ones.ones_tenant_internet_access:
+        tenant: "{{ ones_names.tenant }}"
+        gateway: "{{ ones_gateway }}"
+        state: present
+        pool: ["{{ _ones_nat.address }}"]
+        session_limit: "{{ ones_nat_session_limit | int }}"
+        announce_pool: "{{ ones_nat_announce_pool | bool }}"
+        owner_marker: "{{ ones_names.owner_marker }}"
+      register: _ones_nat_result
+
+    - name: Show the gateway state
+      ansible.builtin.debug:
+        msg: >-
+          ONES tenant {{ ones_names.tenant }} leaves through {{ _ones_nat.address }} at gateway
+          {{ ones_gateway }} (gateway status {{ _ones_nat_result.gateway.lastStatus | default('?') }})
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

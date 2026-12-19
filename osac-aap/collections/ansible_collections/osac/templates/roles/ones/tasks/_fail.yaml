@@ -1,0 +1,19 @@
+---
+# Stop the task with a classified error.
+# Input: ones_fail {message, retryable}. Publishes osac_error and fails.
+- name: Record the error
+  ansible.builtin.set_fact:
+    ones_error:
+      message: "{{ ones_fail.message }}"
+      retryable: "{{ ones_fail.retryable | bool }}"
+
+- name: Report the error to OSAC
+  ansible.builtin.set_stats:
+    aggregate: false
+    per_host: false
+    data:
+      osac_error: "{{ ones_error }}"
+
+- name: Fail the play
+  ansible.builtin.fail:
+    msg: "{{ ones_error.message }}"

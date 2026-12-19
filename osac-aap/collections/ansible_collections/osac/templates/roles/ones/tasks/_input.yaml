@@ -1,0 +1,16 @@
+---
+# Read the task input and check the API IDs.
+# Input: ones_require_parents (optional): virtual_network, subnet.
+# Sets ones_in {resource_id, resource_kind, virtual_network_id, subnet_id}.
+# A malformed input fails as final.
+- name: Read the task input
+  ansible.builtin.set_fact:
+    ones_in: "{{ osac_job_vars | osac.templates.ones_contract_input(ones_require_parents | default([])) }}"
+
+- name: Stop on an invalid task input
+  when: ones_in.error is not none
+  ansible.builtin.include_tasks: _fail.yaml
+  vars:
+    ones_fail:
+      message: "{{ ones_in.error }}"
+      retryable: false

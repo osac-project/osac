@@ -28,6 +28,7 @@ import {
 import { UserIcon } from '@patternfly/react-icons/dist/esm/icons/user-icon';
 
 import redHatLogoIcon from '@osac/ui-components/assets/Logo-Red_Hat-A-Standard-RGB.svg';
+import NotificationBell from '@osac/ui-components/components/Notification/NotificationBell';
 import { SubtleContent } from '@osac/ui-components/components/SubtleContent/SubtleContent';
 import UserPreferencesModal from '@osac/ui-components/components/UserPreferences/UserPreferencesModal';
 import { useSession } from '@osac/ui-components/hooks/use-session';
@@ -39,9 +40,15 @@ import './ShellMasthead.css';
 
 interface ShellMastheadProps {
   onLogout: () => Promise<void>;
+  isNotificationsOpen: boolean;
+  onNotificationsToggle: () => void;
 }
 
-export const ShellMasthead = ({ onLogout }: ShellMastheadProps) => {
+export const ShellMasthead = ({
+  onLogout,
+  isNotificationsOpen,
+  onNotificationsToggle,
+}: ShellMastheadProps) => {
   const { t } = useTranslation();
   const [isUserMenuOpen, setIsUserMenuOpen] = React.useState(false);
   const [isPreferencesOpen, setPreferencesOpen] = React.useState(false);
@@ -92,6 +99,12 @@ export const ShellMasthead = ({ onLogout }: ShellMastheadProps) => {
                 align={{ default: 'alignEnd' }}
                 gap={{ default: 'gapNone', md: 'gapMd' }}
               >
+                <ToolbarItem>
+                  <NotificationBell
+                    isExpanded={isNotificationsOpen}
+                    onToggle={onNotificationsToggle}
+                  />
+                </ToolbarItem>
                 <ToolbarItem>
                   <Dropdown
                     isOpen={isUserMenuOpen}

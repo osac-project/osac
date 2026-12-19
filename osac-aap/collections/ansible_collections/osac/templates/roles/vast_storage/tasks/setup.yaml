@@ -109,6 +109,9 @@
     - name: Resolve VAST admin credentials from storage_backend_connections
       ansible.builtin.include_tasks: read_credentials.yaml
 
+    - name: Validate the optional VIP gateway before contacting VAST
+      ansible.builtin.include_tasks: _validate_vip_pool_gateway.yaml
+
     - name: Build VAST VMS connection dict
       ansible.builtin.set_fact:
         _vast_vms_conn:

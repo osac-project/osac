@@ -114,7 +114,7 @@ var _ = Describe("Storage backend ownership API", Label("area:storage"), func() 
 		got, err := client.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: backend.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.GetObject().GetStatus().GetState()).To(Equal(privatev1.StorageBackendState_STORAGE_BACKEND_STATE_READY))
-		Expect(got.GetObject().GetSpec().GetEndpoint()).To(Equal(endpoint))
+		Expect(got.GetObject().GetSpec().GetEndpoint()).To(Equal("vast.example.com"))
 		Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
 		Expect(got.GetObject().GetSpec().GetCspManaged()).To(BeFalse())
 

@@ -17,6 +17,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -136,6 +139,9 @@ func (s *PrivateStorageBackendsServer) Get(ctx context.Context,
 
 func (s *PrivateStorageBackendsServer) Create(ctx context.Context,
 	request *privatev1.StorageBackendsCreateRequest) (response *privatev1.StorageBackendsCreateResponse, err error) {
+	if err = normalizeVastStorageBackendEndpoint(request.GetObject()); err != nil {
+		return
+	}
 	err = s.validateStorageBackendCreate(ctx, request.GetObject())
 	if err != nil {
 		return
@@ -207,6 +213,11 @@ func (s *PrivateStorageBackendsServer) validateStorageBackendUpdate(ctx context.
 			"field 'spec.csp_managed' is immutable and cannot be changed")
 	}
 	spec := candidate.GetSpec()
+	if spec.GetEndpoint() != current.GetSpec().GetEndpoint() {
+		if err := normalizeVastStorageBackendEndpoint(candidate); err != nil {
+			return err
+		}
+	}
 	if err := s.validateStorageBackendCredentials(ctx, spec); err != nil {
 		return err
 	}
@@ -214,6 +225,49 @@ func (s *PrivateStorageBackendsServer) validateStorageBackendUpdate(ctx context.
 		spec.HasCredentials() != current.GetSpec().HasCredentials() {
 		return s.checkVastBackendUnused(ctx, current.GetId())
 	}
+	return nil
+}
+
+// normalizeVastStorageBackendEndpoint stores OSAC-managed VAST endpoints as
+// host[:port], regardless of whether the caller supplied that form or an
+// HTTP(S) URL. AAP constructs HTTPS API URLs from the endpoint, so persisting
+// a scheme would otherwise produce a malformed URL such as https://https://….
+func normalizeVastStorageBackendEndpoint(sb *privatev1.StorageBackend) error {
+	if sb == nil || sb.GetSpec() == nil || sb.GetSpec().GetProvider() != "vast" || sb.GetSpec().GetCspManaged() {
+		return nil
+	}
+
+	endpoint := sb.GetSpec().GetEndpoint()
+	if endpoint == "" {
+		return nil
+	}
+
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.endpoint' must not be blank")
+	}
+
+	parseValue := endpoint
+	if !strings.Contains(parseValue, "://") {
+		parseValue = "//" + parseValue
+	}
+	parsed, err := url.Parse(parseValue)
+	port := ""
+	if err == nil {
+		port = parsed.Port()
+	}
+	portNumber, portErr := strconv.Atoi(port)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery ||
+		parsed.Fragment != "" || strings.ContainsAny(endpoint, "?#") ||
+		(parsed.Scheme != "" && !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https")) ||
+		strings.HasSuffix(parsed.Host, ":") ||
+		(port != "" && (portErr != nil || portNumber < 1 || portNumber > 65535)) {
+		return grpcstatus.Error(grpccodes.InvalidArgument,
+			"field 'spec.endpoint' must be an HTTP(S) URL or host:port without user info, path, query, or fragment")
+	}
+
+	sb.GetSpec().SetEndpoint(parsed.Host)
 	return nil
 }
 

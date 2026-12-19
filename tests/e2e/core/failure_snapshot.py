@@ -544,6 +544,21 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
     return source
 
 
+def caas_guest_kubeconfig(management: Callable[..., str], hosted_namespace: str, name: str) -> bytes:
+    """Read only the kubeconfig Secret referenced by the specified HostedControlPlane."""
+    __tracebackhide__ = True
+    hcp_namespace = f"{hosted_namespace}-{name}"
+    hcp = json.loads(management("get", "hostedcontrolplane", name, "-n", hcp_namespace, "-o", "json"))
+    reference = (hcp.get("status") or {}).get("kubeConfig") or {}
+    if not reference.get("name") or not reference.get("key"):
+        raise ValueError("HostedControlPlane has no kubeconfig reference")
+    secret = json.loads(management("get", "secret", reference["name"], "-n", hcp_namespace, "-o", "json"))
+    kubeconfig = base64.b64decode(secret["data"][reference["key"]], validate=True)
+    if not kubeconfig:
+        raise ValueError("referenced guest kubeconfig is empty")
+    return kubeconfig
+
+
 def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
     """One-shot guest reads using only each referenced HCP credential, held in memory."""
 
@@ -561,16 +576,7 @@ def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
             hcp_namespace = f"{hosted_namespace}-{name}"
             prefix = f"guest-{hcp_namespace}"
             try:
-                hcp = json.loads(management("get", "hostedcontrolplane", name, "-n", hcp_namespace, "-o", "json"))
-                reference = (hcp.get("status") or {}).get("kubeConfig") or {}
-                if not reference.get("name") or not reference.get("key"):
-                    record_error(directory, prefix, "HostedControlPlane has no kubeconfig reference")
-                    continue
-                secret = json.loads(management("get", "secret", reference["name"], "-n", hcp_namespace, "-o", "json"))
-                kubeconfig = base64.b64decode(secret["data"][reference["key"]], validate=True)
-                if not kubeconfig:
-                    record_error(directory, prefix, "referenced guest kubeconfig is empty")
-                    continue
+                kubeconfig = caas_guest_kubeconfig(management, hosted_namespace, name)
             except Exception as exc:
                 record_error(directory, prefix, f"guest credential unavailable ({type(exc).__name__})")
                 continue

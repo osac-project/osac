@@ -60,16 +60,22 @@ var _ = Describe("EvalFilter", func() {
 		Expect(ok).To(BeTrue())
 	})
 
-	It("maps producer kinds to EVENT and filters via type prefix", func() {
-		ok, err := EvalFilter(context.Background(),
-			`this.spec.kind == NOTIFICATION_KIND_EVENT && this.spec.type.startsWith("osac.notification.quota.")`,
-			&cevent.Accepted{
-				Kind: "quota", Severity: "warning", Type: "osac.notification.quota.threshold",
-				Tenant: "acme", Data: cevent.Data{Title: "Quota"},
+	DescribeTable("maps producer kinds to their notification kinds",
+		func(kind, typeValue, filter string) {
+			ok, err := EvalFilter(context.Background(), filter, &cevent.Accepted{
+				Kind: kind, Severity: "warning", Type: typeValue,
+				Tenant: "acme", Data: cevent.Data{Title: "Notice"},
 			})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(ok).To(BeTrue())
-	})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeTrue())
+		},
+		Entry("quota", "quota", "osac.notification.quota.threshold",
+			`this.spec.kind == NOTIFICATION_KIND_QUOTA`),
+		Entry("meter", "meter", "osac.notification.meter.threshold",
+			`this.spec.kind == NOTIFICATION_KIND_METER`),
+		Entry("billing", "billing", "osac.notification.billing.low_balance",
+			`this.spec.kind == NOTIFICATION_KIND_BILLING`),
+	)
 
 	It("returns error for invalid CEL", func() {
 		_, err := EvalFilter(context.Background(), `this.spec.kind ===`, &cevent.Accepted{

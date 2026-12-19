@@ -112,6 +112,7 @@ type GenericServerBuilder[O dao.Object] struct {
 	allowedTenants    collections.Set[string]
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	allowOrder        bool
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
@@ -145,6 +146,7 @@ type GenericServer[O dao.Object] struct {
 	filterDesc        protoreflect.MessageDescriptor
 	secretLookup      references.ReferenceLookupFunc
 	secretBatchLookup secretReferenceBatchLookupFunc
+	allowOrder        bool
 }
 
 type objectIface interface {
@@ -257,6 +259,13 @@ func (b *GenericServerBuilder[O]) SetFilterDesc(value protoreflect.MessageDescri
 	return b
 }
 
+// SetAllowOrder enables the list order field for this service. It is disabled by default because
+// generic list endpoints historically accept but ignore the field.
+func (b *GenericServerBuilder[O]) SetAllowOrder(value bool) *GenericServerBuilder[O] {
+	b.allowOrder = value
+	return b
+}
+
 // Build uses the configuration stored in the builder to create and configure a new generic server.
 func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) {
 	// Check parameters:
@@ -327,6 +336,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		filterDesc:        b.filterDesc,
 		secretLookup:      secretLookup,
 		secretBatchLookup: secretBatchLookup,
+		allowOrder:        b.allowOrder,
 	}
 
 	// Create the DAO:
@@ -477,6 +487,11 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 		SetOffset(requestMsg.GetOffset())
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())
+	}
+	if s.allowOrder {
+		if orderRequest, ok := request.(interface{ GetOrder() string }); ok {
+			listRequest.SetOrder(orderRequest.GetOrder())
+		}
 	}
 	daoResponse, err := listRequest.Do(ctx)
 	if err != nil {

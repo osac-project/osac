@@ -40,9 +40,15 @@ import './ShellMasthead.css';
 
 interface ShellMastheadProps {
   onLogout: () => Promise<void>;
+  isNotificationsOpen: boolean;
+  onNotificationsToggle: () => void;
 }
 
-export const ShellMasthead = ({ onLogout }: ShellMastheadProps) => {
+export const ShellMasthead = ({
+  onLogout,
+  isNotificationsOpen,
+  onNotificationsToggle,
+}: ShellMastheadProps) => {
   const { t } = useTranslation();
   const [isUserMenuOpen, setIsUserMenuOpen] = React.useState(false);
   const [isPreferencesOpen, setPreferencesOpen] = React.useState(false);
@@ -94,7 +100,10 @@ export const ShellMasthead = ({ onLogout }: ShellMastheadProps) => {
                 gap={{ default: 'gapNone', md: 'gapMd' }}
               >
                 <ToolbarItem>
-                  <NotificationBell />
+                  <NotificationBell
+                    isExpanded={isNotificationsOpen}
+                    onToggle={onNotificationsToggle}
+                  />
                 </ToolbarItem>
                 <ToolbarItem>
                   <Dropdown

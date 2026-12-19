@@ -722,7 +722,7 @@ func watchListEvents(ctx context.Context, events <-chan watch.Event, synced func
 				var initialEventsEnd bool
 				if synced != nil && event.Type == watch.Bookmark {
 					obj, ok := event.Object.(metav1.Object)
-					initialEventsEnd = ok && obj.GetAnnotations()[metav1.InitialEventsAnnotationKey] == "true"
+					initialEventsEnd = ok && obj.GetAnnotations()[metav1.InitialEventsAnnotationKey] == labelValueTrue
 				}
 				select {
 				case <-ctx.Done():

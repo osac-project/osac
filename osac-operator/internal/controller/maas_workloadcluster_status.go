@@ -118,7 +118,7 @@ func setManagedClusterObservation(
 	}
 	identity, _ := managedClusterIdentity(object)
 	observed := privatev1.MaasManagedClusterStatus_builder{
-		Identity: identity, AiGridMember: object.GetLabels()[aiGridEnabledLabel] == "true",
+		Identity: identity, AiGridMember: object.GetLabels()[aiGridEnabledLabel] == labelValueTrue,
 		Role: object.GetLabels()[aiGridRoleLabel], Site: object.GetLabels()[maasSiteLabel],
 		LocationLabel: object.GetLabels()[maasLocationLabel], Provisioning: provisioning,
 	}.Build()

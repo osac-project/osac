@@ -4,6 +4,12 @@ import { Code, ConnectError, type Transport, createRouterTransport } from '@conn
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
+  Notification,
+  NotificationsCreateRequest,
+  NotificationsDeleteRequest,
+  NotificationsGetRequest,
+  NotificationsListRequest,
+  NotificationsUpdateRequest,
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
@@ -72,6 +78,8 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  NotificationSchema,
+  Notifications,
   Project,
   ProjectMembership,
   ExternalIPPool as PublicExternalIPPool,
@@ -304,6 +312,7 @@ export type MockApiFixtures = {
   externalIps?: ExternalIP[];
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
+  notifications?: Notification[];
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -596,6 +605,21 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof AddOnOperatorsListResponseSchema>
     | Promise<MessageInitShape<typeof AddOnOperatorsListResponseSchema>>;
+  onNotificationList?: (
+    req: NotificationsListRequest,
+  ) =>
+    | { items: Notification[]; size: number; total: number }
+    | Promise<{ items: Notification[]; size: number; total: number }>;
+  onNotificationGet?: (
+    req: NotificationsGetRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationCreate?: (
+    req: NotificationsCreateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationUpdate?: (
+    req: NotificationsUpdateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -897,6 +921,7 @@ export const createMockConnectTransport = (
   const externalIps = [...(fixtures.externalIps ?? [])];
   const externalIpAttachments = [...(fixtures.externalIpAttachments ?? [])];
   const volumes = [...(fixtures.volumes ?? [])];
+  const notifications = [...(fixtures.notifications ?? [])];
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
@@ -925,6 +950,120 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(Notifications, {
+        list: (req) => {
+          if (overrides.onNotificationList) {
+            return overrides.onNotificationList(req);
+          }
+          let items = notifications.filter((notification) => {
+            const filter = req.filter;
+            if (!filter) {
+              return true;
+            }
+            const matchesNumber = (field: string, actual: number | undefined) => {
+              const equals = filter.match(new RegExp(`${field} == (\\d+)`));
+              if (equals && actual !== Number(equals[1])) {
+                return false;
+              }
+              const notEquals = filter.match(new RegExp(`${field} != (\\d+)`));
+              if (notEquals && actual === Number(notEquals[1])) {
+                return false;
+              }
+              const inList = filter.match(new RegExp(`${field} in \\[([^\\]]*)\\]`));
+              if (
+                inList &&
+                !inList[1]
+                  .split(',')
+                  .map((value) => Number(value.trim()))
+                  .includes(actual ?? -1)
+              ) {
+                return false;
+              }
+              return true;
+            };
+            if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
+              return false;
+            }
+            if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
+              return false;
+            }
+            if (!matchesNumber('this\\.spec\\.severity', notification.spec?.severity)) {
+              return false;
+            }
+            const search = filter.match(/this\.spec\.title\.contains\("([^"]*)"\)/);
+            if (search && !(notification.spec?.title ?? '').includes(search[1])) {
+              return false;
+            }
+            return true;
+          });
+          if (req.order?.startsWith('metadata.creation_timestamp')) {
+            const descending = req.order.endsWith('desc');
+            const timestamp = (notification: Notification) => {
+              const value = notification.metadata?.creationTimestamp;
+              return (
+                Number(value?.seconds ?? 0) * 1000 + Math.floor((value?.nanos ?? 0) / 1_000_000)
+              );
+            };
+            items = [...items].sort((left, right) =>
+              descending ? timestamp(right) - timestamp(left) : timestamp(left) - timestamp(right),
+            );
+          }
+          const total = items.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? items.length;
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => {
+          if (overrides.onNotificationGet) {
+            return overrides.onNotificationGet(req);
+          }
+          return { object: notifications.find((notification) => notification.id === req.id) };
+        },
+        create: (req) => {
+          if (overrides.onNotificationCreate) {
+            return overrides.onNotificationCreate(req);
+          }
+          const object = create(NotificationSchema, {
+            ...req.object,
+            id: req.object?.id || `notification-${notifications.length + 1}`,
+          });
+          notifications.push(object);
+          return { object };
+        },
+        update: (req) => {
+          if (overrides.onNotificationUpdate) {
+            return overrides.onNotificationUpdate(req);
+          }
+          const index = notifications.findIndex(
+            (notification) => notification.id === req.object?.id,
+          );
+          if (index === -1) {
+            return { object: req.object };
+          }
+          const updated = create(NotificationSchema, {
+            ...notifications[index],
+            ...req.object,
+            spec: { ...notifications[index].spec, ...req.object?.spec } as Notification['spec'],
+          });
+          notifications[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          if (overrides.onNotificationDelete) {
+            return overrides.onNotificationDelete(req);
+          }
+          const index = notifications.findIndex((notification) => notification.id === req.id);
+          if (index !== -1) {
+            notifications.splice(index, 1);
+          }
+          return {};
+        },
       });
 
       router.service(AddOnOperators, {

@@ -112,8 +112,8 @@ importers:
         specifier: 0.15.0-beta.1
         version: 0.15.0-beta.1(a750561d17d513e35cc9585d7c03c814)
       '@perses-dev/timeseries-chart-plugin':
-        specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(2be7073002a49df201f17334f701b60c)
+        specifier: 0.15.0-beta.4
+        version: 0.15.0-beta.4(2be7073002a49df201f17334f701b60c)
       '@tanstack/react-query':
         specifier: 5.105.0
         version: 5.105.0(@types/react@19.3.0)(react@19.2.5)
@@ -1403,16 +1403,16 @@ packages:
       react-dom: ^18.3.0 || ^19.0.0
       use-resize-observer: ^10.0.0
 
-  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1':
-    resolution: {integrity: sha512-ern+v724YjjC8tfHWUEhCUpl6vLVwX6vf2ats1hcnkvKoruZRreCKdVEnlZ1BPrXOk+4NWhRc4jyjIhSW7t4PQ==}
+  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.4':
+    resolution: {integrity: sha512-zRzy696iQXhzyYdtlp6ViyFuIALnb3QXYy5EW6v0bero3jhJgV1AddP1W49o+AFFdsbyVstcpm5g3SSqisCGlg==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/dashboards': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/components': ^0.56.0-beta.5
+      '@perses-dev/dashboards': ^0.56.0-beta.5
+      '@perses-dev/plugin-system': ^0.56.0-beta.5
+      '@perses-dev/spec': ^0.4.0-beta.2
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
       echarts: 6.1.0
@@ -4668,7 +4668,7 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1(2be7073002a49df201f17334f701b60c)':
+  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.4(2be7073002a49df201f17334f701b60c)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)

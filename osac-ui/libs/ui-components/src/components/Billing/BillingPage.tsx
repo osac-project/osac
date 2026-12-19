@@ -28,7 +28,7 @@ import { billingProviderDisplayName } from './billingProvider';
 import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
 import BillingSummaryCards from './BillingSummaryCards';
 import SpendStatusSection from './SpendStatusSection';
-import { useGetResource, useListResource } from '../../api/use-resource';
+import { useGetResource, useListAllResources, useListResource } from '../../api/use-resource';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
 import QueryErrorState from '../../components/Resource/QueryErrorState';
@@ -56,7 +56,7 @@ export const BillingPage = () => {
     { filter: BILLING_ASSIGNMENT_CURRENT_LIST_FILTER },
     { enabled: billingConfigured },
   );
-  const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
+  const tenants = useListAllResources(Tenants, undefined, { enabled: billingConfigured });
   const actions = useBillingAssignmentActions({
     refetchAccounts: accounts.refetch,
     refetchAssignments: assignments.refetch,

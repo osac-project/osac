@@ -96,11 +96,16 @@ export class SpendStatusError extends Error {
 }
 
 const SPEND_STATES: readonly SpendState[] = [
-  'SPEND_STATE_UNSPECIFIED',
   'SPEND_STATE_FUNDED',
   'SPEND_STATE_LOW',
   'SPEND_STATE_DEPLETED',
   'SPEND_STATE_UNKNOWN',
+];
+
+const SPEND_VALUE_SOURCES: readonly SpendValueSource[] = [
+  'SPEND_VALUE_SOURCE_UNSPECIFIED',
+  'SPEND_VALUE_SOURCE_PROVIDER',
+  'SPEND_VALUE_SOURCE_DERIVED',
 ];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -108,6 +113,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isSpendState = (value: unknown): value is SpendState =>
   typeof value === 'string' && (SPEND_STATES as readonly string[]).includes(value);
+
+const isSpendValueSource = (value: unknown): value is SpendValueSource =>
+  typeof value === 'string' && (SPEND_VALUE_SOURCES as readonly string[]).includes(value);
 
 const isSpendAmount = (value: unknown): value is SpendAmount =>
   isRecord(value) &&
@@ -139,6 +147,12 @@ export const parseSpendStatus = (body: unknown): SpendStatus => {
   if (!isSpendState(body.state)) {
     throw new SpendStatusError('The spend status response has an unknown state.');
   }
+  if (
+    body.remaining_percentage_source !== undefined &&
+    !isSpendValueSource(body.remaining_percentage_source)
+  ) {
+    throw new SpendStatusError('The spend status response has an unknown percentage source.');
+  }
 
   return {
     scope: body.scope as SpendStatusScope | undefined,
@@ -148,7 +162,7 @@ export const parseSpendStatus = (body: unknown): SpendStatus => {
     ceiling: parseSpendAmount(body.ceiling),
     remaining_percentage:
       typeof body.remaining_percentage === 'string' ? body.remaining_percentage : undefined,
-    remaining_percentage_source: body.remaining_percentage_source as SpendValueSource | undefined,
+    remaining_percentage_source: body.remaining_percentage_source,
     state: body.state,
     unknown_reason: body.unknown_reason as SpendUnknownReason | undefined,
     provisioning_eligibility: body.provisioning_eligibility as
@@ -193,7 +207,11 @@ export const fetchSpendStatus = async (
     throw new SpendStatusError(`The spend status request failed with HTTP ${response.status}.`);
   }
 
-  return parseSpendStatus((await response.json()) as unknown);
+  const status = parseSpendStatus((await response.json()) as unknown);
+  if (status.tenant !== tenant) {
+    throw new SpendStatusError('The spend status response belongs to a different tenant.');
+  }
+  return status;
 };
 
 /** Reads one tenant's spend status; disabled while no tenant is selected. */
@@ -298,7 +316,10 @@ export const formatRemainingPercentage = (status: SpendStatus, t: TFunction): st
   if (status.remaining_percentage_source === 'SPEND_VALUE_SOURCE_DERIVED') {
     return t('{{percentage}}% (derived)', { percentage: value });
   }
-  return `${value}%`;
+  if (status.remaining_percentage_source === 'SPEND_VALUE_SOURCE_PROVIDER') {
+    return `${value}%`;
+  }
+  return t('{{percentage}}% (source unknown)', { percentage: value });
 };
 
 const SPEND_AGE_PATTERN = /^(-?\d+(?:\.\d+)?)s$/;

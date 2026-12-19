@@ -627,7 +627,7 @@ describe('BillingPage', () => {
     expect(within(table).queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
   });
 
-  it('uses the first page of tenant names for linked assignments', async () => {
+  it('loads every tenant page for linked assignments and spend status', async () => {
     const tenantOffsets: number[] = [];
     const firstPageTenants = Array.from({ length: 100 }, (_, index) => ({
       id: `tenant-${index}`,
@@ -664,10 +664,14 @@ describe('BillingPage', () => {
     });
 
     const table = await screen.findByRole('grid', { name: 'Linked tenants' });
-    const linkedTenant = await within(table).findByRole('link', { name: 'tenant-past-100' });
+    const linkedTenant = await within(table).findByRole('link', { name: 'Tenant past 100' });
     expect(linkedTenant).toHaveAttribute('href', '/admin/tenants/tenant-past-100');
-    expect(within(table).queryByRole('link', { name: 'Tenant past 100' })).not.toBeInTheDocument();
-    expect(tenantOffsets).toEqual([0]);
+    expect(within(table).queryByRole('link', { name: 'tenant-past-100' })).not.toBeInTheDocument();
+    expect(tenantOffsets).toEqual([0, 100]);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Select a tenant for spend status' }));
+    expect(screen.getByRole('option', { name: 'Tenant past 100' })).toBeInTheDocument();
   });
 
   it('shows a loading state while tenant names are pending', () => {

@@ -122,6 +122,23 @@ describe('parseSpendStatus', () => {
     ).toThrow('The spend status response has an unknown state.');
   });
 
+  it('rejects the unspecified state instead of rendering a normal card', () => {
+    expect(() => parseSpendStatus({ tenant: 'tenant1', state: 'SPEND_STATE_UNSPECIFIED' })).toThrow(
+      'The spend status response has an unknown state.',
+    );
+  });
+
+  it('rejects an unknown percentage source', () => {
+    expect(() =>
+      parseSpendStatus({
+        tenant: 'tenant1',
+        state: 'SPEND_STATE_FUNDED',
+        remaining_percentage: '42.85',
+        remaining_percentage_source: 'AUTHORITATIVE',
+      }),
+    ).toThrow('The spend status response has an unknown percentage source.');
+  });
+
   it('rejects a malformed amount', () => {
     expect(() =>
       parseSpendStatus({
@@ -145,6 +162,14 @@ describe('fetchSpendStatus', () => {
       credentials: 'same-origin',
       signal: undefined,
     });
+  });
+
+  it('rejects a response for a different tenant', async () => {
+    stubFetch(jsonResponse({ ...fundedBody, tenant: 'tenant2' }));
+
+    await expect(fetchSpendStatus('tenant1')).rejects.toThrow(
+      'The spend status response belongs to a different tenant.',
+    );
   });
 
   it('parses an unknown answer with its reason and no invented balance', async () => {
@@ -285,7 +310,10 @@ describe('unknownReasonLabel', () => {
     ],
     ['SPEND_UNKNOWN_REASON_UNSUPPORTED', 'The billing provider does not report balances.'],
     ['SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE', 'The billing provider could not be reached.'],
-    ['SPEND_UNKNOWN_REASON_PROVIDER_REPORTED', 'The billing provider could not classify this wallet.'],
+    [
+      'SPEND_UNKNOWN_REASON_PROVIDER_REPORTED',
+      'The billing provider could not classify this wallet.',
+    ],
     ['SPEND_UNKNOWN_REASON_UNSPECIFIED', 'The reason was not reported.'],
     [undefined, 'The reason was not reported.'],
   ] as const)('labels reason %s with %s', (reason, label) => {
@@ -348,6 +376,21 @@ describe('formatRemainingPercentage', () => {
 
   it('shows not provided when the server omits the percentage', () => {
     expect(formatRemainingPercentage(status({}), t)).toBe('Not provided');
+  });
+
+  it('does not present a percentage without a known source as authoritative', () => {
+    expect(
+      formatRemainingPercentage(
+        status({
+          remaining_percentage: '42.85',
+          remaining_percentage_source: 'SPEND_VALUE_SOURCE_UNSPECIFIED',
+        }),
+        t,
+      ),
+    ).toBe('42.85% (source unknown)');
+    expect(formatRemainingPercentage(status({ remaining_percentage: '42.85' }), t)).toBe(
+      '42.85% (source unknown)',
+    );
   });
 });
 

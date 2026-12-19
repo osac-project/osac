@@ -35,6 +35,8 @@ describe('SpendStatusCard', () => {
     expect(screen.getByText('Funded')).toBeInTheDocument();
     expect(screen.getByText('Eligible')).toBeInTheDocument();
     expect(screen.getByText('1.5 s ago')).toBeInTheDocument();
+    expect(screen.getAllByText('Provider')).toHaveLength(5);
+    expect(screen.getAllByText('Derived')).toHaveLength(2);
     expect(screen.queryByText('Spend status is unknown')).not.toBeInTheDocument();
   });
 
@@ -77,8 +79,22 @@ describe('SpendStatusCard', () => {
     expect(screen.getByText('The tenant has no active billing account.')).toBeInTheDocument();
     expect(screen.getAllByText('Unknown')).toHaveLength(2);
     expect(screen.getAllByText('Not provided')).toHaveLength(5);
+    expect(screen.queryByText('Provider')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Derived')).toHaveLength(2);
     expect(screen.queryByText('Funded')).not.toBeInTheDocument();
     expect(screen.queryByText('0 USD')).not.toBeInTheDocument();
     expect(screen.queryByText('0.00 USD')).not.toBeInTheDocument();
+  });
+
+  it('marks a provider-reported unknown state as provider data', () => {
+    renderCard({
+      tenant: 'tenant1',
+      state: 'SPEND_STATE_UNKNOWN',
+      unknown_reason: 'SPEND_UNKNOWN_REASON_PROVIDER_REPORTED',
+      provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN',
+    });
+
+    expect(screen.getByText('Provider')).toBeInTheDocument();
+    expect(screen.getByText('Derived')).toBeInTheDocument();
   });
 });

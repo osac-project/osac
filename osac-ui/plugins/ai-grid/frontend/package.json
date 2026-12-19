@@ -39,7 +39,7 @@
     "@patternfly/react-icons": "~6.7.0",
     "@patternfly/react-table": "~6.7.0",
     "@patternfly/react-tokens": "~6.7.0",
-    "@perses-dev/bar-chart-plugin": "0.15.0-beta.1",
+    "@perses-dev/bar-chart-plugin": "0.15.0-beta.4",
     "@perses-dev/client": "0.56.0-beta.1",
     "@perses-dev/components": "0.56.0-beta.1",
     "@perses-dev/dashboards": "0.56.0-beta.1",

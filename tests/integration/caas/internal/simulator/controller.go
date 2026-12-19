@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -31,6 +32,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // prepareCaches registers a Kubernetes watch and local cache for each watched kind.
@@ -58,6 +60,7 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&hypershiftv1.HostedCluster{},
 		&hypershiftv1.NodePool{},
 		&metal3v1.BareMetalHost{},
+		&kubevirtv1.VirtualMachine{},
 		ovn.CUDNObject(),
 		ovn.VTEPObject(),
 	} {
@@ -97,6 +100,8 @@ func Run(ctx context.Context, cfg Config) error {
 		capiv1.AddToScheme,
 		agentv1.AddToScheme,
 		hypershiftv1.AddToScheme,
+		kubevirtv1.AddToScheme,
+		virt.AddToScheme,
 		ovn.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {

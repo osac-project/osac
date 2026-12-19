@@ -62,6 +62,9 @@ configure faults, and inspect provider requests. Available endpoints include:
 - `POST /__admin/reset`, `/__admin/seed`, `/__admin/update`, `/__admin/remove`
 - `POST /__admin/set`, `/__admin/faults`, `/__admin/faults/clear`
 
+For `server_ports` and `ipam_hosts`, `/__admin/remove` treats `id` as the map
+key, allowing a test to remove only its seeded host or lease collection.
+
 For example, a smoke command can read the recorded requests after an AWX job
 finishes:
 

@@ -18,6 +18,8 @@ import (
 // SlotLabel partitions fixture inventory using the product’s host selector.
 const SlotLabel = "caas-test.osac-project.io/slot"
 
+const metal3InterfaceMACsAnnotation = "osac.openshift.io/interface-macs"
+
 // Inventory records original host and hardware identities for fixture ownership.
 type Inventory struct {
 	Namespace string
@@ -96,9 +98,17 @@ func CreateInventory(
 		for index := range hostsPerGroup {
 			ordinal++
 			name := fmt.Sprintf("%s-worker-%02d", group, index+1)
+			mac := net.HardwareAddr{
+				0x02, byte(ordinal >> 32), byte(ordinal >> 24), byte(ordinal >> 16), byte(ordinal >> 8), byte(ordinal),
+			}.String()
 
 			host := &metal3v1.BareMetalHost{
-				Name: name, Namespace: namespace, Labels: map[string]string{
+				Name:      name,
+				Namespace: namespace,
+				Annotations: map[string]string{
+					metal3InterfaceMACsAnnotation: fmt.Sprintf(`{"eth0":%q}`, mac),
+				},
+				Labels: map[string]string{
 					"app.kubernetes.io/part-of":    "osac-provider-simulator",
 					"osac.openshift.io/host-type":  "simulated-worker",
 					"osac.openshift.io/managed-by": "baremetal",
@@ -115,9 +125,6 @@ func CreateInventory(
 			inventory.Hosts = append(inventory.Hosts, Host{
 				Namespace: namespace, Name: name, UID: host.UID, Slot: group,
 			})
-			mac := net.HardwareAddr{
-				0x02, byte(ordinal >> 32), byte(ordinal >> 24), byte(ordinal >> 16), byte(ordinal >> 8), byte(ordinal),
-			}.String()
 
 			hardware := &metal3v1.HardwareData{
 				Name: name, Namespace: namespace, Labels: map[string]string{

@@ -45,6 +45,8 @@ type Installation struct {
 	EEImage           string            `json:"eeImage"`
 	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
 	NetworkingEnabled bool              `json:"-"`
+	ProfileName       string            `json:"profileName"`
+	ExpectedFabric    string            `json:"expectedFabricManager"`
 
 	projectID              int
 	executionEnvironmentID int

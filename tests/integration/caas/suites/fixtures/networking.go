@@ -27,7 +27,9 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -112,6 +114,16 @@ func ExpectNetworkClassReady(
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
 
+	if selected != nil {
+		if executions.NetworkingEnabled {
+			executions.ProfileName = consumerProfileName(selected)
+		} else {
+			executions.ProfileName = "networking-disabled"
+		}
+
+		executions.ExpectedFabric = selected.Spec.FabricManager
+	}
+
 	if executions.NetworkingEnabled && selected != nil {
 		expectResolvedNetworkManagers(selected)
 	}
@@ -119,6 +131,137 @@ func ExpectNetworkClassReady(
 	reportNetworkClass(selected, executions)
 
 	return selected
+}
+
+// consumerProfileName names the supported CI values configuration from its NetworkClass.
+func consumerProfileName(class *osacv1.NetworkClass) string {
+	switch {
+	case class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn":
+		return "netris"
+	case class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "":
+		return "agentless-net"
+	default:
+		kubernetesManager := class.Spec.K8sManager
+		if kubernetesManager == "" {
+			kubernetesManager = "no-kubernetes-manager"
+		}
+
+		return fmt.Sprintf("%s-%s", class.Spec.FabricManager, kubernetesManager)
+	}
+}
+
+// ExpectSupportedConsumerProfile fails when consumer tests would silently skip an unknown manager pair.
+func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.Installation) {
+	GinkgoHelper()
+
+	if class == nil {
+		Fail("consumer suites require one ready NetworkClass")
+		return
+	}
+
+	if !executions.NetworkingEnabled {
+		return
+	}
+
+	supported := (class.Spec.FabricManager == "netris" &&
+		(class.Spec.K8sManager == "cudn_evpn" || class.Spec.K8sManager == "")) ||
+		(class.Spec.FabricManager == "agentless_net" && class.Spec.K8sManager == "")
+
+	Expect(supported).To(
+		BeTrue(),
+		"no consumer integration coverage is defined for fabric manager %q and Kubernetes manager %q",
+		class.Spec.FabricManager, class.Spec.K8sManager)
+}
+
+// SupportsVMaaSConsumer reports whether the manager pair and tenant storage mapping support VM creation.
+func SupportsVMaaSConsumer(
+	ctx context.Context,
+	environment *harness.Environment,
+	tenantID string,
+	class *osacv1.NetworkClass,
+	executions *awx.Installation,
+) (bool, error) {
+	GinkgoHelper()
+
+	if executions == nil || !executions.NetworkingEnabled || class == nil ||
+		class.Spec.FabricManager != "netris" || class.Spec.K8sManager != "cudn_evpn" {
+		return false, nil
+	}
+
+	var lastObserved string
+
+	err := wait.PollUntilContextTimeout(
+		ctx, time.Second, 2*time.Minute, true,
+		func(pollCtx context.Context) (bool, error) {
+			ready, observed, err := tenantVMaaSStorageClassReady(pollCtx, environment, tenantID)
+
+			if observed != "" {
+				lastObserved = observed
+			}
+
+			return ready, err
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf(
+			"wait for tenant %q StorageClass mapping for tier %q: %s: %w",
+			tenantID, standaloneComputeTierName, lastObserved, err,
+		)
+	}
+
+	return true, nil
+}
+
+// tenantVMaaSStorageClassReady reports whether a tenant's compute-tier mapping is usable.
+func tenantVMaaSStorageClassReady(
+	ctx context.Context,
+	environment *harness.Environment,
+	tenantID string,
+) (bool, string, error) {
+	tenant := &osacv1.Tenant{}
+	if err := environment.Client.Get(ctx, client.ObjectKey{
+		Namespace: environment.Namespace,
+		Name:      tenantID,
+	}, tenant); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, "tenant projection is not available yet", nil
+		}
+
+		return false, "", fmt.Errorf("get tenant %q storage mappings: %w", tenantID, err)
+	}
+
+	foundMapping := false
+	lastObserved := ""
+
+	for _, mapping := range tenant.Status.StorageClasses {
+		if mapping.Tier != standaloneComputeTierName {
+			continue
+		}
+
+		foundMapping = true
+
+		if mapping.Name == "" {
+			lastObserved = fmt.Sprintf("tenant mapping for tier %q has no StorageClass name", standaloneComputeTierName)
+			continue
+		}
+
+		_, err := environment.Kube.StorageV1().StorageClasses().Get(ctx, mapping.Name, metav1.GetOptions{})
+		if err == nil {
+			return true, "", nil
+		}
+
+		if !apierrors.IsNotFound(err) {
+			return false, "", fmt.Errorf("get tenant StorageClass %q for tier %q: %w", mapping.Name, mapping.Tier, err)
+		}
+
+		lastObserved = fmt.Sprintf("mapped StorageClass %q for tier %q is not available yet", mapping.Name, mapping.Tier)
+	}
+
+	if !foundMapping {
+		lastObserved = fmt.Sprintf("tenant has no StorageClass mapping for tier %q", standaloneComputeTierName)
+	}
+
+	return false, lastObserved, nil
 }
 
 // findNetworkClass reads the single NetworkClass owned by the CaaS installation.
@@ -375,11 +518,6 @@ func ExpectTenantNetworkJobs(
 ) int {
 	GinkgoHelper()
 
-	expectedResources := 3
-	if executions.NetworkingEnabled {
-		expectedResources = 5
-	}
-
 	var resources []osacv1.NetworkResourceObject
 
 	Eventually(func(g Gomega) {
@@ -387,7 +525,7 @@ func ExpectTenantNetworkJobs(
 
 		resources, err = DefaultNetworkResources(ctx, environment, tenantID)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(resources).To(HaveLen(expectedResources), "tenant %s must have all default networking resources", tenantID)
+		expectTenantDefaultNetworkResourceKinds(g, resources, executions)
 
 		if executions.NetworkingEnabled {
 			expectTenantNetworkResourceManagers(g, resources, class)
@@ -418,6 +556,41 @@ func ExpectTenantNetworkJobs(
 	return agentlessVLAN
 }
 
+// expectTenantDefaultNetworkResourceKinds checks the complete default resource set for a tenant.
+func expectTenantDefaultNetworkResourceKinds(
+	g Gomega,
+	resources []osacv1.NetworkResourceObject,
+	executions *awx.Installation,
+) {
+	expected := []string{"VirtualNetwork", "Subnet", "SecurityGroup"}
+	if executions.NetworkingEnabled {
+		expected = append(expected, "ExternalIP", "NATGateway")
+	}
+
+	g.Expect(resources).To(HaveLen(len(expected)), "tenant must have all default networking resources")
+
+	counts := make(map[string]int, len(expected))
+
+	for _, resource := range resources {
+		switch resource.(type) {
+		case *osacv1.VirtualNetwork:
+			counts["VirtualNetwork"]++
+		case *osacv1.Subnet:
+			counts["Subnet"]++
+		case *osacv1.SecurityGroup:
+			counts["SecurityGroup"]++
+		case *osacv1.ExternalIP:
+			counts["ExternalIP"]++
+		case *osacv1.NATGateway:
+			counts["NATGateway"]++
+		}
+	}
+
+	for _, kind := range expected {
+		g.Expect(counts[kind]).To(Equal(1), "tenant must have exactly one default %s", kind)
+	}
+}
+
 // ExpectNetworkingTenantCleanup verifies manager delete jobs and natural hub resource cleanup.
 func ExpectNetworkingTenantCleanup(
 	ctx SpecContext,
@@ -429,6 +602,7 @@ func ExpectNetworkingTenantCleanup(
 	agentlessVLAN int,
 ) {
 	GinkgoHelper()
+	expectTenantDefaultNetworkResourceKinds(Default, resources, executions)
 
 	for _, resource := range resources {
 		if !executions.NetworkingEnabled {
@@ -451,6 +625,30 @@ func ExpectNetworkingTenantCleanup(
 		ExpectNetrisFixtureCleanup(ctx, environment, resources)
 	case "agentless_net":
 		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
+	}
+}
+
+// ExpectNetworkProviderCleanup verifies this test's provider objects were removed.
+func ExpectNetworkProviderCleanup(
+	ctx SpecContext,
+	environment *harness.Environment,
+	executions *awx.Installation,
+	resources []osacv1.NetworkResourceObject,
+	agentlessVLAN int,
+) {
+	GinkgoHelper()
+
+	if !executions.NetworkingEnabled || len(resources) == 0 {
+		return
+	}
+
+	switch executions.ExpectedFabric {
+	case "netris":
+		ExpectNetrisFixtureCleanup(ctx, environment, resources)
+	case "agentless_net":
+		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
+	default:
+		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", executions.ExpectedFabric))
 	}
 }
 
@@ -485,13 +683,15 @@ func expectNetworkDeleteJobs(
 	GinkgoHelper()
 
 	task, supported := networkDeleteTask(resource)
-	Expect(supported).To(BeTrue(), "unsupported default network resource type %T", resource)
+	Expect(supported).To(BeTrue(), "unsupported network resource type %T", resource)
 
 	if !supported {
 		return
 	}
 
-	expected := managerNameSet(resource)
+	expected := networkDeleteManagerSet(resource)
+	Expect(expected).NotTo(BeEmpty(), "the resource must record its selected managers")
+
 	Eventually(func(g Gomega) {
 		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
 		g.Expect(err).NotTo(HaveOccurred())
@@ -532,6 +732,25 @@ func expectNetworkDeleteJobs(
 		Should(Succeed(), "network manager delete jobs must finish for %s", resource.GetName())
 
 	ExpectSuccessfulJobs(ctx, executions, resource, networkPlaybook, pods)
+}
+
+// networkDeleteManagerSet returns the managers that run the delete task.
+// Physical attachments are detached by the Fabric Manager only; overlay
+// attachments are deleted by both the Fabric and Kubernetes Managers.
+func networkDeleteManagerSet(resource osacv1.NetworkResourceObject) map[string]bool {
+	expected := managerNameSet(resource)
+
+	attachment, ok := resource.(*osacv1.NetworkAttachment)
+	if !ok || attachment.Spec.Interface.Type != osacv1.NetworkInterfacePhysical {
+		return expected
+	}
+
+	managers := attachment.GetNetworkManagers()
+	if managers == nil || managers.Fabric == nil {
+		return map[string]bool{}
+	}
+
+	return map[string]bool{managers.Fabric.Name: true}
 }
 
 // ExpectNetworkManagerJobs requires a successful create task from every assigned manager.
@@ -643,9 +862,11 @@ func networkCreateTask(resource osacv1.NetworkResourceObject) (string, bool) {
 	}
 }
 
-// networkDeleteTask returns the manager task dispatched when one default resource is removed.
+// networkDeleteTask returns the manager task dispatched when a network resource is removed.
 func networkDeleteTask(resource osacv1.NetworkResourceObject) (string, bool) {
 	switch resource.(type) {
+	case *osacv1.NetworkAttachment:
+		return "delete_network_attachment", true
 	case *osacv1.VirtualNetwork:
 		return "delete_virtual_network", true
 	case *osacv1.Subnet:
@@ -703,6 +924,9 @@ func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkReso
 	GinkgoHelper()
 
 	providerIDs := agentlessResourceIDs(resources)
+	Expect(providerIDs.VirtualNetworks).NotTo(BeEmpty(), "the test must own a VirtualNetwork")
+	Expect(providerIDs.Subnets).To(HaveLen(1), "the test must own one Subnet")
+
 	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
 	providerState := inspectAgentlessProviderState(ctx, database, providerIDs)
 
@@ -780,7 +1004,12 @@ type agentlessProviderState struct {
 func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessProviderIDs {
 	GinkgoHelper()
 
-	var ids agentlessProviderIDs
+	ids := agentlessProviderIDs{
+		VirtualNetworks: []string{},
+		Subnets:         []string{},
+		ExternalIPs:     []string{},
+		NATGateways:     []string{},
+	}
 
 	for _, resource := range resources {
 		switch resource.(type) {
@@ -794,11 +1023,6 @@ func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessPro
 			ids.NATGateways = append(ids.NATGateways, networkResourceID(resource, "natgateway"))
 		}
 	}
-
-	Expect(ids.VirtualNetworks).NotTo(BeEmpty(), "the tenant must have a test VirtualNetwork")
-	Expect(ids.Subnets).To(HaveLen(1), "the tenant must have one test Subnet")
-	Expect(ids.ExternalIPs).NotTo(BeEmpty(), "the tenant must have a test ExternalIP")
-	Expect(ids.NATGateways).NotTo(BeEmpty(), "the tenant must have a test NATGateway")
 
 	return ids
 }
@@ -916,38 +1140,49 @@ func ExpectAgentlessFixtureCleanup(
 ) {
 	GinkgoHelper()
 
-	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
-	providerState := inspectAgentlessProviderState(ctx, database, agentlessResourceIDs(resources))
-
-	for id, exists := range providerState.VirtualNetworks {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test VirtualNetwork %s", id)
-	}
-
-	for id, state := range providerState.Subnets {
-		Expect(state).To(BeNil(), "AgentlessNet must remove the test Subnet %s", id)
-	}
-
-	for id, exists := range providerState.ExternalIPs {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
-	}
-
-	for id, exists := range providerState.NATGateways {
-		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test NATGateway %s", id)
-	}
-
-	if subnetVLAN == 0 {
+	providerIDs := agentlessResourceIDs(resources)
+	if len(providerIDs.VirtualNetworks) == 0 &&
+		len(providerIDs.Subnets) == 0 &&
+		len(providerIDs.ExternalIPs) == 0 &&
+		len(providerIDs.NATGateways) == 0 {
 		return
 	}
 
-	body := readAgentlessFixtureFile(ctx, "caas/switch.json")
+	Eventually(func(g Gomega) {
+		database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+		providerState := inspectAgentlessProviderState(ctx, database, providerIDs)
 
-	var state struct {
-		TrunkVLANs map[string][]int `json:"trunk_vlans"`
-	}
+		for id, exists := range providerState.VirtualNetworks {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test VirtualNetwork %s", id)
+		}
 
-	Expect(json.Unmarshal(body, &state)).To(Succeed())
-	Expect(state.TrunkVLANs["swp100"]).NotTo(ContainElement(subnetVLAN),
-		"the declared trunk must release the test Subnet's VLAN after tenant deletion")
+		for id, state := range providerState.Subnets {
+			g.Expect(state).To(BeNil(), "AgentlessNet must remove the test Subnet %s", id)
+		}
+
+		for id, exists := range providerState.ExternalIPs {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
+		}
+
+		for id, exists := range providerState.NATGateways {
+			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test NATGateway %s", id)
+		}
+
+		if subnetVLAN == 0 {
+			return
+		}
+
+		body := readAgentlessFixtureFile(ctx, "caas/switch.json")
+
+		var state struct {
+			TrunkVLANs map[string][]int `json:"trunk_vlans"`
+		}
+
+		g.Expect(json.Unmarshal(body, &state)).To(Succeed())
+		g.Expect(state.TrunkVLANs["swp100"]).NotTo(ContainElement(subnetVLAN),
+			"the declared trunk must release the test Subnet's VLAN after deletion")
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
+		Should(Succeed(), "AgentlessNet must remove this test's provider objects and release its VLAN")
 }
 
 // ExpectNetrisFixtureState confirms test-owned resources exist in the fake controller.
@@ -1027,13 +1262,7 @@ type netrisFixtureObject struct {
 func netrisResourceNames(resources []osacv1.NetworkResourceObject) map[string][]string {
 	GinkgoHelper()
 
-	expected := map[string][]string{
-		"vpcs":         {},
-		"allocations":  {},
-		"ipam_subnets": {},
-		"vnets":        {},
-		"nats":         {},
-	}
+	expected := make(map[string][]string)
 
 	for _, resource := range resources {
 		switch resource := resource.(type) {
@@ -1054,9 +1283,7 @@ func netrisResourceNames(resources []osacv1.NetworkResourceObject) map[string][]
 		}
 	}
 
-	for collection, names := range expected {
-		Expect(names).NotTo(BeEmpty(), "test resources must identify Netris %s objects", collection)
-	}
+	Expect(expected).NotTo(BeEmpty(), "test resources must identify Netris objects")
 
 	return expected
 }
@@ -1091,27 +1318,13 @@ func readNetrisFixtureState(
 	ctx context.Context,
 	environment *harness.Environment,
 ) (map[string]json.RawMessage, error) {
-	tlsSecret, err := environment.Kube.CoreV1().Secrets(environment.Namespace).Get(
-		ctx, "caas-it-netris-fake-tls", metav1.GetOptions{},
-	)
+	admin, err := netrisFixtureAdminConnection(ctx, environment)
 	if err != nil {
-		return nil, fmt.Errorf("get the Netris fixture TLS Secret: %w", err)
+		return nil, err
 	}
+	defer admin.stop()
 
-	caPEM := tlsSecret.Data["ca.crt"]
-	if len(caPEM) == 0 {
-		return nil, fmt.Errorf("the Netris fixture TLS Secret has no CA certificate")
-	}
-
-	port, stopPortForward, err := startNetrisAdminPortForward(ctx, environment.Namespace)
-	if err != nil {
-		return nil, fmt.Errorf("forward the Netris fixture admin endpoint: %w", err)
-	}
-	defer stopPortForward()
-
-	serverName := fmt.Sprintf("caas-it-netris-fake.%s.svc.cluster.local", environment.Namespace)
-
-	stateBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/state")
+	stateBody, err := getNetrisFixtureAdmin(ctx, admin.port, admin.serverName, admin.caPEM, "/__admin/state")
 	if err != nil {
 		return nil, fmt.Errorf("get the Netris fixture state: %w", err)
 	}
@@ -1133,6 +1346,37 @@ func getNetrisFixtureAdmin(
 	caPEM []byte,
 	path string,
 ) ([]byte, error) {
+	return requestNetrisFixtureAdmin(ctx, http.MethodGet, port, serverName, caPEM, path, nil)
+}
+
+// postNetrisFixtureAdmin sends a scoped mutation to the loopback-only Netris fixture.
+func postNetrisFixtureAdmin(
+	ctx context.Context,
+	port int,
+	serverName string,
+	caPEM []byte,
+	path string,
+	body any,
+) ([]byte, error) {
+	return requestNetrisFixtureAdmin(ctx, http.MethodPost, port, serverName, caPEM, path, body)
+}
+
+// requestNetrisFixtureAdmin uses only the fixture's read and scoped seed/remove endpoints.
+func requestNetrisFixtureAdmin(
+	ctx context.Context,
+	method string,
+	port int,
+	serverName string,
+	caPEM []byte,
+	path string,
+	body any,
+) ([]byte, error) {
+	allowed := (method == http.MethodGet && (path == "/__admin/state" || path == "/__admin/calls")) ||
+		(method == http.MethodPost && (path == "/__admin/seed" || path == "/__admin/remove"))
+	if !allowed {
+		return nil, fmt.Errorf("unsupported netris fixture admin method and path")
+	}
+
 	rawURL := (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}).String()
 
 	target, err := localNetrisAdminURL(rawURL, path)
@@ -1140,10 +1384,25 @@ func getNetrisFixtureAdmin(
 		return nil, err
 	}
 
+	var requestBody io.Reader
+
+	if body != nil {
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode Netris fixture admin request: %w", marshalErr)
+		}
+
+		requestBody = bytes.NewReader(encoded)
+	}
+
 	// #nosec G704 -- target is reconstructed as a loopback URL by localNetrisAdminURL.
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	request, err := http.NewRequestWithContext(ctx, method, target, requestBody)
 	if err != nil {
 		return nil, err
+	}
+
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 
 	if len(caPEM) == 0 {
@@ -1284,7 +1543,8 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 		return "", fmt.Errorf("netris fixture admin URL must use a loopback-only port forward")
 	}
 
-	if path != "/__admin/state" && path != "/__admin/calls" {
+	if path != "/__admin/state" && path != "/__admin/calls" &&
+		path != "/__admin/seed" && path != "/__admin/remove" {
 		return "", fmt.Errorf("unsupported Netris fixture admin path")
 	}
 

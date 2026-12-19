@@ -113,6 +113,22 @@ rules:
   - apiGroups: ['']
     resources: [services/status]
     verbs: [patch]
+  # Thin VMaaS virt stub: synthesize VMI and VM readiness for AWX-created VMs.
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines]
+    verbs: [get, list, watch]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines/status]
+    verbs: [update]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachineinstances]
+    verbs: [get, create, delete]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachineinstances/status]
+    verbs: [update]
+  - apiGroups: [osac.openshift.io]
+    resources: [computeinstances, subnets]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

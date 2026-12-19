@@ -30,6 +30,21 @@ const SecretValuesReadout = () => {
   );
 };
 
+const NetworkValuesReadout = () => {
+  const { values } = useFormikContext<ComputeInstanceWizardValues>();
+  return (
+    <>
+      <output aria-label="target-project">{values.metadata.project}</output>
+      <output aria-label="network-attachment">
+        {JSON.stringify(values.spec.networking.networkAttachment.value)}
+      </output>
+      <output aria-label="network-attachment-locked">
+        {String(values.spec.networking.networkAttachment.locked)}
+      </output>
+    </>
+  );
+};
+
 describe('VmGeneralStep', () => {
   it('clears unlocked SSH key and user-data secret references when the project changes', async () => {
     const initialValues: ComputeInstanceWizardValues = {
@@ -37,6 +52,18 @@ describe('VmGeneralStep', () => {
       metadata: { name: '', project: 'project-a' },
       spec: {
         ...createEmptyComputeInstanceValues().spec,
+        networking: {
+          ...createEmptyComputeInstanceValues().spec.networking,
+          networkAttachment: provisioningFieldValue(
+            {
+              useDefaultNetwork: false,
+              virtualNetwork: { id: 'vn-a', name: 'vn-a' },
+              subnet: { id: 'subnet-a', name: 'subnet-a' },
+              securityGroups: [{ id: 'sg-a', name: 'sg-a' }],
+            },
+            false,
+          ),
+        },
         sshKey: provisioningFieldValue('ssh-secret-a'),
         userData: provisioningFieldValue({
           source: 'inline',
@@ -51,6 +78,7 @@ describe('VmGeneralStep', () => {
         <>
           <VmGeneralStep />
           <SecretValuesReadout />
+          <NetworkValuesReadout />
         </>
       </Formik>,
       { apiFixtures: { projects } },
@@ -66,6 +94,59 @@ describe('VmGeneralStep', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('ssh-key')).toHaveTextContent('');
       expect(screen.getByLabelText('user-data-secret')).toHaveTextContent('');
+      expect(JSON.parse(screen.getByLabelText('network-attachment').textContent ?? '{}')).toEqual({
+        useDefaultNetwork: false,
+        virtualNetwork: { id: '', name: '' },
+        subnet: { id: '', name: '' },
+        securityGroups: [],
+      });
+    });
+  });
+
+  it('keeps a catalog-locked custom attachment with its project', async () => {
+    const initialValues: ComputeInstanceWizardValues = {
+      ...createEmptyComputeInstanceValues(),
+      metadata: { name: '', project: 'project-a' },
+      spec: {
+        ...createEmptyComputeInstanceValues().spec,
+        networking: {
+          ...createEmptyComputeInstanceValues().spec.networking,
+          networkAttachment: provisioningFieldValue(
+            {
+              useDefaultNetwork: false,
+              virtualNetwork: { id: 'vn-a', name: 'vn-a' },
+              subnet: { id: 'subnet-a', name: 'subnet-a' },
+              securityGroups: [{ id: 'sg-a', name: 'sg-a' }],
+            },
+            true,
+          ),
+        },
+      },
+    };
+
+    const { user } = renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <>
+          <VmGeneralStep />
+          <NetworkValuesReadout />
+        </>
+      </Formik>,
+      { apiFixtures: { projects } },
+    );
+
+    const projectSelect = await screen.findByLabelText(/^Project/);
+    await user.click(projectSelect);
+    await user.click(screen.getByRole('option', { name: 'project-b' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('target-project')).toHaveTextContent('project-a'),
+    );
+    expect(screen.getByLabelText('network-attachment-locked')).toHaveTextContent('true');
+    expect(JSON.parse(screen.getByLabelText('network-attachment').textContent ?? '{}')).toEqual({
+      useDefaultNetwork: false,
+      virtualNetwork: { id: 'vn-a', name: 'vn-a' },
+      subnet: { id: 'subnet-a', name: 'subnet-a' },
+      securityGroups: [{ id: 'sg-a', name: 'sg-a' }],
     });
   });
 });

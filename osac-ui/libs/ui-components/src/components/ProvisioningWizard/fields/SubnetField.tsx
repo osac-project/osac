@@ -10,6 +10,7 @@ import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 
 interface SubnetFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
+  project: string;
   isRequired?: boolean;
 }
 
@@ -19,6 +20,7 @@ const getSubnetCidr = (item: ResourceListItem): string | undefined =>
 const SubnetField = ({
   name,
   virtualNetworkName,
+  project,
   isRequired = false,
   isDisabled = false,
 }: SubnetFieldProps) => {
@@ -33,7 +35,9 @@ const SubnetField = ({
       fieldId={name}
       service={Subnets}
       request={
-        virtualNetworkId ? { filter: virtualNetworkFilterForSubnetList(virtualNetworkId) } : {}
+        virtualNetworkId
+          ? { filter: virtualNetworkFilterForSubnetList(virtualNetworkId, project) }
+          : {}
       }
       isDisabled={isDisabled || !virtualNetworkId}
       autoSelectSingleOption

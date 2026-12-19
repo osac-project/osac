@@ -3,7 +3,7 @@ import { useFormikContext } from 'formik';
 import { VirtualNetworks } from '@osac/types';
 
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
-import { VIRTUAL_NETWORK_READY_LIST_FILTER } from '../../../api/v1/networking';
+import { virtualNetworkFilterForProjectList } from '../../../api/v1/networking';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { ResourceSelectField } from '../../Form/ResourceSelectField';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
@@ -11,6 +11,7 @@ import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 interface VirtualNetworkFieldProps extends ProvisioningFieldControlProps {
   subnetName: string;
   securityGroupsName: string;
+  project: string;
   isRequired?: boolean;
   onCreate?: () => void;
 }
@@ -19,6 +20,7 @@ const VirtualNetworkField = ({
   name,
   subnetName,
   securityGroupsName,
+  project,
   isRequired = false,
   onCreate,
   isDisabled = false,
@@ -32,7 +34,7 @@ const VirtualNetworkField = ({
       label={t('Virtual network')}
       fieldId={name}
       service={VirtualNetworks}
-      request={{ filter: VIRTUAL_NETWORK_READY_LIST_FILTER }}
+      request={{ filter: virtualNetworkFilterForProjectList(project) }}
       autoSelectSingleOption
       isRequired={isRequired}
       createOption={

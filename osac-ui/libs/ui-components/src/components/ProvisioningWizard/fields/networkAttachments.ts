@@ -19,6 +19,15 @@ export const getEmptyNetworkAttachmentFormFields = (): NetworkAttachmentFormFiel
   securityGroups: [],
 });
 
+export const clearNetworkAttachmentSelections = (
+  fields: NetworkAttachmentFormFields,
+): NetworkAttachmentFormFields => ({
+  ...fields,
+  virtualNetwork: emptyResourceSelectValue(),
+  subnet: emptyResourceSelectValue(),
+  securityGroups: [],
+});
+
 interface CatalogResourceReference {
   id?: string;
   name?: string;

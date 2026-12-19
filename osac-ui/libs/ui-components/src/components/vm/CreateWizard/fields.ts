@@ -78,6 +78,7 @@ export const createEmptyComputeInstanceValues = (): ComputeInstanceWizardValues 
 export const VM_SSH_KEY_FORM_PATH = 'spec.sshKey';
 export const VM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 export const VM_USER_DATA_FORM_PATH = 'spec.userData';
+export const VM_NETWORK_ATTACHMENT_FORM_PATH = 'spec.networking.networkAttachment';
 
 export const getComputeInstanceNetworkAttachment = (
   catalogItem?: ComputeInstanceCatalogItem,

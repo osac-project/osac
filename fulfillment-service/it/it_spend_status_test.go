@@ -42,7 +42,7 @@ import (
 // the outcome of a stub that serves no wallet route: the missing endpoint answers 404, which the M360 adapter
 // classifies as UNSUPPORTED — a declared capability gap — and not as PROVIDER_UNAVAILABLE, which is reserved for a
 // provider that was asked and failed to answer.
-var _ = Describe("Spend status", Label("billing"), func() {
+var _ = Describe("Spend status", Label("area:metering", "billing"), func() {
 	// newTenant creates a tenant the read can address. The read takes a tenant name, not an id, so the generated
 	// name is returned.
 	newTenant := func(ctx context.Context) string {
@@ -184,7 +184,7 @@ var _ = Describe("Spend status", Label("billing"), func() {
 // funded, low and depleted wallet is read end to end: provider wire shape, adapter normalization, server mapping
 // and the public route. They restart the shared grpc-server, so they carry the same gate and Serial marker as the
 // other billing-configured specs.
-var _ = Describe("Spend status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+var _ = Describe("Spend status with a stub M360", Label("area:metering", "billing", "billing-configured"), Serial, func() {
 	var accounts []billingfake.AccountSpec
 
 	BeforeEach(func(ctx context.Context) {

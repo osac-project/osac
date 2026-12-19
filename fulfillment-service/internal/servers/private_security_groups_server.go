@@ -249,8 +249,10 @@ func (s *PrivateSecurityGroupsServer) updateFromPublic(ctx context.Context,
 const securityGroupUpdatingMessage = "Updating"
 
 // applyRuleUpdate checks the preconditions of a rule update of the locked SecurityGroup and, in the same transaction,
-// sets the status: a READY group stays READY with the message Updating, and a FAILED group becomes PENDING. With
-// provider networking disabled, the rules are only stored.
+// sets the status when provider networking is enabled: a READY group stays READY with the message Updating and its
+// previous READY condition cleared, and a FAILED group becomes PENDING. With provider networking disabled the rules are
+// only stored and the condition is preserved, because no provider job runs. The feedback controller repopulates a
+// cleared condition from the CR once the operator reports the new state.
 func (s *PrivateSecurityGroupsServer) applyRuleUpdate(ctx context.Context,
 	current, candidate *privatev1.SecurityGroup) error {
 	if isAutomatic(current.GetMetadata()) {
@@ -273,11 +275,21 @@ func (s *PrivateSecurityGroupsServer) applyRuleUpdate(ctx context.Context,
 	if err := s.rejectUnsupportedICMP(ctx, candidate.GetSpec()); err != nil {
 		return err
 	}
+	if securityGroupRulesEqual(current, candidate) {
+		// Saving the same rules is a no-op: keep the current status and READY
+		// condition, so an unchanged save does not hide the condition.
+		candidate.SetStatus(proto.Clone(current.GetStatus()).(*privatev1.SecurityGroupStatus))
+		return nil
+	}
 	status := proto.Clone(current.GetStatus()).(*privatev1.SecurityGroupStatus)
 	if status == nil {
 		status = &privatev1.SecurityGroupStatus{}
 	}
 	if s.settings.ProvisioningEnabled {
+		// The previous condition describes the old rules. Clear it so a client
+		// never reads success while the new rules are pending; feedback
+		// repopulates it from the CR.
+		clearSecurityGroupReadyCondition(status)
 		if ready {
 			status.SetMessage(securityGroupUpdatingMessage)
 		} else {
@@ -287,6 +299,31 @@ func (s *PrivateSecurityGroupsServer) applyRuleUpdate(ctx context.Context,
 	}
 	candidate.SetStatus(status)
 	return nil
+}
+
+// clearSecurityGroupReadyCondition removes the READY condition of a status. The condition describes the previous
+// rules, so it must not survive a rule update; the feedback controller adds the condition of the new rules once the
+// operator reports it.
+func clearSecurityGroupReadyCondition(status *privatev1.SecurityGroupStatus) {
+	conditions := status.GetConditions()
+	if len(conditions) == 0 {
+		return
+	}
+	kept := make([]*privatev1.SecurityGroupCondition, 0, len(conditions))
+	for _, condition := range conditions {
+		if condition.GetType() != privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+			kept = append(kept, condition)
+		}
+	}
+	status.SetConditions(kept)
+}
+
+// securityGroupRulesEqual reports whether the candidate holds the same ingress and egress rules as the current group.
+func securityGroupRulesEqual(current, candidate *privatev1.SecurityGroup) bool {
+	return slices.EqualFunc(current.GetSpec().GetIngress(), candidate.GetSpec().GetIngress(),
+		func(a, b *privatev1.SecurityRule) bool { return proto.Equal(a, b) }) &&
+		slices.EqualFunc(current.GetSpec().GetEgress(), candidate.GetSpec().GetEgress(),
+			func(a, b *privatev1.SecurityRule) bool { return proto.Equal(a, b) })
 }
 
 func (s *PrivateSecurityGroupsServer) Delete(ctx context.Context,

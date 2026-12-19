@@ -31,6 +31,9 @@ _POOL_READY_STATE = "EXTERNAL_IP_POOL_STATE_READY"
 _SUBNET_READY_STATE = "SUBNET_STATE_READY"
 _VIRTUAL_NETWORK_READY_STATE = "VIRTUAL_NETWORK_STATE_READY"
 _SECURITY_GROUP_READY_STATE = "SECURITY_GROUP_STATE_READY"
+_SECURITY_GROUP_FAILED_STATE = "SECURITY_GROUP_STATE_FAILED"
+_SECURITY_GROUP_READY_CONDITION = "SECURITY_GROUP_CONDITION_TYPE_READY"
+_SECURITY_GROUP_SUCCEEDED_REASON = "Succeeded"
 # grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
 _GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 _BMI_RUNNING_RETRIES = 180
@@ -1581,24 +1584,35 @@ def wait_for_security_group_ready(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_security_group_update(*, grpc: GRPCClient, sg_id: str) -> None:
-    """Wait until a rule update is applied: READY again and no longer "Updating".
+def security_group_ready_condition_reason(status: dict[str, Any]) -> str:
+    """Return the reason of the READY condition of a SecurityGroup status, or an empty string."""
+    for condition in status.get("conditions") or []:
+        if condition.get("type") == _SECURITY_GROUP_READY_CONDITION:
+            return condition.get("reason", "")
+    return ""
 
-    A rule update on a READY group keeps READY and sets status.message to
-    "Updating"; a second update during it is rejected with FailedPrecondition.
+
+def wait_for_security_group_update(*, grpc: GRPCClient, sg_id: str) -> None:
+    """Wait until a rule update is applied.
+
+    A rule update on a READY group keeps READY. The READY condition is absent
+    while the update is pending and becomes "Updating" while the operator runs
+    it. Wait for the terminal "Succeeded" reason; do not require observing
+    "Updating", because a fast update can finish before the first poll.
     """
 
     def _status() -> tuple[str, str]:
         status = grpc.get_security_group(sg_id=sg_id).get("object", {}).get("status", {})
         state = status.get("state", "")
-        message = status.get("message", "")
-        if state == "SECURITY_GROUP_STATE_FAILED":
-            raise RuntimeError(f"SecurityGroup {sg_id} update failed: {message}")
-        return state, message
+        reason = security_group_ready_condition_reason(status)
+        if state == _SECURITY_GROUP_FAILED_STATE:
+            raise RuntimeError(f"SecurityGroup {sg_id} update failed: {status.get('message', '')}")
+        return state, reason
 
     poll_until(
         fn=_status,
-        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE and value[1] != "Updating",
+        until=lambda value: value[0] == _SECURITY_GROUP_READY_STATE
+        and value[1] == _SECURITY_GROUP_SUCCEEDED_REASON,
         retries=60,
         delay=5,
         description=f"SecurityGroup {sg_id} rule update applied",

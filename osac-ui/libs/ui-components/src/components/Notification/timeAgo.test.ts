@@ -23,19 +23,31 @@ describe('timeAgo', () => {
     expect(timeAgo(new Date(NOW.getTime() - 23 * 3_600_000), NOW, t)).toBe('23h ago');
   });
 
-  it('renders days ago for ages under a week', () => {
+  it('renders days ago for ages up to seven days', () => {
     expect(timeAgo(new Date(NOW.getTime() - 2 * 86_400_000), NOW, t)).toBe('2d ago');
     expect(timeAgo(new Date(NOW.getTime() - 6 * 86_400_000), NOW, t)).toBe('6d ago');
+    expect(timeAgo(new Date(NOW.getTime() - 7 * 86_400_000), NOW, t)).toBe('7d ago');
   });
 
   it('falls back to an absolute date beyond 7 days', () => {
     const old = new Date('2026-11-01T09:00:00Z');
     expect(timeAgo(old, NOW, t)).toBe('Nov 1, 2026');
+    expect(timeAgo(new Date(NOW.getTime() - 7 * 86_400_000 - 1), NOW, t)).toBe('Dec 8, 2026');
   });
 
-  it('renders just now for the present and near future', () => {
+  it('renders just now for the present and clock-skew future times', () => {
     expect(timeAgo(NOW, NOW, t)).toBe('just now');
     expect(timeAgo(new Date(NOW.getTime() + 30_000), NOW, t)).toBe('just now');
+  });
+
+  it('does not render a distant future time as just now', () => {
+    expect(timeAgo(new Date(NOW.getTime() + 5 * 60_000), NOW, t)).toBe('Dec 15, 2026');
+  });
+
+  it('uses the right unit at exact boundaries', () => {
+    expect(timeAgo(new Date(NOW.getTime() - 60_000), NOW, t)).toBe('1m ago');
+    expect(timeAgo(new Date(NOW.getTime() - 60 * 60_000), NOW, t)).toBe('1h ago');
+    expect(timeAgo(new Date(NOW.getTime() - 24 * 60 * 60_000), NOW, t)).toBe('1d ago');
   });
 
   it('parses ISO strings and protobuf timestamps', () => {

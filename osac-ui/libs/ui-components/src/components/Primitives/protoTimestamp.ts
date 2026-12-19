@@ -14,7 +14,7 @@ export const isProtoTimestamp = (value: unknown): value is ProtoTimestamp => {
   if (!value || typeof value !== 'object') {
     return false;
   }
-  return 'seconds' in value && 'nanos' in value;
+  return 'seconds' in value;
 };
 
 export const toDate = (value: ProtoTimestamp | string | Date | undefined): Date | undefined => {

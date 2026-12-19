@@ -1,17 +1,11 @@
 import type { Notification } from '@osac/types';
 
-export const createdMs = (notification: Pick<Notification, 'metadata'>): number => {
-  const seconds = notification.metadata?.creationTimestamp?.seconds;
-  return seconds === undefined ? 0 : Number(seconds) * 1000;
-};
+import { toDate } from '../Primitives/protoTimestamp';
 
-/**
- * Newest-first comparator for notification rows.
- *
- * The public list endpoint ignores the `order` request field and the DAO always
- * pages by internal id (uuid v7 == creation order ascending), so callers that want
- * creation-time order sort client-side.
- */
+export const createdMs = (notification: Pick<Notification, 'metadata'>): number =>
+  toDate(notification.metadata?.creationTimestamp)?.getTime() ?? 0;
+
+/** Newest-first comparator for notification rows with nanosecond precision. */
 export const compareCreationTimestampDesc = <T extends Pick<Notification, 'metadata'>>(
   a: T,
   b: T,

@@ -1,4 +1,7 @@
+import React, { type ReactNode, createElement } from 'react';
 import { create } from '@bufbuild/protobuf';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -9,8 +12,11 @@ import {
   NotificationKind,
   type NotificationObjectReference,
   NotificationObjectReferenceSchema,
+  NotificationSchema,
   NotificationSeverity,
   NotificationState,
+  type NotificationsListRequest,
+  type NotificationsUpdateRequest,
   SubnetReferenceSchema,
   VirtualNetworkReferenceSchema,
 } from '@osac/types';
@@ -18,12 +24,64 @@ import {
 import {
   ANNOUNCEMENT_LIST_FILTER,
   ANNOUNCEMENT_TYPE_BROADCAST,
+  INBOX_NOTIFICATION_KINDS,
+  NEWEST_FIRST_ORDER,
   UNREAD_INBOX_FILTER,
   notificationResourcePath,
   notificationsListFilter,
   severityInFilter,
   subscriptionDeliveriesFilter,
+  useCreateNotification,
+  useDeleteNotification,
+  useNotification,
+  useNotificationsList,
+  useUpdateNotificationState,
 } from './notifications';
+import { ApiProvider } from '../../api/api-context';
+import {
+  type MockTransportOverrides,
+  createMockConnectTransport,
+} from '../../test-utils/createMockConnectTransport';
+
+const makeNotification = (
+  id: string,
+  kind: NotificationKind = NotificationKind.EVENT,
+  state: NotificationState = NotificationState.UNREAD,
+) =>
+  create(NotificationSchema, {
+    id,
+    metadata: { name: id, creationTimestamp: { seconds: 1n, nanos: 0 } },
+    spec: {
+      kind,
+      state,
+      severity: NotificationSeverity.INFO,
+      title: id,
+      type: 'osac.notification.event.test',
+    },
+  });
+
+const makeWrapper = (transport: ReturnType<typeof createMockConnectTransport>) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(
+      ApiProvider,
+      { transport } as React.ComponentProps<typeof ApiProvider>,
+      createElement(QueryClientProvider, { client: queryClient }, children),
+    );
+  return { wrapper, queryClient };
+};
+
+const renderWithTransport = <T>(
+  hook: () => T,
+  fixtures: Parameters<typeof createMockConnectTransport>[0] = {},
+  overrides: MockTransportOverrides = {},
+) => {
+  const transport = createMockConnectTransport(fixtures, overrides);
+  const { wrapper, queryClient } = makeWrapper(transport);
+  return { ...renderHook(hook, { wrapper }), queryClient };
+};
 
 describe('ANNOUNCEMENT_TYPE_BROADCAST', () => {
   it('is the public broadcast type string', () => {
@@ -73,10 +131,20 @@ describe('notificationsListFilter', () => {
 });
 
 describe('UNREAD_INBOX_FILTER', () => {
-  it('matches unread inbox items exactly', () => {
+  it('matches every unread kind except announcements', () => {
     expect(UNREAD_INBOX_FILTER).toBe(
-      `this.spec.kind == ${NotificationKind.EVENT} && this.spec.state == ${NotificationState.UNREAD}`,
+      `this.spec.kind != ${NotificationKind.ANNOUNCEMENT} && this.spec.state == ${NotificationState.UNREAD}`,
     );
+  });
+
+  it('covers every inbox kind and excludes announcements', () => {
+    expect(INBOX_NOTIFICATION_KINDS).toEqual([
+      NotificationKind.EVENT,
+      NotificationKind.QUOTA,
+      NotificationKind.METER,
+      NotificationKind.BILLING,
+    ]);
+    expect(INBOX_NOTIFICATION_KINDS).not.toContain(NotificationKind.ANNOUNCEMENT);
   });
 });
 
@@ -187,5 +255,81 @@ describe('notificationResourcePath', () => {
         ref({ case: 'cluster', value: create(ClusterReferenceSchema, { id: '' }) }),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('notification resource hooks', () => {
+  it('lists notifications with newest-first server ordering', async () => {
+    let request: NotificationsListRequest | undefined;
+    const { result } = renderWithTransport(
+      () => useNotificationsList({ filter: 'this.spec.state == 1', limit: 5 }),
+      {},
+      {
+        onNotificationList: (req) => {
+          request = req;
+          return { items: [], size: 0, total: 0 };
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(request?.order).toBe(NEWEST_FIRST_ORDER);
+    expect(request?.filter).toBe('this.spec.state == 1');
+    expect(request?.limit).toBe(5);
+  });
+
+  it('gets one notification by id', async () => {
+    const notification = makeNotification('n-1');
+    const { result } = renderWithTransport(() => useNotification('n-1'), {
+      notifications: [notification],
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.object?.id).toBe('n-1');
+  });
+
+  it('creates a notification', async () => {
+    const { result } = renderWithTransport(() => useCreateNotification());
+
+    await act(async () => {
+      const response = await result.current.mutateAsync({
+        object: makeNotification('n-new'),
+      });
+      expect(response.object?.id).toBe('n-new');
+    });
+  });
+
+  it('updates only spec.state with an explicit update mask', async () => {
+    let request: NotificationsUpdateRequest | undefined;
+    const { result } = renderWithTransport(
+      () => useUpdateNotificationState(),
+      {},
+      {
+        onNotificationUpdate: (req) => {
+          request = req;
+          return { object: req.object };
+        },
+      },
+    );
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'n-1', state: NotificationState.READ });
+    });
+
+    expect(request?.object?.id).toBe('n-1');
+    expect(request?.object?.spec?.state).toBe(NotificationState.READ);
+    expect(request?.updateMask?.paths).toEqual(['spec.state']);
+  });
+
+  it('deletes a notification by id', async () => {
+    const { result } = renderWithTransport(() => useDeleteNotification(), {
+      notifications: [makeNotification('n-1')],
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'n-1' });
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 });

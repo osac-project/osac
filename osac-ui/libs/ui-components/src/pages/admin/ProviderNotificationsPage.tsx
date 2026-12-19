@@ -9,6 +9,7 @@ import {
   Tabs,
 } from '@patternfly/react-core';
 
+import { NotificationScope } from '@osac/types';
 import BroadcastsPanel from '@osac/ui-components/components/Notification/BroadcastsPanel';
 import InboxTable from '@osac/ui-components/components/Notification/InboxTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
@@ -23,9 +24,7 @@ const ProviderNotificationsPage = () => {
   return (
     <ListPage
       title={t('Notifications')}
-      description={t(
-        'Automate alerts for platform events, or send one-time broadcasts for maintenance.',
-      )}
+      description={t('Review platform notifications and send one-time broadcasts.')}
     >
       <Stack hasGutter>
         <StackItem>
@@ -59,7 +58,9 @@ const ProviderNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {activeTab === 'broadcasts' ? <BroadcastsPanel /> : null}
+              {activeTab === 'broadcasts' ? (
+                <BroadcastsPanel scope={NotificationScope.PLATFORM} />
+              ) : null}
             </TabContentBody>
           </TabContent>
         </StackItem>

@@ -1019,6 +1019,9 @@ export const createMockConnectTransport = (
             if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
               return false;
             }
+            if (!matchesNumber('this\\.spec\\.scope', notification.spec?.scope)) {
+              return false;
+            }
             if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
               return false;
             }

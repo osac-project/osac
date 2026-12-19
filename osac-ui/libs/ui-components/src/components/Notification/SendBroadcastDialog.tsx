@@ -21,16 +21,17 @@ import {
   Notifications,
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
-import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/api/v1/notifications';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
+import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/components/Notification/notifications';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface SendBroadcastDialogProps {
+  scope: NotificationScope;
   onClose: () => void;
   onSent: () => void;
 }
@@ -41,17 +42,18 @@ interface SendBroadcastValues {
   message: string;
 }
 
-const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
+const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const createNotification = useCreateResource(Notifications);
+  const isPlatform = scope === NotificationScope.PLATFORM;
 
   const validationSchema = useMemo(
     () =>
       Yup.object({
-        title: Yup.string().trim().required(t('Title is required')),
+        title: Yup.string().required(t('Title is required')),
         severity: Yup.number().required(t('Severity is required')),
-        message: Yup.string().trim().required(t('Message is required')),
+        message: Yup.string().required(t('Message is required')),
       }),
     [t],
   );
@@ -85,9 +87,9 @@ const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
                   kind: NotificationKind.ANNOUNCEMENT,
                   severity: values.severity,
                   type: ANNOUNCEMENT_TYPE_BROADCAST,
-                  scope: NotificationScope.PLATFORM,
-                  title: values.title.trim(),
-                  description: values.message.trim(),
+                  scope,
+                  title: values.title,
+                  description: values.message,
                 },
               },
             });
@@ -105,7 +107,9 @@ const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
               <Stack hasGutter>
                 <StackItem>
                   <Content component="p">
-                    {t('Send a maintenance or system alert to every persona’s in-console inbox.')}
+                    {isPlatform
+                      ? t('Publish one shared announcement for every tenant console.')
+                      : t('Publish one shared announcement for this tenant console.')}
                   </Content>
                 </StackItem>
                 <StackItem>
@@ -149,7 +153,7 @@ const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
                 isDisabled={!isValid || isSubmitting || createNotification.isPending}
                 isLoading={isSubmitting || createNotification.isPending}
               >
-                {t('Broadcast to all tenants')}
+                {isPlatform ? t('Broadcast to all tenants') : t('Broadcast to this tenant')}
               </Button>
               <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
                 {t('Cancel')}

@@ -389,7 +389,7 @@ var _ = It("records and deletes a same-name unbound replacement Agent", func() {
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseDeleting
 	w.Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "recorded-uid"}
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	mac := "aa:bb:cc:dd:ee:ff"
 	fc.returned.SetStatus(privatev1.BareMetalInstanceStatus_builder{
 		Hardware: privatev1.BareMetalHardware_builder{
@@ -430,7 +430,7 @@ var _ = DescribeTable("keeps an unsafe replacement Agent pending",
 		w := co.Status.Workers[0]
 		w.Phase = workerPhaseDeleting
 		w.Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "recorded-uid"}
-		fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+		fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 		mac := "aa:bb:cc:dd:ee:ff"
 		fc.returned.SetStatus(privatev1.BareMetalInstanceStatus_builder{
 			Hardware: privatev1.BareMetalHardware_builder{

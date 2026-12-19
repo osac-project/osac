@@ -255,7 +255,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-caas'
@@ -379,7 +379,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
       - name: Install Helm
         if: inputs.kind == 'it-fulfillment-service'
@@ -528,7 +528,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
 
       - name: Install Helm
@@ -639,7 +639,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
 
       - name: Install Helm
@@ -787,7 +787,7 @@ jobs:
         with:
           cluster_name: osac-test
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
 
       - name: Set up Helm
@@ -850,7 +850,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
 
       - name: Prepare infrastructure Helm charts
@@ -1136,7 +1136,7 @@ jobs:
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
-          version: v0.31.0
+          version: v0.33.0
           kubectl_version: v1.35.0
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
       - name: Build chart dependencies

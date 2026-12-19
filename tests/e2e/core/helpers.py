@@ -334,6 +334,14 @@ def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
     )
 
 
+def wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
+    """Wait for the CR if known and for Fulfillment to release its references."""
+    if name is not None:
+        wait_for_deletion(k8s=k8s, name=name)
+    # The instance type stays in use until Fulfillment removes the instance record.
+    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
+
+
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:
     """Delete a test InstanceType, tolerating cleanup after an earlier delete."""
     try:

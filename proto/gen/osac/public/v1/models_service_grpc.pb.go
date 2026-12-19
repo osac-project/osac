@@ -69,9 +69,9 @@ type ModelsClient interface {
 	// moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
 	ListLocations(ctx context.Context, in *ModelsListLocationsRequest, opts ...grpc.CallOption) (*ModelsListLocationsResponse, error)
 	// Clusters a model can be placed on: unique sorted names of the
-	// ManagedClusters labelled ai-grid/enabled "true" and ai-grid/role
-	// inference or combined that are Available and Compliant with the ready
-	// Policy (AI_GRID_READY_POLICY). These are the values a placement's
+	// ManagedClusters enabled for AI Grid with role inference or combined,
+	// whose Available condition is True, Unreachable condition is False, and
+	// LabelsReconciled condition is True. These are the values a placement's
 	// `name In [...]` takes.
 	ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error)
 }
@@ -180,9 +180,9 @@ type ModelsServer interface {
 	// moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
 	ListLocations(context.Context, *ModelsListLocationsRequest) (*ModelsListLocationsResponse, error)
 	// Clusters a model can be placed on: unique sorted names of the
-	// ManagedClusters labelled ai-grid/enabled "true" and ai-grid/role
-	// inference or combined that are Available and Compliant with the ready
-	// Policy (AI_GRID_READY_POLICY). These are the values a placement's
+	// ManagedClusters enabled for AI Grid with role inference or combined,
+	// whose Available condition is True, Unreachable condition is False, and
+	// LabelsReconciled condition is True. These are the values a placement's
 	// `name In [...]` takes.
 	ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error)
 	mustEmbedUnimplementedModelsServer()

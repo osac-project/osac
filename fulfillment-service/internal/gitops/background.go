@@ -16,6 +16,10 @@ var ErrNotReady = errors.New("gitops: repository not cloned yet")
 // maxCloneRetry caps the wait between clone attempts.
 const maxCloneRetry = time.Minute
 
+// cloneAttemptTimeout bounds a single attempt so a stalled Git server does
+// not prevent later retries.
+const cloneAttemptTimeout = 30 * time.Second
+
 // BackgroundWriter is a Writer whose repository is cloned in the background,
 // so the process starts, and serves its other APIs, while the Git host is
 // unreachable or the token is wrong. Until a clone succeeds, Head and Commit
@@ -30,11 +34,17 @@ var _ Writer = (*BackgroundWriter)(nil)
 // StartBackgroundWriter calls open until it succeeds or ctx is done, waiting
 // retry after the first failure and doubling the wait up to a minute.
 func StartBackgroundWriter(ctx context.Context, open func(context.Context) (Writer, error), retry time.Duration) *BackgroundWriter {
+	return startBackgroundWriter(ctx, open, retry, cloneAttemptTimeout)
+}
+
+func startBackgroundWriter(ctx context.Context, open func(context.Context) (Writer, error), retry, attemptTimeout time.Duration) *BackgroundWriter {
 	w := &BackgroundWriter{}
 	go func() {
 		wait := retry
 		for {
-			writer, err := open(ctx)
+			attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+			writer, err := open(attemptCtx)
+			cancel()
 			if err == nil {
 				w.mu.Lock()
 				w.writer = writer
@@ -42,7 +52,7 @@ func StartBackgroundWriter(ctx context.Context, open func(context.Context) (Writ
 				slog.Info("git repository cloned")
 				return
 			}
-			slog.Warn("git clone failed; retrying", "error", err, "retry", wait)
+			slog.Warn("git clone failed; retrying", "retry", wait)
 			select {
 			case <-ctx.Done():
 				return

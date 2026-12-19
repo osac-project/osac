@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -47,6 +48,8 @@ type PrivateModelsServer struct {
 	privatev1.UnimplementedModelsServer
 	generic *GenericServer[*privatev1.Model]
 }
+
+const privateModelsListPageSize = 1000
 
 func NewPrivateModelsServer() *PrivateModelsServerBuilder {
 	return &PrivateModelsServerBuilder{}
@@ -113,12 +116,30 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	if order != "" && order != "id" && order != "-id" && order != "metadata.name" && order != "-metadata.name" {
 		return nil, status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, metadata.name, -metadata.name", order)
 	}
-	var response *privatev1.ModelsListResponse
-	allRequest := privatev1.ModelsListRequest_builder{Offset: proto.Int32(0), Filter: proto.String(request.GetFilter())}.Build()
-	if err := s.generic.List(ctx, allRequest, &response); err != nil {
-		return nil, err
+	var items []*privatev1.Model
+	var total int32
+	for offset := int32(0); ; {
+		pageRequest := privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(offset), Limit: proto.Int32(privateModelsListPageSize), Filter: proto.String(request.GetFilter()),
+		}.Build()
+		var page *privatev1.ModelsListResponse
+		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
+			return nil, err
+		}
+		if offset == 0 {
+			total = page.GetTotal()
+		} else if page.GetTotal() != total {
+			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+		}
+		items = append(items, page.GetItems()...)
+		if int64(len(items)) >= int64(total) {
+			break
+		}
+		if page.GetSize() == 0 {
+			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+		}
+		offset += page.GetSize()
 	}
-	items := response.GetItems()
 	slices.SortFunc(items, func(a, b *privatev1.Model) int {
 		if a.GetId() < b.GetId() {
 			return -1
@@ -141,7 +162,7 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 		return nil, status.Error(codes.ResourceExhausted, "model page is too large for an int32 response")
 	}
 	return privatev1.ModelsListResponse_builder{
-		Size: size, Total: response.GetTotal(), Items: items[start:end],
+		Size: size, Total: total, Items: items[start:end],
 	}.Build(), nil
 }
 
@@ -173,6 +194,13 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.ModelsUpdateRequest) (*privatev1.ModelsUpdateResponse, error) {
 	if request.HasUpdateMask() && len(request.GetUpdateMask().GetPaths()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "update_mask must contain at least one path")
+	}
+	if request.HasUpdateMask() {
+		paths, err := normalizePrivateModelUpdateMask(request.GetUpdateMask())
+		if err != nil {
+			return nil, err
+		}
+		request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
 	}
 	var response *privatev1.ModelsUpdateResponse
 	err := s.generic.Update(ctx, request, &response)

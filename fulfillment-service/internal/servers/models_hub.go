@@ -148,6 +148,10 @@ func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersL
 	if hub.GetId() != maasHubID {
 		return nil, status.Errorf(codes.FailedPrecondition, "MaaS Hub WorkloadCluster %q is not the registered MAAS_HUB", maasHubID)
 	}
+	return catalogStatusReaderFromMaaSHub(hub)
+}
+
+func catalogStatusReaderFromMaaSHub(hub *privatev1.WorkloadCluster) (*CatalogStatusReader, error) {
 	observation := hub.GetStatus().GetCatalogApplications()
 	if observation == nil || observation.GetObservedAt() == nil ||
 		time.Since(observation.GetObservedAt().AsTime()) > catalogApplicationsObservationMaxAge {

@@ -204,6 +204,7 @@ func TestBackgroundWriterWaitsForOpenAndPublishesWriter(t *testing.T) {
 
 func TestRepoConfigValidation(t *testing.T) {
 	valid := RepoConfig{URL: "https://example.com/repo.git", Branch: "main", AuthorName: "OSAC", AuthorEmail: "osac@example.com"}
+	testTokenOverHTTP := "fixture-token"
 	tests := []struct {
 		name    string
 		config  RepoConfig
@@ -213,7 +214,7 @@ func TestRepoConfigValidation(t *testing.T) {
 		{name: "missing URL", config: RepoConfig{Branch: "main", AuthorName: "OSAC", AuthorEmail: "osac@example.com"}, wantErr: "URL and branch are required"},
 		{name: "missing author", config: RepoConfig{URL: valid.URL, Branch: valid.Branch}, wantErr: "author name and email are required"},
 		{name: "negative read age", config: RepoConfig{URL: valid.URL, Branch: valid.Branch, AuthorName: valid.AuthorName, AuthorEmail: valid.AuthorEmail, ReadMaxAge: -time.Second}, wantErr: "must not be negative"},
-		{name: "token over HTTP", config: RepoConfig{URL: "http://example.com/repo.git", Branch: "main", AuthorName: "OSAC", AuthorEmail: "osac@example.com", Token: "secret"}, wantErr: "token is sent only over https"},
+		{name: "token over HTTP", config: RepoConfig{URL: "http://example.com/repo.git", Branch: "main", AuthorName: "OSAC", AuthorEmail: "osac@example.com", Token: testTokenOverHTTP}, wantErr: "token is sent only over https"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -244,6 +245,9 @@ func TestRepoWriterLocalRepositoryRoundTrip(t *testing.T) {
 	}
 	if data, err := head.Read("README.md"); err != nil || string(data) != "initial\n" {
 		t.Fatalf("initial file = %q, %v", data, err)
+	}
+	if files, err := head.List("."); err != nil || len(files) != 1 || files[0] != "README.md" {
+		t.Fatalf("root files = %v, %v; want README.md", files, err)
 	}
 	committedRevision, err := writer.Commit(context.Background(), head.Revision(), Change{Put: map[string][]byte{"catalog/model.yaml": []byte("model\n")}, Message: "add model"})
 	if err != nil {

@@ -767,6 +767,12 @@ ifeq ($(KIND_FAKE_CRDS),true)
 	done
 endif
 else
+ifneq ($(filter $(PROFILE),bmaas-ci bmaas-netbox-ci),)
+	# OSAC-8349: refuse to install infra when the stable LVMS by-id path is
+	# missing or points at the OS disk. Drive-letter fallbacks are not allowed
+	# for these profiles.
+	@bash scripts/verify-lvms-disk-id.sh
+endif
 	$(eval OCP_VERSION := $(shell oc get clusterversion version -o jsonpath='{.status.desired.version}' $(OC_QUERY_STDERR) | cut -d. -f1,2 | grep -Eo '^[0-9]+\.[0-9]+' | head -1))
 	@bash -c 'source scripts/lib.sh && \
 		for ns in ansible-aap cert-manager-operator cert-manager openshift-storage metallb-system multicluster-engine openshift-cnv osac-kafka; do \

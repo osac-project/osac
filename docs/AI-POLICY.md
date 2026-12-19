@@ -71,7 +71,11 @@ Every PR must meet the same quality bar:
 
 1. **Passes CI** - all linting, unit tests, integration tests, and end-to-end tests pass. QE-driven feature testing adds an additional layer of intent and side-effect validation.
 2. **Follows conventions** - naming, patterns, and architecture documented in AGENTS.md and its referenced project documentation
-3. **Has meaningful test coverage** - add or extend behavior and regression tests where needed, reusing existing suites; trivial configuration or documentation edits do not automatically require new tests
+3. **Has meaningful test coverage** - add or extend behavior and regression
+   tests where needed, reusing existing suites. Apply the
+   [test reuse guidance](INTEGRATION-TESTING.md#reuse-existing-tests) when
+   reviewing new coverage in the PR diff. Trivial configuration or
+   documentation edits do not automatically require new tests.
 4. **Is reviewable** - reasonable PR size, clear commit messages, focused scope
 
 ### Additional expectations for AI-assisted contributions

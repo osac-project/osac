@@ -329,6 +329,12 @@
               "description": "Maximum wait for each BGP session to become Established.",
               "default": 900
             },
+            "pathTimeoutSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Wait for the underlay path to each peer (route and neighbour entry) before the session wait. A missing path is logged; the session wait still decides the install. 0 disables the check.",
+              "default": 300
+            },
             "bfdProfile": {
               "type": "string",
               "description": "Optional FRR-K8s BFD profile name; empty disables BFD. Applied to every EVPN uplink peer and requires single-hop BFD to come up.",
@@ -362,6 +368,17 @@
             "properties": {
               "activeActive": {"const": true},
               "activeBackup": {"const": true}
+            }
+          }
+        },
+        "diagnostics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verbose": {
+              "type": "boolean",
+              "description": "Include node names, addresses and full resource dumps in the configure-EVPN hook's failure diagnostics.",
+              "default": false
             }
           }
         },

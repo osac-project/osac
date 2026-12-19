@@ -175,6 +175,10 @@ evpn:
     # Fail the install when sessions are not Established within the timeout.
     waitForEstablished: true
     timeoutSeconds: 900
+    # Wait this long for the underlay path to a peer (route and neighbour
+    # entry) before the session wait. A missing path is logged; the session
+    # wait still decides the install. 0 disables the check.
+    pathTimeoutSeconds: 300
     # Optional FRR-K8s BFD profile name; empty disables BFD. The profile is
     # attached to every EVPN uplink peer. Underlay peers are directly connected,
     # so BFD runs single-hop. With waitForEstablished, the install hook also
@@ -183,6 +187,11 @@ evpn:
     bfdReceiveInterval: 300
     bfdTransmitInterval: 300
     bfdDetectMultiplier: 3
+  diagnostics:
+    # Include node names, addresses and full resource dumps in the configure-EVPN
+    # hook's failure diagnostics. Off by default: the hook log is published with
+    # the installation artifacts.
+    verbose: false
   # [REQUIRED when enabled] One entry per node that runs VMs.
   # nodes:
   #   - name: worker-0            # Kubernetes node name

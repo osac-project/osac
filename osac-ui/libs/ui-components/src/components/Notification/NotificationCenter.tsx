@@ -1,24 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
-  Badge,
   Button,
-  Content,
   EmptyState,
   EmptyStateBody,
-  Icon,
+  Flex,
   Label,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
+  NotificationDrawer,
+  NotificationDrawerBody,
+  NotificationDrawerGroup,
+  NotificationDrawerGroupList,
+  NotificationDrawerHeader,
+  NotificationDrawerList,
+  NotificationDrawerListItem,
+  NotificationDrawerListItemBody,
+  NotificationDrawerListItemHeader,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
 import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
-import TimesIcon from '@patternfly/react-icons/dist/esm/icons/times-icon';
 
 import {
   type Notification,
@@ -30,36 +35,51 @@ import {
 import {
   useDeleteResource,
   useListAllResources,
+  useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import { notificationResourcePath } from '@osac/ui-components/api/v1/notifications';
-import { severityPresentation } from '@osac/ui-components/components/Notification/severity';
+import {
+  NEWEST_FIRST_ORDER,
+  isInboxKind,
+  notificationResourcePath,
+  notificationStateUpdate,
+  notificationsListFilter,
+  notificationsPathForRole,
+} from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import QuotaActionsMenu, {
-  type QuotaAction,
-} from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import ResourceActionsMenu, {
+  type ResourceAction,
+} from '@osac/ui-components/components/Resource/ResourceActionsMenu';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import NotificationDetailModal, {
-  canDismiss,
-  canDismissAnnouncement,
-} from './NotificationDetailModal';
-import { SEVERITY_ICON } from './severityIcon';
-import { sortNewestFirst } from './sort';
+import NotificationDetailModal, { canDismiss } from './NotificationDetailModal';
 import { timeAgo } from './timeAgo';
 import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
-
-import './NotificationCenter.css';
 
 const SECTION_LIMIT = 10;
 
 interface NotificationCenterProps {
   onClose: () => void;
 }
+
+const severityVariant = (
+  severity: NotificationSeverity,
+): 'danger' | 'warning' | 'info' | 'custom' => {
+  switch (severity) {
+    case NotificationSeverity.CRITICAL:
+      return 'danger';
+    case NotificationSeverity.WARNING:
+      return 'warning';
+    case NotificationSeverity.INFO:
+      return 'info';
+    default:
+      return 'custom';
+  }
+};
 
 const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   const { t } = useTranslation();
@@ -71,6 +91,8 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   const [clearAllOpen, setClearAllOpen] = useState(false);
   const [clearAllPending, setClearAllPending] = useState(false);
   const [clearAllError, setClearAllError] = useState<string>();
+  const [criticalExpanded, setCriticalExpanded] = useState(true);
+  const [otherExpanded, setOtherExpanded] = useState(true);
   const {
     unreadCount,
     isOpen: markAllOpen,
@@ -81,76 +103,59 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     confirm: markAllAsRead,
   } = useMarkAllAsRead();
 
-  const panelRef = useRef<HTMLElement>(null);
-
-  const { data, isLoading, isPlaceholderData, error } = useListAllResources(Notifications);
+  const criticalFilter = notificationsListFilter({
+    severity: [NotificationSeverity.CRITICAL],
+  });
+  const otherFilter = notificationsListFilter({
+    severity: [
+      NotificationSeverity.UNSPECIFIED,
+      NotificationSeverity.INFO,
+      NotificationSeverity.WARNING,
+    ],
+  });
+  const criticalQuery = useListResource(Notifications, {
+    filter: criticalFilter,
+    order: NEWEST_FIRST_ORDER,
+    limit: SECTION_LIMIT,
+  });
+  const otherQuery = useListResource(Notifications, {
+    filter: otherFilter,
+    order: NEWEST_FIRST_ORDER,
+    limit: SECTION_LIMIT,
+  });
   const allVisibleQuery = useListAllResources(Notifications, undefined, { enabled: false });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
-  const notifications = useMemo(() => sortNewestFirst(data?.items ?? []), [data?.items]);
-  const criticalAll = notifications.filter(
-    (notification) => notification.spec?.severity === NotificationSeverity.CRITICAL,
-  );
-  const otherAll = notifications.filter(
-    (notification) => notification.spec?.severity !== NotificationSeverity.CRITICAL,
-  );
-  const critical = criticalAll.slice(0, SECTION_LIMIT);
-  const other = otherAll.slice(0, SECTION_LIMIT);
-  const truncated = criticalAll.length > SECTION_LIMIT || otherAll.length > SECTION_LIMIT;
-  const allPath = role === 'admin' ? '/admin/notifications' : '/notifications';
+  const critical = criticalQuery.data?.items ?? [];
+  const other = otherQuery.data?.items ?? [];
+  const criticalTotal = criticalQuery.data?.total ?? 0;
+  const otherTotal = otherQuery.data?.total ?? 0;
+  const total = criticalTotal + otherTotal;
+  const allPath = notificationsPathForRole(role);
   const hasOpenOverlay =
     detailTarget !== undefined || dismissTarget !== undefined || markAllOpen || clearAllOpen;
 
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    panel?.focus();
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !hasOpenOverlay) {
         onClose();
-        return;
-      }
-      if (event.key !== 'Tab' || !panel) {
-        return;
-      }
-      // Minimal focus trap: keep Tab cycling inside the panel.
-      const focusable = panel.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      );
-      if (focusable.length === 0) {
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      previouslyFocused?.focus?.();
-    };
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [hasOpenOverlay, onClose]);
 
   const viewAll = () => {
     onClose();
-    navigate(allPath);
+    if (allPath) {
+      navigate(allPath);
+    }
   };
 
   const setNotificationState = (notification: Notification, state: NotificationState) => {
     updateResource
-      .mutateAsync({
-        object: { id: notification.id, spec: { state } },
-        updateMask: { paths: ['spec.state'] },
-      })
+      .mutateAsync(notificationStateUpdate({ id: notification.id, state }))
       .catch((updateError: unknown) => {
         addToast({
           title: t('Failed to update the notification'),
@@ -161,26 +166,41 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   };
 
   const onItemClick = (notification: Notification) => {
-    if (
-      notification.spec?.kind === NotificationKind.EVENT &&
-      notification.spec?.state === NotificationState.UNREAD
-    ) {
+    const isUnread =
+      isInboxKind(notification.spec?.kind) && notification.spec?.state === NotificationState.UNREAD;
+    if (isUnread) {
       setNotificationState(notification, NotificationState.READ);
+      setDetailTarget({
+        ...notification,
+        spec: notification.spec
+          ? { ...notification.spec, state: NotificationState.READ }
+          : undefined,
+      });
+      return;
     }
     setDetailTarget(notification);
   };
+
+  const keptAnnouncementsText = (kept: number) =>
+    kept === 1
+      ? t('{{kept}} announcement you cannot dismiss was kept.', { kept })
+      : t('{{kept}} announcements you cannot dismiss were kept.', { kept });
 
   const clearAll = async () => {
     setClearAllPending(true);
     setClearAllError(undefined);
     try {
       const result = await allVisibleQuery.refetch();
-      const items = result.data?.items ?? [];
-      const manageable = items.filter(
-        (notification) =>
-          notification.spec?.kind !== NotificationKind.ANNOUNCEMENT ||
-          canDismissAnnouncement(role, notification.spec?.scope),
-      );
+      if (result.error) {
+        setClearAllError(getErrorMessage(result.error));
+        return;
+      }
+      if (!result.data) {
+        setClearAllError(t('Failed to load notifications'));
+        return;
+      }
+      const items = result.data.items;
+      const manageable = items.filter((notification) => canDismiss(notification, role));
       const skipped = items.length - manageable.length;
       const results = await Promise.allSettled(
         manageable.map((notification) => deleteResource.mutateAsync({ id: notification.id })),
@@ -191,14 +211,13 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       if (failures.length === 0) {
         addToast({
           variant: 'success',
-          title: t('Dismissed {{count}} notifications', { count: manageable.length }),
-          ...(skipped > 0
-            ? {
-                description: t('{{count}} announcements you cannot dismiss were kept.', {
-                  count: skipped,
+          title:
+            manageable.length === 1
+              ? t('Dismissed 1 notification')
+              : t('Dismissed {{dismissed}} notifications', {
+                  dismissed: manageable.length,
                 }),
-              }
-            : {}),
+          ...(skipped > 0 ? { description: keptAnnouncementsText(skipped) } : {}),
         });
       } else {
         addToast({
@@ -209,7 +228,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
           }),
           description:
             skipped > 0
-              ? `${getErrorMessage(failures[0].reason)} ${t('{{count}} announcements you cannot dismiss were kept.', { count: skipped })}`
+              ? `${getErrorMessage(failures[0].reason)} ${keptAnnouncementsText(skipped)}`
               : getErrorMessage(failures[0].reason),
         });
       }
@@ -221,7 +240,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     }
   };
 
-  const kebabActions: QuotaAction[] = [];
+  const kebabActions: ResourceAction[] = [];
   if (unreadCount > 0) {
     kebabActions.push({
       label: t('Mark all as read'),
@@ -237,13 +256,11 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   const renderItem = (notification: Notification) => {
     const spec = notification.spec;
     const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
-    const presentation = severityPresentation[severity];
-    const SeverityIcon = SEVERITY_ICON[severity];
-    const isInbox = spec?.kind === NotificationKind.EVENT;
+    const isInbox = isInboxKind(spec?.kind);
     const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
     const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
     const resourcePath = notificationResourcePath(spec?.object);
-    const actions: QuotaAction[] = [];
+    const actions: ResourceAction[] = [];
     if (isInbox) {
       actions.push(
         isUnread
@@ -265,129 +282,130 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       });
     }
     return (
-      <div key={notification.id} className="notification-center-item">
-        <Icon status={presentation.iconStatus} isInline>
-          <SeverityIcon aria-hidden />
-        </Icon>
-        <span className="notification-center-item-body">
-          {isUnread ? <span className="notification-center-sr-only">{t('Unread')}</span> : null}
-          <Button variant="link" isInline onClick={() => onItemClick(notification)}>
-            {isUnread ? <strong>{spec?.title}</strong> : spec?.title}
-          </Button>
-          {spec?.description ? (
-            <span className="notification-center-item-description">{spec.description}</span>
+      <NotificationDrawerListItem
+        key={notification.id}
+        variant={severityVariant(severity)}
+        isRead={!isUnread}
+        readStateScreenReaderText={isUnread ? t('Unread') : t('Read')}
+        onClick={() => onItemClick(notification)}
+      >
+        <NotificationDrawerListItemHeader
+          title={spec?.title ?? t('Notification')}
+          variant={severityVariant(severity)}
+        >
+          {actions.length > 0 ? (
+            <div
+              role="presentation"
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <ResourceActionsMenu
+                ariaLabel={t('Actions for {{title}}', {
+                  title: spec?.title ?? t('Notification'),
+                })}
+                actions={actions}
+              />
+            </div>
           ) : null}
-          <span className="notification-center-item-meta">
-            <span>{timeAgo(notification.metadata?.creationTimestamp, new Date(), t)}</span>
-            {isAnnouncement ? (
-              <Label color="purple" isCompact>
-                {t('Announcement')}
-              </Label>
+        </NotificationDrawerListItemHeader>
+        <NotificationDrawerListItemBody
+          timestamp={timeAgo(notification.metadata?.creationTimestamp, new Date(), t)}
+        >
+          <Stack hasGutter>
+            {spec?.description ? <StackItem>{spec.description}</StackItem> : null}
+            {isAnnouncement || resourcePath ? (
+              <StackItem>
+                <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
+                  {isAnnouncement ? (
+                    <Label color="purple" isCompact>
+                      {t('Announcement')}
+                    </Label>
+                  ) : null}
+                  {resourcePath ? (
+                    <Button
+                      variant="link"
+                      isInline
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onClose();
+                        navigate(resourcePath);
+                      }}
+                    >
+                      {t('Open')}
+                    </Button>
+                  ) : null}
+                </Flex>
+              </StackItem>
             ) : null}
-            {resourcePath ? (
-              <Button
-                variant="link"
-                isInline
-                onClick={() => {
-                  onClose();
-                  navigate(resourcePath);
-                }}
-              >
-                {t('Open')}
-              </Button>
-            ) : null}
-          </span>
-        </span>
-        {isUnread ? <span className="notification-center-unread-dot" aria-hidden="true" /> : null}
-        <QuotaActionsMenu
-          ariaLabel={t('Actions for {{title}}', {
-            title: spec?.title ?? t('Notification'),
-          })}
-          actions={actions}
-        />
-      </div>
+          </Stack>
+        </NotificationDrawerListItemBody>
+      </NotificationDrawerListItem>
     );
   };
 
-  const renderSection = (title: string, items: Notification[], total: number, danger: boolean) => {
-    if (items.length === 0) {
-      return null;
-    }
-    return (
-      <section aria-label={title}>
-        <div className="notification-center-section-header">
-          <Content component="h3">{title}</Content>
-          <Badge color={danger ? 'red' : 'blue'}>{total}</Badge>
-        </div>
-        {items.map(renderItem)}
-      </section>
-    );
-  };
+  const isLoading =
+    criticalQuery.isLoading ||
+    otherQuery.isLoading ||
+    criticalQuery.isPlaceholderData ||
+    otherQuery.isPlaceholderData;
+  const error = criticalQuery.error ?? otherQuery.error;
 
   return (
     <>
-      {createPortal(
-        <>
-          <div className="notification-center-backdrop" aria-hidden="true" onClick={onClose} />
-          <aside
-            ref={panelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('Notifications')}
-            className="notification-center-panel"
-            tabIndex={-1}
-          >
-            <header className="notification-center-header">
-              <div>
-                <Content component="h2">{t('Notifications')}</Content>
-                <span className="notification-center-subtitle">
-                  {t('{{count}} unread', { count: unreadCount })}
-                </span>
-              </div>
-              <div className="notification-center-header-actions">
-                <QuotaActionsMenu ariaLabel={t('Notification actions')} actions={kebabActions} />
-                <Button
-                  variant="plain"
-                  icon={<TimesIcon />}
-                  aria-label={t('Close')}
-                  onClick={onClose}
-                />
-              </div>
-            </header>
-            <div className="notification-center-subheader">
-              <Button variant="link" isInline onClick={viewAll}>
-                {t('View all notifications')}
-              </Button>
-            </div>
-            <ListPageBody isLoading={isLoading || isPlaceholderData} error={error} mode="inline">
-              <div className="notification-center-scroll">
-                {notifications.length === 0 ? (
-                  <EmptyState
-                    icon={InboxIcon}
-                    titleText={t('No notifications yet')}
-                    headingLevel="h3"
-                  >
-                    <EmptyStateBody>{t('You are all caught up.')}</EmptyStateBody>
-                  </EmptyState>
-                ) : (
-                  <>
-                    {renderSection(t('Critical'), critical, criticalAll.length, true)}
-                    {renderSection(t('Other alerts'), other, otherAll.length, false)}
-                    {truncated ? (
-                      <div className="notification-center-subheader">
-                        <Button variant="link" isInline onClick={viewAll}>
-                          {t('View all notifications')}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            </ListPageBody>
-          </aside>
-        </>,
-        document.body,
-      )}
+      <NotificationDrawer>
+        <NotificationDrawerHeader
+          count={unreadCount}
+          onClose={onClose}
+          closeButtonAriaLabel={t('Close')}
+        >
+          <ResourceActionsMenu ariaLabel={t('Notification actions')} actions={kebabActions} />
+        </NotificationDrawerHeader>
+        <NotificationDrawerBody>
+          <ListPageBody isLoading={isLoading} error={error} mode="inline">
+            {total === 0 ? (
+              <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h3">
+                <EmptyStateBody>{t('You are all caught up.')}</EmptyStateBody>
+              </EmptyState>
+            ) : (
+              <>
+                <NotificationDrawerGroupList>
+                  {criticalTotal > 0 ? (
+                    <NotificationDrawerGroup
+                      title={t('Critical')}
+                      count={criticalTotal}
+                      isExpanded={criticalExpanded}
+                      onExpand={(_event, expanded) => setCriticalExpanded(expanded)}
+                      headingLevel="h2"
+                    >
+                      <NotificationDrawerList aria-label={t('Critical notifications')}>
+                        {critical.map(renderItem)}
+                      </NotificationDrawerList>
+                    </NotificationDrawerGroup>
+                  ) : null}
+                  {otherTotal > 0 ? (
+                    <NotificationDrawerGroup
+                      title={t('Other alerts')}
+                      count={otherTotal}
+                      isExpanded={otherExpanded}
+                      onExpand={(_event, expanded) => setOtherExpanded(expanded)}
+                      headingLevel="h2"
+                    >
+                      <NotificationDrawerList aria-label={t('Other notifications')}>
+                        {other.map(renderItem)}
+                      </NotificationDrawerList>
+                    </NotificationDrawerGroup>
+                  ) : null}
+                </NotificationDrawerGroupList>
+                <Flex justifyContent={{ default: 'justifyContentCenter' }}>
+                  <Button variant="link" isInline onClick={viewAll}>
+                    {t('View all notifications')}
+                  </Button>
+                </Flex>
+              </>
+            )}
+          </ListPageBody>
+        </NotificationDrawerBody>
+      </NotificationDrawer>
       {detailTarget ? (
         <NotificationDetailModal
           notification={detailTarget}

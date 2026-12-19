@@ -91,8 +91,8 @@ importers:
         specifier: 0.14.0-beta.1
         version: 0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)
       '@perses-dev/pie-chart-plugin':
-        specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        specifier: 0.16.0-beta.4
+        version: 0.16.0-beta.4(4b1f66c029f5111523eae07439b6856a)
       '@perses-dev/plugin-system':
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
@@ -1294,15 +1294,15 @@ packages:
       react-dom: ^18.3.0 || ^19.0.0
       use-resize-observer: ^10.0.0
 
-  '@perses-dev/pie-chart-plugin@0.16.0-beta.1':
-    resolution: {integrity: sha512-f46UMgKHlcWRX5dlATnnPyp1uW3Qqq3YyP51BQe27ZK/PHH4xi/DTzZFQ9LFyNDahGrXrnIRpJvUlDTGwZAf/w==}
+  '@perses-dev/pie-chart-plugin@0.16.0-beta.4':
+    resolution: {integrity: sha512-HZfnFdTH0HXTd36D42gGS0xWTbDL3mL5BeePaG4JDGTyyeng3sKxZ5O35E2RJsC+vlgfBMq5Mq4gNQHupASWyA==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/components': ^0.56.0-beta.5
+      '@perses-dev/plugin-system': ^0.56.0-beta.5
+      '@perses-dev/spec': ^0.4.0-beta.2
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
       echarts: 6.1.0
@@ -4501,7 +4501,7 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/pie-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/pie-chart-plugin@0.16.0-beta.4(4b1f66c029f5111523eae07439b6856a)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)

@@ -1827,6 +1827,21 @@ def wait_for_tenant_deletion(*, k8s: K8sClient, name: str) -> None:
     )
 
 
+def wait_for_namespace_deletion(*, k8s: K8sClient, name: str) -> None:
+    # Bounded wait: gone only on an exact NotFound; a failed read is retried,
+    # never taken as deleted (see K8sClient.is_absent).
+    poll_until(
+        fn=lambda: k8s.is_absent(resource="namespace", name=name),
+        until=lambda v: v is True,
+        retries=60,
+        delay=5,
+        description=f"Namespace {name} deletion",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.NAMESPACE,
+        resource_id=name,
+    )
+
+
 # CaaS cluster storage helpers
 
 
@@ -1922,6 +1937,10 @@ def wait_for_secrets_removed(*, k8s: K8sClient, tenant_name: str, namespace: str
         until=lambda v: v == 0,
         retries=120,
         delay=5,
+        # count_secrets_by_tenant raises on a failed listing, so a transient
+        # kubectl hiccup must be retried; only a successful empty list ends
+        # the wait, and a persistent failure still surfaces at timeout.
+        retry_on_error=True,
         description=f"Secrets for tenant {tenant_name} in {namespace} removed",
         resource_kind=WaitResourceKind.NAMESPACE,
         resource_id=namespace,

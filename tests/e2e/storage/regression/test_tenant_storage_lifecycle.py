@@ -12,13 +12,22 @@ from __future__ import annotations
 import logging
 from uuid import uuid4
 
-from tests.e2e.core.helpers import wait_for_tenant_condition, wait_for_tenant_cr, wait_for_tenant_deletion
+import pytest
+
+from tests.e2e.core.helpers import (
+    wait_for_namespace_deletion,
+    wait_for_tenant_condition,
+    wait_for_tenant_cr,
+    wait_for_tenant_deletion,
+)
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.storage.conftest import NAMESPACE_MANIFEST, TENANT_MANIFEST
 
 logger = logging.getLogger(__name__)
+
+pytestmark = pytest.mark.regression
 
 
 def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_namespace: str) -> None:
@@ -31,41 +40,56 @@ def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_name
     tenant_name: str = f"test-storage-{uuid4().hex[:8]}"
     namespace: str = k8s_hub_client.namespace
 
-    k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
-    k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=namespace))
-
+    provisioning_error: Exception | None = None
+    namespace_created: bool = False
+    tenant_created: bool = False
     try:
+        k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
+        namespace_created = True
+        k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=namespace))
+        tenant_created = True
         _verify_provisioning(
             k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
         )
+    except Exception as exc:
+        provisioning_error = exc
+        raise
     finally:
-        # Each teardown step is wrapped individually so that a failure in one
-        # step does not prevent subsequent cleanup from running.  Assertion
-        # errors from verification are collected and re-raised after all
-        # cleanup completes so they can fail the test.
-        teardown_assertion_error: AssertionError | None = None
+        cleanup_errors: list[Exception] = []
 
-        try:
-            _trigger_teardown(k8s=k8s_hub_client, tenant_name=tenant_name)
-        except Exception:
-            logger.warning("Tenant teardown trigger failed for %s", tenant_name, exc_info=True)
+        if tenant_created:
+            try:
+                _trigger_teardown(k8s=k8s_hub_client, tenant_name=tenant_name)
+            except Exception:
+                logger.warning("Tenant teardown trigger failed for %s", tenant_name, exc_info=True)
 
-        try:
-            _verify_teardown(
-                k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
-            )
-        except AssertionError as exc:
-            teardown_assertion_error = exc
-        except Exception:
-            logger.warning("Tenant teardown verification failed for %s", tenant_name, exc_info=True)
+            try:
+                _verify_teardown(
+                    k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
+                )
+            except Exception as exc:
+                cleanup_errors.append(exc)
 
-        try:
-            k8s_hub_client.delete(resource="namespace", name=tenant_name, wait=False)
-        except Exception:
-            logger.warning("Namespace cleanup failed for %s", tenant_name, exc_info=True)
+        if namespace_created:
+            try:
+                k8s_hub_client.delete(resource="namespace", name=tenant_name, wait=False)
+            except Exception:
+                logger.warning("Namespace deletion failed to trigger for %s", tenant_name, exc_info=True)
 
-        if teardown_assertion_error is not None:
-            raise teardown_assertion_error
+            # Deletion is verified with a bounded wait: an unconfirmed delete
+            # is a cleanup failure, not a passed test.
+            try:
+                wait_for_namespace_deletion(k8s=k8s_hub_client, name=tenant_name)
+            except Exception as exc:
+                cleanup_errors.append(exc)
+
+        if cleanup_errors:
+            if provisioning_error is None:
+                for error in cleanup_errors[1:]:
+                    logger.error("Additional cleanup failure for %s", tenant_name, exc_info=error)
+                raise cleanup_errors[0]
+            for error in cleanup_errors:
+                logger.error("Cleanup failed for %s (provisioning error takes precedence)", tenant_name, exc_info=error)
 
 
 def _verify_provisioning(*, k8s: K8sClient, tenant_name: str, storage_config_namespace: str) -> None:

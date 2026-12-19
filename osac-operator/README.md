@@ -118,6 +118,20 @@ defaults):
   `{prefix}-install-cluster-csi`). The template must exist in AAP before the
   job is enabled; otherwise every launch fails and `CSIDriverReady` reports it.
 
+**Tenant storage-dispatch CSI driver install** (optional):
+
+- `OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED` — when `true`, the storage controller
+  passes `csi_driver_install_enabled` to the Tenant storage-dispatch AAP jobs
+  (`{prefix}-create-tenant-storage-backend` and
+  `{prefix}-create-tenant-cluster-storage`, Tenant payloads only), so their
+  `csi_driver_install` role Helm-installs the OSAC CSI driver on the hub
+  during tenant onboarding (default: `false`). The Helm value
+  `vmaasCsiDriverInstall.enabled` sets it. The ClusterOrder/CaaS dispatch path
+  never receives the flag. The job also needs the operator's
+  `OSAC_FULFILLMENT_ENDPOINT` / `OSAC_FULFILLMENT_ISSUER_URL` (set from the
+  `fulfillment.configMap` in the installer), which it forwards to the role as
+  `osac_job_vars.fulfillment_endpoint` / `fulfillment_issuer_url`.
+
 Networking controllers launch one job template per network manager task:
 `{prefix}-{task with dashes}` (e.g. `osac-create-subnet`,
 `osac-apply-network-attachment`), all running the generic playbook

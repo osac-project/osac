@@ -342,9 +342,10 @@ CIO-managed Gateway API) instead of the bundled Envoy, and runs the
 ingress-facing sanity selection through it: the JWT auth chain (including
 the invalid-token rejection), the API contract, and the self-subject
 access review -- the tests whose traffic crosses the gateway, about three
-minutes on top of the cluster install. It runs for ingress changes (the
-`gatewayapi-ingress` filter of `ci-filters.yml`) like the Netris suites
-run for networking changes: it counts in the `E2E` check and runs in the
-merge queue; any other change does not run it. `/test gatewayapi` starts
+minutes on top of the cluster install. It runs when the change matches a
+path in the `gatewayapi-ingress` filter of `ci-filters.yml`, like the
+Netris suites run for networking changes: it counts in the `E2E` check
+and runs in the merge queue; a change that matches no path in the filter
+does not run it. `/test gatewayapi` starts
 it by hand. It reuses the VMaaS full-install machinery (osac-test-infra)
 with its `ingress-driver` and `test-paths` inputs.

@@ -1,3 +1,6 @@
+import { type MessageInitShape } from '@bufbuild/protobuf';
+import type { UseQueryOptions } from '@tanstack/react-query';
+
 import {
   type Notification,
   NotificationKind,
@@ -5,11 +8,36 @@ import {
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
+  Notifications,
+  type NotificationsGetResponse,
+  NotificationsListRequestSchema,
+  type NotificationsListResponse,
+  NotificationsUpdateRequestSchema,
 } from '@osac/types';
 
-import { type CelFilter, cel } from '../cel';
+import { type CelFilter, cel } from '../../api/cel';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useGetResource,
+  useListResource,
+  useUpdateResource,
+} from '../../api/use-resource';
+import { EXTERNAL_IPS_LIST_PATH } from '../ExternalIp/CreatePage/values';
+import { SUBNETS_LIST_PATH, virtualNetworkDetailsPath } from '../networking/subnet-list-utils';
 
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
+
+/** Newest-first ordering supported by the notifications List RPC. */
+export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
+
+/** Kinds that appear in a user's inbox. Announcements are banners, not inbox rows. */
+export const INBOX_NOTIFICATION_KINDS = [
+  NotificationKind.EVENT,
+  NotificationKind.QUOTA,
+  NotificationKind.METER,
+  NotificationKind.BILLING,
+] as const;
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
@@ -18,12 +46,65 @@ type NotificationsListFilterCriteria = {
   search?: string;
 };
 
+type NotificationsListOptions = Omit<
+  UseQueryOptions<NotificationsListResponse, unknown, NotificationsListResponse>,
+  'queryFn' | 'queryKey' | 'select' | 'placeholderData'
+>;
+
+type NotificationOptions = Omit<
+  UseQueryOptions<NotificationsGetResponse, unknown, NotificationsGetResponse>,
+  'queryFn' | 'queryKey' | 'select' | 'placeholderData'
+>;
+
+export type NotificationStateUpdate = {
+  id: string;
+  state: NotificationState;
+};
+
+/** Builds a state-only update. The server rejects changes to other spec fields. */
+export const notificationStateUpdate = ({
+  id,
+  state,
+}: NotificationStateUpdate): MessageInitShape<typeof NotificationsUpdateRequestSchema> => ({
+  object: { id, spec: { state } },
+  updateMask: { paths: ['spec.state'] },
+});
+
+/**
+ * Lists notifications with server-side newest-first ordering. Callers can
+ * override the order, filter, or page through the request.
+ */
+export const useNotificationsList = (
+  request: MessageInitShape<typeof NotificationsListRequestSchema> = {},
+  options: NotificationsListOptions = {},
+) => useListResource(Notifications, { order: NEWEST_FIRST_ORDER, ...request }, options);
+
+export const useNotification = (id: string, options: NotificationOptions = {}) =>
+  useGetResource(Notifications, { id }, { enabled: Boolean(id), ...options });
+
+export const useCreateNotification = () => useCreateResource(Notifications);
+
+export const useUpdateNotification = () => useUpdateResource(Notifications);
+
+export const useDeleteNotification = () => useDeleteResource(Notifications);
+
+/** Updates only `spec.state`, which is the sole mutable inbox field. */
+export const useUpdateNotificationState = () => {
+  const mutation = useUpdateResource(Notifications);
+  return {
+    ...mutation,
+    mutate: (update: NotificationStateUpdate, options?: Parameters<typeof mutation.mutate>[1]) =>
+      mutation.mutate(notificationStateUpdate(update), options),
+    mutateAsync: (
+      update: NotificationStateUpdate,
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync(notificationStateUpdate(update), options),
+  };
+};
+
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
  * undefined when no criteria are given (the server default filter applies).
- * The list endpoint ignores the `order` request field and pages by internal
- * id (uuid v7, i.e. creation order ascending); callers that want newest-first
- * sort client-side instead.
  */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
@@ -60,7 +141,7 @@ export const notificationsListFilter = (
 // By construction the predicate below is always defined, so the cast is safe.
 export const UNREAD_INBOX_FILTER: string = cel<Notification>((filter) =>
   filter.and(
-    filter.field('spec.kind').equals(NotificationKind.EVENT),
+    filter.field('spec.kind').notEquals(NotificationKind.ANNOUNCEMENT),
     filter.field('spec.state').equals(NotificationState.UNREAD),
   ),
 ) as CelFilter<Notification>;
@@ -96,14 +177,12 @@ export const notificationResourcePath = (
       return object.value.id ? `/bare-metal/${encodeURIComponent(object.value.id)}` : undefined;
     case 'subnet':
       return object.value.id
-        ? `/networking/subnets/${encodeURIComponent(object.value.id)}`
+        ? `${SUBNETS_LIST_PATH}/${encodeURIComponent(object.value.id)}`
         : undefined;
     case 'virtualNetwork':
-      return object.value.id
-        ? `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`
-        : undefined;
+      return object.value.id ? virtualNetworkDetailsPath(object.value.id) : undefined;
     case 'externalIp':
-      return '/networking/external-ips';
+      return EXTERNAL_IPS_LIST_PATH;
     default:
       return undefined;
   }

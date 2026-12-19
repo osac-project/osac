@@ -30,6 +30,7 @@ type ListRequest[O Object] struct {
 	limit               int32
 	offset              int32
 	limitSet            bool
+	order               string
 	orderByIDDescending bool
 }
 
@@ -59,6 +60,49 @@ func (r *ListRequest[O]) SetOrderByIDDescending(value bool) *ListRequest[O] {
 	return r
 }
 
+// SetOrder sets the ordering of the result. Supported fields are id and
+// metadata.creation_timestamp, with an optional asc or desc direction.
+func (r *ListRequest[O]) SetOrder(value string) *ListRequest[O] {
+	r.order = value
+	return r
+}
+
+type listOrder struct {
+	column    string
+	direction string
+}
+
+func parseListOrder(value string) (listOrder, error) {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return listOrder{column: "id", direction: "asc"}, nil
+	}
+	if len(fields) > 2 {
+		return listOrder{}, fmt.Errorf("invalid order %q", value)
+	}
+
+	columns := map[string]string{
+		"id":                          "id",
+		"metadata.creation_timestamp": "creation_timestamp",
+	}
+	column, ok := columns[strings.ToLower(fields[0])]
+	if !ok {
+		return listOrder{}, fmt.Errorf("unsupported order field %q", fields[0])
+	}
+
+	direction := "asc"
+	if len(fields) == 2 {
+		switch strings.ToLower(fields[1]) {
+		case "asc":
+			direction = "asc"
+		case "desc":
+			direction = "desc"
+		default:
+			return listOrder{}, fmt.Errorf("unsupported order direction %q", fields[1])
+		}
+	}
+	return listOrder{column: column, direction: direction}, nil
+}
 // Do executes the list operation and returns the response.
 func (r *ListRequest[O]) Do(ctx context.Context) (response *ListResponse[O], err error) {
 	r.tx, err = database.TxFromContext(ctx)
@@ -77,6 +121,18 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			Reason: fmt.Sprintf("limit must be a non-negative integer, but it is %d", r.limit),
 		}
 		return
+	}
+
+	order := listOrder{column: "id", direction: "asc"}
+	if r.order != "" {
+		var orderErr error
+		order, orderErr = parseListOrder(r.order)
+		if orderErr != nil {
+			err = &ErrValidation{Reason: orderErr.Error()}
+			return
+		}
+	} else if r.orderByIDDescending {
+		order = listOrder{column: "id", direction: "desc"}
 	}
 
 	// Check visibility:
@@ -149,11 +205,11 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			data
 		`)
 	buffer.WriteString(from.String())
-	orderDirection := "asc"
-	if r.orderByIDDescending {
-		orderDirection = "desc"
+	orderClause := fmt.Sprintf(` order by %s %s`, order.column, order.direction)
+	if order.column != "id" {
+		orderClause += fmt.Sprintf(`, id %s`, order.direction)
 	}
-	fmt.Fprintf(&buffer, ` order by id %s`, orderDirection)
+	buffer.WriteString(orderClause)
 
 	// Add the offset:
 	offset := max(r.offset, 0)
@@ -170,9 +226,14 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	r.sql.params = append(r.sql.params, limit)
 	fmt.Fprintf(&buffer, ` limit $%d`, len(r.sql.params))
 
-	// The count anchor keeps the total when the requested page is empty.
+	// The count anchor keeps the total when the requested page is empty. The outer
+	// query must preserve the page's ordering.
+	outerOrder := fmt.Sprintf(`page.%s %s`, order.column, order.direction)
+	if order.column != "id" {
+		outerOrder += fmt.Sprintf(`, page.id %s`, order.direction)
+	}
 	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)
-		left join (%s) as page on true order by page.id %s`, countSQL, buffer.String(), orderDirection)
+		left join (%s) as page on true order by %s`, countSQL, buffer.String(), outerOrder)
 	var items []O
 	err = func() (err error) {
 		start := time.Now()

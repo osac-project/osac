@@ -93,6 +93,36 @@ var _ = Describe("Inbox fan-out", func() {
 			client.calls[1].GetMetadata().GetName()))
 	})
 
+	DescribeTable("maps producer kinds to notification kinds",
+		func(kind, typeValue string, expected privatev1.NotificationKind) {
+			client := &fakeClient{}
+			inbox := fanout.NewInbox(slog.Default(), client)
+			accepted := &cevent.Accepted{
+				Tenant:   "acme",
+				Source:   "osac-fulfillment",
+				ID:       "evt-kind",
+				Kind:     kind,
+				Type:     typeValue,
+				Severity: "info",
+				Data: cevent.Data{
+					Title:      "Ready",
+					Recipients: []cevent.Recipient{{Type: "user", ID: "u1"}},
+				},
+			}
+			Expect(inbox.FanOut(context.Background(), accepted)).To(Succeed())
+			Expect(client.calls).To(HaveLen(1))
+			Expect(client.calls[0].GetSpec().GetKind()).To(Equal(expected))
+		},
+		Entry("event", "event", "osac.notification.event.resource_created",
+			privatev1.NotificationKind_NOTIFICATION_KIND_EVENT),
+		Entry("quota", "quota", "osac.notification.quota.warning",
+			privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA),
+		Entry("meter", "meter", "osac.notification.meter.threshold",
+			privatev1.NotificationKind_NOTIFICATION_KIND_METER),
+		Entry("billing", "billing", "osac.notification.billing.low_balance",
+			privatev1.NotificationKind_NOTIFICATION_KIND_BILLING),
+	)
+
 	It("treats AlreadyExists as success", func() {
 		client := &fakeClient{errOnce: grpcstatus.Error(grpccodes.AlreadyExists, "exists")}
 		inbox := fanout.NewInbox(slog.Default(), client)

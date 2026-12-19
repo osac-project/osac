@@ -151,6 +151,12 @@ func kindFromSegment(segment string) (privatev1.NotificationKind, error) {
 	switch segment {
 	case "event":
 		return privatev1.NotificationKind_NOTIFICATION_KIND_EVENT, nil
+	case "quota":
+		return privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA, nil
+	case "meter":
+		return privatev1.NotificationKind_NOTIFICATION_KIND_METER, nil
+	case "billing":
+		return privatev1.NotificationKind_NOTIFICATION_KIND_BILLING, nil
 	default:
 		return 0, fmt.Errorf("%w: unsupported kind %q", ErrNonRetryable, segment)
 	}

@@ -1022,6 +1022,15 @@ export const createMockConnectTransport = (
             if (!matchesNumber('this\\.spec\\.scope', notification.spec?.scope)) {
               return false;
             }
+            if (
+              !matchesStringEqualityFilter(
+                req.filter,
+                'this.metadata.tenant',
+                notification.metadata?.tenant,
+              )
+            ) {
+              return false;
+            }
             if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
               return false;
             }

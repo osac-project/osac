@@ -58,7 +58,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.38.0
 
       - name: Set up Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1

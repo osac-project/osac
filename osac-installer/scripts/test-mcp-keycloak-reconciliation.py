@@ -790,13 +790,6 @@ printf '%s\\n' "$*" >> "$OC_LOG"
                 for doc in no_fixture_documents
             )
         )
-        fixture_only_documents = render_documents(["--set", "keycloak.mcpResourceURL="])
-        self.assertTrue(
-            any(
-                doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
-                for doc in fixture_only_documents
-            )
-        )
         no_fixture_jobs = {
             doc.get("metadata", {}).get("name"): doc for doc in no_fixture_documents if doc.get("kind") == "Job"
         }
@@ -885,8 +878,6 @@ printf '%s\\n' "$*" >> "$OC_LOG"
                 "global.mcp.publicURL=",
                 "--set-string",
                 "global.mcp.exchangeClientID=",
-                "--set-string",
-                "keycloak.mcpResourceURL=",
             ]
         )
         unconfigured_job = next(

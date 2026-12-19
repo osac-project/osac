@@ -16,12 +16,15 @@ package externalippool
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -35,6 +38,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/annotations"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -1177,5 +1181,230 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_FAILED),
 		)
 		Expect(pool.GetStatus().GetMessage()).To(ContainSubstring("CIDR is invalid"))
+	})
+})
+
+// etcdTimeoutError is what the API server returns when etcd does not answer a request in time.
+func etcdTimeoutError() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusInternalServerError,
+		Message: "etcdserver: request timed out",
+	}}
+}
+
+var _ = Describe("Transient errors", func() {
+	const (
+		poolID       = "pool-transient"
+		hubID        = "hub-1"
+		hubNamespace = "hub-ns"
+	)
+
+	var (
+		ctx    context.Context
+		ctrl   *gomock.Controller
+		scheme *runtime.Scheme
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		ctrl = gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		scheme = runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+	})
+
+	newPool := func() *privatev1.ExternalIPPool {
+		return privatev1.ExternalIPPool_builder{
+			Id: poolID,
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "test-tenant",
+			}.Build(),
+			Spec: privatev1.ExternalIPPoolSpec_builder{
+				Cidrs:    []string{"203.0.113.0/24"},
+				IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
+			}.Build(),
+			Status: privatev1.ExternalIPPoolStatus_builder{
+				State: privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_PENDING,
+			}.Build(),
+		}.Build()
+	}
+
+	newUpdateTask := func(kubeClient clnt.Client) *task {
+		return &task{
+			r: &function{
+				logger:              logger,
+				networkingHubReader: readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			},
+			externalIPPool: newPool(),
+		}
+	}
+
+	It("retries a Create that timed out after committing, and adopts the object instead of creating another", func() {
+		failedCreates := 0
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(ctx context.Context, c clnt.WithWatch, obj clnt.Object, opts ...clnt.CreateOption) error {
+					if failedCreates > 0 {
+						return c.Create(ctx, obj, opts...)
+					}
+					failedCreates++
+					Expect(c.Create(ctx, obj, opts...)).To(Succeed())
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+
+		var saved []*privatev1.ExternalIPPoolsUpdateRequest
+		poolsClient := NewMockExternalIPPoolsClient(ctrl)
+		poolsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, req *privatev1.ExternalIPPoolsUpdateRequest, _ ...grpc.CallOption) (*privatev1.ExternalIPPoolsUpdateResponse, error) {
+				saved = append(saved, req)
+				return &privatev1.ExternalIPPoolsUpdateResponse{Object: req.GetObject()}, nil
+			}).
+			AnyTimes()
+
+		f := &function{
+			logger:                logger,
+			externalIPPoolsClient: poolsClient,
+			networkingHubReader:   readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newPool())
+		Expect(err).To(MatchError(ContainSubstring("etcdserver: request timed out")))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(saved).To(BeEmpty())
+
+		// The retry starts again from the stored object, which has no Hub yet.
+		pool := newPool()
+		Expect(f.run(ctx, pool)).To(Succeed())
+		Expect(pool.GetStatus().GetHub()).To(Equal(hubID))
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].GetUpdateMask().GetPaths()).To(ContainElement("status.hub"))
+		Expect(pool.GetStatus().GetState()).ToNot(Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_FAILED))
+
+		objects := &osacv1alpha1.ExternalIPPoolList{}
+		Expect(kubeClient.List(ctx, objects, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(objects.Items).To(HaveLen(1))
+	})
+
+	It("retries when listing the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		t := newUpdateTask(kubeClient)
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(t.externalIPPool.GetStatus().GetState()).ToNot(Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_FAILED))
+	})
+
+	It("retries when creating the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.CreateOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		t := newUpdateTask(kubeClient)
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(t.externalIPPool.GetStatus().GetState()).ToNot(Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_FAILED))
+	})
+
+	It("retries when patching the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newExternalIPPoolCR(poolID, hubNamespace, "externalippool-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		t := newUpdateTask(kubeClient)
+
+		err := t.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(t.externalIPPool.GetStatus().GetState()).ToNot(Equal(privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_FAILED))
+	})
+
+	It("retries when deleting the Kubernetes object fails", func() {
+		kubeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(newExternalIPPoolCR(poolID, hubNamespace, "externalippool-existing", nil)).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+					return etcdTimeoutError()
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(&controllers.HubEntry{Namespace: hubNamespace, Client: kubeClient}, nil)
+		t := newTaskForDelete(poolID, hubID, hubCache)
+
+		err := t.delete(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(t.externalIPPool)).To(BeTrue())
+	})
+
+	It("retries when the canonical hub is unavailable", func() {
+		poolsClient := NewMockExternalIPPoolsClient(ctrl)
+		poolsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&privatev1.ExternalIPPoolsUpdateResponse{}, nil)
+		f := &function{
+			logger:                logger,
+			externalIPPoolsClient: poolsClient,
+			networkingHubReader:   &fakeNetworkingHubReader{err: controllers.ErrCanonicalHubUnavailable},
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newPool())
+		Expect(err).To(MatchError(controllers.ErrCanonicalHubUnavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when saving the status fails", func() {
+		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		poolsClient := NewMockExternalIPPoolsClient(ctrl)
+		poolsClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+		f := &function{
+			logger:                logger,
+			externalIPPoolsClient: poolsClient,
+			networkingHubReader:   readyNetworkingHubReader(hubID, hubNamespace, kubeClient),
+			maskCalculator:        masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, newPool())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+
+	It("retries when getting the recorded hub fails during deletion", func() {
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(nil, errors.New("failed to get kubeconfig secret"))
+		pool := newPool()
+		pool.GetStatus().SetHub(hubID)
+		t := &task{r: &function{logger: logger, hubCache: hubCache}, externalIPPool: pool}
+
+		err := t.delete(ctx)
+		Expect(err).To(MatchError("failed to get kubeconfig secret"))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(hasFinalizer(pool)).To(BeTrue())
 	})
 })

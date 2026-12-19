@@ -17,13 +17,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -537,6 +540,155 @@ var _ = Describe("FabricDomain fulfillment reconciler", func() {
 		Expect(domain.GetMetadata().GetFinalizers()).To(ConsistOf("other-controller"))
 	})
 
+	Describe("Transient errors", func() {
+		hasFailedCondition := func() bool {
+			for _, condition := range domain.GetStatus().GetConditions() {
+				if condition.GetType() == privatev1.FabricDomainConditionType_FABRIC_DOMAIN_CONDITION_TYPE_FAILED {
+					return true
+				}
+			}
+			return false
+		}
+
+		It("retries a Create that timed out after committing, and adopts the CR instead of creating another", func() {
+			allowVN()
+			allowHub()
+			domain.GetStatus().SetHub("")
+			stored := proto.Clone(domain).(*privatev1.FabricDomain)
+			failedCreates := 0
+			client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+				Create: func(ctx context.Context, inner clnt.WithWatch, obj clnt.Object, opts ...clnt.CreateOption) error {
+					if failedCreates > 0 {
+						return inner.Create(ctx, obj, opts...)
+					}
+					failedCreates++
+					Expect(inner.Create(ctx, obj, opts...)).To(Succeed())
+					return etcdTimeoutError()
+				},
+			})
+			allowEmptyHubSearch()
+			err := r.run(ctx, domain)
+			Expect(err).To(MatchError(ContainSubstring("etcdserver: request timed out")))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(updates).To(BeEmpty())
+			Expect(listCRs()).To(HaveLen(1))
+
+			// The retry starts again from the stored object, which has no hub yet.
+			domain = proto.Clone(stored).(*privatev1.FabricDomain)
+			hubs.EXPECT().List(gomock.Any(), gomock.Any()).Return(&privatev1.HubsListResponse{
+				Total: 1, Size: 1, Items: []*privatev1.Hub{privatev1.Hub_builder{Id: hubID}.Build()},
+			}, nil)
+			Expect(r.run(ctx, domain)).To(Succeed())
+			Expect(domain.GetStatus().GetHub()).To(Equal(hubID))
+			Expect(updates).To(HaveLen(1))
+			Expect(updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.hub"))
+			Expect(hasFailedCondition()).To(BeFalse())
+			Expect(listCRs()).To(HaveLen(1))
+		})
+
+		DescribeTable("retries when listing the CR fails",
+			func(unplaced bool) {
+				allowVN()
+				allowHub()
+				if unplaced {
+					domain.GetStatus().SetHub("")
+					hubs.EXPECT().List(gomock.Any(), gomock.Any()).Return(&privatev1.HubsListResponse{
+						Total: 1, Size: 1, Items: []*privatev1.Hub{privatev1.Hub_builder{Id: hubID}.Build()},
+					}, nil)
+				}
+				client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+					List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+						return etcdTimeoutError()
+					},
+				})
+				err := r.run(ctx, domain)
+				Expect(controllers.IsRequeueable(err)).To(BeTrue())
+				Expect(hasFailedCondition()).To(BeFalse())
+				Expect(updates).To(BeEmpty())
+			},
+			Entry("with recorded placement", false),
+			Entry("during the registered-hub search", true),
+		)
+
+		It("retries when patching the CR fails", func() {
+			allowVN()
+			allowHub()
+			object := newCR("existing")
+			object.Spec.Servers = []string{"stale-server"}
+			Expect(client.Create(ctx, object)).To(Succeed())
+			client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+				Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+					return etcdTimeoutError()
+				},
+			})
+			err := r.run(ctx, domain)
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(hasFailedCondition()).To(BeFalse())
+			Expect(updates).To(BeEmpty())
+		})
+
+		It("retries when deleting the CR fails", func() {
+			allowHub()
+			domain.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+			Expect(client.Create(ctx, newCR("existing"))).To(Succeed())
+			client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+				Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+					return etcdTimeoutError()
+				},
+			})
+			err := r.run(ctx, domain)
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(domain.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+			Expect(updates).To(BeEmpty())
+			Expect(listCRs()[0].DeletionTimestamp.IsZero()).To(BeTrue())
+		})
+
+		It("retries when saving the status fails", func() {
+			domain.GetMetadata().SetFinalizers([]string{"other-controller"})
+			updateError = grpcstatus.Error(grpccodes.Unavailable, "connection refused")
+			err := r.run(ctx, domain)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		})
+
+		It("leaves status update conflicts to the shared reconciler's conflict handling", func() {
+			domain.GetMetadata().SetFinalizers([]string{"other-controller"})
+			updateError = grpcstatus.Error(grpccodes.Aborted, "object was modified")
+			err := r.run(ctx, domain)
+			Expect(controllers.IsConflict(err)).To(BeTrue())
+			Expect(controllers.IsRequeueable(err)).To(BeFalse())
+		})
+
+		It("retries when listing hubs fails during the registered-hub search", func() {
+			domain.GetStatus().SetHub("")
+			hubs.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+			err := r.run(ctx, domain)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(updates).To(BeEmpty())
+		})
+
+		It("retries when getting the parent virtual network fails", func() {
+			networks.EXPECT().Get(gomock.Any(), gomock.Any()).
+				Return(nil, grpcstatus.Error(grpccodes.Unavailable, "connection refused"))
+			err := r.run(ctx, domain)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unavailable))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(updates).To(BeEmpty())
+		})
+
+		It("retries when getting the recorded hub fails", func() {
+			allowVN()
+			expected := errors.New("failed to get kubeconfig secret")
+			hubCache.EXPECT().Get(gomock.Any(), hubID).Return(nil, expected)
+			err := r.run(ctx, domain)
+			Expect(err).To(MatchError(expected))
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(updates).To(BeEmpty())
+		})
+	})
+
 	It("builds the generic event-driven reconciler with the FabricDomain payload", func() {
 		connection, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))
 		Expect(err).NotTo(HaveOccurred())
@@ -549,3 +701,11 @@ var _ = Describe("FabricDomain fulfillment reconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 })
+
+func etcdTimeoutError() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status:  metav1.StatusFailure,
+		Code:    http.StatusInternalServerError,
+		Message: "etcdserver: request timed out",
+	}}
+}

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -38,6 +39,10 @@ import (
 )
 
 const objectPrefix = "natgateway-"
+
+// retryDelay is the initial delay before retrying a reconciliation that failed with a transient error. The
+// reconciler doubles it after each failed retry, up to one minute.
+const retryDelay = time.Second
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles NAT gateways.
 type FunctionBuilder struct {
@@ -146,7 +151,7 @@ func (r *function) run(ctx context.Context, natGateway *privatev1.NATGateway) er
 	}
 	updateMask := r.maskCalculator.Calculate(oldGateway, natGateway)
 	if len(updateMask.GetPaths()) == 0 {
-		return hubResolutionRetryErr
+		return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
 	}
 
 	_, err = r.natGatewaysClient.Update(ctx, privatev1.NATGatewaysUpdateRequest_builder{
@@ -155,9 +160,9 @@ func (r *function) run(ctx context.Context, natGateway *privatev1.NATGateway) er
 	}.Build())
 
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
-	return hubResolutionRetryErr
+	return controllers.RequeueAfter(hubResolutionRetryErr, retryDelay)
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -200,7 +205,7 @@ func (t *task) update(ctx context.Context) error {
 		}
 		err = t.hubClient.Create(ctx, newObject)
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -213,7 +218,7 @@ func (t *task) update(ctx context.Context) error {
 		update.Spec = spec
 		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
 		if err != nil {
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -280,6 +285,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if object.GetDeletionTimestamp() == nil {
 		err = t.hubClient.Delete(ctx, object)
 		if err != nil {
+			err = controllers.RequeueAfter(err, retryDelay)
 			return
 		}
 		t.r.logger.DebugContext(
@@ -320,7 +326,7 @@ func (t *task) getHub(ctx context.Context) error {
 	t.hubId = t.natGateway.GetStatus().GetHub()
 	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
@@ -337,6 +343,7 @@ func (t *task) getKubeObject(ctx context.Context) (result *osacv1alpha1.NATGatew
 		},
 	)
 	if err != nil {
+		err = controllers.RequeueAfter(err, retryDelay)
 		return
 	}
 	items := list.Items

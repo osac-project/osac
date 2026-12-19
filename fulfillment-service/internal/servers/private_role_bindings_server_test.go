@@ -25,7 +25,9 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -121,6 +123,62 @@ var _ = Describe("Private role bindings server", func() {
 			_, err := roleBindingsServer.Create(scopedCtx, privatev1.RoleBindingsCreateRequest_builder{Object: binding}.Build())
 			Expect(status.Code(err)).To(Equal(codes.PermissionDenied), "%v", err)
 			Expect(status.Convert(err).Message()).To(ContainSubstring("exceeds grants"))
+		})
+
+		It("allows the system IdP manager to bind cloud-provider-admin only in system", func() {
+			users, err := dao.NewGenericDAO[*privatev1.User]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = users.Create().SetObject(privatev1.User_builder{
+				Id: "system-admin-target",
+				Metadata: privatev1.Metadata_builder{
+					Name: "system-admin-target", Tenant: auth.SystemTenant,
+				}.Build(),
+				Spec: privatev1.UserSpec_builder{Username: "system-admin-target"}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			mutationCtx := auth.ContextWithRoleMutationDecision(
+				auth.ContextWithSubject(ctx, &auth.Subject{
+					User:    "system-osac-break-glass",
+					Tenant:  auth.SystemTenant,
+					Tenants: collections.NewSet(auth.SystemTenant),
+				}),
+				auth.RoleMutationDecision{
+					AllowSystemRoleBindingMutation: true,
+					Grants: map[string]*authz.Grants{
+						auth.SystemTenant: {
+							Tenant:  auth.SystemTenant,
+							Methods: []string{"osac.public.rolebindings/Create"},
+						},
+					},
+				},
+			)
+			binding := privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: "system-admin-binding", Tenant: auth.SystemTenant,
+				}.Build(),
+				Spec: privatev1.RoleBindingSpec_builder{
+					Role:  privatev1.RoleReference_builder{Id: auth.CloudProviderAdminRoleID}.Build(),
+					Users: []*privatev1.UserReference{{Id: "system-admin-target"}},
+				}.Build(),
+			}.Build()
+
+			created, err := roleBindingsServer.Create(mutationCtx,
+				privatev1.RoleBindingsCreateRequest_builder{Object: binding}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SystemTenant))
+
+			binding.GetMetadata().SetName("system-reader-binding")
+			binding.GetSpec().SetRole(privatev1.RoleReference_builder{Name: auth.CloudProviderReaderRole}.Build())
+			created, err = roleBindingsServer.Create(mutationCtx,
+				privatev1.RoleBindingsCreateRequest_builder{Object: binding}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SystemTenant))
+
+			binding.GetMetadata().SetTenant("other-tenant")
+			_, err = roleBindingsServer.Create(mutationCtx,
+				privatev1.RoleBindingsCreateRequest_builder{Object: binding}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("not authorized in the target tenant"))
 		})
 
 		DescribeTable("checks the merged Role",

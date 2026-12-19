@@ -184,6 +184,9 @@ func TokenFromContext(ctx context.Context) *jwt.Token {
 type RoleMutationDecision struct {
 	// Grants is a map of tenant name to assigned grants
 	Grants map[string]*authz.Grants
+	// AllowSystemRoleBindingMutation permits the narrowly scoped system-tenant
+	// RoleBinding path for the cloud-provider IdP manager.
+	AllowSystemRoleBindingMutation bool
 }
 
 // ContextWithRoleMutationDecision attaches the request-local mutation decision.
@@ -195,4 +198,11 @@ func ContextWithRoleMutationDecision(ctx context.Context, decision RoleMutationD
 func RoleMutationDecisionFromContext(ctx context.Context) (RoleMutationDecision, bool) {
 	decision, ok := ctx.Value(roleMutationDecisionContextKey).(RoleMutationDecision)
 	return decision, ok
+}
+
+// AllowsSystemRoleBindingMutation reports whether this request may mutate a
+// RoleBinding in the reserved system tenant.
+func AllowsSystemRoleBindingMutation(ctx context.Context) bool {
+	decision, ok := RoleMutationDecisionFromContext(ctx)
+	return ok && decision.AllowSystemRoleBindingMutation
 }

@@ -11,7 +11,7 @@ overrides:
   ws@>=8.0.0 <8.23.1: 8.23.1
   eslint-plugin-react-hooks>zod: 4.6.7
   fast-uri@<3.1.9: 3.1.9
-  qs@>=6.7.0 <6.16.1: 6.16.1
+  qs@>=6.7.0 <6.16.1: 6.17.2
 
 patchedDependencies:
   '@perses-dev/bar-chart-plugin@0.15.0-beta.1': 4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5
@@ -2747,8 +2747,8 @@ packages:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
 
-  qs@6.16.1:
-    resolution: {integrity: sha512-5Px6J7rfHBAGUhNQ3es4YzcOdBBw0SDcVtThJml4RdnKw4tKs2epA0kPZ+K8X+WiHktT93RHVcQ/3ym5aTCgtg==}
+  qs@6.17.2:
+    resolution: {integrity: sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==}
     engines: {node: '>=0.6'}
 
   raf-schd@4.0.3:
@@ -4401,7 +4401,7 @@ snapshots:
       '@perses-dev/plugin-system': 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.2.5)
       mdi-material-ui: 7.9.4(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5)
-      qs: 6.16.1
+      qs: 6.17.2
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
       react-dom: 19.2.5(react@19.2.5)
@@ -4589,7 +4589,7 @@ snapshots:
       echarts: 6.1.0
       immer: 11.2.9
       lodash: 4.18.1
-      qs: 6.16.1
+      qs: 6.17.2
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
       react-dom: 19.2.5(react@19.2.5)
@@ -5985,7 +5985,7 @@ snapshots:
     dependencies:
       hookified: 2.2.0
 
-  qs@6.16.1:
+  qs@6.17.2:
     dependencies:
       es-define-property: 1.0.1
       side-channel: 1.1.1

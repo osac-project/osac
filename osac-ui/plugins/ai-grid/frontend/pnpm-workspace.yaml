@@ -17,7 +17,7 @@ overrides:
   'fast-uri@<3.1.9': 3.1.9
   # GHSA-6pq8-jhm2-2vcw (qs.stringify denial of service): @perses-dev/explore 0.56.0-beta.1 pins
   # qs 6.16.0. Drop this once the Perses release in use depends on qs 6.16.1 or later.
-  'qs@>=6.7.0 <6.16.1': 6.16.1
+  'qs@>=6.7.0 <6.16.1': 6.17.2
 
 # Patches to Perses's published builds, each to drop once a Perses release does the same itself.
 patchedDependencies:

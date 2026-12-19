@@ -89,13 +89,19 @@ const (
 // CatalogStatusReader reads the persisted Application health observations
 // reported by the MaaS Hub observer for objects that Git mode delivers.
 type CatalogStatusReader struct {
-	applications []*privatev1.CatalogApplicationObservation
-	apps         CatalogApps
+	applications    []*privatev1.CatalogApplicationObservation
+	apps            CatalogApps
+	desiredRevision string
 }
 
 // NewCatalogStatusReader reads the latest Application observations stored by Fulfillment.
 func NewCatalogStatusReader(applications []*privatev1.CatalogApplicationObservation, apps CatalogApps) *CatalogStatusReader {
 	return &CatalogStatusReader{applications: applications, apps: apps.withDefaults()}
+}
+
+func (r *CatalogStatusReader) atRevision(revision string) *CatalogStatusReader {
+	r.desiredRevision = revision
+	return r
 }
 
 // ObjectState is what a cluster reports about one object.
@@ -123,6 +129,9 @@ type ObjectReport struct {
 	// active MaaSSubscription and MaaSAuthPolicy pair covers yet. Its state
 	// is pending, because MaaS doesn't serve it to anyone yet.
 	NoSubscription bool
+	// AwaitingSubscriptionAndBackend is a MaaSModelRef awaiting both a
+	// governance pair and a ready external backend.
+	AwaitingSubscriptionAndBackend bool
 	// Sync is whether Argo CD has applied the object as Git has it, apart
 	// from its health; SyncMessage is the sync operation's message while
 	// that sync failed or is being retried.
@@ -188,7 +197,20 @@ func (r *CatalogStatusReader) Read(ctx context.Context, set CatalogSet, kind str
 		if app.GetApplicationSet() != appSet || app.GetCluster() == "" {
 			continue
 		}
-		out[app.GetCluster()] = applicationReports(catalogApplicationUnstructured(app), kind)
+		application := catalogApplicationUnstructured(app)
+		if r.desiredRevision != "" && app.GetDesiredRevision() != r.desiredRevision {
+			// The catalog has advanced past this observation. Its live health may
+			// still describe a running previous deployment, but it cannot attest
+			// that the newly projected object is applied.
+			unstructured.SetNestedField(application.Object, r.desiredRevision, "status", "sync", "revision")
+			resources, _, _ := unstructured.NestedSlice(application.Object, "status", "resources")
+			for _, raw := range resources {
+				resource, _ := raw.(map[string]any)
+				resource["status"] = "OutOfSync"
+			}
+			unstructured.SetNestedSlice(application.Object, resources, "status", "resources")
+		}
+		out[app.GetCluster()] = applicationReports(application, kind)
 	}
 	return out, nil
 }
@@ -256,13 +278,16 @@ func catalogApplicationUnstructured(app *privatev1.CatalogApplicationObservation
 			"health": map[string]any{"status": resource.GetHealthStatus(), "message": resource.GetHealthMessage()},
 		})
 	}
+	operationState := map[string]any{
+		"phase": app.GetOperationPhase(), "message": app.GetOperationMessage(), "retryCount": app.GetRetryCount(),
+	}
+	if app.GetOperationRevision() != "" {
+		operationState["syncResult"] = map[string]any{"revision": app.GetOperationRevision()}
+	}
 	statusObject := map[string]any{
-		"resources": resources,
-		"sync":      map[string]any{"revision": app.GetDesiredRevision()},
-		"operationState": map[string]any{
-			"phase": app.GetOperationPhase(), "message": app.GetOperationMessage(),
-			"retryCount": app.GetRetryCount(), "syncResult": map[string]any{"revision": app.GetOperationRevision()},
-		},
+		"resources":      resources,
+		"sync":           map[string]any{"revision": app.GetDesiredRevision()},
+		"operationState": operationState,
 	}
 	return unstructured.Unstructured{Object: map[string]any{
 		"metadata": map[string]any{
@@ -293,10 +318,12 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 	retries, _, _ := unstructured.NestedInt64(app.Object, "status", "operationState", "retryCount")
 	tried, hasTried, _ := unstructured.NestedString(app.Object, "status", "operationState", "syncResult", "revision")
 	wanted, _, _ := unstructured.NestedString(app.Object, "status", "sync", "revision")
+	revisionMatches := hasTried && tried != "" && wanted != "" && tried == wanted
+	revisionUnknown := !hasTried || tried == ""
 	switch {
-	case (phase == "Failed" || phase == "Error") && tried == wanted:
+	case (phase == "Failed" || phase == "Error") && revisionMatches:
 		syncFailed = true
-	case phase == "Running" && retries > 0 && (!hasTried || tried == wanted):
+	case phase == "Running" && retries > 0 && (revisionUnknown || revisionMatches):
 		retrying = true
 	}
 	out := map[string]ObjectReport{}
@@ -316,6 +343,10 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 		report := ObjectReport{State: StatePending, Message: message}
 		split := splitReport(kind, synced, health, message, syncFailed, retrying, syncMessage)
 		switch {
+		case synced != "Synced" && syncFailed:
+			report = ObjectReport{State: StateFailed, Message: syncMessage}
+		case synced != "Synced" && retrying:
+			report = ObjectReport{State: StatePending, Message: syncMessage, Retrying: true}
 		case health == "Degraded":
 			report.State = StateFailed
 			if synced == "Synced" || !syncFailed {
@@ -324,13 +355,11 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 				// pending, whatever it says.
 				report.NoSubscription = report.NoSubscription && synced == "Synced"
 			}
-		case synced != "Synced" && syncFailed:
-			report = ObjectReport{State: StateFailed, Message: syncMessage}
-		case synced != "Synced" && retrying:
-			report = ObjectReport{State: StatePending, Message: syncMessage, Retrying: true}
 		case synced == "Synced" && health == "Healthy":
 			report.State = StateReady
 		}
+		report.AwaitingSubscriptionAndBackend = kind == kindMaaSModelRef &&
+			synced == "Synced" && message == maasAwaitingSubscriptionAndBackend
 		report.Sync, report.SyncMessage, report.Live, report.LiveMessage = split.Sync, split.SyncMessage, split.Live, split.LiveMessage
 		if previous, seen := out[name]; seen && worse(previous.State, report.State) {
 			continue

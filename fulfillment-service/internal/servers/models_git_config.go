@@ -38,6 +38,9 @@ func ModelsGitProjectionEnabled() bool {
 }
 
 func newModelsGitWriterFromEnv() (gitops.Writer, error) {
+	if err := validateModelBooleanEnv(); err != nil {
+		return nil, err
+	}
 	config := gitops.RepoConfig{
 		URL:         os.Getenv("AI_GRID_GIT_URL"),
 		Branch:      envOrDefault("AI_GRID_GIT_BRANCH", "main"),
@@ -79,6 +82,19 @@ func newModelsGitWriterFromEnv() (gitops.Writer, error) {
 	}, time.Second), nil
 }
 
+func validateModelBooleanEnv() error {
+	for _, name := range []string{"AI_GRID_SPOKE_SPEC_FALLBACK", "AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL"} {
+		value, exists := os.LookupEnv(name)
+		if !exists || value == "" {
+			continue
+		}
+		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
+			return fmt.Errorf("%s must be a boolean: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // NewModelsGitWriterFromEnv builds the background Git writer used by the
 // fulfillment controller to project model state into the AI Grid catalog.
 func NewModelsGitWriterFromEnv() (gitops.Writer, error) {
@@ -94,8 +110,8 @@ func envOrDefault(name, fallback string) string {
 
 // envBoolOrDefault reads a boolean setting from name, falling back when unset.
 // Recognized true values: 1, t, T, true, TRUE, True; false values: 0, f, F,
-// false, FALSE, False (strconv.ParseBool semantics). Any other value also
-// falls back, so a typo never silently disables a safety check.
+// false, FALSE, False (strconv.ParseBool semantics). Service startup validates
+// configured values with validateModelBooleanEnv before using this fallback.
 func envBoolOrDefault(name string, fallback bool) bool {
 	if value, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(name))); err == nil {
 		return value

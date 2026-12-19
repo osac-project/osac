@@ -78,7 +78,7 @@ uses the issuer's Keycloak token endpoint over the configured CA trust bundle.
 The Models API stores desired state in a GitOps catalog. Configure
 `aiGrid.git.url` and, for a private HTTPS repository, create a Secret in the
 release namespace and set `aiGrid.git.token.secretName` to its name. The
-Secret's configured key (default `token`) is mounted into the gRPC server;
+Secret's configured key (default `token`) is mounted into the fulfillment controller;
 the token itself must not be placed in a Helm values file. OSAC needs read and
 write access to the catalog branch. The registered AI Grid Hub remains the
 source for workload-cluster placement and Argo CD rollout status.

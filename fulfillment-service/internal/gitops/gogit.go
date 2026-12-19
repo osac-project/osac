@@ -622,12 +622,17 @@ func (s treeSnapshot) Read(p string) ([]byte, error) {
 func (s treeSnapshot) List(dir string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sub, err := s.tree.Tree(path.Clean(dir))
-	if err != nil {
-		if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, object.ErrEntryNotFound) {
-			return nil, nil
+	dir = path.Clean(dir)
+	sub := s.tree
+	if dir != "." {
+		var err error
+		sub, err = s.tree.Tree(dir)
+		if err != nil {
+			if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, object.ErrEntryNotFound) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("gitops: list %s: %w", dir, err)
 		}
-		return nil, fmt.Errorf("gitops: list %s: %w", dir, err)
 	}
 	var out []string
 	for _, entry := range sub.Entries {

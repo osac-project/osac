@@ -632,6 +632,7 @@ func TestGitModelsBackendCreateSoftFailsWhenCatalogObservationsMissing(t *testin
 	// populates catalog_applications. The ownership check must be skipped, not
 	// block the Git projection.
 	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.catalogOwnershipSoftFail = true
 	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
 		maasHubWorkloadClusterWithObservations("hub-id", nil),
 	}}

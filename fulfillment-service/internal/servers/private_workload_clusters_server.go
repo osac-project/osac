@@ -234,6 +234,9 @@ func (s *PrivateWorkloadClustersServer) Delete(ctx context.Context, request *pri
 
 func (s *PrivateWorkloadClustersServer) Signal(ctx context.Context, request *privatev1.WorkloadClustersSignalRequest) (*privatev1.WorkloadClustersSignalResponse, error) {
 	if request.GetObservedCatalog() != nil {
+		if !isMaaSObserver(ctx) {
+			return nil, status.Error(codes.PermissionDenied, "only the MaaS observer can update catalog Application observations")
+		}
 		if request.GetId() == "" {
 			return nil, status.Error(codes.InvalidArgument, "identifier is mandatory")
 		}

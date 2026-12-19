@@ -169,7 +169,31 @@ func sameModelProjection(current, desired backendModel) bool {
 	desiredSpec := proto.Clone(desiredModel.GetSpec()).(*publicv1.ModelSpec)
 	currentSpec.SetPlacement(nil)
 	desiredSpec.SetPlacement(nil)
+	canonicalizeModelProjectionSpec(currentSpec)
+	canonicalizeModelProjectionSpec(desiredSpec)
 	return proto.Equal(currentSpec, desiredSpec) && slices.Equal(currentClusters, desiredClusters) &&
 		maps.Equal(current.Metadata.Labels, desired.Metadata.Labels) &&
 		maps.Equal(current.Metadata.Annotations, desired.Metadata.Annotations)
+}
+
+func canonicalizeModelProjectionSpec(spec *publicv1.ModelSpec) {
+	if scaling := spec.GetScaling(); scaling != nil && scaling.GetMinReplicas() <= 0 {
+		scaling.SetMinReplicas(1)
+	}
+	// Rollout is accepted only for the default All strategy and isn't
+	// rendered into the catalog, so either representation projects identically.
+	spec.SetRollout(nil)
+	router := spec.GetRouter()
+	if router == nil {
+		router = &publicv1.ModelRouter{}
+		spec.SetRouter(router)
+	}
+	if !router.GetManagedRoute() && !router.GetScheduler() && len(router.GetGatewayRefs()) == 0 {
+		router.SetManagedRoute(true)
+	}
+	if len(router.GetGatewayRefs()) == 0 {
+		router.SetGatewayRefs([]*publicv1.ModelGatewayRef{
+			publicv1.ModelGatewayRef_builder{Name: "openshift-ai-inference", Namespace: "openshift-ingress"}.Build(),
+		})
+	}
 }

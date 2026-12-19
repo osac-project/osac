@@ -56,9 +56,9 @@ spec:
       {{- if .Values.aiGrid.git.token.secretName }}
       - name: ai-grid-git-token
         secret:
-          secretName: {{ .Values.aiGrid.git.token.secretName }}
+          secretName: {{ .Values.aiGrid.git.token.secretName | quote }}
           items:
-          - key: {{ .Values.aiGrid.git.token.secretKey }}
+          - key: {{ .Values.aiGrid.git.token.secretKey | quote }}
             path: token
       {{- end }}
       - name: credentials

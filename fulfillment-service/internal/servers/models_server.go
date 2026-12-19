@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -90,6 +92,9 @@ func (b *ModelsServerBuilder) SetDelegate(value privatev1.ModelsServer) *ModelsS
 }
 
 func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
+	if err := validateModelBooleanEnv(); err != nil {
+		return nil, err
+	}
 	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
@@ -153,11 +158,15 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 	if err != nil {
 		return nil, err
 	}
+	statusFresh := len(privateResponse.GetItems()) == 0 || s.catalogStatusIsFresh(ctx)
 	items := make([]*publicv1.Model, len(privateResponse.GetItems()))
 	for i, item := range privateResponse.GetItems() {
 		items[i] = &publicv1.Model{}
 		if err := s.outMapper.Copy(ctx, item, items[i]); err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
+		}
+		if !statusFresh {
+			markModelCatalogStatusUnavailable(items[i])
 		}
 	}
 	slices.SortFunc(items, func(a, b *publicv1.Model) int {
@@ -201,11 +210,51 @@ func (s *ModelsServer) Get(ctx context.Context, request *publicv1.ModelsGetReque
 	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), object); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
+	if !s.catalogStatusIsFresh(ctx) {
+		markModelCatalogStatusUnavailable(object)
+	}
 	return publicv1.ModelsGetResponse_builder{Object: object}.Build(), nil
+}
+
+func (s *ModelsServer) catalogStatusIsFresh(ctx context.Context) bool {
+	hub, err := registeredMaaSHub(ctx, s.workloadClustersServer)
+	if err != nil {
+		return false
+	}
+	_, err = catalogStatusReaderFromMaaSHub(hub)
+	return err == nil
+}
+
+func markModelCatalogStatusUnavailable(model *publicv1.Model) {
+	if model == nil {
+		return
+	}
+	statusValue := model.GetStatus()
+	if statusValue == nil {
+		statusValue = &publicv1.ModelStatus{}
+	} else {
+		statusValue = proto.Clone(statusValue).(*publicv1.ModelStatus)
+	}
+	statusValue.SetConditions(nil)
+	statusValue.SetPhase(publicv1.ModelPhase_MODEL_PHASE_PENDING)
+	statusValue.SetReason("StatusUnavailable")
+	statusValue.SetMessage("Catalog Application observations are unavailable or stale; deployment status is not current.")
+	statusValue.SetObservedGeneration(0)
+	statusValue.SetClusters(nil)
+	statusValue.SetDeployment(publicv1.ModelDeploymentState_MODEL_DEPLOYMENT_STATE_UNSPECIFIED)
+	statusValue.SetMaas(publicv1.ModelMaasState_MODEL_MAAS_STATE_UNSPECIFIED)
+	statusValue.SetIngress(nil)
+	statusValue.SetState(publicv1.ModelState_MODEL_STATE_SAVED_TO_GIT)
+	statusValue.SetMaasMessage("")
+	model.SetStatus(statusValue)
 }
 
 func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreateRequest) (*publicv1.ModelsCreateResponse, error) {
 	object := request.GetObject()
+	if object != nil {
+		object = proto.Clone(object).(*publicv1.Model)
+		defaultModelResourceLimits(object)
+	}
 	if err := validateOSACModel(object); err != nil {
 		return nil, err
 	}
@@ -255,6 +304,7 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := applyModelUpdate(merged, request.GetObject(), paths); err != nil {
 		return nil, err
 	}
+	defaultModelResourceLimits(merged)
 	newClusters, err := modelPlacementClusters(merged.GetSpec())
 	if err != nil {
 		return nil, err
@@ -281,8 +331,19 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := s.inMapper.Copy(ctx, merged, privateObject); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Model request: %v", err)
 	}
+	privatePaths := slices.Clone(paths)
+	if slices.Contains(paths, "spec.replicas") && !slices.Contains(privatePaths, "spec.scaling") {
+		privatePaths = append(privatePaths, "spec.scaling")
+	}
+	if slices.Contains(paths, "spec.scaling") && !slices.Contains(privatePaths, "spec.replicas") {
+		privatePaths = append(privatePaths, "spec.replicas")
+	}
+	if !maps.Equal(current.GetSpec().GetMain().GetLimits(), merged.GetSpec().GetMain().GetLimits()) &&
+		!slices.Contains(privatePaths, "spec.main.limits") {
+		privatePaths = append(privatePaths, "spec.main.limits")
+	}
 	privateResponse, err := s.delegate.Update(withPublicAPIView(ctx), &privatev1.ModelsUpdateRequest{
-		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths}, Lock: request.GetLock(),
+		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: privatePaths}, Lock: request.GetLock(),
 	})
 	if err != nil {
 		return nil, err
@@ -396,6 +457,9 @@ func validateOSACModel(model *publicv1.Model) error {
 			return status.Error(codes.InvalidArgument, "spec.scaling requires KEDA and at least one trigger")
 		}
 	}
+	if err := validateModelResourceRequirements(spec.GetMain()); err != nil {
+		return err
+	}
 	if main := spec.GetMain(); main != nil {
 		image := strings.TrimSpace(main.GetImage())
 		if image != main.GetImage() || strings.ContainsAny(image, " \t") {
@@ -460,7 +524,71 @@ func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
 		}
 	}
 	slices.Sort(clusters)
-	return slices.Compact(clusters), nil
+	clusters = slices.Compact(clusters)
+	if len(clusters) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must resolve to at least one cluster in git mode")
+	}
+	return clusters, nil
+}
+
+func defaultModelResourceLimits(model *publicv1.Model) {
+	if model == nil || model.GetSpec().GetMain() == nil {
+		return
+	}
+	container := model.GetSpec().GetMain()
+	limits := cloneStringMap(container.GetLimits())
+	for name, value := range container.GetRequests() {
+		if modelResourceRequiresMatchingLimit(name) {
+			if _, exists := limits[name]; !exists {
+				limits[name] = value
+			}
+		}
+	}
+	container.SetLimits(limits)
+}
+
+func modelResourceRequiresMatchingLimit(name string) bool {
+	return strings.HasPrefix(name, "hugepages-") ||
+		(strings.Contains(name, "/") && !strings.HasPrefix(name, "kubernetes.io/"))
+}
+
+func validateModelResourceRequirements(container *publicv1.ModelContainer) error {
+	if container == nil {
+		return nil
+	}
+	requests := make(map[string]resource.Quantity, len(container.GetRequests()))
+	limits := make(map[string]resource.Quantity, len(container.GetLimits()))
+	parse := func(values map[string]string, field string, output map[string]resource.Quantity) error {
+		for name, value := range values {
+			quantity, err := resource.ParseQuantity(value)
+			if err != nil || quantity.Sign() < 0 {
+				return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a non-negative Kubernetes quantity", field, name)
+			}
+			if modelResourceRequiresMatchingLimit(name) {
+				if _, integral := quantity.AsInt64(); !integral {
+					return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a whole number", field, name)
+				}
+			}
+			output[name] = quantity
+		}
+		return nil
+	}
+	if err := parse(container.GetRequests(), "requests", requests); err != nil {
+		return err
+	}
+	if err := parse(container.GetLimits(), "limits", limits); err != nil {
+		return err
+	}
+	for name, request := range requests {
+		limit, hasLimit := limits[name]
+		if modelResourceRequiresMatchingLimit(name) && (!hasLimit || request.Cmp(limit) != 0) {
+			return status.Errorf(codes.InvalidArgument, "spec.main.requests[%q] and limits must be equal", name)
+		}
+		if hasLimit && request.Cmp(limit) > 0 {
+			return status.Errorf(codes.InvalidArgument, "spec.main.requests[%q] must not exceed its limit", name)
+		}
+	}
+	return nil
 }
 
 func defaultOSACModelRollout(rollout *publicv1.ModelRollout) bool {
@@ -488,6 +616,29 @@ func normalizeModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, error) {
 		path = canonicalModelUpdatePath(path)
 		if !slices.Contains(paths, path) {
 			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+func normalizePrivateModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, error) {
+	paths := make([]string, 0, len(mask.GetPaths()))
+	for _, path := range mask.GetPaths() {
+		path = strings.TrimPrefix(path, "object.")
+		if path == "status" || path == "metadata.finalizers" {
+			if !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+			continue
+		}
+		normalized, err := normalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{path}})
+		if err != nil {
+			return nil, err
+		}
+		for _, normalizedPath := range normalized {
+			if !slices.Contains(paths, normalizedPath) {
+				paths = append(paths, normalizedPath)
+			}
 		}
 	}
 	return paths, nil
@@ -555,7 +706,20 @@ func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
 		case "spec.main.env":
 			ensureModelMain(dst).SetEnv(slices.Clone(src.GetSpec().GetMain().GetEnv()))
 		case "spec.main.requests":
-			ensureModelMain(dst).SetRequests(cloneStringMap(src.GetSpec().GetMain().GetRequests()))
+			container := ensureModelMain(dst)
+			limits := cloneStringMap(container.GetLimits())
+			newRequests := src.GetSpec().GetMain().GetRequests()
+			for name, previousRequest := range container.GetRequests() {
+				if modelResourceRequiresMatchingLimit(name) && limits[name] == previousRequest {
+					if nextRequest, exists := newRequests[name]; exists {
+						limits[name] = nextRequest
+					} else {
+						delete(limits, name)
+					}
+				}
+			}
+			container.SetRequests(cloneStringMap(newRequests))
+			container.SetLimits(limits)
 		case "spec.main.limits":
 			ensureModelMain(dst).SetLimits(cloneStringMap(src.GetSpec().GetMain().GetLimits()))
 		case "spec.scaling":

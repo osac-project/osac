@@ -38,6 +38,7 @@ import (
 	"gopkg.in/yaml.v3"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
@@ -158,7 +159,7 @@ var _ = Describe("Get command", func() {
 			if kind == "tenantbillingassignment" {
 				service, objectName = "TenantBillingAssignments", "TenantBillingAssignment"
 			}
-			for _, format := range []string{outputFormatJson, outputFormatYaml} {
+			for _, format := range []string{output.JSON, output.YAML} {
 				DescribeTable(pkg+" "+kind+" "+format+" uses List-only Any item cardinality and descriptor visibility",
 					func(count int) {
 						var calls atomic.Int32
@@ -172,7 +173,7 @@ var _ = Describe("Get command", func() {
 						Expect(err).NotTo(HaveOccurred())
 						Expect(calls.Load()).To(Equal(int32(1)))
 						var value any
-						if format == outputFormatJson {
+						if format == output.JSON {
 							Expect(json.Unmarshal([]byte(stdout), &value)).To(Succeed())
 						} else {
 							Expect(yaml.Unmarshal([]byte(stdout), &value)).To(Succeed())
@@ -266,7 +267,7 @@ var _ = Describe("Get command", func() {
 				Entry("current", false), Entry("history", true),
 			)
 
-			for _, format := range []string{outputFormatTable, outputFormatJson, outputFormatYaml} {
+			for _, format := range []string{output.Table, output.JSON, output.YAML} {
 				It(pkg+" "+kind+" "+format+" buffers actual command stdout when the first List request fails", func() {
 					var calls atomic.Int32
 					stdout, err := executeGenericGet(func(method string, _, _ proto.Message) error {
@@ -306,7 +307,7 @@ var _ = Describe("Get command", func() {
 		for _, child := range Cmd().Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf("billingproviderstatus", "capabilities", "externalippool", "storagetier", "token"))
 	})
 
 	Describe("get command completion", func() {
@@ -326,7 +327,7 @@ var _ = Describe("Get command", func() {
 
 	Describe("billing status subcommand uses one empty Get", func() {
 		pkg := packages.PrivateV1
-		for _, format := range []string{outputFormatTable, outputFormatJson, outputFormatYaml} {
+		for _, format := range []string{output.Table, output.JSON, output.YAML} {
 			DescribeTable(pkg+" "+format+" preserves singleton payload presence without identity/metadata",
 				func(shape string) {
 					var calls atomic.Int32
@@ -357,7 +358,7 @@ var _ = Describe("Get command", func() {
 					}
 					Expect(err).NotTo(HaveOccurred())
 					Expect(stdout).NotTo(BeEmpty())
-					if format == outputFormatTable {
+					if format == output.Table {
 						Expect(stdout).NotTo(MatchRegexp(`\b(ID|NAME|TENANT|DELETING)\b`))
 						Expect(strings.Fields(strings.Split(strings.TrimSpace(stdout), "\n")[0])).To(Equal([]string{
 							"STATE", "PROVIDER", "MESSAGE", "CAPABILITIES", "LAST-SUCCESSFUL-CHECK", "USAGE-DELIVERY",
@@ -367,7 +368,7 @@ var _ = Describe("Get command", func() {
 						}
 					} else {
 						var value map[string]any
-						if format == outputFormatJson {
+						if format == output.JSON {
 							Expect(json.Unmarshal([]byte(stdout), &value)).To(Succeed())
 						} else {
 							Expect(yaml.Unmarshal([]byte(stdout), &value)).To(Succeed())
@@ -413,7 +414,7 @@ var _ = Describe("Get command", func() {
 				objects[i] = &privatev1.BillingProviderStatus{State: privatev1.BillingProviderState_BILLING_PROVIDER_STATE_NOT_CONFIGURED}
 			}
 			var value any
-			if format == outputFormatJson {
+			if format == output.JSON {
 				Expect(runner.renderJson(ctx, objects)).To(Succeed())
 				Expect(json.Unmarshal(stdout.Bytes(), &value)).To(Succeed())
 			} else {
@@ -436,8 +437,8 @@ var _ = Describe("Get command", func() {
 				}))
 			}
 		},
-		Entry("JSON zero", outputFormatJson, 0), Entry("JSON one", outputFormatJson, 1), Entry("JSON many", outputFormatJson, 2),
-		Entry("YAML zero", outputFormatYaml, 0), Entry("YAML one", outputFormatYaml, 1), Entry("YAML many", outputFormatYaml, 2),
+		Entry("JSON zero", output.JSON, 0), Entry("JSON one", output.JSON, 1), Entry("JSON many", output.JSON, 2),
+		Entry("YAML zero", output.YAML, 0), Entry("YAML one", output.YAML, 1), Entry("YAML many", output.YAML, 2),
 	)
 
 	It("offers all networking resources for get completion", func() {
@@ -453,7 +454,7 @@ var _ = Describe("Get command", func() {
 		))
 	})
 
-	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+	for _, format := range []string{output.JSON, output.YAML} {
 		It("renders public ComputeInstance disk progress in "+format, func() {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).
@@ -478,7 +479,7 @@ var _ = Describe("Get command", func() {
 				console:        console,
 				marshalOptions: protojson.MarshalOptions{UseProtoNames: true},
 			}
-			if format == outputFormatJson {
+			if format == output.JSON {
 				Expect(runner.renderJson(ctx, []proto.Message{instance})).To(Succeed())
 			} else {
 				Expect(runner.renderYaml(ctx, []proto.Message{instance})).To(Succeed())
@@ -492,7 +493,7 @@ var _ = Describe("Get command", func() {
 })
 
 var _ = Describe("Compute instance status formats", func() {
-	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+	for _, format := range []string{output.JSON, output.YAML} {
 		It("preserves the provisioning contract in "+format, func() {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).
@@ -516,13 +517,13 @@ var _ = Describe("Compute instance status formats", func() {
 			}.Build()
 			original := proto.Clone(instance)
 			runner := &runnerContext{console: console, marshalOptions: protojson.MarshalOptions{UseProtoNames: true}}
-			if format == outputFormatJson {
+			if format == output.JSON {
 				Expect(runner.renderJson(context.Background(), []proto.Message{instance})).To(Succeed())
 			} else {
 				Expect(runner.renderYaml(context.Background(), []proto.Message{instance})).To(Succeed())
 			}
 			data := stdout.Bytes()
-			if format == outputFormatYaml {
+			if format == output.YAML {
 				data, err = sigsyaml.YAMLToJSON(data)
 				Expect(err).NotTo(HaveOccurred())
 			}

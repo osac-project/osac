@@ -16,7 +16,6 @@ package get
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -29,9 +28,11 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/billingproviderstatus"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/capabilities"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/externalippool"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/storagetier"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/token"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
@@ -42,13 +43,6 @@ import (
 
 //go:embed templates
 var templatesFS embed.FS
-
-// Possible output formats:
-const (
-	outputFormatTable = "table"
-	outputFormatJson  = "json"
-	outputFormatYaml  = "yaml"
-)
 
 // Cmd creates the `get` command with its object-type subcommands.
 func Cmd() *cobra.Command {
@@ -66,6 +60,7 @@ func Cmd() *cobra.Command {
 		ValidArgsFunction:     completeObjectTypes,
 	}
 	result.AddCommand(billingproviderstatus.Cmd())
+	result.AddCommand(capabilities.Cmd())
 	result.AddCommand(externalippool.Cmd())
 	result.AddCommand(storagetier.Cmd())
 	result.AddCommand(token.Cmd())
@@ -74,7 +69,7 @@ func Cmd() *cobra.Command {
 		&runner.args.format,
 		"output",
 		"o",
-		outputFormatTable,
+		output.Table,
 		outputFlagHelp,
 	)
 	flags.StringVar(
@@ -173,11 +168,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check the flags:
-	if c.args.format != outputFormatTable && c.args.format != outputFormatJson && c.args.format != outputFormatYaml {
-		return fmt.Errorf(
-			"unknown output format '%s', should be '%s', '%s' or '%s'",
-			c.args.format, outputFormatTable, outputFormatJson, outputFormatYaml,
-		)
+	if err := output.Validate(c.args.format); err != nil {
+		return err
 	}
 
 	// If watch mode is enabled, watch for events instead of listing
@@ -195,9 +187,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	// Render the items:
 	var render func(context.Context, []proto.Message) error
 	switch c.args.format {
-	case outputFormatJson:
+	case output.JSON:
 		render = c.renderJson
-	case outputFormatYaml:
+	case output.YAML:
 		render = c.renderYaml
 	default:
 		render = c.renderTable
@@ -217,7 +209,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 // This can result in partial data for resources like secrets where the data field is redacted
 // when list is called and no names or identifiers are provided.
 func (c *runnerContext) fetchObjects(ctx context.Context, keys []string) ([]proto.Message, error) {
-	if len(keys) > 0 && c.args.format != outputFormatTable && c.objectHelper.UseGetForStructuredOutput() {
+	if len(keys) > 0 && c.args.format != output.Table && c.objectHelper.UseGetForStructuredOutput() {
 		return c.getByKeys(ctx, keys)
 	}
 	return c.list(ctx, keys)
@@ -337,13 +329,7 @@ func (c *runnerContext) encodeObject(object proto.Message) (result any, err erro
 	if err != nil {
 		return
 	}
-	var data []byte
-	data, err = c.marshalOptions.Marshal(wrapper)
-	if err != nil {
-		return
-	}
-	err = json.Unmarshal(data, &result)
-	return
+	return output.Encode(wrapper)
 }
 
 func completeObjectTypes(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

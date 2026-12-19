@@ -179,6 +179,13 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 			Expect(strings.ToLower(stdout)).ToNot(ContainSubstring("ipv6"))
 		})
 
+	It("reports no secondary interfaces in get capabilities without a secondary Kubernetes Manager",
+		func(ctx context.Context) {
+			stdout, _ := cli(ctx, 0, "get", "capabilities")
+			Expect(stdout).To(ContainSubstring("Networking:"), "output: %s", stdout)
+			Expect(stdout).To(ContainSubstring("Secondary interfaces: false"), "output: %s", stdout)
+		})
+
 	It("rejects an icmp rule from the API and hides icmp in the help", func(ctx context.Context) {
 		ndSetSecurityGroupICMP(ctx, c, new(false))
 		vn := ndReadyVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())

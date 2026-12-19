@@ -54,6 +54,15 @@ message CapabilitiesGetResponse {
   // Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
   // and the bare metal fulfillment operator read it.
   bool networking_provisioning_enabled = 3 [(cleanapi.field).private = true];
+
+  // Networking capabilities of the deployment. Unlike the enabled services, they can change while the server runs.
+  NetworkingCapabilities networking = 4;
+}
+
+// Networking capabilities of a deployment.
+message NetworkingCapabilities {
+  // Whether VirtualNetworks with interface role secondary can be created, so VMs can have secondary interfaces.
+  bool secondary_interfaces = 1;
 }
 
 // Provides information about the capabilities of the server, such as the list of trusted token issuers for

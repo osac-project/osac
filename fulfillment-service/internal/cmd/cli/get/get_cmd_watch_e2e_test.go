@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -136,7 +137,7 @@ var _ = Describe("Watch e2e", func() {
 				filter string
 				watch  bool
 			}{
-				format: outputFormatTable,
+				format: output.Table,
 				watch:  true,
 			},
 		}

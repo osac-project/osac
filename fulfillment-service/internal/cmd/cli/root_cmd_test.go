@@ -173,7 +173,7 @@ var _ = Describe("actual Root billing acceptance", func() {
 		for _, child := range command.Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf("billingproviderstatus", "capabilities", "externalippool", "storagetier", "token"))
 	})
 
 	DescribeTable("routes canonical keyed collection reads through the actual generic Root",

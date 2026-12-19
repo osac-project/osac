@@ -74,7 +74,12 @@ func fixtureExternalIPProtocolPorts() []*privatev1.ExternalIPProtocolPort {
 
 // seedNetworkClass creates the deployment NetworkClass in the given state.
 func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass {
-	response, err := fixtureDAO[*privatev1.NetworkClass]().Create().SetObject(privatev1.NetworkClass_builder{
+	return seedNetworkClassWithSecondary(state, "")
+}
+
+// seedNetworkClassWithSecondary creates the deployment NetworkClass with a secondary Kubernetes Manager.
+func seedNetworkClassWithSecondary(state privatev1.NetworkClassState, secondaryK8SManager string) *privatev1.NetworkClass {
+	networkClass := privatev1.NetworkClass_builder{
 		Title:         "OSAC NetworkClass",
 		FabricManager: "netris",
 		Metadata: privatev1.Metadata_builder{
@@ -96,7 +101,11 @@ func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass
 			State: state,
 			Hub:   "network-hub-a",
 		}.Build(),
-	}.Build()).Do(ctx)
+	}
+	if secondaryK8SManager != "" {
+		networkClass.SecondaryK8SManager = new(secondaryK8SManager)
+	}
+	response, err := fixtureDAO[*privatev1.NetworkClass]().Create().SetObject(networkClass.Build()).Do(ctx)
 	ExpectWithOffset(1, err).ToNot(HaveOccurred())
 	return response.GetObject()
 }

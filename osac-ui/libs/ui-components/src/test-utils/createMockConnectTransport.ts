@@ -5,6 +5,11 @@ import type {
   ComputeInstance,
   ComputeInstancesListRequest,
   Notification,
+  NotificationSubscription,
+  NotificationSubscriptionDeliveriesListRequest,
+  NotificationSubscriptionDelivery,
+  NotificationSubscriptionsListRequest,
+  NotificationSubscriptionsUpdateRequest,
   NotificationsCreateRequest,
   NotificationsDeleteRequest,
   NotificationsGetRequest,
@@ -79,6 +84,9 @@ import {
   NATGatewaysListRequest,
   NATGatewaysListResponse,
   NotificationSchema,
+  NotificationSubscriptionDeliveries,
+  NotificationSubscriptionSchema,
+  NotificationSubscriptions,
   Notifications,
   Project,
   ProjectMembership,
@@ -313,6 +321,8 @@ export type MockApiFixtures = {
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
   notifications?: Notification[];
+  notificationSubscriptions?: NotificationSubscription[];
+  notificationSubscriptionDeliveries?: NotificationSubscriptionDelivery[];
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -620,6 +630,19 @@ export type MockTransportOverrides = {
     req: NotificationsUpdateRequest,
   ) => { object?: Notification } | Promise<{ object?: Notification }>;
   onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
+  onNotificationSubscriptionList?: (
+    req: NotificationSubscriptionsListRequest,
+  ) =>
+    | { items: NotificationSubscription[]; size: number; total: number }
+    | Promise<{ items: NotificationSubscription[]; size: number; total: number }>;
+  onNotificationSubscriptionUpdate?: (
+    req: NotificationSubscriptionsUpdateRequest,
+  ) => { object?: NotificationSubscription } | Promise<{ object?: NotificationSubscription }>;
+  onNotificationDeliveryList?: (
+    req: NotificationSubscriptionDeliveriesListRequest,
+  ) =>
+    | { items: NotificationSubscriptionDelivery[]; size: number; total: number }
+    | Promise<{ items: NotificationSubscriptionDelivery[]; size: number; total: number }>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -922,6 +945,10 @@ export const createMockConnectTransport = (
   const externalIpAttachments = [...(fixtures.externalIpAttachments ?? [])];
   const volumes = [...(fixtures.volumes ?? [])];
   const notifications = [...(fixtures.notifications ?? [])];
+  const notificationSubscriptions = [...(fixtures.notificationSubscriptions ?? [])];
+  const notificationSubscriptionDeliveries = [
+    ...(fixtures.notificationSubscriptionDeliveries ?? []),
+  ];
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
@@ -1064,6 +1091,109 @@ export const createMockConnectTransport = (
           }
           return {};
         },
+      });
+
+      router.service(NotificationSubscriptions, {
+        list: (req) => {
+          if (overrides.onNotificationSubscriptionList) {
+            return overrides.onNotificationSubscriptionList(req);
+          }
+          const total = notificationSubscriptions.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          const items = notificationSubscriptions.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptions.find((subscription) => subscription.id === req.id),
+        }),
+        create: (req) => {
+          const object = create(NotificationSubscriptionSchema, {
+            ...req.object,
+            id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
+          });
+          notificationSubscriptions.push(object);
+          return { object, signingSecret: 'whsec_test' };
+        },
+        update: (req) => {
+          if (overrides.onNotificationSubscriptionUpdate) {
+            return overrides.onNotificationSubscriptionUpdate(req);
+          }
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.object?.id,
+          );
+          if (index === -1) {
+            return { object: req.object };
+          }
+          const current = notificationSubscriptions[index];
+          const updated = create(NotificationSubscriptionSchema, {
+            ...current,
+            ...req.object,
+            spec: { ...current.spec, ...req.object?.spec } as NotificationSubscription['spec'],
+            status: {
+              ...current.status,
+              ...req.object?.status,
+            } as NotificationSubscription['status'],
+          });
+          if (
+            req.updateMask?.paths.includes('spec.paused') &&
+            !updated.spec?.paused &&
+            updated.status?.autoPaused
+          ) {
+            updated.status.autoPaused = false;
+          }
+          notificationSubscriptions[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.id,
+          );
+          if (index !== -1) {
+            notificationSubscriptions.splice(index, 1);
+          }
+          return {};
+        },
+      });
+
+      router.service(NotificationSubscriptionDeliveries, {
+        list: (req) => {
+          if (overrides.onNotificationDeliveryList) {
+            return overrides.onNotificationDeliveryList(req);
+          }
+          const subscriptionId = req.filter?.match(
+            /this\.spec\.subscription\.id == "([^"]*)"/,
+          )?.[1];
+          let items = notificationSubscriptionDeliveries.filter(
+            (delivery) => !subscriptionId || delivery.spec?.subscription?.id === subscriptionId,
+          );
+          if (req.order?.startsWith('metadata.creation_timestamp')) {
+            const descending = req.order.endsWith('desc');
+            const timestamp = (delivery: NotificationSubscriptionDelivery) => {
+              const value = delivery.metadata?.creationTimestamp;
+              return (
+                Number(value?.seconds ?? 0) * 1000 + Math.floor((value?.nanos ?? 0) / 1_000_000)
+              );
+            };
+            items = [...items].sort((left, right) =>
+              descending ? timestamp(right) - timestamp(left) : timestamp(left) - timestamp(right),
+            );
+          }
+          const total = items.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptionDeliveries.find((delivery) => delivery.id === req.id),
+        }),
       });
 
       router.service(AddOnOperators, {

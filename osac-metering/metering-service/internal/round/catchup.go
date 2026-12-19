@@ -229,6 +229,14 @@ func (r *Round) readHeartbeats(
 	}()
 read:
 	for {
+		// The idle timeout only guards the gaps between messages once the first
+		// one arrives. A cold broker connection can take longer than that to
+		// deliver the first fetch, and breaking on it would report an
+		// incomplete group for a read that never started.
+		var idle <-chan time.Time
+		if len(caught) > 0 {
+			idle = time.After(500 * time.Millisecond)
+		}
 		select {
 		case <-ctx.Done():
 			return nil, false, ctx.Err()
@@ -247,7 +255,7 @@ read:
 			if r.groupBoundReached(caught) {
 				break read
 			}
-		case <-time.After(500 * time.Millisecond):
+		case <-idle:
 			break read
 		}
 	}

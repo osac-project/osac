@@ -54,6 +54,7 @@ const (
 var anonymousServices = collections.NewSet(
 	publicv1.Capabilities_ServiceDesc.ServiceName,
 	publicv1.JsonWebKeySet_ServiceDesc.ServiceName,
+	publicv1.Versions_ServiceDesc.ServiceName,
 	healthv1.Health_ServiceDesc.ServiceName,
 )
 

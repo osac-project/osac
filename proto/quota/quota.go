@@ -88,6 +88,7 @@ var kindsThatUseNothing = []string{
 	"Tenant",
 	"TenantBillingAssignment",
 	"User",
+	"Version",
 	"WorkloadCluster",
 }
 

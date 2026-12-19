@@ -419,6 +419,16 @@ func verifyBillingAccountUpdateUnsupported() {
 	Expect(changesAfter).To(Equal(changesBefore), "an unsupported update must not emit a billing account change")
 }
 
+func verifyVersionsUpdateUnsupported() {
+	GinkgoHelper()
+	server, err := NewPrivateVersionsServer().SetLogger(logger).Build()
+	Expect(err).ToNot(HaveOccurred())
+
+	_, err = server.Update(ctx, &privatev1.VersionsUpdateRequest{})
+	Expect(status.Code(err)).To(Equal(codes.Unimplemented),
+		"private Versions Update is now supported: replace the descriptor-only case with full CAS/lifecycle coverage")
+}
+
 var _ = Describe("typed finalizer updates", func() {
 	Describe("descriptor-only assignment lifecycle", func() {
 		It("keeps Delete unsupported without mutating current or closed history", verifyAssignmentDeleteUnsupported)

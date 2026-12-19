@@ -283,6 +283,7 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 		secretStore:        b.secretStore,
 	}
 	result.lifecycle = newExternalIPLifecycle(
+		b.logger,
 		externalIPDao,
 		externalIPAttachmentDao,
 		nil,
@@ -742,7 +743,7 @@ func (s *PrivateComputeInstancesServer) Delete(ctx context.Context,
 	if err = s.lifecycle.rejectManualAttachmentDelete(ctx, "ComputeInstance", id, instance.GetMetadata()); err != nil {
 		return
 	}
-	if err = markDeleting(ctx, s.generic.dao, instance); err != nil {
+	if err = markDeleting(ctx, s.logger, s.generic.dao, instance); err != nil {
 		return
 	}
 	object, err := s.generic.deleteObject(ctx, request)

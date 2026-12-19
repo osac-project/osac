@@ -249,7 +249,7 @@ func (s *PrivateExternalIPPoolsServer) Delete(ctx context.Context,
 		}); err != nil {
 		return
 	}
-	if err = markDeleting(ctx, s.generic.dao, pool); err != nil {
+	if err = markDeleting(ctx, s.logger, s.generic.dao, pool); err != nil {
 		return
 	}
 	object, err := s.generic.deleteObject(ctx, request)

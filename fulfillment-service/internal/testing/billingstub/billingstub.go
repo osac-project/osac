@@ -26,6 +26,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"maps"
 	"math/big"
 	"net"
@@ -85,6 +86,16 @@ func (s *Stub) StartTLS(addr, host string) ([]byte, error) {
 		return nil, err
 	}
 	return caPEM, s.start(addr, &tls.Config{Certificates: []tls.Certificate{certificate}})
+}
+
+// StartTLSWithCert serves the stub over TLS with the given PEM certificate and key, for deployments that mount a
+// stable certificate so a restart does not rotate the CA its callers trust. The caller keeps the matching CA.
+func (s *Stub) StartTLSWithCert(addr string, certPEM, keyPEM []byte) error {
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return fmt.Errorf("load the billing stub certificate: %w", err)
+	}
+	return s.start(addr, &tls.Config{Certificates: []tls.Certificate{certificate}})
 }
 
 // start listens on addr and serves plain HTTP, or TLS when config is set.
@@ -160,7 +171,7 @@ func (s *Stub) SetScenario(scenario billingfake.Scenario) {
 	defer s.mu.Unlock()
 	s.scenario, s.failed = scenario, map[string]int{}
 	s.scenario.Failures = maps.Clone(scenario.Failures)
-	s.accounts = slices.Clone(scenario.Accounts)
+	s.accounts = billingfake.CloneAccounts(scenario.Accounts)
 }
 
 // Requests returns a copy of the recorded requests in order.
@@ -238,6 +249,12 @@ func (s *Stub) route(request *Request, r *http.Request) (int, any) {
 		case strings.HasPrefix(path, "/accounts/"):
 			request.Op = "GetAccount"
 			serve = func() (int, any) { return s.account(strings.TrimPrefix(path, "/accounts/")) }
+		case path == "/wallets":
+			request.Op = "GetSpendStatus"
+			serve = func() (int, any) { return s.listWallets(query) }
+		case strings.HasPrefix(path, "/wallets/"):
+			request.Op = "GetSpendStatus"
+			serve = func() (int, any) { return s.wallet(strings.TrimPrefix(path, "/wallets/")) }
 		case path == "/services":
 			request.Op = "FindServiceByName"
 			serve = func() (int, any) { return s.listServices(query) }
@@ -349,6 +366,70 @@ func (s *Stub) account(id string) (int, any) {
 	for _, a := range s.accounts {
 		if a.ID == id {
 			return envelope(wireAccount(a))
+		}
+	}
+	return http.StatusNotFound, nil
+}
+
+// wireWallet is the M360 wallet shape. The readable currency lives in CurrencyId__r and the amounts are
+// JSON numbers holding the provider's text. Both Balance and AvailableBalance carry the scripted
+// balance, because the documented shape has both and the adapter reads the spendable one.
+func wireWallet(a billingfake.AccountSpec) map[string]any {
+	w := a.Wallet
+	row := map[string]any{"AccountId": a.ID, "Title": a.Name, "Deleted": false}
+	if w.ID != "" {
+		row["Id"] = w.ID
+	}
+	if w.Balance != "" {
+		row["Balance"] = json.Number(w.Balance)
+		row["AvailableBalance"] = json.Number(w.Balance)
+	}
+	if w.Currency != "" {
+		row["CurrencyId__r"] = map[string]string{"Name": w.Currency}
+	}
+	row["Classification"] = walletClassification(w.State)
+	return row
+}
+
+// walletClassification is the Classification the stub emits for a scripted state. The vendor picklist is
+// unpublished, so the stub uses the Title Case literals the M360 adapter recognizes; an unknown state
+// sends null, which the adapter also reports as unknown.
+func walletClassification(state billing.SpendState) any {
+	switch state {
+	case billing.SpendStateFunded:
+		return "Funded"
+	case billing.SpendStateLow:
+		return "Low"
+	case billing.SpendStateDepleted:
+		return "Depleted"
+	default:
+		return nil
+	}
+}
+
+// listWallets answers the filtered, paged /wallets collection. q is M360's search over title and customer
+// id; a scripted wallet has no customer id, so only its title can match.
+func (s *Stub) listWallets(query url.Values) (int, any) {
+	if s.scenario.SpendStatusUnsupported {
+		return http.StatusMethodNotAllowed, nil
+	}
+	items := []map[string]any{}
+	for _, a := range s.accounts {
+		if a.Wallet != nil && matches(query.Get("q"), a.Name) {
+			items = append(items, wireWallet(a))
+		}
+	}
+	return paged(items, query)
+}
+
+// wallet answers one wallet by id, 404 when unknown.
+func (s *Stub) wallet(id string) (int, any) {
+	if s.scenario.SpendStatusUnsupported {
+		return http.StatusMethodNotAllowed, nil
+	}
+	for _, a := range s.accounts {
+		if a.Wallet != nil && a.Wallet.ID == id {
+			return envelope(wireWallet(a))
 		}
 	}
 	return http.StatusNotFound, nil

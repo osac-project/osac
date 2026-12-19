@@ -44,6 +44,11 @@ func main() {
 		log.WithError(err).Fatal("Failed to get TLS configuration")
 	}
 
+	restProxy, err := bridge.NewRESTProxy(config.FulfillmentApiUrl, tlsConfig)
+	if err != nil {
+		log.WithError(err).Fatal("Failed to create REST proxy")
+	}
+
 	oidcTLSConfig, err := bridge.GetOIDCTlsConfig()
 	if err != nil {
 		log.WithError(err).Fatal("Failed to get OIDC TLS configuration")
@@ -165,6 +170,11 @@ func main() {
 				"/api/fulfillment/osac.public.v1.ConsoleSessions/Create",
 				bridge.WrapConsoleSessionCreate(strippedConnect),
 			)
+			// Public REST routes are served by the fulfillment REST gateway,
+			// which serializes JSON with proto field names. The Connect
+			// transcoder below serves Connect and strips /api/fulfillment,
+			// so it cannot serve these annotated paths.
+			r.Handle("/api/fulfillment/v1/spend_status/*", restProxy)
 			r.Handle("/api/fulfillment/*", strippedConnect)
 		})
 		log.Info("Connect JSON proxy enabled")

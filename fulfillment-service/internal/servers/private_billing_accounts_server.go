@@ -676,7 +676,7 @@ func billingAccountObservations(providerKey string, accounts []billing.Account,
 		}
 		observed := privatev1.BillingAccountStatus_builder{
 			ProviderKey: providerKey, ProviderAccountReference: ref,
-			DisplayName: billing.SanitizeProviderText(account.Name), BaseCurrency: validCurrency(account.BaseCurrency),
+			DisplayName: billing.SanitizeProviderText(account.Name), BaseCurrency: billing.CurrencyCode(account.BaseCurrency),
 			State: mapBillingAccountState(string(account.State)), StateObservationTimestamp: timestamppb.New(observedAt),
 		}.Build()
 		// The adapter uses an empty scalar for absence. Preserve every other value exactly.
@@ -726,7 +726,7 @@ func mergeBillingAccountObservation(current *privatev1.BillingAccount,
 	if label := billing.SanitizeProviderText(observed.GetDisplayName()); strings.TrimSpace(label) != "" {
 		next.SetDisplayName(label)
 	}
-	if currency := validCurrency(observed.GetBaseCurrency()); currency != "" {
+	if currency := billing.CurrencyCode(observed.GetBaseCurrency()); currency != "" {
 		next.SetBaseCurrency(currency)
 	}
 	return merged, true
@@ -746,17 +746,4 @@ func (billingAccountsTenancy) DetermineDefaultTenant(context.Context) (string, e
 
 func (billingAccountsTenancy) DetermineVisibility(context.Context) (*auth.Visibility, error) {
 	return auth.NewVisibility().AddVisibleTenant(auth.SystemTenant).Build()
-}
-
-// validCurrency returns code in uppercase when it is exactly three ASCII letters, and "" otherwise.
-func validCurrency(code string) string {
-	if len(code) != 3 {
-		return ""
-	}
-	for _, r := range code {
-		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
-			return ""
-		}
-	}
-	return strings.ToUpper(code)
 }

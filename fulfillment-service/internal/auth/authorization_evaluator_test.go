@@ -1034,6 +1034,117 @@ var _ = Describe("Role authorization evaluator", func() {
 		)
 	})
 
+	Describe("spend status authorization", func() {
+		const (
+			publicSpendStatusGet  = "/osac.public.v1.SpendStatuses/Get"
+			privateSpendStatusGet = "/osac.private.v1.SpendStatuses/Get"
+		)
+		// Spend status is financial data, so the public read is granted to tenant admins and to platform
+		// administrators only: tenant readers, users, IdP managers and automation get nothing even though they may
+		// read quota usage. Cloud-provider readers reach it through their platform-wide osac.public.* read rule,
+		// which covers every public Get method. The private read stays admin-only like every other billing method.
+		// The decision comes from the built-in Roles' database permissions; the grant migration is what authorizes
+		// tenant admins and managed tenant-admin service accounts.
+		DescribeTable("grants the public read to tenant admins and admins, and keeps the private read admin-only",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					Groups:          groups,
+					AuthMethod:      "jwt",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("public: tenant admin", publicSpendStatusGet, "spend-status-test", []any{"tenant-admin"},
+				[]any{}, true),
+			Entry("public: admin group", publicSpendStatusGet, "spend-status-test", []any{"user"},
+				[]any{"admins"}, false),
+			Entry("public: osac-admin service account", publicSpendStatusGet, "service-account-osac-admin",
+				[]any{}, []any{}, true),
+			Entry("public: osac-controller service account", publicSpendStatusGet, "service-account-osac-controller",
+				[]any{}, []any{}, true),
+			Entry("public: cloud-provider-admin binding", publicSpendStatusGet, "spend-status-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("public: tenant user", publicSpendStatusGet, "spend-status-test", []any{"user"}, []any{}, false),
+			Entry("public: tenant IdP manager", publicSpendStatusGet, "spend-status-test",
+				[]any{"tenant-idp-manager"}, []any{}, false),
+			Entry("public: tenant reader", publicSpendStatusGet, "spend-status-test", []any{"tenant-reader"},
+				[]any{}, false),
+			// The platform-wide reader rule reads every public Get method, spend status included.
+			Entry("public: cloud provider reader", publicSpendStatusGet, "spend-status-test",
+				[]any{"cloud-provider-reader"}, []any{}, true),
+			Entry("public: tenant automation", publicSpendStatusGet, "spend-status-test",
+				[]any{"tenant-automation"}, []any{}, false),
+			Entry("private: admin group", privateSpendStatusGet, "spend-status-test", []any{"user"},
+				[]any{"admins"}, false),
+			Entry("private: cloud-provider-admin binding", privateSpendStatusGet, "spend-status-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("private: tenant admin", privateSpendStatusGet, "spend-status-test", []any{"tenant-admin"},
+				[]any{}, false),
+			Entry("private: tenant reader", privateSpendStatusGet, "spend-status-test", []any{"tenant-reader"},
+				[]any{}, false),
+		)
+
+		It("grants the public read to a managed tenant-admin and denies automation and forged claims", func(ctx context.Context) {
+			resolvedRoles := []string{"tenant-automation"}
+			evaluator, err := newTestEvaluator().
+				SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
+					return &serviceaccounts.AuthorizationIdentity{
+						ClientID: clientID,
+						Tenant:   tenant,
+						Roles:    testBoundRoles(resolvedRoles),
+					}, nil
+				}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			// Managed identity resolution is authoritative: token-supplied admin roles and groups cannot grant a
+			// spend status read the resolved roles do not carry.
+			authContext := &AuthContext{
+				AuthMethod:                       "jwt",
+				Username:                         "machine-user",
+				Groups:                           []any{"admins"},
+				RealmAccess:                      map[string]any{"roles": []any{"cloud-provider-admin"}},
+				ManagedServiceAccountCandidate:   true,
+				ManagedServiceAccountClaimsValid: true,
+				ManagedServiceAccountClientID:    "osac-sa-spend-status-d3c4e3db-95b8-481d-8b5c-963da477da12",
+				ManagedServiceAccountTenantClaim: "tenant-a",
+			}
+			for _, method := range []string{publicSpendStatusGet, privateSpendStatusGet} {
+				decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+				Expect(evaluateErr).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse(), "forged claim on %q", method)
+			}
+
+			// Automation and IdP manager roles grant only their reviewed method sets, which exclude spend status.
+			for _, roles := range [][]string{{"tenant-automation"}, {"tenant-idp-manager"}} {
+				resolvedRoles = roles
+				for _, method := range []string{publicSpendStatusGet, privateSpendStatusGet} {
+					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					Expect(evaluateErr).ToNot(HaveOccurred())
+					Expect(decision.Allowed).To(BeFalse(), "resolved roles %v on %q", roles, method)
+				}
+			}
+
+			// A machine identity carrying the tenant-admin Role follows the tenant-admin grant: the public read is
+			// allowed and the private one is not.
+			resolvedRoles = []string{"tenant-admin"}
+			publicDecision, err := evaluator.Evaluate(ctx, authContext, publicSpendStatusGet)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicDecision.Allowed).To(BeTrue())
+			privateDecision, err := evaluator.Evaluate(ctx, authContext, privateSpendStatusGet)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(privateDecision.Allowed).To(BeFalse())
+		})
+	})
+
 	Describe("billing accounts authorization", func() {
 		const (
 			privateAccountsList = "/osac.private.v1.BillingAccounts/List"

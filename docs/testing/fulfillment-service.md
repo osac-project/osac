@@ -278,6 +278,36 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   serially restart and restore the grpc-server. Secret mounts are patched by
   the fixture, not rendered by the installer, so this does not verify chart
   wiring. Real-provider and cross-component E2E are outside this boundary.
+- Tenant spend status ([OSAC-8095](https://redhat.atlassian.net/browse/OSAC-8095)):
+  `internal/servers/spend_status_server_test.go` covers both layers against real
+  PostgreSQL: the public visibility boundary (`NotFound` for an invisible
+  tenant), the unknown-reason table (`NOT_CONFIGURED`,
+  `NO_ACTIVE_BILLING_ASSIGNMENT`, `UNSUPPORTED`, `PROVIDER_UNAVAILABLE`,
+  `PROVIDER_REPORTED`), unknown never reported as a zero balance, provider
+  versus derived percentage marking, project-scope rejection,
+  state-to-eligibility mapping and the outcome counter. The tenant-admin grant
+  is covered by
+  `internal/database/migrations/180_grant_spend_status_permissions_test.go`
+  (including insert-if-absent) and the pinned decision matrix in
+  `internal/auth/authorization_evaluator_test.go`. The CLI command specs in
+  `internal/cmd/cli/get/spendstatus` pin table, JSON and YAML output against
+  goldens. The deployed `it/it_spend_status_test.go` specs, `Label("billing")`,
+  run in the dev deployment's disabled mode: a tenant admin reads their own
+  tenant and gets `NotFound` for any other, platform administrators read any
+  tenant, project scope is rejected with its stable reason, the public REST
+  route serves the tenant admin, and the CLI prints the status. The answer there
+  is `UNKNOWN` with a reason and no balance, never a synthesized value.
+  `it/it_rest_gateway_test.go` pins the public route as the one public billing
+  route. The M360 mapping has no provider-independent proof:
+  `internal/billing/m360/wallet_test.go` exercises it against
+  `internal/testing/billingstub`, and a contract test gated on
+  `M360_TEST_API_URL`, `M360_TEST_API_KEY` and `M360_TEST_TENANT` skips when
+  unset and is the only check of the live wallet shape.
+  `internal/testing/billingfake` and `internal/testing/billingstub` cover
+  funded, low, depleted, unknown and unsupported, and `cmd/billing-stub` serves
+  that scenario over HTTPS. Not exercised: a funded or depleted answer from a
+  real provider, and the provider-side settlement latency of the overdraft
+  window.
 - Catalog pricing inventory, rate resolution, and provider rate cards
   ([OSAC-6873](https://redhat.atlassian.net/browse/OSAC-6873),
   [OSAC-6889](https://redhat.atlassian.net/browse/OSAC-6889),

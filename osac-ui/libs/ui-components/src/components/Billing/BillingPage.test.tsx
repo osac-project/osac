@@ -240,7 +240,7 @@ const remediationPanel = () =>
   screen.getByRole('region', { name: 'Billing assignment remediation for Beta tenant' });
 
 describe('BillingPage', () => {
-  it('renders the provider intro, the balance notice, and summary counts when billing is available', async () => {
+  it('renders the provider intro, the spend status notice, and summary counts when billing is available', async () => {
     renderBillingPage();
 
     expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
@@ -249,10 +249,11 @@ describe('BillingPage', () => {
         'Account status comes from M360. Linked tenants are M360 accounts with an External ID set for this platform.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Account balances are not shown in this console')).toBeInTheDocument();
+    expect(screen.getByText('Spend status is read live from M360')).toBeInTheDocument();
     expect(
-      screen.getByText('M360 is used for account status and tenant linking only.'),
+      screen.getByText('Balances are read when you select a tenant and are not stored by OSAC.'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Spend status' })).toBeInTheDocument();
 
     const activeCard = screen.getByRole('article', { name: 'Active M360 accounts' });
     expect(within(activeCard).getByText('3')).toBeInTheDocument();
@@ -626,7 +627,7 @@ describe('BillingPage', () => {
     expect(within(table).queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
   });
 
-  it('uses the first page of tenant names for linked assignments', async () => {
+  it('loads every tenant page for linked assignments and spend status', async () => {
     const tenantOffsets: number[] = [];
     const firstPageTenants = Array.from({ length: 100 }, (_, index) => ({
       id: `tenant-${index}`,
@@ -663,10 +664,14 @@ describe('BillingPage', () => {
     });
 
     const table = await screen.findByRole('grid', { name: 'Linked tenants' });
-    const linkedTenant = await within(table).findByRole('link', { name: 'tenant-past-100' });
+    const linkedTenant = await within(table).findByRole('link', { name: 'Tenant past 100' });
     expect(linkedTenant).toHaveAttribute('href', '/admin/tenants/tenant-past-100');
-    expect(within(table).queryByRole('link', { name: 'Tenant past 100' })).not.toBeInTheDocument();
-    expect(tenantOffsets).toEqual([0]);
+    expect(within(table).queryByRole('link', { name: 'tenant-past-100' })).not.toBeInTheDocument();
+    expect(tenantOffsets).toEqual([0, 100]);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Select a tenant for spend status' }));
+    expect(screen.getByRole('option', { name: 'Tenant past 100' })).toBeInTheDocument();
   });
 
   it('shows a loading state while tenant names are pending', () => {

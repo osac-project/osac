@@ -27,7 +27,8 @@ import { BILLING_ACCOUNT_LIST_FILTER } from './billingAccount';
 import { billingProviderDisplayName } from './billingProvider';
 import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
 import BillingSummaryCards from './BillingSummaryCards';
-import { useGetResource, useListResource } from '../../api/use-resource';
+import SpendStatusSection from './SpendStatusSection';
+import { useGetResource, useListAllResources, useListResource } from '../../api/use-resource';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
 import QueryErrorState from '../../components/Resource/QueryErrorState';
@@ -55,7 +56,7 @@ export const BillingPage = () => {
     { filter: BILLING_ASSIGNMENT_CURRENT_LIST_FILTER },
     { enabled: billingConfigured },
   );
-  const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
+  const tenants = useListAllResources(Tenants, undefined, { enabled: billingConfigured });
   const actions = useBillingAssignmentActions({
     refetchAccounts: accounts.refetch,
     refetchAssignments: assignments.refetch,
@@ -81,6 +82,10 @@ export const BillingPage = () => {
   const tenantNames = new Map(
     tenantList.map((tenant) => [tenant.id, tenant.metadata?.name || tenant.id]),
   );
+  const spendStatusTenants = tenantList.map((tenant) => ({
+    id: tenant.id,
+    name: tenant.metadata?.name || tenant.id,
+  }));
   const activeAccountCount = accounts.data
     ? accountList.filter((account) => account.status?.state === BillingAccountState.ACTIVE).length
     : undefined;
@@ -125,11 +130,9 @@ export const BillingPage = () => {
           <Alert
             variant="info"
             isInline
-            title={t('Account balances are not shown in this console')}
+            title={t('Spend status is read live from {{provider}}', { provider: providerName })}
           >
-            {t('{{provider}} is used for account status and tenant linking only.', {
-              provider: providerName,
-            })}
+            {t('Balances are read when you select a tenant and are not stored by OSAC.')}
           </Alert>
         </StackItem>
         {operationErrorAlert && <StackItem>{operationErrorAlert}</StackItem>}
@@ -146,6 +149,9 @@ export const BillingPage = () => {
             activeAccountCount={activeAccountCount}
             linkedTenantCount={linkedTenantCount}
           />
+        </StackItem>
+        <StackItem>
+          <SpendStatusSection tenants={spendStatusTenants} />
         </StackItem>
         <StackItem>
           <BillingLinkedTenantsSection

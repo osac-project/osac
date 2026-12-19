@@ -128,6 +128,14 @@ var _ = Describe("Resolver", func() {
 		Expect(grants.Methods).To(ContainElements("osac.public.v1.Clusters/Get", "osac.public.v1.Clusters/Create"))
 	})
 
+	It("skips a stored rule naming a service this catalog lacks instead of failing", func() {
+		store.grants = append(store.grants, BindingGrant{BindingID: "b3", RoleID: "future", RoleName: "future",
+			RoleTenant: "shared", Rules: rule("osac.public.nosuchservice", "get")})
+		grants, err := resolver.Resolve(context.Background(), "tenant-a", alice)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(grants.Methods).To(Equal([]string{"osac.public.v1.Clusters/Get", "osac.public.v1.Clusters/List"}))
+	})
+
 	It("dispatches service accounts", func() {
 		_, err := resolver.Resolve(context.Background(), "tenant-a", Subject{
 			ServiceAccountID: "account", Tenants: alice.Tenants,
@@ -155,12 +163,14 @@ var _ = Describe("Resolver", func() {
 		Expect(store.closed).To(BeTrue())
 	})
 
-	It("discards grants and stops the stream on expansion failure", func() {
-		store.grants[1].RoleID = "invalid"
+	It("skips a rule that names an unknown service and keeps the stream's other grants", func() {
+		// Stored rules may come from a newer release's migration; a name this catalog lacks can
+		// never match an incoming method, so it grants nothing instead of failing the request.
+		store.grants[1].RoleID = "from-the-future"
 		store.grants[1].Rules = rule("unknown.service", "get")
 		grants, err := resolver.Resolve(context.Background(), "tenant-a", alice)
-		Expect(err).To(MatchError(ContainSubstring(`expand Role "invalid"`)))
-		Expect(grants).To(BeNil())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(grants.Methods).To(Equal([]string{"osac.public.v1.Clusters/Get", "osac.public.v1.Clusters/List"}))
 		Expect(store.closed).To(BeTrue())
 	})
 

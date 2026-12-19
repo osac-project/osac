@@ -4,7 +4,7 @@ import type { ModelView } from './modelView';
 import { Link, useParams } from 'react-router-dom';
 import { PageStateSection } from '../../components/states/PageStateSection';
 import { useCatalogPages } from '../catalogPages';
-import { modelNotFound, modelPath } from './modelUtils';
+import { modelNotFound } from './modelUtils';
 import { ModelWizard } from './ModelWizard';
 import { useModel } from './useModels';
 
@@ -13,7 +13,7 @@ import { useModel } from './useModels';
  * the details page does, so the wizard starts from the version the user saw.
  */
 export const ModelEditPage: React.FC = () => {
-  const { modelsPath } = useCatalogPages();
+  const { modelsPath, modelViewPath } = useCatalogPages();
   const { id = '' } = useParams();
   const { data: loadedModel, loaded, error, refresh } = useModel(id, { poll: false });
   // The first model that arrives stays the wizard's: an edit is checked against the version it
@@ -32,7 +32,7 @@ export const ModelEditPage: React.FC = () => {
             <Link to={modelsPath}>Models</Link>
           </BreadcrumbItem>
           <BreadcrumbItem>
-            <Link to={modelPath({ id }, modelsPath)}>{id}</Link>
+            <Link to={modelViewPath(id)}>{id}</Link>
           </BreadcrumbItem>
           <BreadcrumbItem isActive>Edit</BreadcrumbItem>
         </Breadcrumb>

@@ -21,7 +21,8 @@ export const watchUnauthorized = (client: QueryClient, onUnauthorized: () => voi
  * While mounted, asks the console to check its session (checkSession) when one of the client's
  * queries fails with 401: such a 401 may be Perses's or a datasource's, not the session's.
  */
-export const useRelaySessionCheck = (client: QueryClient): void => {
+export const useRelaySessionCheck = (client: QueryClient, checkRelaySession?: () => void): void => {
   const { checkSession } = useConsoleSession();
-  useEffect(() => (checkSession ? watchUnauthorized(client, checkSession) : undefined), [client, checkSession]);
+  const check = checkRelaySession ?? checkSession;
+  useEffect(() => (check ? watchUnauthorized(client, check) : undefined), [client, check]);
 };

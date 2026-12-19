@@ -7,7 +7,7 @@
 // Below md the filters fold behind PatternFly's filter toggle, where their labels show too
 // (PaginatedTable collapses the labels at the same breakpoint).
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { createPath, Link, useLocation } from 'react-router-dom';
 import {
   Button,
   MenuToggle,
@@ -53,6 +53,7 @@ export const SubscriptionsToolbar: React.FC<Props> = ({
   isLoading,
   isRefreshing,
 }) => {
+  const state = { returnTo: createPath(useLocation()) };
   const { subscriptionsPath } = useCatalogPages();
   const [attribute, setAttribute] = useState(SubscriptionsFilterOptions.keyword);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,7 +130,7 @@ export const SubscriptionsToolbar: React.FC<Props> = ({
           ) : (
             <Button
               variant="primary"
-              component={(props) => <Link {...props} to={getSubscriptionCreateUrl(subscriptionsPath)} />}
+              component={(props) => <Link {...props} to={getSubscriptionCreateUrl(subscriptionsPath)} state={state} />}
               data-testid="create-subscription-button"
             >
               Create subscription

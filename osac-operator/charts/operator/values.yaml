@@ -89,6 +89,10 @@ csiInstall:
 # For non-production LVMS/dev, use the same provider key as the CSI route:
 #   vendorControllers:
 #     lvms: none
+# Pure FlashBlade dials a per-tenant controller whose endpoint is stored in the
+# tenant's hub Secret, so the value is only an enablement marker (like lvms):
+#   vendorControllers:
+#     pure: none
 vendorControllers: {}
 vendorCSI:
   tls:

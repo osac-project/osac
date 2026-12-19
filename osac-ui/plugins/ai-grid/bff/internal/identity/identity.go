@@ -14,9 +14,11 @@ import (
 
 // Identity is the authenticated caller and the token forwarded to the backend.
 type Identity struct {
-	Username string
-	Email    string
-	Groups   []string
+	Subject           string
+	PreferredUsername string
+	Username          string
+	Email             string
+	Groups            []string
 	// ProviderAdmin is the authorization result attached by the authenticator.
 	// Standalone callers still derive it from SSAR; plugin callers derive it
 	// from the validated OSAC role claims.

@@ -13,7 +13,7 @@ import type {
   TokenRateLimit,
 } from '../../gen/ai_grid/v1/subscription_type_pb';
 import type { SubscriptionsGetResponse } from '../../gen/ai_grid/v1/subscriptions_service_pb';
-import type { Tenant } from '../../gen/ai_grid/v1/tenant_type_pb';
+import type { OrganizationDirectoryEntry } from '../organizations/tenantDirectory';
 import { MODEL_NOT_FOUND_STATUS_MESSAGE, normalizePhase, PhaseStatus } from '../../utilities/phaseLabelUtils';
 import type { TokenLimit } from '../../utilities/rateLimits';
 // A subscription and its policy keep their display name and description in the annotations a model
@@ -38,31 +38,31 @@ export const isDeleting = (object: { metadata?: Metadata }): boolean => !!object
 /** The organization the subscription belongs to: spec.organization.id, empty without one. */
 export const organizationIdOf = (subscription: Subscription): string => subscription.spec?.organization?.id ?? '';
 
-/** The organization's name (metadata.name), else its id. */
-export const tenantNameOf = (tenant: Tenant): string => tenant.metadata?.name || tenant.id;
-
 /**
- * Whether no organization has the id, decided only from a known list (useOrganizations' `known`):
+ * Whether no organization has the id, decided only from a known list (the organization directory's `known`):
  * the organization was deleted, or created again under a new id, as Keycloak does to the
  * organizations made in the console when it rebuilds its realm on start.
  */
-export const isOrganizationMissing = (id: string, organizations: Tenant[], known: boolean): boolean =>
-  known && id !== '' && !organizations.some((o) => o.id === id);
+export const isOrganizationMissing = (
+  id: string,
+  organizations: OrganizationDirectoryEntry[],
+  known: boolean,
+): boolean => known && id !== '' && !organizations.some((o) => o.id === id);
 
 /**
  * A subscription's organization as the pages show it: its name, or its id while the organizations
  * aren't known, and whether it is missing (isOrganizationMissing).
  */
-export type OrganizationRef = { id: string; name: string; missing: boolean };
+export type OrganizationRef = OrganizationDirectoryEntry & { missing: boolean };
 
 export const organizationRefOf = (
   subscription: Subscription,
-  organizations: Tenant[],
+  organizations: OrganizationDirectoryEntry[],
   known: boolean,
 ): OrganizationRef => {
   const id = organizationIdOf(subscription);
   const tenant = organizations.find((o) => o.id === id);
-  return { id, name: tenant ? tenantNameOf(tenant) : id, missing: isOrganizationMissing(id, organizations, known) };
+  return { ...tenant, id, name: tenant?.name ?? id, missing: isOrganizationMissing(id, organizations, known) };
 };
 
 export const MISSING_ORGANIZATION = 'Organization not found';

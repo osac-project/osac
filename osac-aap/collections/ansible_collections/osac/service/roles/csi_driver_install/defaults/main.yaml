@@ -31,6 +31,20 @@ csi_driver_install_provider_vendor_names:
   netapp: trident
   pure: pure
 
+# Vendors whose controller route is a fixed sentinel instead of a shared
+# csi-backends Service. Pure runs one controller per tenant on the hub (dialled
+# by the hub operator from the tenant's Secret), so a guest controller has no
+# shared endpoint to proxy attach/detach to. "none" makes attach a no-op, the
+# same way the chart routes vast/nfs.
+csi_driver_install_vendor_controller_routes:
+  pure: none
+
+# Vendors with no umbrella-owned controller Service. The role must not wait for
+# one before rendering csi-driver values; their route comes from
+# csi_driver_install_vendor_controller_routes above.
+csi_driver_install_vendors_without_shared_controller:
+  - pure
+
 # Per-provider node CSI socket directory, mirroring the csi-driver chart's own
 # vendors.<name>.node.socketPath defaults (osac-csi-driver/charts/csi-driver/
 # values.yaml). These are chart-version-invariant constants, so the role reads

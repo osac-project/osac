@@ -353,7 +353,8 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 	// spamming the vendor API with a persistent configuration error. Recovery
 	// requires recreating the Volume (the fulfillment-service reconciler creates
 	// a fresh CR), which starts over from an empty phase. There is no in-place
-	// reset to Progressing here.
+	// reset to Progressing here. A transient Pure create never enters Failed;
+	// it stays Progressing and retries with the same volume name.
 	if vol.Status.Phase == v1alpha1.VolumePhaseFailed {
 		return ctrl.Result{}, nil
 	}
@@ -367,7 +368,11 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 // relies on the backend resource watch to trigger the next reconcile. On
 // failure it transitions to Failed and returns nil (no retry) so the error is
 // visible in the condition; the feedback controller will sync this state to
-// the fulfillment-service.
+// the fulfillment-service. A transient Pure transport failure keeps the Volume
+// Progressing and requeues instead, because CSI CreateVolume is idempotent for
+// a given volume name.
+//
+//nolint:gocyclo // Dispatches per provider; the provider-specific branches live in helpers.
 func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
@@ -378,18 +383,13 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	// other controllers down when it is unconfigured. Provisioning resumes once a
 	// vendor controller is configured.
 	if len(r.VendorProvisioners) == 0 {
-		log.Info("no vendor provisioner configured; leaving volume in Progressing (provisioning skipped)")
-		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-		return ctrl.Result{}, nil
+		return r.handleNoVendorProvisioners(ctx, vol), nil
 	}
 
 	provider := resolvedVolumeProvider(vol)
 	provisioner, err := r.VendorProvisioners.Lookup(provider)
 	if err != nil {
-		log.Error(err, "volume provider is not implemented", "provider", provider)
-		vol.Status.Phase = v1alpha1.VolumePhaseFailed
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProviderNotImplemented", err.Error())
-		return ctrl.Result{}, nil
+		return r.handleUnregisteredVendorProvisioner(ctx, vol, provider, err)
 	}
 
 	var vastNFSConfig *VASTNFSConfig
@@ -449,6 +449,10 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		vastNFSConfig = &config
 	}
 
+	if res, err, handled := r.handlePureCreateCheckpoint(ctx, vol, provisioner); handled {
+		return res, err
+	}
+
 	resp, err := provisioner.CreateVolume(ctx, VendorCreateVolumeRequest{
 		Name:          vol.Name,
 		UID:           string(vol.UID),
@@ -506,6 +510,9 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 				"ProvisioningFailed", "VAST rejected the NFS volume request; check the vendor controller logs.")
 			return ctrl.Result{}, nil
 		}
+		if result, handled := r.handlePureCreateFailure(ctx, vol, err); handled {
+			return result, nil
+		}
 		log.Error(err, "vendor provisioning failed")
 		vol.Status.Phase = v1alpha1.VolumePhaseFailed
 		now := metav1.Now()
@@ -545,6 +552,50 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		"protocol", resp.Protocol,
 	)
 
+	return ctrl.Result{}, nil
+}
+
+// handleNoVendorProvisioners keeps a Volume with no configured provisioner
+// Progressing. With an empty registry there is nothing to look up, so a create
+// that may already have reached the array must still be retried explicitly;
+// otherwise the Volume reconciles only on unrelated events.
+func (r *VolumeReconciler) handleNoVendorProvisioners(ctx context.Context, vol *v1alpha1.Volume) ctrl.Result {
+	log := ctrllog.FromContext(ctx)
+
+	if volumeCreateOutcomeOutstanding(vol) {
+		log.Info("no vendor provisioner configured while a create outcome is outstanding; keeping the checkpoint and retrying")
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+	}
+
+	log.Info("no vendor provisioner configured; leaving volume in Progressing (provisioning skipped)")
+	vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+	return ctrl.Result{}
+}
+
+// handleUnregisteredVendorProvisioner decides what to do when the Volume's
+// provider has no registered provisioner. A registry entry can vanish while a
+// create is outstanding, for example when the operator restarts without that
+// provider configured. Marking the Volume Failed would overwrite the create
+// checkpoint and let deletion remove the finalizer without touching a
+// filesystem an earlier attempt may have left on the array, so such a Volume
+// keeps the checkpoint and retries until the provider returns. A Volume with no
+// outstanding create has nothing to clean up and still fails fast.
+func (r *VolumeReconciler) handleUnregisteredVendorProvisioner(
+	ctx context.Context, vol *v1alpha1.Volume, provider string, lookupErr error,
+) (ctrl.Result, error) {
+	log := ctrllog.FromContext(ctx)
+
+	if volumeCreateOutcomeOutstanding(vol) {
+		log.Info("vendor provisioner is not registered while a create outcome is outstanding; keeping the checkpoint and retrying",
+			"provider", provider)
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+	}
+
+	log.Error(lookupErr, "volume provider is not implemented", "provider", provider)
+	vol.Status.Phase = v1alpha1.VolumePhaseFailed
+	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProviderNotImplemented", lookupErr.Error())
 	return ctrl.Result{}, nil
 }
 
@@ -608,6 +659,15 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 
 	if !controllerutil.ContainsFinalizer(vol, osacVolumeFinalizer) {
 		return ctrl.Result{}, nil
+	}
+
+	if isPureVolume(vol) && vol.Status.VendorVolumeID == "" && pureCreateMayHaveReachedVendor(vol) {
+		// A create may have reached the array without returning its volume ID.
+		// Removing the finalizer here would leave a filesystem with no record
+		// of its identity. Require an operator to verify the array first.
+		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+			vastNFSReasonCleanupBlocked, "Deletion is blocked because a Pure create may have succeeded without returning its volume id. Verify the Pure controller and array state before removing this Volume.")
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 	}
 
 	if isVASTNFSVolume(vol) && vol.Status.VendorVolumeID == "" && vastNFSCreateMayHaveReachedVendor(vol) {
@@ -723,6 +783,14 @@ func waitForVASTNFSDeletion(vol *v1alpha1.Volume, err error) ctrl.Result {
 
 func isVASTNFSVolume(vol *v1alpha1.Volume) bool {
 	return vol != nil && vol.Status.Provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolNFS
+}
+
+// volumeCreateOutcomeOutstanding reports whether a vendor create may have
+// reached the array and has no definitive result yet, for any provider. Pure
+// and VAST record the same checkpoint reasons, so either predicate answers for
+// both.
+func volumeCreateOutcomeOutstanding(vol *v1alpha1.Volume) bool {
+	return pureCreateMayHaveReachedVendor(vol) || vastNFSCreateMayHaveReachedVendor(vol)
 }
 
 func setVASTNFSPreparationNotReady(vol *v1alpha1.Volume) {
@@ -888,6 +956,12 @@ func (r *VolumeReconciler) mapLogicalVolumeToVolume(_ context.Context, obj clien
 func deleteFailureCondition(err error) (reason, message string) {
 	if errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
 		return vastNFSReasonDeletionConfigInvalid, vastNFSDeletionFallbackConfigMessage
+	}
+	// Pure deletion cannot proceed when the tenant no longer resolves to the
+	// allocation that holds the filesystem. That needs a human, and the message
+	// names both Realms.
+	if errors.Is(err, ErrPureTenantConfig) {
+		return pureReasonConfigurationUnavailable, err.Error()
 	}
 	return "VendorDeleteFailed", "Vendor volume deletion failed; see operator logs"
 }

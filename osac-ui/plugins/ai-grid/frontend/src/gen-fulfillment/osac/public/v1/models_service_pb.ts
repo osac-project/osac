@@ -23,7 +23,7 @@ import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2
 import { file_google_api_annotations } from "../../../google/api/annotations_pb";
 import type { FieldMask } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_field_mask } from "@bufbuild/protobuf/wkt";
-import type { Model, ModelPlacementCluster } from "./model_type_pb";
+import type { Model } from "./model_type_pb";
 import { file_osac_public_v1_model_type } from "./model_type_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -31,36 +31,42 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/models_service.proto.
  */
 export const file_osac_public_v1_models_service: GenFile = /*@__PURE__*/
-  fileDesc("CiNvc2FjL3B1YmxpYy92MS9tb2RlbHNfc2VydmljZS5wcm90bxIOb3NhYy5wdWJsaWMudjEicQoRTW9kZWxzTGlzdFJlcXVlc3QSEwoGb2Zmc2V0GAEgASgFSACIAQESEgoFbGltaXQYAiABKAVIAYgBARITCgZmaWx0ZXIYAyABKAlIAogBAUIJCgdfb2Zmc2V0QggKBl9saW1pdEIJCgdfZmlsdGVyIlcKEk1vZGVsc0xpc3RSZXNwb25zZRIMCgRzaXplGAEgASgFEg0KBXRvdGFsGAIgASgFEiQKBWl0ZW1zGAMgAygLMhUub3NhYy5wdWJsaWMudjEuTW9kZWwiHgoQTW9kZWxzR2V0UmVxdWVzdBIKCgJpZBgBIAEoCSI6ChFNb2RlbHNHZXRSZXNwb25zZRIlCgZvYmplY3QYASABKAsyFS5vc2FjLnB1YmxpYy52MS5Nb2RlbCI8ChNNb2RlbHNDcmVhdGVSZXF1ZXN0EiUKBm9iamVjdBgBIAEoCzIVLm9zYWMucHVibGljLnYxLk1vZGVsIj0KFE1vZGVsc0NyZWF0ZVJlc3BvbnNlEiUKBm9iamVjdBgBIAEoCzIVLm9zYWMucHVibGljLnYxLk1vZGVsInsKE01vZGVsc1VwZGF0ZVJlcXVlc3QSJQoGb2JqZWN0GAEgASgLMhUub3NhYy5wdWJsaWMudjEuTW9kZWwSLwoLdXBkYXRlX21hc2sYAiABKAsyGi5nb29nbGUucHJvdG9idWYuRmllbGRNYXNrEgwKBGxvY2sYAyABKAgiPQoUTW9kZWxzVXBkYXRlUmVzcG9uc2USJQoGb2JqZWN0GAEgASgLMhUub3NhYy5wdWJsaWMudjEuTW9kZWwiIQoTTW9kZWxzRGVsZXRlUmVxdWVzdBIKCgJpZBgBIAEoCSIWChRNb2RlbHNEZWxldGVSZXNwb25zZSIkCiJNb2RlbHNMaXN0UGxhY2VtZW50Q2x1c3RlcnNSZXF1ZXN0Il4KI01vZGVsc0xpc3RQbGFjZW1lbnRDbHVzdGVyc1Jlc3BvbnNlEjcKCGNsdXN0ZXJzGAEgAygLMiUub3NhYy5wdWJsaWMudjEuTW9kZWxQbGFjZW1lbnRDbHVzdGVyMtMGCgZNb2RlbHMScQoETGlzdBIhLm9zYWMucHVibGljLnYxLk1vZGVsc0xpc3RSZXF1ZXN0GiIub3NhYy5wdWJsaWMudjEuTW9kZWxzTGlzdFJlc3BvbnNlIiKC0+STAhwSGi9hcGkvZnVsZmlsbG1lbnQvdjEvbW9kZWxzEnsKA0dldBIgLm9zYWMucHVibGljLnYxLk1vZGVsc0dldFJlcXVlc3QaIS5vc2FjLnB1YmxpYy52MS5Nb2RlbHNHZXRSZXNwb25zZSIvgtPkkwIpYgZvYmplY3QSHy9hcGkvZnVsZmlsbG1lbnQvdjEvbW9kZWxzL3tpZH0ShwEKBkNyZWF0ZRIjLm9zYWMucHVibGljLnYxLk1vZGVsc0NyZWF0ZVJlcXVlc3QaJC5vc2FjLnB1YmxpYy52MS5Nb2RlbHNDcmVhdGVSZXNwb25zZSIygtPkkwIsOgZvYmplY3RiBm9iamVjdCIaL2FwaS9mdWxmaWxsbWVudC92MS9tb2RlbHMSkwEKBlVwZGF0ZRIjLm9zYWMucHVibGljLnYxLk1vZGVsc1VwZGF0ZVJlcXVlc3QaJC5vc2FjLnB1YmxpYy52MS5Nb2RlbHNVcGRhdGVSZXNwb25zZSI+gtPkkwI4OgZvYmplY3RiBm9iamVjdDImL2FwaS9mdWxmaWxsbWVudC92MS9tb2RlbHMve29iamVjdC5pZH0SfAoGRGVsZXRlEiMub3NhYy5wdWJsaWMudjEuTW9kZWxzRGVsZXRlUmVxdWVzdBokLm9zYWMucHVibGljLnYxLk1vZGVsc0RlbGV0ZVJlc3BvbnNlIieC0+STAiEqHy9hcGkvZnVsZmlsbG1lbnQvdjEvbW9kZWxzL3tpZH0SugEKFUxpc3RQbGFjZW1lbnRDbHVzdGVycxIyLm9zYWMucHVibGljLnYxLk1vZGVsc0xpc3RQbGFjZW1lbnRDbHVzdGVyc1JlcXVlc3QaMy5vc2FjLnB1YmxpYy52MS5Nb2RlbHNMaXN0UGxhY2VtZW50Q2x1c3RlcnNSZXNwb25zZSI4gtPkkwIyEjAvYXBpL2Z1bGZpbGxtZW50L3YxL21vZGVsczpsaXN0UGxhY2VtZW50Q2x1c3RlcnNiBnByb3RvMw", [file_google_api_annotations, file_google_protobuf_field_mask, file_osac_public_v1_model_type]);
+  fileDesc("CiNvc2FjL3B1YmxpYy92MS9tb2RlbHNfc2VydmljZS5wcm90bxIOb3NhYy5wdWJsaWMudjEijwEKEU1vZGVsc0xpc3RSZXF1ZXN0EhMKBm9mZnNldBgBIAEoBUgAiAEBEhIKBWxpbWl0GAIgASgFSAGIAQESEwoGZmlsdGVyGAMgASgJSAKIAQESEgoFb3JkZXIYBCABKAlIA4gBAUIJCgdfb2Zmc2V0QggKBl9saW1pdEIJCgdfZmlsdGVyQggKBl9vcmRlciJXChJNb2RlbHNMaXN0UmVzcG9uc2USDAoEc2l6ZRgBIAEoBRINCgV0b3RhbBgCIAEoBRIkCgVpdGVtcxgDIAMoCzIVLm9zYWMucHVibGljLnYxLk1vZGVsIh4KEE1vZGVsc0dldFJlcXVlc3QSCgoCaWQYASABKAkiOgoRTW9kZWxzR2V0UmVzcG9uc2USJQoGb2JqZWN0GAEgASgLMhUub3NhYy5wdWJsaWMudjEuTW9kZWwiPAoTTW9kZWxzQ3JlYXRlUmVxdWVzdBIlCgZvYmplY3QYASABKAsyFS5vc2FjLnB1YmxpYy52MS5Nb2RlbCI9ChRNb2RlbHNDcmVhdGVSZXNwb25zZRIlCgZvYmplY3QYASABKAsyFS5vc2FjLnB1YmxpYy52MS5Nb2RlbCJ7ChNNb2RlbHNVcGRhdGVSZXF1ZXN0EiUKBm9iamVjdBgBIAEoCzIVLm9zYWMucHVibGljLnYxLk1vZGVsEi8KC3VwZGF0ZV9tYXNrGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLkZpZWxkTWFzaxIMCgRsb2NrGAMgASgIIj0KFE1vZGVsc1VwZGF0ZVJlc3BvbnNlEiUKBm9iamVjdBgBIAEoCzIVLm9zYWMucHVibGljLnYxLk1vZGVsIjsKE01vZGVsc0RlbGV0ZVJlcXVlc3QSCgoCaWQYASABKAkSGAoQcmVzb3VyY2VfdmVyc2lvbhgCIAEoBSIWChRNb2RlbHNEZWxldGVSZXNwb25zZSIcChpNb2RlbHNMaXN0TG9jYXRpb25zUmVxdWVzdCIwChtNb2RlbHNMaXN0TG9jYXRpb25zUmVzcG9uc2USEQoJbG9jYXRpb25zGAEgAygJIiQKIk1vZGVsc0xpc3RQbGFjZW1lbnRDbHVzdGVyc1JlcXVlc3QiNwojTW9kZWxzTGlzdFBsYWNlbWVudENsdXN0ZXJzUmVzcG9uc2USEAoIY2x1c3RlcnMYASADKAky8wcKBk1vZGVscxJxCgRMaXN0EiEub3NhYy5wdWJsaWMudjEuTW9kZWxzTGlzdFJlcXVlc3QaIi5vc2FjLnB1YmxpYy52MS5Nb2RlbHNMaXN0UmVzcG9uc2UiIoLT5JMCHBIaL2FwaS9mdWxmaWxsbWVudC92MS9tb2RlbHMSewoDR2V0EiAub3NhYy5wdWJsaWMudjEuTW9kZWxzR2V0UmVxdWVzdBohLm9zYWMucHVibGljLnYxLk1vZGVsc0dldFJlc3BvbnNlIi+C0+STAiliBm9iamVjdBIfL2FwaS9mdWxmaWxsbWVudC92MS9tb2RlbHMve2lkfRKHAQoGQ3JlYXRlEiMub3NhYy5wdWJsaWMudjEuTW9kZWxzQ3JlYXRlUmVxdWVzdBokLm9zYWMucHVibGljLnYxLk1vZGVsc0NyZWF0ZVJlc3BvbnNlIjKC0+STAiw6Bm9iamVjdGIGb2JqZWN0IhovYXBpL2Z1bGZpbGxtZW50L3YxL21vZGVscxKTAQoGVXBkYXRlEiMub3NhYy5wdWJsaWMudjEuTW9kZWxzVXBkYXRlUmVxdWVzdBokLm9zYWMucHVibGljLnYxLk1vZGVsc1VwZGF0ZVJlc3BvbnNlIj6C0+STAjg6Bm9iamVjdGIGb2JqZWN0MiYvYXBpL2Z1bGZpbGxtZW50L3YxL21vZGVscy97b2JqZWN0LmlkfRJ8CgZEZWxldGUSIy5vc2FjLnB1YmxpYy52MS5Nb2RlbHNEZWxldGVSZXF1ZXN0GiQub3NhYy5wdWJsaWMudjEuTW9kZWxzRGVsZXRlUmVzcG9uc2UiJ4LT5JMCISofL2FwaS9mdWxmaWxsbWVudC92MS9tb2RlbHMve2lkfRKdAQoNTGlzdExvY2F0aW9ucxIqLm9zYWMucHVibGljLnYxLk1vZGVsc0xpc3RMb2NhdGlvbnNSZXF1ZXN0Gisub3NhYy5wdWJsaWMudjEuTW9kZWxzTGlzdExvY2F0aW9uc1Jlc3BvbnNlIjOIAgGC0+STAioSKC9hcGkvZnVsZmlsbG1lbnQvdjEvbW9kZWxzOmxpc3RMb2NhdGlvbnMSugEKFUxpc3RQbGFjZW1lbnRDbHVzdGVycxIyLm9zYWMucHVibGljLnYxLk1vZGVsc0xpc3RQbGFjZW1lbnRDbHVzdGVyc1JlcXVlc3QaMy5vc2FjLnB1YmxpYy52MS5Nb2RlbHNMaXN0UGxhY2VtZW50Q2x1c3RlcnNSZXNwb25zZSI4gtPkkwIyEjAvYXBpL2Z1bGZpbGxtZW50L3YxL21vZGVsczpsaXN0UGxhY2VtZW50Q2x1c3RlcnNiBnByb3RvMw", [file_google_api_annotations, file_google_protobuf_field_mask, file_osac_public_v1_model_type]);
 
 /**
- * Request for a page of models in the catalog.
- *
  * @generated from message osac.public.v1.ModelsListRequest
  */
 export type ModelsListRequest = Message<"osac.public.v1.ModelsListRequest"> & {
   /**
-   * Zero-based index of the first model to return. Defaults to zero.
+   * Index of the first result. Default zero.
    *
    * @generated from field: optional int32 offset = 1;
    */
   offset?: number | undefined;
 
   /**
-   * Maximum number of models to return. When omitted, all models are returned.
-   * Set to zero to return no items while still receiving the total count.
+   * Maximum number of results. Omitted means all; zero means count only;
+   * negative is InvalidArgument.
    *
    * @generated from field: optional int32 limit = 2;
    */
   limit?: number | undefined;
 
   /**
-   * CEL filter expression used to select models. If omitted or empty, all
-   * models visible to the caller are returned.
+   * CEL over `this` (a Model, proto field names) and `now` (server time),
+   * with cel-go's standard library plus its strings extension. Empty means all.
    *
    * @generated from field: optional string filter = 3;
    */
   filter?: string | undefined;
+
+  /**
+   * Sort key. Empty means `id` ascending. Allowed: id, -id, metadata.name,
+   * -metadata.name. Any other value is InvalidArgument.
+   *
+   * @generated from field: optional string order = 4;
+   */
+  order?: string | undefined;
 };
 
 /**
@@ -71,28 +77,20 @@ export const ModelsListRequestSchema: GenMessage<ModelsListRequest> = /*@__PURE_
   messageDesc(file_osac_public_v1_models_service, 0);
 
 /**
- * Page of models matching a list request.
- *
  * @generated from message osac.public.v1.ModelsListResponse
  */
 export type ModelsListResponse = Message<"osac.public.v1.ModelsListResponse"> & {
   /**
-   * Number of models in this page.
-   *
    * @generated from field: int32 size = 1;
    */
   size: number;
 
   /**
-   * Total number of models in the catalog, before applying offset and limit.
-   *
    * @generated from field: int32 total = 2;
    */
   total: number;
 
   /**
-   * Models in this page, ordered by model ID.
-   *
    * @generated from field: repeated osac.public.v1.Model items = 3;
    */
   items: Model[];
@@ -106,13 +104,11 @@ export const ModelsListResponseSchema: GenMessage<ModelsListResponse> = /*@__PUR
   messageDesc(file_osac_public_v1_models_service, 1);
 
 /**
- * Request for one model. The ID is the model's immutable name.
- *
  * @generated from message osac.public.v1.ModelsGetRequest
  */
 export type ModelsGetRequest = Message<"osac.public.v1.ModelsGetRequest"> & {
   /**
-   * ID of the model to retrieve.
+   * Model id (equals metadata.name).
    *
    * @generated from field: string id = 1;
    */
@@ -127,14 +123,10 @@ export const ModelsGetRequestSchema: GenMessage<ModelsGetRequest> = /*@__PURE__*
   messageDesc(file_osac_public_v1_models_service, 2);
 
 /**
- * Response containing the requested model.
- *
  * @generated from message osac.public.v1.ModelsGetResponse
  */
 export type ModelsGetResponse = Message<"osac.public.v1.ModelsGetResponse"> & {
   /**
-   * Requested model.
-   *
    * @generated from field: osac.public.v1.Model object = 1;
    */
   object?: Model | undefined;
@@ -148,13 +140,11 @@ export const ModelsGetResponseSchema: GenMessage<ModelsGetResponse> = /*@__PURE_
   messageDesc(file_osac_public_v1_models_service, 3);
 
 /**
- * Request to add a model to the catalog.
- *
  * @generated from message osac.public.v1.ModelsCreateRequest
  */
 export type ModelsCreateRequest = Message<"osac.public.v1.ModelsCreateRequest"> & {
   /**
-   * Model definition to add. The ID must match metadata.name.
+   * id / metadata.name and spec.model.uri are required. status is ignored.
    *
    * @generated from field: osac.public.v1.Model object = 1;
    */
@@ -169,14 +159,10 @@ export const ModelsCreateRequestSchema: GenMessage<ModelsCreateRequest> = /*@__P
   messageDesc(file_osac_public_v1_models_service, 4);
 
 /**
- * Response containing the model added to the catalog.
- *
  * @generated from message osac.public.v1.ModelsCreateResponse
  */
 export type ModelsCreateResponse = Message<"osac.public.v1.ModelsCreateResponse"> & {
   /**
-   * Created model, including its system-managed metadata and status.
-   *
    * @generated from field: osac.public.v1.Model object = 1;
    */
   object?: Model | undefined;
@@ -190,31 +176,34 @@ export const ModelsCreateResponseSchema: GenMessage<ModelsCreateResponse> = /*@_
   messageDesc(file_osac_public_v1_models_service, 5);
 
 /**
- * Request to update selected fields of an existing model.
- *
  * @generated from message osac.public.v1.ModelsUpdateRequest
  */
 export type ModelsUpdateRequest = Message<"osac.public.v1.ModelsUpdateRequest"> & {
   /**
-   * Model data containing the values for the selected update paths.
-   *
    * @generated from field: osac.public.v1.Model object = 1;
    */
   object?: Model | undefined;
 
   /**
-   * Fields to update. Supported paths are metadata.labels,
-   * metadata.annotations, spec.replicas, spec.compute_resources,
-   * spec.placement, and spec.scaling. Model identity, source, serving profile,
-   * and runtime are immutable.
+   * Supported paths: metadata.labels, metadata.annotations, spec.model,
+   * spec.replicas, spec.base_refs, spec.runtime, spec.router, spec.main,
+   * spec.main.image, spec.main.env, spec.main.requests, spec.main.limits,
+   * spec.scaling, spec.placement and spec.rollout, each optionally prefixed
+   * with "object.". A path replaces that field as a whole. A path below
+   * metadata.labels, metadata.annotations, spec.model, spec.router,
+   * spec.main.env, spec.main.requests, spec.main.limits, spec.scaling,
+   * spec.placement or spec.rollout (for example metadata.labels.<key>) is
+   * accepted and replaces that whole field, not just the key. Any other path
+   * is InvalidArgument, and so is an empty mask. spec.replicas and
+   * spec.scaling are exclusive: setting one clears the other. The merged
+   * model is validated as on Create.
    *
    * @generated from field: google.protobuf.FieldMask update_mask = 2;
    */
   updateMask?: FieldMask | undefined;
 
   /**
-   * If true, reject the update with Aborted when metadata.version does not
-   * match the current model version.
+   * When true, update fails with Aborted unless metadata.version matches.
    *
    * @generated from field: bool lock = 3;
    */
@@ -229,14 +218,10 @@ export const ModelsUpdateRequestSchema: GenMessage<ModelsUpdateRequest> = /*@__P
   messageDesc(file_osac_public_v1_models_service, 6);
 
 /**
- * Response containing the updated model.
- *
  * @generated from message osac.public.v1.ModelsUpdateResponse
  */
 export type ModelsUpdateResponse = Message<"osac.public.v1.ModelsUpdateResponse"> & {
   /**
-   * Updated model.
-   *
    * @generated from field: osac.public.v1.Model object = 1;
    */
   object?: Model | undefined;
@@ -250,17 +235,21 @@ export const ModelsUpdateResponseSchema: GenMessage<ModelsUpdateResponse> = /*@_
   messageDesc(file_osac_public_v1_models_service, 7);
 
 /**
- * Request to remove a model from the catalog.
- *
  * @generated from message osac.public.v1.ModelsDeleteRequest
  */
 export type ModelsDeleteRequest = Message<"osac.public.v1.ModelsDeleteRequest"> & {
   /**
-   * ID of the model to remove. The ID is the model's immutable name.
-   *
    * @generated from field: string id = 1;
    */
   id: string;
+
+  /**
+   * Expected version: when set (non-zero), delete fails with Aborted unless
+   * it equals the stored metadata.version. Zero skips the check.
+   *
+   * @generated from field: int32 resource_version = 2;
+   */
+  resourceVersion: number;
 };
 
 /**
@@ -271,8 +260,6 @@ export const ModelsDeleteRequestSchema: GenMessage<ModelsDeleteRequest> = /*@__P
   messageDesc(file_osac_public_v1_models_service, 8);
 
 /**
- * Empty response returned after the model's desired state is removed.
- *
  * @generated from message osac.public.v1.ModelsDeleteResponse
  */
 export type ModelsDeleteResponse = Message<"osac.public.v1.ModelsDeleteResponse"> & {
@@ -286,7 +273,46 @@ export const ModelsDeleteResponseSchema: GenMessage<ModelsDeleteResponse> = /*@_
   messageDesc(file_osac_public_v1_models_service, 9);
 
 /**
- * Request to list current inference clusters eligible for model placement.
+ * Request of ListLocations (P7). Empty. ListLocations is deprecated: use
+ * ListPlacementClusters.
+ *
+ * @generated from message osac.public.v1.ModelsListLocationsRequest
+ */
+export type ModelsListLocationsRequest = Message<"osac.public.v1.ModelsListLocationsRequest"> & {
+};
+
+/**
+ * Describes the message osac.public.v1.ModelsListLocationsRequest.
+ * Use `create(ModelsListLocationsRequestSchema)` to create a new message.
+ */
+export const ModelsListLocationsRequestSchema: GenMessage<ModelsListLocationsRequest> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_models_service, 10);
+
+/**
+ * Response of ListLocations (P7). ListLocations is deprecated: use
+ * ListPlacementClusters.
+ *
+ * @generated from message osac.public.v1.ModelsListLocationsResponse
+ */
+export type ModelsListLocationsResponse = Message<"osac.public.v1.ModelsListLocationsResponse"> & {
+  /**
+   * Despite the name, cluster names, not `location` labels: the same list as
+   * ModelsListPlacementClustersResponse.clusters.
+   *
+   * @generated from field: repeated string locations = 1;
+   */
+  locations: string[];
+};
+
+/**
+ * Describes the message osac.public.v1.ModelsListLocationsResponse.
+ * Use `create(ModelsListLocationsResponseSchema)` to create a new message.
+ */
+export const ModelsListLocationsResponseSchema: GenMessage<ModelsListLocationsResponse> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_models_service, 11);
+
+/**
+ * Request of ListPlacementClusters. Empty.
  *
  * @generated from message osac.public.v1.ModelsListPlacementClustersRequest
  */
@@ -298,20 +324,22 @@ export type ModelsListPlacementClustersRequest = Message<"osac.public.v1.ModelsL
  * Use `create(ModelsListPlacementClustersRequestSchema)` to create a new message.
  */
 export const ModelsListPlacementClustersRequestSchema: GenMessage<ModelsListPlacementClustersRequest> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_models_service, 10);
+  messageDesc(file_osac_public_v1_models_service, 12);
 
 /**
- * Response listing current inference clusters eligible for model placement.
+ * Response of ListPlacementClusters.
  *
  * @generated from message osac.public.v1.ModelsListPlacementClustersResponse
  */
 export type ModelsListPlacementClustersResponse = Message<"osac.public.v1.ModelsListPlacementClustersResponse"> & {
   /**
-   * Eligible clusters, ordered by cluster name.
+   * Unique sorted ManagedCluster names (metadata.name, which ACM also sets as
+   * the cluster's `name` label): the values a placement's `name In [...]`
+   * takes.
    *
-   * @generated from field: repeated osac.public.v1.ModelPlacementCluster clusters = 1;
+   * @generated from field: repeated string clusters = 1;
    */
-  clusters: ModelPlacementCluster[];
+  clusters: string[];
 };
 
 /**
@@ -319,18 +347,13 @@ export type ModelsListPlacementClustersResponse = Message<"osac.public.v1.Models
  * Use `create(ModelsListPlacementClustersResponseSchema)` to create a new message.
  */
 export const ModelsListPlacementClustersResponseSchema: GenMessage<ModelsListPlacementClustersResponse> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_models_service, 11);
+  messageDesc(file_osac_public_v1_models_service, 13);
 
 /**
- * Manages model catalog entries, their inference placements, and observed
- * deployment status.
- *
  * @generated from service osac.public.v1.Models
  */
 export const Models: GenService<{
   /**
-   * Lists models in the catalog, including models without any placement.
-   *
    * @generated from rpc osac.public.v1.Models.List
    */
   list: {
@@ -339,8 +362,6 @@ export const Models: GenService<{
     output: typeof ModelsListResponseSchema;
   },
   /**
-   * Retrieves one model by its ID.
-   *
    * @generated from rpc osac.public.v1.Models.Get
    */
   get: {
@@ -349,7 +370,9 @@ export const Models: GenService<{
     output: typeof ModelsGetResponseSchema;
   },
   /**
-   * Adds a model to the catalog. The model may be created without a placement.
+   * Creates (= deploys) a model: commits its LLMInferenceService to the
+   * placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
+   * ingress index, in the Git catalog.
    *
    * @generated from rpc osac.public.v1.Models.Create
    */
@@ -359,8 +382,6 @@ export const Models: GenService<{
     output: typeof ModelsCreateResponseSchema;
   },
   /**
-   * Updates supported mutable fields of a model.
-   *
    * @generated from rpc osac.public.v1.Models.Update
    */
   update: {
@@ -369,9 +390,6 @@ export const Models: GenService<{
     output: typeof ModelsUpdateResponseSchema;
   },
   /**
-   * Removes a model from the catalog. GitOps removes its deployments
-   * asynchronously after the desired state is committed.
-   *
    * @generated from rpc osac.public.v1.Models.Delete
    */
   delete: {
@@ -380,7 +398,25 @@ export const Models: GenService<{
     output: typeof ModelsDeleteResponseSchema;
   },
   /**
-   * Lists inference clusters that currently meet model placement requirements.
+   * Deprecated: use ListPlacementClusters, which answers the same list as
+   * `clusters`. Despite its name, this RPC answers cluster names, not values
+   * of the cluster's `location` label. It is removed once its clients have
+   * moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
+   *
+   * @generated from rpc osac.public.v1.Models.ListLocations
+   * @deprecated
+   */
+  listLocations: {
+    methodKind: "unary";
+    input: typeof ModelsListLocationsRequestSchema;
+    output: typeof ModelsListLocationsResponseSchema;
+  },
+  /**
+   * Clusters a model can be placed on: unique sorted names of the
+   * ManagedClusters labelled ai-grid/enabled "true" and ai-grid/role
+   * inference or combined that are Available and Compliant with the ready
+   * Policy (AI_GRID_READY_POLICY). These are the values a placement's
+   * `name In [...]` takes.
    *
    * @generated from rpc osac.public.v1.Models.ListPlacementClusters
    */

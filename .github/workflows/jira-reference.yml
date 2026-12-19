@@ -8,6 +8,12 @@ name: jira-reference
 # jira/valid-reference on the pull request; this check turns the label into a
 # status the merge rules can require. It runs again whenever labels or the title
 # change, so it turns green as soon as Prow has set the label.
+#
+# A pull request against a release branch (release-0.5) must also start its title
+# with that branch: "[release-0.5] OSAC-1234: what it does". Prow does not read
+# such a title and never sets the label, so for those the title alone decides
+# (osac-ci check-title). A pull request against any other branch must not carry
+# a release prefix.
 
 on:  # yamllint disable-line rule:truthy
   pull_request:
@@ -29,19 +35,23 @@ jobs:
       - name: Already checked on the pull request
         if: github.event_name == 'merge_group'
         run: echo "The Jira reference was checked on the pull request."
-      - name: Check the Jira reference label
+      - name: Check the title against the branch
+        id: title
         if: github.event_name == 'pull_request'
+        uses: osac-project/osac-ci/.github/actions/check-title@54659c9fd766ae3d26ace2aa5c64615ed68d28fc  # v1.3.21
+        with:
+          base: ${{ github.event.pull_request.base.ref }}
+          title: ${{ github.event.pull_request.title }}
+      - name: Check the Jira reference label
+        # On a release branch the title was judged above: Prow never labels those.
+        if: github.event_name == 'pull_request' && steps.title.outputs.reference-in-title != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # The cherry-pick robot titles its pull requests "[release-0.4] NO-ISSUE: ..." and Prow's jira plugin does not
-          # read a title that starts with the branch, so such a pull request never gets the label, although the pull
-          # request it copies was checked (and labelled) when it merged to the default branch.
-          CHERRYPICK_BOT: openshift-cherrypick-robot
         run: |
           for i in 1 2 3; do
-            VIEW=$(gh pr view "${PR_NUMBER}" --repo "${REPO}" --json labels,title,author) && break
+            VIEW=$(gh pr view "${PR_NUMBER}" --repo "${REPO}" --json labels) && break
             if [ "$i" -lt 3 ]; then
               echo "::warning::gh pr view attempt $i/3 failed, retrying in 3s..."
               sleep 3
@@ -52,13 +62,6 @@ jobs:
           done
           if jq -e '[.labels[].name] | index("jira/valid-reference")' <<<"$VIEW" > /dev/null 2>&1; then
             echo "Jira reference is valid"
-            exit 0
-          fi
-          if jq -e --arg bot "${CHERRYPICK_BOT}" '
-              .author.login == $bot and
-              (.title | test("^\\[release-[0-9]+\\.[0-9]+\\] (NO-ISSUE|[A-Z][A-Z0-9]*-[0-9]+): "))
-            ' <<<"$VIEW" > /dev/null 2>&1; then
-            echo "Jira reference is valid: a cherry-pick of ${CHERRYPICK_BOT} whose title keeps the reference of the original pull request"
             exit 0
           fi
           echo "::error::The pull request has no valid Jira reference."

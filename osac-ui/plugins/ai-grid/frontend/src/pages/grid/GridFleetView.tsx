@@ -39,7 +39,8 @@ import { StatCard } from '../../components/StatCard';
 import { StatusLabel } from '../../components/StatusLabel';
 import { SubtleText } from '../../components/SubtleText';
 import { NoResultsState } from '../../components/states/NoResultsState';
-import { modelPath } from '../models/modelUtils';
+import { SectionEmptyState } from '../../components/states/SectionEmptyState';
+import { useCatalogPages } from '../catalogPages';
 import { GridFleetMap } from './GridFleetMap';
 import type { TileLayerConfig } from './tiles';
 import { GridFleetLayout } from './GridFleetLayout';
@@ -196,13 +197,17 @@ const ClusterCountsCard: React.FC<{ clusters: FleetCluster[]; notShown: FleetClu
 
 export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, tiles }) => {
   const { listPath } = useClusterPages();
+  const { modelViewPath } = useCatalogPages();
   const hasModelInventory = models !== undefined;
   const modelData = models ?? [];
   const [params, setParams] = useSearchParams();
   // The URL is the drawer's state: a link or a reload opens the same thing, closing it clears the
   // URL, and navigating to plain /ai-grid (the nav link) closes it.
   const requestedSelection = selectionFrom(params);
-  const selection = requestedSelection?.kind === 'model' && !hasModelInventory ? null : requestedSelection;
+  const requestedModel = requestedSelection?.kind === 'model' ? requestedSelection.name : undefined;
+  const selectedModel = requestedModel ? modelData.find((model) => model.id === requestedModel) : undefined;
+  const missingModel = !!requestedModel && !selectedModel;
+  const selection = missingModel ? null : requestedSelection;
   const setSelection = (next: Selection | null) => {
     setParams(
       (previous) => {
@@ -220,12 +225,12 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
   const [trail, setTrail] = useState<{ at: string | null; items: Selection[] }>({ at: null, items: [] });
   const keyOf = (s: Selection | null) => (s ? `${s.kind}:${s.name}` : null);
   const history = trail.at === keyOf(selection) ? trail.items : [];
-  const [mode, setMode] = useState<'cluster' | 'model'>(() => selection?.kind ?? 'cluster');
+  const [listMode, setMode] = useState<'cluster' | 'model'>(() => requestedSelection?.kind ?? 'cluster');
+  const mode = hasModelInventory && !missingModel ? listMode : 'cluster';
   const [search, setSearch] = useState('');
   const [availability, setAvailability] = useState('all');
 
   const selectedCluster = selection?.kind === 'cluster' ? clusters.find((c) => c.name === selection.name) : undefined;
-  const selectedModel = selection?.kind === 'model' ? modelData.find((m) => m.id === selection.name) : undefined;
   const relevantModels = modelData.filter(
     (m) => m.selectedClusters.length === 0 || clusters.some((c) => matches(m, c)),
   );
@@ -435,11 +440,16 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
       >
         {clusterLinks(model)}
       </DetailsSection>
-      <Link to={modelPath(model)}>View model details</Link>
+      <Link to={modelViewPath(model.id)}>View model details</Link>
     </Stack>
   );
 
-  const noResults = <NoResultsState body="Adjust your filters and try again." onClear={clearFilters} />;
+  const noResults =
+    mode === 'model' && !isFiltered ? (
+      <SectionEmptyState title="No models" />
+    ) : (
+      <NoResultsState body="Adjust your filters and try again." onClear={clearFilters} />
+    );
 
   // Not on the map: no position (no annotations, no known cloud region), or annotations to fix. The
   // cards say "No map position" and the drawer names each cluster's problem; the note counts them.
@@ -525,6 +535,11 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
       {modelsError && (
         <Alert isInline variant="warning" title="Unable to load models">
           {modelsError}
+        </Alert>
+      )}
+      {missingModel && hasModelInventory && !modelsError && (
+        <Alert isInline variant="info" title="Model not found">
+          The selected model is not in the catalog.
         </Alert>
       )}
       {selectedCluster ? clusterDetails(selectedCluster) : selectedModel ? modelDetails(selectedModel) : list}

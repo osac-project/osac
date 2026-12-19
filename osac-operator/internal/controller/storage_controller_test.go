@@ -4420,6 +4420,39 @@ var _ = Describe("Storage Controller", func() {
 				Expect(condition.Message).To(ContainSubstring(`skipped: "silver"`))
 			})
 
+			It("discovers pared-down CLaaS StorageClasses with managed-by label and osac.tier parameter", func() {
+				f := newSkipFixture("caas-pared-down-sc", false,
+					map[string]string{"gold": "vast-east"})
+				prepare(f, "vast-east")
+
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1))
+				Expect((*f.launches)[0]).To(ConsistOf("gold"))
+
+				sc := &storagev1.StorageClass{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "osac-caas-pared-down-sc-gold",
+						Labels: map[string]string{
+							osacManagedByLabel: osacCSIDriverManagedByValue,
+						},
+					},
+					Provisioner: "csi.osac.openshift.io",
+					Parameters: map[string]string{
+						osacCSITierParameter: "gold",
+					},
+				}
+				Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+				waitForIndexedClientObject(sc)
+				DeferCleanup(func() {
+					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, sc))).To(Succeed())
+				})
+
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+			})
+
 			It("installs a tenant's other tiers when it has no VAST NFS preparation", func() {
 				f := newSkipFixture("caas-skip-no-secret", true, map[string]string{"gold": "vast-east"})
 

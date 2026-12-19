@@ -31,7 +31,6 @@ import { EMPTY_VALUE } from '../../utilities/format';
 import type { AvailabilityView } from './modelStatusInfo';
 import { statusModalLayout } from './statusModalLayout';
 import { useCatalogPages } from '../catalogPages';
-import { modelPath } from './modelUtils';
 import { titleOf, type ModelView } from './modelView';
 
 type Props = {
@@ -116,7 +115,7 @@ const AvailabilityModal: React.FC<Props & { onClose: () => void }> = ({
   onClose,
 }) => {
   const title = titleOf(model);
-  const { modelsPath, subscriptionsPath } = useCatalogPages();
+  const { modelViewPath, subscriptionsPath } = useCatalogPages();
   const modelsLink = availability.modelsLink && !onModelPage;
   return (
     <Modal {...statusModalLayout} isOpen onClose={onClose} aria-label={`${title} availability`}>
@@ -163,11 +162,7 @@ const AvailabilityModal: React.FC<Props & { onClose: () => void }> = ({
               </Button>
             )}
             {modelsLink && (
-              <Button
-                variant="link"
-                isInline
-                component={(props) => <Link {...props} to={modelPath(model, modelsPath)} />}
-              >
+              <Button variant="link" isInline component={(props) => <Link {...props} to={modelViewPath(model.id)} />}>
                 View model details
               </Button>
             )}

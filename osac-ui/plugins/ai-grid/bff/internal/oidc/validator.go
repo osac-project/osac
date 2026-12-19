@@ -50,10 +50,12 @@ type Config struct {
 // Principal contains the identity and OSAC role derived from a verified
 // access token.
 type Principal struct {
-	Username    string
-	Email       string
-	Groups      []string
-	IsOSACAdmin bool
+	Subject           string
+	PreferredUsername string
+	Username          string
+	Email             string
+	Groups            []string
+	IsOSACAdmin       bool
 }
 
 type discoveryDocument struct {
@@ -221,10 +223,12 @@ func (v *Validator) Validate(ctx context.Context, raw string) (Principal, error)
 		groups = []string{}
 	}
 	return Principal{
-		Username:    username,
-		Email:       claims.Email,
-		Groups:      groups,
-		IsOSACAdmin: contains(groups, "admins") || contains(claims.RealmAccess.Roles, "cloud-provider-admin"),
+		Subject:           claims.Subject,
+		PreferredUsername: claims.PreferredUsername,
+		Username:          username,
+		Email:             claims.Email,
+		Groups:            groups,
+		IsOSACAdmin:       contains(groups, "admins") || contains(claims.RealmAccess.Roles, "cloud-provider-admin"),
 	}, nil
 }
 

@@ -67,38 +67,6 @@ func local_request_BareMetalInstances_List_0(ctx context.Context, marshaler runt
 	return msg, metadata, err
 }
 
-var filter_BareMetalInstances_List_1 = &utilities.DoubleArray{Encoding: map[string]int{}, Base: []int(nil), Check: []int(nil)}
-
-func request_BareMetalInstances_List_1(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesListRequest
-		metadata runtime.ServerMetadata
-	)
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_BareMetalInstances_List_1); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := client.List(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
-	return msg, metadata, err
-}
-
-func local_request_BareMetalInstances_List_1(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesListRequest
-		metadata runtime.ServerMetadata
-	)
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_BareMetalInstances_List_1); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := server.List(ctx, &protoReq)
-	return msg, metadata, err
-}
-
 func request_BareMetalInstances_Get_0(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq BareMetalInstancesGetRequest
@@ -135,42 +103,6 @@ func local_request_BareMetalInstances_Get_0(ctx context.Context, marshaler runti
 	return msg, metadata, err
 }
 
-func request_BareMetalInstances_Get_1(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesGetRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	val, ok := pathParams["id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "id")
-	}
-	protoReq.Id, err = runtime.String(val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	msg, err := client.Get(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
-	return msg, metadata, err
-}
-
-func local_request_BareMetalInstances_Get_1(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesGetRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	val, ok := pathParams["id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "id")
-	}
-	protoReq.Id, err = runtime.String(val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	msg, err := server.Get(ctx, &protoReq)
-	return msg, metadata, err
-}
-
 func request_BareMetalInstances_Create_0(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq BareMetalInstancesCreateRequest
@@ -184,30 +116,6 @@ func request_BareMetalInstances_Create_0(ctx context.Context, marshaler runtime.
 }
 
 func local_request_BareMetalInstances_Create_0(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesCreateRequest
-		metadata runtime.ServerMetadata
-	)
-	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq.Object); err != nil && !errors.Is(err, io.EOF) {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := server.Create(ctx, &protoReq)
-	return msg, metadata, err
-}
-
-func request_BareMetalInstances_Create_1(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesCreateRequest
-		metadata runtime.ServerMetadata
-	)
-	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq.Object); err != nil && !errors.Is(err, io.EOF) {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := client.Create(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
-	return msg, metadata, err
-}
-
-func local_request_BareMetalInstances_Create_1(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq BareMetalInstancesCreateRequest
 		metadata runtime.ServerMetadata
@@ -297,84 +205,6 @@ func local_request_BareMetalInstances_Update_0(ctx context.Context, marshaler ru
 	return msg, metadata, err
 }
 
-var filter_BareMetalInstances_Update_1 = &utilities.DoubleArray{Encoding: map[string]int{"object": 0, "id": 1}, Base: []int{1, 2, 1, 0, 0}, Check: []int{0, 1, 2, 3, 2}}
-
-func request_BareMetalInstances_Update_1(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesUpdateRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	newReader, berr := utilities.IOReaderFactory(req.Body)
-	if berr != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
-	}
-	if err := marshaler.NewDecoder(newReader()).Decode(&protoReq.Object); err != nil && !errors.Is(err, io.EOF) {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Object); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
-	}
-	val, ok := pathParams["object.id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "object.id")
-	}
-	err = runtime.PopulateFieldFromPath(&protoReq, "object.id", val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "object.id", err)
-	}
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_BareMetalInstances_Update_1); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := client.Update(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
-	return msg, metadata, err
-}
-
-func local_request_BareMetalInstances_Update_1(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesUpdateRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	newReader, berr := utilities.IOReaderFactory(req.Body)
-	if berr != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
-	}
-	if err := marshaler.NewDecoder(newReader()).Decode(&protoReq.Object); err != nil && !errors.Is(err, io.EOF) {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Object); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
-	}
-	val, ok := pathParams["object.id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "object.id")
-	}
-	err = runtime.PopulateFieldFromPath(&protoReq, "object.id", val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "object.id", err)
-	}
-	if err := req.ParseForm(); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_BareMetalInstances_Update_1); err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-	}
-	msg, err := server.Update(ctx, &protoReq)
-	return msg, metadata, err
-}
-
 func request_BareMetalInstances_Delete_0(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq BareMetalInstancesDeleteRequest
@@ -394,42 +224,6 @@ func request_BareMetalInstances_Delete_0(ctx context.Context, marshaler runtime.
 }
 
 func local_request_BareMetalInstances_Delete_0(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesDeleteRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	val, ok := pathParams["id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "id")
-	}
-	protoReq.Id, err = runtime.String(val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	msg, err := server.Delete(ctx, &protoReq)
-	return msg, metadata, err
-}
-
-func request_BareMetalInstances_Delete_1(ctx context.Context, marshaler runtime.Marshaler, client BareMetalInstancesClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
-	var (
-		protoReq BareMetalInstancesDeleteRequest
-		metadata runtime.ServerMetadata
-		err      error
-	)
-	val, ok := pathParams["id"]
-	if !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "id")
-	}
-	protoReq.Id, err = runtime.String(val)
-	if err != nil {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "id", err)
-	}
-	msg, err := client.Delete(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
-	return msg, metadata, err
-}
-
-func local_request_BareMetalInstances_Delete_1(ctx context.Context, marshaler runtime.Marshaler, server BareMetalInstancesServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
 		protoReq BareMetalInstancesDeleteRequest
 		metadata runtime.ServerMetadata
@@ -473,26 +267,6 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_List_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodGet, pattern_BareMetalInstances_List_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		var stream runtime.ServerTransportStream
-		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := local_request_BareMetalInstances_List_1(annotatedContext, inboundMarshaler, server, req, pathParams)
-		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_List_1(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
-	})
 	mux.Handle(http.MethodGet, pattern_BareMetalInstances_Get_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -512,26 +286,6 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 			return
 		}
 		forward_BareMetalInstances_Get_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Get_0{resp.(*BareMetalInstancesGetResponse)}, mux.GetForwardResponseOptions()...)
-	})
-	mux.Handle(http.MethodGet, pattern_BareMetalInstances_Get_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		var stream runtime.ServerTransportStream
-		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := local_request_BareMetalInstances_Get_1(annotatedContext, inboundMarshaler, server, req, pathParams)
-		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Get_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Get_1{resp.(*BareMetalInstancesGetResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_BareMetalInstances_Create_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -553,26 +307,6 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_Create_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Create_0{resp.(*BareMetalInstancesCreateResponse)}, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodPost, pattern_BareMetalInstances_Create_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		var stream runtime.ServerTransportStream
-		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := local_request_BareMetalInstances_Create_1(annotatedContext, inboundMarshaler, server, req, pathParams)
-		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Create_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Create_1{resp.(*BareMetalInstancesCreateResponse)}, mux.GetForwardResponseOptions()...)
-	})
 	mux.Handle(http.MethodPatch, pattern_BareMetalInstances_Update_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -593,26 +327,6 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_Update_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Update_0{resp.(*BareMetalInstancesUpdateResponse)}, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodPatch, pattern_BareMetalInstances_Update_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		var stream runtime.ServerTransportStream
-		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{object.id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := local_request_BareMetalInstances_Update_1(annotatedContext, inboundMarshaler, server, req, pathParams)
-		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Update_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Update_1{resp.(*BareMetalInstancesUpdateResponse)}, mux.GetForwardResponseOptions()...)
-	})
 	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -632,26 +346,6 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 			return
 		}
 		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_0{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
-	})
-	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		var stream runtime.ServerTransportStream
-		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := local_request_BareMetalInstances_Delete_1(annotatedContext, inboundMarshaler, server, req, pathParams)
-		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_1{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 
 	return nil
@@ -710,23 +404,6 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_List_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodGet, pattern_BareMetalInstances_List_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := request_BareMetalInstances_List_1(annotatedContext, inboundMarshaler, client, req, pathParams)
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_List_1(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
-	})
 	mux.Handle(http.MethodGet, pattern_BareMetalInstances_Get_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -743,23 +420,6 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 			return
 		}
 		forward_BareMetalInstances_Get_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Get_0{resp.(*BareMetalInstancesGetResponse)}, mux.GetForwardResponseOptions()...)
-	})
-	mux.Handle(http.MethodGet, pattern_BareMetalInstances_Get_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := request_BareMetalInstances_Get_1(annotatedContext, inboundMarshaler, client, req, pathParams)
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Get_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Get_1{resp.(*BareMetalInstancesGetResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_BareMetalInstances_Create_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -778,23 +438,6 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_Create_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Create_0{resp.(*BareMetalInstancesCreateResponse)}, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodPost, pattern_BareMetalInstances_Create_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := request_BareMetalInstances_Create_1(annotatedContext, inboundMarshaler, client, req, pathParams)
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Create_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Create_1{resp.(*BareMetalInstancesCreateResponse)}, mux.GetForwardResponseOptions()...)
-	})
 	mux.Handle(http.MethodPatch, pattern_BareMetalInstances_Update_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -811,23 +454,6 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 			return
 		}
 		forward_BareMetalInstances_Update_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Update_0{resp.(*BareMetalInstancesUpdateResponse)}, mux.GetForwardResponseOptions()...)
-	})
-	mux.Handle(http.MethodPatch, pattern_BareMetalInstances_Update_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{object.id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := request_BareMetalInstances_Update_1(annotatedContext, inboundMarshaler, client, req, pathParams)
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Update_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Update_1{resp.(*BareMetalInstancesUpdateResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -846,23 +472,6 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 		}
 		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_0{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
-	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstances/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instances/{id}"))
-		if err != nil {
-			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		resp, md, err := request_BareMetalInstances_Delete_1(annotatedContext, inboundMarshaler, client, req, pathParams)
-		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
-		if err != nil {
-			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
-			return
-		}
-		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_1{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
-	})
 	return nil
 }
 
@@ -874,27 +483,11 @@ func (m response_BareMetalInstances_Get_0) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 
-type response_BareMetalInstances_Get_1 struct {
-	*BareMetalInstancesGetResponse
-}
-
-func (m response_BareMetalInstances_Get_1) XXX_ResponseBody() interface{} {
-	return m.Object
-}
-
 type response_BareMetalInstances_Create_0 struct {
 	*BareMetalInstancesCreateResponse
 }
 
 func (m response_BareMetalInstances_Create_0) XXX_ResponseBody() interface{} {
-	return m.Object
-}
-
-type response_BareMetalInstances_Create_1 struct {
-	*BareMetalInstancesCreateResponse
-}
-
-func (m response_BareMetalInstances_Create_1) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 
@@ -906,14 +499,6 @@ func (m response_BareMetalInstances_Update_0) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 
-type response_BareMetalInstances_Update_1 struct {
-	*BareMetalInstancesUpdateResponse
-}
-
-func (m response_BareMetalInstances_Update_1) XXX_ResponseBody() interface{} {
-	return m.Object
-}
-
 type response_BareMetalInstances_Delete_0 struct {
 	*BareMetalInstancesDeleteResponse
 }
@@ -922,36 +507,18 @@ func (m response_BareMetalInstances_Delete_0) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 
-type response_BareMetalInstances_Delete_1 struct {
-	*BareMetalInstancesDeleteResponse
-}
-
-func (m response_BareMetalInstances_Delete_1) XXX_ResponseBody() interface{} {
-	return m.Object
-}
-
 var (
 	pattern_BareMetalInstances_List_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "bare_metal_instances"}, ""))
-	pattern_BareMetalInstances_List_1   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "baremetal_instances"}, ""))
 	pattern_BareMetalInstances_Get_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instances", "id"}, ""))
-	pattern_BareMetalInstances_Get_1    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instances", "id"}, ""))
 	pattern_BareMetalInstances_Create_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "bare_metal_instances"}, ""))
-	pattern_BareMetalInstances_Create_1 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "baremetal_instances"}, ""))
 	pattern_BareMetalInstances_Update_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instances", "object.id"}, ""))
-	pattern_BareMetalInstances_Update_1 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instances", "object.id"}, ""))
 	pattern_BareMetalInstances_Delete_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instances", "id"}, ""))
-	pattern_BareMetalInstances_Delete_1 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instances", "id"}, ""))
 )
 
 var (
 	forward_BareMetalInstances_List_0   = runtime.ForwardResponseMessage
-	forward_BareMetalInstances_List_1   = runtime.ForwardResponseMessage
 	forward_BareMetalInstances_Get_0    = runtime.ForwardResponseMessage
-	forward_BareMetalInstances_Get_1    = runtime.ForwardResponseMessage
 	forward_BareMetalInstances_Create_0 = runtime.ForwardResponseMessage
-	forward_BareMetalInstances_Create_1 = runtime.ForwardResponseMessage
 	forward_BareMetalInstances_Update_0 = runtime.ForwardResponseMessage
-	forward_BareMetalInstances_Update_1 = runtime.ForwardResponseMessage
 	forward_BareMetalInstances_Delete_0 = runtime.ForwardResponseMessage
-	forward_BareMetalInstances_Delete_1 = runtime.ForwardResponseMessage
 )

@@ -1,0 +1,201 @@
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.plugins.loader import lookup_loader
+from ansible.template import Templar
+
+
+CONFIG_AS_CODE = (
+    Path(__file__).resolve().parents[2]
+    / "collections/ansible_collections/osac/config_as_code"
+)
+NICO_CREDENTIAL_NAME = "test-prefix-nico"
+READER_CREDENTIAL_NAME = "test-prefix-fulfillment-secret-reader"
+
+
+@pytest.fixture
+def controller_config(monkeypatch):
+    monkeypatch.setitem(lookup_loader.aliases, "ansible.builtin.env", "env")
+    monkeypatch.setenv("AAP_PREFIX", "test-prefix")
+    monkeypatch.setenv("AAP_ORGANIZATION_NAME", "test-org")
+    for key in (
+        "OSAC_AAP_NICO_ENABLED",
+        "OSAC_AAP_NICO_API_URL",
+        "OSAC_AAP_NICO_ORG",
+        "OSAC_AAP_NICO_TOKEN_URL",
+        "OSAC_AAP_NICO_CLIENT_ID",
+        "OSAC_AAP_NICO_CLIENT_SECRET",
+        "OSAC_AAP_SECRET_READER_ISSUER_URL",
+        "OSAC_AAP_SECRET_READER_API_URL",
+        "OSAC_AAP_SECRET_READER_CLIENT_SECRET",
+        "PUREFB_API",
+        "PUREFB_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    config = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/defaults/main.yml").read_text()) or {}
+    config.update(yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text()))
+    config.update(yaml.safe_load((CONFIG_AS_CODE / "roles/aap/vars/controller.yml").read_text()))
+    config["omit"] = "__omit__"
+
+    return Templar(loader=DataLoader(), variables=config)
+
+
+def set_nico_environment(monkeypatch):
+    monkeypatch.setenv("OSAC_AAP_NICO_ENABLED", "true")
+    monkeypatch.setenv("OSAC_AAP_NICO_API_URL", "https://nico.example.com")
+    monkeypatch.setenv("OSAC_AAP_NICO_ORG", "osac")
+    monkeypatch.setenv("OSAC_AAP_NICO_TOKEN_URL", "https://idp.example.com/token")
+    monkeypatch.setenv("OSAC_AAP_NICO_CLIENT_ID", "osac-nico")
+    monkeypatch.setenv("OSAC_AAP_NICO_CLIENT_SECRET", "fixture-client-secret")
+
+
+def test_registers_nico_credential(controller_config, monkeypatch):
+    set_nico_environment(monkeypatch)
+
+    [credential_type] = [
+        item
+        for item in controller_config.template("{{ controller_credential_types }}")
+        if item["name"] == NICO_CREDENTIAL_NAME
+    ]
+    [credential] = [
+        item
+        for item in controller_config.template("{{ controller_credentials }}")
+        if item["name"] == NICO_CREDENTIAL_NAME
+    ]
+
+    assert credential_type["kind"] == "cloud"
+    assert credential["organization"] == "test-org"
+    assert credential["credential_type"] == NICO_CREDENTIAL_NAME
+    assert credential["update_secrets"] is True
+    assert credential["inputs"] == {
+        "api_url": "https://nico.example.com",
+        "organization": "osac",
+        "token_url": "https://idp.example.com/token",
+        "client_id": "osac-nico",
+        "client_secret": "fixture-client-secret",
+    }
+
+    inputs = credential_type["inputs"]
+    fields = {field["id"]: field for field in inputs["fields"]}
+    assert set(inputs["required"]) == set(fields) == set(credential["inputs"])
+    assert all(field["type"] == "string" for field in fields.values())
+    assert fields["client_secret"]["secret"] is True
+
+    injectors = json.loads(credential_type["injectors"].replace("{  {", "{{"))
+    assert injectors == {
+        "file": {"template": "{{ client_secret }}"},
+        "env": {
+            "NVIDIA_NICO_API_URL": "{{ api_url }}",
+            "NVIDIA_NICO_ORG": "{{ organization }}",
+            "NVIDIA_NICO_TOKEN_URL": "{{ token_url }}",
+            "NVIDIA_NICO_CLIENT_ID": "{{ client_id }}",
+            "NVIDIA_NICO_CLIENT_SECRET_FILE": "{{ tower.filename }}",
+        },
+    }
+
+
+def test_nico_credential_is_bound_to_bare_metal_lifecycle_templates(controller_config, monkeypatch):
+    set_nico_environment(monkeypatch)
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_ISSUER_URL", "https://keycloak.example/realms/osac")
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_API_URL", "https://fulfillment.example:8001")
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_CLIENT_SECRET", "reader-client-secret")
+
+    templates = controller_config.template("{{ controller_templates }}")
+    by_name = {template["name"]: template for template in templates}
+
+    assert by_name["test-prefix-create-bare-metal-instance"]["credentials"] == [NICO_CREDENTIAL_NAME]
+    assert by_name["test-prefix-delete-bare-metal-instance"]["credentials"] == [NICO_CREDENTIAL_NAME]
+    assert by_name["test-prefix-create-compute-instance"]["credentials"] == [READER_CREDENTIAL_NAME]
+    assert [
+        name
+        for name, template in by_name.items()
+        if NICO_CREDENTIAL_NAME in template.get("credentials", [])
+    ] == [
+        "test-prefix-create-bare-metal-instance",
+        "test-prefix-delete-bare-metal-instance",
+    ]
+
+
+def test_omits_nico_credential_and_attachments_when_disabled(controller_config, monkeypatch):
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_ISSUER_URL", "https://keycloak.example/realms/osac")
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_API_URL", "https://fulfillment.example:8001")
+    monkeypatch.setenv("OSAC_AAP_SECRET_READER_CLIENT_SECRET", "reader-client-secret")
+
+    assert all(
+        item["name"] != NICO_CREDENTIAL_NAME
+        for item in controller_config.template("{{ controller_credential_types }}")
+    )
+    assert all(
+        item["name"] != NICO_CREDENTIAL_NAME
+        for item in controller_config.template("{{ controller_credentials }}")
+    )
+
+    templates = controller_config.template("{{ controller_templates }}")
+    by_name = {template["name"]: template for template in templates}
+    assert by_name["test-prefix-create-compute-instance"]["credentials"] == [READER_CREDENTIAL_NAME]
+    assert by_name["test-prefix-create-bare-metal-instance"]["credentials"] == []
+    assert by_name["test-prefix-delete-bare-metal-instance"]["credentials"] == []
+
+
+def test_bootstrap_and_scheduled_configuration_read_the_nico_secret(controller_config, monkeypatch):
+    chart_path = Path(__file__).resolve().parents[2] / "charts/aap"
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            "aap-test",
+            str(chart_path),
+            "--show-only",
+            "templates/bootstrap-job.yaml",
+            "--show-only",
+            "templates/config-as-code-secret.yaml",
+            "--set",
+            "configAsCode.nicoCredentialsSecretName=custom-nico-credentials",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    documents = list(yaml.safe_load_all(result.stdout))
+    job = next(document for document in documents if document["kind"] == "Job")
+    config_secret = next(document for document in documents if document["kind"] == "Secret")
+    expected_secret = {
+        "secretRef": {
+            "name": "custom-nico-credentials",
+            "optional": True,
+        }
+    }
+    containers = {
+        "bootstrap": next(
+            container
+            for container in job["spec"]["template"]["spec"]["containers"]
+            if container["name"] == "bootstrap"
+        ),
+        "bootstrap-state": next(
+            container
+            for container in job["spec"]["template"]["spec"]["initContainers"]
+            if container["name"] == "bootstrap-state"
+        ),
+    }
+
+    assert expected_secret in containers["bootstrap"]["envFrom"]
+    assert expected_secret in containers["bootstrap-state"]["envFrom"]
+
+    for name, value in config_secret["stringData"].items():
+        monkeypatch.setenv(name, value)
+    config_group = next(
+        group
+        for group in controller_config.available_variables["controller_instance_groups"]
+        if group["name"] == "{{ aap_prefix }}-config-as-code-ig"
+    )
+    pod = yaml.safe_load(controller_config.template(config_group["pod_spec_override"]))
+    assert pod["spec"]["containers"][0]["envFrom"] == [
+        {"secretRef": {"name": config_secret["metadata"]["name"], "optional": True}},
+        expected_secret,
+    ]

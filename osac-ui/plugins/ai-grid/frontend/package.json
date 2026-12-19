@@ -75,7 +75,7 @@
     "@bufbuild/protoc-gen-es": "2.16.0",
     "@connectrpc/protoc-gen-connect-query": "2.3.1",
     "@eslint/js": "^10.0.1",
-    "@module-federation/runtime": "2.9.3",
+    "@module-federation/runtime": "2.9.7",
     "@module-federation/vite": "^1.24.1",
     "@playwright/test": "1.64.1",
     "@testing-library/dom": "^10.4.2",

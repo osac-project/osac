@@ -13,7 +13,7 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",
     "@connectrpc/connect-web": "^2.1.2",
-    "@module-federation/runtime": "2.9.3",
+    "@module-federation/runtime": "2.9.7",
     "@osac/extensions": "workspace:*",
     "@osac/types": "workspace:*",
     "@osac/ui-components": "workspace:*",

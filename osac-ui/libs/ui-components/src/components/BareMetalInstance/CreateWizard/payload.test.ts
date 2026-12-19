@@ -5,6 +5,7 @@ import {
   BareMetalInstanceCatalogItemSchema,
   BareMetalInstanceRunStrategy,
   BareMetalInstanceSchema,
+  BareMetalInstanceSecureBootIntention,
 } from '@osac/types';
 
 import { createEmptyBareMetalInstanceValues } from './fields';
@@ -29,8 +30,20 @@ describe('buildBareMetalInstanceCreatePayload', () => {
         },
         networkAttachments: [],
         autoExternalIpAttachment: false,
+        secureBoot: BareMetalInstanceSecureBootIntention.PREFERRED,
       },
     });
+  });
+
+  it.each([
+    BareMetalInstanceSecureBootIntention.PREFERRED,
+    BareMetalInstanceSecureBootIntention.DISABLED,
+    BareMetalInstanceSecureBootIntention.REQUIRED,
+  ])('includes Secure Boot intention %s', (secureBoot) => {
+    const values = buildValues('');
+    values.spec.secureBoot = secureBoot;
+
+    expect(buildBareMetalInstanceCreatePayload(values).spec?.secureBoot).toBe(secureBoot);
   });
 
   it('includes the selected instance type', () => {

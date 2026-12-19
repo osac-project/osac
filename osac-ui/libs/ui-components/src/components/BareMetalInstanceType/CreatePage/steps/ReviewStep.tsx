@@ -160,6 +160,12 @@ const ReviewStep = () => {
               {formatPairs(values.spec.capabilities)}
             </DescriptionListDescription>
           </DescriptionListGroup>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('UEFI Secure Boot support')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              {values.spec.uefiSecureBootSupported ? t('Supported') : t('Not supported')}
+            </DescriptionListDescription>
+          </DescriptionListGroup>
         </DescriptionList>
       </StackItem>
     </Stack>

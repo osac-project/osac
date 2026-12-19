@@ -26,6 +26,7 @@ import { useSession } from '../../hooks/use-session';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import TextField from '../Form/base/TextField';
+import { CheckboxField } from '../Form/CheckboxField';
 import LeaveFormConfirmation from '../Form/LeaveFormConfirmation';
 import { MultiSelectField } from '../Form/MultiSelectField';
 import NameField from '../Form/NameField';
@@ -101,6 +102,7 @@ const DiskImageForm = () => {
             sourceRef: values.spec.sourceRef,
             guestOsFamily: values.spec.guestOsFamily,
             architecture: values.spec.architecture,
+            uefiSecureBootCompatible: values.spec.uefiSecureBootCompatible,
           },
         },
       });
@@ -160,6 +162,12 @@ const DiskImageForm = () => {
                   fieldId={diskImageFieldIds.architecture}
                   isRequired
                   options={architectureOptions}
+                />
+                <CheckboxField
+                  name="spec.uefiSecureBootCompatible"
+                  label={t('Image is compatible with UEFI Secure Boot')}
+                  fieldId={diskImageFieldIds.uefiSecureBootCompatible}
+                  helperText={t('Declare whether this image is compatible with UEFI Secure Boot.')}
                 />
                 {isAdmin && (
                   <SelectField

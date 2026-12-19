@@ -240,6 +240,13 @@ const DiskImageDetailPage = () => {
                 </DescriptionListDescription>
               </DescriptionListGroup>
 
+              <DescriptionListGroup>
+                <DescriptionListTerm>{t('UEFI Secure Boot compatibility')}</DescriptionListTerm>
+                <DescriptionListDescription>
+                  {diskImage.spec?.uefiSecureBootCompatible ? t('Compatible') : t('Not compatible')}
+                </DescriptionListDescription>
+              </DescriptionListGroup>
+
               {deprecation?.deprecationTimestamp && (
                 <DescriptionListGroup>
                   <DescriptionListTerm>{t('Deprecation timestamp')}</DescriptionListTerm>

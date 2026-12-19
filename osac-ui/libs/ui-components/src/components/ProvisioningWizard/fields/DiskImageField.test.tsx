@@ -31,6 +31,7 @@ const diskImages = [
       guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
       lifecycle: DiskImageLifecycle.AVAILABLE,
       sourceRef: 'quay.io/rhel:latest',
+      uefiSecureBootCompatible: true,
     },
   }),
   create(DiskImageSchema, {
@@ -105,6 +106,7 @@ describe('DiskImageField', () => {
       expect(screen.getByLabelText('selected-image')).toHaveTextContent(
         JSON.stringify({ id: diskImage.id, name: diskImage.metadata?.name ?? '' }),
       );
+      expect(screen.getByText('UEFI Secure Boot: Not compatible')).toBeInTheDocument();
     },
   );
 
@@ -193,6 +195,7 @@ describe('DiskImageField', () => {
         '{"id":"disk-image-rhel","name":"rhel"}',
       );
     });
+    expect(screen.getByText('UEFI Secure Boot: Compatible')).toBeInTheDocument();
   });
 
   it.each([

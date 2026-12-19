@@ -67,6 +67,9 @@ describe('DiskImageForm', () => {
     expect(screen.getByRole('textbox', { name: 'Source reference' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guest OS family' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Architecture' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('checkbox', { name: 'Image is compatible with UEFI Secure Boot' }),
+    ).not.toBeChecked();
     expect(screen.getByText('REGISTRY')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
@@ -136,13 +139,39 @@ describe('DiskImageForm', () => {
       });
       const object = captured?.object as {
         metadata?: { name?: string; tenant?: string };
-        spec?: { sourceType?: SourceType; sourceRef?: string; architecture?: Architecture[] };
+        spec?: {
+          sourceType?: SourceType;
+          sourceRef?: string;
+          architecture?: Architecture[];
+          uefiSecureBootCompatible?: boolean;
+        };
       };
       expect(object?.metadata?.name).toBe('rhel-9');
       expect(object?.metadata?.tenant).toBe('');
       expect(object?.spec?.sourceType).toBe(SourceType.REGISTRY);
       expect(object?.spec?.sourceRef).toBe('quay.io/example/rhel:9');
       expect(object?.spec?.architecture).toEqual([Architecture.AMD64]);
+      expect(object?.spec?.uefiSecureBootCompatible).toBe(false);
+    });
+
+    it('creates the disk image with Secure Boot compatibility declared', async () => {
+      let compatible: boolean | undefined;
+      const { user } = renderForm({
+        onDiskImageCreate: (request) => {
+          compatible = request.object?.spec?.uefiSecureBootCompatible;
+          return create(DiskImagesCreateResponseSchema, {
+            object: { ...request.object, id: CREATED_ID },
+          });
+        },
+      });
+
+      await fillValidForm(user);
+      await user.click(
+        screen.getByRole('checkbox', { name: 'Image is compatible with UEFI Secure Boot' }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      await waitFor(() => expect(compatible).toBe(true));
     });
 
     it('defaults guest OS family to Linux', async () => {

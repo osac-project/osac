@@ -38,6 +38,7 @@ export interface BareMetalInstanceTypeFormValues {
     networkPorts: BareMetalNetworkPortValue[];
     capabilities: KeyValuePair[];
     hostLabelSelector: KeyValuePair[];
+    uefiSecureBootSupported: boolean;
   };
 }
 
@@ -102,6 +103,7 @@ export const getBareMetalInstanceTypeValues = (
         speed: port.speed,
       })),
       capabilities: recordToPairs(hardware?.capabilities),
+      uefiSecureBootSupported: hardware?.uefiSecureBootSupported ?? false,
       hostLabelSelector: existing
         ? recordToPairs(spec?.hostLabelSelector?.matchLabels)
         : [{ key: '', value: '' }],

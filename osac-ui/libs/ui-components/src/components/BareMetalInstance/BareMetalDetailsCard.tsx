@@ -8,8 +8,9 @@ import {
   DescriptionListTerm,
 } from '@patternfly/react-core';
 
-import type { BareMetalInstance } from '@osac/types';
+import { type BareMetalInstance, BareMetalInstanceSecureBootIntention } from '@osac/types';
 
+import { formatSecureBootIntention, formatSecureBootRequested } from './secureBoot';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue } from '../../utils/detailFormatters';
 import { Timestamp } from '../Primitives/Timestamp';
@@ -37,6 +38,21 @@ const BareMetalDetailsCard = ({ instance }: Props) => {
             <DescriptionListTerm>{t('Catalog item')}</DescriptionListTerm>
             <DescriptionListDescription>
               {displayValue(instance.spec?.catalogItem?.name)}
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('Secure Boot intention')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              {formatSecureBootIntention(
+                instance.spec?.secureBoot ?? BareMetalInstanceSecureBootIntention.UNSPECIFIED,
+                t,
+              )}
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('Secure Boot provider request')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              {formatSecureBootRequested(instance.status?.secureBootRequested, t)}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

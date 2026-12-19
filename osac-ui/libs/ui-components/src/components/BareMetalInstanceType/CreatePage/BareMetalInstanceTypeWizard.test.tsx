@@ -32,6 +32,7 @@ const makeBareMetalInstanceType = (id: string): PrivateBareMetalInstanceType =>
         accelerators: [],
         networkPorts: [],
         capabilities: {},
+        uefiSecureBootSupported: true,
       },
       hostLabelSelector: { matchLabels: { tier: 'gpu' } },
     },
@@ -228,11 +229,58 @@ describe('AdminBareMetalInstanceTypeFormPage — create wizard', () => {
     await user.click(screen.getByRole('button', { name: 'Remove disk' }));
     expect(screen.getByText('No disks added.')).toBeInTheDocument();
   });
+
+  it('creates a type with its Secure Boot support declaration', async () => {
+    let secureBootSupported: boolean | undefined;
+    const { user } = renderAt(`${LIST_ROUTE}/create`, {
+      transportOverrides: {
+        onBaremetalInstanceTypeCreate: (request) => {
+          secureBootSupported = request.object?.spec?.hardware?.uefiSecureBootSupported;
+          return { object: request.object };
+        },
+      },
+    });
+
+    await fillGeneralStep(user, 'bm-secure-boot');
+    await clickNext(user);
+    await fillCpuMemoryStep(user);
+
+    const supportDeclaration = screen.getByRole('checkbox', {
+      name: 'Hardware supports UEFI Secure Boot',
+    });
+    expect(supportDeclaration).not.toBeChecked();
+    await user.click(supportDeclaration);
+
+    await clickNext(user);
+    await screen.findByRole('heading', { name: 'Accelerators' });
+    await clickNext(user);
+    await screen.findByRole('heading', { name: 'Disks' });
+    await clickNext(user);
+    await screen.findByRole('heading', { name: 'Networking' });
+    await clickNext(user);
+    await screen.findByRole('heading', { name: 'Capabilities' });
+    await clickNext(user);
+    await screen.findByRole('heading', { name: 'Review' });
+
+    expect(screen.getByText('UEFI Secure Boot support')).toBeInTheDocument();
+    expect(screen.getByText('Supported')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(secureBootSupported).toBe(true));
+  }, 15000);
 });
 
 describe('AdminBareMetalInstanceTypeFormPage — edit wizard', () => {
   it('pre-populates from the fetched type, disables the name, and sends an update with a field mask', async () => {
-    let captured: { object?: { id?: string }; updateMask?: { paths?: string[] } } | undefined;
+    let captured:
+      | {
+          object?: {
+            id?: string;
+            spec?: { hardware?: { uefiSecureBootSupported?: boolean } };
+          };
+          updateMask?: { paths?: string[] };
+        }
+      | undefined;
     const { user } = renderAt(`${LIST_ROUTE}/gpu-1/edit`, {
       apiFixtures: { privateBaremetalInstanceTypes: [makeBareMetalInstanceType('gpu-1')] },
       transportOverrides: {
@@ -256,6 +304,9 @@ describe('AdminBareMetalInstanceTypeFormPage — edit wizard', () => {
     const architectureControl = screen.getByRole('button', { name: 'Architecture' });
     expect(architectureControl).toBeDisabled();
     expect(architectureControl).toHaveTextContent('amd64');
+    expect(
+      screen.queryByRole('checkbox', { name: 'Hardware supports UEFI Secure Boot' }),
+    ).not.toBeInTheDocument();
     await clickNext(user);
     await screen.findByRole('heading', { name: 'Accelerators' });
     await clickNext(user);
@@ -266,11 +317,15 @@ describe('AdminBareMetalInstanceTypeFormPage — edit wizard', () => {
     await screen.findByRole('heading', { name: 'Capabilities' });
     await clickNext(user);
     await screen.findByRole('heading', { name: 'Review' });
+    expect(screen.getByText('UEFI Secure Boot support')).toBeInTheDocument();
+    expect(screen.getByText('Supported')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Edit' }));
 
     await waitFor(() => expect(captured).toBeDefined());
 
     expect(captured?.object?.id).toBe('gpu-1');
+    expect(captured?.object?.spec?.hardware).not.toHaveProperty('uefiSecureBootSupported');
     expect(captured?.updateMask?.paths).toContain('spec.description');
+    expect(captured?.updateMask?.paths).not.toContain('spec.hardware.uefi_secure_boot_supported');
   });
 });

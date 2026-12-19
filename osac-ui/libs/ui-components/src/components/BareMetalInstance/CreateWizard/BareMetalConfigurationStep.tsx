@@ -9,10 +9,12 @@ import {
   BM_INSTANCE_TYPE_FORM_PATH,
   type BareMetalInstanceWizardValues,
 } from './fields';
+import { secureBootIntentionOptions } from '../secureBoot';
 import BareMetalInstanceTypeField from './fields/BareMetalInstanceTypeField';
 import { useHydrateBareMetalCpuArchitectureFields } from './useHydrateBareMetalCpuArchitectureFields';
 import { useTranslation } from '../../../hooks/useTranslation';
 import OsacForm from '../../Form/OsacForm';
+import { SelectField } from '../../Form/SelectField';
 import DiskImageField from '../../ProvisioningWizard/fields/DiskImageField';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
@@ -77,6 +79,16 @@ const BareMetalConfigurationStep = () => {
               />
             )}
           </ProvisioningField>
+          <SelectField
+            name="spec.secureBoot"
+            label={t('Secure Boot')}
+            fieldId="baremetal-instance-secure-boot"
+            options={secureBootIntentionOptions(t)}
+            isRequired
+            helperText={t(
+              'Choose how Fulfillment should handle UEFI Secure Boot for this instance.',
+            )}
+          />
         </OsacForm>
       </StackItem>
     </Stack>

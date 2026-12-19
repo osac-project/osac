@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Alert, Button, Stack, StackItem } from '@patternfly/react-core';
+import { Alert, Button, Content, Stack, StackItem } from '@patternfly/react-core';
 import { useField, useFormikContext } from 'formik';
 
 import { type DiskImage, DiskImages, GuestOSFamily } from '@osac/types';
@@ -161,6 +161,15 @@ const DiskImageField = ({
           await onSelectDiskImage?.(diskImage);
         }}
       />
+      {initialDiskImage && (
+        <Content component="p">
+          {t('UEFI Secure Boot: {{compatibility}}', {
+            compatibility: initialDiskImage.spec?.uefiSecureBootCompatible
+              ? t('Compatible')
+              : t('Not compatible'),
+          })}
+        </Content>
+      )}
     </ProvisioningFieldGroup>
   );
 };

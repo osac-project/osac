@@ -27,6 +27,31 @@ const diskImages = [
 ];
 
 describe('BareMetalConfigurationStep', () => {
+  it('offers every Secure Boot intention without declaration-based disabling', async () => {
+    const { user } = renderWithProviders(
+      <Formik initialValues={createEmptyBareMetalInstanceValues()} onSubmit={() => undefined}>
+        <BareMetalConfigurationStep />
+      </Formik>,
+      {
+        apiFixtures: { diskImages },
+        transportOverrides: {
+          onBaremetalInstanceTypeList: () => ({ items: [], size: 0, total: 0 }),
+        },
+      },
+    );
+
+    const secureBoot = await screen.findByRole('button', { name: 'Secure Boot' });
+    expect(secureBoot).toHaveTextContent('Preferred');
+    await user.click(secureBoot);
+
+    for (const label of ['Preferred', 'Disabled', 'Required']) {
+      expect(screen.getByRole('option', { name: label })).toBeEnabled();
+    }
+
+    await user.click(screen.getByRole('option', { name: 'Required' }));
+    expect(secureBoot).toHaveTextContent('Required');
+  });
+
   it('allows the user to select a disk image from the available images', async () => {
     const { user } = renderWithProviders(
       <Formik initialValues={createEmptyBareMetalInstanceValues()} onSubmit={() => undefined}>

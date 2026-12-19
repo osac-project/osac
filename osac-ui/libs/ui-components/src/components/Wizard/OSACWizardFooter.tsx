@@ -5,6 +5,8 @@ import {
   ActionListItem,
   Alert,
   Button,
+  List,
+  ListItem,
   Stack,
   StackItem,
   WizardFooterWrapper,
@@ -23,6 +25,7 @@ interface OSACWizardFooterProps {
   stepHasErrors: (stepId: string, errors: FormikErrors<unknown>) => boolean;
   isEdit?: boolean;
   error: unknown;
+  errorDetails?: readonly string[];
   onErrorReset?: () => void;
   isNextDisabled?: boolean;
   /** Disables the submit button on the last step while the form has no changes. */
@@ -36,6 +39,7 @@ export const OSACWizardFooter = ({
   stepHasErrors,
   isEdit,
   error,
+  errorDetails,
   onErrorReset,
   isNextDisabled = false,
   disableSubmitWhenPristine = false,
@@ -125,7 +129,15 @@ export const OSACWizardFooter = ({
                 (isEdit ? t('Failed to edit resource') : t('Failed to create resource'))
               }
             >
-              {getErrorMessage(error)}
+              {errorDetails && errorDetails.length > 0 ? (
+                <List>
+                  {errorDetails.map((detail, index) => (
+                    <ListItem key={`${index}-${detail}`}>{detail}</ListItem>
+                  ))}
+                </List>
+              ) : (
+                getErrorMessage(error)
+              )}
             </Alert>
           </StackItem>
         )}

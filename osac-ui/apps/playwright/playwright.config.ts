@@ -181,6 +181,13 @@ export default defineConfig({
       dependencies: ['setup'],
     },
     {
+      name: 'bmaas-secure-boot',
+      testDir: genericDir,
+      testMatch: /bmaas-secure-boot\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], storageState: AUTH_FILE },
+      dependencies: ['setup'],
+    },
+    {
       name: 'tenant',
       testDir: genericDir,
       testMatch: tenantTestMatch,

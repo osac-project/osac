@@ -1,11 +1,25 @@
 import { create } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 
-import { BareMetalInstanceCatalogItemSchema } from '@osac/types';
+import {
+  BareMetalInstanceCatalogItemSchema,
+  BareMetalInstanceSecureBootIntention,
+} from '@osac/types';
 
 import { createEmptyBareMetalInstanceValues, getBareMetalInstanceInitialValues } from './fields';
 
 describe('getBareMetalInstanceInitialValues', () => {
+  it('defaults Secure Boot to Preferred for list and catalog entry paths', () => {
+    const catalogItem = create(BareMetalInstanceCatalogItemSchema, { id: 'catalog-bm-1' });
+
+    expect(createEmptyBareMetalInstanceValues().spec.secureBoot).toBe(
+      BareMetalInstanceSecureBootIntention.PREFERRED,
+    );
+    expect(getBareMetalInstanceInitialValues(catalogItem).spec.secureBoot).toBe(
+      BareMetalInstanceSecureBootIntention.PREFERRED,
+    );
+  });
+
   it('leaves the guest OS family undefined until the disk image field initializes it', () => {
     expect(createEmptyBareMetalInstanceValues().spec.guestOsFamily).toBeUndefined();
     expect(getBareMetalInstanceInitialValues().spec.guestOsFamily).toBeUndefined();

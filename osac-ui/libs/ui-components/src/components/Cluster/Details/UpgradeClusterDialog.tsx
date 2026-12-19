@@ -1,3 +1,5 @@
+import { useId } from 'react';
+import { Code, ConnectError } from '@connectrpc/connect';
 import {
   Alert,
   Button,
@@ -17,7 +19,7 @@ import * as Yup from 'yup';
 
 import { type ClusterVersion, Clusters } from '@osac/types';
 
-import { useUpdateResource } from '../../../api/use-resource';
+import { useInvalidateServiceQueries, useUpdateResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
 import { CheckboxField } from '../../Form/CheckboxField';
@@ -30,6 +32,7 @@ export interface UpgradeClusterDialogProps {
   clusterId: string;
   currentVersion?: string;
   eligibleVersions: ClusterVersion[];
+  blockedReason?: string;
   workerNodeCount: number;
   onClose: () => void;
 }
@@ -46,11 +49,14 @@ const UpgradeClusterDialog = ({
   clusterId,
   currentVersion,
   eligibleVersions,
+  blockedReason,
   workerNodeCount,
   onClose,
 }: UpgradeClusterDialogProps) => {
   const { t } = useTranslation();
-  const updateCluster = useUpdateResource(Clusters);
+  const blockedReasonId = useId();
+  const invalidateServiceQueries = useInvalidateServiceQueries();
+  const updateCluster = useUpdateResource(Clusters, { retry: false });
   const requiresDowntimeAcknowledgement = workerNodeCount === 1;
   const options = eligibleVersions.map((version) => {
     const label = versionDisplayName(version, version.id);
@@ -63,6 +69,7 @@ const UpgradeClusterDialog = ({
   });
 
   const canSubmit = ({ targetVersionId, acknowledgeDowntime }: FormValues) =>
+    !blockedReason &&
     eligibleVersions.some((version) => version.id === targetVersionId) &&
     (!requiresDowntimeAcknowledgement || acknowledgeDowntime);
 
@@ -77,8 +84,10 @@ const UpgradeClusterDialog = ({
         updateMask: { paths: ['spec.version'] },
       });
       onClose();
-    } catch {
-      return;
+    } catch (error) {
+      if (ConnectError.from(error).code === Code.FailedPrecondition) {
+        await invalidateServiceQueries(Clusters);
+      }
     }
   };
 
@@ -111,7 +120,9 @@ const UpgradeClusterDialog = ({
                   fieldId="upgrade-cluster-target-version"
                   options={options}
                   isRequired
-                  isDisabled={isSubmitting || eligibleVersions.length === 0}
+                  isDisabled={
+                    isSubmitting || Boolean(blockedReason) || eligibleVersions.length === 0
+                  }
                   placeholder={t('Select a target version')}
                   helperText={t('Choose a target version to continue.')}
                   popperProps={{ appendTo: 'inline' }}
@@ -135,7 +146,11 @@ const UpgradeClusterDialog = ({
                   </>
                 )}
               </OsacForm>
-              {eligibleVersions.length === 0 ? (
+              {blockedReason ? (
+                <Content component="p" id={blockedReasonId} role="status">
+                  {blockedReason}
+                </Content>
+              ) : eligibleVersions.length === 0 ? (
                 <Alert variant="warning" isInline title={t('No upgrade targets are available.')} />
               ) : null}
               <Content component="p">
@@ -171,6 +186,7 @@ const UpgradeClusterDialog = ({
                 onClick={submitForm}
                 isDisabled={isSubmitting || !canSubmit(values)}
                 isLoading={isSubmitting}
+                aria-describedby={blockedReason ? blockedReasonId : undefined}
               >
                 {t('Upgrade cluster')}
               </Button>

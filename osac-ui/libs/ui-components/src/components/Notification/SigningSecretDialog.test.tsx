@@ -24,7 +24,7 @@ describe('SigningSecretDialog', () => {
       </TestProviders>,
     );
 
-    expect(screen.getByText('whsec_test_123')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('whsec_test_123')).toBeInTheDocument();
     expect(
       screen.getByText('This is the only time the signing secret is shown.'),
     ).toBeInTheDocument();

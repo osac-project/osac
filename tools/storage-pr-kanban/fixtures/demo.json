@@ -1,0 +1,1150 @@
+{
+  "schema_version": 1,
+  "mode": "fixture",
+  "generated_at": "2026-12-17T14:00:00Z",
+  "availability": "known",
+  "scope": {
+    "repositories": [
+      "example-storage/controller",
+      "example-storage/driver"
+    ],
+    "included_prs": [],
+    "author_filter": "Configured effective authors; explicit PR allowlist additions"
+  },
+  "open_pull_requests": {
+    "status": "known",
+    "count": 10
+  },
+  "recent_merges": {
+    "status": "known",
+    "count": 1,
+    "since": "2026-12-10T14:00:00Z",
+    "until": "2026-12-17T14:00:00Z"
+  },
+  "cards": [
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 701,
+      "title": "Draft volume resize safeguards",
+      "url": "https://github.com/example-storage/controller/pull/701",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "draft",
+      "hold": false,
+      "next_action": "Finish work and mark ready for review.",
+      "approval": {
+        "status": "known",
+        "value": "REVIEW_REQUIRED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "SUCCESS",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/701/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/701/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/701",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 702,
+      "title": "Validate storage class capabilities",
+      "url": "https://github.com/example-storage/controller/pull/702",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "review",
+      "hold": false,
+      "next_action": "Resolve requested changes or obtain review; verify unknown approval rules.",
+      "approval": {
+        "status": "known",
+        "value": "REVIEW_REQUIRED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "SUCCESS",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [
+          {
+            "kind": "user",
+            "identifier": "fixture-reviewer",
+            "as_code_owner": false
+          },
+          {
+            "kind": "team",
+            "identifier": "example-storage/wg-storage",
+            "as_code_owner": true
+          },
+          {
+            "kind": "team",
+            "identifier": "example-storage/maintainers",
+            "as_code_owner": false
+          }
+        ],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/702/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/wg-storage",
+              "@example-storage/wg-api"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L2",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/702/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "Fixture-Reviewer",
+        "source": "https://github.com/example-storage/controller/pull/702",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 703,
+      "title": "Define snapshot restore behavior",
+      "url": "https://github.com/example-storage/controller/pull/703",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "hold",
+      "hold": true,
+      "next_action": "Resolve the public hold label before proceeding.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [
+          {
+            "kind": "team",
+            "identifier": "example-storage/fixture-reviewer",
+            "as_code_owner": true
+          }
+        ],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/703/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/703/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/703",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 704,
+      "title": "Add volume health checks",
+      "url": "https://github.com/example-storage/controller/pull/704",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "waiting",
+      "hold": false,
+      "next_action": "Check CI and queue eligibility; native approval is observed.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "partial",
+        "value": [
+          {
+            "kind": "user",
+            "identifier": "fixture-reviewer",
+            "as_code_owner": null
+          }
+        ],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/704/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/704/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/704",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 705,
+      "title": "Handle delayed attachment cleanup",
+      "url": "https://github.com/example-storage/controller/pull/705",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "queued",
+      "hold": false,
+      "next_action": "Await the repository/base queue; watch entry checks.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": true,
+          "position": 2,
+          "state": "AWAITING_CHECKS",
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/705/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/705/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/705",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 706,
+      "title": "Bound storage operation retries",
+      "url": "https://github.com/example-storage/controller/pull/706",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "queued",
+      "hold": false,
+      "next_action": "Await the repository/base queue; watch entry checks.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": true,
+          "position": 5,
+          "state": "AWAITING_CHECKS",
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/706/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/706/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-reviewer",
+        "source": "https://github.com/example-storage/controller/pull/706",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/driver",
+      "visibility": "public",
+      "number": 707,
+      "title": "Report provisioner readiness",
+      "url": "https://github.com/example-storage/driver/pull/707",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "queued",
+      "hold": false,
+      "next_action": "Await the repository/base queue; watch entry checks.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": true,
+          "position": 1,
+          "state": "AWAITING_CHECKS",
+          "repository": "example-storage/driver",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [
+          {
+            "kind": "user",
+            "identifier": "FIXTURE-REVIEWER",
+            "as_code_owner": null
+          }
+        ],
+        "source": "https://api.github.com/repos/example-storage/driver/pulls/707/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/driver/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/driver/pull/707/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/driver/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/driver/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-other",
+        "source": "https://github.com/example-storage/driver/pull/707",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 708,
+      "title": "Backport volume status reporting",
+      "url": "https://github.com/example-storage/controller/pull/708",
+      "base": "release/v1",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "queued",
+      "hold": false,
+      "next_action": "Await the repository/base queue; watch entry checks.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "PENDING",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": true,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "release/v1"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/708/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/708/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/release%2Fv1",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/release%2Fv1/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-other",
+        "source": "https://github.com/example-storage/controller/pull/708",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 709,
+      "title": "Document capacity units",
+      "url": "https://github.com/example-storage/controller/pull/709",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": "2026-12-17T13:40:00Z",
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "merged",
+      "hold": false,
+      "next_action": "Merged within the selected recent-merge window.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "SUCCESS",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/709/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/709/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/709",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 710,
+      "title": "Clarify expansion error messages",
+      "url": "https://github.com/example-storage/controller/pull/710",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "review",
+      "hold": false,
+      "next_action": "Resolve requested changes or obtain review; verify unknown approval rules.",
+      "approval": {
+        "status": "unavailable",
+        "value": null,
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": null
+      },
+      "ci": {
+        "status": "unavailable",
+        "value": null,
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": null
+      },
+      "queue": {
+        "status": "unavailable",
+        "value": null,
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": null
+      },
+      "review_requests": {
+        "status": "unavailable",
+        "value": null,
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/710/requested_reviewers",
+        "observed_at": null
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/710/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "known",
+        "value": "fixture-author",
+        "source": "https://github.com/example-storage/controller/pull/710",
+        "observed_at": "2026-12-17T14:00:00Z"
+      }
+    },
+    {
+      "repository": "example-storage/controller",
+      "visibility": "public",
+      "number": 711,
+      "title": "Test storage event ordering",
+      "url": "https://github.com/example-storage/controller/pull/711",
+      "base": "main",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "updated_at": "2026-12-17T14:00:00Z",
+      "merged_at": null,
+      "observed_at": "2026-12-17T14:00:00Z",
+      "lane": "waiting",
+      "hold": false,
+      "next_action": "Repair failing head checks, then verify queue eligibility.",
+      "approval": {
+        "status": "known",
+        "value": "APPROVED",
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequest",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "ci": {
+        "status": "known",
+        "value": "FAILURE",
+        "source": "https://docs.github.com/en/graphql/reference/objects#statuscheckrollup",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "queue": {
+        "status": "known",
+        "value": {
+          "member": false,
+          "position": null,
+          "state": null,
+          "repository": "example-storage/controller",
+          "base": "main"
+        },
+        "source": "https://docs.github.com/en/graphql/reference/objects#MergeQueueEntry",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "review_requests": {
+        "status": "known",
+        "value": [
+          {
+            "kind": "user",
+            "identifier": "fixture-reviewer",
+            "as_code_owner": null
+          }
+        ],
+        "source": "https://api.github.com/repos/example-storage/controller/pulls/711/requested_reviewers",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "represented_teams": {
+        "status": "known",
+        "value": [],
+        "source": "https://docs.github.com/en/graphql/reference/objects#pullrequestreview",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "owner_groups": {
+        "status": "known",
+        "value": [
+          {
+            "paths": [
+              "driver/main.py"
+            ],
+            "any_of": [
+              "@example-storage/maintainers"
+            ],
+            "source": "https://github.com/example-storage/controller/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/CODEOWNERS#L1",
+            "requirement": "not_verified",
+            "requirement_source": null,
+            "satisfaction": "not_verified"
+          }
+        ],
+        "source": "https://github.com/example-storage/controller/pull/711/files",
+        "observed_at": "2026-12-17T14:00:00Z"
+      },
+      "policy": {
+        "rules": {
+          "status": "known",
+          "value": {
+            "code_owner_review": false,
+            "approving_reviews": 0,
+            "required_checks": [
+              "CI",
+              "E2E"
+            ],
+            "additional_reviewers": false
+          },
+          "source": "https://api.github.com/repos/example-storage/controller/rules/branches/main",
+          "observed_at": "2026-12-17T14:00:00Z"
+        },
+        "classic": {
+          "status": "unavailable",
+          "value": null,
+          "source": "https://api.github.com/repos/example-storage/controller/branches/main/protection",
+          "observed_at": null
+        }
+      },
+      "required_group_status": "not_verified",
+      "author": {
+        "status": "unavailable",
+        "value": null,
+        "source": "https://github.com/example-storage/controller/pull/711",
+        "observed_at": null
+      }
+    }
+  ]
+}

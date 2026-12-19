@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="A GitHub-only Storage pull request kanban pilot, with explicit observation times and unavailable data.">
+  <title>Storage PR Kanban · OSAC</title>
+  <style>
+    :root { color-scheme: light; --ink: #21383c; --muted: #4c6266; --paper: #f5f7f4; --line: #d1ddd7; --teal: #175c50; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--paper); color: var(--ink); }
+    a { color: var(--teal); text-underline-offset: 3px; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid #086abb; outline-offset: 4px; }
+    .skip { position: absolute; top: -100px; left: 20px; padding: 12px; background: white; z-index: 2; }
+    .skip:focus { top: 12px; }
+    .masthead { padding: 18px 32px; border-top: 4px solid #d63131; color: #fff; background: #173236; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { font-size: 19px; letter-spacing: .12em; font-weight: 800; }
+    .brand small { font-size: 13px; font-weight: 500; color: #d2e3df; letter-spacing: 0; margin-left: 18px; }
+    .masthead > span { font-size: 12px; color: #d2e3df; }
+    main { max-width: 2100px; margin: auto; padding: 30px 28px 44px; }
+    .hero { display: flex; align-items: end; justify-content: space-between; gap: 22px; margin-bottom: 22px; }
+    .eyebrow { color: var(--teal); font-size: 11px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; margin: 0 0 8px; }
+    h1 { font-size: clamp(30px, 3vw, 43px); line-height: 1.12; letter-spacing: -.035em; margin: 0 0 12px; }
+    .lead { color: var(--muted); margin: 0; max-width: 760px; }
+    .scope { flex: 0 0 310px; border-left: 3px solid #8caf9d; background: #eaf0ea; padding: 12px 16px; font-size: 12px; }
+    .scope strong { display: block; margin-bottom: 4px; }
+    .scope p { margin: 0; overflow-wrap: anywhere; }
+    .notice { padding: 13px 17px; background: #fff4db; border: 1px solid #d9c493; border-radius: 8px; color: #624817; margin: 0 0 20px; }
+    .notice strong { display: block; }
+    .notice p { margin: 3px 0 0; font-size: 13px; }
+    .metrics { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 22px; }
+    .metric { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 11px 16px; min-width: 140px; }
+    .metric strong { display: block; font-size: 24px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+    .metric span { color: var(--muted); font-size: 12px; }
+    .metric.timestamp { flex: 1; }
+    .metric.timestamp strong { font-size: 14px; margin: 6px 0; letter-spacing: 0; }
+    .work-filter { margin: 0 0 22px; }
+    .work-filter h2 { font-size: 17px; margin: 0 0 10px; }
+    .work-filter fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    .work-filter legend { padding: 0 6px; font-weight: 700; }
+    .filter-fields { display: flex; flex-wrap: wrap; align-items: start; gap: 12px 20px; }
+    .filter-field { flex: 1 1 240px; min-width: 0; }
+    .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .filter-chip { display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 8px 12px; font-size: 13px; cursor: pointer; border: 2px solid var(--line); border-radius: 24px; background: #fff; overflow-wrap: anywhere; }
+    .filter-chip input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--teal); }
+    .filter-chip span { min-width: 0; }
+    .filter-chip:has(input:checked) { font-weight: 700; border-color: var(--teal); background: #eaf3ed; }
+    .filter-chip:has(input:focus-visible) { outline: 3px solid #086abb; outline-offset: 3px; }
+    .filter-chip input:focus-visible { outline-offset: 2px; }
+    .many-users .filter-chips { max-height: 240px; overflow-y: auto; padding: 6px; scrollbar-gutter: stable; }
+    .user-search { margin-bottom: 10px; }
+    .user-search > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .search-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .search-controls input { flex: 1 1 180px; min-width: 0; width: 100%; font: inherit; font-size: 16px; }
+    .search-controls input, .search-controls button { min-height: 44px; padding: 8px 10px; color: var(--ink); background: #fff; border: 1px solid #809a91; border-radius: 6px; }
+    .search-controls button { font: inherit; font-size: 13px; cursor: pointer; }
+    .choice-summary { font-size: 12px; margin: 8px 0 0; }
+    .filter-help { font-size: 12px; color: var(--muted); margin: 12px 0 0; }
+    .filter-feedback { font-size: 13px; margin-top: 12px; overflow-wrap: anywhere; }
+    .filter-feedback p { margin: 7px 0 0; }
+    .filter-summary { font-weight: 600; }
+    .filter-coverage { color: #624817; background: #fff4db; border-left: 3px solid #b38c3e; padding: 9px 12px; }
+    .filter-empty { border: 1px dashed #809a91; border-radius: 5px; padding: 12px; }
+    .author { font-size: 12px; color: var(--muted); margin: 6px 0; }
+    time { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+    .toolbar h2 { font-size: 18px; margin: 0; }
+    .lane-links { display: flex; gap: 5px 14px; flex-wrap: wrap; }
+    .lane-links a { font-size: 12px; padding: 6px 0; }
+    .board-note { color: var(--muted); margin: 0 0 18px; font-size: 12px; }
+    .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 16px; }
+    .lane { --accent: #647b80; background: #eaf0eb; border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 10px; padding: 13px 10px 10px; min-width: 0; }
+    .lane[data-lane="review"] { --accent: #947126; }
+    .lane[data-lane="hold"] { --accent: #ad713f; background: #f3ede4; border-style: dashed; }
+    .lane[data-lane="waiting"] { --accent: #5377a1; background: #eaf0f4; }
+    .lane[data-lane="queued"] { --accent: #247965; background: #e4efe9; }
+    .lane[data-lane="merged"] { --accent: #80668c; background: #f0edf3; }
+    .lane-header { padding: 0 4px 12px; min-height: 100px; }
+    .lane-title { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+    h3 { font-size: 15px; line-height: 1.35; margin: 0; }
+    .count { background: #fff; border: 1px solid #c6d6cd; border-radius: 5px; min-width: 24px; padding: 1px 6px; text-align: center; font-size: 12px; font-weight: 700; }
+    .lane-header p { font-size: 12px; color: var(--muted); margin: 7px 0 0; }
+    .pr-card { background: #fff; border: 1px solid #cbd8d2; border-radius: 7px; padding: 14px; margin: 0 0 10px; box-shadow: 0 2px 3px #19332a06; overflow-wrap: anywhere; }
+    .pr-card:last-child { margin-bottom: 0; }
+    .pr-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+    .pr-id { color: var(--teal); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; }
+    .ci { background: #edf1f4; color: #3c5770; border-radius: 4px; padding: 3px 6px; font-size: 11px; font-weight: 600; }
+    .ci-success { color: #245d3e; background: #e6f3eb; }
+    .ci-failure, .ci-error { color: #883b31; background: #fbe9e5; }
+    .pr-card h4 { font-size: 16px; line-height: 1.4; margin: 10px 0; letter-spacing: -.015em; }
+    .pr-card h4 a { color: var(--ink); text-decoration: none; }
+    .pr-card h4 a:hover { text-decoration: underline; }
+    .repo { color: var(--muted); font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; margin: 0; }
+    .base { font-size: 12px; margin: 2px 0 10px; color: var(--muted); }
+    .base b { color: var(--ink); background: #edf2ef; border-radius: 3px; padding: 1px 4px; font-weight: 600; }
+    .requests { padding-top: 9px; border-top: 1px solid #e2e9e5; font-size: 12px; }
+    .requests p { margin: 0 0 5px; }
+    .requests ul { margin: 5px 0; padding-left: 16px; }
+    .request-origin { display: block; color: var(--muted); font-size: 11px; }
+    .requirements { color: #6e511a; font-size: 11px; margin: 8px 0; }
+    .queue { background: #edf6ef; border: 1px solid #c2dbcb; border-radius: 6px; padding: 10px; margin: 12px 0; }
+    .queue strong { display: block; color: #225e49; font-size: 19px; line-height: 1.3; }
+    .queue p { margin: 5px 0 0; font-size: 11px; color: #3b5b4d; }
+    .queue.unknown { background: #fff5e2; border-color: #e1cd9f; }
+    .queue.unknown strong { color: #755219; font-size: 15px; }
+    .action { font-size: 12px; margin: 12px 0 0; padding: 9px 10px; background: #f1f5f2; border-left: 3px solid #adbcaf; border-radius: 0 4px 4px 0; }
+    .action strong { display: block; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; margin-bottom: 3px; }
+    .empty { color: var(--muted); font-size: 13px; padding: 12px 8px; margin: 0; }
+    details { font-size: 12px; margin-top: 13px; border-top: 1px solid #e1e7e2; padding-top: 9px; }
+    summary { cursor: pointer; color: var(--teal); font-weight: 650; padding: 4px 0; }
+    details p, details ul { margin: 8px 0; }
+    details ul { padding-left: 17px; }
+    .evidence { color: var(--muted); font-size: 11px; }
+    .evidence code { font-size: 10px; }
+    .reading { margin-top: 30px; padding: 20px 22px; border: 1px solid var(--line); background: white; border-radius: 9px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .reading h2 { font-size: 14px; margin: 0 0 7px; }
+    .reading p { font-size: 12px; color: var(--muted); margin: 0; }
+    footer { margin-top: 18px; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; gap: 15px; flex-wrap: wrap; }
+    @media (min-width: 1500px) { .board { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; } }
+    @media (max-width: 1000px) { .hero { align-items: start; flex-direction: column; } .scope { flex: auto; width: 100%; } .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .reading { grid-template-columns: 1fr; gap: 15px; } }
+    @media (max-width: 580px) { .masthead { padding: 16px 18px; } .brand small { display: block; margin: 4px 0 0; } main { padding: 24px 16px 32px; } .board { grid-template-columns: 1fr; } .lane-header { min-height: 0; } .metric { flex: 1; min-width: 120px; } .metric.timestamp { flex-basis: 100%; } .lane-links { gap: 4px 15px; } .pr-card { padding: 16px; } }
+    @media print { .masthead { color: #173236; background: white; } .masthead small, .masthead > span { color: #173236; } .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pr-card { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#board">Skip to pull requests</a>
+  <header class="masthead"><div class="brand">OSAC<small>Storage working group</small></div><span>GitHub only · pilot</span></header>
+  <main>
+    <div class="hero"><div><p class="eyebrow">Pull request flow</p><h1>Storage PR Kanban</h1><p class="lead">Review requests, checks and merge queues, with the evidence behind each state.</p></div><aside class="scope"><strong>A focused comparison trial</strong><p>Uses the Storage dashboard’s repository and effective-author scope by default. Explicit PR additions can cover dependencies across authors.</p></aside></div>
+    <!-- SNAPSHOT START -->
+    <div class="notice"><strong>No snapshot has been assembled</strong><p>This source template contains no PR observations. Build the pilot to collect public GitHub evidence or explicitly render the fictional fixture.</p></div>
+    <h2>Pull requests</h2>
+    <div class="board" id="board">
+      <section class="lane" data-lane="draft"><h3>Draft/WIP</h3><p class="empty">Data unavailable.</p></section>
+      <section class="lane" data-lane="review"><h3>Needs review/approval</h3><p class="empty">Data unavailable.</p></section>
+      <section class="lane" data-lane="hold"><h3>On hold</h3><p class="empty">Optional, independent hold. Data unavailable.</p></section>
+      <section class="lane" data-lane="waiting"><h3>Approved → waiting on CI/queue</h3><p class="empty">Data unavailable.</p></section>
+      <section class="lane" data-lane="queued"><h3>Merge queued</h3><p class="empty">Position unavailable.</p></section>
+      <section class="lane" data-lane="merged"><h3>Recently merged</h3><p class="empty">Recent-merge window unavailable.</p></section>
+    </div>
+    <!-- SNAPSHOT END -->
+    <section class="reading" aria-label="How to read this pilot">
+      <div><h2>Approval is one observation</h2><p>Native GitHub approval does not prove every custom CI approval rule is satisfied. Requested teams and candidate owners are separate. Maintainers stay distinct; membership is never inferred.</p></div>
+      <div><h2>Positions belong to a queue</h2><p>Each exact position belongs to one repository and base branch at its observation time. Card order is not queue rank. CI runs and event-derived membership do not establish position.</p></div>
+      <div><h2>Unknown stays unknown</h2><p>Unavailable does not mean empty, optional or approved. Hold is an independent state, never a required step. This is a collected snapshot, not a live subscription.</p></div>
+    </section>
+    <footer><span>Public GitHub projection · schema v1</span><span><a href="schema.json">Data schema</a> · <a href="https://github.com/osac-project/osac/blob/main/docs/storage-pr-kanban/README.md">Pilot scope and limits</a></span></footer>
+  </main>
+  <!-- FILTER SCRIPT -->
+</body>
+</html>

@@ -15,6 +15,7 @@ package servers
 
 import (
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -195,6 +196,42 @@ var _ = Describe("Notifications server", func() {
 			Expect(page.GetTotal()).To(Equal(all.GetTotal()))
 			Expect(page.GetSize()).To(Equal(int32(2)))
 			Expect(page.GetItems()).To(HaveLen(2))
+		})
+
+		It("Lists newest notifications first with a deterministic page", func() {
+			createdIDs := make([]string, 0, 3)
+			for i := range 3 {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObject(callerUser, fmt.Sprintf("evt-order-%02d", i)),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				createdIDs = append(createdIDs, created.GetObject().GetId())
+			}
+			base := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+			for i, id := range createdIDs {
+				_, err := testPool.Exec(ctx,
+					`update notifications set creation_timestamp = $1 where id = $2`,
+					base.Add(time.Duration(i)*time.Minute), id)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			firstPage, err := server.List(ctx, publicv1.NotificationsListRequest_builder{
+				Limit: new(int32(2)),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(firstPage.GetTotal()).To(Equal(int32(3)))
+			Expect(firstPage.GetItems()).To(HaveLen(2))
+			Expect(firstPage.GetItems()[0].GetId()).To(Equal(createdIDs[2]))
+			Expect(firstPage.GetItems()[1].GetId()).To(Equal(createdIDs[1]))
+
+			secondPage, err := server.List(ctx, publicv1.NotificationsListRequest_builder{
+				Offset: new(int32(2)),
+				Limit:  new(int32(2)),
+				Order:  new("metadata.creation_timestamp asc"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(secondPage.GetItems()).To(HaveLen(1))
+			Expect(secondPage.GetItems()[0].GetId()).To(Equal(createdIDs[2]))
 		})
 
 		It("Returns count-only when limit is explicitly 0", func() {

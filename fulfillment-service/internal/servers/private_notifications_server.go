@@ -35,6 +35,9 @@ import (
 // osac.notification.<kind>.<name>.
 var notificationKindSegments = map[privatev1.NotificationKind]string{
 	privatev1.NotificationKind_NOTIFICATION_KIND_EVENT:        "event",
+	privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA:        "quota",
+	privatev1.NotificationKind_NOTIFICATION_KIND_METER:        "meter",
+	privatev1.NotificationKind_NOTIFICATION_KIND_BILLING:      "billing",
 	privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT: "announcement",
 }
 
@@ -113,6 +116,7 @@ func (b *PrivateNotificationsServerBuilder) Build() (result *PrivateNotification
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		SetAllowOrder(true).
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
@@ -125,6 +129,9 @@ func (b *PrivateNotificationsServerBuilder) Build() (result *PrivateNotification
 // List returns notifications visible under tenancy rules.
 func (s *PrivateNotificationsServer) List(ctx context.Context,
 	request *privatev1.NotificationsListRequest) (response *privatev1.NotificationsListResponse, err error) {
+	if request.GetOrder() == "" {
+		request.SetOrder("metadata.creation_timestamp desc")
+	}
 	err = s.generic.List(ctx, request, &response)
 	return
 }

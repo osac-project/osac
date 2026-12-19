@@ -36,8 +36,17 @@ enum NotificationKind {
   // An event-driven inbox notification.
   NOTIFICATION_KIND_EVENT = 1;
 
+  // A quota threshold or quota lifecycle notification.
+  NOTIFICATION_KIND_QUOTA = 2;
+
+  // A metering notification.
+  NOTIFICATION_KIND_METER = 3;
+
+  // A billing notification.
+  NOTIFICATION_KIND_BILLING = 4;
+
   // An announcement banner.
-  NOTIFICATION_KIND_ANNOUNCEMENT = 2;
+  NOTIFICATION_KIND_ANNOUNCEMENT = 5;
 }
 
 // Severity of a notification.
@@ -106,7 +115,7 @@ message NotificationObjectReference {
 
 // Desired configuration for a Notification.
 message NotificationSpec {
-  // EVENT for a per-user inbox item, or ANNOUNCEMENT for a tenant/platform banner.
+  // EVENT, QUOTA, METER, or BILLING for a per-user inbox item, or ANNOUNCEMENT for a tenant/platform banner.
   NotificationKind kind = 1 [
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).enum = {

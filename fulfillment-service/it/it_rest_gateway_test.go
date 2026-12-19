@@ -259,7 +259,11 @@ var _ = Describe("REST gateway", func() {
 	It("Should serve the public spend status route and keep the other billing routes private", Label("billing", "area:metering"), func(ctx context.Context) {
 		// The read takes a tenant name, not an id, so the generated name is what the routes address.
 		tenant := "spend-status-" + uuid.New()
-		createTenant(ctx, privatev1.NewTenantsClient(tool.InternalView().AdminConn()), tenant)
+		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
+		tenantID := createTenant(ctx, tenants, tenant)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			deleteTenant(cleanupCtx, tenants, privatev1.NewProjectsClient(tool.InternalView().AdminConn()), tenantID, tenant)
+		})
 
 		for _, path := range []string{
 			"/api/fulfillment/v1/billing/accounts",

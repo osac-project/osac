@@ -40,7 +40,11 @@ var _ = Describe("Spend status", Label("area:metering", "billing"), func() {
 	newTenant := func(ctx context.Context) string {
 		GinkgoHelper()
 		name := "spend-status-" + uuid.New()
-		createTenant(ctx, privatev1.NewTenantsClient(tool.InternalView().AdminConn()), name)
+		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
+		id := createTenant(ctx, tenants, name)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			deleteTenant(cleanupCtx, tenants, privatev1.NewProjectsClient(tool.InternalView().AdminConn()), id, name)
+		})
 		return name
 	}
 

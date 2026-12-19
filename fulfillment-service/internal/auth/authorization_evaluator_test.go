@@ -1058,6 +1058,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:     map[string]any{"roles": roles},
 					Tenant:          "acme-corp",
 				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
@@ -1065,12 +1066,12 @@ var _ = Describe("Role authorization evaluator", func() {
 			Entry("public: tenant admin", publicSpendStatusGet, "spend-status-test", []any{"tenant-admin"},
 				[]any{}, true),
 			Entry("public: admin group", publicSpendStatusGet, "spend-status-test", []any{"user"},
-				[]any{"admins"}, true),
+				[]any{"admins"}, false),
 			Entry("public: osac-admin service account", publicSpendStatusGet, "service-account-osac-admin",
 				[]any{}, []any{}, true),
 			Entry("public: osac-controller service account", publicSpendStatusGet, "service-account-osac-controller",
 				[]any{}, []any{}, true),
-			Entry("public: cloud-provider-admin admin realm role", publicSpendStatusGet, "spend-status-test",
+			Entry("public: cloud-provider-admin binding", publicSpendStatusGet, "spend-status-test",
 				[]any{"cloud-provider-admin"}, []any{}, true),
 			Entry("public: tenant user", publicSpendStatusGet, "spend-status-test", []any{"user"}, []any{}, false),
 			Entry("public: tenant IdP manager", publicSpendStatusGet, "spend-status-test",
@@ -1083,8 +1084,8 @@ var _ = Describe("Role authorization evaluator", func() {
 			Entry("public: tenant automation", publicSpendStatusGet, "spend-status-test",
 				[]any{"tenant-automation"}, []any{}, false),
 			Entry("private: admin group", privateSpendStatusGet, "spend-status-test", []any{"user"},
-				[]any{"admins"}, true),
-			Entry("private: cloud-provider-admin admin realm role", privateSpendStatusGet, "spend-status-test",
+				[]any{"admins"}, false),
+			Entry("private: cloud-provider-admin binding", privateSpendStatusGet, "spend-status-test",
 				[]any{"cloud-provider-admin"}, []any{}, true),
 			Entry("private: tenant admin", privateSpendStatusGet, "spend-status-test", []any{"tenant-admin"},
 				[]any{}, false),

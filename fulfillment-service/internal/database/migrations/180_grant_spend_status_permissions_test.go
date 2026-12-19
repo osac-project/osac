@@ -32,7 +32,7 @@ var _ = DescribeMigration("Grant spend status permissions", func() {
 	}
 
 	It("grants the spend status read to the tenant-admin Roles only", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 180)).To(Succeed())
 
 		var methods []string
 		Expect(conn.QueryRow(ctx, `select array(select method
@@ -65,7 +65,7 @@ var _ = DescribeMigration("Grant spend status permissions", func() {
 			where name = 'tenant-admin' and tenant = 'shared'`)
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(tool.Migrate(ctx, 178)).To(Succeed())
+		Expect(tool.Migrate(ctx, 180)).To(Succeed())
 
 		var methods []string
 		Expect(conn.QueryRow(ctx, `select array(select method

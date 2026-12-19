@@ -68,7 +68,7 @@ importers:
         version: 6.7.0
       '@perses-dev/bar-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(4b1f66c029f5111523eae07439b6856a)
+        version: 0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(9e5423a20fc6113e16a3ee354a9ecf83)
       '@perses-dev/client':
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(react@19.2.5)
@@ -83,28 +83,28 @@ importers:
         version: 0.56.0-beta.1(1df8a63f5a4e2bd6b42b557b2802125c)
       '@perses-dev/gauge-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.15.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)
       '@perses-dev/loki-plugin':
         specifier: 0.8.0-beta.1
-        version: 0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)
+        version: 0.8.0-beta.1(47c4b665ae99c05c5c9dfbf6253dc583)
       '@perses-dev/markdown-plugin':
         specifier: 0.14.0-beta.1
         version: 0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)
       '@perses-dev/pie-chart-plugin':
         specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.16.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)
       '@perses-dev/plugin-system':
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
       '@perses-dev/prometheus-plugin':
         specifier: 0.60.0-beta.1
-        version: 0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)
+        version: 0.60.0-beta.1(7e9540d67bf7eb874b2d11282628541f)
       '@perses-dev/spec':
         specifier: 0.3.0
         version: 0.3.0
       '@perses-dev/stat-chart-plugin':
         specifier: 0.16.0-beta.1
-        version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
+        version: 0.16.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)
       '@perses-dev/static-list-variable-plugin':
         specifier: 0.11.0-beta.1
         version: 0.11.0-beta.1(8f9b02864a5e7a10ac6957a43a27fc3a)
@@ -113,7 +113,7 @@ importers:
         version: 0.15.0-beta.1(a750561d17d513e35cc9585d7c03c814)
       '@perses-dev/timeseries-chart-plugin':
         specifier: 0.15.0-beta.1
-        version: 0.15.0-beta.1(2be7073002a49df201f17334f701b60c)
+        version: 0.15.0-beta.1(dff638e335ac54428f72fe1829e23aff)
       '@tanstack/react-query':
         specifier: 5.105.0
         version: 5.105.0(@types/react@19.3.0)(react@19.2.5)
@@ -130,8 +130,8 @@ importers:
         specifier: 6.1.0
         version: 6.1.0
       immer:
-        specifier: 11.2.9
-        version: 11.2.9
+        specifier: 11.2.14
+        version: 11.2.14
       leaflet:
         specifier: ^1.9.4
         version: 1.9.4
@@ -2465,8 +2465,8 @@ packages:
     resolution: {integrity: sha512-/8UvqAPU9DGTI9k4mxtf49U37Isfwr8Uts96+SBHIkFxPJnHS0Ew4f00sM4Scd8V8EjM0jUNtVDdv1kPdt35lg==}
     engines: {node: '>= 4'}
 
-  immer@11.2.9:
-    resolution: {integrity: sha512-IQ4UEtXjZjyefyWjtLEDXUSrF6T2hwjKPi6BIJl3bY/2XXW24d6cNGdXJSBOA/+KNnuiXkZY6DR0C3efolhitA==}
+  immer@11.2.14:
+    resolution: {integrity: sha512-Xujh/D+NWN1mM/eJb30ASOOTrI74DA6BV+SdkvfeIvHt8Pk70h0lP5l4LRIvBcEujxbw7LbVTFvcxgGg6pgvKA==}
 
   import-fresh@3.3.1:
     resolution: {integrity: sha512-TR3KfrTZTYLPB6jUjfx6MF9WcWrHL9su5TObK4ZkYgBdWKPOFoSoQIdEuTuR82pmtxH2spWG9h6etwfr1pLBqQ==}
@@ -4256,7 +4256,7 @@ snapshots:
 
   '@patternfly/react-tokens@6.7.0': {}
 
-  '@perses-dev/bar-chart-plugin@0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/bar-chart-plugin@0.15.0-beta.1(patch_hash=4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5)(9e5423a20fc6113e16a3ee354a9ecf83)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4267,7 +4267,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
@@ -4302,7 +4302,7 @@ snapshots:
       '@uiw/react-codemirror': 4.25.12(@babel/runtime@7.29.10)(@codemirror/autocomplete@6.20.4)(@codemirror/language@6.13.1)(@codemirror/lint@6.9.7)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.15)(codemirror@6.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       date-fns: 4.4.0
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       mathjs: 10.6.4
       mdi-material-ui: 7.9.4(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5)
@@ -4347,7 +4347,7 @@ snapshots:
       '@tanstack/react-hotkeys': 0.9.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.2.5)
       dompurify: 3.5.1
-      immer: 11.2.9
+      immer: 11.2.14
       marked: 15.0.12
       mdi-material-ui: 7.9.4(@mui/material@6.5.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5)
       react: 19.2.5
@@ -4355,11 +4355,11 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       react-hook-form: 7.91.0(@types/react@19.3.0)(react@19.2.5)
       react-intersection-observer: 9.16.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
-      use-immer: 0.11.0(immer@11.2.9)(react@19.2.5)
+      use-immer: 0.11.0(immer@11.2.14)(react@19.2.5)
       use-query-params: 2.2.2(react-dom@19.2.5(react@19.2.5))(react-router-dom@7.18.5(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
       yaml: 2.9.1
-      zustand: 4.5.7(@types/react@19.3.0)(immer@11.2.9)(react@19.2.5)
+      zustand: 4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.2.5)
     transitivePeerDependencies:
       - '@babel/runtime'
       - '@codemirror/autocomplete'
@@ -4439,7 +4439,7 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/gauge-chart-plugin@0.15.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4450,14 +4450,14 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/loki-plugin@0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)':
+  '@perses-dev/loki-plugin@0.8.0-beta.1(47c4b665ae99c05c5c9dfbf6253dc583)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4472,7 +4472,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
@@ -4501,7 +4501,7 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/pie-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/pie-chart-plugin@0.16.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4512,7 +4512,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
@@ -4533,7 +4533,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       fast-uri: 3.1.9
-      immer: 11.2.9
+      immer: 11.2.14
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
       react-dom: 19.2.5(react@19.2.5)
@@ -4569,7 +4569,7 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/prometheus-plugin@0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)':
+  '@perses-dev/prometheus-plugin@0.60.0-beta.1(7e9540d67bf7eb874b2d11282628541f)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4587,7 +4587,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       qs: 6.16.1
       react: 19.2.5
@@ -4613,7 +4613,7 @@ snapshots:
       mathjs: 15.2.0
       zod: 4.6.7
 
-  '@perses-dev/stat-chart-plugin@0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)':
+  '@perses-dev/stat-chart-plugin@0.16.0-beta.1(9e5423a20fc6113e16a3ee354a9ecf83)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4625,7 +4625,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
@@ -4668,7 +4668,7 @@ snapshots:
       react-dom: 19.2.5(react@19.2.5)
       use-resize-observer: 10.0.0(react@19.2.5)
 
-  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1(2be7073002a49df201f17334f701b60c)':
+  '@perses-dev/timeseries-chart-plugin@0.15.0-beta.1(dff638e335ac54428f72fe1829e23aff)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4682,7 +4682,7 @@ snapshots:
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
       echarts: 6.1.0
-      immer: 11.2.9
+      immer: 11.2.14
       lodash: 4.18.1
       react: 19.2.5
       react-compiler-runtime: 1.0.0(react@19.2.5)
@@ -5724,7 +5724,7 @@ snapshots:
 
   ignore@7.0.12: {}
 
-  immer@11.2.9: {}
+  immer@11.2.14: {}
 
   import-fresh@3.3.1:
     dependencies:
@@ -6305,9 +6305,9 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  use-immer@0.11.0(immer@11.2.9)(react@19.2.5):
+  use-immer@0.11.0(immer@11.2.14)(react@19.2.5):
     dependencies:
-      immer: 11.2.9
+      immer: 11.2.14
       react: 19.2.5
 
   use-query-params@2.2.2(react-dom@19.2.5(react@19.2.5))(react-router-dom@7.18.5(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(react@19.2.5):
@@ -6422,10 +6422,10 @@ snapshots:
     dependencies:
       tslib: 2.3.0
 
-  zustand@4.5.7(@types/react@19.3.0)(immer@11.2.9)(react@19.2.5):
+  zustand@4.5.7(@types/react@19.3.0)(immer@11.2.14)(react@19.2.5):
     dependencies:
       use-sync-external-store: 1.7.0(react@19.2.5)
     optionalDependencies:
       '@types/react': 19.3.0
-      immer: 11.2.9
+      immer: 11.2.14
       react: 19.2.5

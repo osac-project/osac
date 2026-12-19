@@ -8,7 +8,11 @@ import type { QuotaLimitRequest } from '@osac/types';
  */
 export const REQUESTED_DELTA_ANNOTATION = 'osac.openshift.io/requested-delta';
 
-/** Reads the request-time delta snapshot, or undefined if absent/unparseable. */
+/**
+ * Reads the request-time delta snapshot, or undefined if absent/unparseable.
+ * This annotation is client-supplied: use it only as a display hint, never as
+ * authoritative evidence of what the requester originally asked for.
+ */
 export const storedRequestDelta = (
   request: Pick<QuotaLimitRequest, 'metadata'>,
 ): bigint | undefined => {

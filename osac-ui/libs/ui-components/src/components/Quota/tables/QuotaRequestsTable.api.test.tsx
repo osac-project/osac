@@ -54,6 +54,7 @@ describe('QuotaRequestsTable API failures', () => {
       name: 'Actions for vCPUs request from tenant1',
     });
     expect(await screen.findByText('Failed to load the current limit')).toBeInTheDocument();
+    expect(screen.getByText('48 cores')).toBeInTheDocument();
     await user.click(actions);
 
     expect(await screen.findByRole('menuitem', { name: 'Deny' })).toBeInTheDocument();
@@ -79,6 +80,7 @@ describe('QuotaRequestsTable API failures', () => {
       name: 'Actions for vCPUs request from tenant1',
     });
     expect(await screen.findByText('Failed to load the current limit')).toBeInTheDocument();
+    expect(screen.getByText('48 cores')).toBeInTheDocument();
     await user.click(actions);
 
     expect(await screen.findByRole('menuitem', { name: 'Withdraw' })).toBeInTheDocument();

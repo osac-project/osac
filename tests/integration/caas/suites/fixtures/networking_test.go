@@ -4,12 +4,14 @@
 package fixtures
 
 import (
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 
@@ -17,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
 var _ = Describe("BMaaS operator availability", func() {
@@ -32,6 +35,87 @@ var _ = Describe("BMaaS operator availability", func() {
 		}
 
 		Expect(bmaasDeploymentAvailable([]appsv1.Deployment{deployment})).To(BeTrue())
+	})
+})
+
+var _ = Describe("Agentless provider resource IDs", func() {
+	It("queries a partial resource set", func(ctx SpecContext) {
+		subnet := &osacv1.Subnet{
+			Labels: map[string]string{"osac.openshift.io/subnet-uuid": "subnet-id"},
+		}
+
+		ids := agentlessResourceIDs([]osacv1.NetworkResourceObject{subnet})
+		encodedIDs, err := json.Marshal(ids)
+		Expect(err).NotTo(HaveOccurred())
+
+		expectedIDs := `{"virtual_networks":[],"subnets":["subnet-id"],` +
+			`"external_ips":[],"nat_gateways":[]}`
+		Expect(string(encodedIDs)).To(MatchJSON(expectedIDs))
+
+		const createDatabase = `
+import sqlite3, sys, tempfile
+with tempfile.NamedTemporaryFile() as file:
+    db = sqlite3.connect(file.name)
+    db.executescript("""
+        CREATE TABLE virtual_networks (uid TEXT);
+        CREATE TABLE subnets (uid TEXT, vlan_id INTEGER, phase TEXT);
+        CREATE TABLE external_ips (uid TEXT);
+        CREATE TABLE nat_gateways (uid TEXT);
+    """)
+    db.commit()
+    db.close()
+    file.seek(0)
+    sys.stdout.buffer.write(file.read())
+`
+
+		command := exec.CommandContext(ctx, "python3", "-c", createDatabase)
+		database, err := command.Output()
+
+		Expect(err).NotTo(HaveOccurred())
+
+		state := inspectAgentlessProviderState(ctx, database, ids)
+		Expect(state.VirtualNetworks).To(BeEmpty())
+		Expect(state.Subnets).To(HaveKey("subnet-id"))
+		Expect(state.Subnets["subnet-id"]).To(BeNil())
+		Expect(state.ExternalIPs).To(BeEmpty())
+		Expect(state.NATGateways).To(BeEmpty())
+	})
+})
+
+var _ = Describe("network attachment delete managers", func() {
+	It("expects only the Fabric Manager for physical attachments", func() {
+		attachment := &osacv1.NetworkAttachment{
+			Spec: osacv1.NetworkAttachmentSpec{
+				Interface: osacv1.NetworkAttachmentInterface{Type: osacv1.NetworkInterfacePhysical},
+			},
+			Status: osacv1.NetworkAttachmentStatus{
+				NetworkManagers: &osacv1.NetworkManagers{
+					Fabric:     &osacv1.NetworkManagerRef{Name: "netris"},
+					Kubernetes: &osacv1.NetworkManagerRef{Name: "cudn_evpn"},
+				},
+			},
+		}
+
+		Expect(networkDeleteManagerSet(attachment)).To(Equal(map[string]bool{"netris": true}))
+	})
+
+	It("expects both managers for overlay attachments", func() {
+		attachment := &osacv1.NetworkAttachment{
+			Spec: osacv1.NetworkAttachmentSpec{
+				Interface: osacv1.NetworkAttachmentInterface{Type: osacv1.NetworkInterfaceOverlay},
+			},
+			Status: osacv1.NetworkAttachmentStatus{
+				NetworkManagers: &osacv1.NetworkManagers{
+					Fabric:     &osacv1.NetworkManagerRef{Name: "netris"},
+					Kubernetes: &osacv1.NetworkManagerRef{Name: "cudn_evpn"},
+				},
+			},
+		}
+
+		Expect(networkDeleteManagerSet(attachment)).To(Equal(map[string]bool{
+			"netris":    true,
+			"cudn_evpn": true,
+		}))
 	})
 })
 
@@ -61,6 +145,41 @@ var _ = Describe("Netris fixture admin access", func() {
 		Expect(string(body)).To(Equal(`{"ready":true}`))
 	})
 
+	It("posts scoped fixture state through the fixture HTTPS certificate", func(ctx SpecContext) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+
+			Expect(r.Method).To(Equal(http.MethodPost))
+			Expect(r.URL.Path).To(Equal("/__admin/seed"))
+			Expect(r.Header.Get("Content-Type")).To(Equal("application/json"))
+
+			var body map[string]any
+
+			Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
+			Expect(body).To(HaveKeyWithValue("collection", "servers"))
+
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		DeferCleanup(server.Close)
+
+		certificate := pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: server.TLS.Certificates[0].Certificate[0],
+		})
+		target, err := url.Parse(server.URL)
+		Expect(err).NotTo(HaveOccurred())
+		port, err := strconv.Atoi(target.Port())
+		Expect(err).NotTo(HaveOccurred())
+
+		body, err := postNetrisFixtureAdmin(ctx, port, target.Hostname(), certificate, "/__admin/seed", map[string]any{
+			"collection": "servers",
+			"objects":    []map[string]any{{"id": 801, "name": "bmi-p1-worker-01"}},
+		})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(body)).To(Equal(`{"ok":true}`))
+	})
+
 	It("reports early kubectl port-forward failures", func(ctx SpecContext) {
 		kubectl := filepath.Join(GinkgoT().TempDir(), "kubectl")
 		err := os.WriteFile(kubectl, []byte("#!/bin/sh\nprintf '%s\\n' 'fixture kubectl failure' >&2\nexit 42\n"), 0o700)
@@ -88,9 +207,24 @@ var _ = Describe("Netris fixture admin access", func() {
 			{url: "http://127.0.0.1:8080", path: "/__admin/state"},
 			{url: "https://example.com:8080", path: "/__admin/state"},
 			{url: "https://127.0.0.1:8080", path: "/api/v2/vpc"},
+			{url: "https://127.0.0.1:8080", path: "/__admin/reset"},
 		} {
 			_, err := localNetrisAdminURL(target.url, target.path)
 			Expect(err).To(HaveOccurred(), fmt.Sprintf("%s %s must be rejected", target.url, target.path))
 		}
+	})
+})
+
+var _ = Describe("Netris attachment fixture leases", func() {
+	It("chooses unique usable addresses from the physical IPAM range", func() {
+		ipam := &osacv1.SubnetIPAM{
+			GatewayIPv4:       "10.220.1.1",
+			PhysicalIPv4CIDRs: []string{"10.220.1.192/26"},
+		}
+
+		addresses, err := netrisAttachmentLeaseIPs(ipam, 2)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(addresses).To(Equal([]string{"10.220.1.193", "10.220.1.194"}))
 	})
 })

@@ -142,18 +142,16 @@ func (r *VirtualMachineReconciler) ensureVMI(
 	switch {
 	case apierrors.IsNotFound(err):
 		created := &kubevirtv1.VirtualMachineInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: vm.Namespace,
-				Name:      vm.Name,
-				Labels:    vm.Labels,
-				OwnerReferences: []metav1.OwnerReference{{
-					APIVersion: kubevirtv1.VirtualMachineGroupVersionKind.GroupVersion().String(),
-					Kind:       kubevirtv1.VirtualMachineGroupVersionKind.Kind,
-					Name:       vm.Name,
-					UID:        vm.UID,
-					Controller: new(true),
-				}},
-			},
+			Namespace: vm.Namespace,
+			Name:      vm.Name,
+			Labels:    vm.Labels,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: kubevirtv1.VirtualMachineGroupVersionKind.GroupVersion().String(),
+				Kind:       kubevirtv1.VirtualMachineGroupVersionKind.Kind,
+				Name:       vm.Name,
+				UID:        vm.UID,
+				Controller: new(true),
+			}},
 		}
 		if createErr := r.Client.Create(ctx, created); createErr != nil {
 			return createErr

@@ -197,6 +197,7 @@ func WaitNetworkAttachmentForBMI(
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
 	if executions.NetworkingEnabled {
+		deferNetworkAttachmentReadinessReport(environment, attachment)
 		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
 
 		Eventually(func(g Gomega) {
@@ -239,6 +240,45 @@ func WaitNetworkAttachmentForBMI(
 	}
 
 	return attachment
+}
+
+// deferNetworkAttachmentReadinessReport captures the latest Ready condition if the spec fails.
+func deferNetworkAttachmentReadinessReport(
+	environment *harness.Environment,
+	attachment *osacv1.NetworkAttachment,
+) {
+	GinkgoHelper()
+
+	DeferCleanup(func(cleanupCtx SpecContext) {
+		if !CurrentSpecReport().Failed() {
+			return
+		}
+
+		fresh := &osacv1.NetworkAttachment{}
+		if err := environment.Client.Get(cleanupCtx, client.ObjectKeyFromObject(attachment), fresh); err != nil {
+			AddReportEntry("NetworkAttachment readiness at BMaaS cleanup", map[string]string{
+				"lookup_error": err.Error(),
+			})
+			return
+		}
+
+		readiness := map[string]any{
+			"name":               fresh.Name,
+			"namespace":          fresh.Namespace,
+			"dhcp_lease_present": fresh.Status.DHCPLease != nil,
+		}
+
+		for _, condition := range fresh.Status.Conditions {
+			if condition.Type == "Ready" {
+				readiness["ready_status"] = condition.Status
+				readiness["ready_reason"] = condition.Reason
+				readiness["ready_message"] = condition.Message
+				break
+			}
+		}
+
+		AddReportEntry("NetworkAttachment readiness at BMaaS cleanup", readiness)
+	})
 }
 
 // WaitBareMetalInstanceNetworkReady waits for public NETWORK_READY=True and a discovered IP.

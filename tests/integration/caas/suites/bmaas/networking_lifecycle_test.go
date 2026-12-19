@@ -67,6 +67,9 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 		providerResources = append(providerResources, hubSubnet)
+		if executions.ExpectedFabric == "netris" {
+			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
+		}
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,

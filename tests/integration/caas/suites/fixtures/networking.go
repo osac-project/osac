@@ -689,7 +689,7 @@ func expectNetworkDeleteJobs(
 		return
 	}
 
-	expected := managerNameSet(resource)
+	expected := networkDeleteManagerSet(resource)
 	Expect(expected).NotTo(BeEmpty(), "the resource must record its selected managers")
 
 	Eventually(func(g Gomega) {
@@ -732,6 +732,25 @@ func expectNetworkDeleteJobs(
 		Should(Succeed(), "network manager delete jobs must finish for %s", resource.GetName())
 
 	ExpectSuccessfulJobs(ctx, executions, resource, networkPlaybook, pods)
+}
+
+// networkDeleteManagerSet returns the managers that run the delete task.
+// Physical attachments are detached by the Fabric Manager only; overlay
+// attachments are deleted by both the Fabric and Kubernetes Managers.
+func networkDeleteManagerSet(resource osacv1.NetworkResourceObject) map[string]bool {
+	expected := managerNameSet(resource)
+
+	attachment, ok := resource.(*osacv1.NetworkAttachment)
+	if !ok || attachment.Spec.Interface.Type != osacv1.NetworkInterfacePhysical {
+		return expected
+	}
+
+	managers := attachment.GetNetworkManagers()
+	if managers == nil || managers.Fabric == nil {
+		return map[string]bool{}
+	}
+
+	return map[string]bool{managers.Fabric.Name: true}
 }
 
 // ExpectNetworkManagerJobs requires a successful create task from every assigned manager.
@@ -985,7 +1004,12 @@ type agentlessProviderState struct {
 func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessProviderIDs {
 	GinkgoHelper()
 
-	var ids agentlessProviderIDs
+	ids := agentlessProviderIDs{
+		VirtualNetworks: []string{},
+		Subnets:         []string{},
+		ExternalIPs:     []string{},
+		NATGateways:     []string{},
+	}
 
 	for _, resource := range resources {
 		switch resource.(type) {
@@ -1294,27 +1318,13 @@ func readNetrisFixtureState(
 	ctx context.Context,
 	environment *harness.Environment,
 ) (map[string]json.RawMessage, error) {
-	tlsSecret, err := environment.Kube.CoreV1().Secrets(environment.Namespace).Get(
-		ctx, "caas-it-netris-fake-tls", metav1.GetOptions{},
-	)
+	admin, err := netrisFixtureAdminConnection(ctx, environment)
 	if err != nil {
-		return nil, fmt.Errorf("get the Netris fixture TLS Secret: %w", err)
+		return nil, err
 	}
+	defer admin.stop()
 
-	caPEM := tlsSecret.Data["ca.crt"]
-	if len(caPEM) == 0 {
-		return nil, fmt.Errorf("the Netris fixture TLS Secret has no CA certificate")
-	}
-
-	port, stopPortForward, err := startNetrisAdminPortForward(ctx, environment.Namespace)
-	if err != nil {
-		return nil, fmt.Errorf("forward the Netris fixture admin endpoint: %w", err)
-	}
-	defer stopPortForward()
-
-	serverName := fmt.Sprintf("caas-it-netris-fake.%s.svc.cluster.local", environment.Namespace)
-
-	stateBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/state")
+	stateBody, err := getNetrisFixtureAdmin(ctx, admin.port, admin.serverName, admin.caPEM, "/__admin/state")
 	if err != nil {
 		return nil, fmt.Errorf("get the Netris fixture state: %w", err)
 	}
@@ -1336,6 +1346,37 @@ func getNetrisFixtureAdmin(
 	caPEM []byte,
 	path string,
 ) ([]byte, error) {
+	return requestNetrisFixtureAdmin(ctx, http.MethodGet, port, serverName, caPEM, path, nil)
+}
+
+// postNetrisFixtureAdmin sends a scoped mutation to the loopback-only Netris fixture.
+func postNetrisFixtureAdmin(
+	ctx context.Context,
+	port int,
+	serverName string,
+	caPEM []byte,
+	path string,
+	body any,
+) ([]byte, error) {
+	return requestNetrisFixtureAdmin(ctx, http.MethodPost, port, serverName, caPEM, path, body)
+}
+
+// requestNetrisFixtureAdmin uses only the fixture's read and scoped seed/remove endpoints.
+func requestNetrisFixtureAdmin(
+	ctx context.Context,
+	method string,
+	port int,
+	serverName string,
+	caPEM []byte,
+	path string,
+	body any,
+) ([]byte, error) {
+	allowed := (method == http.MethodGet && (path == "/__admin/state" || path == "/__admin/calls")) ||
+		(method == http.MethodPost && (path == "/__admin/seed" || path == "/__admin/remove"))
+	if !allowed {
+		return nil, fmt.Errorf("unsupported netris fixture admin method and path")
+	}
+
 	rawURL := (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}).String()
 
 	target, err := localNetrisAdminURL(rawURL, path)
@@ -1343,10 +1384,25 @@ func getNetrisFixtureAdmin(
 		return nil, err
 	}
 
+	var requestBody io.Reader
+
+	if body != nil {
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode Netris fixture admin request: %w", marshalErr)
+		}
+
+		requestBody = bytes.NewReader(encoded)
+	}
+
 	// #nosec G704 -- target is reconstructed as a loopback URL by localNetrisAdminURL.
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	request, err := http.NewRequestWithContext(ctx, method, target, requestBody)
 	if err != nil {
 		return nil, err
+	}
+
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 
 	if len(caPEM) == 0 {
@@ -1487,7 +1543,8 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 		return "", fmt.Errorf("netris fixture admin URL must use a loopback-only port forward")
 	}
 
-	if path != "/__admin/state" && path != "/__admin/calls" {
+	if path != "/__admin/state" && path != "/__admin/calls" &&
+		path != "/__admin/seed" && path != "/__admin/remove" {
 		return "", fmt.Errorf("unsupported Netris fixture admin path")
 	}
 

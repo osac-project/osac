@@ -103,18 +103,16 @@ func CreateInventory(
 			}.String()
 
 			host := &metal3v1.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      name,
-					Namespace: namespace,
-					Annotations: map[string]string{
-						metal3InterfaceMACsAnnotation: fmt.Sprintf(`{"eth0":%q}`, mac),
-					},
-					Labels: map[string]string{
-						"app.kubernetes.io/part-of":    "osac-provider-simulator",
-						"osac.openshift.io/host-type":  "simulated-worker",
-						"osac.openshift.io/managed-by": "baremetal",
-						"caas-it":                      "worker", SlotLabel: group,
-					},
+				Name:      name,
+				Namespace: namespace,
+				Annotations: map[string]string{
+					metal3InterfaceMACsAnnotation: fmt.Sprintf(`{"eth0":%q}`, mac),
+				},
+				Labels: map[string]string{
+					"app.kubernetes.io/part-of":    "osac-provider-simulator",
+					"osac.openshift.io/host-type":  "simulated-worker",
+					"osac.openshift.io/managed-by": "baremetal",
+					"caas-it":                      "worker", SlotLabel: group,
 				},
 				Spec: metal3v1.BareMetalHostSpec{
 					BMC: metal3v1.BMCDetails{Address: "redfish://" + name + ".bmc.invalid/redfish/v1/Systems/1"},
@@ -125,7 +123,7 @@ func CreateInventory(
 			}
 
 			inventory.Hosts = append(inventory.Hosts, Host{
-				Machine: physical.Machine{Namespace: namespace, Name: name, UID: host.UID}, Slot: group,
+				Namespace: namespace, Name: name, UID: host.UID, Slot: group,
 			})
 
 			hardware := &metal3v1.HardwareData{

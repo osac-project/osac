@@ -5,6 +5,7 @@ import {
   type Notification,
   NotificationKind,
   type NotificationObjectReference,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
@@ -32,6 +33,9 @@ import { SUBNETS_LIST_PATH, virtualNetworkDetailsPath } from '../networking/subn
  * see the masthead bell or a drawer that links nowhere.
  */
 export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
+  if (role === 'admin') {
+    return '/admin/notifications';
+  }
   if (role === 'tenant-admin' || role === 'tenant-user') {
     return '/notifications';
   }
@@ -60,9 +64,11 @@ export const isInboxNotification = (notification: Pick<Notification, 'spec'>): b
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
+  scope?: NotificationScope;
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
+  tenant?: string;
 };
 
 type NotificationsListOptions = Omit<
@@ -130,7 +136,12 @@ export const notificationsListFilter = (
 ): string | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
+    criteria.kind !== undefined ||
+    criteria.scope !== undefined ||
+    criteria.severity?.length ||
+    criteria.state?.length ||
+    criteria.tenant ||
+    search,
   );
 
   if (!hasCriteria) {
@@ -143,6 +154,9 @@ export const notificationsListFilter = (
     if (criteria.kind !== undefined) {
       clauses.push(filter.field('spec.kind').equals(criteria.kind));
     }
+    if (criteria.scope !== undefined) {
+      clauses.push(filter.field('spec.scope').equals(criteria.scope));
+    }
     if (criteria.severity?.length) {
       clauses.push(filter.field('spec.severity').isIn(criteria.severity));
     }
@@ -151,6 +165,9 @@ export const notificationsListFilter = (
     }
     if (search) {
       clauses.push(filter.field('spec.title').contains(search));
+    }
+    if (criteria.tenant) {
+      clauses.push(filter.field('metadata.tenant').equals(criteria.tenant));
     }
 
     return filter.and(...clauses);

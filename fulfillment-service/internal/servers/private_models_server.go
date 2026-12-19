@@ -126,7 +126,7 @@ func (b *PrivateModelsServerBuilder) Build() (*PrivateModelsServer, error) {
 	}
 	return &PrivateModelsServer{
 		generic:               generic,
-		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace),
 		workloadClusters:      b.workloadClusters,
 	}, nil
 }

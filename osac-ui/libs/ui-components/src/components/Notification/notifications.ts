@@ -16,6 +16,9 @@ import { type CelFilter, celRequired } from '../../api/cel';
  * see the masthead bell or a drawer that links nowhere.
  */
 export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
+  if (role === 'admin') {
+    return '/admin/notifications';
+  }
   if (role === 'tenant-admin' || role === 'tenant-user') {
     return '/notifications';
   }
@@ -59,7 +62,7 @@ export const canDismissAnnouncement = (
     return role === 'admin';
   }
   if (scope === NotificationScope.TENANT) {
-    return role === 'admin' || role === 'tenant-admin';
+    return role === 'tenant-admin';
   }
   return false;
 };
@@ -74,6 +77,7 @@ export const canDismiss = (notification: Notification, role: UserRole): boolean 
 
 type NotificationsListFilterCriteria = {
   kinds?: NotificationKind[];
+  scope?: NotificationScope;
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
@@ -88,7 +92,11 @@ export const notificationsListFilter = (
 ): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kinds?.length || criteria.severity?.length || criteria.state?.length || search,
+    criteria.kinds?.length ||
+    criteria.scope !== undefined ||
+    criteria.severity?.length ||
+    criteria.state?.length ||
+    search,
   );
 
   if (!hasCriteria) {
@@ -100,6 +108,9 @@ export const notificationsListFilter = (
 
     if (criteria.kinds?.length) {
       clauses.push(filter.field('spec.kind').isIn(criteria.kinds));
+    }
+    if (criteria.scope !== undefined) {
+      clauses.push(filter.field('spec.scope').equals(criteria.scope));
     }
     if (criteria.severity?.length) {
       clauses.push(filter.field('spec.severity').isIn(criteria.severity));

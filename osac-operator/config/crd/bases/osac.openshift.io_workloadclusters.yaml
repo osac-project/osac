@@ -61,12 +61,6 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               maasHubConfig:
-                properties:
-                  namespace:
-                    minLength: 1
-                    type: string
-                required:
-                - namespace
                 type: object
               maasSpokeConfig:
                 properties:
@@ -74,21 +68,28 @@ spec:
                     type: boolean
                   maasHub:
                     type: string
-                  managedClusterLabels:
-                    additionalProperties:
-                      type: string
+                  managedCluster:
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        type: object
+                      hubAcceptsClient:
+                        type: boolean
+                      labels:
+                        additionalProperties:
+                          type: string
+                        type: object
+                      name:
+                        type: string
                     type: object
-                  managedClusterName:
-                    type: string
-                  role:
-                    enum:
-                    - INFERENCE
-                    - INGRESS
-                    - COMBINED
-                    type: string
+                    x-kubernetes-validations:
+                    - message: ai-grid/role must be ingress, inference, or combined
+                      rule: '!has(self.labels) || !("ai-grid/role" in self.labels)
+                        || self.labels["ai-grid/role"] in [''ingress'', ''inference'',
+                        ''combined'']'
                 required:
                 - maasHub
-                - role
                 type: object
               secret:
                 minLength: 1
@@ -104,11 +105,11 @@ spec:
             - message: a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke
               rule: '!(self.clusterTypes.exists(t, t == ''MAAS_HUB'') && self.clusterTypes.exists(t,
                 t == ''MAAS_SPOKE''))'
-            - message: maasHubConfig is required exactly for the MaaS Hub type
-              rule: has(self.maasHubConfig) == self.clusterTypes.exists(t, t == 'MAAS_HUB')
             - message: maasSpokeConfig is required exactly for the MaaS spoke type
               rule: has(self.maasSpokeConfig) == self.clusterTypes.exists(t, t ==
                 'MAAS_SPOKE')
+            - message: maasHubConfig is required exactly for the MaaS Hub type
+              rule: has(self.maasHubConfig) == self.clusterTypes.exists(t, t == 'MAAS_HUB')
             - message: secret is required exactly for the MaaS Hub type
               rule: has(self.secret) == self.clusterTypes.exists(t, t == 'MAAS_HUB')
             - message: a MaaS spoke must reference its MaaS Hub WorkloadCluster
@@ -138,17 +139,152 @@ spec:
                   - type
                   type: object
                 type: array
+              maasSpokeStatus:
+                properties:
+                  managedCluster:
+                    properties:
+                      aiGridMember:
+                        type: boolean
+                      allocatable:
+                        additionalProperties:
+                          type: string
+                        type: object
+                      capacity:
+                        additionalProperties:
+                          type: string
+                        type: object
+                      consoleUrl:
+                        type: string
+                      creationTimestamp:
+                        format: date-time
+                        type: string
+                      gpus:
+                        properties:
+                          configurations:
+                            items:
+                              properties:
+                                gpusPerNode:
+                                  format: int32
+                                  type: integer
+                                memoryMib:
+                                  format: int64
+                                  type: integer
+                                nodeCount:
+                                  format: int32
+                                  type: integer
+                                product:
+                                  type: string
+                                sharing:
+                                  properties:
+                                    migStrategy:
+                                      type: string
+                                    replicas:
+                                      format: int32
+                                      type: integer
+                                    strategy:
+                                      type: string
+                                  type: object
+                              type: object
+                            type: array
+                          nodeCount:
+                            format: int32
+                            type: integer
+                          nodes:
+                            items:
+                              properties:
+                                computeCapability:
+                                  type: string
+                                count:
+                                  format: int32
+                                  type: integer
+                                cudaRuntimeVersion:
+                                  type: string
+                                driverVersion:
+                                  type: string
+                                family:
+                                  type: string
+                                instanceType:
+                                  type: string
+                                memoryMib:
+                                  format: int64
+                                  type: integer
+                                name:
+                                  type: string
+                                product:
+                                  type: string
+                                ready:
+                                  type: boolean
+                                sharing:
+                                  properties:
+                                    migStrategy:
+                                      type: string
+                                    replicas:
+                                      format: int32
+                                      type: integer
+                                    strategy:
+                                      type: string
+                                  type: object
+                                vendor:
+                                  type: string
+                              type: object
+                            type: array
+                          total:
+                            format: int32
+                            type: integer
+                        type: object
+                      identity:
+                        type: string
+                      kubernetesVersion:
+                        type: string
+                      location:
+                        properties:
+                          latitude:
+                            type: number
+                          longitude:
+                            type: number
+                          problem:
+                            type: string
+                          region:
+                            type: string
+                          siteName:
+                            type: string
+                          source:
+                            type: string
+                        type: object
+                      locationLabel:
+                        type: string
+                      monitoringApiServerUrl:
+                        type: string
+                      openshiftVersion:
+                        type: string
+                      openshiftVersionClaim:
+                        type: string
+                      platform:
+                        type: string
+                      product:
+                        type: string
+                      provisioning:
+                        type: string
+                      role:
+                        type: string
+                      site:
+                        type: string
+                      state:
+                        type: string
+                      stateMessage:
+                        type: string
+                    type: object
+                type: object
               managedClusterIdentity:
+                description: |-
+                  Deprecated: retained during upgrade so the MaaS controller can move an
+                  identity written by the previous CRD into maasSpokeStatus.managedCluster.
                 type: string
               observedGeneration:
                 description: ObservedGeneration identifies the spoke spec used to
                   evaluate LabelsReconciled.
                 format: int64
                 type: integer
-              watchID:
-                description: WatchID distinguishes Hub status writes across credential
-                  replacements.
-                type: string
             type: object
         required:
         - spec

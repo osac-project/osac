@@ -8,6 +8,7 @@ import type {
   NotificationSubscription,
   NotificationSubscriptionDeliveriesListRequest,
   NotificationSubscriptionDelivery,
+  NotificationSubscriptionsCreateRequest,
   NotificationSubscriptionsListRequest,
   NotificationSubscriptionsUpdateRequest,
   NotificationsCreateRequest,
@@ -630,6 +631,11 @@ export type MockTransportOverrides = {
     req: NotificationsUpdateRequest,
   ) => { object?: Notification } | Promise<{ object?: Notification }>;
   onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
+  onNotificationSubscriptionCreate?: (
+    req: NotificationSubscriptionsCreateRequest,
+  ) =>
+    | { object?: NotificationSubscription; signingSecret: string }
+    | Promise<{ object?: NotificationSubscription; signingSecret: string }>;
   onNotificationSubscriptionList?: (
     req: NotificationSubscriptionsListRequest,
   ) =>
@@ -1114,12 +1120,15 @@ export const createMockConnectTransport = (
           object: notificationSubscriptions.find((subscription) => subscription.id === req.id),
         }),
         create: (req) => {
+          if (overrides.onNotificationSubscriptionCreate) {
+            return overrides.onNotificationSubscriptionCreate(req);
+          }
           const object = create(NotificationSubscriptionSchema, {
             ...req.object,
             id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
           });
           notificationSubscriptions.push(object);
-          return { object, signingSecret: 'whsec_test' };
+          return { object, signingSecret: `mock-signing-${object.id}` };
         },
         update: (req) => {
           if (overrides.onNotificationSubscriptionUpdate) {

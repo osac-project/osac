@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Alert,
   Button,
-  CodeBlock,
-  CodeBlockCode,
+  ClipboardCopy,
   Content,
   Label,
   Modal,
@@ -13,8 +12,6 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import CheckIcon from '@patternfly/react-icons/dist/esm/icons/check-icon';
-import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';
 
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
@@ -66,18 +63,18 @@ const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
             </Content>
           </StackItem>
           <StackItem>
-            <CodeBlock>
-              <CodeBlockCode>{secret}</CodeBlockCode>
-            </CodeBlock>
-          </StackItem>
-          <StackItem>
-            <Button
-              variant="secondary"
-              icon={copied ? <CheckIcon /> : <CopyIcon />}
-              onClick={() => void handleCopy()}
+            <ClipboardCopy
+              isReadOnly
+              hoverTip={t('Copy')}
+              clickTip={t('Copied')}
+              copyAriaLabel={copied ? t('Copied') : t('Copy')}
+              textAriaLabel={t('Signing secret')}
+              onCopy={() => {
+                void handleCopy();
+              }}
             >
-              {copied ? t('Copied') : t('Copy')}
-            </Button>
+              {secret}
+            </ClipboardCopy>
           </StackItem>
           {!!copyError && (
             <StackItem>

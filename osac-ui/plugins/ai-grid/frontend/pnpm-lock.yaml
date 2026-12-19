@@ -97,8 +97,8 @@ importers:
         specifier: 0.56.0-beta.1
         version: 0.56.0-beta.1(3bbc2fad6fb6e4a12401ca0a7eccbcf9)
       '@perses-dev/prometheus-plugin':
-        specifier: 0.60.0-beta.1
-        version: 0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)
+        specifier: 0.60.0-beta.4
+        version: 0.60.0-beta.4(62a9785d4335f056b68fe72065fd38d5)
       '@perses-dev/spec':
         specifier: 0.3.0
         version: 0.3.0
@@ -1323,18 +1323,18 @@ packages:
       react: ^18.3.0 || ^19.0.0
       react-dom: ^18.3.0 || ^19.0.0
 
-  '@perses-dev/prometheus-plugin@0.60.0-beta.1':
-    resolution: {integrity: sha512-wnZvPzoox9YzJf2bchevPtg78bqGQyp11OWWiOXnivJlJ6p90FnJt08gqEddVq+Si3Wt0KQ/vvxgEzkvXAt1yg==}
+  '@perses-dev/prometheus-plugin@0.60.0-beta.4':
+    resolution: {integrity: sha512-aox9wubvo0WS7kOxdS4LyoiFgJWJIxPNGw+2VhMZBb+8BiXntRzirpWwpZEKo/ppxEd0RZiQnT6K8PflkEllKQ==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/client': ^0.56.0-beta.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/dashboards': ^0.56.0-beta.1
-      '@perses-dev/explore': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/client': ^0.56.0-beta.5
+      '@perses-dev/components': ^0.56.0-beta.5
+      '@perses-dev/dashboards': ^0.56.0-beta.5
+      '@perses-dev/explore': ^0.56.0-beta.5
+      '@perses-dev/plugin-system': ^0.56.0-beta.5
+      '@perses-dev/spec': ^0.4.0-beta.2
       '@tanstack/react-query': ^5.105.0
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
@@ -4569,7 +4569,7 @@ snapshots:
       - vue-tsc
       - webpack
 
-  '@perses-dev/prometheus-plugin@0.60.0-beta.1(62a9785d4335f056b68fe72065fd38d5)':
+  '@perses-dev/prometheus-plugin@0.60.0-beta.4(62a9785d4335f056b68fe72065fd38d5)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)

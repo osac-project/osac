@@ -9,11 +9,16 @@ This area explains the storage concepts, the models that shape a deployment,
 and the guides for administering and consuming storage.
 
 > **Note:** The `osac` instance chart does not itself deploy the OSAC CSI
-> routing driver. The AAP install role deploys it only when
-> `csi_driver_install_enabled` is true and a supported provider (`vast`,
-> `netapp`, or `pure`) is dispatched. An LVMS-only dispatch can create the
-> local StorageClass when opted in, but does not install the driver. The SNO
-> VMaaS development/CI opt-in is described
+> routing driver. During tenant onboarding, the operator's storage controller
+> passes `csi_driver_install_enabled` to the tenant storage-dispatch AAP jobs
+> (enabled with `operator.vmaasCsiDriverInstall.enabled` in the installer profile),
+> and their `csi_driver_install` role Helm-installs the driver for every
+> provider it serves — `vast`, `netapp`, `pure` and `lvms`. An LVMS-only
+> dispatch installs the bare driver core: the `lvms=none` attach no-op, the
+> platform's TopoLVM node socket through the chart defaults, real fulfillment
+> wiring, and no vendor plugins. Creating the local `csi.osac.openshift.io`
+> StorageClasses stays a separate opt-in
+> (`csi_driver_install_lvms_storage_class_enabled`) described
 > in [Local LVMS CSI StorageClasses](../../osac-aap/README.md#local-lvms-csi-storageclasses).
 > Vendor CSI drivers (for example, Trident for NetApp) are prepared and
 > operated according to the [ownership model](#how-to-read-these-documents)

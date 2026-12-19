@@ -1,0 +1,42 @@
+---
+# Shared fixture for the csi_driver_install target: the driver namespace
+# pre-created bare (mimicking a namespace that predates the release) plus the
+# trust-manager ca-bundle ConfigMap fixture the chart mounts. The bundle is a
+# real self-signed certificate: the chart passes it as --fulfillment-ca-file,
+# and a placeholder body would make the controller exit at startup the
+# moment anything asserts pod readiness. Included by every play that runs
+# the role against a clean cluster (main.yml's ownership-rejection and
+# first-dispatch tests, and local_storage_class.yml's fresh-install play).
+# Keep in sync with the role's
+# csi_driver_install_fulfillment_ca_bundle_* defaults.
+- name: Generate a self-signed certificate for the ca-bundle fixture
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:2048 -nodes -days 1
+      -keyout /tmp/osac-csi-fixture-ca.key
+      -out /tmp/osac-csi-fixture-ca.crt
+      -subj /CN=osac-csi-fixture-ca
+  changed_when: false
+
+- name: Read the generated certificate
+  ansible.builtin.slurp:
+    src: /tmp/osac-csi-fixture-ca.crt
+  register: _fixture_ca_certificate
+
+- name: Pre-create csi-driver namespace
+  kubernetes.core.k8s:
+    state: present
+    kind: Namespace
+    name: "{{ csi_driver_install_test_namespace | default('osac-csi') }}"
+
+- name: Create the trust-manager ca-bundle ConfigMap fixture
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: ca-bundle
+        namespace: "{{ csi_driver_install_test_namespace | default('osac-csi') }}"
+      data:
+        bundle.pem: "{{ _fixture_ca_certificate.content | b64decode }}"

@@ -1,0 +1,282 @@
+"""VMaaS tenant onboarding installs the OSAC CSI driver on the hub.
+
+With ``operator.vmaasCsiDriverInstall.enabled`` (the vmaas-ci profile sets it), the
+storage controller passes ``csi_driver_install_enabled`` to the tenant
+storage-dispatch AAP jobs, whose ``csi_driver_install`` role Helm-installs the
+csi-driver chart on the hub. Onboarding a tenant therefore must leave the
+driver deployed with real fulfillment wiring: the controller becomes
+Available, runs without ``--allow-stub``, and mounts the shared credential
+Secret copied into the driver namespace.
+
+The test onboards a tenant with the installer-provided local (LVMS) tier and
+asserts the deployed objects afterwards. Volume provisioning through the
+driver is the next step of the epic (the tenant StorageClasses still use the
+direct TopoLVM provisioner; see OSAC-8958).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from tests.e2e.core.failures import Kind
+from tests.e2e.core.helpers import wait_for_tenant_condition, wait_for_tenant_cr, wait_for_tenant_deletion
+from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.runner import env, run_unchecked
+from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.vmaas.stack import poll_or_fail
+from tests.e2e.storage.conftest import NAMESPACE_MANIFEST, TENANT_MANIFEST
+
+pytestmark = pytest.mark.sanity
+
+CSI_NAMESPACE = "osac-csi"
+CSI_DRIVER_NAME = "csi.osac.openshift.io"
+
+
+def _csi_driver_install_gate_enabled(namespace: str) -> bool:
+    """Auto-detect whether the operator passes the CSI driver install gate.
+
+    Mirrors the storage suite's ``_storage_controller_configured``: the flag
+    may sit directly on the operator deployment's env or arrive through an
+    envFrom Secret. Uses ``--as system:admin`` impersonation like the storage
+    helper, so restricted test identities don't get RBAC denials that would
+    raise instead of skipping. A failed deployment or Secret read raises
+    rather than reporting the gate disabled, so an enabled installation
+    cannot silently lose its CSI validation to an API blip.
+    """
+    output, rc = run_unchecked(
+        "kubectl",
+        "--as",
+        "system:admin",
+        "get",
+        "deployment",
+        "-n",
+        namespace,
+        "-l",
+        "control-plane=controller-manager",
+        "-o",
+        "jsonpath={.items[*].spec.template.spec.containers[*].env[?(@.name=='OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED')].value}",
+    )
+    if rc != 0:
+        raise RuntimeError(f"could not read the operator deployment in namespace {namespace}: {output.strip()}")
+    if output.strip() == "true":
+        return True
+
+    secret_names, rc = run_unchecked(
+        "kubectl",
+        "--as",
+        "system:admin",
+        "get",
+        "deployment",
+        "-n",
+        namespace,
+        "-l",
+        "control-plane=controller-manager",
+        "-o",
+        "jsonpath={.items[*].spec.template.spec.containers[*].envFrom[*].secretRef.name}",
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"could not read the operator deployment's envFrom Secrets in namespace {namespace}: {secret_names.strip()}"
+        )
+    for secret_name in secret_names.strip().split():
+        data_keys, rc = run_unchecked(
+            "kubectl", "--as", "system:admin", "get", "secret", secret_name, "-n", namespace, "-o", "jsonpath={.data}"
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"could not read the operator's envFrom Secret {secret_name} in namespace "
+                f"{namespace}: {data_keys.strip()}"
+            )
+        if "OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED" in data_keys:
+            # The envFrom key's value is base64 in the Secret; the chart only
+            # ever renders "true" or "false" as its text.
+            value, rc = run_unchecked(
+                "kubectl",
+                "--as",
+                "system:admin",
+                "get",
+                "secret",
+                secret_name,
+                "-n",
+                namespace,
+                "-o",
+                "jsonpath={.data.OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED}",
+            )
+            if rc != 0:
+                raise RuntimeError(
+                    f"could not read OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED from Secret {secret_name} "
+                    f"in namespace {namespace}: {value.strip()}"
+                )
+            if value.strip() == "dHJ1ZQ==":  # base64 of "true"
+                return True
+    return False
+
+
+@pytest.fixture(scope="module", autouse=True)
+def require_csi_driver_install_gate() -> None:
+    """Skip with a reason on profiles that do not enable the gate.
+
+    Without the flag the tenant onboarding never installs the driver, and
+    the test would fail after multi-minute stuck-state waits instead of
+    reporting the missing prerequisite.
+    """
+    if not _csi_driver_install_gate_enabled(env("OSAC_NAMESPACE", "osac-devel")):
+        pytest.skip(
+            "operator.vmaasCsiDriverInstall.enabled is not set on the operator deployment "
+            "(required for the CSI driver install E2E; the vmaas-ci profile sets it)"
+        )
+
+
+@pytest.fixture()
+def csi_install_tenant(k8s_hub_client: K8sClient) -> Iterator[str]:
+    """A tenant onboarded with the platform's registered storage tiers.
+
+    The storage controller resolves the platform-wide tier catalog (the
+    installer registers the local LVMS tier when ``lvms.enabled=true``), so a
+    tenant with an empty spec still runs both storage-dispatch stages, and
+    Stage 1/2 must install the OSAC CSI driver on the hub.
+    """
+    tenant_name = f"e2e-csi-install-{uuid4().hex[:8]}"
+    tenant_created = False
+    try:
+        k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
+        k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=k8s_hub_client.namespace))
+        wait_for_tenant_cr(k8s=k8s_hub_client, name=tenant_name)
+        tenant_created = True
+        yield tenant_name
+    finally:
+        # The tenant is only deleted when its CR creation was confirmed. When
+        # both cleanups fail, the Tenant error is the primary failure and the
+        # Namespace error is chained as its cause — a bare `finally` would
+        # let the Namespace error replace (and hide) the Tenant error.
+        tenant_error: BaseException | None = None
+        try:
+            if tenant_created:
+                k8s_hub_client.delete(resource="tenant", name=tenant_name, wait=False)
+                wait_for_tenant_deletion(k8s=k8s_hub_client, name=tenant_name)
+        except BaseException as exc:
+            tenant_error = exc
+        try:
+            k8s_hub_client.delete(resource="namespace", name=tenant_name, wait=False)
+        except BaseException as namespace_error:
+            if tenant_error is not None:
+                raise tenant_error from namespace_error
+            raise
+        if tenant_error is not None:
+            raise tenant_error
+
+
+def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient, csi_install_tenant: str) -> None:
+    """Onboarding a tenant with storage tiers deploys the OSAC CSI driver.
+
+    The ClusterStorageReady condition is set only after the Stage 2 AAP job
+    completed, so once it holds, the csi_driver_install role — which runs in
+    the same job — must have finished its Helm install.
+    """
+    wait_for_tenant_condition(k8s=k8s_hub_client, name=csi_install_tenant, condition_type="ClusterStorageReady")
+
+    # Existence: CSIDriver registration plus the controller Deployment and
+    # node DaemonSet in the driver namespace.
+    for resource, name, namespace, hint in (
+        ("csidriver", CSI_DRIVER_NAME, None, "csi-driver registration"),
+        ("deployment", "csi-driver-controller", CSI_NAMESPACE, "csi-driver controller deployment"),
+        ("daemonset", "csi-driver-node", CSI_NAMESPACE, "csi-driver node daemonset"),
+    ):
+        poll_or_fail(
+            hint=hint,
+            fn=lambda resource=resource, name=name, namespace=namespace: k8s_hub_client.get_json_optional(
+                resource=resource, name=name, namespace=namespace
+            ),
+            until=lambda observed: observed is not None,
+            description=f"{resource}/{name} exists",
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=csi_install_tenant,
+            kind=Kind.STUCK_STATE,
+            retries=12,
+            delay=10,
+        )
+
+    # Readiness: a controller that crash-loops because it cannot reach
+    # fulfillment with allowStub=false would exist but never become
+    # Available, so poll the replica counts too.
+    def _deployment_rolled_out() -> bool:
+        deployment: dict[str, Any] = k8s_hub_client.get_json(
+            resource="deployment", name="csi-driver-controller", namespace=CSI_NAMESPACE
+        )
+        status: dict[str, Any] = deployment.get("status", {})
+        spec_replicas = deployment["spec"].get("replicas", 1)
+        # A complete rollout needs three signals: the controller observed the
+        # current generation, every replica runs the current template
+        # (updatedReplicas; availableReplicas alone can count still-available
+        # pods from the old ReplicaSet), and at least one is available.
+        return (
+            deployment["metadata"]["generation"] == status.get("observedGeneration")
+            and status.get("updatedReplicas", 0) == spec_replicas
+            and status.get("availableReplicas", 0) >= 1
+        )
+
+    poll_or_fail(
+        hint="csi-driver controller availability",
+        fn=_deployment_rolled_out,
+        until=lambda rolled_out: rolled_out,
+        description="Deployment csi-driver-controller is rolled out and Available",
+        resource_kind=WaitResourceKind.TENANT,
+        resource_id=csi_install_tenant,
+        kind=Kind.STUCK_STATE,
+        retries=18,
+        delay=10,
+    )
+
+    def _daemonset_rolled_out() -> bool:
+        daemonset: dict[str, Any] = k8s_hub_client.get_json(
+            resource="daemonset", name="csi-driver-node", namespace=CSI_NAMESPACE
+        )
+        status: dict[str, Any] = daemonset.get("status", {})
+        desired = status.get("desiredNumberScheduled", 0)
+        # updatedNumberScheduled proves every scheduled pod runs the current
+        # template; numberReady alone can count old-template pods during a
+        # rollout in flight.
+        return (
+            daemonset["metadata"]["generation"] == status.get("observedGeneration")
+            and desired >= 1
+            and status.get("updatedNumberScheduled", 0) == desired
+            and status.get("numberReady", 0) >= desired
+        )
+
+    poll_or_fail(
+        hint="csi-driver node daemonset readiness",
+        fn=_daemonset_rolled_out,
+        until=lambda rolled_out: rolled_out,
+        description="DaemonSet csi-driver-node is rolled out and ready on every node",
+        resource_kind=WaitResourceKind.TENANT,
+        resource_id=csi_install_tenant,
+        kind=Kind.STUCK_STATE,
+        retries=18,
+        delay=10,
+    )
+
+    # The hub driver must talk to the real fulfillment service, never the
+    # in-memory volume stub, and must mount the copied credential Secret.
+    deployment = k8s_hub_client.get_json(resource="deployment", name="csi-driver-controller", namespace=CSI_NAMESPACE)
+    containers = deployment["spec"]["template"]["spec"]["containers"]
+    controller = next(c for c in containers if "osac-csi-driver" in c["image"])
+    # The failure messages report only the missing or forbidden flag: the
+    # raw args carry the fulfillment endpoint and issuer URL, which have no
+    # place in logs.
+    args = controller.get("args", [])
+    assert not any("--allow-stub" in arg for arg in args), "hub csi-driver must not run with --allow-stub"
+    assert any("--fulfillment-endpoint=" in arg for arg in args), (
+        "hub csi-driver must be configured with a fulfillment endpoint"
+    )
+    secret_names = [
+        volume["secret"]["secretName"]
+        for volume in deployment["spec"]["template"]["spec"].get("volumes", [])
+        if volume.get("secret") is not None and volume["secret"].get("secretName")
+    ]
+    assert "fulfillment-controller-credentials" in secret_names, (
+        "hub csi-driver must mount the copied fulfillment credential Secret"
+    )

@@ -221,6 +221,9 @@ func (r *Round) readHeartbeats(
 	}
 
 	caught := make([]caughtHeartbeat, 0, r.catchUpBatch+1)
+	// Count round groups as they arrive instead of rescanning the buffer after
+	// every record: a catch-up read of n records must stay O(n).
+	groups := 0
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
@@ -242,9 +245,12 @@ read:
 					"decoding heartbeat at %s/%d: %w", topic, message.Offset, err,
 				)
 			}
+			if len(caught) > 0 && !heartbeat.roundTime.Equal(caught[len(caught)-1].roundTime) {
+				groups++
+			}
 			heartbeat.offset = message.Offset
 			caught = append(caught, heartbeat)
-			if r.groupBoundReached(caught) {
+			if groups >= r.catchUpBatch {
 				break read
 			}
 		case <-time.After(500 * time.Millisecond):
@@ -265,23 +271,6 @@ read:
 	// the high watermark fetched before reading.
 	finished := cut > 0 && caught[cut-1].offset+1 >= high
 	return caught[:cut], finished, nil
-}
-
-// groupBoundReached reports whether the pass has read its fill: catchUpBatch complete round
-// groups plus the first record of the next group, which witnesses the last kept group's
-// boundary. Records of the group being read never count towards the bound, so a group larger
-// than the batch is read whole.
-func (r *Round) groupBoundReached(caught []caughtHeartbeat) bool {
-	groups := 0
-	for i := 1; i < len(caught); i++ {
-		if !caught[i].roundTime.Equal(caught[i-1].roundTime) {
-			groups++
-			if groups >= r.catchUpBatch {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // groupStart returns the index of the first record of the group that the given index belongs

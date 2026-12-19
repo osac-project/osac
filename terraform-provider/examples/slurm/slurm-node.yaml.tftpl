@@ -1,0 +1,235 @@
+#cloud-config
+# Slurm ${node_role} node.
+#
+# The node carries a service account's credentials, downloads the pinned osac
+# CLI from quay.io, logs in against the OSAC API, and renders its Slurm
+# configuration from the API: the slurm-render timer selects the instances of
+# the cluster (labels cluster=${cluster_name}, role=head|worker) and
+# regenerates /etc/slurm/slurm.conf, so nodes joining or leaving the cluster
+# are picked up without re-applying. All nodes share the munge key from the
+# user data.
+
+package_update: true
+packages:
+  - jq
+  - curl
+  - slurm
+  - munge
+%{ if node_role == "head" }  - slurm-slurmctld
+%{ else }  - slurm-slurmd
+%{ endif }
+
+write_files:
+  - path: /etc/osac-node/role
+    content: ${node_role}
+
+  - path: /etc/osac-node/client-id
+    owner: root:root
+    permissions: '0600'
+    content: ${client_id}
+
+  - path: /etc/osac-node/client-secret
+    owner: root:root
+    permissions: '0600'
+    content: ${client_secret}
+
+  - path: /etc/munge/munge.key.b64
+    owner: root:root
+    permissions: '0400'
+    content: ${munge_key_b64}
+%{ if ca_pem != "" }
+  - path: /etc/osac-node/api-ca.pem
+    owner: root:root
+    permissions: '0644'
+    content: |
+      ${indent(6, ca_pem)}
+%{ endif }
+  - path: /usr/local/bin/osac-node-setup
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      # Downloads the pinned osac CLI from quay.io and logs in against the OSAC
+      # API with the service account credentials. The CLI is pinned by digest:
+      # the blob below is the single layer of the oras-pushed artifact.
+      set -euo pipefail
+      export HOME=/root
+      TOKEN=$(curl -fsS "https://quay.io/v2/auth?service=quay.io&scope=repository:agentil/osac-cli:pull" \
+        | jq -r .token)
+      curl -fsSL -H "Authorization: Bearer $TOKEN" \
+        "${cli_blob_url}" -o /usr/local/bin/osac
+      chmod 0755 /usr/local/bin/osac
+      LOGIN_ARGS=(--flow credentials
+        --client-id-file /etc/osac-node/client-id
+        --client-secret-file /etc/osac-node/client-secret)
+      if [ -s /etc/osac-node/api-ca.pem ]; then
+        LOGIN_ARGS+=(--ca-file /etc/osac-node/api-ca.pem)
+      fi
+      osac login "$${LOGIN_ARGS[@]}" "${api_url}"
+
+  - path: /usr/local/bin/slurm-render
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      # Renders /etc/slurm/slurm.conf from the OSAC API: the instances of the
+      # cluster are selected by their labels, and the worker entries carry the
+      # CPU and memory of their instance types. Restarts the Slurm daemon of
+      # this node when the configuration changed.
+      set -euo pipefail
+      export HOME=/root
+      TENANT='${tenant}'
+      CLUSTER='${cluster_name}'
+      ROLE=$(cat /etc/osac-node/role)
+
+      as_list() { jq 'if type == "array" then . elif type == "object" then [.] else [] end'; }
+
+      INSTANCES=$(osac --tenant "$TENANT" get baremetalinstances \
+        --filter "this.metadata.labels['cluster'] == '$CLUSTER'" -o json | as_list)
+      # Older CLI builds don't know the instance types object and print the
+      # error on stdout; fall back to defaults in that case:
+      TYPES=$(osac --tenant "$TENANT" get baremetalinstancetypes -o json 2>/dev/null | as_list 2>/dev/null) || TYPES="[]"
+
+      # Nodes with a discovered address, their role, address and type:
+      NODES=$(jq -n --argjson instances "$INSTANCES" --argjson types "$TYPES" '
+        def address: [.status.network_attachment_statuses[]?.ip_address | select(. != null and . != "")] | first;
+        ($types | map({key: .metadata.name, value: {cpus: (.spec.hardware.cpu.cores // 1),
+          mem: ((.spec.hardware.memory.total_gb // "8") | tonumber)}})
+          + ($types | map({key: .id, value: {cpus: (.spec.hardware.cpu.cores // 1),
+          mem: ((.spec.hardware.memory.total_gb // "8") | tonumber)}})) | from_entries) as $t
+        | $instances
+        | map(select(address != null))
+        | map({name: .metadata.name, role: .metadata.labels.role, addr: address,
+               type: (.spec.instance_type.name // .spec.instance_type.id // "")})
+        | map(. + ($t[.type] // {cpus: 4, mem: 7}))
+      ')
+
+      # Set this node's hostname from its own address in the API: the Slurm
+      # node names must match the hostnames, and the images keep the host's:
+      MY_NAME=$(ip -4 -o addr | awk '{print $4}' | cut -d/ -f1 | while read -r a; do
+        jq -r --arg a "$a" '.[] | select(.addr == $a) | .name' <<<"$NODES"
+      done | head -1)
+      if [ -n "$MY_NAME" ] && [ "$(hostname)" != "$MY_NAME" ]; then
+        hostnamectl set-hostname "$MY_NAME"
+      fi
+
+      HEAD_NAME=$(jq -r 'map(select(.role == "head")) | first | .name // empty' <<<"$NODES")
+      HEAD=$(jq -r 'map(select(.role == "head")) | first | .addr // empty' <<<"$NODES")
+      if [ -z "$HEAD" ] || [ -z "$HEAD_NAME" ]; then
+        echo "no head node with an address yet" >&2
+        exit 0
+      fi
+
+      # Keep the cluster resolvable by name; Slurm needs names, the tenant
+      # network has no DNS:
+      grep -q "# $CLUSTER nodes" /etc/hosts || echo "# $CLUSTER nodes" >> /etc/hosts
+      jq -r '.[] | "\(.addr) \(.name)"' <<<"$NODES" | while read -r addr name; do
+        sed -i "/# $CLUSTER nodes/,$ s/^$addr .*/$addr $name/" /etc/hosts 2>/dev/null || true
+        grep -q "^$addr $name" /etc/hosts || echo "$addr $name" >> /etc/hosts
+      done
+
+      CONF=$(mktemp)
+      jq -r --arg cluster "$CLUSTER" --arg head "$HEAD" --arg head_name "$HEAD_NAME" '
+        "ClusterName=" + $cluster,
+        "SlurmUser=slurm",
+        "SlurmctldHost=" + $head_name,
+        "StateSaveLocation=/var/spool/slurmctld",
+        "SlurmdSpoolDir=/var/spool/slurmd",
+        "",
+        "SchedulerType=sched/backfill",
+        "SelectType=select/cons_tres",
+        "SelectTypeParameters=CR_Core_Memory",
+        "",
+        "SlurmctldLogFile=/var/log/slurm/slurmctld.log",
+        "SlurmdLogFile=/var/log/slurm/slurmd.log",
+        "SlurmctldDebug=info",
+        "SlurmdDebug=info",
+        "AuthType=auth/munge",
+        "CryptoType=crypto/munge",
+        "",
+        "ProctrackType=proctrack/cgroup",
+        "TaskPlugin=task/affinity,task/cgroup",
+        "",
+        "SlurmctldTimeout=300",
+        "SlurmdTimeout=300",
+        "InactiveLimit=0",
+        "MinJobAge=300",
+        "KillWait=30",
+        "Waittime=0",
+        "",
+        (map(select(.role == "worker"))
+          | map("NodeName=" + .name + " NodeAddr=" + .addr +
+                " CPUS=" + (.cpus | tostring) + " RealMemory=" + ((.mem * 1024 * 0.9 | floor) | tostring))
+          | .[]),
+        "",
+        (map(select(.role == "worker")) | if length > 0 then "PartitionName=main Nodes=ALL Default=YES" else empty end)
+      ' <<<"$NODES" > "$CONF"
+
+      if [ ! -s /etc/slurm/slurm.conf ] || ! cmp -s "$CONF" /etc/slurm/slurm.conf; then
+        mkdir -p /etc/slurm
+        cat "$CONF" > /etc/slurm/slurm.conf
+        chmod 0644 /etc/slurm/slurm.conf
+        if [ "$ROLE" = head ]; then
+          systemctl restart slurmctld || true
+        else
+          systemctl restart slurmd || true
+        fi
+      fi
+      rm -f "$CONF"
+
+  - path: /etc/systemd/system/osac-node-setup.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Download the osac CLI and log in against the OSAC API
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/osac-node-setup
+
+  - path: /etc/systemd/system/slurm-render.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Render the Slurm configuration from the OSAC API
+      # Order after the setup, but don't require it: Requires would restart the
+      # setup (and re-download the CLI) on every render tick.
+      After=osac-node-setup.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/slurm-render
+
+  - path: /etc/systemd/system/slurm-render.timer
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Periodically render the Slurm configuration from the OSAC API
+
+      [Timer]
+      OnBootSec=30s
+      OnUnitActiveSec=60s
+
+      [Install]
+      WantedBy=timers.target
+
+runcmd:
+  - mkdir -p /etc/osac-node /etc/slurm /var/log/slurm /var/spool/slurmctld /var/spool/slurmd
+  - base64 -d /etc/munge/munge.key.b64 > /etc/munge/munge.key
+  - rm -f /etc/munge/munge.key.b64
+  - chown munge:munge /etc/munge/munge.key
+  - chmod 0400 /etc/munge/munge.key
+  - chown slurm:slurm /var/log/slurm /var/spool/slurmctld /var/spool/slurmd
+  - systemctl daemon-reload
+  - systemctl enable --now osac-node-setup.service
+  - systemctl start slurm-render.service || true
+  - systemctl enable --now slurm-render.timer
+  - systemctl enable --now munge
+%{ if node_role == "head" }  - systemctl enable --now slurmctld
+%{ else }  - systemctl enable --now slurmd
+%{ endif }

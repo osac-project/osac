@@ -740,183 +740,30 @@ using `keycloak.route.publicIngress: true`.
 
 ## Configure the Keycloak realm
 
-The service expects a Keycloak realm named `osac` with specific clients and roles. The full realm
-configuration is documented in `charts/keycloak/README.md`. The minimum required configuration
-includes the following clients:
+Use the [installer's OSAC realm](../../osac-installer/charts/osac-infra/files/realm.json)
+to configure the CLI and service clients, organization membership, and API audience.
+Grant human permissions through
+[OSAC RoleBindings](../../docs/guides/tenant-identity-and-access-guide.md#flow-6--rolebinding-tenant-admin).
 
-- `osac-cli` - A public client with device and password grant flows enabled, used by the CLI.
-- `osac-admin` - A confidential service account client used by administrative tooling.
-- `osac-controller` - A confidential service account client used by the controller. This client
-needs the following roles from the `realm-management` client: `manage-realm`, `manage-users`,
-`view-realm`, and `view-users`. The tenant reconciler also uses this existing controller identity
-to create each tenant's reserved `system` Project during onboarding.
+Generate the admin and controller client secrets for this install:
 
-The realm must also be configured so that access tokens include the `username` and `groups` claims.
-The service uses these claims to identify the user and determine group membership for authorization
-decisions. This is done by defining custom client scopes with the appropriate protocol mappers and
-assigning them to all clients.
-
-Generate random secrets for the `osac-admin` and `osac-controller` clients:
-
-```shell
+```bash
 OSAC_ADMIN_CLIENT_SECRET="$(openssl rand -base64 18)"
 OSAC_CONTROLLER_CLIENT_SECRET="$(openssl rand -base64 18)"
 ```
 
-Create the realm using a `KeycloakRealmImport` custom resource. The example below creates the realm
-with the required clients, scopes, and protocol mappers:
+Follow the [realm preparation steps](../../docs/guides/installation/external-services-support-guide.md#53-seed-the-realm)
+to resolve the realm placeholders. Use the two generated secrets for the admin
+and controller clients. Once you have `realm-resolved.json`, import it with the
+Keycloak Operator:
 
-```shell
-oc apply -f - <<.
-apiVersion: k8s.keycloak.org/v2beta1
-kind: KeycloakRealmImport
-metadata:
-  namespace: keycloak
-  name: osac
-spec:
-  keycloakCRName: keycloak
-  realm:
-    realm: osac
-    enabled: true
-    organizationsEnabled: true
-
-    clientScopes:
-    - name: osac-api
-      description: OSAC API
-      protocol: openid-connect
-      attributes:
-        include.in.token.scope: "false"
-        display.on.consent.screen: "false"
-      protocolMappers:
-      - name: osac-api-aud
-        protocol: openid-connect
-        protocolMapper: oidc-audience-mapper
-        consentRequired: false
-        config:
-          id.token.claim: "false"
-          lightweight.claim: "false"
-          access.token.claim: "true"
-          introspection.token.claim: "true"
-          included.custom.audience: "osac-api"
-    - name: username
-      description: Username claim
-      protocol: openid-connect
-      attributes:
-        include.in.token.scope: "false"
-        display.on.consent.screen: "true"
-      protocolMappers:
-      - name: username
-        protocol: openid-connect
-        protocolMapper: oidc-usermodel-attribute-mapper
-        consentRequired: false
-        config:
-          aggregate.attrs: "false"
-          introspection.token.claim: "true"
-          multivalued: "false"
-          userinfo.token.claim: "true"
-          user.attribute: username
-          id.token.claim: "true"
-          lightweight.claim: "false"
-          access.token.claim: "true"
-          claim.name: username
-          jsonType.label: String
-
-    - name: groups
-      description: Group membership
-      protocol: openid-connect
-      attributes:
-        include.in.token.scope: "false"
-        display.on.consent.screen: "true"
-      protocolMappers:
-      - name: groups
-        protocol: openid-connect
-        protocolMapper: oidc-group-membership-mapper
-        consentRequired: false
-        config:
-          full.path: "false"
-          introspection.token.claim: "true"
-          multivalued: "true"
-          userinfo.token.claim: "true"
-          id.token.claim: "true"
-          lightweight.claim: "false"
-          access.token.claim: "true"
-          claim.name: groups
-
-    defaultDefaultClientScopes:
-    - basic
-    - username
-    - groups
-
-    clients:
-    - clientId: osac-cli
-      name: OSAC CLI
-      enabled: true
-      publicClient: true
-      standardFlowEnabled: true
-      directAccessGrantsEnabled: true
-      protocol: openid-connect
-      attributes:
-        oauth2.device.authorization.grant.enabled: "true"
-      defaultClientScopes:
-      - basic
-      - username
-      - groups
-      - osac-api
-      redirectUris:
-      - http://localhost
-
-    - clientId: osac-admin
-      name: OSAC administrator
-      enabled: true
-      clientAuthenticatorType: client-secret
-      secret: ${OSAC_ADMIN_CLIENT_SECRET}
-      serviceAccountsEnabled: true
-      publicClient: false
-      standardFlowEnabled: false
-      implicitFlowEnabled: false
-      directAccessGrantsEnabled: false
-      protocol: openid-connect
-      fullScopeAllowed: true
-      defaultClientScopes:
-      - basic
-      - username
-      - groups
-      - osac-api
-
-    - clientId: osac-controller
-      name: OSAC controller
-      enabled: true
-      clientAuthenticatorType: client-secret
-      secret: ${OSAC_CONTROLLER_CLIENT_SECRET}
-      serviceAccountsEnabled: true
-      publicClient: false
-      standardFlowEnabled: false
-      implicitFlowEnabled: false
-      directAccessGrantsEnabled: false
-      protocol: openid-connect
-      fullScopeAllowed: true
-      defaultClientScopes:
-      - basic
-      - username
-      - groups
-      - osac-api
-
-    users:
-    - username: service-account-osac-admin
-      enabled: true
-      serviceAccountClientId: osac-admin
-
-    - username: service-account-osac-controller
-      enabled: true
-      serviceAccountClientId: osac-controller
-      clientRoles:
-        realm-management:
-        - manage-realm
-        - manage-users
-        - view-realm
-        - view-users
-
-.
+```bash
+jq '{
+  apiVersion: "k8s.keycloak.org/v2beta1",
+  kind: "KeycloakRealmImport",
+  metadata: {namespace: "keycloak", name: "osac"},
+  spec: {keycloakCRName: "keycloak", realm: .}
+}' realm-resolved.json | oc create -f -
 ```
 
 Wait for the realm import to complete:

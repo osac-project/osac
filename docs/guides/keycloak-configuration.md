@@ -16,7 +16,6 @@ For the Keycloak client and OIDC settings needed by Vault or OpenBao, see the
   - [Clients](#clients)
   - [Client Scopes](#client-scopes)
   - [Groups and Multi-Tenancy](#groups-and-multi-tenancy)
-  - [Realm Roles](#realm-roles)
 - [Integration with OSAC Services](#integration-with-osac-services)
   - [Fulfillment Service Authentication](#fulfillment-service-authentication)
   - [Controller Credentials](#controller-credentials)
@@ -43,15 +42,13 @@ authentication. All OSAC services authenticate against a single realm named
 `osac`. The realm defines:
 
 - **Clients** for the CLI, controller, and admin tools
-- **Client scopes** that add OSAC-specific claims (audience, username, groups) to tokens
+- **Client scopes** that add claims used by OSAC, including the API audience
 - **Organizations** that map to OSAC tenants for multi-tenant isolation
-- **Realm roles** for authorization (e.g., `tenant-admin`)
 
-The authoritative realm definition lives in the
-[fulfillment-service](https://github.com/osac-project/osac)
-repository at `fulfillment-service/it/charts/keycloak/files/realm.json`. The
-[osac-installer](https://github.com/osac-project/osac) maintains a
-deployment-ready copy at `osac-installer/charts/osac-prereqs/files/realm.json`.
+Start with the [realm file shipped with the installer](../../osac-installer/charts/osac-infra/files/realm.json).
+Grant human API access through Fulfillment RoleBindings. See the
+[tenant access guide](tenant-identity-and-access-guide.md#flow-6--rolebinding-tenant-admin)
+and the [provider admin guide](admin/cloud-provider-admin-identity-configuration.md).
 
 ### Keycloak Version Requirement
 
@@ -75,12 +72,11 @@ Realm name: **`osac`**
 
 ### Clients
 
-OSAC defines three application-specific clients. Standard Keycloak clients
-(`account`, `admin-cli`, `broker`, etc.) are also present with default settings.
+These clients cover CLI access, reconciliation, and administrative tooling.
 
 | Client ID | Type | Auth Method | Purpose |
 |-----------|------|-------------|---------|
-| `osac-cli` | Public | Direct access grants (password flow) | CLI tool authentication for end users |
+| `osac-cli` | Public | Device flow or direct access grants | CLI authentication for users |
 | `osac-controller` | Confidential | Client credentials (service account) | Fulfillment controller → fulfillment API |
 | `osac-admin` | Confidential | Client credentials (service account) | Administrative operations |
 
@@ -90,7 +86,7 @@ OSAC defines three application-specific clients. Standard Keycloak clients
 - **Direct access grants enabled** — supports username/password login from the CLI
 - **Redirect URI:** `http://localhost` (for local CLI callback)
 - **Default scopes:** `groups`, `basic`, `username`, `organization`, `roles`, `osac-api`
-- **Token claims:** username, group membership, `osac-api` audience
+- **Token claims:** subject, username, organization membership, `osac-api` audience, and groups where applicable
 
 #### osac-controller
 
@@ -102,8 +98,8 @@ OSAC defines three application-specific clients. Standard Keycloak clients
 - **Default scopes:** standard Keycloak scopes (web-origins, profile, roles, email)
 
 The controller's client secret is extracted from `realm.json` and stored in a
-Kubernetes Secret (`fulfillment-controller-credentials`). The OPA authorization
-policy expects the JWT `preferred_username` to be `service-account-osac-controller`.
+Kubernetes Secret (`fulfillment-controller-credentials`). Fulfillment matches
+the client and its `service-account-osac-controller` username.
 
 #### osac-admin
 
@@ -120,41 +116,27 @@ Three custom client scopes add OSAC-specific claims to access tokens:
 |-------|------------|-------|-------------|
 | `osac-api` | Audience mapper | `aud: "osac-api"` | Adds the `osac-api` audience to access tokens. Required for the fulfillment API to accept the token. |
 | `username` | User attribute mapper | `username` | Adds the user's username as a top-level claim in the token. |
-| `groups` | Group membership mapper | `groups` | Adds the user's group memberships as an array claim. Used for tenant-scoped authorization. |
+| `groups` | Group membership mapper | `groups` | Includes groups such as `admins` for initial provider-admin bootstrap. |
 
 All three scopes are assigned as **default scopes** on the `osac-cli` client,
 ensuring CLI tokens always contain these claims.
 
 ### Groups and Multi-Tenancy
 
-OSAC maps Keycloak Organization to tenants. Each Organization represents a tenant, and users
-are assigned to Keycloak Organization Groups to grant access to that tenant's resources.
+Each Keycloak organization maps to an OSAC tenant. Fulfillment uses the
+`organization` claim in the access token to identify the tenants in which to
+check permissions. For tenant users, including Tenant Admins, a single
+organization identifies their home tenant.
 
-| Organization | Purpose |
-|-------|---------|
-| `admins` | Platform administrators |
-| `tenant1` | Test tenant 1 |
-| `tenant2` | Test tenant 2 |
-| `my_group` | Test group |
-| `your_group` | Test group |
+OSAC RoleBindings grant tenant roles such as `tenant-admin` and
+`tenant-idp-manager`. A `cloud-provider-admin` RoleBinding in the `system`
+tenant grants access across all tenants. The Keycloak `admins` group is used
+to bootstrap this binding for the bundled OSAC administrator. See the
+[provider admin guide](admin/cloud-provider-admin-identity-configuration.md#bundled-keycloak-administrator).
 
-The `organization` claim in the JWT token carries the user's tenant memberships.
-For regular tenant users, including Tenant Admins, the organizations in this
-claim determine tenant scope. Cloud Provider Admins configured as platform
-administrators are the only OSAC user persona with universal tenant scope
-(`*`); the organization claim does not limit their visibility.
-
-Regular tenant users, including tenant admins, can belong to only one tenant
-Organization at a time. Cloud Provider Admins are the only users who may belong
-to multiple tenant Organizations.
-
-### Realm Roles
-
-| Role | Description |
-|------|-------------|
-| `tenant-admin` | Grants elevated permissions within a tenant (e.g., managing users, creating resources) |
-| `tenant-idp-manager` | Grants permission to manage identity providers within a tenant |
-| `default-roles-my realm` | Composite role assigned to all users (includes `offline_access`, `uma_authorization`, `view-profile`, `manage-account`) |
+Fulfillment also syncs project memberships to Keycloak organization groups.
+The viewer and manager groups in the token help determine access to individual
+projects. See [Project access](../../fulfillment-service/docs/AUTH.md#project-access).
 
 ---
 
@@ -184,7 +166,7 @@ The fulfillment controller authenticates to the fulfillment API using the
 # Extract the client secret from realm.json
 FC_CLIENT_SECRET=$(jq -r \
   '.clients[] | select(.clientId == "osac-controller") | .secret' \
-  prerequisites/keycloak/files/realm.json)
+  /path/to/realm-resolved.json)
 
 # Create the Kubernetes secret
 oc create secret generic fulfillment-controller-credentials \
@@ -224,36 +206,20 @@ during `helm upgrade --install`.
 
 ### Verification
 
-After deploying Keycloak and the fulfillment service, verify the integration:
+After deploying Keycloak and Fulfillment, sign in as a tenant user and verify
+that the expected tenant appears. Use the Fulfillment API hostname and its
+trusted CA.
 
 ```bash
-# 1. Check the Keycloak realm is accessible
-curl -sk https://keycloak.keycloak.svc.cluster.local/realms/osac \
-  | jq .realm
-# Expected: "osac"
-
-# 2. Obtain a token using the CLI client
-TOKEN=$(curl -sk \
-  https://keycloak.keycloak.svc.cluster.local/realms/osac/protocol/openid-connect/token \
-  -d "client_id=osac-cli" \
-  -d "username=tenant1_admin" \
-  -d "password=foobar" \
-  -d "grant_type=password" | jq -r .access_token)
-
-# 3. Inspect the token claims
-echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq '{username, groups, aud}'
-# Expected: username=tenant1_admin, groups=["/tenant1"], aud includes "osac-api"
-
-# 4. Call the fulfillment API
-curl -sk -H "Authorization: Bearer $TOKEN" \
-  https://fulfillment-api-${NAMESPACE}.${DOMAIN}/v1/tenants
+osac login --ca-file "$OSAC_CA_FILE" "$OSAC_API"
+osac get tenants
 ```
 
 ---
 
 ## Deployment via Helm (default)
 
-Keycloak is deployed as part of the `osac-prereqs` Helm chart and is enabled by
+Keycloak is deployed as part of the `osac-infra` Helm chart and is enabled by
 default (`keycloak.enabled: true`). No OLM or operator is involved — Keycloak
 runs as a standard Kubernetes `Deployment`.
 
@@ -266,8 +232,9 @@ keycloak:
   enabled: true
   hostname: keycloak.keycloak.svc.cluster.local  # Used as KC_HOSTNAME
   adminUsername: admin
-  adminPassword: ""          # Generated randomly by init container (OSAC-2115)
-  defaultUserPassword: ""    # Set on all test/demo users
+  adminPassword: "<keycloak-admin-password>"
+  devFixtures:
+    enabled: false
   realmOverwrite: false      # Set to true to force-overwrite realm on restart
   images:
     keycloak: quay.io/keycloak/keycloak:26.6.4
@@ -287,8 +254,8 @@ namespace containing:
 | Key | Description |
 |-----|-------------|
 | `admin-username` | Keycloak master realm admin username |
-| `admin-password` | Randomly generated by init container on first install |
-| `default-user-password` | Password set on all demo/test users |
+| `admin-password` | Keycloak master realm admin password |
+| `default-user-password` | Password for development fixtures when enabled |
 
 To retrieve the admin password after deployment:
 
@@ -303,21 +270,28 @@ The realm is imported at startup via `--import-realm`. An init container
 (`resolve-realm-secrets.sh`) runs first to inject randomized client secrets
 into the realm.json before Keycloak starts.
 
-The realm source is bundled in the chart at
-`osac-installer/charts/osac-prereqs/files/realm.json`.
-
-To force a re-import of the realm (e.g. after config changes), set
-`keycloak.realmOverwrite: true` and run `helm upgrade`, then set it back to
-`false`.
+Follow the [provider admin guide](admin/cloud-provider-admin-identity-configuration.md#bundled-keycloak-administrator)
+to verify the bundled OSAC administrator. Keep the master realm credentials for
+Keycloak administration.
 
 ### Upgrade (Helm)
 
+`helm upgrade` resets any key missing from the values file to the chart
+default, including values that install passed with `--set`. Before upgrading,
+confirm that `my-infra-values.yaml` carries the installed values — check them
+with `helm get values osac-infra -n osac-infra` — and preserve the Keycloak
+keys listed in the
+[Helm deployment guide](installation/helm-deployment-guide.md#phase-1b-install-shared-infrastructure):
+`keycloak.hostname`, `keycloak.route.publicIngress`, `keycloak.route.hostname`,
+`keycloak.uiUrl`, and `bundledVault.keycloakIssuerUrl`. Losing them changes the
+Keycloak issuer URL and interrupts sign-in.
+
 ```bash
-# Update keycloak.images.keycloak in values.yaml, then:
-helm upgrade osac-prereqs charts/osac-prereqs/ -f values/<env>/values.yaml -n osac
+# Run from osac-installer/ with your infrastructure values file.
+helm upgrade osac-infra charts/osac-infra/ -f my-infra-values.yaml -n osac-infra
 
 # Rollback if needed
-helm rollback osac-prereqs -n osac
+helm rollback osac-infra -n osac-infra
 ```
 
 > **Note**: Keycloak uses Liquibase for database migrations — these run
@@ -375,16 +349,17 @@ CR name `osac-keycloak`) on port 8443 (HTTPS).
 
 ### Realm Import (OLM)
 
-The OSAC realm is imported via a `KeycloakRealmImport` CR generated dynamically
-from `realm.json`:
+Resolve the realm file's placeholders as described in
+[Seed the realm](installation/external-services-support-guide.md#53-seed-the-realm),
+then create a `KeycloakRealmImport`:
 
 ```bash
-jq -n --arg realm "$(cat prerequisites/keycloak/files/realm.json)" '{
+jq '{
     apiVersion: "k8s.keycloak.org/v2beta1",
     kind: "KeycloakRealmImport",
     metadata: {name: "osac-realm-import", namespace: "keycloak"},
-    spec: {keycloakCRName: "osac-keycloak", realm: ($realm | fromjson)}
-}' | oc apply -f -
+    spec: {keycloakCRName: "osac-keycloak", realm: .}
+}' realm-resolved.json | oc create -f -
 
 # Wait for the import to complete
 oc wait keycloakrealmimport/osac-realm-import -n keycloak \
@@ -415,15 +390,15 @@ service:
 4. **Ensure the `osac-api` audience scope** is configured on your clients — the
    fulfillment service validates this audience in tokens
 
-For the realm itself, either create it manually or import the `realm.json` from
-the osac-installer repository as a starting point and customize for your
-environment:
+For the realm itself, start with the installer realm file and
+[resolve its placeholders](installation/external-services-support-guide.md#53-seed-the-realm)
+for your environment:
 
 ```bash
-# Import realm.json via the Keycloak Admin API
-curl -k -sf -X POST \
+# Import using a Keycloak administrator token.
+curl --fail-with-body --silent --show-error --cacert <kc-ca.pem> -X POST \
   "https://your-keycloak.example.com/admin/realms" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d @osac-installer/charts/osac-prereqs/files/realm.json
+  -d @realm-resolved.json
 ```

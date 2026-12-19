@@ -23,7 +23,7 @@
 - [Flow 5 — IdP users auto-join the tenant](#flow-5--idp-users-auto-join-the-tenant)
 - [Flow 6 — RoleBinding tenant-admin](#flow-6--rolebinding-tenant-admin)
 - [Read-only API access](#read-only-api-access)
-- [Flow 7 — Tenant admin SSO proof](#flow-7--tenant-admin-sso-proof)
+- [Flow 7 — Verify tenant admin access](#flow-7--verify-tenant-admin-access)
 - [Flow 8 — Tenant admin creates a project](#flow-8--tenant-admin-creates-a-project)
 - [Flow 9 — Add a project viewer](#flow-9--add-a-project-viewer)
 - [Flow 10 — Viewer IdP login again](#flow-10--viewer-idp-login-again)
@@ -94,17 +94,14 @@ After the IdP is registered and READY:
 | Role | Example user | How they authenticate |
 |------|--------------|------------------------|
 | Cloud provider admin | Platform SA `admin` | Private API: `osac login --private --token-script "oc create token …"` |
-| Break-glass | `{tenant}-osac-break-glass` | Password printed **once** on tenant create |
+| Break-glass | `{tenant}-osac-break-glass` | Temporary password from the tenant's break-glass Secret |
 | Tenant admin | `alice` | Public API: device login → tenant IdP (`--flow device`) |
 | Tenant user | `bob` | Public API: device login → tenant IdP |
 
 ### Tenant organization membership
 
-Each Keycloak Organization maps to an OSAC tenant. Regular users, including
-tenant admins, can belong to only one tenant Organization at a time. Cloud
-Provider Admins are the only users who may belong to multiple tenant
-Organizations. Their access across tenants remains governed by their assigned
-OSAC permissions.
+Each Keycloak organization maps to an OSAC tenant. Fulfillment evaluates a
+user's permissions separately in each organization they belong to.
 
 ### Private vs public API
 
@@ -150,7 +147,8 @@ After any login, run:
 osac whoami
 ```
 
-This prints the identity from the **local CLI token** (username, tenant, roles). Use it in later flows to confirm you are logged in as alice or bob before create/delete commands. For how that relates to OSAC `User` records, see the FAQ below and Flow 5.
+Use `osac whoami` to confirm which user is signed in. Use an API call to check
+that user's access.
 
 ---
 
@@ -160,13 +158,13 @@ This prints the identity from the **local CLI token** (username, tenant, roles).
 |------|--------|
 | 0 | Export session variables for your environment |
 | 1 | Cloud provider admin creates the tenant |
-| 2 | Break-glass account exists (password already shown in Flow 1) |
+| 2 | Retrieve the break-glass credentials |
 | 3 | Automatic onboarding: Keycloak org + tenant namespace |
 | 4 | Register tenant OIDC identity provider |
 | 5 | Two IdP users auto-join (`alice`, `bob`) and JIT OSAC Users |
 | 6 | RoleBinding grants `tenant-admin` to alice |
 | Reader access | Assign a reader role and review API permissions |
-| 7 | Alice logs in again — SSO proves `tenant-admin` in the token |
+| 7 | Alice verifies tenant admin access by listing users |
 | 8 | Alice creates a project |
 | 9 | Alice adds bob as project viewer (ProjectMembership) |
 | 10 | Bob logs in again via IdP |
@@ -227,9 +225,7 @@ Flow 0 OK: TENANT=osac-corp ADMIN=alice USER=bob
 
 ## Flow 1 — Cloud provider admin creates tenant
 
-**What this flow does:** The platform admin creates a Tenant on the private API.
-On success, fulfillment creates a break-glass user and prints its password **once**.
-Save that password immediately — it is not available from later `get` calls.
+Create the tenant using the platform administrator's private API session.
 
 ```bash
 osac login --address "$OSAC" --insecure --private \
@@ -293,7 +289,9 @@ osac get secret 01a20ac6-06b5-78cd-b8dd-9fb951574ca5 -oyaml
 
 The secret contains the username and temporary password of the breakglass account.
 The values are base64 encoded. The password of the breakglass account must be changed
-on first login, and will not updated in this secret thereafter.
+on first login. The secret retains the original temporary password.
+
+The account receives a `tenant-idp-manager` RoleBinding for the tenant.
 
 ---
 
@@ -560,20 +558,15 @@ Tenant: osac-corp
 
 ## Flow 6 — RoleBinding tenant-admin
 
-**What this flow does:** Platform admin grants alice the OSAC `tenant-admin` role via
-RoleBinding. This is the product path for tenant administration privileges (not a
-Keycloak password or realm-role shortcut).
+As a platform admin, grant Alice `tenant-admin` in the tenant.
 
 ```bash
 osac logout 2>/dev/null || true
 osac login --address "$OSAC" --insecure --private \
   --token-script "oc create token -n ${NS} admin"
 
-osac get users
-# Columns vary by build. Prefer matching on username/name == alice and taking the UUID column.
-ALICE_ID=$(osac get users | awk '$3=="alice" {print $1; exit}')
-echo "ALICE_ID=$ALICE_ID"
-# Must be a UUID. If empty, inspect the table headers and adjust the awk field.
+osac get users --tenant "$TENANT" --filter 'this.spec.username == "alice"'
+ALICE_ID="<alice-osac-user-id>"
 
 osac create -f - <<EOF
 "@type": type.googleapis.com/osac.public.v1.RoleBinding
@@ -583,31 +576,30 @@ metadata:
 spec:
   role:
     name: tenant-admin
+    tenant: shared
   users:
     - id: ${ALICE_ID}
 EOF
 
-osac get rolebinding -o yaml | grep -E 'name:|role:|state:|message:'
+osac get rolebinding tenant-admin-binding --tenant "$TENANT" -o yaml
 ```
 
-**Expected:** RoleBinding **READY**, role `tenant-admin`, users = alice’s UUID.
+Confirm that the binding references `tenant-admin` and Alice's User ID.
 
 ---
 
 ## Read-only API access
 
 OSAC provides the `tenant-reader` and `cloud-provider-reader` roles for
-authorized users who need to inspect resources without changing them. A Tenant
-Admin or Cloud Provider Admin assigns either role through the existing
-RoleBindings API; no new API or role-seeding step is required.
+users who need read-only access to supported resources.
 
 ### Assign a reader role through the API
 
 Use the RoleBinding request and create/get workflow shown in [Flow 6](#flow-6--rolebinding-tenant-admin).
-For the reader assignment, set `spec.role` to `tenant-reader` or
-`cloud-provider-reader`, and set `spec.users` to the assigned OSAC user IDs.
-The RoleBinding's status reports synchronization progress. `READY` means the
-role has been synchronized to Keycloak.
+Set `metadata.name` to a new name, such as `tenant-reader-binding`; creating a
+binding that reuses Flow 6's `tenant-admin-binding` name fails when that binding
+already exists. Set `spec.role.name` to `tenant-reader` or `cloud-provider-reader`,
+and set `spec.users` to the OSAC User IDs.
 
 ### What a reader role allows
 
@@ -633,18 +625,20 @@ remain additive, so they may allow operations beyond the reader role's grants.
 
 ### When a reader-role assignment takes effect
 
-Wait for the RoleBinding to reach `READY`, then refresh the user's token before
-checking the role claims. `READY` confirms Keycloak synchronization; it does
-not change claims in a token that was issued earlier. The existing session can
-continue to use its original claims until the token is refreshed.
+The next API request uses the saved binding. From the reader's existing session,
+use a [REST access review](self-subject-access-review-guide.md#check-cluster-creation-permission)
+in the binding's tenant to check that `Clusters/List` is allowed and
+`Clusters/Create` is denied. Use a user whose only grant is the reader role for
+this check; grants are additive, so a user who also holds a write-granting role
+or admin grant still sees `Clusters/Create` allowed.
+Removing the last binding in that tenant restores ordinary `tenant-user`
+permissions, including writes allowed by that Role.
 
 ---
 
-## Flow 7 — Tenant admin SSO proof
+## Flow 7 — Verify tenant admin access
 
-**What this flow does:** Alice logs in again through the IdP. The new token should
-include `tenant-admin`, proving SSO + RoleBinding without any local password. Alice
-can also list users (including bob).
+Switch back to Alice's session. She can now list users in the tenant.
 
 ```bash
 osac logout 2>/dev/null || true
@@ -652,7 +646,7 @@ osac login --insecure --address "${OSAC_PUBLIC}" --flow device
 # Browser: Incognito → <tenant-idp-alias> → alice
 
 osac whoami
-osac get users
+osac get users --tenant "$TENANT"
 ```
 
 **Expected output:**
@@ -660,7 +654,6 @@ osac get users
 ```text
 Logged in as: alice
 Tenant: osac-corp
-Roles: tenant-admin, offline_access, uma_authorization, default-roles-my realm
 ID  ...  NAME   USERNAME  ...  TENANT
 ...      bob    bob       ...  osac-corp
 ...      alice  alice     ...  osac-corp
@@ -678,7 +671,7 @@ tenant-root project with `STATE=UNSPECIFIED` may already exist; that is normal a
 should be left alone.
 
 ```bash
-osac whoami   # still alice / tenant-admin from Flow 7
+osac whoami   # Confirm Alice is signed in.
 
 cat > /tmp/osac-demo/project.yaml <<EOF
 "@type": type.googleapis.com/osac.public.v1.Project
@@ -773,10 +766,7 @@ osac whoami
 ```text
 Logged in as: bob
 Tenant: osac-corp
-Roles: offline_access, uma_authorization, default-roles-my realm
 ```
-
-Bob should **not** have `tenant-admin`.
 
 ---
 
@@ -842,7 +832,6 @@ osac get projects
 
 ```text
 Logged in as: alice
-Roles: tenant-admin, ...
 Deleted project '<PROJ_ID>'.
 TENANT     DELETING  PROJECT  NAME  TITLE  STATE
 shared     -         -        -     -      ACTIVE
@@ -881,9 +870,8 @@ osac edit project "${PROJ_ID}"
 
 ### Is break-glass the same as tenant-admin?
 
-No. Break-glass is a temporary recovery account created with the tenant. `tenant-admin`
-is an OSAC RoleBinding granted to a normal IdP user (alice in this guide). Prefer IdP
-users + RoleBinding for day-to-day administration.
+Break-glass uses `tenant-idp-manager` to recover IdP access. Day-to-day tenant
+administration uses a `tenant-admin` RoleBinding for an IdP user such as Alice.
 
 ### Why doesn’t `osac whoami` make my user show up in `osac get users`?
 

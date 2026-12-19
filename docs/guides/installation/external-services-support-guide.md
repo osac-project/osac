@@ -678,6 +678,7 @@ login requires — patch the scopes in the same preprocessing step:
 # loads the UI from — scheme, host and port, no path, no trailing slash
 # (e.g. https://osac-ui.example.com) — the same value as the worksheet's
 # <ui-origin> row, used AS-IS with its scheme.
+umask 077
 python3 - realm.json > realm-resolved.json <<'PY'
 import json, sys
 UI_ORIGIN = "<ui-origin>"
@@ -688,6 +689,7 @@ subs = {
   "__OSAC_CONTROLLER_CLIENT_SECRET__": "<controller-client-secret>",
   "__OSAC_CSI_DRIVER_CLIENT_SECRET__": "<csi-driver-client-secret>",
   "__OSAC_UI_BACKEND_CLIENT_SECRET__": "<ui-backend-client-secret>",
+  "__OSAC_AAP_SECRET_READER_CLIENT_SECRET__": "<aap-secret-reader-client-secret>",
   "__OSAC_UI_URL__": UI_ORIGIN,
 }
 text = open(sys.argv[1]).read()
@@ -710,8 +712,9 @@ for scope in ("profile", "email"):
 
 json.dump(realm, sys.stdout)
 PY
-chmod 600 realm-resolved.json    # it contains client secrets
-
+# it contains client secrets — umask alone cannot tighten a pre-existing
+# realm-resolved.json on a re-run, so set the mode explicitly
+chmod 600 realm-resolved.json
 # import via the admin REST API (or `kc.sh import` on the container).
 # The import runs against the master realm, so authenticate as the
 # bootstrap admin created in A.4 — <realm-admin-*> only becomes usable
@@ -740,10 +743,8 @@ one at the validated pin.)
 curl -s --cacert /root/kc-ca.pem https://<kc-host>:8443/realms/osac \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['realm'])"    # osac
 
-# token end-to-end (ROPC works for tenant users; the UI client is public
-# PKCE and cannot do it — use the browser for that flow)
-OSAC_TOKEN=$(curl -s --cacert /root/kc-ca.pem \
-  --data-urlencode "client_id=admin-cli" \
+OSAC_TOKEN=$(curl --fail-with-body --silent --show-error --cacert /root/kc-ca.pem \
+  --data-urlencode "client_id=osac-cli" \
   --data-urlencode "username=<user>" \
   --data-urlencode "password=<password>" \
   --data-urlencode "grant_type=password" \
@@ -751,9 +752,9 @@ OSAC_TOKEN=$(curl -s --cacert /root/kc-ca.pem \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 ```
 
-Then one UI login (full OIDC PKCE) and one API call with the resulting
-token. From a node inside the cluster, probe routes with
-`curl --resolve <route-host>:443:127.0.0.1` (SNI).
+Use `OSAC_TOKEN` for the [API check](#9-verification-battery). If the web
+console is enabled, verify that a tenant user can sign in. For human provider
+access, follow the [provider admin guide](../admin/cloud-provider-admin-identity-configuration.md).
 
 ---
 
@@ -1159,17 +1160,11 @@ curl -s --cacert <cluster-ca> -o /dev/null -w '%{http_code}\n' \
 # chain, which -k would skip (from a cluster node: add
 # --resolve <api-route>:443:127.0.0.1)
 
-# tenant smoke — the smallest end-to-end workflow (the API's tenant
-# endpoints are POST/GET/DELETE /api/fulfillment/v1/tenants). Tenant
-# creation is administrator-only (the policy recognizes the realm's
-# admins group and service accounts such as osac-controller) — a §5.4
-# tenant-user token gets 403 here, so use the realm-admin user or an
-# osac-admin client-credentials token for this workflow:
-ADMIN_TOKEN=$(curl -s --cacert /root/kc-ca.pem \
-  --data-urlencode "client_id=admin-cli" \
-  --data-urlencode "username=<realm-admin-user>" \
-  --data-urlencode "password=<realm-admin-password>" \
-  --data-urlencode "grant_type=password" \
+# Use the osac-admin client secret you chose in §5.3 for tenant administration.
+ADMIN_TOKEN=$(curl --fail-with-body --silent --show-error --cacert /root/kc-ca.pem \
+  --data-urlencode 'client_id=osac-admin' \
+  --data-urlencode 'client_secret@<path-to-client-secret-file>' \
+  --data-urlencode 'grant_type=client_credentials' \
   https://<kc-host>:8443/realms/osac/protocol/openid-connect/token \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 NAME=smoke-$RANDOM

@@ -7,7 +7,8 @@ and configure the necessary mappings and authorization rules.
 > The Keycloak setup requires:
 >
 > - A valid OAuth issuer URL
-> - User JWTs containing a username claim (`preferred_username` or `username`) and an `organization` claim
+> - User JWTs containing `sub` and a username (`preferred_username` or `username`),
+>   plus `organization` for tenant membership
 > - Tenant-scoped service-account client-credentials JWTs containing `client_id` and `osac_tenant` claims
 > - The ability to validate tokens using the issuer's public keys
 >
@@ -421,6 +422,11 @@ The fulfillment service maintains a single list of trusted token issuers, config
    in the `authn.trusted_token_issuers` field. Clients like `osac login` use this to auto-select
    which OAuth issuer to authenticate against, without requiring the user to specify one explicitly.
 
+Fulfillment uses the sole trusted issuer for human RoleBindings and first-time
+provider admin bootstrap. When the gRPC server trusts multiple issuers, set
+`--bootstrap-admin-issuer` to the Keycloak issuer in the trusted list to enable
+these paths. An existing User needs an explicit binding if bootstrap was skipped.
+
 ## User and Group Mapping
 
 The fulfillment service maps users and groups from Keycloak to its internal user
@@ -456,8 +462,8 @@ use the tenant of the resolved Fulfillment service account as the home tenant. T
 configures `client_id` and `osac_tenant` claims on each service-account client. OAuth client tokens
 without `osac_tenant` do not receive this fallback.
 
-JWT users without an `organization` claim will have an empty tenant list and **cannot create objects**
-(they can only view objects in the `shared` tenant).
+Ordinary users without an `organization` claim have shared read visibility only.
+Provider admins receive deployment-wide scope from their `system` binding.
 
 For non-admin Kubernetes service accounts, the namespace is used as the tenant and the short
 service account name as the user.
@@ -672,9 +678,9 @@ The authorization system enforces several additional constraints beyond role-bas
 - **Default Attribution:** Creator = User ID (resolved from username via `UserIDResolver`)
 - **Fallback:** If user doesn't exist in database, creator = username (for service accounts)
 - **System Attribution:** Private API uses `"system"` as creator for all objects
-- **JIT Provisioning:** Regular users are automatically provisioned on first
-  access in their home tenant. Provisioning is skipped for managed service accounts
-  and for subjects whose home tenant is unknown, `system`, or `shared`.
+- **JIT Provisioning:** Ordinary users are provisioned on first API access in
+  their home tenant. Provisioning skips managed service accounts and users with
+  an unknown or `shared` home tenant.
 
 Ordinary JIT creates a User after authorization of a unary request. Before authorization,
 the provider-admin bootstrap checks the verified broker identity and the `admins` group.
@@ -836,7 +842,6 @@ Access the Keycloak Admin Console and verify:
 - The `osac` realm exists
 - The `osac-cli` client is configured with the correct default scopes
 - Organizations are enabled
-- Realm roles (`tenant-admin`, `tenant-idp-manager`) exist
 
 ### 3. Verify Fulfillment Service Configuration
 
@@ -953,7 +958,7 @@ Test that authorization rules are working:
 
 - Verify the user has the correct authentication method
 - Check the authorization interceptor logs
-- Verify the subject name mapping in the authorization policy
+- Check the selected issuer, the User's tenant and broker identity, and the RoleBinding
 
 ### Certificate Issues
 
@@ -964,4 +969,4 @@ Test that authorization rules are working:
 ## Additional Resources
 
 - [Keycloak Documentation](https://www.keycloak.org/documentation)
-- [Service Chart README](charts/service/README.md)
+- [Service Chart README](../charts/service/README.md)

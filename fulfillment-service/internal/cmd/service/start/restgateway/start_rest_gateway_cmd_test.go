@@ -116,6 +116,7 @@ var sharedHandlers = []string{
 	"public/v1.RegisterStorageTiersHandler",
 	"public/v1.RegisterDocumentsHandler",
 	"public/v1.RegisterSelfSubjectAccessReviewsHandler",
+	"public/v1.RegisterModelsHandler",
 	"private/v1.RegisterCapabilitiesHandler",
 	"private/v1.RegisterProjectsHandler",
 	"private/v1.RegisterBillingAccountsHandler",
@@ -152,6 +153,7 @@ var sharedHandlers = []string{
 	"private/v1.RegisterQuotaLimitRequestsHandler",
 	"private/v1.RegisterQuotaUsageHandler",
 	"private/v1.RegisterQuotaDefaultLimitsHandler",
+	"private/v1.RegisterModelsHandler",
 }
 
 var _ = Describe("buildHandlerList", func() {

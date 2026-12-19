@@ -68,7 +68,9 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 		Status: v1alpha1.WorkloadClusterStatus{Conditions: []v1alpha1.WorkloadClusterCondition{{
 			Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
 			Message: "ManagedCluster is available.", LastTransitionTime: transition,
-		}}, ManagedClusterIdentity: "cluster-identity-1"},
+		}}, ManagedClusterIdentity: "cluster-identity-1", MaasSpoke: &v1alpha1.MaasSpokeObservation{
+			AIGridEnabled: true, AIGridRole: v1alpha1.AIGridRoleInference, Location: "west", Site: "site-a",
+		}},
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -88,9 +90,14 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, fulfillmentClient.update)
 	require.True(t, fulfillmentClient.update.GetLock(), "reject feedback if the registration changed after the read")
-	require.Equal(t, []string{"status.conditions", "status.managed_cluster_identity"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
+	require.Equal(t, []string{"status.conditions", "status.managed_cluster_identity", "status.maas_spoke"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
 	require.Equal(t, "ManagedClusterAvailable", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
 	require.Equal(t, "cluster-identity-1", fulfillmentClient.update.GetObject().GetStatus().GetManagedClusterIdentity())
+	maasSpoke := fulfillmentClient.update.GetObject().GetStatus().GetMaasSpoke()
+	require.True(t, maasSpoke.GetAiGridEnabled())
+	require.Equal(t, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, maasSpoke.GetAiGridRole())
+	require.Equal(t, "west", maasSpoke.GetLocation())
+	require.Equal(t, "site-a", maasSpoke.GetSite())
 	require.True(t, timestamppb.New(transition.Time).AsTime().Equal(
 		fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(),
 	))

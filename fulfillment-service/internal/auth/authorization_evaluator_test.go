@@ -1380,4 +1380,58 @@ var _ = Describe("Role authorization evaluator", func() {
 			}
 		})
 	})
+
+	Describe("Cloud Provider Admin MaaS catalog authorization", func() {
+		It("allows model management only to the Cloud Provider Admin role", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			makeUser := func(roles []any) *AuthContext {
+				return testRoleIdentity(&AuthContext{
+					Username:     "model-admin-test",
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}, roles)
+			}
+			evaluate := func(authContext *AuthContext, method string) bool {
+				GinkgoHelper()
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				return decision.Allowed
+			}
+			admin := makeUser([]any{"cloud-provider-admin"})
+			cloudProviderReader := makeUser([]any{"cloud-provider-reader"})
+			tenantRoles := map[string]*AuthContext{
+				"ordinary user": makeUser([]any{"user"}),
+				"tenant admin":  makeUser([]any{"tenant-admin"}),
+				"tenant reader": makeUser([]any{"tenant-reader"}),
+			}
+			reads := []string{
+				"/osac.public.v1.Models/Get",
+				"/osac.public.v1.Models/List",
+			}
+			mutations := []string{
+				"/osac.public.v1.Models/Create",
+				"/osac.public.v1.Models/Delete",
+				"/osac.public.v1.Models/Update",
+			}
+			methods := append(append([]string{"/osac.public.v1.Models/ListPlacementClusters"}, reads...), mutations...)
+
+			for _, method := range methods {
+				Expect(evaluate(admin, method)).To(BeTrue(), "cloud provider admin on %q", method)
+				for role, authContext := range tenantRoles {
+					Expect(evaluate(authContext, method)).To(BeFalse(), "%s on %q", role, method)
+				}
+			}
+			// The Cloud Provider Reader can read the catalog but not change it.
+			for _, method := range reads {
+				Expect(evaluate(cloudProviderReader, method)).To(BeTrue(), "cloud provider reader on %q", method)
+			}
+			for _, method := range mutations {
+				Expect(evaluate(cloudProviderReader, method)).To(BeFalse(), "cloud provider reader on %q", method)
+			}
+		})
+	})
 })

@@ -14,11 +14,14 @@ import (
 // prepareTopic run against a real broker in the servers suite; this pins only the
 // existing-topic branch.
 type retentionAdmin struct {
-	exists    bool
-	retention string
-	configErr error
-	created   []string
-	details   []*sarama.TopicDetail
+	exists         bool
+	retention      string
+	retentionBytes string
+	cleanupPolicy  string
+	omit           []string
+	configErr      error
+	created        []string
+	details        []*sarama.TopicDetail
 }
 
 func (a *retentionAdmin) DescribeTopics(topics []string) ([]*sarama.TopicMetadata, error) {
@@ -45,7 +48,30 @@ func (a *retentionAdmin) DescribeConfig(resource sarama.ConfigResource) ([]saram
 	if a.configErr != nil {
 		return nil, a.configErr
 	}
-	return []sarama.ConfigEntry{{Name: "retention.ms", Value: a.retention}}, nil
+	retentionBytes := a.retentionBytes
+	if retentionBytes == "" {
+		retentionBytes = "-1"
+	}
+	cleanupPolicy := a.cleanupPolicy
+	if cleanupPolicy == "" {
+		cleanupPolicy = "delete"
+	}
+	entries := []sarama.ConfigEntry{
+		{Name: "retention.ms", Value: a.retention},
+		{Name: "retention.bytes", Value: retentionBytes},
+		{Name: "cleanup.policy", Value: cleanupPolicy},
+	}
+	omitted := make(map[string]bool, len(a.omit))
+	for _, name := range a.omit {
+		omitted[name] = true
+	}
+	kept := entries[:0]
+	for _, entry := range entries {
+		if !omitted[entry.Name] {
+			kept = append(kept, entry)
+		}
+	}
+	return kept, nil
 }
 
 func TestPrepareTopicRejectsWrongRetentionOnExistingTopic(t *testing.T) {
@@ -70,6 +96,39 @@ func TestPrepareTopicAcceptsMatchingRetentionOnExistingTopic(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("matching retention must be accepted, got %v", err)
+	}
+}
+
+func TestPrepareTopicRejectsCompactedExistingTopic(t *testing.T) {
+	admin := &retentionAdmin{exists: true, retention: "-1", cleanupPolicy: "compact"}
+
+	publisher := &EventPublisher{logger: slog.Default(), kafkaTopicRetention: DefaultTopicRetention}
+	err := publisher.prepareTopic(context.Background(), admin, "osac.events.acme")
+
+	if err == nil || !strings.Contains(err.Error(), "cleanup.policy") {
+		t.Fatalf("expected a compacted topic to be refused, got %v", err)
+	}
+}
+
+func TestPrepareTopicRejectsExistingTopicWithRetentionBytesCap(t *testing.T) {
+	admin := &retentionAdmin{exists: true, retention: "-1", retentionBytes: "1073741824"}
+
+	publisher := &EventPublisher{logger: slog.Default(), kafkaTopicRetention: DefaultTopicRetention}
+	err := publisher.prepareTopic(context.Background(), admin, "osac.events.acme")
+
+	if err == nil || !strings.Contains(err.Error(), "retention.bytes") {
+		t.Fatalf("expected a size cap to be refused, got %v", err)
+	}
+}
+
+func TestPrepareTopicRejectsExistingTopicWithoutCleanupPolicy(t *testing.T) {
+	admin := &retentionAdmin{exists: true, retention: "-1", omit: []string{"cleanup.policy"}}
+
+	publisher := &EventPublisher{logger: slog.Default(), kafkaTopicRetention: DefaultTopicRetention}
+	err := publisher.prepareTopic(context.Background(), admin, "osac.events.acme")
+
+	if err == nil || !strings.Contains(err.Error(), "cleanup.policy") {
+		t.Fatalf("expected a topic without an explicit cleanup policy to be refused, got %v", err)
 	}
 }
 

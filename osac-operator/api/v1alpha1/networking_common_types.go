@@ -124,7 +124,26 @@ type NetworkManagerRef struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	AnsibleRole string `json:"ansibleRole"`
+
+	// VMGateway is the manager that serves the gateway of the manager's VM interfaces.
+	// +kubebuilder:validation:Optional
+	VMGateway VMServiceProvider `json:"vmGateway,omitempty"`
+
+	// VMDHCP is the manager that serves DHCP for the manager's VM interfaces.
+	// +kubebuilder:validation:Optional
+	VMDHCP VMServiceProvider `json:"vmDhcp,omitempty"`
 }
+
+// VMServiceProvider names the manager that serves a VM service.
+// +kubebuilder:validation:Enum=kubernetes;fabric
+type VMServiceProvider string
+
+const (
+	// VMServiceKubernetes is an OSAC Kubernetes Manager.
+	VMServiceKubernetes VMServiceProvider = "kubernetes"
+	// VMServiceFabric is the Fabric Manager.
+	VMServiceFabric VMServiceProvider = "fabric"
+)
 
 // NetworkManagers records the managers of a resource at create (contract §4.1).
 type NetworkManagers struct {
@@ -132,9 +151,14 @@ type NetworkManagers struct {
 	// +kubebuilder:validation:Optional
 	Fabric *NetworkManagerRef `json:"fabric,omitempty"`
 
-	// Kubernetes is the OSAC Kubernetes Manager; absent when none is selected.
+	// Kubernetes is the OSAC Kubernetes Manager of primary-role VirtualNetworks; absent when none is selected.
 	// +kubebuilder:validation:Optional
 	Kubernetes *NetworkManagerRef `json:"kubernetes,omitempty"`
+
+	// SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks; absent when none is
+	// selected.
+	// +kubebuilder:validation:Optional
+	SecondaryKubernetes *NetworkManagerRef `json:"secondaryKubernetes,omitempty"`
 }
 
 // NetworkType names the multi-tenancy technology of a network (contract §4.9).

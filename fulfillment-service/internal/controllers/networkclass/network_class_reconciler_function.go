@@ -270,8 +270,9 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 		return osacv1alpha1.NetworkClassSpec{}, err
 	}
 	spec := osacv1alpha1.NetworkClassSpec{
-		FabricManager: networkClass.GetFabricManager(),
-		K8sManager:    networkClass.GetK8SManager(),
+		FabricManager:       networkClass.GetFabricManager(),
+		K8sManager:          networkClass.GetK8SManager(),
+		SecondaryK8sManager: networkClass.GetSecondaryK8SManager(),
 		Defaults: osacv1alpha1.NetworkClassDefaults{
 			VirtualNetworkIPv4CIDR: defaults.GetVirtualNetworkIpv4Cidr(),
 			SubnetIPv4CIDR:         defaults.GetSubnetIpv4Cidr(),

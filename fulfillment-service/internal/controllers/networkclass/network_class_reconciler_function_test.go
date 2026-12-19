@@ -460,6 +460,18 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.ExternalIPProtocolPorts).To(BeEmpty())
 	})
 
+	It("carries secondary_k8s_manager", func() {
+		networkClass := record()
+		networkClass.SetSecondaryK8SManager("openperouter_evpn")
+		spec, err := buildSpec(networkClass)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
+
+		withoutSecondary, err := buildSpec(record())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(withoutSecondary.SecondaryK8sManager).To(BeEmpty())
+	})
+
 	It("rejects a pair the CR cannot carry", func() {
 		_, err := buildSpec(record(privatev1.ExternalIPProtocolPort_builder{Port: 22}.Build()))
 		Expect(err).To(MatchError("unsupported ExternalIP protocol 'EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED'"))

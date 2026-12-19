@@ -121,6 +121,17 @@ var _ = Describe("Network classes server", func() {
 			Expect(ports[1].GetPort()).To(BeNumerically("==", 53))
 		})
 
+		It("stores secondary_k8s_manager", func() {
+			object := installerObject()
+			object.SetSecondaryK8SManager("openperouter_evpn")
+			created, err := create(object)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(created.GetSecondaryK8SManager()).To(Equal("openperouter_evpn"))
+			response, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: created.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSecondaryK8SManager()).To(Equal("openperouter_evpn"))
+		})
+
 		It("rejects status on create", func() {
 			object := installerObject()
 			object.SetStatus(privatev1.NetworkClassStatus_builder{
@@ -143,6 +154,8 @@ var _ = Describe("Network classes server", func() {
 				"fabric_manager"),
 			Entry("empty Kubernetes manager", func(o *privatev1.NetworkClass) { o.SetK8SManager("") },
 				"k8s_manager"),
+			Entry("empty secondary Kubernetes manager",
+				func(o *privatev1.NetworkClass) { o.SetSecondaryK8SManager("") }, "secondary_k8s_manager"),
 			Entry("missing defaults", func(o *privatev1.NetworkClass) { o.GetSpec().ClearDefaults() },
 				"spec.defaults"),
 			Entry("missing address plan", func(o *privatev1.NetworkClass) { o.GetSpec().ClearAddressPlan() },
@@ -247,7 +260,9 @@ var _ = Describe("Network classes server", func() {
 
 		BeforeEach(func() {
 			var err error
-			object, err = create(installerObject())
+			installer := installerObject()
+			installer.SetSecondaryK8SManager("openperouter_evpn")
+			object, err = create(installer)
 			Expect(err).ToNot(HaveOccurred())
 		})
 
@@ -304,6 +319,30 @@ var _ = Describe("Network classes server", func() {
 			Expect(err.Error()).To(ContainSubstring("spec is immutable"))
 		})
 
+		It("rejects a secondary_k8s_manager change", func() {
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id:                  object.GetId(),
+					SecondaryK8SManager: new("other_manager"),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"secondary_k8s_manager"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("spec is immutable"))
+		})
+
+		It("rejects clearing secondary_k8s_manager", func() {
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id:                  object.GetId(),
+					SecondaryK8SManager: new(""),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"secondary_k8s_manager"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("spec is immutable"))
+		})
+
 		It("accepts the operator status fields", func() {
 			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
 				Object: privatev1.NetworkClass_builder{
@@ -319,6 +358,36 @@ var _ = Describe("Network classes server", func() {
 				}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("round-trips the secondary manager status", func() {
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id: object.GetId(),
+					Status: privatev1.NetworkClassStatus_builder{
+						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+						NetworkManagers: privatev1.NetworkManagers_builder{
+							Fabric: privatev1.NetworkManager_builder{Name: "netris", AnsibleRole: "osac.templates.netris"}.Build(),
+							Kubernetes: privatev1.NetworkManager_builder{
+								Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn",
+							}.Build(),
+							SecondaryKubernetes: privatev1.NetworkManager_builder{
+								Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"status.state", "status.network_managers",
+				}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			response, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: object.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			status := response.GetObject().GetStatus()
+			Expect(status.GetNetworkManagers().GetSecondaryKubernetes().GetName()).To(Equal("openperouter_evpn"))
+			Expect(status.GetNetworkManagers().GetSecondaryKubernetes().GetAnsibleRole()).
+				To(Equal("osac.templates.openperouter_evpn"))
 		})
 	})
 

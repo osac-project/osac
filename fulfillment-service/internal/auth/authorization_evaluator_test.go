@@ -1382,7 +1382,7 @@ var _ = Describe("Role authorization evaluator", func() {
 	})
 
 	Describe("Cloud Provider Admin MaaS catalog authorization", func() {
-		It("allows model management only to the Cloud Provider Admin role", func(ctx context.Context) {
+		It("allows model and subscription management only to the Cloud Provider Admin role", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -1411,11 +1411,16 @@ var _ = Describe("Role authorization evaluator", func() {
 			reads := []string{
 				"/osac.public.v1.Models/Get",
 				"/osac.public.v1.Models/List",
+				"/osac.public.v1.Subscriptions/Get",
+				"/osac.public.v1.Subscriptions/List",
 			}
 			mutations := []string{
 				"/osac.public.v1.Models/Create",
 				"/osac.public.v1.Models/Delete",
 				"/osac.public.v1.Models/Update",
+				"/osac.public.v1.Subscriptions/Create",
+				"/osac.public.v1.Subscriptions/Delete",
+				"/osac.public.v1.Subscriptions/Update",
 			}
 			methods := append(append([]string{"/osac.public.v1.Models/ListPlacementClusters"}, reads...), mutations...)
 
@@ -1425,7 +1430,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Expect(evaluate(authContext, method)).To(BeFalse(), "%s on %q", role, method)
 				}
 			}
-			// The Cloud Provider Reader can read the catalog but not change it.
+			// The Cloud Provider Reader can read models and subscriptions but not change them.
 			for _, method := range reads {
 				Expect(evaluate(cloudProviderReader, method)).To(BeTrue(), "cloud provider reader on %q", method)
 			}

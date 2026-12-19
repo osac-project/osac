@@ -55,6 +55,13 @@ const tenantBroadcast = makeBroadcast(
   'tenant-1',
   1_700_000_100n,
 );
+const foreignTenantBroadcast = makeBroadcast(
+  'notification-tenant-2',
+  NotificationScope.TENANT,
+  'Other tenant maintenance',
+  'tenant-2',
+  1_700_000_200n,
+);
 
 const renderPanel = (
   notifications: Notification[],
@@ -125,6 +132,30 @@ describe('BroadcastsPanel', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
 
+    await waitFor(() => expect(deleted).toHaveLength(1));
+    expect(deleted[0].id).toBe('notification-tenant');
+  });
+
+  it('does not show or offer dismissal of another tenant’s broadcast', async () => {
+    const user = userEvent.setup();
+    const deleted: NotificationsDeleteRequest[] = [];
+    renderPanel(
+      [tenantBroadcast, foreignTenantBroadcast],
+      'tenant-admin',
+      (request) => deleted.push(request),
+    );
+
+    expect(await screen.findByText('Tenant maintenance')).toBeInTheDocument();
+    expect(screen.queryByText('Other tenant maintenance')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Other tenant maintenance' }),
+    ).not.toBeInTheDocument();
+    expect(deleted).toHaveLength(0);
+    // Deleting the visible broadcast only affects this tenant's item.
+    await user.click(screen.getByRole('button', { name: 'Actions for Tenant maintenance' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(deleted).toHaveLength(1));
     expect(deleted[0].id).toBe('notification-tenant');
   });

@@ -41,7 +41,7 @@ interface BroadcastsPanelProps {
 
 const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
   const { t } = useTranslation();
-  const { role } = useSession();
+  const { role, tenantId } = useSession();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [sendOpen, setSendOpen] = useState(false);
@@ -53,6 +53,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
       : notificationsListFilter({
           kind: NotificationKind.ANNOUNCEMENT,
           scope: NotificationScope.TENANT,
+          tenant: tenantId,
         });
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,

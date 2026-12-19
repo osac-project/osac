@@ -313,7 +313,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 		fields := make([]any, 0, 10)
 		fields = append(fields, "hub", registration.Name, "searchNamespace", maasSearchNamespace, "service", maasSearchServiceName)
 		fields = append(fields, maaSSearchRouteConflictLogFields(routeErr)...)
-		ctrl.Log.Error(routeErr, "ACM Search Route lookup failed; preserving Search only with current credentials and trust", fields...)
+		ctrl.Log.Error(safeMaaSErrorForLog(routeErr), "ACM Search Route lookup failed; preserving Search only with current credentials and trust", fields...)
 		if current, ok := r.watchers[registration.Name]; ok {
 			// Keep the healthy core watch across a transient Route lookup failure.
 			// Rebuild Search trust from the current Hub credentials before reuse;
@@ -323,7 +323,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 			if searchEndpoint != "" {
 				searchClient, setupErr := newMaaSSearchClient(searchEndpoint, hubConfig)
 				if setupErr != nil {
-					ctrl.Log.Error(setupErr, "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
+					ctrl.Log.Error(safeMaaSErrorForLog(setupErr), "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
 					searchEndpoint = ""
 				} else {
 					search = searchClient
@@ -336,7 +336,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 	} else {
 		searchClient, err := newMaaSSearchClient(searchEndpoint, hubConfig)
 		if err != nil {
-			ctrl.Log.Error(err, "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
+			ctrl.Log.Error(safeMaaSErrorForLog(err), "MaaS GPU inventory is disabled because ACM Search setup failed", "hub", registration.Name)
 		} else if searchClient != nil {
 			search = searchClient
 		}
@@ -649,6 +649,19 @@ func readMaaSProvisioning(ctx context.Context, remote dynamic.Interface) (map[st
 		}
 	}
 	return provisioning, policy.GetResourceVersion(), nil
+}
+
+func safeMaaSErrorForLog(err error) error {
+	if reason := apierrors.ReasonForError(err); reason != "" {
+		return errors.New(string(reason))
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("request deadline exceeded")
+	}
+	if errors.Is(err, context.Canceled) {
+		return errors.New("request canceled")
+	}
+	return errors.New("remote request failed")
 }
 
 func maasWatcherCredentialsUnchanged(
@@ -1082,7 +1095,7 @@ func (r *MaaSWorkloadClusterReconciler) refreshMaaSProvisioning(
 	updated, observedResourceID, err := readMaaSProvisioning(policyCtx, remote)
 	cancel()
 	if err != nil {
-		ctrl.Log.Error(err, "read AI Grid ready Policy; provisioning status is unavailable", "hub", hub.Name)
+		ctrl.Log.Error(safeMaaSErrorForLog(err), "read AI Grid ready Policy; provisioning status is unavailable", "hub", hub.Name)
 		return provisioning, resourceID, time.Now().Add(maasProvisioningRetryDelay), true
 	}
 	return updated, observedResourceID, time.Now().Add(maasProvisioningRefreshInterval), false
@@ -1129,7 +1142,7 @@ func (r *MaaSWorkloadClusterReconciler) startMaaSProvisioningRefresh(
 		}
 		if err != nil {
 			inFlight.Store(false)
-			ctrl.Log.Error(err, "refresh registered spokes for MaaS provisioning", "hub", hub.Name)
+			ctrl.Log.Error(safeMaaSErrorForLog(err), "refresh registered spokes for MaaS provisioning", "hub", hub.Name)
 			queue.AddAfter(maasQueueKey{policyRefresh: true, policyRetry: true}, maasProvisioningRetryDelay)
 			queue.AddAfter(maasQueueKey{policyRefresh: true}, maasManagedClusterRefreshInterval(search))
 			return
@@ -1206,7 +1219,7 @@ func (r *MaaSWorkloadClusterReconciler) runMaaSGPUSearchQueue(
 			cancelCheck()
 			if checkErr != nil || !stillCurrent {
 				if checkErr != nil {
-					ctrl.Log.Error(checkErr, "could not verify GPU Search registration; retrying spoke reconciliation",
+					ctrl.Log.Error(safeMaaSErrorForLog(checkErr), "could not verify GPU Search registration; retrying spoke reconciliation",
 						"hub", hubID, "managedCluster", key.cluster)
 					retryUntil[key] = now().Add(maasProvisioningRetryDelay)
 					searchQueue.AddAfter(key, maasProvisioningRetryDelay)
@@ -1228,7 +1241,7 @@ func (r *MaaSWorkloadClusterReconciler) runMaaSGPUSearchQueue(
 			fields := make([]any, 0, 8)
 			fields = append(fields, "hub", hubID, "managedCluster", key.cluster)
 			fields = append(fields, maaSSearchRouteConflictLogFields(routeErr)...)
-			ctrl.Log.Error(err, "ACM GPU inventory query failed", fields...)
+			ctrl.Log.Error(safeMaaSErrorForLog(err), "ACM GPU inventory query failed", fields...)
 			retryAfter := maasProvisioningRetryDelay
 			if routeErr == nil && attempted {
 				if refreshAfter := search.RefreshAfter(key.cluster, key.identity); refreshAfter > 0 {

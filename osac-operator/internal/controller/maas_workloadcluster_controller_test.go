@@ -11,6 +11,7 @@ You may obtain a copy of the License at
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -29,9 +30,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/go-logr/zapr"
 	"github.com/google/cel-go/cel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -60,6 +64,7 @@ import (
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -2680,6 +2685,33 @@ func TestRefreshMaaSProvisioningTimeoutKeepsSnapshotAndRequestsRetry(t *testing.
 		require.Equal(t, snapshot, updated, "a failed optional read must retain the last provisioning values")
 		require.InDelta(t, maasProvisioningRetryDelay, time.Until(expiresAt), float64(time.Millisecond))
 	})
+}
+
+func TestMaaSProvisioningLogDoesNotExposeHubAPIHost(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := logf.Log
+	logger := zap.New(zapcore.NewCore(
+		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&logs), zapcore.ErrorLevel,
+	))
+	logf.SetLogger(zapr.NewLogger(logger))
+	t.Cleanup(func() {
+		logf.SetLogger(previousLogger)
+		_ = logger.Sync()
+	})
+
+	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("Get https://hub-api.internal:6443/apis/policy.open-cluster-management.io/v1: connection refused")
+	})
+	reconciler := &MaaSWorkloadClusterReconciler{}
+
+	_, _, _, retry := reconciler.refreshMaaSProvisioning(
+		t.Context(), &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub"}}, remote, nil, "", time.Time{},
+	)
+
+	require.True(t, retry)
+	require.NotContains(t, logs.String(), "hub-api.internal")
+	require.Contains(t, logs.String(), "remote request failed")
 }
 
 func TestManagedClusterProvisioningUsesNameKeyedPolicyAcrossIdentityChange(t *testing.T) {

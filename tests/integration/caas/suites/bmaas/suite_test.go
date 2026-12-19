@@ -68,6 +68,11 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 		ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID,
 	)
 
+	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
+		By("ensuring Netris has the BM provisioning V-Net used during attachment teardown")
+		fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
+	}
+
 	var (
 		owned             harness.Inventory
 		inventoryComplete bool

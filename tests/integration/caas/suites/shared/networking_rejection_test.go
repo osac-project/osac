@@ -37,7 +37,7 @@ var _ = Describe("Shared networking capability rejection", func() {
 			"the rejection scenario is specific to AgentlessNet capability coverage")
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
-		_ = fixtures.Tenant(ctx, tool)
+		tenantID := fixtures.Tenant(ctx, tool)
 
 		suffix := uuid.NewString()[:8]
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("reject-vn-%s", suffix), "10.211.0.0/16")
@@ -48,19 +48,21 @@ var _ = Describe("Shared networking capability rejection", func() {
 
 		By("attempting an east-west FabricDomain create against AgentlessNet")
 
-		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().UserConn()).Create(
-			ctx,
-			publicv1.FabricDomainsCreateRequest_builder{
-				Object: publicv1.FabricDomain_builder{
-					Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("reject-fd-%s", suffix)}.Build(),
-					Spec: publicv1.FabricDomainSpec_builder{
-						Type:           publicv1.FabricDomainType_FABRIC_DOMAIN_TYPE_ETHERNET_EW,
-						Servers:        []string{"server-missing.example.test"},
-						VirtualNetwork: network.GetId(),
-					}.Build(),
+		request := publicv1.FabricDomainsCreateRequest_builder{
+			Object: publicv1.FabricDomain_builder{
+				Metadata: publicv1.Metadata_builder{
+					Name:   fmt.Sprintf("reject-fd-%s", suffix),
+					Tenant: tenantID,
+				}.Build(),
+				Spec: publicv1.FabricDomainSpec_builder{
+					Type:           publicv1.FabricDomainType_FABRIC_DOMAIN_TYPE_ETHERNET_EW,
+					Servers:        []string{"server-missing.example.test"},
+					VirtualNetwork: network.GetId(),
 				}.Build(),
 			}.Build(),
-		)
+		}.Build()
+
+		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn()).Create(ctx, request)
 		Expect(createErr).To(HaveOccurred())
 		Expect(status.Code(createErr)).To(Equal(codes.InvalidArgument))
 		Expect(fixtures.MatchRejection(
@@ -68,14 +70,19 @@ var _ = Describe("Shared networking capability rejection", func() {
 			"east_west",
 		)).To(Succeed())
 
+		_, tenantErr := publicv1.NewFabricDomainsClient(tool.ExternalView().UserConn()).Create(ctx, request)
+		Expect(tenantErr).To(HaveOccurred())
+		Expect(status.Code(tenantErr)).To(Equal(codes.PermissionDenied))
+
 		fixtures.CaptureScenarioEvidence(
 			executions.ProfileName,
 			"shared-capability-rejection",
 			[]string{"create_fabric_domain"},
 			map[string]any{
-				"fabric":             executions.ExpectedFabric,
-				"rejection":          status.Code(createErr).String(),
-				"virtual_network_id": network.GetId(),
+				"fabric":               executions.ExpectedFabric,
+				"rejection":            status.Code(createErr).String(),
+				"tenant_authorization": status.Code(tenantErr).String(),
+				"virtual_network_id":   network.GetId(),
 			},
 			nil,
 		)

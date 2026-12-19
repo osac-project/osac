@@ -46,7 +46,11 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
+		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+		if executions.ExpectedFabric == "netris" {
+			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
+		}
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,

@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -49,8 +50,10 @@ var _ privatev1.ModelsServer = (*PrivateModelsServer)(nil)
 
 type PrivateModelsServer struct {
 	privatev1.UnimplementedModelsServer
-	generic          *GenericServer[*privatev1.Model]
-	workloadClusters modelcatalog.WorkloadClustersLister
+	generic               *GenericServer[*privatev1.Model]
+	subscriptionsServer   privatev1.SubscriptionsServer
+	subscriptionNamespace string
+	workloadClusters      modelcatalog.WorkloadClustersLister
 }
 
 // The descending Models list reads a mirrored ascending window, so it applies the default and maximum page sizes of
@@ -122,8 +125,9 @@ func (b *PrivateModelsServerBuilder) Build() (*PrivateModelsServer, error) {
 		return nil, err
 	}
 	return &PrivateModelsServer{
-		generic:          generic,
-		workloadClusters: b.workloadClusters,
+		generic:               generic,
+		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		workloadClusters:      b.workloadClusters,
 	}, nil
 }
 
@@ -440,11 +444,85 @@ func validatePrivateModelReplicaStrategy(spec *privatev1.ModelSpec) error {
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {
+	if s.subscriptionsServer != nil || request.GetResourceVersion() != 0 {
+		// Hold the model row lock while checking subscriptions and marking the
+		// model for deletion. Subscription create/update takes a shared lock on
+		// this same row while validating references.
+		model, err := s.getModelWithRowLock(ctx, request.GetId(), true)
+		if err != nil {
+			return nil, err
+		}
+		if request.GetResourceVersion() != 0 && model.GetMetadata().GetVersion() != request.GetResourceVersion() {
+			return nil, status.Error(codes.Aborted, "model has changed; fetch the latest version and retry")
+		}
+		if s.subscriptionsServer != nil {
+			if err := s.ensureModelNotSubscribed(ctx, request.GetId()); err != nil {
+				return nil, err
+			}
+		}
+	}
 	object, err := s.generic.deleteObject(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	return privatev1.ModelsDeleteResponse_builder{Object: object}.Build(), nil
+}
+
+// getModelForSubscriptionReference reads and share-locks a model row for the
+// duration of the caller's transaction. This prevents model deletion from
+// passing its subscription check while a new reference is being created.
+func (s *PrivateModelsServer) getModelForSubscriptionReference(ctx context.Context, id string) (*privatev1.Model, error) {
+	return s.getModelWithRowLock(ctx, id, false)
+}
+
+func (s *PrivateModelsServer) getModelWithRowLock(ctx context.Context, id string, exclusive bool) (*privatev1.Model, error) {
+	request := s.generic.dao.Get().SetId(id)
+	if exclusive {
+		request.SetLock(true)
+	} else {
+		request.SetShareLock(true)
+	}
+	response, err := request.Do(ctx)
+	if err != nil {
+		return nil, ConvertDAOErrorToGRPC(err, "get", id)
+	}
+	return response.GetObject(), nil
+}
+
+// SetSubscriptionsServer installs the private Subscription API used to protect
+// models that are still referenced by an entitlement. Registration completes
+// before the gRPC server begins serving requests.
+func (s *PrivateModelsServer) SetSubscriptionsServer(value privatev1.SubscriptionsServer) {
+	s.subscriptionsServer = value
+}
+
+func (s *PrivateModelsServer) ensureModelNotSubscribed(ctx context.Context, modelID string) (err error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		s.generic.logger.ErrorContext(ctx, "Failed to get transaction for Model reference check", "error", err)
+		return status.Error(codes.Internal, "failed to check Model references")
+	}
+	defer tx.ReportError(&err)
+
+	var subscriptionID string
+	err = tx.QueryRow(ctx, `
+		select coalesce((
+			select s.id from subscriptions s
+			where s.tenant = $3 and exists (
+				select 1 from jsonb_array_elements(coalesce(s.data #> '{spec,model_refs}', '[]'::jsonb)) as refs(ref)
+				where ref->>'name' = $1 and coalesce(ref->>'namespace', '') in ('', $2)
+			)
+			limit 1
+		), '')
+	`, modelID, s.subscriptionNamespace, auth.SharedTenant).Scan(&subscriptionID)
+	if err != nil {
+		s.generic.logger.ErrorContext(ctx, "Failed to check Subscription references for Model", "model", modelID, "error", err)
+		return status.Error(codes.Internal, "failed to check Model references")
+	}
+	if subscriptionID != "" {
+		return status.Errorf(codes.FailedPrecondition, "Model %q is referenced by Subscription %q", modelID, subscriptionID)
+	}
+	return nil
 }
 
 func (s *PrivateModelsServer) Signal(ctx context.Context, request *privatev1.ModelsSignalRequest) (*privatev1.ModelsSignalResponse, error) {

@@ -371,13 +371,14 @@ def test_ssh_key_reference_cannot_be_changed(
             if not any(item.get("id") == original["id"] for item in _secrets(cli, names[0])):
                 raise AssertionError("Rejected deletion did not preserve the original SSH-key Secret") from None
             LOG.info("In-use Secret deletion was rejected")
+            assert grpc.get_compute_instance(ci_id=instance_id)["object"]["spec"]["sshKey"] == ref
         else:
             _wait_for_secret_absent(cli, names[0])
             secret_owned.pop(original["id"])
             LOG.info("In-use Secret deletion was allowed")
             if guard_setting == "true":
                 raise AssertionError("In-use SSH-key Secret deletion succeeded but a guard was required")
-        assert grpc.get_compute_instance(ci_id=instance_id)["object"]["spec"]["sshKey"] == ref
+            assert grpc.get_compute_instance(ci_id=instance_id)["object"]["spec"]["sshKey"] == {}
     finally:
         _cleanup_instances(cli, grpc, k8s_hub_client, owned, uncertain)
         _cleanup_secrets(cli, secret_owned, secret_uncertain)

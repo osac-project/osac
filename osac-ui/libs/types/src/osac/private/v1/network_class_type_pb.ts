@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/network_class_type.proto.
  */
 export const file_osac_private_v1_network_class_type: GenFile = /*@__PURE__*/
-  fileDesc("Cihvc2FjL3ByaXZhdGUvdjEvbmV0d29ya19jbGFzc190eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEi+gIKDE5ldHdvcmtDbGFzcxIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRI5CgZzdGF0dXMYCCABKAsyIy5vc2FjLnByaXZhdGUudjEuTmV0d29ya0NsYXNzU3RhdHVzQgTiQQEDEh8KDmZhYnJpY19tYW5hZ2VyGAogASgJQge6SARyAhABEhgKC2s4c19tYW5hZ2VyGAsgASgJSACIAQESLwoEc3BlYxgMIAEoCzIhLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrQ2xhc3NTcGVjQg4KDF9rOHNfbWFuYWdlckoECAUQBkoECAYQB0oECAcQCEoECAkQClIXaW1wbGVtZW50YXRpb25fc3RyYXRlZ3lSC2NvbnN0cmFpbnRzUgxjYXBhYmlsaXRpZXNSCmlzX2RlZmF1bHQiogIKEE5ldHdvcmtDbGFzc1NwZWMSOgoIZGVmYXVsdHMYASABKAsyIC5vc2FjLnByaXZhdGUudjEuTmV0d29ya0RlZmF1bHRzQga6SAPIAQESUQoWZWFzdF93ZXN0X2NhcGFiaWxpdGllcxgFIAEoCzIxLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrQ2xhc3NFYXN0V2VzdENhcGFiaWxpdGllcxIyCgxhZGRyZXNzX3BsYW4YBiABKAsyHC5vc2FjLnByaXZhdGUudjEuQWRkcmVzc1BsYW5KBAgCEANKBAgDEARKBAgEEAVSFGRpc2FibGVfY2FwYWJpbGl0aWVzUhF2aXBfcHJlZml4X2xlbmd0aFIQZWFzdF93ZXN0X2NvbmZpZyKFAgoLQWRkcmVzc1BsYW4SKAoHb3ZlcmxheRgBIAEoAUIXukgUEhIZAAAAAAAA8D8pAAAAAAAAAAASJwoGZmFicmljGAIgASgBQhe6SBQSEhkAAAAAAADwPykAAAAAAAAAABInCgZsYl92aXAYAyABKAFCF7pIFBISGQAAAAAAAPA/KQAAAAAAAAAAOnq6SHcadQoQYWRkcmVzc19wbGFuX3N1bRIwb3ZlcmxheSwgZmFicmljIGFuZCBsYl92aXAgbXVzdCBzdW0gdG8gZXhhY3RseSAxGi90aGlzLm92ZXJsYXkgKyB0aGlzLmZhYnJpYyArIHRoaXMubGJfdmlwID09IDEuMCJHCiBOZXR3b3JrQ2xhc3NFYXN0V2VzdENhcGFiaWxpdGllcxIjChtzdXBwb3J0c19lYXN0X3dlc3RfZXRoZXJuZXQYASABKAgi5AMKD05ldHdvcmtEZWZhdWx0cxKMAQoZdmlydHVhbF9uZXR3b3JrX2lwdjRfY2lkchgBIAEoCUJpukhmugFjCg92YWxpZF9pcHY0X2NpZHISNm11c3QgYmUgdmFsaWQgSVB2NCBDSURSIG5vdGF0aW9uIChlLmcuLCAnMTAuMC4wLjAvMTYnKRoYdGhpcy5pc0lwUHJlZml4KDQsIHRydWUpEoMBChBzdWJuZXRfaXB2NF9jaWRyGAIgASgJQmm6SGa6AWMKD3ZhbGlkX2lwdjRfY2lkchI2bXVzdCBiZSB2YWxpZCBJUHY0IENJRFIgbm90YXRpb24gKGUuZy4sICcxMC4wLjEuMC8yNCcpGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSkSNAoNaW5ncmVzc19ydWxlcxgDIAMoCzIdLm9zYWMucHJpdmF0ZS52MS5TZWN1cml0eVJ1bGUSMwoMZWdyZXNzX3J1bGVzGAQgAygLMh0ub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5UnVsZUoECAUQBkoECAYQB0oECAcQCFIZdmlydHVhbF9uZXR3b3JrX2lwdjZfY2lkclIQc3VibmV0X2lwdjZfY2lkclISZW5hYmxlX25hdF9nYXRld2F5Iq4CChJOZXR3b3JrQ2xhc3NTdGF0dXMSMQoFc3RhdGUYASABKA4yIi5vc2FjLnByaXZhdGUudjEuTmV0d29ya0NsYXNzU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEgsKA2h1YhgDIAEoCRI6ChBuZXR3b3JrX21hbmFnZXJzGAYgASgLMiAub3NhYy5wcml2YXRlLnYxLk5ldHdvcmtNYW5hZ2VycxIUCgxuZXR3b3JrX3R5cGUYByABKAkSIAoTc2VjdXJpdHlfZ3JvdXBfaWNtcBgIIAEoCEgBiAEBQgoKCF9tZXNzYWdlQhYKFF9zZWN1cml0eV9ncm91cF9pY21wSgQIBBAFSgQIBRAGUg1tYW5hZ2VyX3N0YXRlUg9tYW5hZ2VyX21lc3NhZ2UiiwEKD05ldHdvcmtNYW5hZ2VycxIvCgZmYWJyaWMYASABKAsyHy5vc2FjLnByaXZhdGUudjEuTmV0d29ya01hbmFnZXISOAoKa3ViZXJuZXRlcxgCIAEoCzIfLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrTWFuYWdlckgAiAEBQg0KC19rdWJlcm5ldGVzIjQKDk5ldHdvcmtNYW5hZ2VyEgwKBG5hbWUYASABKAkSFAoMYW5zaWJsZV9yb2xlGAIgASgJKpgBChFOZXR3b3JrQ2xhc3NTdGF0ZRIjCh9ORVRXT1JLX0NMQVNTX1NUQVRFX1VOU1BFQ0lGSUVEEAASHwobTkVUV09SS19DTEFTU19TVEFURV9QRU5ESU5HEAESHQoZTkVUV09SS19DTEFTU19TVEFURV9SRUFEWRACEh4KGk5FVFdPUktfQ0xBU1NfU1RBVEVfRkFJTEVEEANCBoq1GAIIAWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_security_rule_type]);
+  fileDesc("Cihvc2FjL3ByaXZhdGUvdjEvbmV0d29ya19jbGFzc190eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEi+gIKDE5ldHdvcmtDbGFzcxIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRINCgV0aXRsZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRI5CgZzdGF0dXMYCCABKAsyIy5vc2FjLnByaXZhdGUudjEuTmV0d29ya0NsYXNzU3RhdHVzQgTiQQEDEh8KDmZhYnJpY19tYW5hZ2VyGAogASgJQge6SARyAhABEhgKC2s4c19tYW5hZ2VyGAsgASgJSACIAQESLwoEc3BlYxgMIAEoCzIhLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrQ2xhc3NTcGVjQg4KDF9rOHNfbWFuYWdlckoECAUQBkoECAYQB0oECAcQCEoECAkQClIXaW1wbGVtZW50YXRpb25fc3RyYXRlZ3lSC2NvbnN0cmFpbnRzUgxjYXBhYmlsaXRpZXNSCmlzX2RlZmF1bHQiogQKEE5ldHdvcmtDbGFzc1NwZWMSOgoIZGVmYXVsdHMYASABKAsyIC5vc2FjLnByaXZhdGUudjEuTmV0d29ya0RlZmF1bHRzQga6SAPIAQESUQoWZWFzdF93ZXN0X2NhcGFiaWxpdGllcxgFIAEoCzIxLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrQ2xhc3NFYXN0V2VzdENhcGFiaWxpdGllcxIyCgxhZGRyZXNzX3BsYW4YBiABKAsyHC5vc2FjLnByaXZhdGUudjEuQWRkcmVzc1BsYW4S/QEKGmV4dGVybmFsX2lwX3Byb3RvY29sX3BvcnRzGAcgAygLMicub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBQcm90b2NvbFBvcnRCrwHiQQEFukinAboBngEKIWV4dGVybmFsX2lwX3Byb3RvY29sX3BvcnRzX3VuaXF1ZRIicHJvdG9jb2wvcG9ydCBwYWlycyBtdXN0IGJlIHVuaXF1ZRpVdGhpcy5hbGwocCwgdGhpcy5maWx0ZXIocSwgcS5wcm90b2NvbCA9PSBwLnByb3RvY29sICYmIHEucG9ydCA9PSBwLnBvcnQpLnNpemUoKSA9PSAxKZIBAhBASgQIAhADSgQIAxAESgQIBBAFUhRkaXNhYmxlX2NhcGFiaWxpdGllc1IRdmlwX3ByZWZpeF9sZW5ndGhSEGVhc3Rfd2VzdF9jb25maWcifQoWRXh0ZXJuYWxJUFByb3RvY29sUG9ydBJICghwcm90b2NvbBgBIAEoDjIqLm9zYWMucHJpdmF0ZS52MS5FeHRlcm5hbElQU2VydmljZVByb3RvY29sQgq6SAeCAQQQASAAEhkKBHBvcnQYAiABKA1CC7pICCoGGP//AygBIoUCCgtBZGRyZXNzUGxhbhIoCgdvdmVybGF5GAEgASgBQhe6SBQSEhkAAAAAAADwPykAAAAAAAAAABInCgZmYWJyaWMYAiABKAFCF7pIFBISGQAAAAAAAPA/KQAAAAAAAAAAEicKBmxiX3ZpcBgDIAEoAUIXukgUEhIZAAAAAAAA8D8pAAAAAAAAAAA6erpIdxp1ChBhZGRyZXNzX3BsYW5fc3VtEjBvdmVybGF5LCBmYWJyaWMgYW5kIGxiX3ZpcCBtdXN0IHN1bSB0byBleGFjdGx5IDEaL3RoaXMub3ZlcmxheSArIHRoaXMuZmFicmljICsgdGhpcy5sYl92aXAgPT0gMS4wIkcKIE5ldHdvcmtDbGFzc0Vhc3RXZXN0Q2FwYWJpbGl0aWVzEiMKG3N1cHBvcnRzX2Vhc3Rfd2VzdF9ldGhlcm5ldBgBIAEoCCLkAwoPTmV0d29ya0RlZmF1bHRzEowBChl2aXJ0dWFsX25ldHdvcmtfaXB2NF9jaWRyGAEgASgJQmm6SGa6AWMKD3ZhbGlkX2lwdjRfY2lkchI2bXVzdCBiZSB2YWxpZCBJUHY0IENJRFIgbm90YXRpb24gKGUuZy4sICcxMC4wLjAuMC8xNicpGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSkSgwEKEHN1Ym5ldF9pcHY0X2NpZHIYAiABKAlCabpIZroBYwoPdmFsaWRfaXB2NF9jaWRyEjZtdXN0IGJlIHZhbGlkIElQdjQgQ0lEUiBub3RhdGlvbiAoZS5nLiwgJzEwLjAuMS4wLzI0JykaGHRoaXMuaXNJcFByZWZpeCg0LCB0cnVlKRI0Cg1pbmdyZXNzX3J1bGVzGAMgAygLMh0ub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5UnVsZRIzCgxlZ3Jlc3NfcnVsZXMYBCADKAsyHS5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlSdWxlSgQIBRAGSgQIBhAHSgQIBxAIUhl2aXJ0dWFsX25ldHdvcmtfaXB2Nl9jaWRyUhBzdWJuZXRfaXB2Nl9jaWRyUhJlbmFibGVfbmF0X2dhdGV3YXkirgIKEk5ldHdvcmtDbGFzc1N0YXR1cxIxCgVzdGF0ZRgBIAEoDjIiLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrQ2xhc3NTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESCwoDaHViGAMgASgJEjoKEG5ldHdvcmtfbWFuYWdlcnMYBiABKAsyIC5vc2FjLnByaXZhdGUudjEuTmV0d29ya01hbmFnZXJzEhQKDG5ldHdvcmtfdHlwZRgHIAEoCRIgChNzZWN1cml0eV9ncm91cF9pY21wGAggASgISAGIAQFCCgoIX21lc3NhZ2VCFgoUX3NlY3VyaXR5X2dyb3VwX2ljbXBKBAgEEAVKBAgFEAZSDW1hbmFnZXJfc3RhdGVSD21hbmFnZXJfbWVzc2FnZSKLAQoPTmV0d29ya01hbmFnZXJzEi8KBmZhYnJpYxgBIAEoCzIfLm9zYWMucHJpdmF0ZS52MS5OZXR3b3JrTWFuYWdlchI4CgprdWJlcm5ldGVzGAIgASgLMh8ub3NhYy5wcml2YXRlLnYxLk5ldHdvcmtNYW5hZ2VySACIAQFCDQoLX2t1YmVybmV0ZXMiNAoOTmV0d29ya01hbmFnZXISDAoEbmFtZRgBIAEoCRIUCgxhbnNpYmxlX3JvbGUYAiABKAkqlQEKGUV4dGVybmFsSVBTZXJ2aWNlUHJvdG9jb2wSLAooRVhURVJOQUxfSVBfU0VSVklDRV9QUk9UT0NPTF9VTlNQRUNJRklFRBAAEiQKIEVYVEVSTkFMX0lQX1NFUlZJQ0VfUFJPVE9DT0xfVENQEAESJAogRVhURVJOQUxfSVBfU0VSVklDRV9QUk9UT0NPTF9VRFAQAiqYAQoRTmV0d29ya0NsYXNzU3RhdGUSIwofTkVUV09SS19DTEFTU19TVEFURV9VTlNQRUNJRklFRBAAEh8KG05FVFdPUktfQ0xBU1NfU1RBVEVfUEVORElORxABEh0KGU5FVFdPUktfQ0xBU1NfU1RBVEVfUkVBRFkQAhIeChpORVRXT1JLX0NMQVNTX1NUQVRFX0ZBSUxFRBADQgaKtRgCCAFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_security_rule_type]);
 
 /**
  * The deployment's NetworkClass: which managers implement networking and the defaults new tenants get.
@@ -136,6 +136,17 @@ export type NetworkClassSpec = Message<"osac.private.v1.NetworkClassSpec"> & {
    * @generated from field: osac.private.v1.AddressPlan address_plan = 6;
    */
   addressPlan?: AddressPlan | undefined;
+
+  /**
+   * Inbound ExternalIP protocol/port pairs offered to tenant VMs by a Kubernetes-only installation. A Fabric-backed
+   * install carries none: its ExternalIP is an address mapping, not a port surface. At most 64 unique pairs; immutable.
+   * The field is optional so that a record written before it existed stays writable: the controller must clear its
+   * finalizer to delete it. A Kubernetes-only class needs at least one pair; the server enforces that when it accepts
+   * an empty fabric_manager (OSAC-7848).
+   *
+   * @generated from field: repeated osac.private.v1.ExternalIPProtocolPort external_ip_protocol_ports = 7;
+   */
+  externalIpProtocolPorts: ExternalIPProtocolPort[];
 };
 
 /**
@@ -144,6 +155,34 @@ export type NetworkClassSpec = Message<"osac.private.v1.NetworkClassSpec"> & {
  */
 export const NetworkClassSpecSchema: GenMessage<NetworkClassSpec> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_network_class_type, 1);
+
+/**
+ * One inbound ExternalIP protocol/port pair.
+ *
+ * @generated from message osac.private.v1.ExternalIPProtocolPort
+ */
+export type ExternalIPProtocolPort = Message<"osac.private.v1.ExternalIPProtocolPort"> & {
+  /**
+   * Protocol of the advertised Service port.
+   *
+   * @generated from field: osac.private.v1.ExternalIPServiceProtocol protocol = 1;
+   */
+  protocol: ExternalIPServiceProtocol;
+
+  /**
+   * Port number in the range 1..65535.
+   *
+   * @generated from field: uint32 port = 2;
+   */
+  port: number;
+};
+
+/**
+ * Describes the message osac.private.v1.ExternalIPProtocolPort.
+ * Use `create(ExternalIPProtocolPortSchema)` to create a new message.
+ */
+export const ExternalIPProtocolPortSchema: GenMessage<ExternalIPProtocolPort> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_network_class_type, 2);
 
 /**
  * Shares of each Subnet's address space. Each share is a multiple of 1/16 from 0 to 1, and the shares sum to 1.
@@ -178,7 +217,7 @@ export type AddressPlan = Message<"osac.private.v1.AddressPlan"> & {
  * Use `create(AddressPlanSchema)` to create a new message.
  */
 export const AddressPlanSchema: GenMessage<AddressPlan> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 2);
+  messageDesc(file_osac_private_v1_network_class_type, 3);
 
 /**
  * East-west capabilities of a deployment.
@@ -199,7 +238,7 @@ export type NetworkClassEastWestCapabilities = Message<"osac.private.v1.NetworkC
  * Use `create(NetworkClassEastWestCapabilitiesSchema)` to create a new message.
  */
 export const NetworkClassEastWestCapabilitiesSchema: GenMessage<NetworkClassEastWestCapabilities> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 3);
+  messageDesc(file_osac_private_v1_network_class_type, 4);
 
 /**
  * Default networking configuration used during tenant onboarding.
@@ -244,7 +283,7 @@ export type NetworkDefaults = Message<"osac.private.v1.NetworkDefaults"> & {
  * Use `create(NetworkDefaultsSchema)` to create a new message.
  */
 export const NetworkDefaultsSchema: GenMessage<NetworkDefaults> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 4);
+  messageDesc(file_osac_private_v1_network_class_type, 5);
 
 /**
  * Represents the current operational state of a NetworkClass.
@@ -302,7 +341,7 @@ export type NetworkClassStatus = Message<"osac.private.v1.NetworkClassStatus"> &
  * Use `create(NetworkClassStatusSchema)` to create a new message.
  */
 export const NetworkClassStatusSchema: GenMessage<NetworkClassStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 5);
+  messageDesc(file_osac_private_v1_network_class_type, 6);
 
 /**
  * The managers of a NetworkClass as the operator resolved them from their registrations.
@@ -330,7 +369,7 @@ export type NetworkManagers = Message<"osac.private.v1.NetworkManagers"> & {
  * Use `create(NetworkManagersSchema)` to create a new message.
  */
 export const NetworkManagersSchema: GenMessage<NetworkManagers> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 6);
+  messageDesc(file_osac_private_v1_network_class_type, 7);
 
 /**
  * A registered network manager.
@@ -358,7 +397,35 @@ export type NetworkManager = Message<"osac.private.v1.NetworkManager"> & {
  * Use `create(NetworkManagerSchema)` to create a new message.
  */
 export const NetworkManagerSchema: GenMessage<NetworkManager> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_network_class_type, 7);
+  messageDesc(file_osac_private_v1_network_class_type, 8);
+
+/**
+ * Protocol of an inbound ExternalIP Service port.
+ *
+ * @generated from enum osac.private.v1.ExternalIPServiceProtocol
+ */
+export enum ExternalIPServiceProtocol {
+  /**
+   * @generated from enum value: EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED = 0;
+   */
+  EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: EXTERNAL_IP_SERVICE_PROTOCOL_TCP = 1;
+   */
+  EXTERNAL_IP_SERVICE_PROTOCOL_TCP = 1,
+
+  /**
+   * @generated from enum value: EXTERNAL_IP_SERVICE_PROTOCOL_UDP = 2;
+   */
+  EXTERNAL_IP_SERVICE_PROTOCOL_UDP = 2,
+}
+
+/**
+ * Describes the enum osac.private.v1.ExternalIPServiceProtocol.
+ */
+export const ExternalIPServiceProtocolSchema: GenEnum<ExternalIPServiceProtocol> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_network_class_type, 0);
 
 /**
  * Lifecycle states for NetworkClass resources.
@@ -399,5 +466,5 @@ export enum NetworkClassState {
  * Describes the enum osac.private.v1.NetworkClassState.
  */
 export const NetworkClassStateSchema: GenEnum<NetworkClassState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_network_class_type, 0);
+  enumDesc(file_osac_private_v1_network_class_type, 1);
 

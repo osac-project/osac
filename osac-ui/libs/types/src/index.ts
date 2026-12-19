@@ -107,3 +107,9 @@ export * from './osac/public/v1/quota_limit_request_type_pb.js';
 export * from './osac/public/v1/quota_limit_requests_service_pb.js';
 export * from './osac/public/v1/quota_usage_type_pb.js';
 export * from './osac/public/v1/quota_usage_service_pb.js';
+
+export * from './osac/public/v1/notifications_service_pb.js'
+export * from './osac/public/v1/notification_type_pb.js'
+export * from './osac/public/v1/notification_subscriptions_service_pb.js'
+export * from './osac/public/v1/notification_subscription_type_pb.js'
+export * from './osac/public/v1/notification_subscription_deliveries_service_pb.js'

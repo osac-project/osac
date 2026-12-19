@@ -1016,7 +1016,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 				NodeSet:            "compute",
 				Name:               name,
 				Kind:               "BareMetalInstance",
-				BareMetalInstance:  osacv1alpha1.BareMetalInstanceReference{Name: name, ID: resourceID},
+				Instance:           osacv1alpha1.WorkerInstanceReference{Name: name, ID: resourceID},
 				Phase:              "Failed",
 				AttemptCount:       attemptCount,
 				CreationTimestamp:  metav1.Now(),

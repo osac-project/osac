@@ -29,10 +29,10 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	}
 	// A reservation has not authorized a BMI Create. Confirm the slot is still
 	// the one this observation selected before releasing it.
-	if w.BareMetalInstance.ID == "" && w.BMICreateState == v1alpha1.WorkerBMICreateStateReserved {
+	if w.Instance.ID == "" && w.CreateState == v1alpha1.WorkerCreateStateReserved {
 		recorded := workerByName(co.Status.Workers, w.Name)
-		if recorded == nil || recorded.BMICreateState != v1alpha1.WorkerBMICreateStateReserved ||
-			recorded.BareMetalInstance != w.BareMetalInstance || w.BareMetalInstance.Name == "" {
+		if recorded == nil || recorded.CreateState != v1alpha1.WorkerCreateStateReserved ||
+			recorded.Instance != w.Instance || w.Instance.Name == "" {
 			return false, errWorkerObservationChanged
 		}
 		return true, nil
@@ -41,7 +41,7 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if err != nil {
 		return false, err
 	}
-	if w.BareMetalInstance.ID == "" {
+	if w.Instance.ID == "" {
 		return false, r.recoverCleanupBMI(ctx, co, tenant, w)
 	}
 	state, err := r.readCleanupBMI(ctx, co, tenant, *w)
@@ -83,14 +83,14 @@ func (r *Reconciler) cleanupWorker(ctx context.Context, co *v1alpha1.ClusterOrde
 	if bmiDeleting(state.bmi) {
 		return false, nil
 	}
-	return false, r.fulfillment.DeleteBareMetalInstance(ctx, w.BareMetalInstance.ID)
+	return false, r.fulfillment.DeleteBareMetalInstance(ctx, w.Instance.ID)
 }
 
 // ID-less reservations may hide an accepted Create with a lost response. Even
 // empty List is not proof of absence. Recover the exact owned name and persist
 // its ID at a separate boundary before making any external mutation.
 func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.ClusterOrder, tenant string, w *v1alpha1.WorkerStatus) error {
-	if w.BareMetalInstance.Name == "" {
+	if w.Instance.Name == "" {
 		return fmt.Errorf("worker %s has no recorded BMI name", w.Name)
 	}
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
@@ -98,7 +98,7 @@ func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.Cluster
 	if err != nil {
 		return err
 	}
-	bmi, err := indexWorkerBMIs(bmis).exactOwnedName(co, tenant, w.BareMetalInstance.Name)
+	bmi, err := indexWorkerBMIs(bmis).exactOwnedName(co, tenant, w.Instance.Name)
 	if err != nil {
 		return r.rejectWorkerIdentity(co, err.Error())
 	}
@@ -106,7 +106,7 @@ func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.Cluster
 		return fmt.Errorf("%w: worker %s BMI reservation absence is unconfirmed", errWorkerRecoveryPending, w.Name)
 	}
 	candidate := *w
-	candidate.BareMetalInstance.ID = bmi.GetId()
+	candidate.Instance.ID = bmi.GetId()
 	state, err := r.readCleanupBMI(ctx, co, tenant, candidate)
 	if err != nil {
 		return err
@@ -114,7 +114,7 @@ func (r *Reconciler) recoverCleanupBMI(ctx context.Context, co *v1alpha1.Cluster
 	if state.absent {
 		return fmt.Errorf("%w: worker %s BMI vanished during name recovery", errWorkerRecoveryPending, w.Name)
 	}
-	w.BareMetalInstance.ID = candidate.BareMetalInstance.ID
+	w.Instance.ID = candidate.Instance.ID
 	return nil
 }
 

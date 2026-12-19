@@ -494,9 +494,8 @@ type ClusterOrderStatus struct {
 	Workers []WorkerStatus `json:"workers,omitempty"`
 }
 
-// BareMetalInstanceReference identifies the fulfillment resource backing a worker.
-// Name is reserved before creation; ID is populated after creation succeeds.
-type BareMetalInstanceReference struct {
+// WorkerInstanceReference identifies the Fulfillment instance for a worker.
+type WorkerInstanceReference struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
@@ -526,9 +525,22 @@ type FulfillmentSecretReference struct {
 	ID string `json:"id"`
 }
 
+// WorkerKind identifies the kind of Fulfillment instance for a worker.
+// +kubebuilder:validation:Enum=BareMetalInstance;ComputeInstance
+type WorkerKind string
+
 const (
-	WorkerBMICreateStateReserved  = "Reserved"
-	WorkerBMICreateStateAttempted = "Attempted"
+	WorkerKindBareMetalInstance WorkerKind = "BareMetalInstance"
+	WorkerKindComputeInstance   WorkerKind = "ComputeInstance"
+)
+
+// WorkerCreateState describes creation before the instance ID is known.
+// +kubebuilder:validation:Enum=Reserved;Attempted
+type WorkerCreateState string
+
+const (
+	WorkerCreateStateReserved  WorkerCreateState = "Reserved"
+	WorkerCreateStateAttempted WorkerCreateState = "Attempted"
 )
 
 // WorkerStatus holds the lifecycle state of a single CaaS-managed worker resource.
@@ -538,9 +550,7 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:Required
 	NodeSet string `json:"nodeSet"`
 
-	// InstanceType is the BareMetalInstanceType (hardware profile) this worker was
-	// provisioned from. Exposed as the instance_type metric label; sourced from
-	// spec.nodeRequests[].bareMetal.instanceType.
+	// InstanceType is the instance type used for this worker.
 	// +kubebuilder:validation:Optional
 	InstanceType string `json:"instanceType,omitempty"`
 
@@ -550,31 +560,27 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 
-	// Kind of the backing resource (e.g. BareMetalInstance).
+	// Kind of Fulfillment instance for this worker.
 	// +kubebuilder:validation:Required
-	Kind string `json:"kind"`
+	Kind WorkerKind `json:"kind"`
 
-	// BareMetalInstance records the reserved name and fulfillment ID of the backing BMI.
-	// +kubebuilder:validation:Optional
-	BareMetalInstance BareMetalInstanceReference `json:"bareMetalInstance,omitempty"`
+	// Name and ID of the Fulfillment instance for this worker.
+	// +kubebuilder:validation:Required
+	Instance WorkerInstanceReference `json:"instance"`
 
-	// BMICreateState distinguishes a never-attempted reservation from a BMI Create
-	// that may have reached fulfillment. Reserved is initialized only for a new
-	// reservation or after confirmed incarnation cleanup. Attempted is persisted
-	// with optimistic locking before calling Create and retained on unknown outcomes.
-	// An omitted value is legacy/unknown and must not authorize cancellation.
-	// A recorded BMI ID takes precedence over this field.
+	// Creation state before the worker's instance ID is known.
+	// Reserved means the instance name is reserved for creation.
+	// Attempted means creation may have been requested, but the result is unknown.
+	// An omitted value means the creation state is unknown.
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Enum=Reserved;Attempted
-	BMICreateState string `json:"bmiCreateState,omitempty"`
+	CreateState WorkerCreateState `json:"createState,omitempty"`
 
 	// Phase of the worker lifecycle.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Enum=Provisioning;WaitingForAgent;Binding;Ready;Failed;Unbinding;Deleting
 	Phase string `json:"phase"`
 
-	// Agent records the exact Assisted Agent incarnation selected for this BMI.
-	// The reconciler persists it before approval, binding, or NodePool labels.
+	// Agent identifies the Assisted Installer Agent for this worker.
 	// +kubebuilder:validation:Optional
 	Agent *WorkerAgentReference `json:"agent,omitempty"`
 
@@ -592,7 +598,7 @@ type WorkerStatus struct {
 	RetryCount int32 `json:"retryCount,omitempty"`
 
 	// AttemptStartedAt is the durable start of the current provisioning attempt.
-	// It is recorded before the first BMI Create and survives lost acknowledgements.
+	// It is recorded before the first instance Create and survives lost acknowledgements.
 	// AgentRegistrationTimeout uses RegistrationDeadline instead, because its clock
 	// starts only after the networking prerequisites have been observed. It bounds
 	// the prerequisites that never became observable.

@@ -60,14 +60,11 @@ type infraEnvEvidence struct {
 	err    error
 }
 
-// observeInfraEnvEvidence observes the cluster InfraEnv once per invocation and
-// records its UID so stale waiting workers are classified before a replacement
-// UID is acknowledged. It never resolves creation inputs: discovery ignition and
-// the disk image belong to the stage that needs them. A durable write made here
-// (creating the object, replacing stale Ready evidence, or persisting a
-// stale-worker classification) reports mutated=true and ends the invocation; a
-// missing creation prerequisite returns a wait, while an unknown lookup or
-// foreign object is held in evidence.err. Neither gates existing-worker work.
+// observeInfraEnvEvidence checks the ClusterOrder's InfraEnv. It creates a
+// missing InfraEnv when the pull secret and any configured SSH public key are
+// available. If the InfraEnv was replaced, it marks workers in WaitingForAgent
+// as Failed because their boot configuration came from the old InfraEnv. It
+// records the InfraEnv UID in the ClusterOrder annotation osac.openshift.io/infraenv-uid.
 func (r *Reconciler) observeInfraEnvEvidence(
 	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
 ) (infraEnvEvidence, ctrl.Result, bool, error) {

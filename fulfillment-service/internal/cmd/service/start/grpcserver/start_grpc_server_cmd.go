@@ -821,6 +821,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err := registerBillingResourceServers(ctx, grpcServer, c.logger, billingProvider); err != nil {
 		return err
 	}
+	if err := registerSpendStatusServers(ctx, grpcServer, c.logger, tenancyLogic, metricsRegisterer,
+		billingProvider); err != nil {
+		return err
+	}
 	// Create the catalog pricing inputs servers:
 	c.logger.InfoContext(ctx, "Creating catalog pricing inputs servers")
 	privateCatalogPricingInputsServer, err := servers.NewPrivateCatalogPricingInputsServer().

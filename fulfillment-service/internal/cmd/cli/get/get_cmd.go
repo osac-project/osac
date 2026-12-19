@@ -16,7 +16,6 @@ package get
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -26,10 +25,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/billingproviderstatus"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/externalippool"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/spendstatus"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/statusdisplay"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/storagetier"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/token"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -67,6 +67,7 @@ func Cmd() *cobra.Command {
 	}
 	result.AddCommand(billingproviderstatus.Cmd())
 	result.AddCommand(externalippool.Cmd())
+	result.AddCommand(spendstatus.Cmd())
 	result.AddCommand(storagetier.Cmd())
 	result.AddCommand(token.Cmd())
 	flags := result.Flags()
@@ -332,18 +333,8 @@ func (c *runnerContext) encodeObjects(objects []proto.Message) (result []any, er
 	return
 }
 
-func (c *runnerContext) encodeObject(object proto.Message) (result any, err error) {
-	wrapper, err := anypb.New(object)
-	if err != nil {
-		return
-	}
-	var data []byte
-	data, err = c.marshalOptions.Marshal(wrapper)
-	if err != nil {
-		return
-	}
-	err = json.Unmarshal(data, &result)
-	return
+func (c *runnerContext) encodeObject(object proto.Message) (any, error) {
+	return statusdisplay.EncodeObject(c.marshalOptions, object)
 }
 
 func completeObjectTypes(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

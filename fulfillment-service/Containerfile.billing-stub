@@ -1,0 +1,50 @@
+# Build context: mono-repo root (not fulfillment-service/ alone).
+# Invoke with: podman build -f fulfillment-service/Containerfile.billing-stub .
+FROM registry.access.redhat.com/ubi10/go-toolset:1.26.10-1793622842 AS builder
+
+ARG DEBUG=false
+
+# Copy go.work and all workspace go.mod/go.sum files for dependency caching.
+WORKDIR /opt/app-root/src
+COPY --chown=1001:1001 go.work ./
+COPY --chown=1001:1001 proto/go.mod proto/go.sum proto/
+COPY --chown=1001:1001 fulfillment-service/go.mod fulfillment-service/go.sum fulfillment-service/
+COPY --chown=1001:1001 bare-metal-fulfillment-operator/go.mod bare-metal-fulfillment-operator/go.sum bare-metal-fulfillment-operator/
+COPY --chown=1001:1001 osac-operator/go.mod osac-operator/go.sum osac-operator/
+COPY --chown=1001:1001 osac-operator/api/go.mod osac-operator/api/go.sum osac-operator/api/
+COPY --chown=1001:1001 osac-csi-driver/go.mod osac-csi-driver/go.sum osac-csi-driver/
+COPY --chown=1001:1001 osac-metering/schema/go.mod osac-metering/schema/go.sum osac-metering/schema/
+COPY --chown=1001:1001 osac-metering/metering-service/go.mod osac-metering/metering-service/go.sum osac-metering/metering-service/
+COPY --chown=1001:1001 osac-metering/adapters/go.mod osac-metering/adapters/go.sum osac-metering/adapters/
+COPY --chown=1001:1001 osac-ui/proxy/go.mod osac-ui/proxy/go.sum osac-ui/proxy/
+# See fulfillment-service/Containerfile for the Cachi2 note: hermetic Konflux builds source
+# /cachi2/cachi2.env; local builds fall back to the real network.
+RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
+  set -e; \
+  cd fulfillment-service; \
+  [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; \
+  GODEBUG=http2client=0 go mod download
+
+# Copy source for fulfillment-service and its workspace dependencies.
+COPY --chown=1001:1001 proto/ proto/
+COPY --chown=1001:1001 fulfillment-service/ fulfillment-service/
+COPY --chown=1001:1001 bare-metal-fulfillment-operator/ bare-metal-fulfillment-operator/
+COPY --chown=1001:1001 osac-operator/api/ osac-operator/api/
+
+WORKDIR /opt/app-root/src/fulfillment-service
+RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
+    --mount=type=cache,id=osac-go-build,target=/opt/app-root/src/.cache/go-build,uid=1001,gid=0 \
+  set -e; \
+  [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; \
+  gcflags=""; \
+  if [[ "${DEBUG}" == "true" ]]; then \
+    gcflags="all=-N -l"; \
+  fi; \
+  go build -gcflags="${gcflags}" ./cmd/billing-stub
+
+# Runtime — the deterministic billing stub alone, for lab and demo deployments that point the
+# real M360 billing adapter at scripted wallet states. Not deployed by any chart.
+FROM registry.access.redhat.com/ubi10-minimal:10.2-1793642335
+COPY --from=builder /opt/app-root/src/fulfillment-service/billing-stub /usr/local/bin
+USER 1001
+ENTRYPOINT ["billing-stub"]

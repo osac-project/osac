@@ -50,7 +50,7 @@ type rateCard struct {
 // FindServiceByName implements billing.Adapter.
 func (a *adapter) FindServiceByName(ctx context.Context, name string) (billing.ServiceRef, error) {
 	const op = "FindServiceByName"
-	services, err := getAllPages[service](ctx, a.client, op, "/services", url.Values{"q": {name}})
+	services, err := getAllPages[service](ctx, a.client.get, op, "/services", maxPageSize, url.Values{"q": {name}})
 	if err != nil {
 		return billing.ServiceRef{}, err
 	}
@@ -76,7 +76,7 @@ func (a *adapter) FindServiceByName(ctx context.Context, name string) (billing.S
 // ListPriceableAttributes implements billing.Adapter.
 func (a *adapter) ListPriceableAttributes(ctx context.Context, svc billing.ServiceRef) ([]billing.PriceableAttribute, error) {
 	const op = "ListPriceableAttributes"
-	items, err := getAllPages[priceableAttribute](ctx, a.client, op, "/services/"+url.PathEscape(svc.ID())+"/priceable-attributes", nil)
+	items, err := getAllPages[priceableAttribute](ctx, a.client.get, op, "/services/"+url.PathEscape(svc.ID())+"/priceable-attributes", maxPageSize, nil)
 	if err != nil {
 		return nil, notFoundOn404(op, err)
 	}

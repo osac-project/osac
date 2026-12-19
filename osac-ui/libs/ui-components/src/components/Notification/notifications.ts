@@ -23,8 +23,20 @@ import {
   useListResource,
   useUpdateResource,
 } from '../../api/use-resource';
+import type { UserRole } from '../../shellTypes';
 import { EXTERNAL_IPS_LIST_PATH } from '../ExternalIp/CreatePage/values';
 import { SUBNETS_LIST_PATH, virtualNetworkDetailsPath } from '../networking/subnet-list-utils';
+
+/**
+ * Route for a role's notification inbox. Roles without an inbox route must not
+ * see the masthead bell or a drawer that links nowhere.
+ */
+export const notificationsPathForRole = (role: UserRole | undefined): string | undefined => {
+  if (role === 'tenant-admin' || role === 'tenant-user') {
+    return '/notifications';
+  }
+  return undefined;
+};
 
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 

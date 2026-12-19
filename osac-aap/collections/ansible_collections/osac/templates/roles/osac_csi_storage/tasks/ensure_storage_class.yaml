@@ -46,9 +46,10 @@
   ansible.builtin.fail:
     msg: >-
       osac_csi_storage ensure_storage_class requires a guest-cluster admin_kubeconfig
-      (_remote_kubeconfig must be set).  The OSAC CSI meta-driver is only deployed to
-      CaaS tenant clusters, not to the hub cluster.  Remove the netapp, pure and osac-csi
-      providers from the storage tiers for this Tenant if VMaaS-only storage is intended.
+      (_remote_kubeconfig must be set). This entry point creates tenant CSI
+      StorageClasses on guest clusters; the hub deployment is owned by the
+      osac.service.csi_driver_install role, which the tenant storage-dispatch
+      playbooks run during tenant onboarding.
   when: _remote_kubeconfig is not defined or _remote_kubeconfig | length == 0
 
 - name: Validate tenant_name is a valid DNS label

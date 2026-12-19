@@ -280,6 +280,11 @@
               protocol: block
               provider: lvms
               backend_id: be-lvms-tcs-tenant
+          # Mirrors what osac-operator injects into every storage-dispatch job
+          # (from its OSAC_FULFILLMENT_ENDPOINT / OSAC_FULFILLMENT_ISSUER_URL):
+          # the playbook maps these to the role's fulfillment variables.
+          fulfillment_endpoint: "fulfillment-internal-api.osac.svc.cluster.local:8001"
+          fulfillment_issuer_url: "https://keycloak-keycloak.example.com/realms/osac"
           storage_backend_connections:
             be-tcs-tenant:
               endpoint: "127.0.0.1:18443"
@@ -317,6 +322,7 @@
         that:
           - "'csi_driver_install' in _override_log"
           - "'local-storage-class=False' in _override_log"
+          - "'fulfillment-configured=True' in _override_log"
           - >-
             'providers=' ~ (osac_job_vars.storage_tier_definitions | map(attribute='provider') | sort | list | to_json) in _override_log
         fail_msg: "csi_driver_install override did not fire (or fired with the wrong vars) for the Tenant dispatch"

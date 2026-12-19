@@ -35,6 +35,12 @@ operator:
     provider: "aap"
   vendorControllers:
     lvms: none
+  # Install the OSAC CSI driver on the hub during tenant onboarding: the
+  # storage controller passes csi_driver_install_enabled to the Tenant
+  # storage-dispatch AAP jobs, whose csi_driver_install role Helm-installs
+  # the csi-driver chart.
+  vmaasCsiDriverInstall:
+    enabled: true
   aap:
     insecureSkipVerify: "true"
     tokenSecret:

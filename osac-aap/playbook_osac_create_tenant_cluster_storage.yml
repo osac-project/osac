@@ -38,6 +38,20 @@
          | selectattr('provider', 'defined') | selectattr('provider', 'equalto', 'vast')
          | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'nfs')
          | map(attribute='name') | list }}
+    # Mapped once at play level: the fulfillment endpoint/issuer the operator
+    # injects into every storage-dispatch job. The role's fail-fast guard
+    # requires them together; the ClusterOrder path never reaches the role.
+    csi_driver_install_fulfillment_endpoint: "{{ osac_job_vars.fulfillment_endpoint | default('') }}"
+    csi_driver_install_fulfillment_issuer_url: "{{ osac_job_vars.fulfillment_issuer_url | default('') }}"
+    # The platform namespace holding the shared fulfillment credential Secret,
+    # injected by the operator from its own namespace. Defaults to osac.
+    csi_driver_install_fulfillment_credentials_namespace: "{{ osac_job_vars.fulfillment_credentials_namespace | default('osac') }}"
+    # The install target: the workload-cluster kubeconfig resolved by the
+    # pre_tasks above (Tenant remote-cluster path). Empty on SNO and on the
+    # ClusterOrder path — the role then targets the AAP execution
+    # environment's default context, the hub.
+    csi_driver_install_kubeconfig: "{{ _storage_target_kubeconfig | default('') }}"
+    csi_driver_install_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) | bool }}"
   pre_tasks:
     - name: Show resource metadata
       tags: [always]

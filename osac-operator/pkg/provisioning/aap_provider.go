@@ -41,6 +41,12 @@ type AAPProvider struct {
 	templatePrefix       string
 	fulfillmentEndpoint  string
 	fulfillmentIssuerURL string
+	// fulfillmentCredentialsNamespace is the platform namespace holding the
+	// shared fulfillment credential Secret. The CSI driver install role
+	// reads the Secret from there; the playbooks pass it through to the
+	// role so non-default platform namespaces work. Empty uses the role's
+	// own default ("osac").
+	fulfillmentCredentialsNamespace string
 	// scheme resolves the apiVersion and kind of a resource whose TypeMeta is
 	// empty. A nil scheme resolves the operator's own resource kinds.
 	scheme *runtime.Scheme
@@ -382,6 +388,9 @@ func (p *AAPProvider) extractExtraVars(ctx context.Context, resource client.Obje
 	jobVars := extraVars["osac_job_vars"].(map[string]any)
 	jobVars["fulfillment_endpoint"] = p.fulfillmentEndpoint
 	jobVars["fulfillment_issuer_url"] = p.fulfillmentIssuerURL
+	if p.fulfillmentCredentialsNamespace != "" {
+		jobVars["fulfillment_credentials_namespace"] = p.fulfillmentCredentialsNamespace
+	}
 	return extraVars, nil
 }
 

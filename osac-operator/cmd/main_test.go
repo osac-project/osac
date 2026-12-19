@@ -364,7 +364,13 @@ var _ = Describe("setupAddOnOperatorController", func() {
 
 var _ = Describe("CSI install configuration", func() {
 	BeforeEach(func() {
-		for _, variable := range []string{envCSIInstallEnabled, envCSIInstallProvisionTemplate, envAAPTemplatePrefix} {
+		variables := []string{
+			envCSIInstallEnabled,
+			envCSIInstallProvisionTemplate,
+			envAAPTemplatePrefix,
+			envVMaaSCSIDriverInstallEnabled,
+		}
+		for _, variable := range variables {
 			originalValue, wasSet := os.LookupEnv(variable)
 			DeferCleanup(func() {
 				if wasSet {
@@ -384,6 +390,15 @@ var _ = Describe("CSI install configuration", func() {
 	It("is enabled by OSAC_CSI_INSTALL_ENABLED", func() {
 		Expect(os.Setenv(envCSIInstallEnabled, "true")).To(Succeed())
 		Expect(csiInstallEnabled()).To(BeTrue())
+	})
+
+	It("is disabled by default for the tenant-dispatch CSI driver install gate", func() {
+		Expect(vmaasCSIDriverInstallEnabled()).To(BeFalse())
+	})
+
+	It("is enabled by OSAC_VMAAS_CSI_DRIVER_INSTALL_ENABLED", func() {
+		Expect(os.Setenv(envVMaaSCSIDriverInstallEnabled, "true")).To(Succeed())
+		Expect(vmaasCSIDriverInstallEnabled()).To(BeTrue())
 	})
 
 	It("derives the template from the AAP template prefix", func() {

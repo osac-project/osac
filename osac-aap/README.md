@@ -342,9 +342,14 @@ legacy storage path.
 
 This flag creates StorageClasses; it does not install the driver.
 `csi_driver_install_enabled` separately controls the AAP Helm installation and
-also defaults to `false`. The role installs the driver only when a supported
-provider (`vast`, `netapp`, or `pure`) is dispatched; an LVMS-only dispatch does
-not install it. The infrastructure LVMS settings are described in the
+also defaults to `false`. The operator passes it to the Tenant storage-dispatch
+jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles enable
+it). The role installs the driver for every provider it serves — `vast`,
+`netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
+core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
+the chart defaults, real fulfillment wiring (endpoint, issuer and the shared
+`osac-controller` credential Secret copied into `osac-csi`), and no vendor
+plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
 The selector does not migrate existing classes or volumes. If a same-name

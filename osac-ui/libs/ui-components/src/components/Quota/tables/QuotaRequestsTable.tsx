@@ -1,17 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Content,
   EmptyState,
   EmptyStateBody,
   Pagination,
+  Spinner,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
-import { type QuotaLimitRequest, QuotaLimitRequestState, QuotaLimitRequests } from '@osac/types';
-import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
+import {
+  QuotaDefaultLimits,
+  type QuotaLimitRequest,
+  QuotaLimitRequestState,
+  QuotaLimitRequests,
+  QuotaLimits,
+  QuotaUsage,
+} from '@osac/types';
+import {
+  useDeleteResource,
+  useGetResource,
+  useListAllResources,
+  useListResource,
+} from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { enabledQuotaLimitRequestsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -26,7 +39,14 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
 import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
-import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
+import {
+  describeQuotaDimension,
+  formatQuotaValue,
+  formatSignedQuotaValue,
+  quotaDomainLabel,
+} from '../utils/quotaDimensions';
+import { quotaLimitsFilter } from '../utils/quotaFilters';
+import { storedRequestDelta } from '../utils/requestDelta';
 
 interface QuotaRequestsTableProps {
   tenant?: string;
@@ -75,8 +95,83 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     offset: (page - 1) * PAGE_SIZE,
   });
   const deleteRequest = useDeleteResource(QuotaLimitRequests);
-
   const requests = data?.items ?? [];
+  const hasPendingRequests = requests.some(
+    (request) => request.status?.state === QuotaLimitRequestState.PENDING,
+  );
+
+  // Pending rows show from -> to, so they need the tenant's effective
+  // tenant-scope limit. Tenant admins can read the tenant's usage report (its
+  // per-dimension limit IS the effective limit); they cannot list
+  // QuotaDefaultLimits. The provider view spans tenants, so it merges the
+  // platform defaults with tenant-scope overrides itself, filtered server-side.
+  const providerMode = tenant === undefined || tenant === '';
+  const {
+    data: defaultsData,
+    isLoading: defaultsLoading,
+    error: defaultsError,
+  } = useListAllResources(QuotaDefaultLimits, undefined, {
+    enabled: providerMode && hasPendingRequests,
+  });
+  const {
+    data: limitsData,
+    isLoading: limitsLoading,
+    error: limitsError,
+  } = useListAllResources(QuotaLimits, quotaLimitsFilter('', ''), {
+    enabled: providerMode && hasPendingRequests,
+  });
+  const {
+    data: usageReply,
+    isLoading: usageLoading,
+    error: usageError,
+  } = useGetResource(
+    QuotaUsage,
+    { tenant: tenant ?? '' },
+    { enabled: !providerMode && hasPendingRequests },
+  );
+  const defaultByDimension = useMemo(
+    () =>
+      new Map(
+        (defaultsData?.items ?? []).map((item) => [
+          item.spec?.dimension ?? '',
+          item.spec?.value ?? 0n,
+        ]),
+      ),
+    [defaultsData?.items],
+  );
+  const overrideByTenantDimension = useMemo(
+    () =>
+      new Map(
+        (limitsData?.items ?? []).map((limit) => [
+          `${limit.metadata?.tenant ?? ''}/${limit.spec?.dimension ?? ''}`,
+          limit.spec?.value ?? 0n,
+        ]),
+      ),
+    [limitsData?.items],
+  );
+  const usageByDimension = useMemo(
+    () =>
+      new Map(
+        (usageReply?.report?.dimensions ?? []).map((dimension) => [
+          dimension.dimension,
+          dimension.limit,
+        ]),
+      ),
+    [usageReply?.report],
+  );
+  const effectiveLimit = (tenantName: string, dimension: string): bigint => {
+    if (!providerMode) {
+      return usageByDimension.get(dimension) ?? 0n;
+    }
+    return (
+      overrideByTenantDimension.get(`${tenantName}/${dimension}`) ??
+      defaultByDimension.get(dimension) ??
+      0n
+    );
+  };
+  const auxiliaryLoading = providerMode ? defaultsLoading || limitsLoading : usageLoading;
+  const auxiliaryError = providerMode ? (defaultsError ?? limitsError) : usageError;
+
   const total = data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
@@ -115,7 +210,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                   {tenant ? null : <Th>{t('Tenant')}</Th>}
                   <Th>{t('Dimension')}</Th>
                   <Th>{t('Service')}</Th>
-                  <Th>{t('Requested limit')}</Th>
+                  <Th>{t('Change')}</Th>
                   <Th>{t('Status')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -124,6 +219,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                 {requests.map((request) => {
                   const info = describeQuotaDimension(request.spec?.dimension ?? '');
                   const state = request.status?.state;
+                  const requested = request.spec?.requestedValue;
                   const actions: QuotaAction[] = [];
                   if (state === QuotaLimitRequestState.PENDING) {
                     if (canReview) {
@@ -167,10 +263,60 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         <QuotaDimensionName dimension={info.id} secondary="id" />
                       </Td>
                       <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
-                      <Td dataLabel={t('Requested limit')}>
-                        {request.spec?.requestedValue !== undefined
-                          ? `${request.spec.requestedValue.toString()} ${info.unit}`
-                          : '—'}
+                      <Td dataLabel={t('Change')}>
+                        {requested === undefined ? (
+                          '—'
+                        ) : state !== QuotaLimitRequestState.PENDING ? (
+                          formatQuotaValue(requested, info.unit)
+                        ) : auxiliaryLoading ? (
+                          <Stack>
+                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+                            <StackItem>
+                              <Spinner size="sm" aria-label={t('Loading current limit…')} />
+                            </StackItem>
+                          </Stack>
+                        ) : auxiliaryError ? (
+                          <Stack>
+                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+                            <StackItem>
+                              <Content component="small">
+                                {t('Failed to load the current limit')}
+                              </Content>
+                            </StackItem>
+                          </Stack>
+                        ) : (
+                          (() => {
+                            const current = effectiveLimit(request.metadata?.tenant ?? '', info.id);
+                            const liveDelta = requested - current;
+                            const originalDelta = storedRequestDelta(request);
+                            return (
+                              <Stack>
+                                <StackItem>
+                                  {t('{{current}} → {{next}}', {
+                                    current: formatQuotaValue(current, info.unit),
+                                    next: formatQuotaValue(requested, info.unit),
+                                  })}
+                                </StackItem>
+                                <StackItem>
+                                  <Content component="small">
+                                    {t('Change: {{delta}}', {
+                                      delta: formatSignedQuotaValue(liveDelta, info.unit),
+                                    })}
+                                  </Content>
+                                </StackItem>
+                                {originalDelta !== undefined ? (
+                                  <StackItem>
+                                    <Content component="small">
+                                      {t('Original request: {{delta}}', {
+                                        delta: formatSignedQuotaValue(originalDelta, info.unit),
+                                      })}
+                                    </Content>
+                                  </StackItem>
+                                ) : null}
+                              </Stack>
+                            );
+                          })()
+                        )}
                       </Td>
                       <Td dataLabel={t('Status')}>
                         <ResourceStatusLabel

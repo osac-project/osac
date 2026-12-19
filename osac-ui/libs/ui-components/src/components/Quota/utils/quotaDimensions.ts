@@ -398,3 +398,20 @@ export const quotaResourceName = (dimension: string, suffix = ''): string => {
 /** Largest value an int64 quota field accepts. */
 export const isQuotaValue = (value: string): boolean =>
   /^\d+$/.test(value) && BigInt(value) <= INT64_MAX;
+/** Formats a signed bigint delta with an explicit sign, e.g. +3 / -2. */
+export const signedQuotaDelta = (delta: bigint): string =>
+  delta >= 0n ? `+${delta.toString()}` : delta.toString();
+
+/** Returns the singular unit for a value of one, otherwise the supplied unit. */
+export const quotaUnitForValue = (value: bigint, unit: string): string => {
+  const absolute = value < 0n ? -value : value;
+  return absolute === 1n && unit.endsWith('s') ? unit.slice(0, -1) : unit;
+};
+
+/** Formats an absolute quota value with a unit that agrees with it. */
+export const formatQuotaValue = (value: bigint, unit: string): string =>
+  `${value.toString()} ${quotaUnitForValue(value, unit)}`;
+
+/** Formats a signed quota delta with an explicit sign and an agreeing unit. */
+export const formatSignedQuotaValue = (delta: bigint, unit: string): string =>
+  `${signedQuotaDelta(delta)} ${quotaUnitForValue(delta, unit)}`;

@@ -1,11 +1,17 @@
 import {
   Alert,
   Button,
+  Content,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
   ModalVariant,
+  Spinner,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
@@ -17,12 +23,17 @@ import {
   QuotaLimits,
   QuotaUsage,
 } from '@osac/types';
-import { useUpdateResource } from '@osac/ui-components/api/use-resource';
+import { useGetResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { describeQuotaDimension } from '../utils/quotaDimensions';
+import {
+  describeQuotaDimension,
+  formatQuotaValue,
+  formatSignedQuotaValue,
+} from '../utils/quotaDimensions';
+import { storedRequestDelta } from '../utils/requestDelta';
 
 const CONFIRM_TITLE_ID = 'quota-request-confirm-title';
 
@@ -38,8 +49,25 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
   const updateRequest = useUpdateResource(QuotaLimitRequests, {
     invalidate: [QuotaLimits, QuotaUsage],
   });
+  const tenant = request.metadata?.tenant ?? '';
+  const {
+    data: usageReply,
+    isLoading: usageLoading,
+    error: usageError,
+  } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
 
   const info = request.spec?.dimension ? describeQuotaDimension(request.spec.dimension) : undefined;
+  const requested = request.spec?.requestedValue;
+  const usageReady = usageReply !== undefined && !usageLoading && !usageError;
+  const current =
+    info && usageReady
+      ? ((usageReply.report?.dimensions ?? []).find((dimension) => dimension.dimension === info.id)
+          ?.limit ?? 0n)
+      : undefined;
+  const liveDelta =
+    requested === undefined || current === undefined ? undefined : requested - current;
+  const originalDelta = storedRequestDelta(request);
+  const usageUnavailable = !usageReady;
 
   const review = async () => {
     try {
@@ -68,11 +96,7 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
       aria-labelledby={CONFIRM_TITLE_ID}
     >
       <ModalHeader
-        title={
-          state === QuotaLimitRequestState.APPROVED
-            ? t('Approve quota request?')
-            : t('Deny quota request?')
-        }
+        title={t('Review quota change')}
         titleIconVariant={state === QuotaLimitRequestState.DENIED ? 'warning' : undefined}
         labelId={CONFIRM_TITLE_ID}
       />
@@ -81,12 +105,70 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
           {info ? (
             <>
               <StackItem>
-                {t('{{tenant}} asked for {{value}} {{unit}} of {{dimension}}.', {
-                  tenant: request.metadata?.tenant ?? '',
-                  value: request.spec?.requestedValue?.toString() ?? '0',
-                  unit: info.unit,
-                  dimension: info.label,
-                })}
+                <Content component="p">
+                  {t('{{tenant}} · {{dimension}}', {
+                    tenant,
+                    dimension: info.label,
+                  })}
+                </Content>
+              </StackItem>
+              {usageError ? (
+                <StackItem>
+                  <Alert variant="danger" isInline title={t('Failed to load the current limit')}>
+                    {getErrorMessage(usageError)}
+                  </Alert>
+                </StackItem>
+              ) : null}
+              <StackItem>
+                {usageLoading ? (
+                  <Spinner size="md" aria-label={t('Loading current limit…')} />
+                ) : requested === undefined ? (
+                  <Content component="p">
+                    {t('No requested value is stored for this request.')}
+                  </Content>
+                ) : current === undefined || liveDelta === undefined ? (
+                  <Content component="p">{t('Current limit unavailable')}</Content>
+                ) : (
+                  <Content component="p">
+                    <strong>
+                      {t('{{current}} → {{next}} ({{delta}})', {
+                        current: formatQuotaValue(current, info.unit),
+                        next: formatQuotaValue(requested, info.unit),
+                        delta: formatSignedQuotaValue(liveDelta, info.unit),
+                      })}
+                    </strong>
+                  </Content>
+                )}
+              </StackItem>
+              <StackItem>
+                <DescriptionList isHorizontal isCompact aria-label={t('Quota change')}>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Current limit')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {current === undefined ? '—' : formatQuotaValue(current, info.unit)}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Requested change')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {liveDelta === undefined ? '—' : formatSignedQuotaValue(liveDelta, info.unit)}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  {originalDelta !== undefined ? (
+                    <DescriptionListGroup>
+                      <DescriptionListTerm>{t('Original request')}</DescriptionListTerm>
+                      <DescriptionListDescription>
+                        {formatSignedQuotaValue(originalDelta, info.unit)}
+                      </DescriptionListDescription>
+                    </DescriptionListGroup>
+                  ) : null}
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Resulting limit')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {requested === undefined ? '—' : formatQuotaValue(requested, info.unit)}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                </DescriptionList>
               </StackItem>
               <StackItem>
                 {state === QuotaLimitRequestState.APPROVED
@@ -107,7 +189,11 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
       <ModalFooter>
         <Button
           variant={state === QuotaLimitRequestState.DENIED ? 'danger' : 'primary'}
-          isDisabled={updateRequest.isPending}
+          isDisabled={
+            updateRequest.isPending ||
+            (state === QuotaLimitRequestState.APPROVED &&
+              (usageUnavailable || requested === undefined))
+          }
           isLoading={updateRequest.isPending}
           onClick={() => void review()}
         >

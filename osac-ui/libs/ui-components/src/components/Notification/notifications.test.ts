@@ -131,10 +131,31 @@ describe('notificationsListFilter', () => {
 });
 
 describe('UNREAD_INBOX_FILTER', () => {
-  it('matches every unread kind except announcements', () => {
+  it('matches exactly the four inbox kinds and unread state', () => {
     expect(UNREAD_INBOX_FILTER).toBe(
-      `this.spec.kind != ${NotificationKind.ANNOUNCEMENT} && this.spec.state == ${NotificationState.UNREAD}`,
+      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}, ${NotificationKind.METER}, ${NotificationKind.BILLING}] && this.spec.state == ${NotificationState.UNREAD}`,
     );
+  });
+
+  it('excludes UNSPECIFIED and ANNOUNCEMENT from the unread inbox count', async () => {
+    const fixtures = {
+      notifications: [
+        makeNotification('unread-event', NotificationKind.EVENT, NotificationState.UNREAD),
+        makeNotification('unread-quota', NotificationKind.QUOTA, NotificationState.UNREAD),
+        makeNotification('unread-meter', NotificationKind.METER, NotificationState.UNREAD),
+        makeNotification('unread-billing', NotificationKind.BILLING, NotificationState.UNREAD),
+        makeNotification('unread-unspecified', NotificationKind.UNSPECIFIED, NotificationState.UNREAD),
+        makeNotification('unread-announcement', NotificationKind.ANNOUNCEMENT, NotificationState.UNREAD),
+        makeNotification('read-event', NotificationKind.EVENT, NotificationState.READ),
+      ],
+    };
+    const { result } = renderWithTransport(
+      () => useNotificationsList({ filter: UNREAD_INBOX_FILTER, limit: 1 }),
+      fixtures,
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.total).toBe(4);
   });
 
   it('covers every inbox kind and excludes announcements', () => {

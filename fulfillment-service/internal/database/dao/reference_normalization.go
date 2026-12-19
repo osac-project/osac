@@ -46,10 +46,11 @@ func normalizeReferenceSelectors(message protoreflect.Message) error {
 	})
 }
 
-// canonicalizeSharedTenantSelectors keeps the compatibility representation stable
-// in memory and in API responses. Older clients still use shared=true, while new
-// clients use tenant="shared"; marshalData strips shared before persistence.
-func canonicalizeSharedTenantSelectors(message protoreflect.Message) {
+// CanonicalizeSharedTenantSelectors updates full references in place to keep the compatibility
+// representation stable in API responses, including previews. Older clients use shared=true,
+// while new clients use tenant="shared"; marshalData strips shared before persistence.
+// This only changes the supplied message and performs no database operations.
+func CanonicalizeSharedTenantSelectors(message protoreflect.Message) {
 	_ = visitFullReferences(message, func(reference protoreflect.Message) error {
 		fields := reference.Descriptor().Fields()
 		tenantField := fields.ByName("tenant")

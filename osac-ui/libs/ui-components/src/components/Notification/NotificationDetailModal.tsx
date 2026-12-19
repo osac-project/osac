@@ -59,7 +59,7 @@ export const canDismissAnnouncement = (
     return role === 'admin';
   }
   if (scope === NotificationScope.TENANT) {
-    return role === 'admin' || role === 'tenant-admin';
+    return role === 'tenant-admin';
   }
   return false;
 };

@@ -13,6 +13,7 @@ import {
   type NotificationsDeleteRequest,
   type NotificationsUpdateRequest,
 } from '@osac/types';
+import type { UserRole } from '@osac/ui-components/shellTypes';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationDetailModal from './NotificationDetailModal';
@@ -58,9 +59,11 @@ const renderModal = (
   onClose = vi.fn(),
   onUpdate?: (request: NotificationsUpdateRequest) => void,
   onDelete?: (request: NotificationsDeleteRequest) => void,
+  role: UserRole = 'admin',
 ) =>
   render(
     <TestProviders
+      session={{ role }}
       transportOverrides={{
         onNotificationUpdate: (request) => {
           onUpdate?.(request);
@@ -161,6 +164,7 @@ describe('NotificationDetailModal', () => {
       vi.fn(),
       undefined,
       (request) => deletes.push(request),
+      'tenant-admin',
     );
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -176,5 +180,18 @@ describe('NotificationDetailModal', () => {
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0].id).toBe('notif-announcement-1');
+  });
+
+  it('does not let provider admins dismiss tenant-scope announcements', () => {
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+      ),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 });

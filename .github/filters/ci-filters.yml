@@ -299,6 +299,16 @@ code:
 ui:
   - '{osac-ui/**,.github/workflows/tests.yml,.github/ci-tests.yml,.github/workflows/osac-ui-generated-types.yaml,.github/workflows/osac-ui-lint.yaml,.github/workflows/osac-ui-typecheck.yaml}'
 
+# Gates osac-ui-e2e-container.yaml, the startup check of the UI E2E runner image. The image's Containerfile and build
+# context are under osac-ui/ alone, so a change outside these paths builds the same image; Markdown and docs are copied
+# into the image but cannot plausibly break the build or the startup check. The workflow file is folded into the
+# brace-alternation entry: as a second bare positive entry it would make the filter unsatisfiable under 'every' (no file
+# is both under osac-ui/** and the workflow file).
+ui-e2e-container:
+  - '{osac-ui/**,.github/workflows/osac-ui-e2e-container.yaml}'
+  - '!**/*.md'
+  - '!**/docs/**'
+
 helm-osac-operator:
   - '{osac-operator/api/**,osac-operator/charts/**,osac-operator/config/crd/bases/**,osac-operator/hack/sync-helm-crds.py,osac-operator/Makefile,.github/workflows/helm-lint.yaml}'
 helm-bare-metal-fulfillment-operator:

@@ -1,0 +1,81 @@
+---
+name: osac-ui E2E container
+
+# The startup check of the OSAC UI E2E runner image
+# (osac-ui/apps/e2e-tests/container). It builds the image from the commit under
+# test and starts it with its default command: the entrypoint runs
+# run-ui-e2e.sh, which prints its flow tags and options, and the container exits
+# 0. It runs no Playwright flow and needs no deployment, kubeconfig or
+# credentials, so it catches a broken image, entrypoint or runner script before
+# a flow job depends on them.
+#
+# ci.yml runs it for the `ui-e2e-container` filter of filters/ci-filters.yml and
+# counts it in the required `CI`. It holds no path logic and no concurrency group
+# of its own: ci.yml cancels the older run of a pull request.
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: osac-ui-e2e:ci
+
+jobs:
+  startup:
+    name: Startup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Rootful Podman: a hosted runner has no subordinate UID/GID ranges for
+      # its user, which a rootless overlay build and the image's own unprivileged
+      # user both need. The container still runs as its own user, not as root.
+      - name: Install Podman
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y podman
+          fi
+          sudo podman --version
+
+      # Build from a committed source archive, as the image's README requires:
+      # a working checkout can hold untracked secrets and other local files, and
+      # the build context holds osac-ui/ for the Containerfile's COPY.
+      - name: Build the runner image
+        run: |
+          set -euo pipefail
+          build_context="${RUNNER_TEMP}/osac-ui-e2e-build"
+          rm -rf -- "${build_context}"
+          mkdir -p -- "${build_context}"
+          git archive HEAD osac-ui | tar -x --same-permissions -C "${build_context}"
+          sudo podman build \
+            --retry 3 --retry-delay 5s \
+            -f "${build_context}/osac-ui/apps/e2e-tests/container/Containerfile" \
+            -t "${IMAGE}" \
+            "${build_context}"
+
+      # The image's default command is --help. A startup error, a missing
+      # runner script or a nonzero exit fails the step; the log stays in the
+      # run. The usage text proves the runner script answered instead of the
+      # entrypoint stopping early.
+      - name: Start the container
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/osac-ui-e2e-startup.log"
+          rc=0
+          sudo podman run --rm "${IMAGE}" 2>&1 | tee "${log}" || rc=$?
+          echo "Container exit code: ${rc}" >> "${GITHUB_STEP_SUMMARY}"
+          if (( rc != 0 )); then
+            echo "::error::The container exited ${rc}."
+            exit "${rc}"
+          fi
+          if ! grep -qF 'run-ui-e2e.sh [OPTIONS]' "${log}"; then
+            echo "::error::The container started but printed no runner usage text."
+            exit 1
+          fi

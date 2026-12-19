@@ -71,7 +71,8 @@ func finalizerBearingServices() []string {
 		services := file.Services()
 		for i := range services.Len() {
 			service := services.Get(i)
-			if service.Methods().ByName("Delete") == nil {
+			// Models are stored in the AI Grid Git catalog, not through GenericServer.
+			if service.Methods().ByName("Delete") == nil || string(service.FullName()) == privatev1.Models_ServiceDesc.ServiceName {
 				continue
 			}
 			update := service.Methods().ByName("Update")

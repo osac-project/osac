@@ -66,6 +66,7 @@ var kindsThatUseNothing = []string{
 	"FabricDomain",
 	"Hub",
 	"IdentityProvider",
+	"Model",
 	"NetworkClass",
 	"Notification",
 	"NotificationSubscription",

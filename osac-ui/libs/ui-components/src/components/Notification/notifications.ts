@@ -141,7 +141,7 @@ export const notificationsListFilter = (
 // By construction the predicate below is always defined, so the cast is safe.
 export const UNREAD_INBOX_FILTER: string = cel<Notification>((filter) =>
   filter.and(
-    filter.field('spec.kind').notEquals(NotificationKind.ANNOUNCEMENT),
+    filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
     filter.field('spec.state').equals(NotificationState.UNREAD),
   ),
 ) as CelFilter<Notification>;

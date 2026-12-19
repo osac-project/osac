@@ -36,6 +36,7 @@ import "osac/private/v1/fabric_domain_type.proto";
 import "osac/private/v1/hub_type.proto";
 import "osac/private/v1/identity_provider_type.proto";
 import "osac/private/v1/instance_type_type.proto";
+import "osac/private/v1/model_type.proto";
 import "osac/private/v1/nat_gateway_type.proto";
 import "osac/private/v1/network_class_type.proto";
 import "osac/private/v1/notification_subscription_type.proto";
@@ -129,6 +130,8 @@ message Event {
     NotificationSubscription notification_subscription = 47 [(cleanapi.field).private = true];
     NotificationSubscriptionDelivery notification_subscription_delivery = 48 [(cleanapi.field).private = true];
     WorkloadCluster workload_cluster = 50 [(cleanapi.field).private = true];
+    // Model affected by the event.
+    Model model = 51 [(cleanapi.field).private = true];
   }
 
   reserved 10;

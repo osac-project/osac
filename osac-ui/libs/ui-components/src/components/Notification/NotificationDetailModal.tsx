@@ -26,7 +26,10 @@ import {
 } from '@osac/types';
 import { NotificationScope } from '@osac/types';
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
-import { notificationResourcePath } from '@osac/ui-components/api/v1/notifications';
+import {
+  isInboxKind,
+  notificationResourcePath,
+} from '@osac/ui-components/components/Notification/notifications';
 import {
   severityPresentation,
   severityText,
@@ -42,7 +45,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import './NotificationDetailModal.css';
 
 export const canDismiss = (notification: Notification, role: UserRole): boolean => {
-  if (notification.spec?.kind === NotificationKind.EVENT) {
+  if (isInboxKind(notification.spec?.kind)) {
     return true;
   }
   return canDismissAnnouncement(role, notification.spec?.scope);
@@ -104,7 +107,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
   const kind = spec?.kind ?? NotificationKind.UNSPECIFIED;
   const presentation = severityPresentation[severity];
-  const isInbox = kind === NotificationKind.EVENT;
+  const isInbox = isInboxKind(kind);
   const isAnnouncement = kind === NotificationKind.ANNOUNCEMENT;
   const resourcePath = notificationResourcePath(spec?.object);
   const resourceKind = spec?.object?.object?.case;
@@ -249,7 +252,13 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
       {confirmDismiss ? (
         <DeleteResourceModal
           resourceName={spec?.title ?? notification.id}
-          label={t('Dismiss this notification? It will be removed from your inbox.')}
+          label={
+            isAnnouncement
+              ? t(
+                  'This deletes the announcement for everyone in its audience. This cannot be undone.',
+                )
+              : t('This removes the notification from your inbox.')
+          }
           errorLabel={t('Failed to dismiss the notification')}
           title={t('Dismiss notification?')}
           confirmLabel={t('Dismiss')}

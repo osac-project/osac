@@ -24,10 +24,10 @@ import {
 } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
-import QuotaActionsMenu, {
-  type QuotaAction,
-} from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import ResourceActionsMenu, {
+  type ResourceAction,
+} from '@osac/ui-components/components/Resource/ResourceActionsMenu';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -114,7 +114,8 @@ const NotificationSubscriptionsPanel = ({
   }, [lastPage, page]);
 
   const togglePaused = (subscription: NotificationSubscription) => {
-    const paused = !subscription.spec?.paused;
+    const isPaused = subscription.spec?.paused || subscription.status?.autoPaused;
+    const paused = !isPaused;
     updateSubscription.mutate(
       { object: { id: subscription.id, spec: { paused } }, updateMask: { paths: ['spec.paused'] } },
       {
@@ -187,7 +188,7 @@ const NotificationSubscriptionsPanel = ({
                 {subscriptions.map((subscription) => {
                   const target = subscription.spec?.channel?.target ?? '';
                   const filter = subscription.spec?.filter ?? '';
-                  const actions: QuotaAction[] = [
+                  const actions: ResourceAction[] = [
                     {
                       label: t('View deliveries'),
                       onClick: () => setDeliveriesFor(subscription),
@@ -200,7 +201,10 @@ const NotificationSubscriptionsPanel = ({
                         onClick: () => setEditing(subscription),
                       },
                       {
-                        label: subscription.spec?.paused ? t('Resume') : t('Pause'),
+                        label:
+                          subscription.spec?.paused || subscription.status?.autoPaused
+                            ? t('Resume')
+                            : t('Pause'),
                         isDisabled: updateSubscription.isPending,
                         onClick: () => togglePaused(subscription),
                       },
@@ -230,7 +234,7 @@ const NotificationSubscriptionsPanel = ({
                         {lastDeliveryLabel(subscription.status?.lastDeliveryStatus)}
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
+                        <ResourceActionsMenu
                           ariaLabel={t('Actions for {{name}}', {
                             name: subscription.metadata?.name ?? t('Notification rule'),
                           })}

@@ -21,17 +21,15 @@ const TenantNotificationsPage = () => {
   const { t } = useTranslation();
   const { role } = useSession();
   const [activeTab, setActiveTab] = useState<TenantNotificationsTabId>('inbox');
-  const readOnly = role === 'tenant-user';
+  const canManageRules = role === 'tenant-admin';
 
   return (
     <ListPage
       title={t('Notifications')}
       description={
-        role === 'tenant-admin'
+        canManageRules
           ? t('Inbox and webhook rules for this tenant.')
-          : t(
-              'Inbox and notification rules for your tenant. Rules can only be changed by a tenant administrator.',
-            )
+          : t('Notifications about your workloads and platform activity.')
       }
     >
       <Stack hasGutter>
@@ -50,11 +48,13 @@ const TenantNotificationsPage = () => {
               tabContentId="tenant-notifications-tab-content"
               title={<TabTitleText>{t('Inbox')}</TabTitleText>}
             />
-            <Tab
-              eventKey="rules"
-              tabContentId="tenant-notifications-tab-content"
-              title={<TabTitleText>{t('Rules')}</TabTitleText>}
-            />
+            {canManageRules ? (
+              <Tab
+                eventKey="rules"
+                tabContentId="tenant-notifications-tab-content"
+                title={<TabTitleText>{t('Rules')}</TabTitleText>}
+              />
+            ) : null}
           </Tabs>
         </StackItem>
         <StackItem>
@@ -66,9 +66,7 @@ const TenantNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {activeTab === 'rules' ? (
-                <NotificationSubscriptionsPanel readOnly={readOnly} />
-              ) : null}
+              {canManageRules && activeTab === 'rules' ? <NotificationSubscriptionsPanel /> : null}
             </TabContentBody>
           </TabContent>
         </StackItem>

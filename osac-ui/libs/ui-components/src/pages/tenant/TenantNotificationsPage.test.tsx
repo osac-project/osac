@@ -51,12 +51,11 @@ describe('TenantNotificationsPage', () => {
     expect(screen.getByTestId('subscriptions-panel')).toHaveAttribute('data-readonly', 'false');
   });
 
-  it('passes readOnly to the rules panel for tenant-user', async () => {
-    const user = userEvent.setup();
+  it('does not show the Rules tab to tenant users', () => {
     renderPage('tenant-user');
 
-    await user.click(screen.getByRole('tab', { name: 'Rules' }));
-
-    expect(screen.getByTestId('subscriptions-panel')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Rules' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions-panel')).not.toBeInTheDocument();
   });
 });

@@ -118,6 +118,52 @@ describe('VirtualNetworksListPage', () => {
     );
   });
 
+  it('shows the owning tenant for identically named networks and a fallback when absent', async () => {
+    localStorage.setItem(getViewTypePrefKey('virtual-networks'), 'list');
+    renderPage({
+      virtualNetworks: [
+        {
+          id: 'vn-tenant-a',
+          metadata: { name: 'default', tenant: 'tenant-a' },
+          spec: { ipv4Cidr: '10.2.0.0/16' },
+          status: { state: VirtualNetworkState.READY },
+        },
+        {
+          id: 'vn-tenant-b',
+          metadata: { name: 'default', tenant: 'tenant-b' },
+          spec: { ipv4Cidr: '10.3.0.0/16' },
+          status: { state: VirtualNetworkState.READY },
+        },
+        {
+          id: 'vn-no-tenant',
+          metadata: { name: 'legacy-network' },
+          spec: { ipv4Cidr: '10.4.0.0/16' },
+          status: { state: VirtualNetworkState.READY },
+        },
+      ] as VirtualNetwork[],
+    });
+
+    await screen.findAllByRole('link', { name: 'default' });
+    const table = screen.getByRole('grid');
+    const rows = within(table).getAllByRole('row');
+    const tenantARow = rows.find((row) =>
+      row.querySelector('a[href="/networking/virtual-networks/vn-tenant-a"]'),
+    );
+    const tenantBRow = rows.find((row) =>
+      row.querySelector('a[href="/networking/virtual-networks/vn-tenant-b"]'),
+    );
+    const missingTenantRow = rows.find((row) =>
+      within(row).queryByRole('link', { name: 'legacy-network' }),
+    );
+
+    expect(tenantARow).toBeDefined();
+    expect(tenantBRow).toBeDefined();
+    expect(missingTenantRow).toBeDefined();
+    expect(getTableCellByLabel(tenantARow as HTMLElement, 'Tenant')).toHaveTextContent('tenant-a');
+    expect(getTableCellByLabel(tenantBRow as HTMLElement, 'Tenant')).toHaveTextContent('tenant-b');
+    expect(getTableCellByLabel(missingTenantRow as HTMLElement, 'Tenant')).toHaveTextContent('—');
+  });
+
   it('offers only View details in the action menu', async () => {
     const { user } = renderPage();
     await screen.findByRole('link', { name: 'vn-prod' });

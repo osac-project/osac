@@ -2305,6 +2305,21 @@
             "access.token.claim": "true",
             "claim.name": "groups"
           }
+        },
+        {
+          "name": "upstream-groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "upstream_groups",
+            "claim.name": "upstream.groups",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "false"
+          }
         }
       ]
     },

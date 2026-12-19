@@ -70,6 +70,65 @@ var _ = Describe("Client conflict handling", func() {
 		server.Close()
 	})
 
+	Describe("CreateIdentityProvider", func() {
+		It("Keeps the provider linked when creating its groups mapper fails", func() {
+			// The tenant can find this provider only while it is linked to its organization.
+			var linked atomic.Bool
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`[{"id":"org-123","name":"tenant-1"}]`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(true)
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				if !linked.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`{"alias":"tenant-1-oidc","providerId":"oidc"}`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			// Fail the mapper request; a rollback would remove the provider from the organization.
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances/tenant-1-oidc/mappers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			mux.HandleFunc("DELETE /admin/realms/osac/identity-provider/instances/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(false)
+				w.WriteHeader(http.StatusNoContent)
+			})
+
+			// The caller receives the mapper error but can still verify ownership on retry.
+			_, err := client.CreateIdentityProvider(ctx, "tenant-1", &IdentityProvider{
+				Alias:       "tenant-1-oidc",
+				Type:        "oidc",
+				GroupsClaim: "groups",
+			})
+			var apiErr *apiclient.APIError
+			Expect(errors.As(err, &apiErr)).To(BeTrue())
+			Expect(apiErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+
+			provider, err := client.GetIdentityProvider(ctx, "tenant-1", "tenant-1-oidc")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(provider.Alias).To(Equal("tenant-1-oidc"))
+		})
+	})
+
 	Describe("CreateTenant", func() {
 		It("returns the existing tenant on 409 conflict", func() {
 			mux.HandleFunc("POST /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {

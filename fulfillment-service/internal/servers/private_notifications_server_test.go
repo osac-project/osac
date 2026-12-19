@@ -69,20 +69,29 @@ var _ = Describe("Private notifications server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		inboxObject := func(recipient, eventID string) *privatev1.Notification {
+		inboxObjectForKind := func(kind privatev1.NotificationKind, typeValue, recipient, eventID string) *privatev1.Notification {
 			return privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name: "inbox-" + recipient + "-" + eventID,
 				}.Build(),
 				Spec: privatev1.NotificationSpec_builder{
-					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+					Kind:        kind,
 					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-					Type:        "osac.notification.event.resource_created",
+					Type:        typeValue,
 					Source:      "osac-fulfillment",
 					RecipientId: recipient,
 					Title:       "Resource ready",
 				}.Build(),
 			}.Build()
+		}
+
+		inboxObject := func(recipient, eventID string) *privatev1.Notification {
+			return inboxObjectForKind(
+				privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+				"osac.notification.event.resource_created",
+				recipient,
+				eventID,
+			)
 		}
 
 		announcementObject := func(scope privatev1.NotificationScope, name string) *privatev1.Notification {
@@ -126,6 +135,36 @@ var _ = Describe("Private notifications server", func() {
 
 			_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: createdID}.Build())
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		})
+
+		DescribeTable("Creates inbox notifications for every event-driven kind",
+			func(kind privatev1.NotificationKind, typeValue string) {
+				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObjectForKind(kind, typeValue, "user-1", "evt-kind"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetKind()).To(Equal(kind))
+			},
+			Entry("event", privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+				"osac.notification.event.resource_created"),
+			Entry("quota", privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA,
+				"osac.notification.quota.warning"),
+			Entry("meter", privatev1.NotificationKind_NOTIFICATION_KIND_METER,
+				"osac.notification.meter.threshold"),
+			Entry("billing", privatev1.NotificationKind_NOTIFICATION_KIND_BILLING,
+				"osac.notification.billing.low_balance"),
+		)
+
+		It("Rejects a type segment that does not match the kind", func() {
+			_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: inboxObjectForKind(
+					privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA,
+					"osac.notification.event.resource_created",
+					"user-1",
+					"evt-mismatch",
+				),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		})
 
 		It("Updates only spec.state on inbox items", func() {

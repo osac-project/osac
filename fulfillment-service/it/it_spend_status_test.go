@@ -34,7 +34,7 @@ import (
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end: the answer
 // is UNKNOWN with a reason and never a synthesized balance. A funded or depleted answer needs a provider, and the
 // configured specs that stand one up live with the rest of the billing-configured fixtures.
-var _ = Describe("Spend status", Label("billing"), func() {
+var _ = Describe("Spend status", Label("area:metering", "billing"), func() {
 	// newTenant creates a tenant the read can address. The read takes a tenant name, not an id, so the generated
 	// name is returned.
 	newTenant := func(ctx context.Context) string {

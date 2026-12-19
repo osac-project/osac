@@ -237,6 +237,32 @@ func TestWorkloadClusterFeedbackPreservesVerifiedObservationOnIdentityFailure(t 
 	}
 }
 
+func TestWorkloadClusterFeedbackClearsUnboundObservationWhenPinningIdentity(t *testing.T) {
+	registration := testMaaSSpokeRegistration("registration-id", "")
+	registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
+		MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+			State: "READY", Role: "inference",
+			Gpus: privatev1.MaasGPUInventory_builder{Total: 2}.Build(),
+		}.Build()}.Build(),
+	}.Build())
+	projected := testProjectedSpokeForRegistration(t, registration, "identity-b")
+	projected.Generation = 3
+	projected.Status.ObservedGeneration = 3
+	projected.Status.Conditions = []v1alpha1.WorkloadClusterCondition{{
+		Type: managedClusterReconciledCondition, Status: metav1.ConditionUnknown,
+		Reason: "ManagedClusterIdentityUnavailable",
+	}}
+
+	require.NoError(t, syncWorkloadClusterStatus(t.Context(), projected, registration))
+
+	observed := registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
+	require.Equal(t, "identity-b", observed.GetIdentity())
+	require.Empty(t, observed.GetState(), "an unbound observation must not be associated with the newly pinned identity")
+	require.Empty(t, observed.GetRole())
+	require.Nil(t, observed.GetGpus())
+	require.Equal(t, "ManagedClusterIdentityUnavailable", registration.GetStatus().GetConditions()[0].GetReason())
+}
+
 func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterHubProbeFailure(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "identity-pinned")
 	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetState("READY")

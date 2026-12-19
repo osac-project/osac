@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -137,6 +136,7 @@ func syncWorkloadClusterStatus(
 	status := remote.GetStatus()
 	registeredIdentity := registeredManagedClusterIdentity(status)
 	currentDesiredObservation := object.Status.ObservedGeneration == object.Generation && workloadClusterMatchesRegistration(object, remote)
+	maasObservationAccepted := false
 	if len(object.Status.Conditions) > 0 {
 		conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
 		observedDesiredConditions := map[string]bool{}
@@ -179,35 +179,22 @@ func syncWorkloadClusterStatus(
 				if registeredIdentity == "" || identity == registeredIdentity {
 					spokeStatus := privateMaaSSpokeStatus(object.Status.MaaSSpokeStatus)
 					status.SetMaasSpokeStatus(spokeStatus)
+					maasObservationAccepted = true
 					if identity != "" && status.GetMaasSpokeStatus().GetManagedCluster().GetIdentity() == "" {
 						setRegisteredManagedClusterIdentity(status, identity)
 					}
 				}
 			}
-		} else if identity != "" && registeredIdentity == "" {
-			// Auto-discovered registrations carry their pinned identity before the
-			// first desired-state observation. Preserve any prior observed data while
-			// accepting only that identity from a stale-generation projection.
-			spokeStatus := status.GetMaasSpokeStatus()
-			if spokeStatus == nil {
-				spokeStatus = privatev1.MaasSpokeStatus_builder{}.Build()
-			} else {
-				spokeStatus = proto.Clone(spokeStatus).(*privatev1.MaasSpokeStatus)
-			}
-			managedClusterStatus := spokeStatus.GetManagedCluster()
-			if managedClusterStatus == nil {
-				managedClusterStatus = privatev1.MaasManagedClusterStatus_builder{}.Build()
-			} else {
-				managedClusterStatus = proto.Clone(managedClusterStatus).(*privatev1.MaasManagedClusterStatus)
-			}
-			managedClusterStatus.SetIdentity(identity)
-			spokeStatus.SetManagedCluster(managedClusterStatus)
-			status.SetMaasSpokeStatus(spokeStatus)
 		}
 	}
 	if identity != "" && registeredIdentity == "" {
-		// During an upgrade the legacy flat field can be the only copy of the
-		// identity pin until the MaaS observer rewrites the nested status.
+		// A legacy identity is already pinned; a first nested pin must not inherit
+		// unbound observations from a different ManagedCluster.
+		if !maasObservationAccepted && legacyManagedClusterIdentity(object.Status) != identity {
+			status.SetMaasSpokeStatus(privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+				Identity: identity,
+			}.Build()}.Build())
+		}
 		setRegisteredManagedClusterIdentity(status, identity)
 	}
 	return nil

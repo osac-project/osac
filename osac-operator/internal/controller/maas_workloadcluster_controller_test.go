@@ -2766,6 +2766,33 @@ func TestMaaSManagedClusterNotFoundInvalidatesSnapshotWithoutCachedPolicyRow(t *
 		"a confirmed absence invalidates an older Policy snapshot even when no row was cached")
 }
 
+func TestMaaSIdentityChangeInvalidatesInFlightPolicySnapshot(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-b"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	remote := maasSearchRemote(managedCluster)
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+	defer queue.ShutDown()
+	provisioning := map[string]string{"site-a": "Compliant"}
+	identities := map[string]maasProvisioningIdentity{"site-a": {identity: "identity-a"}}
+	policyResourceID := "policy-rv-1"
+	expiresAt := time.Now().Add(time.Hour)
+	var invalidationRevision atomic.Uint64
+	staleSnapshot := &maasProvisioningSnapshot{invalidationRevision: invalidationRevision.Load()}
+
+	err := reconciler.processMaaSSpokeQueueKey(
+		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
+		&invalidationRevision,
+	)
+
+	require.NoError(t, err)
+	require.EqualValues(t, 1, invalidationRevision.Load(), "observing a replacement identity invalidates older Policy snapshots")
+	require.False(t, staleSnapshot.currentForInvalidations(invalidationRevision.Load()),
+		"a Policy snapshot started before the identity replacement must not be applied afterward")
+	require.NotContains(t, provisioning, "site-a", "the replacement must not inherit the previous identity's Policy result")
+}
+
 func TestMaaSManagedClusterNotFoundClearsObservationAndKeepsIdentity(t *testing.T) {
 	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
 	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")

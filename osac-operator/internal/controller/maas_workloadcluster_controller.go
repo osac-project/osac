@@ -1348,7 +1348,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeWithSearch(
 		provisioning, identityChanged := managedClusterProvisioningForIdentity(
 			name, identity, provisioning, provisioningIdentities, policyResourceID,
 		)
-		return identityChanged, false, r.reconcileManagedClusterWithSearch(ctx, hub, remote, mc, true, provisioning, search, searchQueues...)
+		return identityChanged, identityChanged, r.reconcileManagedClusterWithSearch(ctx, hub, remote, mc, true, provisioning, search, searchQueues...)
 	case apierrors.IsForbidden(err):
 		return false, false, errors.Join(err, r.reportSpokeReadFailure(ctx, hub, name, time.Now(), maasSpokeUnreachableReason,
 			"MaaS credentials are not authorized to read the registered ACM ManagedCluster."))

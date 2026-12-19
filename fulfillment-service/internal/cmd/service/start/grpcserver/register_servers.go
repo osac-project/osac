@@ -127,6 +127,8 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 // same code path.
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
+	var privateModelsServer *servers.PrivateModelsServer
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -473,6 +475,21 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
+	}
+
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating private models server")
+		privateModelsServer, err = servers.NewPrivateModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private models server: %w", err)
+		}
+		privatev1.RegisterModelsServer(registrar, privateModelsServer)
 	}
 
 	hubSecretFetcher, err := servers.NewHubSecretFetcher().
@@ -1250,6 +1267,21 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private tenants server: %w", err)
 	}
 	privatev1.RegisterTenantsServer(registrar, privateTenantsServer)
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating public models server")
+		modelsServer, err := servers.NewModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			SetDelegate(privateModelsServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public models server: %w", err)
+		}
+		publicv1.RegisterModelsServer(registrar, modelsServer)
+	}
 
 	// Create the public identity providers server:
 	deps.Logger.InfoContext(ctx, "Creating public identity providers server")

@@ -530,7 +530,9 @@ var _ = Describe("typed finalizer updates", func() {
 					service := services.Get(i)
 					name := string(service.Name())
 					switch {
-					case service.Methods().ByName("Update") == nil || covered[name]:
+					// Models updates write to the AI Grid Git catalog and do not use
+					// Fulfillment's generic finalizer persistence path.
+					case service.Methods().ByName("Update") == nil || covered[name] || name == "Models":
 					case noPrivateDelete[name]:
 					case unimplemented[name] != nil:
 						Expect(status.Code(unimplemented[name]())).To(Equal(codes.Unimplemented),

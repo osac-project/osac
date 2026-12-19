@@ -203,7 +203,51 @@ message WorkloadClusterStatus {
   // First observed id.k8s.io cluster claim for an imported MaaS spoke. The observer keeps this identity stable across
   // replacement ManagedClusters that reuse the same name.
   string managed_cluster_identity = 2;
+  // AI Grid labels observed on a MaaS spoke's ACM ManagedCluster.
+  MaasSpokeObservation maas_spoke = 3;
+  // Latest AI Grid catalog Application observations reported by the MaaS Hub observer.
+  CatalogApplicationsObservation catalog_applications = 4;
 
+}
+
+// AI Grid attributes observed on the registered ACM ManagedCluster.
+message MaasSpokeObservation {
+  bool ai_grid_enabled = 1;
+  AIGridRole ai_grid_role = 2;
+  string location = 3;
+  string site = 4;
+}
+
+// A snapshot of catalog Application health reported by the MaaS Hub observer.
+message CatalogApplicationsObservation {
+  // Time when the Applications were observed.
+  google.protobuf.Timestamp observed_at = 1;
+  // Applications in the AI Grid catalog namespace.
+  repeated CatalogApplicationObservation applications = 2;
+}
+
+// The relevant sync and health state of one AI Grid resource Application.
+message CatalogApplicationObservation {
+  string name = 1;
+  string application_set = 2;
+  string cluster = 3;
+  string operation_phase = 4;
+  string operation_message = 5;
+  int64 retry_count = 6;
+  string operation_revision = 7;
+  string desired_revision = 8;
+  repeated CatalogResourceObservation resources = 9;
+}
+
+// Sync and health observation for one AI Grid resource in an Application.
+message CatalogResourceObservation {
+  string kind = 1;
+  string namespace = 2;
+  string name = 3;
+  string sync_status = 4;
+  string health_status = 5;
+  string health_message = 6;
+  bool requires_pruning = 7;
 }
 
 // Describes one aspect of WorkloadCluster status.

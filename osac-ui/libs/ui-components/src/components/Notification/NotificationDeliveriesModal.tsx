@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import {
   EmptyState,
   EmptyStateBody,
@@ -15,13 +14,14 @@ import {
   NotificationSubscriptionDeliveries,
   NotificationSubscriptionDeliveryState,
 } from '@osac/types';
-import { useListAllResources } from '@osac/ui-components/api/use-resource';
-import { subscriptionDeliveriesFilter } from '@osac/ui-components/api/v1/notifications';
+import { useListResource } from '@osac/ui-components/api/use-resource';
+import {
+  NEWEST_FIRST_ORDER,
+  subscriptionDeliveriesFilter,
+} from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
-
-import { sortNewestFirst } from './sort';
 
 const DELIVERY_LIMIT = 20;
 
@@ -55,15 +55,14 @@ const NotificationDeliveriesModal = ({
   const { t } = useTranslation();
   const name = subscription.metadata?.name ?? t('Notification rule');
 
-  const { data, isLoading, error } = useListAllResources(
-    NotificationSubscriptionDeliveries,
-    subscriptionDeliveriesFilter(subscription.id),
-  );
+  const { data, isLoading, error } = useListResource(NotificationSubscriptionDeliveries, {
+    filter: subscriptionDeliveriesFilter(subscription.id),
+    order: NEWEST_FIRST_ORDER,
+    limit: DELIVERY_LIMIT,
+    offset: 0,
+  });
 
-  const deliveries = useMemo(
-    () => sortNewestFirst(data?.items ?? []).slice(0, DELIVERY_LIMIT),
-    [data?.items],
-  );
+  const deliveries = data?.items ?? [];
 
   return (
     <Modal

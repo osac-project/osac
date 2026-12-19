@@ -39,6 +39,13 @@ export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.BILLING,
 ] as const;
 
+/** True for the event-driven kinds that appear in a user's inbox. */
+export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
+  kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);
+
+export const isInboxNotification = (notification: Pick<Notification, 'spec'>): boolean =>
+  isInboxKind(notification.spec?.kind);
+
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
   severity?: NotificationSeverity[];

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -30,10 +30,14 @@ import {
 } from '@osac/types';
 import {
   useDeleteResource,
-  useListAllResources,
+  useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import { notificationsListFilter } from '@osac/ui-components/api/v1/notifications';
+import {
+  NEWEST_FIRST_ORDER,
+  isInboxKind,
+  notificationsListFilter,
+} from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -42,10 +46,10 @@ import MultiSelectFilter, {
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
-import QuotaActionsMenu, {
-  type QuotaAction,
-} from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import ResourceActionsMenu, {
+  type ResourceAction,
+} from '@osac/ui-components/components/Resource/ResourceActionsMenu';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import {
   SEARCH_PARAM,
@@ -58,7 +62,6 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import NotificationDetailModal, { canDismiss } from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
-import { sortNewestFirst } from './sort';
 import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
 
 const PAGE_SIZE = 10;
@@ -90,16 +93,6 @@ const InboxTable = () => {
   const [page, setPage] = useState(1);
   const [detailTarget, setDetailTarget] = useState<Notification>();
   const [dismissTarget, setDismissTarget] = useState<Notification>();
-  const {
-    unreadCount,
-    unreadCountLoading,
-    isOpen: markAllOpen,
-    isPending: markAllPending,
-    error: markAllError,
-    open: openMarkAll,
-    close: closeMarkAll,
-    confirm: markAllAsRead,
-  } = useMarkAllAsRead();
 
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [severityParamFilter, toggleSeverityFilter, clearSeverityFilter] = useArrayPageFilter(
@@ -118,19 +111,30 @@ const InboxTable = () => {
     state: stateFilter,
     search: search || undefined,
   });
-  const { data, isLoading, isPlaceholderData, error } = useListAllResources(Notifications, filter);
+  const {
+    unreadCount,
+    unreadCountLoading,
+    isOpen: markAllOpen,
+    isPending: markAllPending,
+    error: markAllError,
+    open: openMarkAll,
+    close: closeMarkAll,
+    confirm: markAllAsRead,
+  } = useMarkAllAsRead(filter);
+  const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
+    filter,
+    order: NEWEST_FIRST_ORDER,
+    limit: PAGE_SIZE,
+    offset: (page - 1) * PAGE_SIZE,
+  });
   const unreadLoading = unreadCountLoading;
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
-  const rows = useMemo(() => sortNewestFirst(data?.items ?? []), [data?.items]);
-  const total = rows.length;
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
-  const pageItems = useMemo(
-    () => rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [rows, currentPage],
-  );
 
   useEffect(() => {
     setPage(1);
@@ -277,14 +281,14 @@ const InboxTable = () => {
                 </Tr>
               </Thead>
               <Tbody>
-                {pageItems.map((notification) => {
+                {rows.map((notification) => {
                   const spec = notification.spec;
-                  const isInbox = spec?.kind === NotificationKind.EVENT;
+                  const isInbox = isInboxKind(spec?.kind);
                   const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
                   const source =
                     spec?.source ||
                     (spec?.kind === NotificationKind.ANNOUNCEMENT ? t('Announcement') : undefined);
-                  const actions: QuotaAction[] = [];
+                  const actions: ResourceAction[] = [];
                   if (isInbox && spec?.state === NotificationState.UNREAD) {
                     actions.push({
                       label: t('Mark as read'),
@@ -346,7 +350,7 @@ const InboxTable = () => {
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
+                        <ResourceActionsMenu
                           ariaLabel={t('Actions for {{title}}', {
                             title: spec?.title ?? t('Notification'),
                           })}
@@ -382,7 +386,13 @@ const InboxTable = () => {
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
           title={t('Dismiss notification?')}
-          label={t('This removes the notification from your inbox.')}
+          label={
+            dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
+              ? t(
+                  'This deletes the announcement for everyone in its audience. This cannot be undone.',
+                )
+              : t('This removes the notification from your inbox.')
+          }
           errorLabel={t('Failed to dismiss the notification')}
           confirmLabel={t('Dismiss')}
           mutation={deleteResource}

@@ -16,7 +16,7 @@ import {
   useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import { UNREAD_INBOX_FILTER } from '@osac/ui-components/api/v1/notifications';
+import { UNREAD_INBOX_FILTER } from '@osac/ui-components/components/Notification/notifications';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -28,7 +28,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
  * semantics), so it must be detected explicitly instead of surfacing as a
  * green toast with an empty batch.
  */
-export const useMarkAllAsRead = () => {
+export const useMarkAllAsRead = (activeFilter?: string) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const [isPending, setIsPending] = useState(false);
@@ -36,13 +36,18 @@ export const useMarkAllAsRead = () => {
   const [error, setError] = useState<string>();
 
   const updateResource = useUpdateResource(Notifications);
-  const allUnreadQuery = useListAllResources(Notifications, UNREAD_INBOX_FILTER, {
+  // Mark only unread rows that match the active filter. Without a filter this
+  // is the whole inbox.
+  const unreadFilter = activeFilter
+    ? `(${activeFilter}) && (${UNREAD_INBOX_FILTER})`
+    : UNREAD_INBOX_FILTER;
+  const allUnreadQuery = useListAllResources(Notifications, unreadFilter, {
     enabled: false,
   });
   // Cheap server-side unread count for the dialog copy and the button's
   // disabled state; the fan-out uses the full list from allUnreadQuery.
   const unreadCountQuery = useListResource(Notifications, {
-    filter: UNREAD_INBOX_FILTER,
+    filter: unreadFilter,
     limit: 1,
   });
   const unreadCount = unreadCountQuery.data?.total ?? 0;

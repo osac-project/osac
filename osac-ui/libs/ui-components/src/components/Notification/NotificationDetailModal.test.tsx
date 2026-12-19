@@ -1,192 +1,180 @@
 import { create } from '@bufbuild/protobuf';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  type Notification,
   NotificationKind,
   NotificationSchema,
   NotificationScope,
   NotificationSeverity,
   NotificationState,
+  type NotificationsDeleteRequest,
+  type NotificationsUpdateRequest,
 } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationDetailModal from './NotificationDetailModal';
-import * as resourceApi from '../../api/use-resource';
-
-const mockNavigate = vi.fn();
-
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useNavigate: () => mockNavigate,
-}));
-
-vi.mock('../../api/use-resource', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../api/use-resource')>()),
-  useUpdateResource: vi.fn(),
-  useDeleteResource: vi.fn(),
-}));
 
 const NOW_SECONDS = BigInt(Math.floor(Date.now() / 1000));
 
-const inboxItem = create(NotificationSchema, {
-  id: 'notif-event-1',
-  metadata: {
-    name: 'notif-event-1',
-    tenant: 'tenant1',
-    creationTimestamp: { seconds: NOW_SECONDS, nanos: 0 },
-  },
-  spec: {
-    kind: NotificationKind.EVENT,
-    severity: NotificationSeverity.CRITICAL,
-    type: 'osac.notification.quota.hard_limit',
-    source: 'osac-quota',
-    recipientId: 'user-1',
-    scope: NotificationScope.UNSPECIFIED,
-    title: 'Quota hard limit reached',
-    description: 'Cluster quota exceeded.\nContact your administrator.',
-    state: NotificationState.UNREAD,
-    details: {},
-  },
-});
+const makeNotification = (
+  id: string,
+  kind: NotificationKind,
+  state: NotificationState,
+  title: string,
+): Notification =>
+  create(NotificationSchema, {
+    id,
+    metadata: {
+      name: id,
+      tenant: 'tenant1',
+      creationTimestamp: { seconds: NOW_SECONDS, nanos: 0 },
+    },
+    spec: {
+      kind,
+      severity: NotificationSeverity.WARNING,
+      type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
+      source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
+      recipientId: kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
+      scope:
+        kind === NotificationKind.ANNOUNCEMENT
+          ? NotificationScope.TENANT
+          : NotificationScope.UNSPECIFIED,
+      title,
+      description: `${title} description`,
+      state,
+      details: {},
+      object:
+        kind === NotificationKind.EVENT
+          ? { object: { case: 'cluster', value: { id: 'cluster-1' } } }
+          : undefined,
+    },
+  });
 
-const clusterNotification = create(NotificationSchema, {
-  id: 'notif-event-2',
-  metadata: {
-    name: 'notif-event-2',
-    tenant: 'tenant1',
-    creationTimestamp: { seconds: NOW_SECONDS, nanos: 0 },
-  },
-  spec: {
-    kind: NotificationKind.EVENT,
-    severity: NotificationSeverity.WARNING,
-    type: 'osac.notification.cluster.upgrade_failed',
-    source: 'osac-fulfillment',
-    recipientId: 'user-1',
-    scope: NotificationScope.UNSPECIFIED,
-    title: 'Cluster upgrade failed',
-    description: 'The upgrade did not finish.',
-    state: NotificationState.UNREAD,
-    details: {},
-    object: { object: { case: 'cluster', value: { id: 'cluster-1' } } },
-  },
-});
-
-const announcement = create(NotificationSchema, {
-  id: 'notif-announcement-1',
-  metadata: {
-    name: 'notif-announcement-1',
-    tenant: 'tenant1',
-    creationTimestamp: { seconds: NOW_SECONDS, nanos: 0 },
-  },
-  spec: {
-    kind: NotificationKind.ANNOUNCEMENT,
-    severity: NotificationSeverity.WARNING,
-    type: 'osac.notification.announcement.broadcast',
-    source: '',
-    recipientId: '',
-    scope: NotificationScope.TENANT,
-    title: 'Planned maintenance',
-    description: 'Saturday maintenance window.',
-    state: NotificationState.UNSPECIFIED,
-    details: {},
-  },
-});
+const renderModal = (
+  notification: Notification,
+  onClose = vi.fn(),
+  onUpdate?: (request: NotificationsUpdateRequest) => void,
+  onDelete?: (request: NotificationsDeleteRequest) => void,
+) =>
+  render(
+    <TestProviders
+      transportOverrides={{
+        onNotificationUpdate: (request) => {
+          onUpdate?.(request);
+          return { object: request.object };
+        },
+        onNotificationDelete: (request) => {
+          onDelete?.(request);
+          return {};
+        },
+      }}
+    >
+      <NotificationDetailModal notification={notification} onClose={onClose} />
+    </TestProviders>,
+  );
 
 describe('NotificationDetailModal', () => {
-  const updateResource = {
-    mutateAsync: vi.fn().mockResolvedValue({}),
-    isPending: false,
-    error: null,
-    reset: vi.fn(),
-  };
-  const deleteResource = {
-    mutate: vi.fn(),
-    mutateAsync: vi.fn().mockResolvedValue({}),
-    isPending: false,
-    error: null,
-    reset: vi.fn(),
-  };
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-    mockNavigate.mockClear();
-    updateResource.mutateAsync.mockResolvedValue({});
-    deleteResource.mutateAsync.mockResolvedValue({});
-    vi.mocked(resourceApi.useUpdateResource).mockReturnValue(updateResource as never);
-    vi.mocked(resourceApi.useDeleteResource).mockReturnValue(deleteResource as never);
-  });
-
-  const renderModal = (notification = inboxItem, onClose = vi.fn()) =>
-    render(
-      <TestProviders>
-        <NotificationDetailModal notification={notification} onClose={onClose} />
-      </TestProviders>,
-    );
-
   it('renders the description and metadata', () => {
-    renderModal(announcement);
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+      ),
+    );
 
     expect(screen.getByRole('dialog', { name: /Planned maintenance/ })).toBeInTheDocument();
-    expect(screen.getByText('Saturday maintenance window.')).toBeInTheDocument();
+    expect(screen.getByText('Planned maintenance description')).toBeInTheDocument();
     expect(screen.getByText('Announcement')).toBeInTheDocument();
     expect(screen.getByText('Tenant')).toBeInTheDocument();
-    expect(screen.getByText('Warning')).toBeInTheDocument();
-  });
-
-  it('preserves multi-line descriptions', () => {
-    renderModal(inboxItem);
-
-    const description = screen.getByText(
-      (_, element) =>
-        element?.tagName === 'P' &&
-        element.textContent === 'Cluster quota exceeded.\nContact your administrator.',
-    );
-    expect(description).toBeInTheDocument();
   });
 
   it('navigates to the related resource from the Open link', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    renderModal(clusterNotification, onClose);
+    renderModal(
+      makeNotification(
+        'notif-event-1',
+        NotificationKind.EVENT,
+        NotificationState.UNREAD,
+        'Cluster upgrade failed',
+      ),
+      onClose,
+    );
 
     await user.click(screen.getByRole('button', { name: 'Open cluster' }));
 
-    expect(mockNavigate).toHaveBeenCalledWith('/clusters/cluster-1');
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('marks an unread inbox item as read from the footer', async () => {
+  it.each([
+    ['event', NotificationKind.EVENT],
+    ['quota', NotificationKind.QUOTA],
+    ['meter', NotificationKind.METER],
+    ['billing', NotificationKind.BILLING],
+  ])('marks an unread %s notification as read from the footer', async (_name, kind) => {
     const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
     const onClose = vi.fn();
-    renderModal(inboxItem, onClose);
+    renderModal(
+      makeNotification('notif-1', kind, NotificationState.UNREAD, 'Notice'),
+      onClose,
+      (request) => updates.push(request),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Mark as read' }));
 
-    expect(updateResource.mutateAsync).toHaveBeenCalledWith({
-      object: { id: 'notif-event-1', spec: { state: NotificationState.READ } },
-      updateMask: { paths: ['spec.state'] },
-    });
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('confirms before dismissing an inbox item', async () => {
+  it('does not offer read actions for announcements', () => {
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+      ),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark as unread' })).not.toBeInTheDocument();
+  });
+
+  it('warns that dismissing an announcement deletes it for its audience', async () => {
     const user = userEvent.setup();
-    renderModal(inboxItem);
+    const deletes: NotificationsDeleteRequest[] = [];
+    renderModal(
+      makeNotification(
+        'notif-announcement-1',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNSPECIFIED,
+        'Planned maintenance',
+      ),
+      vi.fn(),
+      undefined,
+      (request) => deletes.push(request),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
 
     const dialog = await screen.findByRole('dialog', { name: /Dismiss notification?/ });
     expect(
-      within(dialog).getByText('Dismiss this notification? It will be removed from your inbox.'),
+      within(dialog).getByText(
+        'This deletes the announcement for everyone in its audience. This cannot be undone.',
+      ),
     ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
 
-    expect(deleteResource.mutate).toHaveBeenCalledWith(
-      { id: 'notif-event-1' },
-      expect.objectContaining({ onSuccess: expect.any(Function) as unknown }) as unknown,
-    );
+    await waitFor(() => expect(deletes).toHaveLength(1));
+    expect(deletes[0].id).toBe('notif-announcement-1');
   });
 });

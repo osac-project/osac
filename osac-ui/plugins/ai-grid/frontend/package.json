@@ -97,6 +97,6 @@
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.75.0",
     "vite": "^7.1.0",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   }
 }

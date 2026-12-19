@@ -117,21 +117,21 @@ describe('ClusterConfigurationCard', () => {
     expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
   });
 
-  it('keeps failed-upgrade context without offering recovery when observed version is missing', () => {
-    const failed = clone(ClusterSchema, cluster);
-    if (!failed.status) {
+  it('keeps timed-out upgrade context without offering recovery when observed version is missing', () => {
+    const timedOut = clone(ClusterSchema, cluster);
+    if (!timedOut.status) {
       throw new Error('The cluster fixture needs status');
     }
-    failed.status.observedVersion = '';
-    failed.status.upgradeHistory = [
+    timedOut.status.observedVersion = '';
+    timedOut.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
-        message: 'The attempted upgrade failed',
+        state: ClusterUpgradeState.TIMED_OUT,
+        message: 'The attempt exceeded its duration',
       }),
     ];
-    renderWithProviders(<ClusterConfigurationCard cluster={failed} />);
-    expect(screen.getByText('Upgrade failed')).toBeInTheDocument();
-    expect(screen.getByText('The attempted upgrade failed')).toBeInTheDocument();
+    renderWithProviders(<ClusterConfigurationCard cluster={timedOut} />);
+    expect(screen.getByText('Upgrade timed out')).toBeInTheDocument();
+    expect(screen.getByText('HyperShift may still complete the upgrade.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
   });
 
@@ -263,53 +263,6 @@ describe('ClusterConfigurationCard', () => {
     ).toBeInTheDocument();
   });
 
-  it('offers a different target after a failed upgrade', async () => {
-    const failed = clone(ClusterSchema, cluster);
-    if (!failed.spec || !failed.status) {
-      throw new Error('The cluster fixture needs spec and status');
-    }
-    failed.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
-    failed.status.upgradeHistory = [
-      create(ClusterUpgradeHistoryEntrySchema, {
-        sourceVersion: '4.17.0',
-        targetVersion: '4.18.0',
-        state: ClusterUpgradeState.FAILED,
-        message: 'The attempted upgrade failed',
-      }),
-      create(ClusterUpgradeHistoryEntrySchema, {
-        sourceVersion: '4.17.0',
-        targetVersion: '4.17.1',
-        state: ClusterUpgradeState.FAILED,
-      }),
-    ];
-    const previouslyFailedVersion = create(ClusterVersionSchema, {
-      id: 'version-4-17-1',
-      metadata: { name: 'ocp-4-17-1', tenant: 'shared', project: 'project-a' },
-      spec: { version: '4.17.1', state: ClusterVersionState.ACTIVE, enabled: true },
-    });
-    const alternateVersion = create(ClusterVersionSchema, {
-      id: 'version-4-19',
-      metadata: { name: 'ocp-4-19', tenant: 'shared', project: 'project-a' },
-      spec: { version: '4.19.0', state: ClusterVersionState.ACTIVE, enabled: true },
-    });
-    const { user } = renderWithProviders(<ClusterConfigurationCard cluster={failed} />, {
-      apiFixtures: {
-        clusterVersions: [currentVersion, targetVersion, previouslyFailedVersion, alternateVersion],
-      },
-    });
-
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Upgrade cluster' })).toBeEnabled(),
-    );
-    expect(screen.getByText('Upgrade failed')).toBeInTheDocument();
-    expect(screen.getByText('The attempted upgrade failed')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Upgrade cluster' }));
-    await user.click(screen.getByLabelText(/^Target version/));
-    expect(screen.getByRole('option', { name: '4.19.0' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: '4.17.1' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: '4.18.0' })).not.toBeInTheDocument();
-  });
-
   it('shows whole-cluster upgrade history with current state, times, and messages', async () => {
     const upgrading = clone(ClusterSchema, cluster);
     if (!upgrading.status) {
@@ -362,7 +315,7 @@ describe('ClusterConfigurationCard', () => {
     failed.status.state = ClusterState.FAILED;
     failed.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
+        state: ClusterUpgradeState.TIMED_OUT,
       }),
     ];
     renderWithProviders(<ClusterConfigurationCard cluster={failed} />);
@@ -370,7 +323,7 @@ describe('ClusterConfigurationCard', () => {
     expect(
       screen.getByRole('heading', { name: 'Cluster version' }).closest('.pf-v6-c-card__header'),
     ).toContainElement(screen.getByRole('button', { name: 'Upgrade history' }));
-    expect(screen.getByText('Upgrade failed')).toBeInTheDocument();
+    expect(screen.getByText('Upgrade timed out')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
   });
 

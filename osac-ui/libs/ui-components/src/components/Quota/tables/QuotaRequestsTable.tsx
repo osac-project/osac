@@ -95,6 +95,10 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     offset: (page - 1) * PAGE_SIZE,
   });
   const deleteRequest = useDeleteResource(QuotaLimitRequests);
+  const requests = data?.items ?? [];
+  const hasPendingRequests = requests.some(
+    (request) => request.status?.state === QuotaLimitRequestState.PENDING,
+  );
 
   // Pending rows show from -> to, so they need the tenant's effective
   // tenant-scope limit. Tenant admins can read the tenant's usage report (its
@@ -106,17 +110,25 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     data: defaultsData,
     isLoading: defaultsLoading,
     error: defaultsError,
-  } = useListAllResources(QuotaDefaultLimits, undefined, { enabled: providerMode });
+  } = useListAllResources(QuotaDefaultLimits, undefined, {
+    enabled: providerMode && hasPendingRequests,
+  });
   const {
     data: limitsData,
     isLoading: limitsLoading,
     error: limitsError,
-  } = useListAllResources(QuotaLimits, quotaLimitsFilter('', ''), { enabled: providerMode });
+  } = useListAllResources(QuotaLimits, quotaLimitsFilter('', ''), {
+    enabled: providerMode && hasPendingRequests,
+  });
   const {
     data: usageReply,
     isLoading: usageLoading,
     error: usageError,
-  } = useGetResource(QuotaUsage, { tenant: tenant ?? '' }, { enabled: !providerMode });
+  } = useGetResource(
+    QuotaUsage,
+    { tenant: tenant ?? '' },
+    { enabled: !providerMode && hasPendingRequests },
+  );
   const defaultByDimension = useMemo(
     () =>
       new Map(
@@ -160,7 +172,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
   const auxiliaryLoading = providerMode ? defaultsLoading || limitsLoading : usageLoading;
   const auxiliaryError = providerMode ? (defaultsError ?? limitsError) : usageError;
 
-  const requests = data?.items ?? [];
   const total = data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
@@ -258,11 +269,21 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         ) : state !== QuotaLimitRequestState.PENDING ? (
                           formatQuotaValue(requested, info.unit)
                         ) : auxiliaryLoading ? (
-                          <Spinner size="sm" aria-label={t('Loading current limit…')} />
+                          <Stack>
+                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+                            <StackItem>
+                              <Spinner size="sm" aria-label={t('Loading current limit…')} />
+                            </StackItem>
+                          </Stack>
                         ) : auxiliaryError ? (
-                          <Content component="small">
-                            {t('Failed to load the current limit')}
-                          </Content>
+                          <Stack>
+                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+                            <StackItem>
+                              <Content component="small">
+                                {t('Failed to load the current limit')}
+                              </Content>
+                            </StackItem>
+                          </Stack>
                         ) : (
                           (() => {
                             const current = effectiveLimit(request.metadata?.tenant ?? '', info.id);

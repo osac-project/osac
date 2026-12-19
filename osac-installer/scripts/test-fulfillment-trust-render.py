@@ -310,8 +310,6 @@ def check_profile_emergency_service_accounts() -> None:
             "--set",
             "service.externalHostname=fulfillment.test",
             "--set",
-            "service.mcp.externalHostname=mcp.osac.localhost",
-            "--set",
             "aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com",
             "--set",
             "aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com",

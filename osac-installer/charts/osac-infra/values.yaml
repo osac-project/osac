@@ -1,3 +1,9 @@
+global:
+  mcp:
+    enabled: false
+    publicURL: ""
+    exchangeClientID: ""
+
 cliImage: quay.io/openshift/origin-cli:4.20.0
 # Pod securityContext for cliImage hook Jobs. Leave unset so OpenShift
 # restricted-v2 SCC allocates the UID. Kind has no SCC and origin-cli
@@ -80,16 +86,11 @@ keycloak:
   route:
     hostname: ""
     publicIngress: false
-  # Canonical MCP resource URL ending in /. When set, the no-fixtures scope
-  # hook configures the matching exchange client and synchronizes the
-  # installer-managed exchange secret. Empty skips MCP-specific reconciliation.
-  mcpResourceURL: ""
   # devFixtures seeds known, non-random passwords for the realm's built-in
   # tenant/test users (admin, user, tenant1_admin, ...). Must stay disabled
   # outside Kind/CI -- this chart is also used for real installs.
   devFixtures:
     enabled: false
-    mcpResourceURL: "https://mcp.osac.localhost:8443/"
   images:
     keycloak: quay.io/keycloak/keycloak:26.6.4
     postgres: quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2

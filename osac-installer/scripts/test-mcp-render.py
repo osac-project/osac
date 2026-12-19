@@ -90,7 +90,9 @@ def check_infra_disabled() -> None:
     assert "name: mcp-client\n" not in result.stdout
 
 
-def render_infra(extra: list[str]) -> subprocess.CompletedProcess[str]:
+def render_infra(
+    extra: list[str], *, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [
             "helm",
@@ -105,12 +107,34 @@ def render_infra(extra: list[str]) -> subprocess.CompletedProcess[str]:
             "osacNamespace=osac",
             *extra,
         ],
-        check=True,
+        check=check,
         capture_output=True,
         text=True,
         timeout=300,
     )
     return result
+
+
+def check_infra_legacy_resource_urls_rejected() -> None:
+    for legacy_value in (
+        "keycloak.mcpResourceURL=https://wrong.example.com/",
+        "keycloak.devFixtures.mcpResourceURL=https://wrong.example.com/",
+    ):
+        result = render_infra(
+            [
+                "--values",
+                str(INSTALLER / "values/dev/mcp.yaml"),
+                "--set-string",
+                legacy_value,
+            ],
+            check=False,
+        )
+        assert result.returncode != 0, legacy_value
+        assert "keycloak" in result.stderr, result.stderr
+        assert any(
+            marker in result.stderr.lower()
+            for marker in ("must not validate", "'not' failed")
+        ), result.stderr
 
 
 def check_infra_enabled() -> None:
@@ -416,6 +440,7 @@ if __name__ == "__main__":
     check_enabled()
     check_infra_enabled()
     check_infra_exchange_client_mismatch_rejected()
+    check_infra_legacy_resource_urls_rejected()
     check_dev_overlay()
     check_migrated_legacy_configuration()
     check_single_replica_direct_chart()

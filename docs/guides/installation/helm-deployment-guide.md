@@ -1847,6 +1847,8 @@ toggles set to `false`.
 
 The supported installer contract for the Model Context Protocol endpoint is
 `global.mcp`. The previous `service.mcp` values are no longer accepted.
+The retired `keycloak.mcpResourceURL` and
+`keycloak.devFixtures.mcpResourceURL` values are rejected as well.
 
 ```yaml
 global:

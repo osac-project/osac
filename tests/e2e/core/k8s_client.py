@@ -397,14 +397,17 @@ class K8sClient:
         )
         return next((condition for condition in conditions if condition.get("type") == condition_type), {})
 
-    def get_json_optional(self, *, resource: str, name: str) -> dict[str, Any] | None:
+    def get_json_optional(self, *, resource: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """The object, or None when this exact object does not exist.
 
-        Absence is matched strictly, as ``is_absent`` does, so an unrelated
-        failure whose text mentions "not found" still raises. Other failures
-        carry the captured output instead of a second read.
+        ``namespace`` overrides the client's own namespace; a cluster-scoped
+        resource ignores it. Absence is matched strictly, as ``is_absent``
+        does, so an unrelated failure whose text mentions "not found" still
+        raises. Other failures carry the captured output instead of a second
+        read.
         """
-        args = ("get", resource, name, "-n", self.namespace, "-o", "json")
+        target_namespace = self.namespace if namespace is None else namespace
+        args = ("get", resource, name, "-n", target_namespace, "-o", "json")
         output, rc = self._get(*args, checked=False)
         if rc == 0:
             return json.loads(output)

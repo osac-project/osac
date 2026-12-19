@@ -239,6 +239,10 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  # Pass csi_driver_install_enabled to the Tenant storage-dispatch AAP jobs so
+  # the OSAC CSI driver is installed during tenant onboarding.
+  vmaasCsiDriverInstall:
+    enabled: false
   vendorCSI:
     tls:
       caBundle:

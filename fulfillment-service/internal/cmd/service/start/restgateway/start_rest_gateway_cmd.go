@@ -340,12 +340,15 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterQuotaLimitRequestsHandler,
 		publicv1.RegisterQuotaUsageHandler,
 		publicv1.RegisterQuotaDefaultLimitsHandler,
+		// Billing spend status (the one public billing read):
+		publicv1.RegisterSpendStatusesHandler,
 		// Shared private API:
 		privatev1.RegisterCapabilitiesHandler,
 		privatev1.RegisterProjectsHandler,
 		privatev1.RegisterBillingAccountsHandler,
 		privatev1.RegisterBillingProviderStatusesHandler,
 		privatev1.RegisterTenantBillingAssignmentsHandler,
+		privatev1.RegisterSpendStatusesHandler,
 		privatev1.RegisterCatalogPricingInputsHandler,
 		privatev1.RegisterProviderRateCardItemsHandler,
 		privatev1.RegisterEventsHandler,

@@ -31,13 +31,19 @@ const request = create(QuotaLimitRequestSchema, {
     name: 'compute-vcpus',
     tenant: 'tenant1',
     project: '',
+    annotations: { 'osac.openshift.io/requested-delta': '16' },
     version: 2,
   },
   spec: { dimension: 'compute.vcpus', requestedValue: 48n },
   status: { state: QuotaLimitRequestState.PENDING },
 });
 
-const renderTable = (canWithdraw = false, tenant?: string, req = request, overrides: bigint[] = []) => {
+const renderTable = (
+  canWithdraw = false,
+  tenant?: string,
+  req = request,
+  overrides: bigint[] = [],
+) => {
   vi.mocked(resourceApi.useListResource).mockReturnValue({
     data: { items: [req], total: 1 },
     isLoading: false,
@@ -109,7 +115,7 @@ describe('QuotaRequestsTable', () => {
     vi.mocked(resourceApi.useDeleteResource).mockReturnValue(deleteRequest as never);
   });
 
-  it('shows the request-time delta after the override has landed', () => {
+  it('shows only the absolute requested value after a request is approved', () => {
     const approved = create(QuotaLimitRequestSchema, {
       id: 'request-vcpus-approved',
       metadata: {
@@ -125,11 +131,12 @@ describe('QuotaRequestsTable', () => {
 
     renderTable(false, undefined, approved, [48n]);
 
-    expect(screen.getByText('48 cores → 48 cores')).toBeInTheDocument();
-    expect(screen.getByText('Request: +16 cores')).toBeInTheDocument();
+    expect(screen.getByText('48 cores')).toBeInTheDocument();
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Original request/)).not.toBeInTheDocument();
   });
 
-  it('falls back to the live delta for rows stored before the snapshot existed', () => {
+  it('shows only the absolute requested value for legacy non-pending rows', () => {
     const legacy = create(QuotaLimitRequestSchema, {
       id: 'request-vcpus-legacy',
       metadata: {
@@ -144,22 +151,42 @@ describe('QuotaRequestsTable', () => {
 
     renderTable(false, undefined, legacy, [48n]);
 
-    expect(screen.getByText('48 cores → 48 cores')).toBeInTheDocument();
-    expect(screen.getByText('Request: +0 cores')).toBeInTheDocument();
+    expect(screen.getByText('48 cores')).toBeInTheDocument();
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument();
   });
 
-  it('shows the change from the current effective limit to the requested value', () => {
+  it('uses singular units for an absolute value of one', () => {
+    const approved = create(QuotaLimitRequestSchema, {
+      id: 'request-vcpu-one',
+      metadata: {
+        name: 'compute-vcpu-one',
+        tenant: 'tenant1',
+        project: '',
+        version: 2,
+      },
+      spec: { dimension: 'compute.vcpus', requestedValue: 1n },
+      status: { state: QuotaLimitRequestState.APPROVED },
+    });
+
+    renderTable(false, undefined, approved, [1n]);
+
+    expect(screen.getByText('1 core')).toBeInTheDocument();
+  });
+
+  it('shows the live change and the original request separately', () => {
     renderTable();
 
     expect(screen.getByText('32 cores → 48 cores')).toBeInTheDocument();
-    expect(screen.getByText('Request: +16 cores')).toBeInTheDocument();
+    expect(screen.getByText('Change: +16 cores')).toBeInTheDocument();
+    expect(screen.getByText('Original request: +16 cores')).toBeInTheDocument();
   });
 
   it('reads the effective limit from the tenant usage report in the tenant view', () => {
     renderTable(true, 'tenant1');
 
     expect(screen.getByText('100 cores → 48 cores')).toBeInTheDocument();
-    expect(screen.getByText('Request: -52 cores')).toBeInTheDocument();
+    expect(screen.getByText('Change: -52 cores')).toBeInTheDocument();
+    expect(screen.getByText('Original request: +16 cores')).toBeInTheDocument();
   });
 
   it('confirms an approval before changing the request', async () => {

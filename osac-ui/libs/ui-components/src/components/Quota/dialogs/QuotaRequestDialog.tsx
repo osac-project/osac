@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
   Button,
@@ -10,7 +10,7 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import { Formik } from 'formik';
+import { Formik, useFormikContext } from 'formik';
 import * as Yup from 'yup';
 
 import { QuotaLimitRequests, QuotaUsage } from '@osac/types';
@@ -32,10 +32,11 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   filterQuotaDimensions,
+  formatQuotaValue,
+  formatSignedQuotaValue,
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
   quotaResourceName,
-  signedQuotaDelta,
 } from '../utils/quotaDimensions';
 import { pendingQuotaLimitRequestsFilter } from '../utils/quotaFilters';
 import { REQUESTED_DELTA_ANNOTATION } from '../utils/requestDelta';
@@ -50,6 +51,21 @@ interface QuotaRequestValues {
   adjustment?: bigint;
 }
 
+const UsageValidationSync = ({ usage }: { usage: unknown }) => {
+  const { validateForm } = useFormikContext();
+  const validateRef = useRef(validateForm);
+
+  useEffect(() => {
+    validateRef.current = validateForm;
+  }, [validateForm]);
+
+  useEffect(() => {
+    void validateRef.current();
+  }, [usage]);
+
+  return null;
+};
+
 const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
   const { t } = useTranslation();
   const { enabledServices } = useSession();
@@ -60,6 +76,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
     isLoading: usageLoading,
     error: usageError,
   } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
+  const usageReady = usageReply !== undefined && !usageLoading && !usageError;
   const { data: pendingReply } = useListResource(
     QuotaLimitRequests,
     {
@@ -127,26 +144,15 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
             (value) => !value || !pendingDimensions.includes(value),
           ),
         adjustment: Yup.mixed<bigint>()
-          .required(t('Enter an adjustment'))
+          .required(t('Enter an increase'))
           .test(
-            'non-zero',
-            t('A change of zero does nothing.'),
-            (value) => value === undefined || value !== 0n,
-          )
-          .test(
-            'resulting-min',
-            t('The change would take the limit below 0.'),
-            function (this: { parent: QuotaRequestValues }, value) {
-              if (value === undefined) {
-                return true;
-              }
-              const current = usageByDimension.get(this.parent.dimension)?.limit ?? 0n;
-              return current + value >= 0n;
-            },
+            'positive',
+            t('Enter an increase greater than zero.'),
+            (value) => value === undefined || value > 0n,
           )
           .test(
             'resulting-max',
-            t('The change would exceed the maximum limit.'),
+            t('The increase would exceed the maximum limit.'),
             function (this: { parent: QuotaRequestValues }, value) {
               if (value === undefined) {
                 return true;
@@ -171,6 +177,9 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
         validationSchema={validationSchema}
         validateOnMount
         onSubmit={async (values) => {
+          if (!usageReady) {
+            return;
+          }
           try {
             const current = usageByDimension.get(values.dimension)?.limit ?? 0n;
             const requestedValue = current + (values.adjustment ?? 0n);
@@ -189,7 +198,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                 },
               },
             });
-            addToast({ title: t('Quota change requested'), variant: 'success' });
+            addToast({ title: t('Quota increase requested'), variant: 'success' });
             onClose();
           } catch {
             // ignore
@@ -198,26 +207,27 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
       >
         {({ values, isSubmitting, isValid, submitForm }) => {
           const info = values.dimension ? describeQuotaDimension(values.dimension) : undefined;
-          const current = values.dimension
-            ? (usageByDimension.get(values.dimension)?.limit ?? 0n)
-            : undefined;
+          const current =
+            values.dimension && usageReady
+              ? (usageByDimension.get(values.dimension)?.limit ?? 0n)
+              : undefined;
           const adjustment = values.adjustment ?? 0n;
           const resulting = current === undefined ? undefined : current + adjustment;
           const helperText =
             info && current !== undefined && resulting !== undefined
-              ? t(
-                  'Current: {{current}} {{unit}} → New limit: {{next}} {{unit}} ({{delta}} {{unit}})',
-                  {
-                    current: current.toString(),
-                    unit: info.unit,
-                    next: resulting.toString(),
-                    delta: signedQuotaDelta(adjustment),
-                  },
-                )
+              ? t('Current: {{current}} → New limit: {{next}} ({{delta}})', {
+                  current: formatQuotaValue(current, info.unit),
+                  next: formatQuotaValue(resulting, info.unit),
+                  delta: formatSignedQuotaValue(adjustment, info.unit),
+                })
               : undefined;
           return (
             <>
-              <ModalHeader title={t('Request quota change')} labelId="quota-request-dialog-title" />
+              <UsageValidationSync usage={usageReply} />
+              <ModalHeader
+                title={t('Request quota increase')}
+                labelId="quota-request-dialog-title"
+              />
               <ModalBody>
                 <Stack hasGutter>
                   <StackItem>
@@ -231,11 +241,14 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                       <StepperBigIntField
                         name="adjustment"
                         label={
-                          info ? t('Adjustment ({{unit}})', { unit: info.unit }) : t('Adjustment')
+                          info
+                            ? t('Requested increase ({{unit}})', { unit: info.unit })
+                            : t('Requested increase')
                         }
                         fieldId="quota-request-adjustment"
                         isRequired
                         placeholder="0"
+                        minValue={0n}
                         helperText={
                           usageError
                             ? undefined
@@ -243,8 +256,8 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                               ? t('Loading current limit…')
                               : helperText
                         }
-                        decrementAriaLabel={t('Decrease the adjustment')}
-                        incrementAriaLabel={t('Increase the adjustment')}
+                        decrementAriaLabel={t('Decrease the requested increase')}
+                        incrementAriaLabel={t('Increase the requested amount')}
                       />
                     </OsacForm>
                   </StackItem>
@@ -261,7 +274,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                   ) : null}
                   {createRequest.error ? (
                     <StackItem>
-                      <Alert variant="danger" isInline title={t('Failed to request the change')}>
+                      <Alert variant="danger" isInline title={t('Failed to request the increase')}>
                         {getErrorMessage(createRequest.error)}
                       </Alert>
                     </StackItem>
@@ -272,8 +285,8 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                 <Button
                   variant="primary"
                   onClick={() => void submitForm()}
-                  isDisabled={!isValid || isSubmitting || usageLoading || !!usageError}
-                  isLoading={isSubmitting}
+                  isDisabled={!isValid || isSubmitting || !usageReady}
+                  isLoading={isSubmitting || usageLoading}
                 >
                   {t('Submit request')}
                 </Button>

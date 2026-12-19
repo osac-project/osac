@@ -667,7 +667,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	It("grants the tenant spend status read to tenant admins and the reader wildcard only", func() {
 		spendStatusGet := publicv1.SpendStatuses_Get_FullMethodName
 		Expect(review(caller("tenant-admin"), spendStatusGet, tenant, "")).To(BeTrue(), "tenant-admin")
-		Expect(review(caller("cloud-provider-reader"), spendStatusGet, tenant, "")).To(BeTrue(),
+		Expect(review(caller("cloud-provider-reader"), spendStatusGet, auth.SystemTenant, "")).To(BeTrue(),
 			"cloud-provider-reader reaches every public read through the seeded osac.public.* wildcard")
 		for _, role := range []string{"", "tenant-reader", "tenant-idp-manager"} {
 			Expect(review(caller(role), spendStatusGet, tenant, "")).To(BeFalse(), role)

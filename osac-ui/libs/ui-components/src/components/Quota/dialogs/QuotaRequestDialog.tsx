@@ -19,14 +19,14 @@ import {
   useGetResource,
   useListResource,
 } from '@osac/ui-components/api/use-resource';
-import StepperBigIntField from '@osac/ui-components/components/Form/base/StepperBigIntField';
+import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
 import TypeaheadField from '@osac/ui-components/components/Form/base/TypeaheadField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
-import { INT64_MAX } from '@osac/ui-components/validation/number';
+import { bigIntSchema } from '@osac/ui-components/validation/number';
 
 import {
   describeQuotaDimension,
@@ -48,7 +48,8 @@ interface QuotaRequestDialogProps {
 
 interface QuotaRequestValues {
   dimension: string;
-  adjustment?: bigint;
+  /** Absolute target for the limit; a lower target is a decrease request. */
+  requestedValue?: bigint;
 }
 
 const UsageValidationSync = ({ usage }: { usage: unknown }) => {
@@ -143,22 +144,17 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
             t('A request for this dimension is already pending.'),
             (value) => !value || !pendingDimensions.includes(value),
           ),
-        adjustment: Yup.mixed<bigint>()
-          .required(t('Enter an increase'))
+        requestedValue: bigIntSchema(t, 0n)
+          .required(t('Enter a limit'))
           .test(
-            'positive',
-            t('Enter an increase greater than zero.'),
-            (value) => value === undefined || value > 0n,
-          )
-          .test(
-            'resulting-max',
-            t('The increase would exceed the maximum limit.'),
+            'no-change',
+            t('The new limit matches the current limit.'),
             function (this: { parent: QuotaRequestValues }, value) {
-              if (value === undefined) {
+              if (value === undefined || !this.parent.dimension) {
                 return true;
               }
-              const current = usageByDimension.get(this.parent.dimension)?.limit ?? 0n;
-              return current + value <= INT64_MAX;
+              const current = usageByDimension.get(this.parent.dimension)?.limit;
+              return current === undefined || value !== current;
             },
           ),
       }),
@@ -173,7 +169,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
       aria-labelledby="quota-request-dialog-title"
     >
       <Formik<QuotaRequestValues>
-        initialValues={{ dimension: '', adjustment: 0n }}
+        initialValues={{ dimension: '', requestedValue: undefined }}
         validationSchema={validationSchema}
         validateOnMount
         onSubmit={async (values) => {
@@ -182,14 +178,14 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
           }
           try {
             const current = usageByDimension.get(values.dimension)?.limit ?? 0n;
-            const requestedValue = current + (values.adjustment ?? 0n);
+            const requestedValue = values.requestedValue ?? 0n;
             await createRequest.mutateAsync({
               object: {
                 metadata: {
                   name: quotaResourceName(values.dimension, Date.now().toString(36)),
                   tenant,
                   annotations: {
-                    [REQUESTED_DELTA_ANNOTATION]: (values.adjustment ?? 0n).toString(),
+                    [REQUESTED_DELTA_ANNOTATION]: (requestedValue - current).toString(),
                   },
                 },
                 spec: {
@@ -211,14 +207,13 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
             values.dimension && usageReady
               ? (usageByDimension.get(values.dimension)?.limit ?? 0n)
               : undefined;
-          const adjustment = values.adjustment ?? 0n;
-          const resulting = current === undefined ? undefined : current + adjustment;
+          const requestedValue = values.requestedValue;
           const helperText =
-            info && current !== undefined && resulting !== undefined
+            info && current !== undefined && requestedValue !== undefined
               ? t('Current: {{current}} → New limit: {{next}} ({{delta}})', {
                   current: formatQuotaValue(current, info.unit),
-                  next: formatQuotaValue(resulting, info.unit),
-                  delta: formatSignedQuotaValue(adjustment, info.unit),
+                  next: formatQuotaValue(requestedValue, info.unit),
+                  delta: formatSignedQuotaValue(requestedValue - current, info.unit),
                 })
               : undefined;
           return (
@@ -238,17 +233,14 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                         fieldId="quota-request-dimension"
                         options={dimensionOptions}
                       />
-                      <StepperBigIntField
-                        name="adjustment"
+                      <BigIntField
+                        name="requestedValue"
                         label={
-                          info
-                            ? t('Requested increase ({{unit}})', { unit: info.unit })
-                            : t('Requested increase')
+                          info ? t('New limit ({{unit}})', { unit: info.unit }) : t('New limit')
                         }
-                        fieldId="quota-request-adjustment"
+                        fieldId="quota-request-value"
                         isRequired
-                        placeholder="0"
-                        minValue={0n}
+                        placeholder={current === undefined ? '0' : current.toString()}
                         helperText={
                           usageError
                             ? undefined
@@ -256,8 +248,6 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                               ? t('Loading current limit…')
                               : helperText
                         }
-                        decrementAriaLabel={t('Decrease the requested increase')}
-                        incrementAriaLabel={t('Increase the requested amount')}
                       />
                     </OsacForm>
                   </StackItem>

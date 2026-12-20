@@ -49,7 +49,7 @@ const selectVcpus = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('QuotaRequestDialog', () => {
-  it('submits the absolute limit and the requested increase', async () => {
+  it('submits the absolute limit and a signed delta annotation', async () => {
     const user = userEvent.setup();
     let createRequest: QuotaLimitRequestsCreateRequest | undefined;
     renderDialog({
@@ -61,31 +61,99 @@ describe('QuotaRequestDialog', () => {
     });
 
     await selectVcpus(user);
-    const input = screen.getByRole('textbox', { name: 'Requested increase (cores)' });
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
     await user.clear(input);
-    await user.type(input, '10');
+    await user.type(input, '150');
+    expect(
+      screen.getByText('Current: 100 cores → New limit: 150 cores (+50 cores)'),
+    ).toBeInTheDocument();
     const submit = screen.getByRole('button', { name: 'Submit request' });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
 
-    await waitFor(() => expect(createRequest?.object?.spec?.requestedValue).toBe(110n));
+    await waitFor(() => expect(createRequest?.object?.spec?.requestedValue).toBe(150n));
     expect(createRequest?.object?.metadata?.annotations).toMatchObject({
-      'osac.openshift.io/requested-delta': '10',
+      'osac.openshift.io/requested-delta': '50',
     });
   });
 
-  it('rejects a decrease because requests are increases only', async () => {
+  it('allows requesting a lower limit', async () => {
+    const user = userEvent.setup();
+    let createRequest: QuotaLimitRequestsCreateRequest | undefined;
+    renderDialog({
+      onQuotaUsageGet: () => ({ report: usageReport(100n) }),
+      onQuotaLimitRequestsCreate: (request) => {
+        createRequest = request;
+        return { object: request.object };
+      },
+    });
+
+    await selectVcpus(user);
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
+    await user.clear(input);
+    await user.type(input, '48');
+    expect(
+      screen.getByText('Current: 100 cores → New limit: 48 cores (-52 cores)'),
+    ).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Submit request' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    await waitFor(() => expect(createRequest?.object?.spec?.requestedValue).toBe(48n));
+    expect(createRequest?.object?.metadata?.annotations).toMatchObject({
+      'osac.openshift.io/requested-delta': '-52',
+    });
+  });
+
+  it('allows a zero request to freeze the limit', async () => {
+    const user = userEvent.setup();
+    let createRequest: QuotaLimitRequestsCreateRequest | undefined;
+    renderDialog({
+      onQuotaUsageGet: () => ({ report: usageReport(100n) }),
+      onQuotaLimitRequestsCreate: (request) => {
+        createRequest = request;
+        return { object: request.object };
+      },
+    });
+
+    await selectVcpus(user);
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
+    await user.clear(input);
+    await user.type(input, '0');
+    const submit = screen.getByRole('button', { name: 'Submit request' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    await waitFor(() => expect(createRequest?.object?.spec?.requestedValue).toBe(0n));
+    expect(createRequest?.object?.metadata?.annotations).toMatchObject({
+      'osac.openshift.io/requested-delta': '-100',
+    });
+  });
+
+  it('blocks a request that matches the current limit', async () => {
     const user = userEvent.setup();
     renderDialog({ onQuotaUsageGet: () => ({ report: usageReport(100n) }) });
 
     await selectVcpus(user);
-    const input = screen.getByRole('textbox', { name: 'Requested increase (cores)' });
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
     await user.clear(input);
-    await user.type(input, '-1');
+    await user.type(input, '100');
     await user.tab();
 
-    expect(await screen.findByText('Enter an increase greater than zero.')).toBeInTheDocument();
+    expect(await screen.findByText('The new limit matches the current limit.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit request' })).toBeDisabled();
+  });
+
+  it('rejects a negative sign at the keyboard', async () => {
+    const user = userEvent.setup();
+    renderDialog({ onQuotaUsageGet: () => ({ report: usageReport(100n) }) });
+
+    await selectVcpus(user);
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
+    await user.clear(input);
+    await user.type(input, '-1');
+
+    expect(input).toHaveValue('1');
   });
 
   it('keeps submit disabled until the usage report arrives', async () => {
@@ -97,7 +165,7 @@ describe('QuotaRequestDialog', () => {
     renderDialog({ onQuotaUsageGet: () => pendingUsage });
 
     await selectVcpus(user);
-    const input = screen.getByRole('textbox', { name: 'Requested increase (cores)' });
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
     await user.clear(input);
     await user.type(input, '10');
 
@@ -114,7 +182,7 @@ describe('QuotaRequestDialog', () => {
     );
   });
 
-  it('revalidates an entered increase when the usage report arrives', async () => {
+  it('revalidates an entered limit when the usage report arrives', async () => {
     const user = userEvent.setup();
     let resolveUsage: ((value: { report: QuotaUsageReport }) => void) | undefined;
     const pendingUsage = new Promise<{ report: QuotaUsageReport }>((resolve) => {
@@ -123,9 +191,9 @@ describe('QuotaRequestDialog', () => {
     renderDialog({ onQuotaUsageGet: () => pendingUsage });
 
     await selectVcpus(user);
-    const input = screen.getByRole('textbox', { name: 'Requested increase (cores)' });
+    const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
     await user.clear(input);
-    await user.type(input, '9223372036854775807');
+    await user.type(input, '100');
     await user.tab();
 
     await act(async () => {
@@ -133,9 +201,7 @@ describe('QuotaRequestDialog', () => {
       await pendingUsage;
     });
 
-    expect(
-      await screen.findByText('The increase would exceed the maximum limit.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('The new limit matches the current limit.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit request' })).toBeDisabled();
   });
 

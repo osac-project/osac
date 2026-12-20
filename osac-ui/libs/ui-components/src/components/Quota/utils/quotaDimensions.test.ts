@@ -39,6 +39,7 @@ describe('quotaDimensions', () => {
     expect(formatQuotaValue(2n, 'cores')).toBe('2 cores');
     expect(formatSignedQuotaValue(1n, 'cores')).toBe('+1 core');
     expect(formatSignedQuotaValue(-1n, 'cores')).toBe('-1 core');
+    expect(formatSignedQuotaValue(0n, 'cores')).toBe('0 cores');
     expect(formatQuotaValue(1n, 'GiB')).toBe('1 GiB');
   });
 

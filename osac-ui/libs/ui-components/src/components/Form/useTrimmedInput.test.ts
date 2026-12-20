@@ -3,11 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { useTrimmedInput } from './useTrimmedInput';
 
-const renderTrimmedInput = (initialValue: string | undefined, preserveDraft = false) => {
+const renderTrimmedInput = (initialValue: string | undefined) => {
   const setValue = vi.fn<(value: string) => void>();
   const hook = renderHook(
-    ({ value }: { value: string | undefined }) =>
-      useTrimmedInput(value, setValue, { preserveDraft }),
+    ({ value }: { value: string | undefined }) => useTrimmedInput(value, setValue),
     { initialProps: { value: initialValue } },
   );
   return { ...hook, setValue };
@@ -60,25 +59,5 @@ describe('useTrimmedInput', () => {
     expect(result.current.value).toBe('  external value  ');
     expect(setValue).toHaveBeenCalledTimes(1);
     expect(setValue).toHaveBeenCalledWith('edited');
-  });
-
-  it('preserves an intermediate signed-number draft until blur', () => {
-    const { result, rerender, setValue } = renderTrimmedInput('0', true);
-
-    act(() => result.current.onChange('-'));
-    rerender({ value: undefined });
-    expect(result.current.value).toBe('-');
-    expect(setValue).toHaveBeenLastCalledWith('-');
-
-    act(() => result.current.onChange(' -3 '));
-    rerender({ value: '-3' });
-    expect(result.current.value).toBe(' -3 ');
-    expect(setValue).toHaveBeenLastCalledWith('-3');
-
-    rerender({ value: '10' });
-    expect(result.current.value).toBe(' -3 ');
-
-    act(() => result.current.onBlur());
-    expect(result.current.value).toBe('10');
   });
 });

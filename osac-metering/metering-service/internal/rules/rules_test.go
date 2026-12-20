@@ -460,7 +460,7 @@ data:
 
 func indent(text, prefix string) string {
 	var out []string
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
 		out = append(out, prefix+line)
 	}
 	return strings.Join(out, "\n")

@@ -195,7 +195,8 @@ func externalIPState(state string) privatev1.ExternalIPState {
 	return privatev1.ExternalIPState(privatev1.ExternalIPState_value["EXTERNAL_IP_STATE_"+state])
 }
 
-func int32Ptr(v int32) *int32 { return &v }
+//go:fix inline
+func int32Ptr(v int32) *int32 { return new(v) }
 
 func produce(t *testing.T, tenant string, events []*privatev1.Event) int {
 	t.Helper()

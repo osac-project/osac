@@ -327,7 +327,8 @@ func computeState(state string) privatev1.ComputeInstanceState {
 	)
 }
 
-func int32Ptr(v int32) *int32 { return &v }
+//go:fix inline
+func int32Ptr(v int32) *int32 { return new(v) }
 
 // VolumeEvent builds a volume snapshot event with the given state, state change time, storage
 // tier, and provisioned size. The protocol and vendor volume ID are set from creation, like a

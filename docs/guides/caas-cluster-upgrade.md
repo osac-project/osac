@@ -35,7 +35,7 @@ OSAC rejects:
 - A full-object update that keeps the stored target does not select a new target.
 - A `TIMED_OUT` upgrade remains active.
 - If you delete a participating node set during an upgrade, OSAC stops including it in the upgrade. The aggregate status reflects the remaining participants, and OSAC later clears its stale status entry.
-- If you add a node set during an upgrade, OSAC creates it with the target version. The new node set does not participate in the upgrade.
+- If you add a node set during an upgrade, OSAC creates it with the target version. Because the new node set already uses the target version, OSAC does not count it as an upgrade participant. The node set still contributes to cluster health, but its progress is not part of the upgrade status.
 
 ## How a whole-cluster upgrade works
 

@@ -606,6 +606,16 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.Allowed).To(BeFalse())
 				// Eight authorization checks plus two system-CSI scope resolutions.
 				Expect(resolverCalls).To(Equal(10))
+
+				roles = []string{"osac-csi-driver", "tenant-automation"}
+				method := "/osac.public.v1.Clusters/List"
+				subject, err := evaluator.ResolveSubject(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(subject.Tenants.Universal()).To(BeTrue())
+				roles = []string{"tenant-automation"}
+				decision, err = evaluator.Evaluate(ContextWithSubject(ctx, subject), authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse(), "a revoked CSI binding must not widen a remaining tenant grant")
 			})
 
 			It("keeps managed IdP managers from writing RoleBindings", func(ctx context.Context) {

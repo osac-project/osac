@@ -22,6 +22,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
+	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -230,6 +231,14 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, subject *authori
 	if account == nil || account.ClientID != identity.ManagedServiceAccountClientID ||
 		account.Tenant != identity.ManagedServiceAccountTenantClaim ||
 		account.ClientID != subject.User || account.Tenant != subject.Tenant || !subject.ManagedServiceAccount {
+		return nil
+	}
+	// A tenant grant cannot inherit scope from a CSI binding revoked after authn.
+	if subject.Tenants.Universal() && (account.Tenant != SystemTenant ||
+		!slices.ContainsFunc(account.Roles, func(binding serviceaccounts.BoundRole) bool {
+			return binding.Name == "osac-csi-driver" &&
+				binding.Key == (authz.RoleKey{ID: csiRoleID, Tenant: SystemTenant})
+		})) {
 		return nil
 	}
 	for _, binding := range account.Roles {

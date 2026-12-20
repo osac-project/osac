@@ -181,6 +181,37 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Billing', level: 1 })).not.toBeInTheDocument();
   });
 
+  it('routes provider admins to the tenants page', async () => {
+    const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+    renderAppShell('/admin/tenants', 'admin', undefined, [], { onTenantList });
+
+    expect(await screen.findByRole('heading', { name: 'Tenants', level: 1 })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(onTenantList).toHaveBeenCalled();
+    });
+  });
+
+  it.each(['tenant-user', 'tenant-admin', 'tenant-idp-manager'] as const)(
+    'shows an unauthorized tenants page to %s without querying tenants',
+    async (role) => {
+      const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+      renderAppShell('/admin/tenants', role, undefined, [], { onTenantList });
+
+      expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Tenants' })).not.toBeInTheDocument();
+      expect(onTenantList).not.toHaveBeenCalled();
+    },
+  );
+
+  it('guards tenant subroutes for non-admin roles', async () => {
+    const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+    renderAppShell('/admin/tenants/create', 'tenant-user', undefined, [], { onTenantList });
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Register tenant' })).not.toBeInTheDocument();
+    expect(onTenantList).not.toHaveBeenCalled();
+  });
+
   it('shows the spend status panel on the admin billing page only when billing is configured', async () => {
     renderAppShell('/admin/billing', 'admin', undefined, [], {
       onBillingProviderStatusGet: () => ({

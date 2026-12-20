@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -17,14 +17,27 @@ export const resolveInstance = (): string => {
   return instance;
 };
 
+export interface JsonRunStateStoreOptions {
+  /**
+   * Environment variable holding a full file path that overrides the default
+   * location. Resolved per call, so a test can repoint every read, write and
+   * removal at its own store and never touch the real record.
+   */
+  pathEnv?: string;
+}
+
 /**
  * JSON state shared by a suite and its teardown so cleanup only deletes the
  * resources this instance created. Writes go to a unique temporary file and are
  * renamed into place, so an interrupted write cannot truncate the record.
  */
-export const createJsonRunStateStore = <T>(fileNameBase: string) => {
+export const createJsonRunStateStore = <T>(
+  fileNameBase: string,
+  { pathEnv }: JsonRunStateStoreOptions = {},
+) => {
   const instance = resolveInstance();
-  const statePath = (): string => path.join(os.tmpdir(), `${fileNameBase}-${instance}.json`);
+  const statePath = (): string =>
+    (pathEnv && process.env[pathEnv]) || path.join(os.tmpdir(), `${fileNameBase}-${instance}.json`);
 
   const read = (fallback: T): T => {
     let contents: string;
@@ -52,5 +65,9 @@ export const createJsonRunStateStore = <T>(fileNameBase: string) => {
     renameSync(temporary, target);
   };
 
-  return { read, write };
+  const remove = (): void => {
+    rmSync(statePath(), { force: true });
+  };
+
+  return { read, write, remove };
 };

@@ -27,7 +27,7 @@ test(`removes the VM recorded by this run (${vmName})`, async ({ page }) => {
   // Playwright runs this teardown even when a prerequisite failed and the spec
   // never started. Without a recorded instance there is nothing this run owns,
   // so a same-named VM from another run is left untouched.
-  const ownership = await readProvisioningVmOwnership();
+  const ownership = readProvisioningVmOwnership();
   if (!ownership) {
     logProgress(flow, 'Skipped: this run created no compute instance.');
     return;

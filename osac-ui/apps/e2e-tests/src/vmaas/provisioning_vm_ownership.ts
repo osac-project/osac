@@ -1,18 +1,12 @@
 import { type Page } from '@playwright/test';
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 
 import {
-  expectComputeInstanceAbsentByName,
+  expectComputeInstanceDeleted,
   findComputeInstanceIdByName,
 } from '../../../../libs/osac-cli/src/compute_instance';
 import { logProgress } from '../../../../libs/test-utils/src/general/test_progress';
-import {
-  deleteVmIfPresent,
-  expectVmDetailsPage,
-  isVmDeleting,
-} from '../../../../libs/test-utils/src/vms.page';
+import { deleteVmIfPresent, expectVmDetailsPage } from '../../../../libs/test-utils/src/vms.page';
+import { createJsonRunStateStore } from '../shared/json_run_state';
 
 /**
  * Identity of the VM a run created, so cleanup only removes that instance.
@@ -25,8 +19,6 @@ export interface ProvisioningVmOwnership {
   tenantName: string;
   vmName: string;
   vmId: string;
-  /** ISO timestamp of the create request that produced the instance. */
-  createdAt: string;
 }
 
 export type ProvisioningVmCleanupOutcome =
@@ -35,20 +27,6 @@ export type ProvisioningVmCleanupOutcome =
   | 'unrecorded'
   | 'foreign'
   | 'unverified';
-
-const testInstance = process.env.OSAC_E2E_INSTANCE ?? '1';
-if (!/^[0-9]+$/.test(testInstance)) {
-  throw new Error('OSAC_E2E_INSTANCE must be a non-negative integer.');
-}
-
-/**
- * Resolved per call so a test can point every read, write and removal at its own
- * store. Without the override the helper tests would rewrite and delete the
- * record a real run keeps for its teardown.
- */
-const ownershipFile = (): string =>
-  process.env.OSAC_PROVISIONING_VM_OWNERSHIP_FILE ??
-  path.join(tmpdir(), `osac-provisioning-vm-ownership-${testInstance}.json`);
 
 const isOwnership = (value: unknown): value is ProvisioningVmOwnership => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -65,42 +43,28 @@ const isOwnership = (value: unknown): value is ProvisioningVmOwnership => {
   );
 };
 
+const store = createJsonRunStateStore<ProvisioningVmOwnership | undefined>(
+  'osac-provisioning-vm-ownership',
+  { pathEnv: 'OSAC_PROVISIONING_VM_OWNERSHIP_FILE' },
+);
+
 /** Record the compute instance this run created. */
-export const writeProvisioningVmOwnership = async (
-  ownership: ProvisioningVmOwnership,
-): Promise<void> => {
-  await writeFile(ownershipFile(), `${JSON.stringify(ownership)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+export const writeProvisioningVmOwnership = (ownership: ProvisioningVmOwnership): void => {
+  store.write(ownership);
 };
 
 /** Read the recorded instance, or undefined when this run created none. */
-export const readProvisioningVmOwnership = async (): Promise<
-  ProvisioningVmOwnership | undefined
-> => {
-  try {
-    const value: unknown = JSON.parse(await readFile(ownershipFile(), 'utf8'));
-    if (!isOwnership(value)) {
-      throw new Error(`Invalid provisioning VM ownership state in ${ownershipFile()}.`);
-    }
-    return value;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined;
-    }
-    throw error;
+export const readProvisioningVmOwnership = (): ProvisioningVmOwnership | undefined => {
+  const value = store.read(undefined);
+  if (value !== undefined && !isOwnership(value)) {
+    throw new Error('Invalid provisioning VM ownership state.');
   }
+  return value;
 };
 
-export const removeProvisioningVmOwnership = (): Promise<void> =>
-  rm(ownershipFile(), { force: true });
-
-/** Report whether the instance the tenant holds is the one this run created. */
-export const isOwnedProvisioningVm = (
-  ownership: ProvisioningVmOwnership,
-  found: { id: string },
-): boolean => ownership.vmId === found.id;
+export const removeProvisioningVmOwnership = (): void => {
+  store.remove();
+};
 
 const detailsPageShowsVm = async (
   page: Page,
@@ -136,32 +100,31 @@ export const deleteRecordedProvisioningVm = async (
   const listedId = await findComputeInstanceIdByName(tenantName, vmName);
   if (listedId === undefined) {
     logProgress(flow, `VM "${vmName}" is already absent.`);
-    await removeProvisioningVmOwnership();
+    removeProvisioningVmOwnership();
     return 'absent';
   }
-  if (!isOwnedProvisioningVm(ownership, { id: listedId })) {
+  if (listedId !== vmId) {
     logProgress(
       flow,
       `Leaving VM "${vmName}" alone: the tenant holds instance ${listedId}, but this run created ${vmId}.`,
     );
-    await removeProvisioningVmOwnership();
+    removeProvisioningVmOwnership();
     return 'foreign';
   }
 
   // Discover this exact instance by ID; a name lookup or list page could resolve
-  // to a different run's VM or miss one beyond the first page.
+  // to a different run's VM or miss one beyond the first page. deleteVmIfPresent
+  // itself skips the delete action while the instance reports Deleting.
   await page.goto(`/vms/${encodeURIComponent(vmId)}`, { waitUntil: 'domcontentloaded' });
   if (!(await detailsPageShowsVm(page, ownership))) {
     logProgress(flow, `Could not open instance ${vmId} by ID; keeping the record for a retry.`);
     return 'unverified';
   }
 
-  if (!(await isVmDeleting(page))) {
-    await deleteVmIfPresent(page, vmName);
-  }
+  await deleteVmIfPresent(page, vmName);
   // The deletion is asynchronous, so confirm through the API before dropping the
   // record; the UI list is paginated and cannot prove absence on its own.
-  await expectComputeInstanceAbsentByName(tenantName, vmName);
-  await removeProvisioningVmOwnership();
+  await expectComputeInstanceDeleted(tenantName, vmName);
+  removeProvisioningVmOwnership();
   return 'deleted';
 };

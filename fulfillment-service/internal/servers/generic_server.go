@@ -112,7 +112,7 @@ type GenericServerBuilder[O dao.Object] struct {
 	allowedTenants    collections.Set[string]
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
-	secretRefPaths []string
+	secretRefPaths    []string
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
@@ -144,7 +144,7 @@ type GenericServer[O dao.Object] struct {
 	validator         protovalidate.Validator
 	quota             *quotaEnforcer
 	filterDesc        protoreflect.MessageDescriptor
-	secretRefPaths []string
+	secretRefPaths    []string
 	secretLookup      references.ReferenceLookupFunc
 	secretBatchLookup secretReferenceBatchLookupFunc
 }
@@ -335,7 +335,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		validator:         validator,
 		quota:             quota,
 		filterDesc:        b.filterDesc,
-		secretRefPaths: append([]string(nil), b.secretRefPaths...),
+		secretRefPaths:    append([]string(nil), b.secretRefPaths...),
 		secretLookup:      secretLookup,
 		secretBatchLookup: secretBatchLookup,
 	}

@@ -3727,7 +3727,9 @@ jobs:
 
         # The csi-driver and csi-backends charts AAP's storage and CSI install
         # jobs deploy (csiCharts in osac-aap's chart, aap.csiCharts in the
-        # umbrella): the staged charts, at osac-csi-driver's version.
+        # umbrella): the staged charts, at osac-csi-driver's version. The
+        # osac-charts-stage/prod ReleasePlanAdmissions publish the
+        # osac-csi-{driver,backends}-chart components as rhce-csi-*-chart.
         # osac-promote-to-prod.yaml turns registry.stage.redhat.io into
         # registry.redhat.io in both files.
         CSI_VERSION=$(jq -r '.["osac-csi-driver"] // empty' <<<"${COMPONENT_VERSIONS}")
@@ -3736,9 +3738,9 @@ jobs:
           exit 1
         fi
         STAGE_CHARTS="oci://registry.stage.redhat.io/cloud-extensions"
-        echo "Stamping CSI chart refs -> ${STAGE_CHARTS}/osac-csi-{driver,backends}-chart:${CSI_VERSION}"
+        echo "Stamping CSI chart refs -> ${STAGE_CHARTS}/rhce-csi-{driver,backends}-chart:${CSI_VERSION}"
         for CSI_VALUES in "osac-aap/charts/aap/values.yaml:.csiCharts" "${UMBRELLA_VALUES}:.aap.csiCharts"; do
-          DRIVER_REF="${STAGE_CHARTS}/osac-csi-driver-chart" BACKENDS_REF="${STAGE_CHARTS}/osac-csi-backends-chart" \
+          DRIVER_REF="${STAGE_CHARTS}/rhce-csi-driver-chart" BACKENDS_REF="${STAGE_CHARTS}/rhce-csi-backends-chart" \
           CHART_VERSION="${CSI_VERSION}" yq -i "
             ${CSI_VALUES#*:}.driver.ref = strenv(DRIVER_REF) |
             ${CSI_VALUES#*:}.driver.version = strenv(CHART_VERSION) |

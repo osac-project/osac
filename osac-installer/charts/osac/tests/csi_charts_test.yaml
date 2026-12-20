@@ -6,9 +6,9 @@ values:
 set:
   aap.instanceGroups.clusterFulfillment.enabled: true
   aap.instanceGroups.storageFulfillment.enabled: true
-  aap.csiCharts.driver.ref: oci://registry.stage.redhat.io/cloud-extensions/osac-csi-driver-chart
+  aap.csiCharts.driver.ref: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
   aap.csiCharts.driver.version: 1.2.3
-  aap.csiCharts.backends.ref: oci://registry.stage.redhat.io/cloud-extensions/osac-csi-backends-chart
+  aap.csiCharts.backends.ref: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-backends-chart
   aap.csiCharts.backends.version: 1.2.4
 release:
   name: osac
@@ -21,7 +21,7 @@ tests:
     asserts:
       - equal:
           path: data.OSAC_CSI_DRIVER_CHART_REF
-          value: oci://registry.stage.redhat.io/cloud-extensions/osac-csi-driver-chart
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
       - equal:
           path: data.OSAC_CSI_DRIVER_CHART_VERSION
           value: "1.2.3"
@@ -38,7 +38,7 @@ tests:
           value: "1.2.3"
       - equal:
           path: data.OSAC_CSI_BACKENDS_CHART_REF
-          value: oci://registry.stage.redhat.io/cloud-extensions/osac-csi-backends-chart
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-backends-chart
       - equal:
           path: data.OSAC_CSI_BACKENDS_CHART_VERSION
           value: "1.2.4"
@@ -59,7 +59,7 @@ tests:
           path: data.OSAC_CSI_DRIVER_CHART_VERSION
       - equal:
           path: data.OSAC_CSI_DRIVER_CHART_REF
-          value: oci://registry.stage.redhat.io/cloud-extensions/osac-csi-driver-chart
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-chart
 
   - it: rejects an unknown csiCharts key
     set:

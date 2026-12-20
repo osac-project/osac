@@ -222,4 +222,59 @@ var _ = Describe("Disk images server", func() {
 			Expect(names).To(ConsistOf("image-deprecated", "image-obsolete"))
 		})
 	})
+
+	Describe("Secure Boot declaration", func() {
+		var server *DiskImagesServer
+		var privateServer *PrivateDiskImagesServer
+
+		BeforeEach(func() {
+			var err error
+			server, err = NewDiskImagesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			privateServer, err = NewPrivateDiskImagesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		DescribeTable("distinguishes declared and absent declarations on reads",
+			func(declaration *bool) {
+				createResponse, err := privateServer.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: "secure-boot-public",
+						}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:                "quay.io/test:secure-boot-public",
+							Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+							UefiSecureBootCompatible: declaration,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				getResponse, err := server.Get(ctx, publicv1.DiskImagesGetRequest_builder{
+					Id: createResponse.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				if declaration == nil {
+					Expect(getResponse.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+					return
+				}
+				Expect(getResponse.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(getResponse.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(Equal(*declaration))
+			},
+			Entry("compatible image", new(true)),
+			Entry("incompatible image", new(false)),
+			Entry("undeclared image", nil),
+		)
+	})
 })

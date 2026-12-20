@@ -23,8 +23,10 @@ func ClusterSpec(group InventoryGroup, workers int32) (*publicv1.ClusterSpec, er
 		NodeSets: map[string]*publicv1.ClusterNodeSet{
 			"compute": publicv1.ClusterNodeSet_builder{
 				Size: new(workers),
-				BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Name: group.InstanceTypeName, Tenant: "shared",
+				BareMetal: publicv1.ClusterBareMetalWorkers_builder{
+					InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+						Name: group.InstanceTypeName, Tenant: "shared",
+					}.Build(),
 				}.Build(),
 			}.Build(),
 		},

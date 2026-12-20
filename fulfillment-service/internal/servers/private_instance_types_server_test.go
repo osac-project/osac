@@ -334,10 +334,14 @@ var _ = Describe("Private instance types server", func() {
 			object := createResponse.GetObject()
 
 			// Delete the object:
-			_, err = server.Delete(ctx, privatev1.InstanceTypesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.InstanceTypesDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, privatev1.InstanceTypesGetRequest_builder{
@@ -1093,10 +1097,14 @@ var _ = Describe("Private instance types server", func() {
 				instanceType := createResponse.GetObject()
 
 				// Delete without any references:
-				_, err = server.Delete(ctx, privatev1.InstanceTypesDeleteRequest_builder{
+				deleteResponse, err := server.Delete(ctx, privatev1.InstanceTypesDeleteRequest_builder{
 					Id: instanceType.GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				deleted := deleteResponse.GetObject()
+				Expect(deleted).ToNot(BeNil())
+				Expect(deleted.GetId()).To(Equal(instanceType.GetId()))
+				Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 				// Verify deletion timestamp is set:
 				getResponse, err := server.Get(ctx, privatev1.InstanceTypesGetRequest_builder{

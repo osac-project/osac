@@ -17,9 +17,11 @@ package auth
 
 import (
 	"context"
-	"strings"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 )
 
 // contextKey is the type used to store the authentication information in the context.
@@ -29,13 +31,37 @@ const (
 	subjectContextKey contextKey = iota
 	tokenContextKey
 	authenticationMethodContextKey
+	roleMutationDecisionContextKey
+	mutationTargetContextKey
+	validatedReferenceContextKey
 )
 
-const aapSecretReaderClientID = "osac-aap-secret-reader"
+const (
+	aapSecretReaderClientID = "osac-aap-secret-reader"
+	controllerClientID      = "osac-controller"
+)
 
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
 	return context.WithValue(parent, subjectContextKey, subject)
+}
+
+// ContextForMutationTarget limits shared visibility during a mutation's
+// target lookup. Looking up shared catalog and configuration references
+// during the same request still uses the ordinary visibility.
+func ContextForMutationTarget(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mutationTargetContextKey, true)
+}
+
+// ContextForValidatedReference marks server-side operations on a reference
+// that the request already validated as permissible, such as ExternalIPPool
+// capacity bookkeeping during an allocation. The data access layer still tags
+// such writes as mutation targets; this marker keeps ordinary shared
+// visibility for them. It is set only by server code and never derived from
+// request input. It does not allow user-directed mutations of shared objects:
+// those still require an explicit grant in the shared tenant.
+func ContextForValidatedReference(ctx context.Context) context.Context {
+	return context.WithValue(ctx, validatedReferenceContextKey, true)
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.
@@ -64,14 +90,48 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
+// SubjectPresent extracts the subject from the context when present.
+func SubjectPresent(ctx context.Context) (*Subject, bool) {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	return subject, ok
+}
+
 // IsControllerServiceAccount reports whether the authenticated caller is the
 // fulfillment controller service account. This is intentionally narrower than
 // IsAdmin: it is used only for controller-owned lifecycle operations that must
 // remain unavailable to ordinary administrators and users.
 func IsControllerServiceAccount(ctx context.Context) bool {
-	subject, ok := ctx.Value(subjectContextKey).(*Subject)
-	return ok && (subject.User == "service-account-osac-controller" ||
-		strings.HasSuffix(subject.User, ":service-account-osac-controller"))
+	if IsServiceAccount(ctx, "service-account-"+controllerClientID) {
+		return true
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	identity, err := ExtractAuthContext(token)
+	return err == nil && !identity.ManagedServiceAccountCandidate && matchesClient(identity, controllerClientID)
+}
+
+// IsControllerOAuthClient reports whether the request carries a validated JWT
+// for the osac-controller OAuth client from the configured issuer.
+func IsControllerOAuthClient(ctx context.Context, issuer string) bool {
+	if issuer == "" {
+		return false
+	}
+	method, ok := ctx.Value(authenticationMethodContextKey).(string)
+	if !ok || method != "jwt" {
+		return false
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || claims["azp"] != controllerClientID {
+		return false
+	}
+	tokenIssuer, err := claims.GetIssuer()
+	return err == nil && tokenIssuer == issuer
 }
 
 // IsAAPSecretReader reports whether the authorized caller is the dedicated AAP Secret reader.
@@ -85,31 +145,15 @@ func IsAAPSecretReader(ctx context.Context) bool {
 	if token == nil {
 		return false
 	}
-	// The policy admits this authorized party only through the issuer-bound reader grant.
+	// Authorization admits this client only through the issuer-bound reader grant.
 	claims, _ := token.Claims.(jwt.MapClaims)
 	return claims["azp"] == aapSecretReaderClientID
 }
 
-// IsTenantAdmin reports whether the authenticated JWT grants the tenant-admin realm role.
-func IsTenantAdmin(ctx context.Context) bool {
-	token := TokenFromContext(ctx)
-	if token == nil {
-		return false
-	}
-	authContext, err := ExtractAuthContext(token)
-	if err != nil || authContext.RealmAccess == nil {
-		return false
-	}
-	roles, ok := authContext.RealmAccess["roles"].([]any)
-	if !ok {
-		return false
-	}
-	for _, role := range roles {
-		if role == "tenant-admin" {
-			return true
-		}
-	}
-	return false
+// IsTenantAdmin reports whether the caller holds the built-in Tenant Admin Role in tenant.
+func IsTenantAdmin(ctx context.Context, tenant string) bool {
+	subject, present := SubjectPresent(ctx)
+	return present && slices.Contains(subject.TenantAdminTenants, tenant)
 }
 
 // ContextWithToken creates a new context containing the given validated JWT token.
@@ -128,4 +172,21 @@ func TokenFromContext(ctx context.Context) *jwt.Token {
 		return nil
 	}
 	return token
+}
+
+// RoleMutationDecision records grants for a given subject when they make a request to mutate a role or rolebinding
+type RoleMutationDecision struct {
+	// Grants is a map of tenant name to assigned grants
+	Grants map[string]*authz.Grants
+}
+
+// ContextWithRoleMutationDecision attaches the request-local mutation decision.
+func ContextWithRoleMutationDecision(ctx context.Context, decision RoleMutationDecision) context.Context {
+	return context.WithValue(ctx, roleMutationDecisionContextKey, decision)
+}
+
+// RoleMutationDecisionFromContext reports the named-role mutation decision, when present.
+func RoleMutationDecisionFromContext(ctx context.Context) (RoleMutationDecision, bool) {
+	decision, ok := ctx.Value(roleMutationDecisionContextKey).(RoleMutationDecision)
+	return decision, ok
 }

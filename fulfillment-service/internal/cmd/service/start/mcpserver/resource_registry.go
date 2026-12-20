@@ -29,9 +29,10 @@ import (
 // accept an arbitrary public method or serialize a resource directly when a
 // narrower projection is required. A nil get marks a list-only resource.
 type resourceOperations struct {
-	label string
-	list  func(context.Context, string, resourcePageRequest) (ListResourcesOutput, error)
-	get   func(context.Context, string) (ResourceSummary, error)
+	label   string
+	list    func(context.Context, string, resourcePageRequest) (ListResourcesOutput, error)
+	get     func(context.Context, string) (ResourceSummary, error)
+	outcome func(context.Context, string) (GetResourceOutcomeOutput, error)
 }
 
 type resourceRegistry map[ResourceType]resourceOperations
@@ -102,6 +103,9 @@ func externalIPResourceOperations(deps ServerDeps) resourceOperations {
 		label: "external IP",
 		list:  typedResourceList("external IPs", list, externalIPListRequest, externalIPSummary),
 		get:   typedResourceGet("external IP", get, externalIPGetRequest, externalIPSummary),
+		outcome: typedResourceOutcome(
+			"external IP", get, externalIPGetRequest, externalIPOutcome,
+		),
 	}
 }
 
@@ -120,6 +124,9 @@ func externalIPPoolResourceOperations(deps ServerDeps) resourceOperations {
 		label: "external IP pool",
 		list:  typedResourceList("external IP pools", list, externalIPPoolListRequest, externalIPPoolSummary),
 		get:   typedResourceGet("external IP pool", get, externalIPPoolGetRequest, externalIPPoolSummary),
+		outcome: typedResourceOutcome(
+			"external IP pool", get, externalIPPoolGetRequest, externalIPPoolOutcome,
+		),
 	}
 }
 
@@ -142,6 +149,9 @@ func externalIPAttachmentResourceOperations(deps ServerDeps) resourceOperations 
 		get: typedResourceGet(
 			"external IP attachment", get, externalIPAttachmentGetRequest, externalIPAttachmentSummary,
 		),
+		outcome: typedResourceOutcome(
+			"external IP attachment", get, externalIPAttachmentGetRequest, externalIPAttachmentOutcome,
+		),
 	}
 }
 
@@ -156,6 +166,9 @@ func natGatewayResourceOperations(deps ServerDeps) resourceOperations {
 		label: "NAT gateway",
 		list:  typedResourceList("NAT gateways", list, natGatewayListRequest, natGatewaySummary),
 		get:   typedResourceGet("NAT gateway", get, natGatewayGetRequest, natGatewaySummary),
+		outcome: typedResourceOutcome(
+			"NAT gateway", get, natGatewayGetRequest, natGatewayOutcome,
+		),
 	}
 }
 
@@ -540,6 +553,7 @@ func computeInstanceTemplateSummary(item *publicv1.ComputeInstanceTemplate) Reso
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }
@@ -587,6 +601,7 @@ func clusterTemplateSummary(item *publicv1.ClusterTemplate) ResourceSummary {
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }
@@ -640,6 +655,7 @@ func bareMetalInstanceTemplateSummary(
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }
@@ -782,9 +798,10 @@ func virtualNetworkResourceOperations(deps ServerDeps) resourceOperations {
 		return deps.VirtualNetworksClient.Get(ctx, request)
 	}
 	return resourceOperations{
-		label: "virtual network",
-		list:  typedResourceList("virtual networks", list, virtualNetworkListRequest, virtualNetworkSummary),
-		get:   typedResourceGet("virtual network", get, virtualNetworkGetRequest, virtualNetworkSummary),
+		label:   "virtual network",
+		list:    typedResourceList("virtual networks", list, virtualNetworkListRequest, virtualNetworkSummary),
+		get:     typedResourceGet("virtual network", get, virtualNetworkGetRequest, virtualNetworkSummary),
+		outcome: typedResourceOutcome("virtual network", get, virtualNetworkGetRequest, virtualNetworkOutcome),
 	}
 }
 
@@ -824,9 +841,10 @@ func subnetResourceOperations(deps ServerDeps) resourceOperations {
 		return deps.SubnetsClient.Get(ctx, request)
 	}
 	return resourceOperations{
-		label: "subnet",
-		list:  typedResourceList("subnets", list, subnetListRequest, subnetSummary),
-		get:   typedResourceGet("subnet", get, subnetGetRequest, subnetSummary),
+		label:   "subnet",
+		list:    typedResourceList("subnets", list, subnetListRequest, subnetSummary),
+		get:     typedResourceGet("subnet", get, subnetGetRequest, subnetSummary),
+		outcome: typedResourceOutcome("subnet", get, subnetGetRequest, subnetOutcome),
 	}
 }
 
@@ -866,9 +884,10 @@ func securityGroupResourceOperations(deps ServerDeps) resourceOperations {
 		return deps.SecurityGroupsClient.Get(ctx, request)
 	}
 	return resourceOperations{
-		label: "security group",
-		list:  typedResourceList("security groups", list, securityGroupListRequest, securityGroupSummary),
-		get:   typedResourceGet("security group", get, securityGroupGetRequest, securityGroupSummary),
+		label:   "security group",
+		list:    typedResourceList("security groups", list, securityGroupListRequest, securityGroupSummary),
+		get:     typedResourceGet("security group", get, securityGroupGetRequest, securityGroupSummary),
+		outcome: typedResourceOutcome("security group", get, securityGroupGetRequest, securityGroupOutcome),
 	}
 }
 
@@ -908,9 +927,10 @@ func computeInstanceResourceOperations(deps ServerDeps) resourceOperations {
 		return deps.ComputeInstancesClient.Get(ctx, request)
 	}
 	return resourceOperations{
-		label: "compute instance",
-		list:  typedResourceList("compute instances", list, computeInstanceListRequest, computeInstanceSummary),
-		get:   typedResourceGet("compute instance", get, computeInstanceGetRequest, computeInstanceSummary),
+		label:   "compute instance",
+		list:    typedResourceList("compute instances", list, computeInstanceListRequest, computeInstanceSummary),
+		get:     typedResourceGet("compute instance", get, computeInstanceGetRequest, computeInstanceSummary),
+		outcome: typedResourceOutcome("compute instance", get, computeInstanceGetRequest, computeInstanceOutcome),
 	}
 }
 
@@ -946,7 +966,7 @@ func catalogItemState(published bool) string {
 }
 
 func newResourceRegistry(deps ServerDeps) resourceRegistry {
-	return resourceRegistry{
+	registry := resourceRegistry{
 		ResourceTypeProject:                      projectResourceOperations(deps),
 		ResourceTypeSecretReference:              secretReferenceResourceOperations(deps),
 		ResourceTypeComputeInstanceCatalogItem:   computeInstanceCatalogItemResourceOperations(deps),
@@ -967,6 +987,14 @@ func newResourceRegistry(deps ServerDeps) resourceRegistry {
 		ResourceTypeNATGateway:                   natGatewayResourceOperations(deps),
 		ResourceTypeComputeInstance:              computeInstanceResourceOperations(deps),
 	}
+	for resourceType, operations := range registry {
+		if operations.get == nil || operations.outcome != nil {
+			continue
+		}
+		operations.outcome = outcomeFromGet(resourceType, operations.get)
+		registry[resourceType] = operations
+	}
+	return registry
 }
 
 func secretReferenceType(secretType publicv1.SecretType) string {

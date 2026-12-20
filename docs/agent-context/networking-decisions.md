@@ -226,7 +226,8 @@ as follows:
   NetworkClass, true only when every resolved manager declares it, and
   fulfillment copies it to `status.security_group_icmp`. SecurityGroup create
   and rule update reject `PROTOCOL_ICMP` with InvalidArgument when the value is
-  false, or unset with provider networking enabled. `cudn_evpn` does not declare
+  false, or unset with provider networking enabled. The message says to remove
+  the rule or use `all`, which also allows TCP and UDP. `cudn_evpn` does not declare
   it because NetworkPolicy cannot match ICMP; `all` includes ICMP. Netris
   declares it although its SecurityGroup tasks are no-ops. The value is derived,
   so it has no Helm value. A class whose default rules use `icmp` without the
@@ -300,16 +301,15 @@ as follows:
   allocated, and own DNS publication/removal. The accepted CaaS design assigns
   guest ingress allocation to Fulfillment: it reserves one durable address per
   Cluster from the attached Subnet's LB VIP ranges, then passes the immutable
-  address to the ClusterOrder for validation and guest MetalLB configuration.
-  This is a desired design without an allocator implementation yet. The current
-  code still contains the legacy `reserve_cluster_ingress_ip` and
-  `release_cluster_ingress_ip` Fabric tasks; they are outside the 19-task
-  contract and do not implement the accepted allocator design. The Fabric only
-  carries the guest MetalLB L2 announcement and traffic. The selected
-  ClusterTemplate declares the `supports_automatic_caas_endpoints` capability;
-  Fulfillment stores that resolved capability on the Cluster and projects it to
-  the ClusterOrder, whose controller uses it to select this lifecycle instead
-  of matching template IDs.
+  address to the ClusterOrder (`spec.ingressAllocatedAddress`) for validation
+  and guest MetalLB configuration. The legacy `reserve_cluster_ingress_ip` and
+  `release_cluster_ingress_ip` Fabric tasks are removed; the operator contract
+  is 19 tasks, and allocation lives in Fulfillment rather than a Fabric task.
+  The Fabric only carries the guest MetalLB L2 announcement and traffic. The
+  selected ClusterTemplate declares the `supports_automatic_caas_endpoints`
+  capability; Fulfillment stores that resolved capability on the Cluster and
+  projects it to the ClusterOrder, whose controller uses it to select this
+  lifecycle instead of matching template IDs.
   With provider networking disabled,
   ClusterOrder creates no endpoint jobs, reservations, DNS, or automatic
   ExternalIP resources and reports `ProvisioningDisabled`. Templates that do
@@ -387,8 +387,14 @@ ownership. ExternalIPPool and ExternalIP state is kept in the AgentlessNet
 SQLite database; ExternalIP creation returns the typed
 `osac_result.external_ip.address` output, and release removes the reservation.
 ExternalIPAttachment consumes the supplied ExternalIP and destination. Its
-attachment path accepts tenant VirtualNetwork destinations and rejects
-provider-management destinations. Physical apply and DHCP lease query are
+attachment path accepts tenant VirtualNetwork destinations and
+provider-management destinations; a management attach resolves the net-node
+egress toward the management VIP with a route lookup before any write, saves
+that path and the tenant uplink snapshot, and detach reuses the saved path
+while retaining the address claim until cleanup succeeds. A deleted
+VirtualNetwork is retired from the active rule set on the next reconcile;
+newly created VirtualNetworks are not added to an existing attachment.
+Physical apply and DHCP lease query are
 BMaaS-specific paths. SecurityGroup tasks are documented physical-policy
 no-ops, but the AgentlessNet design registers only `security_group_icmp` and
 not `security_group_physical_noop`; it therefore does not meet the accepted

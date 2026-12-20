@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useSearchParams } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -99,6 +99,11 @@ const attachedIp = {
   },
 } as ExternalIP;
 
+const CreateSecurityGroupProbe = () => {
+  const [searchParams] = useSearchParams();
+  return <div>{`create-security-group-page:${searchParams.get('virtualNetwork')}`}</div>;
+};
+
 const renderPage = (
   fixtures: MockApiFixtures = {},
   transportOverrides: MockTransportOverrides = {},
@@ -110,7 +115,8 @@ const renderPage = (
         element={<AttachNatGatewayWizardPage />}
       />
       <Route path="/networking/virtual-networks" element={<div>virtual networks list</div>} />
-      <Route path="/networking/subnets/:id" element={<div>subnet details</div>} />
+      <Route path="/networking/subnets/create" element={<div>subnet create</div>} />
+      <Route path="/networking/security-groups/create" element={<CreateSecurityGroupProbe />} />
       <Route path="/networking/virtual-networks/:id" element={<VirtualNetworkDetailPage />} />
     </Routes>,
     {
@@ -144,21 +150,18 @@ describe('VirtualNetworkDetailPage', () => {
 
     expect(await screen.findByText('subnet-a')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'sg-web' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create subnet' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create subnet' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create security group' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Edit|Update)/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /^(Edit|Update)/ })).not.toBeInTheDocument();
   });
 
-  it('opens the create modal with the current virtual network pre-selected and locked', async () => {
+  it('opens the create page with the current virtual network pre-selected', async () => {
     const { user } = renderPage();
 
     await user.click(await screen.findByRole('button', { name: /Create security group/i }));
 
-    expect(screen.getByRole('heading', { name: 'Create security group' })).toBeInTheDocument();
-    const vnField = screen.getByLabelText(/Virtual Network/i);
-    expect(vnField).toHaveTextContent(/vn-prod/i);
-    expect(vnField.closest('button')).toBeDisabled();
+    expect(screen.getByText('create-security-group-page:vn-1')).toBeInTheDocument();
   });
 
   it('shows an empty NAT gateway section with Create', async () => {
@@ -237,13 +240,20 @@ describe('VirtualNetworkDetailPage', () => {
     expect(screen.queryByRole('heading', { name: /Delete nat-egress\?/ })).not.toBeInTheDocument();
   });
 
-  it('links each subnet to its detail page', async () => {
+  it('links the subnet create action to the create page with this network', async () => {
     renderPage();
 
-    expect(await screen.findByRole('link', { name: 'subnet-a' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Create subnet' })).toHaveAttribute(
       'href',
-      '/networking/subnets/subnet-1',
+      '/networking/subnets/create?virtualNetwork=vn-1',
     );
+  });
+
+  it('does not link a subnet name because a subnet has no page', async () => {
+    renderPage();
+
+    expect(await screen.findByText('subnet-a')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'subnet-a' })).not.toBeInTheDocument();
   });
 
   describe('delete', () => {

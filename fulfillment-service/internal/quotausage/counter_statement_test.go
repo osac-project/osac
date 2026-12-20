@@ -80,31 +80,31 @@ const (
 	clusters r cross join lateral ( select 'caas.control_planes' as dimension, 1 as amount union
 	all select 'network.external_ips' as dimension, 2 as amount where (r.data #>>
 	'{spec,auto_external_ip_attachment}') = 'true' union all select 'quota.type.missing:' ||
-	coalesce(nullif((i2.val #>> '{baremetal_instance_type,id}'), ''), nullif((i2.val #>>
-	'{baremetal_instance_type,name}'), '')) as dimension, 1 as amount from
+	coalesce(nullif((i2.val #>> '{bare_metal,instance_type,id}'), ''), nullif((i2.val #>>
+	'{bare_metal,instance_type,name}'), '')) as dimension, 1 as amount from
 	jsonb_each(coalesce(r.data #> '{spec,node_sets}', '{}'::jsonb)) as i2(k, val) left join
 	lateral ( select t.name as name, t.data as data from bare_metal_instance_types t where
-	(t.name = coalesce(nullif((i2.val #>> '{baremetal_instance_type,id}'), ''), nullif((i2.val
-	#>> '{baremetal_instance_type,name}'), '')) or t.id = coalesce(nullif((i2.val #>>
-	'{baremetal_instance_type,id}'), ''), nullif((i2.val #>> '{baremetal_instance_type,name}'),
-	''))) and case when (i2.val #>> '{baremetal_instance_type,tenant}') is not null and (i2.val
-	#>> '{baremetal_instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
-	'{baremetal_instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
-	'{baremetal_instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
+	(t.name = coalesce(nullif((i2.val #>> '{bare_metal,instance_type,id}'), ''), nullif((i2.val
+	#>> '{bare_metal,instance_type,name}'), '')) or t.id = coalesce(nullif((i2.val #>>
+	'{bare_metal,instance_type,id}'), ''), nullif((i2.val #>> '{bare_metal,instance_type,name}'),
+	''))) and case when (i2.val #>> '{bare_metal,instance_type,tenant}') is not null and (i2.val
+	#>> '{bare_metal,instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
+	'{bare_metal,instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
+	'{bare_metal,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
 	end order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t3 on true where
-	coalesce(nullif((i2.val #>> '{baremetal_instance_type,id}'), ''), nullif((i2.val #>>
-	'{baremetal_instance_type,name}'), '')) is not null and t3.name is null union all select
+	coalesce(nullif((i2.val #>> '{bare_metal,instance_type,id}'), ''), nullif((i2.val #>>
+	'{bare_metal,instance_type,name}'), '')) is not null and t3.name is null union all select
 	'bare_metal.instances.' || t3.name as dimension, coalesce(((i2.val #>> '{size}'))::bigint,
 	0) * 1 as amount from jsonb_each(coalesce(r.data #> '{spec,node_sets}', '{}'::jsonb)) as
 	i2(k, val) left join lateral ( select t.name as name, t.data as data from
 	bare_metal_instance_types t where (t.name = coalesce(nullif((i2.val #>>
-	'{baremetal_instance_type,id}'), ''), nullif((i2.val #>> '{baremetal_instance_type,name}'),
-	'')) or t.id = coalesce(nullif((i2.val #>> '{baremetal_instance_type,id}'), ''),
-	nullif((i2.val #>> '{baremetal_instance_type,name}'), ''))) and case when (i2.val #>>
-	'{baremetal_instance_type,tenant}') is not null and (i2.val #>>
-	'{baremetal_instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
-	'{baremetal_instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
-	'{baremetal_instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
+	'{bare_metal,instance_type,id}'), ''), nullif((i2.val #>> '{bare_metal,instance_type,name}'),
+	'')) or t.id = coalesce(nullif((i2.val #>> '{bare_metal,instance_type,id}'), ''),
+	nullif((i2.val #>> '{bare_metal,instance_type,name}'), ''))) and case when (i2.val #>>
+	'{bare_metal,instance_type,tenant}') is not null and (i2.val #>>
+	'{bare_metal,instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
+	'{bare_metal,instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
+	'{bare_metal,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
 	end order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t3 on true ) u where
 	r.tenant = $1 and u.dimension is not null and u.dimension <> '' group by r.id, r.tenant,
 	r.project, u.dimension ) p left join lateral ( select ex.dimension as dimension,
@@ -279,8 +279,8 @@ var _ = Describe("Counter statements", func() {
 			cluster := oneline(statementOf(counter, "Cluster"))
 			Expect(cluster).To(ContainSubstring(
 				"select 'quota.type.missing:' || coalesce(nullif((i2.val #>>" +
-					" '{baremetal_instance_type,id}'), '')," +
-					" nullif((i2.val #>> '{baremetal_instance_type,name}'), '')) as dimension," +
+					" '{bare_metal,instance_type,id}'), '')," +
+					" nullif((i2.val #>> '{bare_metal,instance_type,name}'), '')) as dimension," +
 					" 1 as amount from jsonb_each"))
 		})
 

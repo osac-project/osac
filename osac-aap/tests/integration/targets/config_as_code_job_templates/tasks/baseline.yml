@@ -1,7 +1,7 @@
 ---
 # Config-as-code AAP job templates of the networking contract (DECISIONS:
 # "Interfaces fixed by the AAP side"; contract §4.3, TC-INVOKE-01):
-#   - 21 networking templates <prefix>-<task with dashes>, one per Fabric task,
+#   - 19 networking templates <prefix>-<task with dashes>, one per Fabric task,
 #     each running playbook_osac_network_task.yml in the networking-operations
 #     instance group, with ask_labels_on_launch and a 3600 s timeout;
 #   - a separate ClusterOrder endpoint template in the cluster-fulfillment
@@ -11,6 +11,8 @@
 #   - the networking templates run outside every workflow;
 #   - the role's own launch-policy guard accepts the shipped templates and
 #     rejects a networking template that drops ask_labels_on_launch.
+#   - the project is force-synced only outside Controller (the install/upgrade
+#     bootstrap job), and the old 10-minute sync schedule is removed.
 # Renders vars/controller.yml with a test prefix; no AAP controller is involved.
 - name: Config-as-code networking job templates
   hosts: localhost
@@ -18,10 +20,15 @@
   gather_facts: false
   vars:
     aap_prefix: osac-it
+    aap_fulfillment_reader_issuer_url: https://keycloak.example.test/realms/osac
     aap_organization_name: osac-it-org
     aap_project_name: osac-it-project
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     aap_ee_image_pull: missing
+    # This playbook loads vars/controller.yml directly instead of running the
+    # role, so mirror the role default that gates the FlashBlade admin
+    # credential. Pure deployments flip this on in their own vars.
+    aap_flashblade_admin_enabled: false
     osac_publish_templates_enabled: false
     cac_role_dir: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap
@@ -45,8 +52,6 @@
       - delete_nat_gateway
       - create_fabric_domain
       - delete_fabric_domain
-      - reserve_cluster_ingress_ip
-      - release_cluster_ingress_ip
     cac_generic_playbook: osac-aap/playbook_osac_network_task.yml
     cac_cluster_endpoints_template: "{{ aap_prefix }}-cluster-endpoints"
     cac_cluster_endpoints_playbook: osac-aap/playbook_osac_cluster_endpoints.yml
@@ -65,6 +70,34 @@
         cac_generic_templates: >-
           {{ controller_templates | selectattr('playbook', 'equalto', cac_generic_playbook) | list }}
 
+    - name: Verify the protected credential belongs only to the ComputeInstance create template
+      ansible.builtin.assert:
+        that:
+          - >-
+            cac_by_name[aap_prefix ~ '-create-compute-instance'].credentials
+            == controller_credential_types | map(attribute='name') | list
+            == [aap_fulfillment_reader_credential_name]
+          - cac_by_name[aap_prefix ~ '-create-compute-instance'].prevent_instance_group_fallback
+          - not cac_by_name[aap_prefix ~ '-create-compute-instance'].ask_credential_on_launch
+          - >-
+            controller_templates | selectattr('credentials', 'defined')
+            | selectattr('credentials', 'contains', aap_fulfillment_reader_credential_name) | list | length == 1
+          - >-
+            aap_fulfillment_reader_credential_type.inputs.fields
+            | selectattr('id', 'equalto', 'client_secret') | map(attribute='secret') | list == [true]
+          - "'tower.filename' in aap_fulfillment_reader_credential_type.injectors"
+          - "'/etc/ca-bundle/bundle.pem' in aap_fulfillment_reader_credential_type.injectors"
+
+    - name: Verify the ComputeInstance create template leaves credentials unset without an issuer
+      vars:
+        aap_fulfillment_reader_issuer_url: ''
+      ansible.builtin.assert:
+        that:
+          - controller_credential_types == []
+          - >-
+            (controller_templates | selectattr('name', 'equalto', aap_prefix ~ '-create-compute-instance') | first).credentials
+            | default(omit) == omit
+
     - name: Show the networking job templates
       ansible.builtin.debug:
         msg: "{{ cac_generic_templates | map(attribute='name') | list }}"
@@ -79,7 +112,7 @@
     - name: Check there is one networking template per Fabric task
       ansible.builtin.assert:
         that:
-          - cac_generic_templates | length == 21
+          - cac_generic_templates | length == 19
           - cac_generic_templates | map(attribute='name') | sort == cac_expected_network_names | sort
         fail_msg: >-
           The templates running {{ cac_generic_playbook }} are
@@ -230,3 +263,27 @@
         fail_msg: >-
           validate_launch_policy.yml accepted {{ aap_prefix }}-create-subnet with ask_labels_on_launch=false;
           it must reject networking templates without launch labels
+
+    - name: Verify the bootstrap job forces a project sync
+      vars:
+        aap_bootstrap: true
+      ansible.builtin.assert:
+        that:
+          - (controller_projects | selectattr('name', 'equalto', aap_prefix) | first).update_project | bool
+          - not (controller_projects | selectattr('name', 'equalto', aap_prefix) | first).scm_update_on_launch
+        fail_msg: >-
+          The bootstrap job (aap_bootstrap=true) must force a project sync and must not sync on launch.
+
+    - name: Verify other config-as-code runs do not force a project sync
+      ansible.builtin.assert:
+        that:
+          - not ((controller_projects | selectattr('name', 'equalto', aap_prefix) | first).update_project | bool)
+        fail_msg: >-
+          A config-as-code run without aap_bootstrap (the hourly job) must not force a project sync.
+
+    - name: Verify no schedule syncs the project
+      ansible.builtin.assert:
+        that:
+          - controller_schedules | selectattr('unified_job_template', 'equalto', aap_prefix) | list == []
+        fail_msg: >-
+          No schedule may sync the {{ aap_prefix }} project: it syncs only on install and upgrade.

@@ -67,6 +67,10 @@ type attachmentTarget struct {
 	deleting bool
 	// destination has an empty address while the endpoint is not ready.
 	destination v1alpha1.ExternalIPAttachmentDestination
+	// blockedMessage explains a known endpoint validation failure while the
+	// target remains non-actionable. Keep the generic wait for ordinary
+	// not-yet-ready targets.
+	blockedMessage string
 }
 
 func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alpha1.ExternalIPAttachment) (ctrl.Result, error) {
@@ -74,7 +78,13 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 		networktask.SetFailed(eipa, networktask.MessageNetworkingDisabled)
 		return ctrl.Result{}, nil
 	}
-	target, err := r.resolveTarget(ctx, eipa)
+	var target attachmentTarget
+	var err error
+	if eipa.Status.TaskInput != nil {
+		target, err = r.resolveTargetPresence(ctx, eipa)
+	} else {
+		target, err = r.resolveTarget(ctx, eipa)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -89,7 +99,11 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 			return waitResult(), nil
 		}
 		if !target.found || target.deleting || target.destination.Address == "" {
-			networktask.SetProgressing(eipa, msgWaitingForEndpoint)
+			message := msgWaitingForEndpoint
+			if target.blockedMessage != "" {
+				message = target.blockedMessage
+			}
+			networktask.SetProgressing(eipa, message)
 			return waitResult(), nil
 		}
 		copyManagers(eipa, eip.Status.NetworkManagers, true)
@@ -134,6 +148,34 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 	}
 	reportOutcome(eipa, out)
 	return outcomeResult(out), nil
+}
+
+func (r *ExternalIPAttachmentReconciler) resolveTargetPresence(
+	ctx context.Context, eipa *v1alpha1.ExternalIPAttachment,
+) (attachmentTarget, error) {
+	spec := eipa.Spec
+	switch {
+	case spec.ComputeInstance != nil:
+		obj, err := findByID(ctx, r.Client, &v1alpha1.ComputeInstanceList{}, "", kindComputeInstance, *spec.ComputeInstance)
+		if obj == nil || err != nil {
+			return attachmentTarget{}, err
+		}
+		return attachmentTarget{found: true, deleting: obj.(*v1alpha1.ComputeInstance).DeletionTimestamp != nil}, nil
+	case spec.BaremetalInstance != nil:
+		obj, err := findByID(ctx, r.Client, &bmfov1alpha1.BareMetalInstanceList{}, "", kindBareMetalInstance, *spec.BaremetalInstance)
+		if obj == nil || err != nil {
+			return attachmentTarget{}, err
+		}
+		return attachmentTarget{found: true, deleting: obj.(*bmfov1alpha1.BareMetalInstance).DeletionTimestamp != nil}, nil
+	case spec.Cluster != nil:
+		obj, err := findByID(ctx, r.Client, &v1alpha1.ClusterOrderList{}, "", kindClusterOrder, *spec.Cluster)
+		if obj == nil || err != nil {
+			return attachmentTarget{}, err
+		}
+		return attachmentTarget{found: true, deleting: obj.(*v1alpha1.ClusterOrder).DeletionTimestamp != nil}, nil
+	default:
+		return attachmentTarget{}, fmt.Errorf("ExternalIPAttachment %s has no target", eipa.Name)
+	}
 }
 
 // destinationVars is the snake_case destination of the task input.
@@ -195,11 +237,102 @@ func (r *ExternalIPAttachmentReconciler) resolveTarget(ctx context.Context, eipa
 			if co.Spec.NetworkAttachment == nil {
 				return target, nil
 			}
-			return r.tenantDestination(ctx, eipa.Namespace, target, co.Status.IngressEndpoint, co.Spec.NetworkAttachment.SubnetRef)
+			// Fulfillment reserves the guest MetalLB address in the immutable
+			// ClusterOrder spec. Treat it as the expected destination, but wait for
+			// status.ingressEndpoint to match before starting a new attachment; the
+			// separate bootstrap DNS path may proceed before a guest node exists.
+			return r.clusterIngressDestination(ctx, eipa, co, target)
 		}
 		return target, nil
 	}
 	return attachmentTarget{}, fmt.Errorf("ExternalIPAttachment %s has no target", eipa.Name)
+}
+
+// clusterIngressDestination resolves the ClusterOrder's tenant subnet for an
+// ingress attachment. New orders carry the Fulfillment API ID; the generated
+// Kubernetes name and legacy default-ipv4 reference remain accepted while
+// older orders drain from the system.
+func (r *ExternalIPAttachmentReconciler) clusterIngressDestination(
+	ctx context.Context,
+	eipa *v1alpha1.ExternalIPAttachment,
+	co *v1alpha1.ClusterOrder,
+	target attachmentTarget,
+) (attachmentTarget, error) {
+	address := clusterIngressAddress(co)
+	if address == "" || co.Spec.NetworkAttachment == nil {
+		return target, nil
+	}
+	// A newly created DNAT attachment must not program an address that the
+	// guest has stopped advertising. Once task input exists, keep polling that
+	// stored destination instead of changing an in-flight operation.
+	if eipa.Status.TaskInput == nil && co.Status.IngressEndpoint != address {
+		return target, nil
+	}
+	ref := co.Spec.NetworkAttachment.SubnetRef
+	clusterTenant := co.GetAnnotations()[networktask.TenantAnnotation]
+	if tenant := eipa.GetAnnotations()[networktask.TenantAnnotation]; tenant != "" && clusterTenant != "" && tenant != clusterTenant {
+		target.blockedMessage = "waiting for ClusterOrder and ExternalIPAttachment tenants to match"
+		return target, nil
+	}
+	subnets := &v1alpha1.SubnetList{}
+	if err := r.Client.List(ctx, subnets, client.InNamespace(eipa.Namespace)); err != nil {
+		return target, fmt.Errorf("list ClusterOrder ingress Subnets: %w", err)
+	}
+	tenant := eipa.GetAnnotations()[networktask.TenantAnnotation]
+	selectMatches := func(predicate func(*v1alpha1.Subnet) bool) []*v1alpha1.Subnet {
+		matches := make([]*v1alpha1.Subnet, 0, 1)
+		for i := range subnets.Items {
+			subnet := &subnets.Items[i]
+			if predicate(subnet) {
+				matches = append(matches, subnet)
+			}
+		}
+		return matches
+	}
+	matches := selectMatches(func(subnet *v1alpha1.Subnet) bool {
+		return subnet.GetLabels()[osacSubnetIDLabel] == ref &&
+			subnet.GetAnnotations()[networktask.TenantAnnotation] == tenant
+	})
+	if len(matches) == 0 {
+		matches = selectMatches(func(subnet *v1alpha1.Subnet) bool {
+			return subnet.Name == ref && subnet.GetAnnotations()[networktask.TenantAnnotation] == tenant
+		})
+	}
+	if len(matches) == 0 && ref == "default-ipv4" {
+		defaultMatches := selectMatches(func(subnet *v1alpha1.Subnet) bool {
+			return subnet.GetAnnotations()[networktask.TenantAnnotation] == tenant &&
+				subnet.GetLabels()["osac.openshift.io/default"] == labelValueTrue &&
+				isReady(subnet) && subnet.Status.IPAM != nil
+		})
+		if len(defaultMatches) == 1 {
+			if err := validateCommittedClusterIngressAddress(address, defaultMatches[0]); err != nil {
+				target.blockedMessage = fmt.Sprintf("waiting for a valid guest ingress endpoint: %s", err)
+			} else {
+				matches = defaultMatches
+			}
+		}
+	}
+	if len(matches) != 1 {
+		return target, nil
+	}
+	subnet := matches[0]
+	if err := validateCommittedClusterIngressAddress(address, subnet); err != nil {
+		target.blockedMessage = fmt.Sprintf("waiting for a valid guest ingress endpoint: %s", err)
+		return target, nil
+	}
+	subnetID := subnet.GetLabels()[osacSubnetIDLabel]
+	if subnetID == "" {
+		subnetID = ref
+	}
+	target.destination = v1alpha1.ExternalIPAttachmentDestination{
+		Address: address,
+		RoutingDomain: v1alpha1.ExternalIPAttachmentRoutingDomain{
+			Type:             v1alpha1.RoutingDomainTenantVirtualNetwork,
+			VirtualNetworkID: subnet.Spec.VirtualNetwork,
+			SubnetID:         subnetID,
+		},
+	}
+	return target, nil
 }
 
 // tenantDestination is a destination on the tenant VirtualNetwork of a Subnet.

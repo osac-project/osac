@@ -19,12 +19,12 @@ import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
+import "osac/private/v1/compute_instance_type.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/metering_type.proto";
 import "osac/private/v1/quota_type.proto";
 import "osac/private/v1/storage_common_type.proto";
-
-option (cleanapi.file).private = true;
 
 // Emit the public counterpart of this type into the osac.public.v1 package. Fields marked with
 // [(cleanapi.field).private = true] below (internal routing details) are stripped from the public
@@ -70,6 +70,11 @@ enum VolumeState {
   // The volume has been fully deprovisioned from the storage backend. The record may remain visible
   // until finalizers are removed and it is archived.
   VOLUME_STATE_DELETED = 5;
+
+  // The volume record exists but the storage control plane has not started
+  // provisioning yet. This is the initial state of every volume; it moves to
+  // CREATING once the operator picks the volume up.
+  VOLUME_STATE_PENDING = 6;
 }
 
 // Represents a block storage volume managed by the OSAC storage control plane.
@@ -105,7 +110,10 @@ message Volume {
 
 // CSI-style topology segments that constrain where a volume may be
 // provisioned. Providers interpret only the segments they support.
+// Visible only through the private API.
 message VolumeTopology {
+  option (cleanapi.message).private = true;
+
   map<string, string> segments = 1;
 }
 
@@ -124,7 +132,39 @@ message VolumeSpec {
   VolumeAccessMode access_mode = 3 [(buf.validate.field).enum.defined_only = true];
 
   // Optional CSI-style topology segments supplied by the volume requester.
-  VolumeTopology topology = 4;
+  // Visible only through the private API.
+  VolumeTopology topology = 4 [(cleanapi.field).private = true];
+
+  // Owner of the volume: the workload that owns this volume's lifecycle.
+  // At most one owner field may be set; unset means no workload owns the
+  // volume. The owner is assigned by the system at creation and is
+  // immutable afterward: no owner-to-owner moves and no clearing.
+  // Ownership confers GC parenthood, quota and metering attribution, and
+  // attach rights. A Volume is never a valid owner of another volume.
+  // Additional owner kinds are added as oneof arms by their own stories.
+  oneof owner {
+    // ComputeInstance that owns this volume.
+    //
+    // Must reference an existing ComputeInstance in the same tenant and
+    // project as this Volume. The volume may be created before the
+    // ComputeInstance is provisioned; ownership does not require the
+    // instance to be running.
+    ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
+      id: "volume_owner_compute_instance_id"
+      message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // Cluster that owns this volume.
+    //
+    // Must reference an existing Cluster in the same tenant and project
+    // as this Volume.
+    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
+      id: "volume_owner_cluster_id"
+      message: "cluster must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+  }
 }
 
 // Represents the current operational state of a Volume.

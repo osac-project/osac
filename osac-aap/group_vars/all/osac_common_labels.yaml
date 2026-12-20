@@ -1,4 +1,4 @@
-cluster_order_label: "osac.openshift.io/clusterorder"
+cluster_order_label: "osac.openshift.io/cluster-order"
 cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
 
 compute_instance_label: "osac.openshift.io/computeinstance"

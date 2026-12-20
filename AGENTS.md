@@ -6,6 +6,12 @@ Open Sovereign AI Cloud provides self-service sovereign AI infrastructure.
 Read applicable `AGENTS.md` files from root to target, including every affected
 component for cross-component work. Consider downstream consumers.
 
+## Design template
+
+- The design template is `enhancement-proposals/guidelines/design_template.md`.
+  It is the only one. If it is missing, stop and report it rather than falling
+  back to another layout.
+
 ## Architecture and components
 
 Clients reach fulfillment's tenant-scoped public API, which wraps private
@@ -25,7 +31,7 @@ for control-loop boundaries and cross-component dependencies.
 | [fulfillment-service](fulfillment-service/AGENTS.md) | APIs, persistence, authorization and CLI; projects intent and receives feedback |
 | [osac-operator](osac-operator/AGENTS.md) | Kubernetes lifecycle controllers, AAP orchestration, feedback and console proxy |
 | [osac-aap](osac-aap/AGENTS.md) | Provisioning roles/playbooks invoked through AAP |
-| [bare-metal-fulfillment-operator](bare-metal-fulfillment-operator/AGENTS.md) | Bare-metal pools and instances; provider integration |
+| [bare-metal-fulfillment-operator](bare-metal-fulfillment-operator/AGENTS.md) | Bare-metal instances; provider integration |
 | [osac-csi-driver](osac-csi-driver/AGENTS.md) | CSI routing and vendor integration |
 | [osac-metering](osac-metering/AGENTS.md) | Usage events, Kafka and billing adapters |
 | [osac-ui](osac-ui/AGENTS.md) | Browser clients and Go API proxy |

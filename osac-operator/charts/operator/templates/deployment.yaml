@@ -1,3 +1,8 @@
+{{- $effectiveVendorControllers := include "osac-operator.vendorControllers" . | fromYaml }}
+{{- $nfsRouteConfigured := hasKey $effectiveVendorControllers "vast/nfs" }}
+{{- $vendorTLS := (.Values.vendorCSI | default dict).tls | default dict }}
+{{- $vendorCA := $vendorTLS.caBundle | default dict }}
+{{- $vendorCAName := $vendorCA.configMap | default "" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,6 +27,9 @@ spec:
         kubectl.kubernetes.io/default-container: manager
       labels:
         {{- include "osac-operator.selectorLabels" . | nindent 8 }}
+        {{- if $nfsRouteConfigured }}
+        osac.openshift.io/vast-nfs-client: "true"
+        {{- end }}
     spec:
       enableServiceLinks: false
       securityContext:
@@ -139,6 +147,10 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          - name: OSAC_WORKLOAD_CLUSTER_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
           - name: OSAC_TENANT_NAMESPACE
             valueFrom:
               fieldRef:
@@ -161,6 +173,8 @@ spec:
                 fieldPath: metadata.namespace
           - name: OSAC_ENABLE_CLUSTER_CONTROLLER
             value: {{ include "osac-operator.controllerEnabled" (list . "clusterOrder" "caas") | quote }}
+          - name: OSAC_CSI_INSTALL_ENABLED
+            value: {{ .Values.csiInstall.enabled | default false | quote }}
           - name: OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER
             value: {{ .Values.global.fulfillmentTrust.enabled | default false | quote }}
           - name: OSAC_FULFILLMENT_TRUST_TENANT_NAMESPACE
@@ -179,14 +193,18 @@ spec:
             value: {{ .Values.controllers.volume | quote }}
           - name: OSAC_PROVISIONING_ENABLED
             value: {{ dig "networking" "provisioningEnabled" true (.Values.global | default dict) | quote }}
-{{- if .Values.vendorControllers }}
+{{- with $effectiveVendorControllers }}
 {{- $pairs := list }}
-{{- range $k, $v := .Values.vendorControllers }}
+{{- range $k, $v := . }}
 {{- $pairs = append $pairs (printf "%s=%s" $k $v) }}
 {{- end }}
           - name: OSAC_VENDOR_CONTROLLERS
             value: {{ join "," $pairs | quote }}
 {{- end }}
+          {{- if $nfsRouteConfigured }}
+          - name: OSAC_VENDOR_CSI_CA_FILE
+            value: /etc/vendor-csi-ca/ca.crt
+          {{- end }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -211,6 +229,11 @@ spec:
           - name: fulfillment-ca-bundle
             mountPath: /etc/ca-bundle
             readOnly: true
+          {{- if $nfsRouteConfigured }}
+          - name: vendor-csi-ca
+            mountPath: /etc/vendor-csi-ca
+            readOnly: true
+          {{- end }}
         {{- if .Values.remoteClusterKubeconfigSecretName }}
           - name: remote-kubeconfig
             mountPath: {{ dir .Values.remoteClusterKubeconfig | quote }}
@@ -223,6 +246,15 @@ spec:
             items:
               - key: {{ .Values.fulfillment.tls.caBundle.key | required "fulfillment.tls.caBundle.key is required" }}
                 path: bundle.pem
+        {{- if $nfsRouteConfigured }}
+        - name: vendor-csi-ca
+          configMap:
+            name: {{ $vendorCAName | default (printf "%s-vendor-csi-ca" (include "osac-operator.fullname" .)) | quote }}
+            optional: true
+            items:
+              - key: {{ ternary ($vendorCA.key | default "service-ca.crt") "service-ca.crt" (ne $vendorCAName "") | quote }}
+                path: ca.crt
+        {{- end }}
 
       {{- if .Values.remoteClusterKubeconfigSecretName }}
         - name: remote-kubeconfig

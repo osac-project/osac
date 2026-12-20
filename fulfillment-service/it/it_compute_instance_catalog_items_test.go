@@ -17,13 +17,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -33,16 +36,198 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func() {
+var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:vmaas"), func() {
+	Context("Boot volume minimum", func() {
+		const undersizedBootVolume = "This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."
+		var launchConn *grpc.ClientConn
+		var tenant string
+		var project string
+		var network resourceNetworkFixture
+
+		setupDirectLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			launchConn = tool.ExternalView().AdminConn()
+			tenant = usersGroup
+			project = createCatalogItemProjectFixture(ctx, tenant)
+			network = createNetworkFixture(ctx, tenant, project)
+		}
+
+		setupTenantLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			tenant, _ = createCatalogItemTenantAdminFixture(ctx)
+			launchConn = createCatalogItemMemberFixture(ctx, tenant)
+			project = ""
+			network = createNetworkFixture(ctx, tenant, project)
+		}
+
+		createAndList := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec) ([]*publicv1.ComputeInstance, error) {
+			GinkgoHelper()
+			client := publicv1.NewComputeInstancesClient(launchConn)
+			name := resourceFixtureName()
+			spec.SetNetworkAttachments([]*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()})
+			created, createErr := client.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant, Project: project}.Build(),
+					Spec:     spec,
+				}.Build(),
+			}.Build())
+			if createErr == nil {
+				id := created.GetObject().GetId()
+				Expect(id).NotTo(BeEmpty())
+				deferComputeInstanceDeletion(id, launchConn)
+			}
+			filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.tenant == %q", name, tenant)
+			if project != "" {
+				filter += fmt.Sprintf(" && this.metadata.project == %q", project)
+			}
+			admin := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+			listed, err := admin.List(ctx, publicv1.ComputeInstancesListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return listed.GetItems(), createErr
+		}
+
+		expectAccepted := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, imageID string, sizeGiB int32) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items).To(HaveLen(1))
+			Expect(items[0].GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(items[0].GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+			client := publicv1.NewComputeInstancesClient(launchConn)
+			stored, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: items[0].GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(stored.GetObject().GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+		}
+
+		expectRejected := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, message string) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			expectCatalogItemStatusCode(err, codes.InvalidArgument)
+			Expect(status.Convert(err).Message()).To(Equal(message))
+			Expect(items).To(BeEmpty())
+		}
+
+		It("enforces the minimum for normal direct template launches", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
+			launch := func(sizeGiB int32) *publicv1.ComputeInstanceSpec {
+				return publicv1.ComputeInstanceSpec_builder{
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					BootDisk: publicv1.ComputeInstanceDisk_builder{SizeGib: &sizeGiB}.Build(),
+				}.Build()
+			}
+			expectRejected(ctx, launch(20), undersizedBootVolume)
+			expectAccepted(ctx, launch(30), image.GetId(), 30)
+			expectAccepted(ctx, launch(40), image.GetId(), 40)
+		})
+
+		It("launches from legacy and newly registered images that omit the minimum", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
+			legacy := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			id, err := uuid.Parse(legacy.GetId())
+			Expect(err).NotTo(HaveOccurred())
+			query := fmt.Sprintf(`select data::text from disk_images where id='%s'`, id)
+			legacyJSON, err := tool.runCommand(ctx, kubectlCmd, "exec", "-n", "osac-infra", "deployment/postgres", "-c", "server", "--",
+				"psql", "-U", "postgres", "-d", "osac_service", "-Atqc", query)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bytes.TrimSpace(legacyJSON)).NotTo(BeEmpty())
+			Expect(string(legacyJSON)).NotTo(ContainSubstring(`"minimum_boot_volume_size_gib"`))
+			newImage := registerBootVolumeImageFixture(ctx, nil)
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, legacy.GetId(), 20, nil)
+
+			images := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+			for _, imageID := range []string{legacy.GetId(), newImage.GetId()} {
+				request := publicv1.DiskImagesGetRequest_builder{Id: imageID}.Build()
+				before, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(before.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				expectAccepted(ctx, publicv1.ComputeInstanceSpec_builder{
+					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Shared: true}.Build(),
+				}.Build(), imageID, 20)
+				after, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				Expect(after.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetObject().GetMetadata().GetVersion()))
+			}
+		})
+
+		It("checks the effective catalog defaults and permitted overrides", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			alternate := registerBootVolumeImageFixture(ctx, new(int32(50)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			imageRef := publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build()
+			alternateRef := publicv1.DiskImageReference_builder{Id: alternate.GetId(), Shared: true}.Build()
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Editable: publicv1.EditableDiskImageReferenceField_builder{DefaultValue: imageRef}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{
+							Editable: publicv1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			launch := func(imageRef *publicv1.DiskImageReference, sizeGiB *int32) *publicv1.ComputeInstanceSpec {
+				spec := publicv1.ComputeInstanceSpec_builder{
+					CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+					DiskImage:   imageRef,
+				}.Build()
+				if sizeGiB != nil {
+					spec.SetBootDisk(publicv1.ComputeInstanceDisk_builder{SizeGib: sizeGiB}.Build())
+				}
+				return spec
+			}
+			expectAccepted(ctx, launch(nil, nil), image.GetId(), 40)
+			expectRejected(ctx, launch(nil, new(int32(20))), undersizedBootVolume)
+			expectRejected(ctx, launch(alternateRef, nil),
+				"This disk image requires at least 50 GiB. The boot volume is set to 40 GiB.")
+			expectAccepted(ctx, launch(alternateRef, new(int32(50))), alternate.GetId(), 50)
+		})
+
+		It("rejects an undersized template default after the catalog item saves", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{Editable: publicv1.EditableInt32Field_builder{}.Build()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(item.GetId()).NotTo(BeEmpty())
+			expectRejected(ctx, publicv1.ComputeInstanceSpec_builder{
+				CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+			}.Build(), undersizedBootVolume)
+		})
+	})
+
 	Context("Provisioning and field governance", func() {
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {
 			By("creating a tenant catalog item that fixes some VM settings and lets users choose others")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			instanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
-			overrideImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			network := createNetworkFixture(ctx, usersGroup, "")
+			instanceType := createComputeInstanceTypeFixture(ctx)
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			overrideImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			tier := createCatalogItemStorageTierFixture(ctx)
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+			template := createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				BootDisk:    privatev1.ComputeInstanceDisk_builder{SizeGib: new(int32(10))}.Build(),
 				RunStrategy: new(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS),
 			}.Build(), computeInstanceCatalogItemParameterDefinitions())
@@ -89,7 +274,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			}.Build()
 
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:           publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+				Metadata:           publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published:          true,
 				Fields:             fields,
@@ -183,7 +368,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				By(input.name)
 				candidate := proto.Clone(request).(*publicv1.ComputeInstanceSpec)
 				input.set(candidate)
-				name := catalogItemFixtureName()
+				name := resourceFixtureName()
 				_, err = client.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
 					Object: publicv1.ComputeInstance_builder{
 						Metadata: publicv1.Metadata_builder{Name: name}.Build(),
@@ -238,11 +423,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 
 		})
 		It("rejects an unresolved required instance type and accepts an editable caller value", func(ctx context.Context) {
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			instanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			network := createNetworkFixture(ctx, usersGroup, "")
+			instanceType := createComputeInstanceTypeFixture(ctx)
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			tier := createCatalogItemStorageTierFixture(ctx)
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+			template := createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				DiskImage: privatev1.DiskImageReference_builder{Id: image.GetId()}.Build(),
 				BootDisk: privatev1.ComputeInstanceDisk_builder{
 					SizeGib:     new(int32(30)),
@@ -251,7 +436,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				RunStrategy: new(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS),
 			}.Build(), nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -261,7 +446,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				}.Build(),
 			}.Build())
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			spec := publicv1.ComputeInstanceSpec_builder{
 				CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 				NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -286,10 +471,10 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 		It("validates dry-run candidates and direct provisioning without networking or persistence side effects", func(ctx context.Context) {
 			By("creating a shared catalog item with user-data and external-IP defaults")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -305,7 +490,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			externalIPs := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
 			before, e := externalIPs.List(ctx, privatev1.ExternalIPsListRequest_builder{}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			spec := publicv1.ComputeInstanceSpec_builder{
 				CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 				NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -333,7 +518,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			spec.SetTemplate(publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build())
 			_, e = client.Create(dry, publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
@@ -355,10 +540,10 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 		It("validates caller compatibility and checks readiness again after policy materialization", func(ctx context.Context) {
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			other := createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			network := createNetworkFixture(ctx, usersGroup, "")
+			other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -376,7 +561,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{bad},
@@ -396,7 +581,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			secret := createCatalogItemUserDataSecretFixture(ctx, usersGroup)
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -408,11 +593,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						UserDataSource:     publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Id: secret}.Build()}.Build(),
-						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{createCatalogItemNetworkFixture(ctx, usersGroup, "").computeInstanceAttachment()},
+						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{createNetworkFixture(ctx, usersGroup, "").computeInstanceAttachment()},
 					}.Build(),
 				}.Build(),
 			}.Build()
@@ -425,11 +610,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		DescribeTable("accepts subnets in the VM's project and rejects subnets in other projects", func(ctx context.Context, createFromCatalogItem, subnetFromOtherProject bool, expectedCode codes.Code) {
 			vmProject := createCatalogItemProjectFixture(ctx, usersGroup)
 			otherProject := createCatalogItemProjectFixture(ctx, usersGroup)
-			vmProjectNetwork := createCatalogItemNetworkFixture(ctx, usersGroup, vmProject)
-			otherProjectNetwork := createCatalogItemNetworkInClassFixture(ctx, usersGroup, otherProject, vmProjectNetwork.networkClassID)
+			vmProjectNetwork := createNetworkFixture(ctx, usersGroup, vmProject)
+			otherProjectNetwork := createNetworkInClassFixture(ctx, usersGroup, otherProject, vmProjectNetwork.networkClassID)
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup, Project: vmProject}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: vmProject}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 			}.Build())
@@ -449,7 +634,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			dryRunContext := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
 			result, err := client.Create(dryRunContext, publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup, Project: vmProject}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: vmProject}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
@@ -467,7 +652,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		)
 		It("creates a VM through REST using a catalog item's SSH key and the requested subnet", func(ctx context.Context) {
 			By("publishing a catalog item that sets the VM's SSH key")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			sshKeySecret := createCatalogItemSecretFixture(
 				ctx,
@@ -477,7 +662,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			)
 			item := createComputeInstanceCatalogItemFixture(
 				ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-					Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+					Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 					Published: true,
 					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -490,7 +675,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 
 			By("creating a VM through REST with a subnet in the request")
 			body, err := json.Marshal(map[string]any{
-				"metadata": map[string]any{"name": catalogItemFixtureName()},
+				"metadata": map[string]any{"name": resourceFixtureName()},
 				"spec": map[string]any{
 					"catalog_item": map[string]any{"id": item.GetId()},
 					"network_attachments": []any{
@@ -539,9 +724,9 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				privatev1.ComputeInstanceTemplateParameterDefinition_builder{Name: "size", Type: "type.googleapis.com/google.protobuf.Int32Value", Default: catalogItemParameterValue(wrapperspb.Int32(10))}.Build(),
 				privatev1.ComputeInstanceTemplateParameterDefinition_builder{Name: "structured", Type: "type.googleapis.com/google.protobuf.Value"}.Build(),
 			})
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(), Published: true,
 				TemplateParameters: map[string]*publicv1.TemplateParameterPolicy{"size": publicv1.TemplateParameterPolicy_builder{Locked: catalogItemParameterValue(wrapperspb.Int32(20))}.Build()},
 			}.Build())
@@ -558,7 +743,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			items := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			objects := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
-			request := publicv1.ComputeInstancesCreateRequest_builder{Object: publicv1.ComputeInstance_builder{Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(), Spec: spec}.Build()}.Build()
+			request := publicv1.ComputeInstancesCreateRequest_builder{Object: publicv1.ComputeInstance_builder{Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(), Spec: spec}.Build()}.Build()
 			spec.GetTemplateParameters()["size"] = catalogItemParameterValue(wrapperspb.Int32(30))
 			_, err = objects.Create(dry, request)
 			expectCatalogItemStatusCode(err, codes.InvalidArgument)
@@ -597,9 +782,9 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		It("distinguishes editable required input from Template defaults and invalid values", func(ctx context.Context) {
 			By("publishing a VM catalog item that requires the enabled parameter in each request")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, computeInstanceCatalogItemParameterDefinitions())
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				TemplateParameters: map[string]*publicv1.TemplateParameterPolicy{
@@ -614,7 +799,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -665,6 +850,176 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 	})
 
 	Context("Authoring and publication", func() {
+		Context("Boot-disk minimums", func() {
+			const (
+				tooSmallFor30 = "The catalog boot disk is set to 20 GiB. The image requires at least 30 GiB. Increase the size or choose a compatible image."
+				tooSmallFor50 = "The catalog boot disk is set to 40 GiB. The image requires at least 50 GiB. Increase the size or choose a compatible image."
+			)
+			imageReference := func(ctx context.Context, minimum *int32) *publicv1.DiskImageReference {
+				GinkgoHelper()
+				client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+				image := publicDiskImageFixtureObject(resourceFixtureName(), "shared")
+				if minimum != nil {
+					image.GetSpec().SetMinimumBootVolumeSizeGib(*minimum)
+				}
+				created, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{Object: image}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				id := created.GetObject().GetId()
+				deferPublicDiskImageDeletion(client, id)
+				return publicv1.DiskImageReference_builder{Id: id}.Build()
+			}
+			editableImage := func(ref *publicv1.DiskImageReference) *publicv1.DiskImageReferenceFieldPolicy {
+				return publicv1.DiskImageReferenceFieldPolicy_builder{
+					Editable: publicv1.EditableDiskImageReferenceField_builder{DefaultValue: ref}.Build(),
+				}.Build()
+			}
+			editableSize := func(size *int32) *publicv1.Int32FieldPolicy {
+				return publicv1.Int32FieldPolicy_builder{
+					Editable: publicv1.EditableInt32Field_builder{DefaultValue: size}.Build(),
+				}.Build()
+			}
+
+			It("checks locked values and editable defaults on Create", func(ctx context.Context) {
+				tenant, conn := createCatalogItemTenantAdminFixture(ctx)
+				client := publicv1.NewComputeInstanceCatalogItemsClient(conn)
+				template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+				tier := createCatalogItemStorageTierFixture(ctx)
+				network := createNetworkFixture(ctx, tenant, "")
+				image := imageReference(ctx, new(int32(30)))
+				imageWithoutMinimum := imageReference(ctx, nil)
+				lockedImage := publicv1.DiskImageReferenceFieldPolicy_builder{Locked: image}.Build()
+				locked20 := publicv1.Int32FieldPolicy_builder{Locked: new(int32(20))}.Build()
+
+				for _, tc := range []struct {
+					name       string
+					image      *publicv1.DiskImageReferenceFieldPolicy
+					size       *publicv1.Int32FieldPolicy
+					wantReject bool
+				}{
+					{"both locked below the minimum", lockedImage, locked20, true},
+					{"only image locked below the minimum", lockedImage, editableSize(new(int32(20))), true},
+					{"only size locked below the minimum", editableImage(image), locked20, true},
+					{"both editable below the minimum", editableImage(image), editableSize(new(int32(20))), true},
+					{"locked size equal to the minimum", lockedImage, publicv1.Int32FieldPolicy_builder{Locked: new(int32(30))}.Build(), false},
+					{"editable size above the minimum", editableImage(image), editableSize(new(int32(40))), false},
+					{"size without a default", lockedImage, editableSize(nil), false},
+					{"image without a default", editableImage(nil), locked20, false},
+					{"image without a minimum", publicv1.DiskImageReferenceFieldPolicy_builder{Locked: imageWithoutMinimum}.Build(), locked20, false},
+				} {
+					By(tc.name)
+					name := resourceFixtureName()
+					response, err := client.Create(ctx, publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{
+						Object: publicv1.ComputeInstanceCatalogItem_builder{
+							Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+							Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+								DiskImage: tc.image,
+								BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+									SizeGib: tc.size,
+									StorageTier: publicv1.StorageTierReferenceFieldPolicy_builder{
+										Locked: publicv1.StorageTierReference_builder{Id: tier}.Build(),
+									}.Build(),
+								}.Build(),
+								NetworkAttachments: publicv1.ComputeNetworkAttachmentListFieldPolicy_builder{
+									Locked: publicv1.ComputeNetworkAttachmentList_builder{
+										Items: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
+									}.Build(),
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build())
+					if tc.wantReject {
+						expectCatalogItemStatusCode(err, codes.InvalidArgument)
+						Expect(status.Convert(err).Message()).To(Equal(tooSmallFor30))
+					} else {
+						Expect(err).NotTo(HaveOccurred())
+						id := response.GetObject().GetId()
+						deferResourceFixtureDeletion(func(ctx context.Context) error {
+							_, err := client.Delete(ctx, publicv1.ComputeInstanceCatalogItemsDeleteRequest_builder{Id: id}.Build())
+							return err
+						}, nil)
+					}
+					list, err := client.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
+						Filter: new("this.metadata.name == '" + name + "'"),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					if tc.wantReject {
+						Expect(list.GetItems()).To(BeEmpty())
+						continue
+					}
+					Expect(list.GetItems()).To(HaveLen(1))
+					Expect(list.GetItems()[0].GetId()).To(Equal(response.GetObject().GetId()))
+					stored, err := client.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					fields := stored.GetObject().GetFields()
+					Expect(proto.Equal(fields.GetBootDisk().GetSizeGib(), tc.size)).To(BeTrue())
+					Expect(fields.GetDiskImage().HasLocked()).To(Equal(tc.image.HasLocked()))
+					Expect(fields.GetDiskImage().HasEditable()).To(Equal(tc.image.HasEditable()))
+					Expect(fields.GetDiskImage().GetLocked().GetId()).To(Equal(tc.image.GetLocked().GetId()))
+					Expect(fields.GetDiskImage().GetEditable().GetDefaultValue().GetId()).To(Equal(tc.image.GetEditable().GetDefaultValue().GetId()))
+				}
+			})
+
+			It("compares changed and retained policies before saving an Update", func(ctx context.Context) {
+				_, conn := createCatalogItemTenantAdminFixture(ctx)
+				client := publicv1.NewComputeInstanceCatalogItemsClient(conn)
+				template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+				image30 := imageReference(ctx, new(int32(30)))
+				image50 := imageReference(ctx, new(int32(50)))
+				item := createComputeInstanceCatalogItemFixture(ctx, conn, publicv1.ComputeInstanceCatalogItem_builder{
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+					Title:    "Original title",
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+						DiskImage: editableImage(image30),
+						BootDisk:  publicv1.ComputeInstanceBootDiskFieldPolicies_builder{SizeGib: editableSize(new(int32(40)))}.Build(),
+					}.Build(),
+				}.Build())
+				get := func() *publicv1.ComputeInstanceCatalogItem {
+					GinkgoHelper()
+					res, err := client.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					return res.GetObject()
+				}
+				before := get()
+				for _, tc := range []struct {
+					name  string
+					image *publicv1.DiskImageReferenceFieldPolicy
+					size  *publicv1.Int32FieldPolicy
+					error string
+				}{
+					{"size below the retained image minimum", nil, editableSize(new(int32(20))), tooSmallFor30},
+					{"image minimum above the retained size", editableImage(image50), nil, tooSmallFor50},
+					{"size equal to the retained image minimum", nil, editableSize(new(int32(30))), ""},
+					{"size editable without a default", nil, editableSize(nil), ""},
+				} {
+					By(tc.name)
+					fields := publicv1.ComputeInstanceCatalogItemFields_builder{DiskImage: tc.image}.Build()
+					changedPath := "fields.disk_image"
+					if tc.size != nil {
+						fields.SetBootDisk(publicv1.ComputeInstanceBootDiskFieldPolicies_builder{SizeGib: tc.size}.Build())
+						changedPath = "fields.boot_disk.size_gib"
+					}
+					_, err := client.Update(ctx, publicv1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+						Object:     publicv1.ComputeInstanceCatalogItem_builder{Id: item.GetId(), Title: tc.name, Fields: fields}.Build(),
+						UpdateMask: catalogItemUpdateMask("title", changedPath),
+					}.Build())
+					after := get()
+					if tc.error != "" {
+						expectCatalogItemStatusCode(err, codes.InvalidArgument)
+						Expect(status.Convert(err).Message()).To(Equal(tc.error))
+						Expect(proto.Equal(before, after)).To(BeTrue())
+						continue
+					}
+					Expect(err).NotTo(HaveOccurred())
+					Expect(after.GetTitle()).To(Equal(tc.name))
+					Expect(proto.Equal(after.GetFields().GetBootDisk().GetSizeGib(), tc.size)).To(BeTrue())
+					Expect(proto.Equal(after.GetFields().GetDiskImage(), before.GetFields().GetDiskImage())).To(BeTrue())
+					before = after
+				}
+			})
+		})
+
 		It("persists nested policy edits over REST without changing other fields", func(ctx context.Context) {
 			const path = "/api/fulfillment/v1/compute_instance_catalog_items"
 			request := func(method, target string, body map[string]any) map[string]any {
@@ -696,11 +1051,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			projectAdminConn := computeInstanceSSHKeyProjectAdminConn(ctx)
 			project := createComputeInstanceSSHKeyProjectFixture(ctx, usersGroup, projectAdminConn)
 			grantComputeInstanceSSHKeyProjectAccess(ctx, usersGroup, project)
-			secret := createComputeInstanceSSHKeySecretFixture(ctx, usersGroup, project, catalogItemFixtureName())
+			secret := createComputeInstanceSSHKeySecretFixture(ctx, usersGroup, project, resourceFixtureName())
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			created := request(http.MethodPost, path, map[string]any{
-				"metadata":  map[string]any{"name": catalogItemFixtureName(), "tenant": usersGroup},
+				"metadata":  map[string]any{"name": resourceFixtureName(), "tenant": usersGroup},
 				"template":  map[string]any{"id": template},
 				"published": true,
 				"fields": map[string]any{
@@ -715,7 +1070,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			id, ok := created["id"].(string)
 			Expect(ok).To(BeTrue())
 			items := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
-			deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+			deferResourceFixtureDeletion(func(ctx context.Context) error {
 				_, err := items.Delete(ctx, publicv1.ComputeInstanceCatalogItemsDeleteRequest_builder{
 					Id: id,
 				}.Build())
@@ -768,7 +1123,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			tenant, conn := createCatalogItemTenantAdminFixture(ctx)
 			items := publicv1.NewComputeInstanceCatalogItemsClient(conn)
 			owned := createComputeInstanceCatalogItemFixture(ctx, conn, publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 			}.Build())
 			Expect(owned.GetMetadata().GetTenant()).To(Equal(tenant), "catalog item should belong to the tenant admin's tenant")
@@ -801,7 +1156,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			Expect(visible.GetObject().GetFields().GetAutoExternalIpAttachment().GetLocked()).To(BeFalse())
 
 			By("provisioning a VM as a member with an editable override")
-			network := createCatalogItemNetworkFixture(ctx, tenant, "")
+			network := createNetworkFixture(ctx, tenant, "")
 			spec := publicv1.ComputeInstanceSpec_builder{
 				CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: owned.GetId()}.Build(),
 				UserDataSource:     publicv1.UserDataSource_builder{Inline: new("member input")}.Build(),
@@ -857,7 +1212,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			items := publicv1.NewComputeInstanceCatalogItemsClient(conn)
 			user := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().UserConn())
 			shared := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 			}.Build())
 			Expect(shared.GetMetadata().GetTenant()).To(Equal("shared"))
@@ -867,7 +1222,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				Object:     publicv1.ComputeInstanceCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())
@@ -882,8 +1237,8 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			Expect(listed.GetItems()).To(HaveLen(1))
 		})
 		It("updates a catalog item title and removes the item on deletion", func(ctx context.Context) {
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
-			name := catalogItemFixtureName()
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
+			name := resourceFixtureName()
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
@@ -916,9 +1271,9 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 		It("keeps unchanged policies and rejects invalid updates without saving partial changes", func(ctx context.Context) {
 			By("creating a catalog item with two field policies")
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -980,9 +1335,9 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 
 		DescribeTable("rejects catalog items that specify an empty network list", func(ctx context.Context, policy func() *publicv1.ComputeNetworkAttachmentListFieldPolicy) {
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 			client := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			_, err := client.Create(ctx, publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{
 				Object: publicv1.ComputeInstanceCatalogItem_builder{
 					Metadata: publicv1.Metadata_builder{Name: name, Tenant: usersGroup}.Build(),
@@ -1011,9 +1366,9 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 	})
 	Context("Referenced objects", func() {
 		It("prevents deleting a Template until its unpublished catalog item is deleted", func(ctx context.Context) {
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 			}.Build())
 			templates := privatev1.NewComputeInstanceTemplatesClient(tool.InternalView().AdminConn())
@@ -1026,12 +1381,12 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 		It("prevents deleting a disk image until all catalog items stop using it", func(ctx context.Context) {
 			By("creating a published VM catalog item that uses a disk image")
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
-			id := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName()).GetId()
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
+			id := createDiskImageFixture(ctx, "shared", resourceFixtureName()).GetId()
 			items := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			dependencies := privatev1.NewDiskImagesClient(tool.InternalView().AdminConn())
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -1041,7 +1396,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				}.Build(),
 			}.Build())
 			other := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
@@ -1093,14 +1448,14 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			By("creating a catalog item that refers to a disk image by name in its project")
 			project := createCatalogItemProjectFixture(ctx, usersGroup)
 			otherProject := createCatalogItemProjectFixture(ctx, usersGroup)
-			name := catalogItemFixtureName()
-			image := createCatalogItemDiskImageInProjectFixture(ctx, usersGroup, project, name)
-			otherImage := createCatalogItemDiskImageInProjectFixture(ctx, usersGroup, otherProject, name)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, project)
-			foreignNetwork := createCatalogItemNetworkInClassFixture(ctx, usersGroup, otherProject, network.networkClassID)
+			name := resourceFixtureName()
+			image := createDiskImageInProjectFixture(ctx, usersGroup, project, name)
+			otherImage := createDiskImageInProjectFixture(ctx, usersGroup, otherProject, name)
+			network := createNetworkFixture(ctx, usersGroup, project)
+			foreignNetwork := createNetworkInClassFixture(ctx, usersGroup, otherProject, network.networkClassID)
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -1123,7 +1478,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Name: item.GetMetadata().GetName(), Project: project}.Build(),
 					}.Build(),
@@ -1175,12 +1530,12 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		It("canonicalizes names in owner scope and revalidates retained dependencies on configuration changes", func(ctx context.Context) {
 			By("resolving a same-name disk image in the catalog owner's tenant")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-			name := catalogItemFixtureName()
-			shared := createCatalogItemDiskImageFixture(ctx, "shared", name)
-			local := createCatalogItemDiskImageFixture(ctx, usersGroup, name)
+			name := resourceFixtureName()
+			shared := createDiskImageFixture(ctx, "shared", name)
+			local := createDiskImageFixture(ctx, usersGroup, name)
 			client := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -1234,12 +1589,12 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				UpdateMask: catalogItemUpdateMask("spec.lifecycle"),
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
 			resources := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -1301,7 +1656,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			if tenant == "shared" {
 				tenant = "" // When the admin omits the tenant, the catalog item belongs to the shared tenant.
 			}
-			return publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: tenant}.Build()
+			return publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build()
 		}
 
 		DescribeTable("accepts Templates from the catalog item's tenant or the shared tenant",
@@ -1309,14 +1664,14 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 				templates := privatev1.NewComputeInstanceTemplatesClient(tool.InternalView().AdminConn())
 				created, err := templates.Create(ctx, privatev1.ComputeInstanceTemplatesCreateRequest_builder{
 					Object: privatev1.ComputeInstanceTemplate_builder{
-						Id:       catalogItemFixtureName(),
-						Metadata: catalogItemFixtureMetadata(templateTenant, ""),
+						Id:       resourceFixtureName(),
+						Metadata: resourceFixtureMetadata(templateTenant, ""),
 						Title:    "Template for catalog item tenant test",
 					}.Build(),
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				templateID := created.GetObject().GetId()
-				deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+				deferResourceFixtureDeletion(func(ctx context.Context) error {
 					_, err := templates.Delete(ctx, privatev1.ComputeInstanceTemplatesDeleteRequest_builder{
 						Id: templateID,
 					}.Build())
@@ -1348,7 +1703,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		)
 
 		It("resolves a Template by name in an explicitly selected visible tenant", func(ctx context.Context) {
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			templates := privatev1.NewComputeInstanceTemplatesClient(tool.InternalView().AdminConn())
 			created, err := templates.Create(ctx, privatev1.ComputeInstanceTemplatesCreateRequest_builder{
 				Object: privatev1.ComputeInstanceTemplate_builder{
@@ -1359,7 +1714,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			templateID := created.GetObject().GetId()
-			deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+			deferResourceFixtureDeletion(func(ctx context.Context) error {
 				_, err := templates.Delete(ctx, privatev1.ComputeInstanceTemplatesDeleteRequest_builder{
 					Id: templateID,
 				}.Build())
@@ -1380,7 +1735,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 
 		It("resolves a Template by ID in an explicitly selected visible tenant", func(ctx context.Context) {
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			templates := privatev1.NewComputeInstanceTemplatesClient(tool.InternalView().AdminConn())
 			created, err := templates.Create(ctx, privatev1.ComputeInstanceTemplatesCreateRequest_builder{
 				Object: privatev1.ComputeInstanceTemplate_builder{
@@ -1391,7 +1746,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			templateID := created.GetObject().GetId()
-			deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+			deferResourceFixtureDeletion(func(ctx context.Context) error {
 				_, err := templates.Delete(ctx, privatev1.ComputeInstanceTemplatesDeleteRequest_builder{
 					Id: templateID,
 				}.Build())
@@ -1412,13 +1767,13 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		})
 
 		It("denies a caller a full reference to a tenant they cannot see", func(ctx context.Context) {
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			// Fill the VM's required inputs so template visibility is the only reason this
 			// dry run fails.
-			instanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			instanceType := createComputeInstanceTypeFixture(ctx)
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			tier := createCatalogItemStorageTierFixture(ctx)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			defaults := privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceType}.Build(),
 				DiskImage:    privatev1.DiskImageReference_builder{Id: image.GetId()}.Build(),
@@ -1432,14 +1787,14 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 			created, err := templates.Create(ctx, privatev1.ComputeInstanceTemplatesCreateRequest_builder{
 				Object: privatev1.ComputeInstanceTemplate_builder{
 					Id:           name,
-					Metadata:     catalogItemFixtureMetadata(otherTenant, ""),
+					Metadata:     resourceFixtureMetadata(otherTenant, ""),
 					Title:        "Template outside the caller's visible tenants",
 					SpecDefaults: defaults,
 				}.Build(),
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			templateID := created.GetObject().GetId()
-			deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+			deferResourceFixtureDeletion(func(ctx context.Context) error {
 				_, err := templates.Delete(ctx, privatev1.ComputeInstanceTemplatesDeleteRequest_builder{
 					Id: templateID,
 				}.Build())
@@ -1448,7 +1803,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 
 			request := publicv1.ComputeInstancesCreateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						Template: publicv1.ComputeInstanceTemplateReference_builder{
 							Id: templateID, Tenant: otherTenant,
@@ -1467,8 +1822,8 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 
 		DescribeTable("accepts disk images from the catalog item's tenant or the shared tenant",
 			func(ctx context.Context, catalogTenant, imageTenant string, shouldSucceed bool) {
-				template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
-				image := createCatalogItemDiskImageFixture(ctx, imageTenant, catalogItemFixtureName())
+				template := createComputeInstanceTemplateFixture(ctx, nil, nil)
+				image := createDiskImageFixture(ctx, imageTenant, resourceFixtureName())
 				candidate := publicv1.ComputeInstanceCatalogItem_builder{
 					Metadata: catalogItemMetadata(catalogTenant),
 					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
@@ -1508,10 +1863,10 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 		)
 		DescribeTable("rejects other tenants' subnets and keeps shared catalog items free of fixed subnets",
 			func(ctx context.Context, catalogTenant string, policyKind subnetPolicyKind, shouldSucceed bool) {
-				template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
-				tenantNetwork := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-				otherTenantNetwork := createCatalogItemNetworkInClassFixture(ctx, otherTenant, "", tenantNetwork.networkClassID)
-				lockSubnet := func(network catalogItemNetworkFixture) *publicv1.ComputeNetworkAttachmentListFieldPolicy {
+				template := createComputeInstanceTemplateFixture(ctx, nil, nil)
+				tenantNetwork := createNetworkFixture(ctx, usersGroup, "")
+				otherTenantNetwork := createNetworkInClassFixture(ctx, otherTenant, "", tenantNetwork.networkClassID)
+				lockSubnet := func(network resourceNetworkFixture) *publicv1.ComputeNetworkAttachmentListFieldPolicy {
 					return publicv1.ComputeNetworkAttachmentListFieldPolicy_builder{
 						Locked: publicv1.ComputeNetworkAttachmentList_builder{
 							Items: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -1571,11 +1926,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 
 		It("keeps protection until the last reference is cleared and transfers protection on replacement", func(ctx context.Context) {
 			By("creating a catalog item that uses the same storage tier in boot and additional disks")
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+			template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 			oldTier := createCatalogItemStorageTierFixture(ctx)
 			newTier := createCatalogItemStorageTierFixture(ctx)
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
@@ -1678,11 +2033,11 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func(
 	Context("Lifecycle independence", func() {
 		It("applies policy edits only to future compute instances and preserves provenance after catalog item deletion", func(ctx context.Context) {
 			By("creating a VM from the original catalog policy")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 			items := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

@@ -25,7 +25,6 @@ specific language governing permissions and limitations under the License.
 {{- end }}
 {{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
 {{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
-{{- $vaultClientID := required "vault.keycloakClientId is required" .Values.vault.keycloakClientId }}
 {{- $vaultLifecycleRole := required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
@@ -179,7 +178,11 @@ spec:
         - --idp-url={{ $idpUrl }}
         - --idp-client-id-file=/etc/fulfillment-controller/idp/client-id
         - --idp-client-secret-file=/etc/fulfillment-controller/idp/client-secret
+        {{- if eq .Values.ingress.driver "gatewayapi" }}
+        - --grpc-server-address={{ include "fulfillment-api.gatewayServiceDns" . }}
+        {{- else }}
         - --grpc-server-address=fulfillment-internal-api:8001
+        {{- end }}
         - --grpc-keep-alive=5m
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-controller/tls/tls.crt
@@ -192,7 +195,7 @@ spec:
         - --vault-transit-mount-path={{ $vaultTransitMountPath }}
         - --vault-lifecycle-role={{ $vaultLifecycleRole }}
         - --vault-lifecycle-mount-path={{ .Values.vault.lifecycleMountPath }}
-        - --vault-keycloak-client-id={{ $vaultClientID }}
+        - {{ include "fulfillment-service.vaultClientIdArg" (dict "vault" .Values.vault "mount" "/etc/fulfillment-controller/vault") | quote }}
         - --vault-keycloak-client-secret-file=/etc/fulfillment-controller/vault/client-secret
         - --vault-keycloak-issuer-url={{ $vaultIssuerURL }}
         - --vault-keycloak-audience={{ .Values.vault.keycloakAudience }}

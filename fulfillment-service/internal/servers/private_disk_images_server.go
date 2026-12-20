@@ -18,7 +18,9 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -44,6 +46,8 @@ type PrivateDiskImagesServerBuilder struct {
 }
 
 var _ privatev1.DiskImagesServer = (*PrivateDiskImagesServer)(nil)
+
+const diskImageMinimumBootVolumeSizePath = "spec.minimum_boot_volume_size_gib"
 
 type PrivateDiskImagesServer struct {
 	privatev1.UnimplementedDiskImagesServer
@@ -126,37 +130,66 @@ func (s *PrivateDiskImagesServer) Get(ctx context.Context,
 }
 
 func (s *PrivateDiskImagesServer) Create(ctx context.Context,
-	request *privatev1.DiskImagesCreateRequest) (response *privatev1.DiskImagesCreateResponse, err error) {
+	request *privatev1.DiskImagesCreateRequest) (*privatev1.DiskImagesCreateResponse, error) {
 	if request.GetObject() == nil {
-		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
-		return
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
 
 	spec := request.GetObject().GetSpec()
 	if spec == nil {
-		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object spec is mandatory")
-		return
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
 	}
 
 	if spec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_UNSPECIFIED {
-		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.source_type' is required")
-		return
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_type' is required")
 	}
 
 	if spec.GetLifecycle() == privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_UNSPECIFIED {
 		spec.SetLifecycle(privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE)
 	}
 	if spec.GetLifecycle() != privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE {
-		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.lifecycle' must be AVAILABLE on create")
-		return
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.lifecycle' must be AVAILABLE on create")
 	}
 
 	if spec.GetGuestOsFamily() == privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED {
 		spec.SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
 	}
 
-	err = s.generic.Create(ctx, request, &response)
-	return
+	if spec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
+		if err := validateDiskImageHTTPURL(spec.GetSourceRef()); err != nil {
+			return nil, err
+		}
+	}
+
+	var response *privatev1.DiskImagesCreateResponse
+	err := s.generic.Create(ctx, request, &response)
+	return response, err
+}
+
+func validateDiskImageHTTPURL(ref string) error {
+	if strings.ContainsRune(ref, ' ') {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must not contain unescaped spaces")
+	}
+	sourceURL, err := url.Parse(ref)
+	if err != nil {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' is not a valid URL")
+	}
+	if sourceURL.Scheme != "http" && sourceURL.Scheme != "https" {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must use an HTTP or HTTPS scheme")
+	}
+	if sourceURL.Hostname() == "" {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must include a hostname")
+	}
+	if _, err := url.QueryUnescape(sourceURL.RawQuery); err != nil {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' contains an invalid escape sequence in the query")
+	}
+	if port := sourceURL.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must use a port between 1 and 65535")
+		}
+	}
+	return nil
 }
 
 func (s *PrivateDiskImagesServer) Update(ctx context.Context,
@@ -178,9 +211,10 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 	existing := getResponse.GetObject()
 
 	merged := cloneDiskImage(existing)
-	applyDiskImageUpdate(merged, request.GetObject(), request.GetUpdateMask())
+	mask := request.GetUpdateMask()
+	applyDiskImageUpdate(merged, request.GetObject(), mask)
 
-	err = validateDiskImageImmutability(merged, existing)
+	err = validateDiskImageImmutability(merged, existing, request)
 	if err != nil {
 		return
 	}
@@ -193,8 +227,7 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 
 	lifecycleChanged := handleDiskImageLifecycleTransition(existing, merged)
 
-	if lifecycleChanged && len(request.GetUpdateMask().GetPaths()) > 0 {
-		mask := request.GetUpdateMask()
+	if lifecycleChanged && len(mask.GetPaths()) > 0 {
 		mask.Paths = append(mask.Paths, "spec.deprecation")
 	}
 
@@ -242,7 +275,11 @@ func (s *PrivateDiskImagesServer) validateArchitectureUpdate(ctx context.Context
 
 func (s *PrivateDiskImagesServer) Delete(ctx context.Context,
 	request *privatev1.DiskImagesDeleteRequest) (response *privatev1.DiskImagesDeleteResponse, err error) {
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.DiskImagesDeleteResponse{Object: object}
 	return
 }
 
@@ -278,6 +315,22 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
 		case "spec.architecture":
 			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+		case "spec.sha256_digest":
+			if spec := base.GetSpec(); spec != nil {
+				if update.GetSpec().HasSha256Digest() {
+					spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
+				} else {
+					spec.ClearSha256Digest()
+				}
+			}
+		case "spec.uefi_secure_boot_compatible":
+			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
+		case diskImageMinimumBootVolumeSizePath:
+			if update.GetSpec().HasMinimumBootVolumeSizeGib() {
+				base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
+			} else if base.GetSpec() != nil {
+				base.GetSpec().ClearMinimumBootVolumeSizeGib()
+			}
 		case "spec.deprecation":
 			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
 		case "spec.deprecation.deprecation_timestamp":
@@ -298,7 +351,25 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 	}
 }
 
-func validateDiskImageImmutability(merged, existing *privatev1.DiskImage) error {
+func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, request *privatev1.DiskImagesUpdateRequest) error {
+	minimumSpec, existingSpec := merged.GetSpec(), existing.GetSpec()
+	explicitClear := false
+	// Check the minimum supplied under any spelling accepted by the mask compiler.
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		switch normalizeFieldMaskPath(path) {
+		case "spec":
+			minimumSpec = request.GetObject().GetSpec()
+		case diskImageMinimumBootVolumeSizePath:
+			minimumSpec = request.GetObject().GetSpec()
+			explicitClear = !minimumSpec.HasMinimumBootVolumeSizeGib()
+		}
+	}
+	if explicitClear ||
+		minimumSpec.HasMinimumBootVolumeSizeGib() != existingSpec.HasMinimumBootVolumeSizeGib() ||
+		minimumSpec.GetMinimumBootVolumeSizeGib() != existingSpec.GetMinimumBootVolumeSizeGib() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field '%s' is immutable and cannot be changed", diskImageMinimumBootVolumeSizePath)
+	}
 	if merged.GetSpec().GetSourceType() != existing.GetSpec().GetSourceType() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.source_type' is immutable and cannot be changed")
@@ -307,6 +378,10 @@ func validateDiskImageImmutability(merged, existing *privatev1.DiskImage) error 
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.source_ref' is immutable and cannot be changed from '%s' to '%s'",
 			existing.GetSpec().GetSourceRef(), merged.GetSpec().GetSourceRef())
+	}
+	if merged.GetSpec().HasSha256Digest() != existing.GetSpec().HasSha256Digest() ||
+		merged.GetSpec().GetSha256Digest() != existing.GetSpec().GetSha256Digest() {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.sha256_digest' is immutable")
 	}
 	if merged.GetSpec().GetGuestOsFamily() != existing.GetSpec().GetGuestOsFamily() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,

@@ -14,12 +14,13 @@ vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
   window.setTimeout(() => callback(0), 0),
 );
 
-const makeTenant = (id: string, name: string, state?: TenantState) =>
+const makeTenant = (id: string, name: string, state?: TenantState, isDeleting = false) =>
   ({
     id,
     metadata: {
       name,
       creationTimestamp: { seconds: BigInt(1717000000), nanos: 0 },
+      ...(isDeleting ? { deletionTimestamp: { seconds: BigInt(1717000001), nanos: 0 } } : {}),
     },
     spec: { domains: [`${name}.example.com`] },
     status: state !== undefined ? { state } : undefined,
@@ -97,7 +98,6 @@ describe('TenantListPage', () => {
       expect(screen.getByText('acme')).toBeInTheDocument();
     });
     expect(screen.getByText('globex')).toBeInTheDocument();
-    expect(screen.getByText('2 tenants')).toBeInTheDocument();
   });
 
   it('renders status labels for each tenant', async () => {
@@ -108,6 +108,29 @@ describe('TenantListPage', () => {
       expect(screen.getByText('Synced')).toBeInTheDocument();
     });
     expect(screen.getByText('Pending')).toBeInTheDocument();
+  });
+
+  it('shows a deleting tenant as in progress in the card view', async () => {
+    mockListResource([makeTenant('t-1', 'acme', TenantState.SYNCED, true)]);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Synced')).not.toBeInTheDocument();
+  });
+
+  it('shows a deleting tenant as in progress in the list view', async () => {
+    localStorage.setItem(getViewTypePrefKey('tenants'), 'list');
+    mockListResource([makeTenant('t-1', 'acme', TenantState.SYNCED, true)]);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Synced')).not.toBeInTheDocument();
   });
 
   it('renders primary domain for each tenant', async () => {
@@ -159,7 +182,7 @@ describe('TenantListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 
@@ -173,12 +196,22 @@ describe('TenantListPage', () => {
   });
 
   describe('filters', () => {
+    it('always excludes tenants whose delete is still in progress', async () => {
+      renderPage();
+
+      await screen.findByText('acme');
+
+      await waitFor(() => {
+        expect(getTenantListFilter()).toBe('this.metadata.deletion_timestamp == null');
+      });
+    });
+
     it('sends a CEL filter when filtering tenants by status', async () => {
       const { user } = renderPage();
 
       await screen.findByText('acme');
 
-      await user.click(screen.getByRole('button', { name: 'All states' }));
+      await user.click(screen.getByRole('button', { name: 'State' }));
       await user.click(screen.getByRole('checkbox', { name: 'Pending' }));
 
       const expected = buildTenantListFilter([TenantState.PENDING], '');
@@ -207,7 +240,7 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('acme');
-        expect(screen.getByRole('button', { name: 'Synced' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const expected = buildTenantListFilter([TenantState.SYNCED], 'acme');
@@ -222,7 +255,7 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('no-such');
-        expect(screen.getByRole('button', { name: 'Pending' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const clearFiltersButtons = await screen.findAllByRole('button', {
@@ -234,10 +267,10 @@ describe('TenantListPage', () => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('');
       });
       await waitFor(() => {
-        expect(getTenantListFilter()).toBeUndefined();
+        expect(getTenantListFilter()).toBe('this.metadata.deletion_timestamp == null');
       });
 
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 });

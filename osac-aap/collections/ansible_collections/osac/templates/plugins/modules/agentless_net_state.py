@@ -48,6 +48,8 @@ options:
       - release_external_ip
       - ensure_external_ip_attachment
       - delete_external_ip_attachment
+      - ensure_management_external_ip_attachment
+      - delete_management_external_ip_attachment
       - ensure_nat_gateway
       - delete_nat_gateway
   state_file:
@@ -87,6 +89,9 @@ options:
   virtual_network_cidr:
     description: VirtualNetwork IPv4 supernet.
     type: str
+  transit_pool_cidr:
+    description: Provider-owned IPv4 pool the VirtualNetwork transit /31 is allocated from.
+    type: str
   virtual_network_uid:
     description: API ID of the parent VirtualNetwork.
     type: str
@@ -107,7 +112,10 @@ options:
     description: OSAC-recorded Subnet address plan.
     type: dict
   host_name:
-    description: Bare-metal inventory host name from the attachment target.
+    description:
+      - Bare-metal inventory host name from the attachment target.
+      - For management attachments, the network-node inventory alias
+        that must match the saved provider path.
     type: str
   interface_name:
     description: Bare-metal host interface name from the attachment.
@@ -141,6 +149,7 @@ EXAMPLES = r"""
     uid: 01234567-89ab-cdef-0123-456789abcdef
     tenant_id: tenant-a
     virtual_network_cidr: 10.20.0.0/16
+    transit_pool_cidr: 100.64.0.0/16
 - name: Register an ExternalIPPool
   osac.templates.agentless_net_state:
     action: ensure_external_ip_pool
@@ -189,6 +198,10 @@ EXTERNAL_IP_ATTACHMENT_ACTIONS = {
     "ensure_external_ip_attachment",
     "delete_external_ip_attachment",
 }
+MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS = {
+    "ensure_management_external_ip_attachment",
+    "delete_management_external_ip_attachment",
+}
 
 
 def main() -> None:
@@ -213,6 +226,8 @@ def main() -> None:
                     "release_external_ip",
                     "ensure_external_ip_attachment",
                     "delete_external_ip_attachment",
+                    "ensure_management_external_ip_attachment",
+                    "delete_management_external_ip_attachment",
                     "ensure_nat_gateway",
                     "delete_nat_gateway",
                     "prepare_network_attachment",
@@ -233,6 +248,7 @@ def main() -> None:
             "pool_tenant_id": {"type": "str"},
             "pool_cidr": {"type": "str"},
             "virtual_network_cidr": {"type": "str"},
+            "transit_pool_cidr": {"type": "str"},
             "virtual_network_uid": {"type": "str"},
             "subnet_uid": {"type": "str"},
             "subnet_cidr": {"type": "str"},
@@ -256,7 +272,7 @@ def main() -> None:
             (
                 "action",
                 "ensure_virtual_network",
-                ["virtual_network_cidr"],
+                ["virtual_network_cidr", "transit_pool_cidr"],
             ),
             (
                 "action",
@@ -295,6 +311,16 @@ def main() -> None:
                 ["fulfillment_id", "attachment_context", "external_interface"],
             ),
             ("action", "delete_external_ip_attachment", ["fulfillment_id", "attachment_context"]),
+            (
+                "action",
+                "ensure_management_external_ip_attachment",
+                ["fulfillment_id", "attachment_context", "external_interface", "host_name"],
+            ),
+            (
+                "action",
+                "delete_management_external_ip_attachment",
+                ["fulfillment_id", "attachment_context"],
+            ),
             (
                 "action",
                 "ensure_nat_gateway",
@@ -392,6 +418,28 @@ def main() -> None:
             module.exit_json(changed=changed, backend_network_id=params["uid"])
             return
 
+        if params["action"] in MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS:
+            if params["action"] == "ensure_management_external_ip_attachment":
+                _attachment, changed = store.ensure_management_external_ip_attachment(
+                    params["uid"],
+                    params["fulfillment_id"],
+                    params["tenant_id"],
+                    params["attachment_context"],
+                    params["external_interface"],
+                    params["host_name"],
+                    check_mode=module.check_mode,
+                )
+            else:
+                changed = store.delete_management_external_ip_attachment(
+                    params["uid"],
+                    params["fulfillment_id"],
+                    params["tenant_id"],
+                    params["attachment_context"],
+                    check_mode=module.check_mode,
+                )
+            module.exit_json(changed=changed, backend_network_id=params["uid"])
+            return
+
         if params["action"] in {"ensure_nat_gateway", "delete_nat_gateway"}:
             if params["action"] == "ensure_nat_gateway":
                 _gateway, state_changed, provider_changed = store.ensure_nat_gateway(
@@ -430,6 +478,7 @@ def main() -> None:
                 params["uid"],
                 params["virtual_network_cidr"],
                 params["tenant_id"],
+                params["transit_pool_cidr"],
             )
             module.exit_json(
                 changed=state_changed or network_changed,
@@ -593,7 +642,9 @@ def main() -> None:
                 retryable=retryable,
             )
             return
-        if params["action"] in EXTERNAL_IP_ATTACHMENT_ACTIONS:
+        if params["action"] in (
+            EXTERNAL_IP_ATTACHMENT_ACTIONS | MANAGEMENT_EXTERNAL_IP_ATTACHMENT_ACTIONS
+        ):
             module.fail_json(
                 msg="AgentlessNet ExternalIPAttachment operation failed; inspect the network node and retry.",
                 retryable=retryable,

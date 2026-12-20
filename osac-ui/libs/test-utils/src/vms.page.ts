@@ -31,6 +31,12 @@ export interface VmResizeTarget {
   memoryGib: number;
 }
 
+/** Match the instance-type name and sizing shown in a typeahead option. */
+export const instanceTypeOptionName = (target: VmResizeTarget): RegExp =>
+  new RegExp(
+    `^${escapeRegExp(target.name.normalize('NFC'))}\\s+${target.vcpus} vCPUs\\s+·\\s+${target.memoryGib} GiB(?:\\s+·\\s+.+)?$`,
+  );
+
 const getVmRow = (page: Page, name: string): Locator =>
   getTableRowByCellText(
     page.getByRole(...VmsMainPage.vmsTable),
@@ -135,6 +141,15 @@ export const expectVmDetailsPage = async (
 ): Promise<void> => {
   await expect(page).toHaveURL(/\/vms\/[^/]+$/, { timeout });
   await expect(page.locator(...VmDetailsPage.pageTitle)).toHaveText(exactText(name), { timeout });
+};
+
+/** Return the compute instance ID carried by the current VM details URL. */
+export const getVmDetailsId = (page: Page): string => {
+  const match = /^\/vms\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  if (!match?.[1]) {
+    throw new Error('The VM details page URL does not carry a compute instance ID.');
+  }
+  return decodeURIComponent(match[1]);
 };
 
 /** Verify that the VM details page reports Running. */
@@ -311,26 +326,76 @@ const waitForVmDetails = async (
   return reported;
 };
 
+const instanceTypeEditButton = (page: Page): Locator =>
+  page.getByRole(...VmDetailsPage.instanceTypeEditButton);
+
+/** Verify GPU resize choices without changing the VM. */
+export const expectGpuResizeOptions = async (
+  page: Page,
+  compatible: readonly (VmResizeTarget & { gpu: { count: number; resourceName: string } })[],
+  incompatibleNames: readonly string[],
+): Promise<void> => {
+  const selectorListResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/osac.public.v1.InstanceTypes/List'),
+  );
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
+  const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
+  await expect(dialog).toContainText('GPU configuration cannot change during resize');
+  const listResponse = await selectorListResponse;
+  expect(
+    listResponse.ok(),
+    `Instance type selector list request failed (HTTP ${listResponse.status()}).`,
+  ).toBeTruthy();
+  const listBody = (await listResponse.json()) as {
+    items?: { metadata?: { name?: string } }[];
+  };
+  const fetchedNames = (listBody.items ?? []).map((item) => item.metadata?.name);
+  for (const name of [...compatible.map(({ name }) => name), ...incompatibleNames]) {
+    expect(
+      fetchedNames,
+      `Instance type '${name}' was not returned by the selector list request; its absence from the menu would not prove GPU filtering.`,
+    ).toContain(name);
+  }
+  await dialog.getByRole('combobox').click();
+  for (const type of compatible) {
+    const option = page
+      .getByRole('option')
+      .filter({ has: page.getByText(type.name, { exact: true }) });
+    await expect(option).toBeVisible();
+    const gpuLabel = type.gpu.count === 1 ? 'GPU' : 'GPUs';
+    const sizing = `${type.vcpus} vCPUs · ${type.memoryGib} GiB · ${type.gpu.count} ${gpuLabel} (${type.gpu.resourceName})`;
+    await expect(option).toHaveText(
+      new RegExp(`^\\s*${escapeRegExp(type.name)}\\s*${escapeRegExp(sizing)}\\s*$`),
+    );
+  }
+  for (const name of incompatibleNames) {
+    await expect(page.getByRole('option').filter({ hasText: name })).toHaveCount(0);
+  }
+  await dialog.getByRole('combobox').press('Escape');
+  if (await dialog.isVisible()) {
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await expect(dialog).toHaveCount(0);
+};
+
 /** Change the VM instance type through the details-page modal. */
 export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): Promise<void> => {
-  await page.getByRole(...VmDetailsPage.instanceTypeEditButton).click();
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
   await expect(dialog).toBeVisible();
 
   await dialog.getByRole('combobox').click();
   // PatternFly renders the open typeahead menu in a portal outside the dialog.
   // Keep the dialog scope for the form controls, but locate the option globally.
-  const option = page.getByRole('option', {
-    name: new RegExp(
-      `^${escapeRegExp(target.name)}\\s+—\\s+${target.vcpus} vCPUs, ${target.memoryGib} GiB$`,
-    ),
-  });
+  const option = page.getByRole('option', { name: instanceTypeOptionName(target) });
   await expect(option).toBeVisible();
   await option.click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole(...VmDetailsPage.instanceTypeEditButton)).toBeVisible();
+  await expect(instanceTypeEditButton(page)).toBeVisible();
 };
 
 /** Open a VM details page from its exact row link. */
@@ -346,9 +411,26 @@ export const openVmDetailsPage = async (page: Page, name: string): Promise<void>
 
 /** Delete a VM from its details page and wait for navigation to the list. */
 export const deleteVm = async (page: Page, name: string): Promise<void> => {
-  await expectVmDetailsPage(page, name);
-  await page.getByRole(...VmDetailsPage.deleteButton).click();
+  await openVmDeleteDialog(page, name);
+  await confirmVmDeletion(page, name);
+};
 
+/** Open the VM deletion dialog from the details page and wait for it to render. */
+export const openVmDeleteDialog = async (page: Page, name: string): Promise<void> => {
+  await expectVmDetailsPage(page, name);
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  // Cleanup can run while the dialog is already open. Clicking the details-page
+  // Delete button again would resolve to the dialog's confirm action, because
+  // PatternFly hides the page behind the modal from the accessibility tree, so
+  // the state is checked first to keep this idempotent.
+  if (!(await deleteDialog.isVisible().catch(() => false))) {
+    await page.getByRole(...VmDetailsPage.deleteButton).click();
+  }
+  await expect(deleteDialog).toBeVisible();
+};
+
+/** Confirm the open deletion dialog and wait for navigation back to the VM list. */
+export const confirmVmDeletion = async (page: Page, name: string): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
   await confirmDetailDeletion(
     deleteDialog,
@@ -361,12 +443,29 @@ export const deleteVm = async (page: Page, name: string): Promise<void> => {
   await expect(page.getByRole(...VmsMainPage.pageTitle)).toBeVisible();
 };
 
+/** Report whether the VM details page currently shows the Deleting state. */
+export const isVmDeleting = async (page: Page): Promise<boolean> =>
+  (await getVmDetailsStatus(page)
+    .filter({ hasText: exactText('Deleting') })
+    .count()) > 0;
+
+/**
+ * Delete the VM unless its deletion is already in progress. The details page
+ * disables Delete while the VM is Deleting, so clicking it would wait for the
+ * button to become enabled until the test times out.
+ */
+const deleteVmUnlessDeleting = async (page: Page, name: string): Promise<void> => {
+  await expectVmDetailsPage(page, name);
+  if (!(await isVmDeleting(page))) {
+    await deleteVm(page, name);
+  }
+};
+
 /** Delete a VM when it exists and wait until the tenant list no longer returns it. */
 export const deleteVmIfPresent = async (page: Page, name: string): Promise<boolean> => {
   if (/\/vms\/[^/]+$/.test(new URL(page.url()).pathname)) {
-    await deleteVm(page, name);
+    await deleteVmUnlessDeleting(page, name);
   } else {
-    await openVmsPage(page);
     // Clear URL filters and override any persisted project selection before discovery.
     await page.goto('/vms?project=', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL((url) => url.pathname === '/vms');
@@ -377,7 +476,7 @@ export const deleteVmIfPresent = async (page: Page, name: string): Promise<boole
       return false;
     }
     await openVmDetailsPage(page, name);
-    await deleteVm(page, name);
+    await deleteVmUnlessDeleting(page, name);
   }
   await waitForVmToBeDeleted(page, name);
   return true;

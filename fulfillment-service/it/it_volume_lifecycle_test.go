@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -33,7 +34,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Volume lifecycle", func() {
+var _ = Describe("Volume lifecycle", Label("area:storage"), func() {
 	var (
 		ctx context.Context
 
@@ -186,7 +187,7 @@ var _ = Describe("Volume lifecycle", func() {
 			}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		vol := getResp.GetObject()
-		Expect(vol.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_CREATING))
+		Expect(vol.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_PENDING))
 		Expect(vol.GetStatus().GetProvider()).To(Equal("vast"))
 		Expect(vol.GetStatus().ProtoReflect().Descriptor().Fields().ByName("backend")).To(BeNil())
 		Expect(vol.GetStatus().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK))

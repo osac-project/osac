@@ -27,7 +27,11 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-const clusterJobStartTimeout = 10 * time.Minute
+const (
+	clusterJobStartTimeout = 10 * time.Minute
+	stateCheckTimeout      = 10 * time.Second
+	stateHoldDuration      = 20 * time.Second
+)
 
 // clusterWorker retains one allocation, the registered host and Agent, and the native consumer claim.
 // Worker names are the keys in clusterFixture.workers.

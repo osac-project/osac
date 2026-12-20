@@ -1,0 +1,121 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/private/v1/billing_account_type.proto";
+import "osac/private/v1/metadata_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+option (cleanapi.file).private = true;
+
+enum TenantBillingAssignmentConnectionState {
+  // Unset. Never reported by the server.
+  TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED = 0;
+
+  // The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+  // The publish and launch checks are not enforced yet; once they are, they will report BILLING_ACCOUNT_UNAVAILABLE
+  // until the state is fixed.
+  TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING = 1;
+
+  // The provider match required at assignment time was validated: the selected account is the only provider account
+  // that carries the attribution token. Where the provider exposes that token, exactly one account must carry it.
+  TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED = 2;
+
+  // The assignment-time check could not be completed. Reserved for reporting; the current implementation never
+  // stores it.
+  TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED = 3;
+}
+
+enum TenantBillingState {
+  // Unset. Also reported for a link row with no or an unrecognized connection state.
+  TENANT_BILLING_STATE_UNSPECIFIED = 0;
+
+  // Billing is configured, but the tenant has no current assignment.
+  TENANT_BILLING_STATE_NOT_ASSIGNED = 1;
+
+  // Billing is not configured, and the tenant has no current assignment.
+  TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED = 2;
+
+  // The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+  TENANT_BILLING_STATE_PENDING = 3;
+
+  // The provider match required at assignment time was validated: the selected account is the only provider account
+  // that carries external_billing_account_id.
+  TENANT_BILLING_STATE_CONNECTED = 4;
+
+  // The assignment-time check could not be completed.
+  TENANT_BILLING_STATE_FAILED = 5;
+
+  // The tenant's current assignment is CONNECTED, but the linked billing account is not ACTIVE. The attribution
+  // token is empty in this state.
+  TENANT_BILLING_STATE_ACCOUNT_INACTIVE = 6;
+}
+
+// Desired tenant and billing-account association for one assignment interval.
+message TenantBillingAssignmentSpec {
+  // Discovered account assigned to the tenant for this interval, resolved to its immutable OSAC id and stable name.
+  BillingAccountReference billing_account = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).required = true
+  ];
+
+  // Former scalar fields are not aliases; scalar-to-reference replacement is a breaking amendment.
+  reserved 1;
+  reserved "tenant", "tenant_id", "billing_account_id";
+}
+
+// Server-observed assignment validation state and interval.
+message TenantBillingAssignmentStatus {
+  // Assignment-time provider account-match validation.
+  TenantBillingAssignmentConnectionState connection_state = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Start of this interval, inclusive. OSAC sets it after it has read the provider's evidence and taken the database
+  // locks. Rechecking the same current assignment keeps this timestamp and the interval id.
+  google.protobuf.Timestamp effective_from_timestamp = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Time this assignment interval stopped being active. Unset while it is the current assignment. Tenant deletion
+  // closes the current interval and keeps its history unchanged, which releases the account for another tenant.
+  // An interval includes its start and excludes its end, and an interval may close at its own start. An unset value
+  // means the interval is current, not that its end is unknown.
+  google.protobuf.Timestamp effective_to_timestamp = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
+  // tenant was deleted. Empty when connected.
+  string message = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  reserved "effective_from", "effective_to";
+}
+
+// A time-bounded association between an OSAC tenant and a billing account. Reassignment closes the current
+// interval and opens a new one, keeping the history. At most one active assignment exists per tenant and per billing
+// account, enforced by a unique database index on the current assignments.
+message TenantBillingAssignment {
+  // OSAC id of this assignment interval. A later reassignment creates a new id; it does not reuse this one.
+  string id = 1;
+
+  Metadata metadata = 2;
+
+  // Desired configuration for this interval. Only the atomic billing_account reference is writable on Update;
+  // replacing the account creates a new interval with the same metadata name and a new id, retaining this history.
+  TenantBillingAssignmentSpec spec = 3;
+
+  // System-provided, read-only current state.
+  TenantBillingAssignmentStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

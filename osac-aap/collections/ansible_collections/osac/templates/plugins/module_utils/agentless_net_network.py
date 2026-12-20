@@ -18,7 +18,11 @@ AGENTLESS_NET_HOST_INTERFACE_PREFIX = "osacvn"
 MAX_RULE_DELETIONS = 64
 
 
-def run_command(command: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+def run_command(
+    command: list[str],
+    check: bool = True,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
             command,
@@ -26,6 +30,7 @@ def run_command(command: list[str], check: bool = True) -> subprocess.CompletedP
             text=True,
             check=False,
             timeout=COMMAND_TIMEOUT_SECONDS,
+            input=input_text,
         )
     except subprocess.TimeoutExpired as error:
         raise NetworkCommandError(
@@ -89,12 +94,16 @@ def iptables_chain_rules(
     chain: str,
     *,
     namespace: str | None = None,
+    checked: bool = False,
+    error_type: type[Exception] = NetworkCommandError,
 ) -> list[list[str]]:
     result = runner(
         [*iptables_prefix(table, namespace), "-S", chain],
         check=False,
     )
     if result.returncode != 0:
+        if checked:
+            raise error_type(f"could not read iptables chain {chain}")
         return []
     rules = []
     for line in result.stdout.splitlines():
@@ -177,16 +186,26 @@ def remove_repeated_rule(
     error_message: str,
     error_type: type[Exception] = NetworkCommandError,
 ) -> bool:
-    """Delete duplicate firewall rules with a shared safety bound."""
+    """Delete duplicate firewall rules with a shared safety bound.
+
+    A probe exits with status 1 only when the rule is absent. Any other
+    nonzero status means the absence could not be confirmed, so cleanup
+    fails and the caller keeps its claim instead of dropping saved state
+    while an owned rule may remain.
+    """
     removed = False
     deletions = 0
-    while runner(check_rule, check=False).returncode == 0:
+    while True:
+        probe = runner(check_rule, check=False)
+        if probe.returncode == 1:
+            return removed
+        if probe.returncode != 0:
+            raise error_type("could not confirm firewall rule absence")
         if deletions >= MAX_RULE_DELETIONS:
             raise error_type(error_message)
         runner(delete_rule)
         deletions += 1
         removed = True
-    return removed
 
 
 def parse_json_object_list(output: str, *, description: str) -> list[dict[str, Any]]:
@@ -306,6 +325,7 @@ def ensure_veth_pair(
     owner_alias: str | None = None,
 ) -> bool:
     changed = ensure_namespace(namespace)
+    stale_peer_removed = False
     host_link = run_command(
         ["ip", "-o", "link", "show", "dev", host_interface], check=False
     )
@@ -327,14 +347,18 @@ def ensure_veth_pair(
     if host_link.returncode == 0 and namespace_link.returncode != 0:
         if owner_alias is not None:
             _ensure_host_veth_owner_alias(host_interface, owner_alias)
-        run_command(["ip", "link", "delete", "dev", host_interface])
-        host_link = run_command(
-            ["ip", "-o", "link", "show", "dev", host_interface], check=False
-        )
-        changed = True
+        # Removing the stale peer can complete after the probes above, so the
+        # delete is best-effort and the verified listings decide the outcome.
+        deleted = run_command(["ip", "link", "delete", "dev", host_interface], check=False)
+        changed = changed or deleted.returncode == 0
+        if host_interface in _listed_interface_names():
+            raise NetworkCommandError("stale host uplink remains after deletion")
+        if namespace_interface in _listed_interface_names(namespace):
+            raise NetworkCommandError("stale namespace uplink remains after deletion")
+        stale_peer_removed = True
     if host_link.returncode != 0 and namespace_link.returncode == 0:
         raise NetworkCommandError("namespace uplink exists without its host peer")
-    if host_link.returncode != 0:
+    if stale_peer_removed or host_link.returncode != 0:
         run_command(
             [
                 "ip",
@@ -439,6 +463,32 @@ def ensure_ipv4_forwarding(namespace: str) -> bool:
     return True
 
 
+def _listed_namespace_names() -> set[str]:
+    namespaces = set()
+    for line in run_command(["ip", "netns", "list"]).stdout.splitlines():
+        fields = line.split()
+        if fields:
+            namespaces.add(fields[0])
+    return namespaces
+
+
+def _listed_interface_names(namespace: str | None = None) -> set[str]:
+    command = ["ip", "-j", "link", "show"]
+    if namespace is not None:
+        command = ["ip", "netns", "exec", namespace, *command]
+    output = run_command(command).stdout
+    if not output.strip():
+        raise NetworkCommandError("link listing returned no output")
+    links = parse_json_object_list(output, description="link")
+    names = set()
+    for link in links:
+        name = link.get("ifname")
+        if not isinstance(name, str) or not name:
+            raise NetworkCommandError("link JSON has an invalid interface name")
+        names.add(name)
+    return names
+
+
 def delete_uplink(namespace: str, host_interface: str) -> bool:
     changed = False
     if namespace_exists(namespace):
@@ -449,12 +499,145 @@ def delete_uplink(namespace: str, host_interface: str) -> bool:
         ["ip", "-o", "link", "show", "dev", host_interface], check=False
     )
     if host_link.returncode == 0:
-        run_command(["ip", "link", "delete", "dev", host_interface])
+        # Removing the namespace can delete its veth peer asynchronously, after
+        # the probe above saw it. Treat the delete as best-effort and decide by
+        # the verified final state instead of the command's stderr.
+        deleted = run_command(
+            ["ip", "link", "delete", "dev", host_interface], check=False
+        )
+        changed = changed or deleted.returncode == 0
+
+    # Both listings must succeed: a failed or malformed probe is not evidence
+    # that cleanup finished, so the caller keeps its state and retries.
+    namespace_remains = namespace in _listed_namespace_names()
+    host_remains = host_interface in _listed_interface_names()
+    if namespace_remains and host_remains:
+        raise NetworkCommandError("network namespace and host uplink remain after deletion")
+    if namespace_remains:
+        raise NetworkCommandError("network namespace remains after deletion")
+    if host_remains:
+        raise NetworkCommandError("host uplink remains after deletion")
+    return changed
+
+
+def move_chain_hook(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    insertion: int,
+    *,
+    namespace: str | None = None,
+) -> None:
+    """Move an existing parent-chain jump in one no-flush transaction.
+
+    The delete and the insert run as one ``iptables-restore --noflush``
+    transaction, so a rejected transaction leaves the live hook in place
+    instead of removing it. ``insertion`` is 1-based, matching
+    ``iptables -I``.
+    """
+    command = ["iptables-restore", "--noflush", "-w"]
+    if namespace is not None:
+        command = ["ip", "netns", "exec", namespace, *command]
+    runner(
+        command,
+        input_text=(
+            f"*{table}\n"
+            f"-D {parent_chain} -j {chain}\n"
+            f"-I {parent_chain} {insertion} -j {chain}\n"
+            "COMMIT\n"
+        ),
+    )
+
+
+def ensure_shared_chain(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    *,
+    namespace: str | None = None,
+    anchor_chains: list[str] | None = None,
+    error_type: type[Exception] = NetworkCommandError,
+) -> bool:
+    """Create a filter/nat chain, hook it once, and end it with one RETURN."""
+    prefix = iptables_prefix(table, namespace)
+    changed = False
+    if runner([*prefix, "-S", chain], check=False).returncode != 0:
+        runner([*prefix, "-N", chain])
         changed = True
 
-    host_link = run_command(
-        ["ip", "-o", "link", "show", "dev", host_interface], check=False
+    def insertion_index(parent_rules: list[list[str]]) -> int:
+        for anchor_chain in anchor_chains or []:
+            anchor = ["-j", anchor_chain]
+            if anchor in parent_rules:
+                return parent_rules.index(anchor) + 2
+        return 1
+
+    parent_rules = iptables_chain_rules(
+        runner,
+        table,
+        parent_chain,
+        namespace=namespace,
+        checked=True,
+        error_type=error_type,
     )
-    if namespace_exists(namespace) or host_link.returncode == 0:
-        raise NetworkCommandError("network namespace or host uplink remains after deletion")
+    hook = ["-j", chain]
+    hook_count = parent_rules.count(hook)
+    if hook_count > 1:
+        raise error_type(f"duplicate {chain} hooks exist in {parent_chain}")
+    insertion = insertion_index(parent_rules)
+    if hook_count == 0:
+        runner([*prefix, "-I", parent_chain, str(insertion), *hook])
+        changed = True
+    elif parent_rules.index(hook) != insertion - 1:
+        remaining = [rule for rule in parent_rules if rule != hook]
+        insertion = insertion_index(remaining)
+        move_chain_hook(
+            runner,
+            table,
+            parent_chain,
+            chain,
+            insertion,
+            namespace=namespace,
+        )
+        changed = True
+
+    chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
+    returns = [index for index, rule in enumerate(chain_rules) if rule == ["-j", "RETURN"]]
+    if not returns:
+        runner([*prefix, "-A", chain, "-j", "RETURN"])
+        changed = True
+    elif returns != [len(chain_rules) - 1]:
+        raise error_type(f"{chain} must end with one RETURN")
     return changed
+
+
+def cleanup_chain_if_empty(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    *,
+    namespace: str | None = None,
+    verify=None,
+) -> bool:
+    """Remove a hook and chain only when the chain holds just its RETURN rule."""
+    rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
+    if not rules:
+        return False
+    if rules != [["-j", "RETURN"]]:
+        if verify is not None:
+            verify(rules)
+        return False
+    prefix = iptables_prefix(table, namespace)
+    hook = ["-j", chain]
+    remove_repeated_rule(
+        runner,
+        [*prefix, "-C", parent_chain, *hook],
+        [*prefix, "-D", parent_chain, *hook],
+        error_message=f"too many duplicate {chain} hooks",
+    )
+    runner([*prefix, "-F", chain])
+    runner([*prefix, "-X", chain])
+    return True

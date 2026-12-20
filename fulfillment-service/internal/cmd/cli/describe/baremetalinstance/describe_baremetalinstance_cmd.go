@@ -59,7 +59,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewBareMetalInstancesClient(conn)
 
-	matched, err := lookup.Find(ref, "bare metal instance", func(filter string, limit int32) ([]*publicv1.BareMetalInstance, error) {
+	matched, err := lookup.FindScoped(ctx, ref, "bare metal instance", func(filter string, limit int32) ([]*publicv1.BareMetalInstance, error) {
 		resp, err := client.List(ctx, publicv1.BareMetalInstancesListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -90,8 +90,25 @@ func renderBareMetalInstance(w io.Writer, bmi *publicv1.BareMetalInstance) {
 		state = bmi.Status.State.String()
 		state = strings.TrimPrefix(state, "BARE_METAL_INSTANCE_STATE_")
 	}
+	secureBootIntention := "-"
+	if bmi.Spec != nil {
+		secureBootIntention = strings.TrimPrefix(
+			bmi.Spec.GetSecureBoot().String(),
+			"BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_",
+		)
+	}
+	secureBootRequest := "not reported"
+	if bmi.Status != nil && bmi.Status.HasSecureBootRequested() {
+		if bmi.Status.GetSecureBootRequested() {
+			secureBootRequest = "requested"
+		} else {
+			secureBootRequest = "not requested"
+		}
+	}
 	fmt.Fprintf(writer, "ID:\t%s\n", bmi.Id)
 	fmt.Fprintf(writer, "Catalog Item:\t%s\n", catalogItem)
+	fmt.Fprintf(writer, "Secure Boot Intention:\t%s\n", secureBootIntention)
+	fmt.Fprintf(writer, "Secure Boot Provisioning Request:\t%s\n", secureBootRequest)
 	fmt.Fprintf(writer, "State:\t%s\n", state)
 	writer.Flush()
 

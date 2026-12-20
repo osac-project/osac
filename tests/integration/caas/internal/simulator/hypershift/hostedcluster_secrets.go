@@ -14,7 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
@@ -148,10 +147,10 @@ func (r *HostedClusterReconciler) copyControlPlaneSecret(
 		}
 	}
 
-	desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Secret{
 		Namespace: namespace, Name: destinationName,
 		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-	}}
+	}
 	current := &corev1.Secret{}
 
 	err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(desired), current)
@@ -231,10 +230,10 @@ func (r *HostedClusterReconciler) ensureSigningKey(
 		return err
 	}
 
-	desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Secret{
 		Namespace: namespace, Name: "sa-signing-key",
 		Annotations: map[string]string{kube.HostedClusterAnnotation: hc.Namespace + "/" + hc.Name},
-	}}
+	}
 	current := &corev1.Secret{}
 
 	err = r.APIReader.Get(ctx, client.ObjectKeyFromObject(desired), current)

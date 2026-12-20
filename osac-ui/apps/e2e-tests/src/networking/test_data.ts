@@ -6,17 +6,11 @@
  * a resource left behind by another suite.
  */
 
-const resolveInstance = (): string => {
-  const instance = process.env.OSAC_E2E_INSTANCE?.trim() || '1';
-  if (!/^[a-z0-9]{1,8}$/.test(instance)) {
-    throw new Error('OSAC_E2E_INSTANCE must be 1-8 lowercase letters or digits.');
-  }
-  return instance;
-};
+import { resolveInstance } from '../shared/json_run_state';
 
 const instance = resolveInstance();
 
-const withInstance = (base: string): string => `${base}-${instance}`;
+export const withInstance = (base: string): string => `${base}-${instance}`;
 
 const configuredPool = process.env.OSAC_EXT_IP_POOL?.trim() ?? '';
 const configuredCidr = process.env.OSAC_EXT_IP_CIDR?.trim() ?? '';

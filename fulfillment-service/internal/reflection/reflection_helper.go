@@ -1014,8 +1014,16 @@ func collectChangedPaths(original, edited protoreflect.Message, pathPrefix []str
 				*paths = append(*paths, strings.Join(fieldPath, "."))
 			}
 		} else if fd.Kind() == protoreflect.MessageKind {
-			// Recursively compare nested messages
-			collectChangedPaths(originalVal.Message(), editedVal.Message(), fieldPath, paths)
+			// ClusterVersion references are replaced as a whole by the cluster
+			// update API; descendant paths such as spec.version.name are rejected.
+			if isAtomicClusterVersionField(fd) {
+				if !proto.Equal(originalVal.Message().Interface(), editedVal.Message().Interface()) {
+					*paths = append(*paths, strings.Join(fieldPath, "."))
+				}
+			} else {
+				// Recursively compare nested messages
+				collectChangedPaths(originalVal.Message(), editedVal.Message(), fieldPath, paths)
+			}
 		} else {
 			// Scalar field - compare values
 			if !originalVal.Equal(editedVal) {
@@ -1034,6 +1042,15 @@ func collectChangedPaths(original, edited protoreflect.Message, pathPrefix []str
 		}
 		return true
 	})
+}
+
+func isAtomicClusterVersionField(fd protoreflect.FieldDescriptor) bool {
+	switch fd.FullName() {
+	case "osac.public.v1.ClusterSpec.version", "osac.private.v1.ClusterSpec.version":
+		return true
+	default:
+		return false
+	}
 }
 
 // equalLists compares two protoreflect lists for equality.
@@ -1074,6 +1091,7 @@ func equalMaps(a, b protoreflect.Map, fd protoreflect.FieldDescriptor) bool {
 // automatic tenant field setting on generic Create, and the TENANT column in table output. Keyed
 // by short message name so that public and private API variants are handled automatically.
 var platformScopedTypes = map[protoreflect.Name]bool{
+	"BillingAccount":   true,
 	"Capabilities":     true,
 	"ClusterVersion":   true,
 	"ConsoleSession":   true,
@@ -1092,5 +1110,7 @@ var platformScopedTypes = map[protoreflect.Name]bool{
 // nonProjectScopedTypes are tenant-scoped resources whose metadata still has a project field,
 // but which are not associated with any project.
 var nonProjectScopedTypes = map[protoreflect.Name]bool{
-	"ServiceAccount": true,
+	"RoleBinding":             true,
+	"ServiceAccount":          true,
+	"TenantBillingAssignment": true,
 }

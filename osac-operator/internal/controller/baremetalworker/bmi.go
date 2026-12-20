@@ -15,6 +15,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -23,9 +24,10 @@ type bmiState struct {
 	absent bool
 }
 
-const (
-	systemBMITemplateID = "osac.templates.bm_host_provisioning"
-)
+// clusterAPIIDAnnotation marks a BareMetalInstance create as a CaaS worker and
+// names its owning Cluster. The fulfillment service accepts it only from the
+// controller service account and keys CaaS worker validation on it.
+const clusterAPIIDAnnotation = "osac.openshift.io/cluster-api-id"
 
 // errBMICreateRejected marks a BMI Create the fulfillment service definitively
 // rejected with a terminal gRPC status code and a server-side rollback: no BMI
@@ -88,7 +90,7 @@ func (r *Reconciler) ensureBMI(
 
 // findBMIByName re-lists BMIs and returns the one matching the given name.
 func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrder, tenant, filter, name string) (*privatev1.BareMetalInstance, error) {
-	ctrllog.FromContext(ctx).Info("BMI create returned AlreadyExists, re-listing", "name", name)
+	ctrllog.FromContext(ctx).Info("BMI create returned AlreadyExists, re-listing", jsonNameField, name)
 	refreshed, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("re-listing BMIs after AlreadyExists: %w", err)
@@ -103,6 +105,9 @@ func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrde
 		// List snapshot. Verify this incarnation's current ownership/liveness.
 		id := bmi.GetId()
 		bmi, err = r.fulfillment.GetBareMetalInstance(ctx, id)
+		if status.Code(err) == codes.NotFound {
+			return nil, fmt.Errorf("%w: BMI %s vanished during verification", errWorkerRecoveryPending, name)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("verifying recovered BMI %s: %w", name, err)
 		}
@@ -115,7 +120,7 @@ func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrde
 		}
 		return bmi, nil
 	}
-	return nil, fmt.Errorf("BMI %s returned AlreadyExists but not found in re-list", name)
+	return nil, fmt.Errorf("%w: BMI %s returned AlreadyExists but not found in re-list", errWorkerRecoveryPending, name)
 }
 
 func (r *Reconciler) buildBMICreateRequest(
@@ -123,22 +128,29 @@ func (r *Reconciler) buildBMICreateRequest(
 	workerName string, image *privatev1.DiskImageReference, ignitionRaw string,
 ) (*privatev1.BareMetalInstance, error) {
 	labels := map[string]string{clusterOrderLabel: co.Name}
-	annotations := map[string]string{ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name)}
+	annotations := map[string]string{
+		ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name),
+		clusterAPIIDAnnotation:   cluster.GetId(),
+	}
 
 	var netAttachments []*privatev1.BareMetalNetworkAttachment
-	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" {
-		if nodeSet.FabricInterface == "" {
+	if na := co.Spec.NetworkAttachment; r.NetworkingProvisioningEnabled && na != nil && na.SubnetRef != "" {
+		fabricInterface := nodeRequestFabricInterface(&nodeSet)
+		if fabricInterface == "" {
 			return nil, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nodeSet.NodeSet)
 		}
-		fabricInterface := nodeSet.FabricInterface
+		subnetRef := canonicalClusterNetworkRef(na.SubnetRef,
+			cluster.GetSpec().GetNetworkAttachment().GetSubnet())
 		sgRefs := make([]*privatev1.SecurityGroupLocalReference, 0, len(na.SecurityGroupRefs))
 		for _, sg := range na.SecurityGroupRefs {
-			sgRefs = append(sgRefs, privatev1.SecurityGroupLocalReference_builder{Name: sg}.Build())
+			sgRefs = append(sgRefs, privatev1.SecurityGroupLocalReference_builder{
+				Id: canonicalClusterNetworkRef(sg, findClusterSecurityGroup(cluster, sg)),
+			}.Build())
 		}
 		primary := true
 		netAttachments = []*privatev1.BareMetalNetworkAttachment{
 			privatev1.BareMetalNetworkAttachment_builder{
-				Subnet:         privatev1.SubnetLocalReference_builder{Name: na.SubnetRef}.Build(),
+				Subnet:         privatev1.SubnetLocalReference_builder{Id: subnetRef}.Build(),
 				SecurityGroups: sgRefs,
 				Interface:      &fabricInterface,
 				Primary:        &primary,
@@ -149,13 +161,13 @@ func (r *Reconciler) buildBMICreateRequest(
 	var instanceType *privatev1.BareMetalInstanceTypeReference
 	if nodeSet.BareMetal.InstanceType != "" {
 		instanceType = privatev1.BareMetalInstanceTypeReference_builder{
-			Name: nodeSet.BareMetal.InstanceType, Tenant: "shared", Shared: true,
+			Name: nodeSet.BareMetal.InstanceType, Tenant: "shared",
 		}.Build()
 	}
 
 	specBuilder := privatev1.BareMetalInstanceSpec_builder{
 		Template: privatev1.BareMetalInstanceTemplateReference_builder{
-			Id: systemBMITemplateID, Tenant: "shared", Shared: true,
+			Id: aap.BareMetalHostProvisioningTemplateID, Tenant: "shared", Shared: true,
 		}.Build(),
 		DiskImage:          image,
 		UserDataSource:     privatev1.UserDataSource_builder{Inline: &ignitionRaw}.Build(),
@@ -186,6 +198,40 @@ func (r *Reconciler) buildBMICreateRequest(
 	}.Build(), nil
 }
 
+func canonicalClusterNetworkRef(value string, reference interface {
+	GetId() string
+	GetName() string
+}) string {
+	if reference != nil && (reference.GetId() == value || reference.GetName() == value) && reference.GetId() != "" {
+		return reference.GetId()
+	}
+	return value
+}
+
+func findClusterSecurityGroup(cluster *privatev1.Cluster, value string) interface {
+	GetId() string
+	GetName() string
+} {
+	if cluster == nil || cluster.GetSpec().GetNetworkAttachment() == nil {
+		return nil
+	}
+	groups := cluster.GetSpec().GetNetworkAttachment().GetSecurityGroups()
+	// The private API resolves an id before it falls back to a name, so match
+	// ids across every group first. A group named like another group's id must
+	// not shadow the group that id actually identifies.
+	for _, group := range groups {
+		if group.GetId() == value {
+			return group
+		}
+	}
+	for _, group := range groups {
+		if group.GetName() == value {
+			return group
+		}
+	}
+	return nil
+}
+
 func (r *Reconciler) resolveNodeSetInstanceType(
 	ctx context.Context, co *v1alpha1.ClusterOrder, instanceTypeName string,
 ) (*privatev1.BareMetalInstanceType, ctrl.Result, error) {
@@ -208,7 +254,7 @@ func (r *Reconciler) resolveNodeSetInstanceType(
 // recorded IDs and finalization still need to observe deleting resources.
 func checkBMIRecoveryCandidate(bmi *privatev1.BareMetalInstance) error {
 	if bmiDeleting(bmi) {
-		return fmt.Errorf("BMI %s is deleting; cannot recover a created worker", bmi.GetId())
+		return fmt.Errorf("%w: BMI %s is deleting; cannot recover a created worker", errWorkerRecoveryPending, bmi.GetId())
 	}
 	return nil
 }

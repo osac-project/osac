@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -56,7 +57,7 @@ func (r *SignalRequest[O]) do(ctx context.Context) (response *SignalResponse, er
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -73,6 +74,10 @@ func (r *SignalRequest[O]) do(ctx context.Context) (response *SignalResponse, er
 		r.sql.filter.WriteString(` and`)
 	}
 	fmt.Fprintf(&r.sql.filter, ` id = $%d`, len(r.sql.params))
+
+	if err = r.setLocalVariables(ctx); err != nil {
+		return
+	}
 
 	// Mark the update as a signal for the change trigger. SET LOCAL limits the flag to the current transaction, and we
 	// clear it immediately after the update so that later operations in the same transaction remain regular updates.

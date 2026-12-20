@@ -170,7 +170,7 @@ var _ = Describe("Quota netting of created children", func() {
 		Entry("the first host of an admitted cluster at a full tenant",
 			nettingWorld{
 				clusterSpec: `{"spec":{"node_sets":{"workers":{
-					"baremetal_instance_type":{"name":"metal-1tb"},"size":5}}}}`,
+					"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":5}}}}`,
 				hostTypes: []string{"metal-1tb"},
 				limits:    map[string]int64{"bare_metal.instances.metal-1tb": 5},
 			},
@@ -178,7 +178,7 @@ var _ = Describe("Quota netting of created children", func() {
 		Entry("the last host of an admitted cluster at a full tenant",
 			nettingWorld{
 				clusterSpec: `{"spec":{"node_sets":{"workers":{
-					"baremetal_instance_type":{"name":"metal-1tb"},"size":5}}}}`,
+					"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":5}}}}`,
 				hostTypes:     []string{"metal-1tb"},
 				existingHosts: []string{"host-1", "host-2", "host-3", "host-4"},
 				limits:        map[string]int64{"bare_metal.instances.metal-1tb": 5},
@@ -194,7 +194,7 @@ var _ = Describe("Quota netting of created children", func() {
 		Entry("a host beyond the cluster's ask, which adds its full price",
 			nettingWorld{
 				clusterSpec: `{"spec":{"node_sets":{"workers":{
-					"baremetal_instance_type":{"name":"metal-1tb"},"size":5}}}}`,
+					"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":5}}}}`,
 				hostTypes:     []string{"metal-1tb"},
 				existingHosts: []string{"host-1", "host-2", "host-3", "host-4", "host-5"},
 				limits:        map[string]int64{"bare_metal.instances.metal-1tb": 5},
@@ -218,7 +218,7 @@ var _ = Describe("Quota netting of created children", func() {
 		Entry("a user's create, which adds its full price",
 			nettingWorld{
 				clusterSpec: `{"spec":{"node_sets":{"workers":{
-					"baremetal_instance_type":{"name":"metal-1tb"},"size":5}}}}`,
+					"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":5}}}}`,
 				hostTypes:  []string{"metal-1tb"},
 				limits:     map[string]int64{"bare_metal.instances.metal-1tb": 5},
 				userCreate: true,
@@ -241,8 +241,8 @@ var _ = Describe("Quota netting of created children", func() {
 		Entry("a host of one host type, which cannot net against the room another node set's different type reserves",
 			nettingWorld{
 				clusterSpec: `{"spec":{"node_sets":{
-					"workers":{"baremetal_instance_type":{"name":"metal-1tb"},"size":5},
-					"accelerators":{"baremetal_instance_type":{"name":"metal-gpu"},"size":5}}}}`,
+					"workers":{"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":5},
+					"accelerators":{"bare_metal": {"instance_type": {"name":"metal-gpu"}},"size":5}}}}`,
 				hostTypes:     []string{"metal-1tb", "metal-gpu"},
 				existingHosts: []string{"host-1", "host-2", "host-3", "host-4", "host-5"},
 				limits: map[string]int64{
@@ -265,7 +265,7 @@ var _ = Describe("Quota netting of a parent's update while it drains", func() {
 	It("adds only the growth beyond the children the parent already holds", func() {
 		insertRow("bare_metal_instance_types", "metal-1tb", auth.SharedTenant, "", `{}`)
 		insertRow("clusters", "cluster-1", testTenant, "",
-			`{"spec":{"node_sets":{"workers":{"baremetal_instance_type":{"name":"metal-1tb"},"size":3}}}}`)
+			`{"spec":{"node_sets":{"workers":{"bare_metal": {"instance_type": {"name":"metal-1tb"}},"size":3}}}}`)
 		for i := 1; i <= 5; i++ {
 			insertRow("bare_metal_instances", fmt.Sprintf("host-%d", i), testTenant, "",
 				`{"spec":{"instance_type":{"name":"metal-1tb"}},
@@ -290,9 +290,9 @@ var _ = Describe("Quota netting of a parent's update while it drains", func() {
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"workers": privatev1.ClusterNodeSet_builder{
 								Size: proto.Int32(size),
-								BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{
 									Name: "metal-1tb",
-								},
+								}}.Build(),
 							}.Build(),
 						},
 					}.Build(),

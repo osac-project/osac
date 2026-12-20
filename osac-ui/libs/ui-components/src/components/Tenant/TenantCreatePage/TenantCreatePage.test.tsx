@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantsCreateRequest, TenantsCreateResponse } from '@osac/types/private';
@@ -211,37 +211,29 @@ describe('TenantCreatePage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows break-glass credential dialog on successful create', async () => {
+  it('navigates to tenant details on successful create', async () => {
     const { user } = renderPage();
 
     await fillValidForm(user);
     await user.click(screen.getByRole('button', { name: 'Register tenant' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Break-glass credentials')).toBeInTheDocument();
+      expect(mockNavigate).toHaveBeenCalledWith('/admin/tenants/new-tenant-1');
     });
-    expect(
-      screen.getByText('Save these credentials now — they cannot be retrieved later.'),
-    ).toBeInTheDocument();
-
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByDisplayValue('break-glass-admin')).toBeInTheDocument();
-    expect(within(dialog).getByDisplayValue('temp-password-123')).toBeInTheDocument();
   });
 
-  it('navigates to the tenant list after dismissing the credential dialog', async () => {
-    const { user } = renderPage();
+  it('falls back to the tenant list when create returns no tenant ID', async () => {
+    const { user } = renderPage({
+      onTenantCreate: () =>
+        ({ object: { metadata: { name: 'acme-corp' } } }) as unknown as TenantsCreateResponse,
+    });
 
     await fillValidForm(user);
     await user.click(screen.getByRole('button', { name: 'Register tenant' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Break-glass credentials')).toBeInTheDocument();
+      expect(mockNavigate).toHaveBeenCalledWith('/admin/tenants');
     });
-
-    await user.click(screen.getByRole('button', { name: 'I have saved the credentials' }));
-
-    expect(mockNavigate).toHaveBeenCalledWith('/admin/tenants');
   });
 
   it('shows error alert when create fails', async () => {

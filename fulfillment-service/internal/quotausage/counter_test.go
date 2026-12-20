@@ -165,7 +165,7 @@ var _ = Describe("Usage counter", func() {
 		// A cluster that asks for 3 hosts and has 2, and asks for 2 addresses and has 1:
 		db.insertObject("clusters", "prod", "acme", "team", "user", "{}", `{
 			"spec": {
-				"node_sets": {"compute": {"size": 3, "baremetal_instance_type": {"name": "metal-1tb"}}},
+				"node_sets": {"compute": {"size": 3, "bare_metal": {"instance_type": {"name": "metal-1tb"}}}},
 				"auto_external_ip_attachment": true
 			}
 		}`)
@@ -221,6 +221,22 @@ var _ = Describe("Usage counter", func() {
 				"compute.memory_gib": 24,
 			},
 		}))
+	})
+
+	It("counts stored compute clusters without reserving workers", func(ctx context.Context) {
+		db.insertObject("clusters", "compute-cluster", "other", "", "user", "{}", `{
+			"spec":{"node_sets":{"workers":{"size":5,"virtual_machine":{"instance_type":{"id":"it-large"}}}}}
+		}`)
+		usage, err := counter.Count(db.ctx, "other")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(usage[""]).To(Equal(map[string]int64{
+			"compute.vcpus":       6,
+			"compute.memory_gib":  24,
+			"caas.control_planes": 1,
+		}))
+		excess, err := counter.ParentExcess(db.ctx, "other", "Cluster", "compute-cluster")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(excess).To(Equal(map[string]int64{"caas.control_planes": 1}))
 	})
 
 	It("reads one parent row's reserved-but-uncreated room", func(ctx context.Context) {
@@ -330,7 +346,7 @@ var _ = Describe("Type resolution", func() {
 	It("fails loudly when a planned child's type resolves to no row", func(ctx context.Context) {
 		db.insertObject("clusters", "prod", "acme", "", "user", "{}", `{
 			"spec": {
-				"node_sets": {"compute": {"size": 3, "baremetal_instance_type": {"name": "metal-absent"}}}
+				"node_sets": {"compute": {"size": 3, "bare_metal": {"instance_type": {"name": "metal-absent"}}}}
 			}
 		}`)
 		_, err := counter.Count(db.ctx, "acme")
@@ -373,7 +389,7 @@ var _ = Describe("Parent counting", func() {
 		nodeSets := "{}"
 		if size > 0 {
 			nodeSets = fmt.Sprintf(`{"compute": {"size": %d,
-				"baremetal_instance_type": {"name": "metal-1tb"}}}`, size)
+				"bare_metal": {"instance_type": {"name": "metal-1tb"}}}}`, size)
 		}
 		db.insertObject("clusters", "prod", "acme", "team", "user", "{}",
 			fmt.Sprintf(`{"spec": {"node_sets": %s}}`, nodeSets))

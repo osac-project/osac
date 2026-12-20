@@ -17,6 +17,8 @@ import {
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
   expectVmDetailsPage,
+  getVmDetailsId,
+  instanceTypeOptionName,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
 import {
@@ -30,6 +32,10 @@ export interface CreateVmFromCatalogOptions {
   progressLabel: string;
   vmName: string;
   onCreationStarted?: () => void;
+  /** Receives the new compute instance ID as soon as the details page is shown. */
+  onVmCreated?: (vmId: string) => Promise<void>;
+  /** Wait for Running after creation. Delete flows that act on the provisioning VM set this to false. */
+  waitForRunning?: boolean;
 }
 
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
@@ -91,9 +97,7 @@ export const createVmFromCatalog = async (
     await selectOption(
       page,
       VmCreatePage.instanceType,
-      `${instanceTypeTestData.name.normalize('NFC')} — ${instanceTypeTestData.vcpus} vCPUs, ${instanceTypeTestData.memoryGib} GiB`,
-      0,
-      true,
+      instanceTypeOptionName(instanceTypeTestData),
     );
     await page.getByRole(...VmCreatePage.next).click();
   });
@@ -146,10 +150,10 @@ export const createVmFromCatalog = async (
     await expect(page.getByText('Tenant default', { exact: true })).toBeVisible();
     await expect(page.getByText('Yes', { exact: true })).toBeVisible();
     await expect(
-      page.getByText(`100 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`100 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText(`30 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`30 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(...VmCreatePage.userDataProvided)).toBeVisible();
   });
@@ -158,10 +162,20 @@ export const createVmFromCatalog = async (
     await page.getByRole(...VmCreatePage.create).click();
     await expectVmDetailsPage(page, options.vmName);
   });
+  const recordCreatedVm = options.onVmCreated;
+  if (recordCreatedVm) {
+    // Recorded before any later step can fail or time out, so cleanup can tell
+    // this run's VM from an instance left behind by another run.
+    await testStep(progressLabel, 'Record the created compute instance', () =>
+      recordCreatedVm(getVmDetailsId(page)),
+    );
+  }
   await testStep(progressLabel, 'Verify the VM catalog reference', () =>
     expectComputeInstanceCatalogItem(tenantName, options.vmName, catalogItemId),
   );
-  await testStep(progressLabel, `Wait for VM "${options.vmName}" to be Running`, () =>
-    waitForVmToBeRunning(page, options.vmName),
-  );
+  if (options.waitForRunning !== false) {
+    await testStep(progressLabel, `Wait for VM "${options.vmName}" to be Running`, () =>
+      waitForVmToBeRunning(page, options.vmName),
+    );
+  }
 };

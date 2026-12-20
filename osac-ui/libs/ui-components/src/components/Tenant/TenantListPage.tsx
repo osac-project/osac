@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -47,10 +46,8 @@ const TenantListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<TenantStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isTenantStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<TenantStateFilterValue>(STATE_FILTER_PARAM, isTenantStateFilterValue);
   const [viewType] = useViewType(TENANTS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
@@ -64,15 +61,15 @@ const TenantListPage = () => {
     [stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(Tenants, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(Tenants, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(Tenants, { filter });
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search || stateEnumValues.length);
 
@@ -93,30 +90,15 @@ const TenantListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No tenants found')} headingLevel="h2">
-        <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No tenants match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} tenant', { count: totalItems })
-      : t('{{shown}} of {{total}} tenants', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No tenants found')} headingLevel="h2">
+      <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No tenants match your filters')} headingLevel="h2">
+      <EmptyStateBody>{t('Try a different state or search term.')}</EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -131,32 +113,34 @@ const TenantListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
-            isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <TenantStateFilter stateFilters={stateFilters} onToggle={toggleStateFilter} />
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search tenants')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search tenants')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={TENANTS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <TenantStateFilter
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search tenants')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search tenants')}
+                  />
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={TENANTS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

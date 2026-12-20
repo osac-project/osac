@@ -15,6 +15,7 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -348,10 +350,12 @@ var _ = Describe("Private external IPs server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object = updateResponse.GetObject()
 
-			_, err = externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(deleteResponse.GetObject().GetId()).To(Equal(object.GetId()))
+			Expect(deleteResponse.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := externalIPsServer.Get(ctx, privatev1.ExternalIPsGetRequest_builder{
 				Id: object.GetId(),
@@ -499,10 +503,14 @@ var _ = Describe("Private external IPs server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			poolResp, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -694,26 +702,38 @@ var _ = Describe("Private external IPs server", func() {
 
 		It("allows Delete when state is ALLOCATED", func() {
 			object := createExternalIPInState(externalIPsServer, privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
-			_, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("allows Delete when state is PENDING", func() {
 			object := createExternalIPInState(externalIPsServer, privatev1.ExternalIPState_EXTERNAL_IP_STATE_PENDING)
-			_, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("allows Delete when state is FAILED", func() {
 			object := createExternalIPInState(externalIPsServer, privatev1.ExternalIPState_EXTERNAL_IP_STATE_FAILED)
-			_, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("blocks deletion while a deleting NATGateway still references the ExternalIP", func() {
@@ -806,8 +826,12 @@ var _ = Describe("Private external IPs server", func() {
 			allocatedAt := stored.GetObject().GetStatus().GetStateTransitionTime().AsTime()
 
 			before := time.Now()
-			_, err = externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{Id: object.GetId()}.Build())
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			after := time.Now()
 
 			first, err := externalIPDao.Get().SetId(object.GetId()).Do(ctx)
@@ -822,9 +846,12 @@ var _ = Describe("Private external IPs server", func() {
 			Expect(deletingAt).To(BeTemporally(">=", before.Truncate(time.Second)))
 			Expect(deletingAt).To(BeTemporally("<=", after))
 
-			By("a repeated delete changes nothing")
-			_, err = externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{Id: object.GetId()}.Build())
+			By("a repeated delete changes nothing and returns the current object")
+			repeated, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(repeated.GetObject().GetId()).To(Equal(object.GetId()))
+			Expect(repeated.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(proto.Equal(first.GetObject().GetMetadata(), repeated.GetObject().GetMetadata())).To(BeTrue())
 			second, err := externalIPDao.Get().SetId(object.GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(proto.Equal(first.GetObject().GetStatus(), second.GetObject().GetStatus())).To(BeTrue())
@@ -1099,6 +1126,81 @@ var _ = Describe("Private external IPs server", func() {
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(err).To(MatchError(ContainSubstring("belongs to tenant")))
+		})
+	})
+
+	Describe("Shared pool allocation with restricted shared visibility", func() {
+		var (
+			restrictedCtx     context.Context
+			restrictedServer  *PrivateExternalIPsServer
+			restrictedPoolDao *dao.GenericDAO[*privatev1.ExternalIPPool]
+		)
+
+		BeforeEach(func() {
+			realTenancy, err := auth.NewDefaultTenancyLogic().
+				SetLogger(logger).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			// The authorization interceptor builds this subject for a persona user whose RoleBindings grant
+			// no shared-tenant write.
+			restrictedCtx = auth.ContextWithSubject(ctx, &auth.Subject{
+				User:                     "restricted-user",
+				Tenants:                  collections.NewSet(testTenant),
+				RestrictSharedVisibility: true,
+			})
+
+			restrictedServer, err = NewPrivateExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(realTenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			restrictedPoolDao, err = dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(realTenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("allocates from a shared ExternalIPPool as a restricted tenant user", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-shared-pool", 100, 4)
+			_, err := restrictedServer.Create(restrictedCtx, privatev1.ExternalIPsCreateRequest_builder{
+				Object: privatev1.ExternalIP_builder{
+					Metadata: privatev1.Metadata_builder{Name: "restricted-shared-pool-eip", Tenant: testTenant}.Build(),
+					Spec:     privatev1.ExternalIPSpec_builder{Pool: privatev1.ExternalIPPoolReference_builder{Id: poolID}.Build()}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			poolResponse, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(poolResponse.GetObject().GetStatus().GetAllocated()).To(Equal(int64(5)))
+			Expect(poolResponse.GetObject().GetStatus().GetAvailable()).To(Equal(int64(95)))
+		})
+
+		It("updates shared pool capacity for automatic allocations as a restricted tenant user", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-auto-pool", 100, 4)
+			err := UpdatePoolCapacity(restrictedCtx, restrictedPoolDao, poolID, 1)
+			Expect(err).ToNot(HaveOccurred())
+
+			poolResponse, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(poolResponse.GetObject().GetStatus().GetAllocated()).To(Equal(int64(5)))
+			Expect(poolResponse.GetObject().GetStatus().GetAvailable()).To(Equal(int64(95)))
+		})
+
+		It("still refuses a direct write of the shared ExternalIPPool", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-direct-pool", 100, 4)
+			poolResponse, err := restrictedPoolDao.Get().SetId(poolID).Do(restrictedCtx)
+			Expect(err).ToNot(HaveOccurred())
+			pool := poolResponse.GetObject()
+			pool.GetStatus().SetAllocated(5)
+			pool.GetStatus().SetAvailable(95)
+			_, err = restrictedPoolDao.Update().SetObject(pool).Do(restrictedCtx)
+			var notFound *dao.ErrNotFound
+			Expect(errors.As(err, &notFound)).To(BeTrue())
 		})
 	})
 })

@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -28,13 +25,15 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.compute_instance_helpers import next_restart_timestamp
 
 pytestmark = pytest.mark.sanity
 
 IT_VCPUS: int = 2
 IT_MEMORY_GIB: int = 4
+SMALL_RESIZE_MEMORY_GIB: int = 2
 MEDIUM_IT_VCPUS: int = 4
-MEDIUM_IT_MEMORY_GIB: int = 8
+MEDIUM_IT_MEMORY_GIB: int = 4
 
 
 def _build_create_ci_args(
@@ -83,8 +82,21 @@ def active_instance_type(private_grpc: GRPCClient) -> Iterator[str]:
 
 
 @pytest.fixture
+def small_resize_instance_type(private_grpc: GRPCClient) -> Iterator[str]:
+    """Create the small instance type for resize cases."""
+    name = unique_name("e2e-resize-small")
+    private_grpc.create_instance_type(
+        name=name, vcpus=IT_VCPUS, memory_gib=SMALL_RESIZE_MEMORY_GIB, description="E2E small resize type"
+    )
+    try:
+        yield name
+    finally:
+        delete_instance_type_if_present(grpc=private_grpc, name=name)
+
+
+@pytest.fixture
 def medium_instance_type(private_grpc: GRPCClient) -> Iterator[str]:
-    """Create the medium resize target; active_instance_type provides the base type."""
+    """Create the medium instance type for resize cases."""
     medium_name = f"e2e-resize-medium-{uuid4().hex[:8]}"
     private_grpc.create_instance_type(
         name=medium_name, vcpus=MEDIUM_IT_VCPUS, memory_gib=MEDIUM_IT_MEMORY_GIB, description="E2E VM resize test type"
@@ -205,15 +217,6 @@ def _wait_for_vmi_resources(k8s: K8sClient, *, vmi_namespace: str, ci_name: str,
     )
 
 
-def _next_restart_timestamp(last_restarted_at: str) -> str:
-    timestamp = datetime.now(tz=UTC).replace(microsecond=0)
-    if last_restarted_at:
-        previous = datetime.fromisoformat(last_restarted_at.replace("Z", "+00:00"))
-        if timestamp <= previous:
-            timestamp = previous + timedelta(seconds=1)
-    return timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _wait_for_resize_staged(
     k8s_hub: K8sClient,
     k8s_virt: K8sClient,
@@ -319,7 +322,7 @@ def _resize_and_restart_compute_instance(
         previous_config_version=previous_config_version,
     )
     previous_last_restarted = k8s_hub.get_compute_instance_last_restarted_at(name=ci_name)
-    restart_timestamp = _next_restart_timestamp(previous_last_restarted)
+    restart_timestamp = next_restart_timestamp(previous_last_restarted)
     grpc.update_restart(uuid=ci_uuid, template=vm_template, timestamp=restart_timestamp)
     _wait_for_resized_restart(
         k8s_hub,
@@ -332,26 +335,6 @@ def _resize_and_restart_compute_instance(
         target_vcpus=target_vcpus,
         target_memory_gib=target_memory_gib,
     )
-
-
-@pytest.fixture
-def compute_instance_type_editor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    editor = tmp_path / "edit-compute-instance.py"
-    editor.write_text(
-        f"#!{sys.executable}\n"
-        "import json\n"
-        "import os\n"
-        "import sys\n"
-        "from pathlib import Path\n"
-        "\n"
-        "path = Path(sys.argv[1])\n"
-        "compute_instance = json.loads(path.read_text())\n"
-        "compute_instance['spec']['instance_type'] = {'id': os.environ['OSAC_E2E_TARGET_INSTANCE_TYPE']}\n"
-        "path.write_text(json.dumps(compute_instance))\n",
-        encoding="utf-8",
-    )
-    editor.chmod(0o700)
-    monkeypatch.setenv("EDITOR", str(editor))
 
 
 def _wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
@@ -368,12 +351,12 @@ def running_compute_instance_factory(
     k8s_hub_client: K8sClient,
     default_network_attachment: dict[str, Any],
     vm_template: str,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     medium_instance_type: str,
 ) -> Iterator[Callable[[str], tuple[str, str]]]:
     created: list[tuple[str, str]] = []
     instance_type_configurations = {
-        "active": (active_instance_type, IT_VCPUS, IT_MEMORY_GIB),
+        "small": (small_resize_instance_type, IT_VCPUS, SMALL_RESIZE_MEMORY_GIB),
         "medium": (medium_instance_type, MEDIUM_IT_VCPUS, MEDIUM_IT_MEMORY_GIB),
     }
 
@@ -600,20 +583,22 @@ def test_compute_instance_obsolete_instance_type(
     )
 
 
-@pytest.mark.usefixtures("compute_instance_type_editor")
 @pytest.mark.parametrize(
     ("source_type", "target_type", "target_vcpus", "target_memory_gib"),
-    (("active", "medium", MEDIUM_IT_VCPUS, MEDIUM_IT_MEMORY_GIB), ("medium", "active", IT_VCPUS, IT_MEMORY_GIB)),
+    (
+        ("small", "medium", MEDIUM_IT_VCPUS, MEDIUM_IT_MEMORY_GIB),
+        ("medium", "small", IT_VCPUS, SMALL_RESIZE_MEMORY_GIB),
+    ),
     ids=("up", "down"),
 )
 def test_compute_instance_resize_via_cli(
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    compute_instance_spec_editor: Callable[[dict[str, object]], None],
     source_type: str,
     target_type: str,
     target_vcpus: int,
@@ -621,12 +606,12 @@ def test_compute_instance_resize_via_cli(
 ) -> None:
     """TC-FR1-01 / TC-FR2-01: stage upsize and downsize through the CLI."""
     ci_uuid, ci_name = running_compute_instance_factory(source_type)
-    instance_type_names = {"active": active_instance_type, "medium": medium_instance_type}
+    instance_type_names = {"small": small_resize_instance_type, "medium": medium_instance_type}
     original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     original_version = original.get("status", {}).get("desiredConfigVersion", "")
 
     target_instance_type = instance_type_names[target_type]
-    monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", target_instance_type)
+    compute_instance_spec_editor({"instance_type": {"id": target_instance_type}})
     cli.edit_compute_instance(uuid=ci_uuid)
 
     response = grpc.get_compute_instance(ci_id=ci_uuid)
@@ -651,19 +636,18 @@ def test_compute_instance_resize_via_cli(
     )
 
 
-@pytest.mark.usefixtures("compute_instance_type_editor")
 def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
     cli: OsacCLI,
     grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    compute_instance_spec_editor: Callable[[dict[str, object]], None],
 ) -> None:
     """TC-FR3-01: warn while accepting a deprecated resize target."""
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     target = medium_instance_type
     original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     original_version = original.get("status", {}).get("desiredConfigVersion", "")
@@ -675,7 +659,7 @@ def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
                 "id": target,
                 "spec": {
                     "deprecation": {
-                        "replacement": {"name": active_instance_type},
+                        "replacement": {"name": small_resize_instance_type},
                         "obsolescence_timestamp": "2030-01-01T00:00:00Z",
                     }
                 },
@@ -684,14 +668,14 @@ def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
         },
     )
 
-    monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", target)
+    compute_instance_spec_editor({"instance_type": {"id": target}})
     result = cli.edit_compute_instance(uuid=ci_uuid)
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("Warning: ")]
     assert len(warnings) == 1, f"Expected one deprecation warning on stderr, got: {result.stderr}"
     assert "deprecated" in warnings[0].lower()
     assert target in warnings[0]
-    assert active_instance_type in warnings[0]
+    assert small_resize_instance_type in warnings[0]
     assert "2030-01-01" in warnings[0]
     response = grpc.get_compute_instance(ci_id=ci_uuid)
     assert _instance_type_name(response) == target
@@ -715,7 +699,6 @@ def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
     )
 
 
-@pytest.mark.usefixtures("compute_instance_type_editor")
 def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     cli: OsacCLI,
     grpc: GRPCClient,
@@ -723,13 +706,13 @@ def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     k8s_hub_client: K8sClient,
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    compute_instance_spec_editor: Callable[[dict[str, object]], None],
 ) -> None:
     """TC-FR3-02: reject resizing to an obsolete target."""
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     target = medium_instance_type
     private_grpc.update_instance_type(name=target, state="INSTANCE_TYPE_STATE_OBSOLETE")
-    monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", target)
+    compute_instance_spec_editor({"instance_type": {"id": target}})
     _assert_cli_resize_rejected_without_changes(
         cli,
         grpc,
@@ -740,43 +723,41 @@ def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     )
 
 
-@pytest.mark.usefixtures("compute_instance_type_editor")
 def test_compute_instance_resize_to_current_type_is_noop(
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    compute_instance_spec_editor: Callable[[dict[str, object]], None],
 ) -> None:
     """TC-FR4-01: keep the current instance type without reconciliation."""
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     original_api = grpc.get_compute_instance(ci_id=ci_uuid)
     original_cr = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     original_snapshot = _configuration_snapshot(original_cr)
 
-    response = grpc.update_compute_instance_instance_type(ci_id=ci_uuid, instance_type=active_instance_type)
+    response = grpc.update_compute_instance_instance_type(ci_id=ci_uuid, instance_type=small_resize_instance_type)
 
     assert response.get("warnings", []) == []
     assert _instance_type_name(response) == _instance_type_name(original_api)
-    monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", active_instance_type)
+    compute_instance_spec_editor({"instance_type": {"id": small_resize_instance_type}})
     cli.edit_compute_instance(uuid=ci_uuid)
     current_cr = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     assert _configuration_snapshot(current_cr) == original_snapshot
     assert _condition_status(current_cr, "ConfigurationApplied") == "True"
-    assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == active_instance_type
+    assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == small_resize_instance_type
 
 
-@pytest.mark.usefixtures("compute_instance_type_editor")
 def test_compute_instance_resize_rejects_different_gpu_spec_via_cli(
     cli: OsacCLI,
     grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    compute_instance_spec_editor: Callable[[dict[str, object]], None],
 ) -> None:
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     gpu_type = f"e2e-resize-gpu-{uuid4().hex[:8]}"
     private_grpc.create_instance_type(
         name=gpu_type,
@@ -787,7 +768,7 @@ def test_compute_instance_resize_rejects_different_gpu_spec_via_cli(
     )
 
     try:
-        monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", gpu_type)
+        compute_instance_spec_editor({"instance_type": {"id": gpu_type}})
         _assert_cli_resize_rejected_without_changes(
             cli,
             grpc,
@@ -808,7 +789,7 @@ def test_compute_instance_resize_while_stopped_applies_on_start(
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
 ) -> None:
     """TC-FR1-02: apply the resize on start without requiring a restart."""
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     grpc.update_compute_instance_run_strategy(ci_id=ci_uuid, run_strategy="Halted")
     poll_until(
         fn=lambda: k8s_hub_client.get_compute_instance_phase(name=ci_name, checked=False),
@@ -861,21 +842,21 @@ def test_compute_instance_resize_requires_restart_and_applies_new_resources(
     k8s_hub_client: K8sClient,
     k8s_virt_client: K8sClient,
     vm_template: str,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
 ) -> None:
     """TC-NFR1-01 / TC-FR5-01 / TC-FR6-01: verify staging and restart in both resize directions."""
-    ci_uuid, ci_name = running_compute_instance_factory("active")
+    ci_uuid, ci_name = running_compute_instance_factory("small")
     vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
     _wait_for_vmi_resources(
-        k8s_virt_client, vmi_namespace=vm_namespace, ci_name=ci_name, vcpus=IT_VCPUS, memory_gib=IT_MEMORY_GIB
+        k8s_virt_client, vmi_namespace=vm_namespace, ci_name=ci_name, vcpus=IT_VCPUS, memory_gib=SMALL_RESIZE_MEMORY_GIB
     )
 
-    current_vcpus, current_memory = IT_VCPUS, IT_MEMORY_GIB
+    current_vcpus, current_memory = IT_VCPUS, SMALL_RESIZE_MEMORY_GIB
     resize_targets = (
         (medium_instance_type, MEDIUM_IT_VCPUS, MEDIUM_IT_MEMORY_GIB),
-        (active_instance_type, IT_VCPUS, IT_MEMORY_GIB),
+        (small_resize_instance_type, IT_VCPUS, SMALL_RESIZE_MEMORY_GIB),
     )
     for target_instance_type, target_vcpus, target_memory in resize_targets:
         original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
@@ -911,7 +892,7 @@ def test_compute_instance_resize_from_catalog_item(
     default_security_group: str,
     default_storage_tier: str,
     default_disk_image: str,
-    active_instance_type: str,
+    small_resize_instance_type: str,
     medium_instance_type: str,
 ) -> None:
     """Verify a CatalogItem with an editable instance type can provision and resize a VM."""
@@ -942,7 +923,7 @@ def test_compute_instance_resize_from_catalog_item(
                     "metadata": {"name": unique_name("e2e-resize-from-catalog")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": active_instance_type},
+                        "instance_type": {"name": small_resize_instance_type},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -958,16 +939,20 @@ def test_compute_instance_resize_from_catalog_item(
         wait_for_provision(k8s=k8s_hub_client, name=ci_name)
         wait_for_running(k8s=k8s_hub_client, name=ci_name)
         current = _wait_for_configuration_applied(
-            k8s_hub_client, name=ci_name, vcpus=IT_VCPUS, memory_gib=IT_MEMORY_GIB
+            k8s_hub_client, name=ci_name, vcpus=IT_VCPUS, memory_gib=SMALL_RESIZE_MEMORY_GIB
         )
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
         _wait_for_vmi_resources(
-            k8s_virt_client, vmi_namespace=vm_namespace, ci_name=ci_name, vcpus=IT_VCPUS, memory_gib=IT_MEMORY_GIB
+            k8s_virt_client,
+            vmi_namespace=vm_namespace,
+            ci_name=ci_name,
+            vcpus=IT_VCPUS,
+            memory_gib=SMALL_RESIZE_MEMORY_GIB,
         )
         previous_vmi_timestamp = k8s_virt_client.get_vmi_creation_timestamp(
             vmi_namespace=vm_namespace, compute_instance_name=ci_name
         )
-        assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == active_instance_type
+        assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == small_resize_instance_type
 
         original_version = current.get("status", {}).get("desiredConfigVersion", "")
         _resize_and_restart_compute_instance(
@@ -980,7 +965,7 @@ def test_compute_instance_resize_from_catalog_item(
             vm_template=vm_template,
             target_instance_type=medium_instance_type,
             current_vcpus=IT_VCPUS,
-            current_memory_gib=IT_MEMORY_GIB,
+            current_memory_gib=SMALL_RESIZE_MEMORY_GIB,
             target_vcpus=MEDIUM_IT_VCPUS,
             target_memory_gib=MEDIUM_IT_MEMORY_GIB,
             previous_config_version=original_version,

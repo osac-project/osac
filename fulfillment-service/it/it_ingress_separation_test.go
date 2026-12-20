@@ -24,6 +24,7 @@ import (
 
 	"github.com/coder/websocket"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -37,7 +38,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Ingress separation", func() {
+var _ = Describe("Ingress separation", Label("area:core"), func() {
 	var ctx context.Context
 
 	BeforeEach(func() {
@@ -114,7 +115,8 @@ var _ = Describe("Ingress separation", func() {
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
 	})
 
-	It("limits the AAP Keycloak client to private Secret reads across tenants", func(ctx SpecContext) {
+	// OSAC-8472: skipped until the OpenBao JWT login race is fixed upstream.
+	XIt("limits the AAP Keycloak client to private Secret reads across tenants", func(ctx SpecContext) {
 		const readerID = "osac-aap-secret-reader"
 		credential := &corev1.Secret{}
 		Expect(tool.KubeClient().Get(ctx, client.ObjectKey{
@@ -171,7 +173,7 @@ var _ = Describe("Ingress separation", func() {
 			{"development", ordinaryName, privatev1.SecretType_SECRET_TYPE_USER_DATA, "userdata", http.StatusOK},
 			{auth.SharedTenant, ordinaryName, opaque, "value", http.StatusOK},
 			{auth.SystemTenant, ordinaryName, opaque, "value", http.StatusOK},
-			{"engineering", "break-glass-credentials-" + uuid.New(), opaque, "password", http.StatusForbidden},
+			{"engineering", "break-glass-credentials-" + uuid.New(), privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL, "password", http.StatusForbidden},
 			{auth.SystemTenant, ordinaryName + "-sa", privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, "client_secret", http.StatusForbidden},
 		} {
 			data := map[string][]byte{fixture.key: []byte("synthetic fixture")}

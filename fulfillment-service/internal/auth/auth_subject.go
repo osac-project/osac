@@ -27,6 +27,12 @@ type Subject struct {
 	// It may be the universal set if all tenants are visible.
 	Tenants collections.Set[string]
 
+	// TenantAdminTenants contains tenants with a live built-in Tenant Admin assignment.
+	TenantAdminTenants []string
+
+	// RestrictSharedVisibility limits shared objects to an explicit method grant.
+	RestrictSharedVisibility bool
+
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
 }

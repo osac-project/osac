@@ -224,6 +224,141 @@ def test_ensure_veth_pair_rejects_foreign_host_interface(monkeypatch):
         )
 
 
+def test_ensure_veth_pair_recreates_a_peer_that_vanishes_after_a_failed_delete(monkeypatch):
+    commands = []
+    stale_peer_present = True
+
+    def run(command, check=True):
+        nonlocal stale_peer_present
+        commands.append(command)
+        if command == ["ip", "netns", "exec", "vn-test", "true"]:
+            return completed(command)
+        if command == ["ip", "-o", "link", "show", "dev", "vn-host"]:
+            return completed(command, returncode=0 if stale_peer_present else 1)
+        if command == [
+            "ip", "netns", "exec", "vn-test", "ip", "-o", "link", "show", "dev", "vn-ns",
+        ]:
+            return completed(command, returncode=1)
+        if command == ["ip", "-j", "-d", "link", "show", "dev", "vn-host"]:
+            return completed(
+                command,
+                json.dumps(
+                    [
+                        {
+                            "ifname": "vn-host",
+                            "flags": ["UP"],
+                            "ifalias": "osac-vn:11111111-1111-4111-8111-111111111111",
+                            "linkinfo": {"info_kind": "veth"},
+                        }
+                    ]
+                ),
+            )
+        if command == ["ip", "link", "delete", "dev", "vn-host"]:
+            # The delete reports a failure although the peer is already gone.
+            stale_peer_present = False
+            return completed(command, returncode=1)
+        if command in (["ip", "-j", "link", "show"], [
+            "ip", "netns", "exec", "vn-test", "ip", "-j", "link", "show",
+        ]):
+            assert not stale_peer_present
+            return completed(command, "[]")
+        return completed(command)
+
+    monkeypatch.setattr(agentless_net_network, "run_command", run)
+    assert agentless_net_network.ensure_veth_pair(
+        "vn-test", "vn-ns", "vn-host", owner_alias="osac-vn:11111111-1111-4111-8111-111111111111"
+    ) is True
+    assert ["ip", "link", "add", "vn-host", "type", "veth", "peer", "name", "vn-ns"] in commands
+
+
+def test_ensure_veth_pair_does_not_create_a_pair_when_absence_is_unconfirmed(monkeypatch):
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command == ["ip", "netns", "exec", "vn-test", "true"]:
+            return completed(command)
+        if command == ["ip", "-o", "link", "show", "dev", "vn-host"]:
+            return completed(command)
+        if command == [
+            "ip", "netns", "exec", "vn-test", "ip", "-o", "link", "show", "dev", "vn-ns",
+        ]:
+            return completed(command, returncode=1)
+        if command == ["ip", "-j", "-d", "link", "show", "dev", "vn-host"]:
+            return completed(
+                command,
+                json.dumps(
+                    [
+                        {
+                            "ifname": "vn-host",
+                            "flags": ["UP"],
+                            "ifalias": "osac-vn:expected-uid",
+                            "linkinfo": {"info_kind": "veth"},
+                        }
+                    ]
+                ),
+            )
+        if command == ["ip", "link", "delete", "dev", "vn-host"]:
+            return completed(command, returncode=1)
+        if command == ["ip", "-j", "link", "show"]:
+            return completed(command, '[{"ifname":"vn-host"}]')
+        if command == [
+            "ip", "netns", "exec", "vn-test", "ip", "-j", "link", "show",
+        ]:
+            return completed(command, "[]")
+        return completed(command)
+
+    monkeypatch.setattr(agentless_net_network, "run_command", run)
+    with pytest.raises(agentless_net_network.NetworkCommandError, match="stale host uplink remains"):
+        agentless_net_network.ensure_veth_pair(
+            "vn-test", "vn-ns", "vn-host", owner_alias="osac-vn:expected-uid"
+        )
+    assert not any(command[:3] == ["ip", "link", "add"] for command in commands)
+
+
+def test_ensure_veth_pair_does_not_create_a_pair_when_verification_fails(monkeypatch):
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command == ["ip", "netns", "exec", "vn-test", "true"]:
+            return completed(command)
+        if command == ["ip", "-o", "link", "show", "dev", "vn-host"]:
+            return completed(command)
+        if command == [
+            "ip", "netns", "exec", "vn-test", "ip", "-o", "link", "show", "dev", "vn-ns",
+        ]:
+            return completed(command, returncode=1)
+        if command == ["ip", "-j", "-d", "link", "show", "dev", "vn-host"]:
+            return completed(
+                command,
+                json.dumps(
+                    [
+                        {
+                            "ifname": "vn-host",
+                            "flags": ["UP"],
+                            "ifalias": "osac-vn:expected-uid",
+                            "linkinfo": {"info_kind": "veth"},
+                        }
+                    ]
+                ),
+            )
+        if command == ["ip", "link", "delete", "dev", "vn-host"]:
+            return completed(command, returncode=1)
+        if command == ["ip", "-j", "link", "show"]:
+            if check:
+                raise agentless_net_network.NetworkCommandError("ip failed (exit status 1)")
+            return completed(command, returncode=1)
+        return completed(command)
+
+    monkeypatch.setattr(agentless_net_network, "run_command", run)
+    with pytest.raises(agentless_net_network.NetworkCommandError, match="ip failed"):
+        agentless_net_network.ensure_veth_pair(
+            "vn-test", "vn-ns", "vn-host", owner_alias="osac-vn:expected-uid"
+        )
+    assert not any(command[:3] == ["ip", "link", "add"] for command in commands)
+
+
 def test_run_command_bounds_subprocess_and_reports_timeout(monkeypatch):
     def timeout(command, **kwargs):
         assert kwargs["timeout"] == agentless_net_network.COMMAND_TIMEOUT_SECONDS
@@ -234,12 +369,70 @@ def test_run_command_bounds_subprocess_and_reports_timeout(monkeypatch):
         agentless_net_network.run_command(["ip", "netns", "list"])
 
 
-def test_delete_uplink_is_idempotent_when_already_absent(monkeypatch):
+@pytest.mark.parametrize(
+    "namespace_present,host_present,link_delete_rc,remaining_namespace,remaining_link,changed",
+    [
+        (False, False, 0, "", '[{"ifname":"vn-host-other"}]', False),
+        (False, True, 0, "", "[]", True),
+        (True, True, 1, "vn-test-other (id: 1)\n", "[]", True),
+        (True, True, 1, "", '[{"ifname":"vn-host"}]', None),
+        (True, False, 0, "vn-test (id: 1)\n", "[]", None),
+        (True, True, 1, "", "not JSON", None),
+        (True, True, 1, "", "", None),
+        (True, True, 1, "", '[{"index":1}]', None),
+        (False, True, 1, "", "[]", False),
+        (True, True, 1, "vn-test (id: 1)\n", '[{"ifname":"vn-host"}]', None),
+    ],
+)
+def test_delete_uplink_verifies_cleanup(
+    monkeypatch, namespace_present, host_present, link_delete_rc,
+    remaining_namespace, remaining_link, changed,
+):
     def run(command, check=True):
+        match command:
+            case ["ip", "netns", "exec", "vn-test", "true"]:
+                rc, stdout = int(not namespace_present), ""
+            case ["ip", "netns", "delete", "vn-test"]:
+                assert namespace_present
+                rc, stdout = 0, ""
+            case ["ip", "-o", "link", "show", "dev", "vn-host"]:
+                rc, stdout = int(not host_present), ""
+            case ["ip", "link", "delete", "dev", "vn-host"]:
+                assert host_present
+                rc, stdout = link_delete_rc, ""
+            case ["ip", "netns", "list"]:
+                assert check
+                rc, stdout = 0, remaining_namespace
+            case ["ip", "-j", "link", "show"]:
+                assert check
+                rc, stdout = 0, remaining_link
+            case _:
+                pytest.fail(f"unexpected command: {command}")
+        if check and rc:
+            raise agentless_net_network.NetworkCommandError("test command failed")
+        return completed(command, stdout, rc)
+
+    monkeypatch.setattr(agentless_net_network, "run_command", run)
+    if changed is None:
+        with pytest.raises(agentless_net_network.NetworkCommandError):
+            agentless_net_network.delete_uplink("vn-test", "vn-host")
+    else:
+        assert agentless_net_network.delete_uplink("vn-test", "vn-host") is changed
+
+
+@pytest.mark.parametrize("failing_command", [["ip", "netns", "list"], ["ip", "-j", "link", "show"]])
+def test_delete_uplink_propagates_failed_verification(monkeypatch, failing_command):
+    def run(command, check=True):
+        if command == failing_command:
+            assert check
+            raise agentless_net_network.NetworkCommandError("test listing failed")
+        if command == ["ip", "netns", "list"]:
+            return completed(command)
         return completed(command, returncode=1)
 
     monkeypatch.setattr(agentless_net_network, "run_command", run)
-    assert agentless_net_network.delete_uplink("vn-test", "vn-host") is False
+    with pytest.raises(agentless_net_network.NetworkCommandError, match="test listing failed"):
+        agentless_net_network.delete_uplink("vn-test", "vn-host")
 
 
 @pytest.mark.parametrize("failure", ["exit", "oserror"])
@@ -446,3 +639,172 @@ def test_network_worker_uses_configured_service_account():
     ))
 
     assert pod["spec"]["serviceAccountName"] == "customer-aap-sa"
+
+
+class ChainReadError(agentless_net_network.NetworkCommandError):
+    """A caller-specific error type must not be replaced by the generic one."""
+
+
+@pytest.mark.parametrize(
+    "error_type", [agentless_net_network.NetworkCommandError, ChainReadError]
+)
+def test_ensure_shared_chain_stops_when_the_parent_read_fails(error_type):
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command, returncode=1)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(command, returncode=1)
+        return completed(command)
+
+    with pytest.raises(error_type, match="could not read") as failure:
+        agentless_net_network.ensure_shared_chain(
+            run, "filter", "FORWARD", "mgmt", error_type=error_type
+        )
+    assert type(failure.value) is error_type
+    assert not any("-I" in command for command in commands)
+
+
+def test_ensure_shared_chain_repositions_without_a_second_parent_read():
+    commands = []
+    parent_reads = 0
+    rules = ["-A FORWARD -j mgmt", "-A FORWARD -j ANCHOR"]
+
+    def run(command, check=True, input_text=None):
+        nonlocal parent_reads
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            parent_reads += 1
+            return completed(command, stdout="\n".join(rules) + "\n")
+        if command[0] == "iptables-restore":
+            assert command == ["iptables-restore", "--noflush", "-w"]
+            applied = []
+            for line in input_text.splitlines():
+                if line == "COMMIT":
+                    break
+                if line.startswith("-D "):
+                    applied.append(("del", f"-A {line[3:]}"))
+                elif line.startswith("-I "):
+                    parts = line.split()
+                    applied.append(
+                        ("ins", int(parts[2]) - 1, f"-A {parts[1]} {' '.join(parts[3:])}")
+                    )
+            for item in applied:
+                if item[0] == "del":
+                    rules.remove(item[1])
+                else:
+                    rules.insert(item[1], item[2])
+            return completed(command)
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["ANCHOR"],
+    )
+
+    assert changed is True
+    assert parent_reads == 1
+    assert rules == ["-A FORWARD -j ANCHOR", "-A FORWARD -j mgmt"]
+    restore_commands = [command for command in commands if command[0] == "iptables-restore"]
+    assert restore_commands == [["iptables-restore", "--noflush", "-w"]]
+    assert not any(
+        command[0] == "iptables" and ("-D" in command or "-I" in command)
+        for command in commands
+    )
+
+
+def test_ensure_shared_chain_rejected_reposition_preserves_the_hook():
+    rules = ["-A FORWARD -j mgmt", "-A FORWARD -j ANCHOR"]
+    original = list(rules)
+    commands = []
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(command, stdout="\n".join(rules) + "\n")
+        if command[0] == "iptables-restore":
+            raise agentless_net_network.NetworkCommandError(
+                "iptables-restore failed (exit status 1)"
+            )
+        return completed(command)
+
+    with pytest.raises(
+        agentless_net_network.NetworkCommandError, match="iptables-restore"
+    ):
+        agentless_net_network.ensure_shared_chain(
+            run,
+            "filter",
+            "FORWARD",
+            "mgmt",
+            anchor_chains=["ANCHOR"],
+        )
+
+    assert rules == original
+    assert not any(
+        command[0] == "iptables" and ("-D" in command or "-I" in command)
+        for command in commands
+    )
+
+
+def test_remove_repeated_rule_fails_closed_on_an_unconfirmed_probe():
+    commands = []
+    check_rule = ["iptables", "-w", "-t", "filter", "-C", "FORWARD", "-j", "DROP"]
+    delete_rule = ["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", "DROP"]
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        return completed(command, returncode=2)
+
+    with pytest.raises(
+        agentless_net_network.NetworkCommandError,
+        match="could not confirm firewall rule absence",
+    ):
+        agentless_net_network.remove_repeated_rule(
+            run,
+            check_rule,
+            delete_rule,
+            error_message="too many duplicate isolation rules",
+        )
+
+    assert commands == [check_rule]
+    assert delete_rule not in commands
+
+
+def test_ensure_shared_chain_places_management_after_snat_then_external():
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(
+                command,
+                stdout=(
+                    "-A FORWARD -j OSAC-EXTERNAL\n"
+                    "-A FORWARD -j OSAC-SNAT-FORWARD\n"
+                ),
+            )
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["OSAC-SNAT-FORWARD", "OSAC-EXTERNAL"],
+    )
+
+    assert changed is True
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "3", "-j", "mgmt"
+    ] in commands

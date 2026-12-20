@@ -23,9 +23,35 @@ import (
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// commitSuiteTxFixtures commits the suite transaction — including the testTenant row it created — and
+// replaces ctx with a transaction-less context that still carries the transaction manager. The suite
+// installs a fresh database per spec, so committing cannot leak rows across specs. Catalog inventory
+// fills sweep in their own committed transaction, so fixture rows must be committed before a List
+// through the cache can see them.
+func commitSuiteTxFixtures() {
+	if suiteTx != nil {
+		ExpectWithOffset(1, suiteTx.End(ctx)).To(Succeed())
+		suiteTx = nil
+	}
+	ctx = database.TxManagerIntoContext(context.Background(), tm)
+}
+
+// seedCommittedCatalogFixtures commits the suite transaction and then seeds catalog rows inside an
+// independent committed transaction, so the inventory cache's sweep transaction — which never borrows
+// the suite transaction — can see them.
+func seedCommittedCatalogFixtures(seed func(context.Context)) {
+	commitSuiteTxFixtures()
+	_, err := database.WithNewTx(ctx, func(txCtx context.Context) (struct{}, error) {
+		seed(txCtx)
+		return struct{}{}, nil
+	})
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+}
 
 // stubHubClientProvider is a test double for HubClientProvider that returns a fixed client.
 type stubHubClientProvider struct {
@@ -78,7 +104,9 @@ func createComputeInstanceInState(
 	}
 	status := privatev1.ComputeInstanceStatus_builder{State: state, Hub: hubID}
 	if state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING {
-		status.InternalIpAddress = "10.0.0.10"
+		status.Interfaces = []*privatev1.ComputeInstanceInterfaceStatus{
+			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", IpAddress: "10.0.0.10"}.Build(),
+		}
 		status.ComputeNetworkAttachmentStatuses = []*privatev1.ComputeNetworkAttachmentStatus{
 			privatev1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.10"}.Build(),
 		}
@@ -189,6 +217,12 @@ func seedClusterTenantDefaultNetworking(ctx context.Context, tenant, project str
 		Status: privatev1.SubnetStatus_builder{
 			State: privatev1.SubnetState_SUBNET_STATE_READY,
 			Hub:   "network-hub-a",
+			Ipam: privatev1.SubnetIPAM_builder{
+				GatewayIpv4:       "10.200.0.1",
+				OverlayIpv4Cidrs:  []string{"10.200.0.0/25"},
+				PhysicalIpv4Cidrs: []string{"10.200.0.128/26"},
+				LbVipIpv4Cidrs:    []string{"10.200.0.192/26"},
+			}.Build(),
 		}.Build(),
 	}.Build()).Do(ctx)
 	ExpectWithOffset(1, err).ToNot(HaveOccurred())

@@ -268,7 +268,8 @@ class OsacCLI:
                     args.extend(
                         [
                             "--node-set",
-                            f"name={key},size={val['size']},baremetal-instance-type={val['baremetal_instance_type']['name']}",
+                            f"name={key},size={val['size']},"
+                            f"baremetal-instance-type={val['bare_metal']['instance_type']['name']}",
                         ]
                     )
             elif isinstance(node_sets, list):
@@ -289,6 +290,33 @@ class OsacCLI:
             args.extend(["--type", secret_type])
         for key, path in from_files.items():
             args.extend(["--from-file", f"{key}={path}"])
+        self._run(*args)
+
+    def create_workloadcluster(
+        self,
+        *,
+        name: str,
+        source_hub: str,
+        types: str,
+        secret: str | None = None,
+        namespace: str | None = None,
+        maas_hub: str | None = None,
+        role: str | None = None,
+        managed_cluster_name: str | None = None,
+        managed_cluster_labels: list[str] | None = None,
+    ) -> None:
+        args = ["create", "workloadcluster", "--name", name, "--source-hub", source_hub, "--types", types]
+        for flag, value in (
+            ("--secret", secret),
+            ("--namespace", namespace),
+            ("--maas-hub", maas_hub),
+            ("--role", role),
+            ("--managed-cluster-name", managed_cluster_name),
+        ):
+            if value is not None:
+                args.extend([flag, value])
+        for label in managed_cluster_labels or []:
+            args.extend(["--managed-cluster-label", label])
         self._run(*args)
 
     def delete_secret(self, *, name: str) -> None:
@@ -332,13 +360,21 @@ class OsacCLI:
         return self._parse_uuid(self._run(*args))
 
     def create_compute_instance_with_catalog_item(
-        self, *, catalog_item: str, name: str | None = None, subnet: str | None = None
+        self,
+        *,
+        catalog_item: str,
+        name: str | None = None,
+        subnet: str | None = None,
+        security_groups: list[str] | None = None,
     ) -> str:
         args: list[str] = ["create", "computeinstance", "--catalog-item", catalog_item]
         if name is not None:
             args.extend(["--name", name])
         if subnet is not None:
-            args.extend(["--network-attachment", f"subnet={subnet}"])
+            attachment = f"subnet={subnet}"
+            if security_groups:
+                attachment += f",security-groups={','.join(security_groups)}"
+            args.extend(["--network-attachment", attachment])
         return self._parse_uuid(self._run(*args))
 
     def scale_cluster(self, *, uuid: str, node_set: str, size: int) -> None:

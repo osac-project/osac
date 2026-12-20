@@ -56,6 +56,7 @@ type NetworkClassEastWestCapabilities struct {
 // after creation.
 // +kubebuilder:validation:XValidation:rule="has(self.k8sManager) == has(oldSelf.k8sManager) && (!has(self.k8sManager) || self.k8sManager == oldSelf.k8sManager)",message="k8sManager is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.eastWestCapabilities) == has(oldSelf.eastWestCapabilities) && (!has(self.eastWestCapabilities) || self.eastWestCapabilities == oldSelf.eastWestCapabilities)",message="eastWestCapabilities is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.externalIPProtocolPorts) == has(oldSelf.externalIPProtocolPorts) && (!has(self.externalIPProtocolPorts) || self.externalIPProtocolPorts == oldSelf.externalIPProtocolPorts)",message="externalIPProtocolPorts is immutable"
 type NetworkClassSpec struct {
 	// FabricManager is the registration name of the Fabric Manager.
 	// +kubebuilder:validation:Required
@@ -82,6 +83,26 @@ type NetworkClassSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="addressPlan is immutable"
 	AddressPlan SubnetAddressPlan `json:"addressPlan"`
+
+	// ExternalIPProtocolPorts are the inbound protocol and port pairs a Kubernetes-only installation offers to tenant
+	// VMs. A Fabric-backed class carries none: its ExternalIP is an address mapping, not a port surface.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y == x))",message="externalIPProtocolPorts must not repeat a protocol and port pair"
+	ExternalIPProtocolPorts []NetworkClassExternalIPProtocolPort `json:"externalIPProtocolPorts,omitempty"`
+}
+
+// NetworkClassExternalIPProtocolPort is one inbound ExternalIP protocol and port pair.
+type NetworkClassExternalIPProtocolPort struct {
+	// Protocol is the Service protocol.
+	// +kubebuilder:validation:Enum=TCP;UDP
+	Protocol string `json:"protocol"`
+
+	// Port is the Service port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port"`
 }
 
 // NetworkClassStatus defines the observed state of NetworkClass.

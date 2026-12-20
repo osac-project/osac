@@ -62,8 +62,12 @@ func (c *grpcVolumeClient) CreateVolume(ctx context.Context, params CreateVolume
 		spec.SetTopology(topology)
 	}
 
-	// params.ClusterID has no corresponding field on the private Volume API, so
-	// cluster provenance is intentionally not carried to fulfillment here.
+	// A driver running for one cluster records that cluster as the volume's
+	// owner. The owner is immutable once stored. Without a cluster id the
+	// volume has no owner.
+	if params.ClusterID != "" {
+		spec.SetCluster(privatev1.ClusterLocalReference_builder{Id: params.ClusterID}.Build())
+	}
 
 	vol := &privatev1.Volume{}
 	vol.SetMetadata(md)
@@ -197,9 +201,11 @@ func volumeToInfo(v *privatev1.Volume) *VolumeInfo {
 		return nil
 	}
 	info := &VolumeInfo{
-		ID:            v.GetId(),
-		Name:          v.GetMetadata().GetName(),
-		CapacityBytes: gibToBytes(v.GetSpec().GetSizeGib()),
+		ID:             v.GetId(),
+		Name:           v.GetMetadata().GetName(),
+		Tenant:         v.GetMetadata().GetTenant(),
+		CapacityBytes:  gibToBytes(v.GetSpec().GetSizeGib()),
+		OwnerClusterID: v.GetSpec().GetCluster().GetId(),
 	}
 	if st := v.GetStatus(); st != nil {
 		info.State = fromProtoState(st.GetState())
@@ -214,11 +220,12 @@ func volumeToInfo(v *privatev1.Volume) *VolumeInfo {
 }
 
 // fromProtoState maps the proto VolumeState to the driver-internal VolumeState.
-// DELETED collapses onto DELETING (both mean "gone or going"); UNSPECIFIED maps
-// to the empty state, which the controller's poll loop treats as unexpected.
+// DELETED collapses onto DELETING (both mean "gone or going"); PENDING collapses
+// onto CREATING (both mean "provisioning not finished, keep polling"); UNSPECIFIED
+// maps to the empty state, which the controller's poll loop treats as unexpected.
 func fromProtoState(s privatev1.VolumeState) VolumeState {
 	switch s {
-	case privatev1.VolumeState_VOLUME_STATE_CREATING:
+	case privatev1.VolumeState_VOLUME_STATE_PENDING, privatev1.VolumeState_VOLUME_STATE_CREATING:
 		return VolumeStateCreating
 	case privatev1.VolumeState_VOLUME_STATE_AVAILABLE:
 		return VolumeStateAvailable

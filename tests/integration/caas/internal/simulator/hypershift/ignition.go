@@ -17,7 +17,6 @@ import (
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -158,14 +157,14 @@ func (r *NodePoolReconciler) bootstrapData(
 		return nil, fmt.Errorf("ignition CA belongs to another control plane")
 	}
 
-	desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Secret{
 		Namespace: cluster.Namespace,
 		Name:      pool.Name + "-token",
 		Annotations: map[string]string{
 			kube.NodePoolAnnotation:                   pool.Namespace + "/" + pool.Name,
 			"hypershift.openshift.io/ignition-config": "true",
 		},
-	}}
+	}
 	if err := controllerutil.SetControllerReference(cluster, desired, r.Client.Scheme()); err != nil {
 		return nil, err
 	}

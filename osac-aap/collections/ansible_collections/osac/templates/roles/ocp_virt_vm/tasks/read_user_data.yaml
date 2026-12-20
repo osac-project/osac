@@ -1,0 +1,47 @@
+---
+- name: Read user data from the ComputeInstance namespace
+  when: vm_user_data_secret_ref | default('') | length > 0
+  block:
+    - name: Read staging Secret from the management cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ vm_user_data_secret_ref }}"
+        namespace: "{{ compute_instance.metadata.namespace }}"
+      register: user_data_secret
+      no_log: true
+
+    - name: Require data in the staging Secret
+      ansible.builtin.assert:
+        that:
+          - user_data_secret.resources | length > 0
+          - user_data_secret.resources[0].data is defined
+        fail_msg: The management-cluster staging Secret is unavailable or missing data.
+
+    - name: Select staging Secret data
+      ansible.builtin.set_fact:
+        vm_user_data: "{{ user_data_secret.resources[0].data }}"
+      no_log: true
+
+- name: Read referenced user data from Fulfillment
+  when: vm_user_data_fulfillment_secret_id | default('') | length > 0
+  block:
+    - name: Fetch the selected Fulfillment Secret
+      ansible.builtin.set_fact:
+        fulfillment_user_data_result: >-
+          {{
+            query('osac.service.fulfillment_secret_data', vm_user_data_fulfillment_secret_id,
+                  data_key='userdata', expected_tenant=vm_user_data_tenant) | first
+          }}
+      no_log: true
+
+    - name: Report Fulfillment read failure
+      ansible.builtin.fail:
+        msg: "Unable to read ComputeInstance user data. {{ fulfillment_user_data_result.error }}"
+      when: fulfillment_user_data_result.error is defined
+
+    - name: Select Fulfillment Secret data
+      ansible.builtin.set_fact:
+        vm_user_data:
+          userdata: "{{ fulfillment_user_data_result.value }}"
+      no_log: true

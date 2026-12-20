@@ -182,7 +182,7 @@ var _ = Describe("Quota enforcement decisions", func() {
 		},
 		Entry("a mask of spec covers every spec field", "spec", "spec.instance_type", true),
 		Entry("a mask of spec covers a deep spec field", "spec",
-			"spec.node_sets.workers.baremetal_instance_type.name", true),
+			"spec.node_sets.workers.bare_metal.instance_type.name", true),
 		Entry("the same field", "spec.instance_type", "spec.instance_type", true),
 		Entry("a deeper mask path covers the annotated field", "spec.instance_type.name",
 			"spec.instance_type", true),

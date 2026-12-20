@@ -33,20 +33,50 @@ import (
 
 // GenericMapperBuilder contains the data and logic neede to create new generic mapper.
 type GenericMapperBuilder[From, To proto.Message] struct {
-	logger              *slog.Logger
-	strict              bool
-	ignoredFields       []any
-	userReferenceLookup references.ReferenceLookupFunc
+	logger                     *slog.Logger
+	strict                     bool
+	ignoredFields              []any
+	userReferenceLookup        references.ReferenceLookupFunc
+	secretReferenceLookup      references.ReferenceLookupFunc
+	secretReferenceBatchLookup secretReferenceBatchLookupFunc
 }
 
 // GenericMapper is knows how to map the private representation of an object to the corresponding public representation,
 // and the other way around.
 type GenericMapper[From, To proto.Message] struct {
-	logger                *slog.Logger
-	strict                bool
-	ignoredFieldNames     map[protoreflect.Name]bool
-	ignoredFieldFullNames map[protoreflect.FullName]bool
-	userReferenceLookup   references.ReferenceLookupFunc
+	logger                     *slog.Logger
+	strict                     bool
+	ignoredFieldNames          map[protoreflect.Name]bool
+	ignoredFieldFullNames      map[protoreflect.FullName]bool
+	userReferenceLookup        references.ReferenceLookupFunc
+	secretReferenceLookup      references.ReferenceLookupFunc
+	secretReferenceBatchLookup secretReferenceBatchLookupFunc
+}
+
+type secretReferenceLookupCacheKey struct{}
+
+type secretReferenceLookupCache struct {
+	results map[secretReferenceLookupRequest]secretReferenceLookupResult
+}
+
+// newPublicMapper configures public projection with metadata-only Secret lookups.
+func newPublicMapper[From, To proto.Message](
+	logger *slog.Logger,
+	tenancy auth.TenancyLogic,
+) (*GenericMapper[From, To], error) {
+	lookup, err := newSecretReferenceLookup(logger, tenancy)
+	if err != nil {
+		return nil, err
+	}
+	batchLookup, err := newSecretReferenceBatchLookup(tenancy)
+	if err != nil {
+		return nil, err
+	}
+	return NewGenericMapper[From, To]().
+		SetLogger(logger).
+		SetSecretReferenceLookup(lookup).
+		SetSecretReferenceBatchLookup(batchLookup).
+		Build()
 }
 
 // NewGenericMapper creates a builder that can then be used to configure and create a new generic mapper.
@@ -74,6 +104,22 @@ func (b *GenericMapperBuilder[From, To]) SetUserReferenceLookup(
 	value references.ReferenceLookupFunc,
 ) *GenericMapperBuilder[From, To] {
 	b.userReferenceLookup = value
+	return b
+}
+
+// SetSecretReferenceLookup configures metadata lookup for Secret references before public projection.
+func (b *GenericMapperBuilder[From, To]) SetSecretReferenceLookup(
+	value references.ReferenceLookupFunc,
+) *GenericMapperBuilder[From, To] {
+	b.secretReferenceLookup = value
+	return b
+}
+
+// SetSecretReferenceBatchLookup configures metadata lookup for a batch of Secret references before public projection.
+func (b *GenericMapperBuilder[From, To]) SetSecretReferenceBatchLookup(
+	value secretReferenceBatchLookupFunc,
+) *GenericMapperBuilder[From, To] {
+	b.secretReferenceBatchLookup = value
 	return b
 }
 
@@ -126,11 +172,13 @@ func (b *GenericMapperBuilder[From, To]) Build() (result *GenericMapper[From, To
 
 	// Create and populate the object:
 	result = &GenericMapper[From, To]{
-		logger:                b.logger,
-		ignoredFieldNames:     ignoredFieldNames,
-		ignoredFieldFullNames: ignoredFieldFullNames,
-		userReferenceLookup:   b.userReferenceLookup,
-		strict:                b.strict,
+		logger:                     b.logger,
+		ignoredFieldNames:          ignoredFieldNames,
+		ignoredFieldFullNames:      ignoredFieldFullNames,
+		userReferenceLookup:        b.userReferenceLookup,
+		secretReferenceLookup:      b.secretReferenceLookup,
+		secretReferenceBatchLookup: b.secretReferenceBatchLookup,
+		strict:                     b.strict,
 	}
 	return
 }
@@ -149,9 +197,19 @@ func (m *GenericMapper[From, To]) Copy(ctx context.Context, from From, to To) er
 		return err
 	}
 	if toReflect.Descriptor().ParentFile().Package() == "osac.public.v1" {
+		var err error
+		ctx, err = m.prepareSecretReferenceLookups(ctx, from)
+		if err != nil {
+			return err
+		}
 		filterReservedMetadata(toReflect)
+		secretReferenceLookup := m.secretReferenceLookup
+		if cache, ok := ctx.Value(secretReferenceLookupCacheKey{}).(*secretReferenceLookupCache); ok {
+			secretReferenceLookup = cache.wrap(secretReferenceLookup)
+		}
 		if err := filterSystemTenantReferences(
-			ctx, toReflect, ownerTenant(fromReflect), m.userReferenceLookup,
+			ctx, toReflect, ownerTenant(fromReflect),
+			m.userReferenceLookup, secretReferenceLookup,
 		); err != nil {
 			return err
 		}
@@ -159,7 +217,123 @@ func (m *GenericMapper[From, To]) Copy(ctx context.Context, from From, to To) er
 	return nil
 }
 
+func (m *GenericMapper[From, To]) prepareSecretReferenceLookups(
+	ctx context.Context,
+	messages ...From,
+) (context.Context, error) {
+	if m.secretReferenceBatchLookup == nil || len(messages) == 0 {
+		return ctx, nil
+	}
+	if _, ok := ctx.Value(secretReferenceLookupCacheKey{}).(*secretReferenceLookupCache); ok {
+		return ctx, nil
+	}
+
+	uniqueRequests := make(map[secretReferenceLookupRequest]struct{})
+	for _, message := range messages {
+		collectSecretReferenceLookupRequests(message.ProtoReflect(), "", uniqueRequests)
+	}
+	if len(uniqueRequests) == 0 {
+		return ctx, nil
+	}
+
+	requests := make([]secretReferenceLookupRequest, 0, len(uniqueRequests))
+	for request := range uniqueRequests {
+		requests = append(requests, request)
+	}
+	results, err := m.secretReferenceBatchLookup(ctx, requests)
+	if err != nil {
+		return ctx, secretReferenceProjectionError{cause: err}
+	}
+	return context.WithValue(ctx, secretReferenceLookupCacheKey{}, &secretReferenceLookupCache{results: results}), nil
+}
+
+func collectSecretReferenceLookupRequests(
+	message protoreflect.Message,
+	scopeTenant string,
+	requests map[secretReferenceLookupRequest]struct{},
+) {
+	if !message.IsValid() {
+		return
+	}
+	if metadataField := message.Descriptor().Fields().ByName("metadata"); metadataField != nil && message.Has(metadataField) {
+		scopeTenant = ownerTenant(message)
+	}
+	if message.Descriptor().Name() == "SecretReference" {
+		fields := message.Descriptor().Fields()
+		id := message.Get(fields.ByName("id")).String()
+		if id != "" {
+			tenant := message.Get(fields.ByName("tenant")).String()
+			if tenant == "" {
+				tenant = scopeTenant
+			}
+			project := message.Get(fields.ByName("project")).String()
+			if isProtectedSecretScope(tenant, project) {
+				return
+			}
+			name := message.Get(fields.ByName("name")).String()
+			requests[secretReferenceLookupRequest{
+				tenant: tenant, project: project, id: id, name: name,
+			}] = struct{}{}
+		}
+		return
+	}
+
+	fields := message.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		if field.IsList() {
+			if field.Message() == nil {
+				continue
+			}
+			list := message.Get(field).List()
+			for j := range list.Len() {
+				collectSecretReferenceLookupRequests(list.Get(j).Message(), scopeTenant, requests)
+			}
+			continue
+		}
+		if field.IsMap() {
+			if field.MapValue().Message() == nil {
+				continue
+			}
+			values := message.Get(field).Map()
+			values.Range(func(key protoreflect.MapKey, value protoreflect.Value) bool {
+				collectSecretReferenceLookupRequests(value.Message(), scopeTenant, requests)
+				return true
+			})
+			continue
+		}
+		if field.Message() != nil && message.Has(field) {
+			collectSecretReferenceLookupRequests(message.Get(field).Message(), scopeTenant, requests)
+		}
+	}
+}
+
+func (c *secretReferenceLookupCache) wrap(lookup references.ReferenceLookupFunc) references.ReferenceLookupFunc {
+	return func(ctx context.Context, tenant, project, id, name string) (*references.ResolvedRef, error) {
+		result, ok := c.results[secretReferenceLookupRequest{
+			tenant: tenant, project: project, id: id, name: name,
+		}]
+		if !ok {
+			if lookup == nil {
+				return nil, errors.New("secret reference metadata lookup is not configured")
+			}
+			return lookup(ctx, tenant, project, id, name)
+		}
+		return result.resolved, result.err
+	}
+}
+
 const reservedMetadataError = "Label or annotation is reserved for use by the system."
+
+const metadataDescriptionReadOnlyError = "field 'metadata.description' is read-only"
+
+func validatePublicMetadataDescription(message protoreflect.Message) error {
+	field := message.Descriptor().Fields().ByName("description")
+	if field != nil && message.Has(field) {
+		return grpcstatus.Error(grpccodes.InvalidArgument, metadataDescriptionReadOnlyError)
+	}
+	return nil
+}
 
 func restoreReservedMetadata(current, candidate proto.Message) {
 	if current == nil || candidate == nil {
@@ -277,6 +451,9 @@ func walkPublicMetadata(message protoreflect.Message, visit func(protoreflect.Me
 
 func validatePublicMetadata(message protoreflect.Message) error {
 	return walkPublicMetadata(message, func(metadata protoreflect.Message) error {
+		if err := validatePublicMetadataDescription(metadata); err != nil {
+			return err
+		}
 		for _, name := range []protoreflect.Name{"labels", "annotations"} {
 			field := metadata.Descriptor().Fields().ByName(name)
 			if field == nil || !metadata.Has(field) {
@@ -342,11 +519,15 @@ func filterReservedMetadata(message protoreflect.Message) {
 func filterSystemTenantReferences(
 	ctx context.Context,
 	message protoreflect.Message,
-	ownerTenant string,
+	scopeTenant string,
 	userReferenceLookup references.ReferenceLookupFunc,
+	secretReferenceLookup references.ReferenceLookupFunc,
 ) error {
 	if !message.IsValid() {
 		return nil
+	}
+	if metadataField := message.Descriptor().Fields().ByName("metadata"); metadataField != nil && message.Has(metadataField) {
+		scopeTenant = ownerTenant(message)
 	}
 	if isFullResourceReference(message.Descriptor()) {
 		tenantField := message.Descriptor().Fields().ByName("tenant")
@@ -354,10 +535,34 @@ func filterSystemTenantReferences(
 			clearFullResourceReference(message)
 			return nil
 		}
+		if message.Descriptor().Name() == "SecretReference" {
+			protected, err := secretReferenceIsProtected(
+				ctx, message, scopeTenant, secretReferenceLookup,
+			)
+			if errors.Is(err, errSecretReferenceOutsideVisibility) {
+				// This result identifies an ordinary target. Visibility of the owning
+				// resource already controls access to its reference fields.
+				return nil
+			}
+			if errors.Is(err, errSecretReferenceMetadataNotFound) {
+				// A deleted target has no metadata to expose. Hide its identifiers
+				// while allowing the owning resource to be read or deleted.
+				clearFullResourceReference(message)
+				return nil
+			}
+			if err != nil {
+				clearFullResourceReference(message)
+				return err
+			}
+			if protected {
+				clearFullResourceReference(message)
+				return nil
+			}
+		}
 
 		if message.Descriptor().Name() == "UserReference" &&
 			message.Get(tenantField).String() == "" && userReferenceLookup != nil {
-			if err := retainVisibleUserReference(ctx, message, ownerTenant, userReferenceLookup); err != nil {
+			if err := retainVisibleUserReference(ctx, message, scopeTenant, userReferenceLookup); err != nil {
 				return err
 			}
 		}
@@ -376,7 +581,8 @@ func filterSystemTenantReferences(
 			list := message.Mutable(field).List()
 			for j := range list.Len() {
 				if err := filterSystemTenantReferences(
-					ctx, list.Get(j).Message(), ownerTenant, userReferenceLookup,
+					ctx, list.Get(j).Message(), scopeTenant,
+					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
 				}
@@ -395,7 +601,8 @@ func filterSystemTenantReferences(
 			})
 			for _, key := range keys {
 				if err := filterSystemTenantReferences(
-					ctx, values.Mutable(key).Message(), ownerTenant, userReferenceLookup,
+					ctx, values.Mutable(key).Message(), scopeTenant,
+					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
 				}
@@ -404,13 +611,79 @@ func filterSystemTenantReferences(
 		}
 		if field.Message() != nil {
 			if err := filterSystemTenantReferences(
-				ctx, message.Mutable(field).Message(), ownerTenant, userReferenceLookup,
+				ctx, message.Mutable(field).Message(), scopeTenant,
+				userReferenceLookup, secretReferenceLookup,
 			); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func secretReferenceIsProtected(
+	ctx context.Context,
+	reference protoreflect.Message,
+	ownerTenant string,
+	lookup references.ReferenceLookupFunc,
+) (bool, error) {
+	fields := reference.Descriptor().Fields()
+	tenant := reference.Get(fields.ByName("tenant")).String()
+	if tenant == "" {
+		tenant = ownerTenant
+	}
+
+	project := reference.Get(fields.ByName("project")).String()
+	if isProtectedSecretScope(tenant, project) {
+		return true, nil
+	}
+
+	id := reference.Get(fields.ByName("id")).String()
+	name := reference.Get(fields.ByName("name")).String()
+	if id == "" && name == "" {
+		return false, nil
+	}
+	// Full references use their project directly. An ID lookup is still needed
+	// even when both scope fields are set because ID-based lookups are tenant-
+	// scoped and the resolved metadata determines whether the target is protected.
+	if id == "" && tenant != "" && project != "" {
+		return false, nil
+	}
+	if lookup == nil {
+		return false, errors.New("failed to resolve Secret reference metadata for public projection")
+	}
+
+	resolved, err := lookup(ctx, tenant, project, id, name)
+	if err != nil {
+		return false, secretReferenceProjectionError{cause: err}
+	}
+	if resolved == nil {
+		return false, errors.New("failed to resolve Secret reference metadata for public projection")
+	}
+	resolvedTenant := resolved.Tenant
+	if resolvedTenant == "" {
+		resolvedTenant = tenant
+	}
+	resolvedProject := resolved.Project
+	if resolvedProject == "" {
+		resolvedProject = project
+	}
+	if resolvedTenant == "" {
+		return false, errors.New("failed to resolve Secret reference metadata for public projection")
+	}
+	return isProtectedSecretScope(resolvedTenant, resolvedProject), nil
+}
+
+type secretReferenceProjectionError struct {
+	cause error
+}
+
+func (e secretReferenceProjectionError) Error() string {
+	return "failed to resolve Secret reference metadata for public projection"
+}
+
+func (e secretReferenceProjectionError) Unwrap() error {
+	return e.cause
 }
 
 func retainVisibleUserReference(
@@ -428,15 +701,11 @@ func retainVisibleUserReference(
 	tenantField := message.Descriptor().Fields().ByName("tenant")
 	tenant := message.Get(tenantField).String()
 	project := message.Get(message.Descriptor().Fields().ByName("project")).String()
-	sharedField := message.Descriptor().Fields().ByName("shared")
-	shared := sharedField != nil && message.Get(sharedField).Bool()
 
 	scopes := []string{}
 	switch {
 	case tenant != "":
 		scopes = append(scopes, tenant)
-	case shared:
-		scopes = append(scopes, auth.SharedTenant)
 	default:
 		if ownerTenant != "" {
 			scopes = append(scopes, ownerTenant)
@@ -484,7 +753,7 @@ func ownerTenant(message protoreflect.Message) string {
 }
 
 func clearFullResourceReference(message protoreflect.Message) {
-	for _, name := range []protoreflect.Name{"id", "name", "project", "tenant", "shared"} {
+	for _, name := range []protoreflect.Name{"id", "name", "project", "tenant"} {
 		if field := message.Descriptor().Fields().ByName(name); field != nil {
 			message.Clear(field)
 		}

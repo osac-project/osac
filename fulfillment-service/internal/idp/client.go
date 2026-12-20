@@ -219,7 +219,7 @@ func (c *Client) UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, err
 // DeleteTenant deletes a tenant (Keycloak organization in the configured realm) by name.
 func (c *Client) DeleteTenant(ctx context.Context, tenantName string) error {
 	// Delete the break-glass account first (Keycloak-specific: it belongs to realm, not organization)
-	breakGlassUsername := fmt.Sprintf("%s-osac-break-glass", tenantName)
+	breakGlassUsername := BreakGlassUsername(tenantName)
 	if err := c.deleteBreakGlassAccount(ctx, tenantName, breakGlassUsername); err != nil {
 		return fmt.Errorf("failed to delete break-glass account: %w", err)
 	}
@@ -387,9 +387,20 @@ func (c *Client) DeleteUserFromOrganization(ctx context.Context, tenantName, use
 	return nil
 }
 
+// DeleteUserFromRealm deletes a realm user if it still exists.
 func (c *Client) DeleteUserFromRealm(ctx context.Context, userID string) error {
 	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/users/%s", c.realmName, url.PathEscape(userID)), nil)
 	if err != nil {
+		var apiErr *apiclient.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			var body struct {
+				Error string `json:"error"`
+			}
+			// Keycloak uses a distinct error for a missing user. A generic 404 can indicate a routing problem.
+			if json.Unmarshal([]byte(apiErr.Body), &body) == nil && body.Error == "User not found" {
+				return nil
+			}
+		}
 		return fmt.Errorf("failed to delete user %q from realm: %w", userID, err)
 	}
 	defer response.Body.Close()
@@ -641,25 +652,6 @@ func (c *Client) GetRealmRole(ctx context.Context, roleName string) (*Role, erro
 		return nil, fmt.Errorf("failed to decode role response: %w", err)
 	}
 	return fromKeycloakRole(&kcRole), nil
-}
-
-// AssignIdpManagerPermissions grants limited IdP management permissions to the specified user.
-//
-// For Keycloak, this assigns a tenant-idp-manager role to the user.
-// Intended for the break-glass account which can manage user roles and identity providers but cannot modify critical
-// organization settings, realm settings, or authorization policies.
-func (c *Client) AssignIdpManagerPermissions(ctx context.Context, userID string) error {
-	domainRole, err := c.GetRealmRole(ctx, "tenant-idp-manager")
-	if err != nil {
-		return fmt.Errorf("failed to get tenant-idp-manager role from Keycloak: %w", err)
-	}
-	// Keycloak role assignment API expects an array of roles
-	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/admin/realms/%s/users/%s/role-mappings/realm", c.realmName, url.PathEscape(userID)), []keycloakRole{*toKeycloakRole(domainRole)})
-	if err != nil {
-		return fmt.Errorf("failed to assign role to user: %w", err)
-	}
-	defer response.Body.Close()
-	return nil
 }
 
 // GetUserByUsername implements the Client interface method.

@@ -11,6 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 specific language governing permissions and limitations under the License.
 */}}
 
+{{- if eq .Values.ingress.driver "envoy" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,6 +24,8 @@ spec:
   replicas: 1
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include "ingress-proxy.config.yaml" . | sha256sum | quote }}
       labels:
         app: fulfillment-ingress-proxy
     spec:
@@ -72,3 +75,4 @@ spec:
           periodSeconds: 15
           timeoutSeconds: 5
           failureThreshold: 5
+{{- end }}

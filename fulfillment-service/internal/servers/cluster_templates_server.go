@@ -101,10 +101,7 @@ func (b *ClusterTemplatesServerBuilder) Build() (result *ClusterTemplatesServer,
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.ClusterTemplate, *publicv1.ClusterTemplate]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.ClusterTemplate, *publicv1.ClusterTemplate](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -134,6 +131,7 @@ func (b *ClusterTemplatesServerBuilder) Build() (result *ClusterTemplatesServer,
 
 func (s *ClusterTemplatesServer) List(ctx context.Context,
 	request *publicv1.ClusterTemplatesListRequest) (response *publicv1.ClusterTemplatesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ClusterTemplatesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -150,6 +148,10 @@ func (s *ClusterTemplatesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster templates")
+	}
 	publicItems := make([]*publicv1.ClusterTemplate, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ClusterTemplate{}
@@ -206,6 +208,7 @@ func (s *ClusterTemplatesServer) Get(ctx context.Context,
 
 func (s *ClusterTemplatesServer) Create(ctx context.Context,
 	request *publicv1.ClusterTemplatesCreateRequest) (response *publicv1.ClusterTemplatesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public cluster template to private format:
 	publicClusterTemplate := request.GetObject()
 	if publicClusterTemplate == nil {
@@ -270,6 +273,7 @@ func (s *ClusterTemplatesServer) Update(ctx context.Context,
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
 		return
 	}
+	ctx = trackPublicSecretReferenceInputs(ctx, publicClusterTemplate, nil)
 
 	// Get the existing object from the private server:
 	getRequest := &privatev1.ClusterTemplatesGetRequest{}
@@ -328,12 +332,25 @@ func (s *ClusterTemplatesServer) Delete(ctx context.Context,
 	privateRequest.SetId(request.GetId())
 
 	// Delegate to private server:
-	_, err = s.delegate.Delete(ctx, privateRequest)
+	privateResponse, err := s.delegate.Delete(ctx, privateRequest)
 	if err != nil {
 		return nil, err
 	}
 
+	privateClusterTemplate := privateResponse.GetObject()
+	publicClusterTemplate := &publicv1.ClusterTemplate{}
+	err = s.outMapper.Copy(ctx, privateClusterTemplate, publicClusterTemplate)
+	if err != nil {
+		s.logger.ErrorContext(
+			ctx,
+			"Failed to map private cluster template to public",
+			slog.Any("error", err),
+		)
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster template")
+	}
+
 	// Create the public response:
 	response = &publicv1.ClusterTemplatesDeleteResponse{}
+	response.SetObject(publicClusterTemplate)
 	return
 }

@@ -209,7 +209,7 @@ func (s *clusterFixture) awaitFailedInstallation(ctx context.Context) {
 // checkFailedInstallation monitors the established installation error without promising a terminal API failure.
 func (s *clusterFixture) checkFailedInstallation(ctx context.Context, g Gomega) {
 	GinkgoHelper()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 
 	s.checkWorkerFeedback(ctx, g, 0, metav1.ConditionTrue)
@@ -232,7 +232,7 @@ func (s *clusterFixture) awaitInstallationStalled(ctx context.Context) {
 // checkInstallationStalled requires zero installed capacity and non-ready API feedback.
 func (s *clusterFixture) checkInstallationStalled(ctx context.Context, g Gomega) {
 	GinkgoHelper()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 
 	s.checkWorkerFeedback(ctx, g, 0, metav1.ConditionTrue)
@@ -256,7 +256,7 @@ func (s *clusterFixture) awaitControlPlaneStalled(ctx context.Context) {
 // checkControlPlaneStalled requires installed capacity before control-plane availability is first reached.
 func (s *clusterFixture) checkControlPlaneStalled(ctx context.Context, g Gomega) {
 	GinkgoHelper()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 
 	s.checkWorkerFeedback(ctx, g, s.requestedWorkers, metav1.ConditionFalse)
@@ -266,7 +266,7 @@ func (s *clusterFixture) checkControlPlaneStalled(ctx context.Context, g Gomega)
 // checkControlPlaneRegression checks live readiness loss while preserving reached provisioning milestones.
 func (s *clusterFixture) checkControlPlaneRegression(ctx context.Context, g Gomega) {
 	GinkgoHelper()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 
 	order, err := getClusterOrder(ctx, environment, s.order.Name)

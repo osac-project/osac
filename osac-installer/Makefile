@@ -13,7 +13,7 @@
 #   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|caas
+#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
 #
 # PROFILE=dev-full (kind only) is a superset of dev: it runs the same chart-based
 # control plane, then layers on the full local dev stack (KubeVirt/CDI/Multus, AWX,
@@ -58,6 +58,9 @@ override OIDC_IDP_CA_FILE := $(value OIDC_IDP_CA_FILE)
 export OIDC_IDP_CA_FILE
 OIDC_IDP_CA_HELM_ARGS = $(if $(strip $(OIDC_IDP_CA_FILE)),--set-file keycloak.oidcIdpTrust.caPem="$${OIDC_IDP_CA_FILE}")
 FULFILLMENT_GINKGO_ARGS ?=
+FULFILLMENT_GINKGO_TIMEOUT ?=
+FULFILLMENT_SERVICE_ONLY_VALUES = --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)
+FULFILLMENT_SERVICE_ONLY_ARGS = $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),1h30m) --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
 FULFILLMENT_IT_REPORT_DIR ?=
 fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-report="$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(1).json)")
 # Optional JUnit output, same contract as the JSON reports above: one file
@@ -66,12 +69,21 @@ fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-repo
 # junit.xml log bundle; the phases of one suite share Ginkgo's suite
 # description, so the phase file names carry which phase ran which specs.
 JUNIT_REPORT_DIR ?=
+# The ginkgo command of every integration phase. CI sets it to .github/scripts/quarantine_gate.py wrapped around
+# ginkgo, so a failed spec on the quarantine list of osac-test-infra does not fail the phase. Needs the JUnit report above.
+GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
+
+define clear-fulfillment-reports
+$(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),rm -f "$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(1).json)")
+$(if $(strip $(JUNIT_REPORT_DIR)),rm -f "$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
+endef
 MCP_TEST_ENABLED ?= false
 
 ifeq ($(MCP_TEST_ENABLED),true)
 MCP_TEST_HELM_ARGS := --set service.mcp.enabled=true --set-string service.mcp.externalHostname=mcp.osac.localhost --set service.mcp.externalPort=8443
 MCP_TEST_URL := https://mcp.osac.localhost:8443
+MCP_SCOPE_UPGRADE_HELM_ARGS := --set keycloak.devFixtures.enabled=false
 endif
 DRY_RUN ?= 0
 DRY_RUN_HELM_FLAGS := $(filter --%,$(EXTRA_HELM_ARGS))
@@ -205,6 +217,61 @@ endif
 endif
 endif
 
+# Ingress driver for the OSAC release (OSAC-7866). envoy (default) deploys
+# the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift
+# CIO-managed Gateway API and the installer-managed bridge
+# (scripts/gateway-bridge.sh). The gatewayapi driver is experimental:
+# replacing a gateway Pod can leave the bridge EndpointSlices pointing at
+# old addresses until the installer is re-run (manual recovery).
+INGRESS_DRIVER ?= envoy
+GATEWAY_NAMESPACE ?= openshift-ingress
+# Release-qualified by default: gateway-namespace objects are shared between
+# releases and must not collide (the chart computes the same default).
+# The CIO names the Gateway Service "<name>-<GatewayClass>"; the bridge
+# selects it by the kubernetes.io/service-name label (63-char value cap).
+# The recipe checks the derived length after NS validation; namespaces
+# longer than 32 chars need an explicit, shorter GATEWAY_NAME.
+GATEWAY_NAME ?= osac-gateway-$(NS)
+GATEWAY_CLASS_NAME ?= openshift-default
+# One source of truth shared by install-osac, install-dry-run and the
+# input-validation gate: the driver is ALWAYS passed so an instance-values
+# overlay cannot silently select a different one than the installer acts on
+# (the bridge only runs for INGRESS_DRIVER=gatewayapi). The Gateway identity
+# is set together with a gatewayapi selection, from these variables only --
+# once under service.ingress.gatewayapi (the fulfillment subchart) and once
+# under global.gatewayapi (the UI subchart, which cannot see the service
+# subchart's values).
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+# Exact comparison, not filter: filter of an empty value returns an empty
+# string that compares equal to it, and a multiword value matches both
+# words, so both slipped through to --set service.ingress.driver=.
+ifneq ($(INGRESS_DRIVER),envoy)
+ifneq ($(INGRESS_DRIVER),gatewayapi)
+$(error INGRESS_DRIVER must be envoy or gatewayapi)
+endif
+endif
+# findstring, not filter: an override can hide inside a comma-joined
+# --set value, where make word-splitting never sees it as a word. The
+# searches run on a copy with quote characters removed, so a quoted key
+# (--set-string "service.ingress.driver"=gatewayapi) is caught too.
+EXTRA_HELM_ARGS_PLAIN := $(subst ",,$(subst ',,$(EXTRA_HELM_ARGS)))
+ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error set the ingress driver with INGRESS_DRIVER=, not EXTRA_HELM_ARGS --set service.ingress.driver)
+endif
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+ifneq ($(PLATFORM),)
+ifneq ($(PLATFORM),openshift)
+$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API))
+endif
+endif
+ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
+endif
+endif
+
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 ifneq ($(PLATFORM),openshift)
 $(error install-multicluster requires PLATFORM=openshift)
@@ -252,13 +319,14 @@ $(error REMOTE_KUBECONFIG is required (workload cluster kubeconfig))
 endif
 endif
 
+FULFILLMENT_PHASES := fulfillment-prepare fulfillment-service-only fulfillment-networking fulfillment-bmaas-disabled fulfillment-compute-storage
 SUITE_TARGETS := test
 ifneq ($(filter $(SUITE_TARGETS),$(MAKECMDGOALS)),)
 ifndef SUITE
-$(error SUITE is required (all|fulfillment|compute-storage|operator|bmf|caas))
+$(error SUITE is required (all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas))
 endif
-ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf caas),)
-$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, or caas)
+ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf bmf-netbox caas $(FULFILLMENT_PHASES)),)
+$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, bmf-netbox, caas, or one of $(FULFILLMENT_PHASES))
 endif
 ifeq ($(SUITE),caas)
 ifneq ($(PLATFORM)/$(PROFILE)/$(NS),kind/dev/osac)
@@ -314,6 +382,7 @@ unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # osac-devstack requires no Makefile change.
 INFRA_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); print "$(INFRA_CHART)/charts/" dep "-" $$2 ".tgz"} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
 INFRA_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
+DEVSTACK_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); version = $$2} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
 DEVSTACK_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
@@ -379,6 +448,51 @@ override INFRA_VALUES_EXTRA := $(value INFRA_VALUES_EXTRA)
 export INFRA_VALUES_EXTRA
 override INSTANCE_VALUES_EXTRA := $(value INSTANCE_VALUES_EXTRA)
 export INSTANCE_VALUES_EXTRA
+
+# A static gatewayAddress can also arrive through the instance values files
+# (or -f overlays in INSTANCE_VALUES_EXTRA), which the EXTRA_HELM_ARGS
+# findstring above never sees. The check runs here, after the profile
+# selection and the freeze above, so it sees the same effective file list
+# the install recipes pass to Helm; the chart's static slices and the
+# installer bridge use identical slice names, so a release that later
+# clears the value makes Helm delete the slices the bridge applied. An
+# empty value ("") stays allowed.
+#
+# The list is never interpolated into the shell command: scripts/
+# check-gateway-address.py reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
+# from the exported environment, so a file name stays data even when it
+# carries shell metacharacters. The check parses each file with a real
+# YAML parser (uv run --script with a pinned pyyaml), so every valid
+# spelling of the setting counts. A failed check run - including a
+# missing uv - must fail the install rather than read as "no
+# gatewayAddress anywhere", so the sentinel turns a nonzero script exit
+# into an error too. Teardown goals skip the check: an operator with a
+# stale driver setting or a rejected overlay must still be able to
+# uninstall.
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+ifeq ($(filter uninstall%,$(MAKECMDGOALS)),)
+# GNU Make only passes exported variables to $(shell ...) calls from 4.4
+# on, and the .FEATURES list carries shell-export exactly then. Testing
+# the feature here, inside Make, cannot be spoofed through the launching
+# environment the way an exported MAKE_VERSION could - on 4.3 the shell
+# would inherit that environment's stale MAKE_VERSION instead.
+ifeq ($(filter shell-export,$(.FEATURES)),)
+$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (this make is $(MAKE_VERSION) and does not pass exported variables to $$(shell) calls, so the values check would see no files))
+endif
+export INSTANCE_VALUES
+GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
+ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
+$(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
+endif
+ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
+$(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)
+endif
+GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
+ifneq (,$(GATEWAYADDR_VALUES_HIT))
+$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+endif
+endif
 
 # Kind cluster create/delete routing. dev-full needs a rootful runtime (KubeVirt
 # chowns /dev/kvm), so it goes through the cross-platform wrapper. Apple Silicon
@@ -574,6 +688,8 @@ else ifeq ($(PROFILE),dev-full)
 	@$(KIND_RUNTIME_CMD) check
 	@$(KIND_RUNTIME_CMD) create-cluster "$(KIND_CLUSTER_NAME)" "$(KIND_CONFIG)" "$$KIND_KUBECONFIG"
 else
+	@command -v python3 >/dev/null || { \
+		echo 'ERROR: python3 is required to install Kind infrastructure. Add Python 3 to PATH and retry.' >&2; exit 1; }
 	@source scripts/lib.sh; \
 	if kind get nodes --name "$(KIND_CLUSTER_NAME)" | grep -q .; then \
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' already exists"; \
@@ -593,8 +709,33 @@ endif
 	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager --create-namespace \
 		--set crds.enabled=true $(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
-		--version v0.22.0 --namespace cert-manager \
+# Keep Helm's pull output private because registry errors can contain signed URLs.
+	@version=v0.22.0; \
+	chart_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/osac-trust-manager.XXXXXX"); \
+	trap 'rm -rf "$$chart_dir"' EXIT; \
+	for attempt in 1 2 3; do \
+		rm -f "$$chart_dir"/trust-manager-*.tgz; \
+		SECONDS=0; \
+		if python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], timeout=60).returncode)' \
+			helm pull oci://quay.io/jetstack/charts/trust-manager --version "$$version" \
+			--destination "$$chart_dir" >"$$chart_dir/pull.log" 2>&1; then \
+			archives=("$$chart_dir"/trust-manager-*.tgz); \
+			if [[ $${#archives[@]} == 1 && -s "$${archives[0]}" ]]; then break; fi; \
+			status=1; reason='expected a single chart archive'; \
+		else \
+			status=$$?; reason="Helm pull exited with status $$status"; \
+			if grep -q 'subprocess.TimeoutExpired:' "$$chart_dir/pull.log"; then reason='60s deadline exceeded'; \
+			elif grep -q 'tls:' "$$chart_dir/pull.log"; then reason='TLS error'; fi; \
+		fi; \
+		printf 'trust-manager %s pull from quay.io failed (attempt %s/3, %ss): %s\n' \
+			"$$version" "$$attempt" "$$SECONDS" "$$reason" >&2; \
+		if [[ $$attempt == 3 ]]; then \
+			printf 'ERROR: could not retrieve the trust-manager %s chart after 3 attempts\n' "$$version" >&2; \
+			exit "$$status"; \
+		fi; \
+		sleep 2; \
+	done; \
+	helm upgrade --install trust-manager "$${archives[0]}" --namespace cert-manager \
 		--set defaultPackage.enabled=false $(INSTALL_HELM_TARGET) --wait --timeout 5m
 	helm upgrade --install envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
 		--version v1.6.5 --namespace envoy-gateway --create-namespace \
@@ -607,6 +748,7 @@ endif
 		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
 		--set osacNamespace=$(NS) \
 		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
+		$(MCP_SCOPE_UPGRADE_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INSTALL_HELM_TARGET) --wait-for-jobs --timeout 30m \
 	|| { echo "=== osac-infra hook jobs ==="; \
@@ -666,6 +808,7 @@ else
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
 		--set osacNamespace=$(NS) \
 		--set lvms.channel=stable-$(OCP_VERSION) \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		--set keycloak.hostname=https://keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
@@ -842,6 +985,7 @@ ifeq ($(PLATFORM),kind)
 		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
 		--set osacNamespace=$(NS) \
 		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
+		$(MCP_SCOPE_UPGRADE_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
@@ -856,6 +1000,7 @@ ifeq ($(PLATFORM),kind)
 		--namespace $(NS) \
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for the osac chart; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -893,6 +1038,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -918,6 +1064,7 @@ else
 		--set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DOMAIN)/realms/osac \
 		--set ui.externalHostname=$(UI_HOSTNAME) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for the osac chart; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -970,22 +1117,154 @@ ifneq ($(PLATFORM),kind)
 	$(eval DOMAIN := $(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1))
 	@[ -n "$(DOMAIN)" ] || { echo "ERROR: Could not determine cluster domain. Is oc logged in?" >&2; exit 1; }
 endif
+# Keep comments above this recipe. Apple's GNU Make 3.81 strips escaped
+# newlines, so a shell comment can hide later commands (OSAC-9272).
+#
+# On the Envoy path, cleanup_bridge_slices runs after Helm even on failure.
+# Keep each bridge until the Service has a selector and envoy_endpoint_ready
+# finds a ready non-bridge endpoint. This avoids an outage before Envoy is
+# ready and split traffic once it is.
+#
+# The detached watcher checks for readiness after the inline retries. It
+# rechecks the selector in sel_now to avoid deleting a bridge recreated
+# when the Service switches back to gatewayapi.
+#
+# The helm_pid loop stops Helm on bridge failure instead of waiting for its
+# timeout. A successful bridge exit lets Helm continue. After waiting for
+# helm_pid, the bridge_pid check stops discovery early if Helm failed.
+#
+# After a successful gatewayapi upgrade outside kind, the final
+# gateway-bridge.sh refresh restores any bridge slices Helm removed.
 	@source scripts/lib.sh; \
 	if [[ -n "$${REMOTE_KUBECONFIG:-}" ]]; then \
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
 	fi; \
 	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; \
+	bridge_pid=""; \
+	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
+		cluster_cli() { \
+			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
+		}; \
+		envoy_endpoint_ready() { \
+			listing=$$(cluster_cli get endpointslices -n $(NS) -l "kubernetes.io/service-name=$$1" \
+				-o jsonpath='{range .items[*]}{.metadata.name}{","}{.endpoints[*].conditions.ready}{"\n"}{end}' 2>/dev/null || true); \
+			printf '%s\n' "$$listing" | awk -F, '$$1 !~ /-gateway$$/ && $$2 ~ /true/ {f=1} END{exit f?0:1}'; \
+		}; \
+		cleanup_bridge_slices() { \
+			for svc in fulfillment-api fulfillment-internal-api; do \
+				sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+				[ -n "$$sel" ] || continue; \
+				deleted=""; \
+				for attempt in 1 2 3; do \
+					if envoy_endpoint_ready "$$svc"; then \
+						cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+						deleted=1; \
+						break; \
+					fi; \
+					sleep 5; \
+				done; \
+				if [ -z "$$deleted" ]; then \
+					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness; the next install-osac reconciles the slice either way" >&2; \
+					( w=0; \
+					while [ "$$w" -lt "$${ENVOY_CLEANUP_WATCH_ATTEMPTS:-60}" ]; do \
+						w=$$((w + 1)); \
+						sleep "$${ENVOY_CLEANUP_WATCH_INTERVAL:-30}"; \
+						if envoy_endpoint_ready "$$svc"; then \
+							sel_now=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+							if [ -n "$$sel_now" ]; then \
+								cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+							fi; \
+							break; \
+						fi; \
+					done ) >/dev/null 2>&1 & \
+				fi; \
+			done; \
+		}; \
+	fi; \
+	if [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		gw_svc_name="$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)"; \
+		if [ "$${#gw_svc_name}" -gt 63 ]; then \
+			echo "ERROR: the Gateway Service name '$${gw_svc_name}' is $${#gw_svc_name} characters (label values cap at 63). Set a shorter GATEWAY_NAME; the default needs a namespace of at most 32 characters." >&2; \
+			exit 1; \
+		fi; \
+		gwclass_err=$$(oc get gatewayclass "$(GATEWAY_CLASS_NAME)" 2>&1 >/dev/null) || { \
+			case "$$gwclass_err" in *"(NotFound)"*) \
+				echo "ERROR: GatewayClass $(GATEWAY_CLASS_NAME) not found. The gatewayapi driver needs the CIO-managed Gateway API; run install-infra with gatewayapi.enabled=true first." >&2 ;; \
+			*) \
+				echo "ERROR: could not check GatewayClass $(GATEWAY_CLASS_NAME) (permissions or connection): $$gwclass_err" >&2 ;; \
+			esac; \
+			exit 1; }; \
+		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" & bridge_pid=$$!; \
+	fi; \
+	rc=0; \
 	helm upgrade --install osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
 		--namespace $(NS) --create-namespace \
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(if $(DOMAIN),--set service.externalHostname=fulfillment-api-$(NS).$(DOMAIN) --set service.internalHostname=fulfillment-internal-api-$(NS).$(DOMAIN) --set global.clusterDomain=$(DOMAIN) --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DOMAIN)/realms/osac --set ui.externalHostname=$(UI_HOSTNAME)) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} $(OSAC_HELM_FORCE_CONFLICTS) $(REMOTE_CLUSTER_HELM_ARGS) \
-		$(INSTALL_HELM_TARGET) --wait --timeout 40m
+		$(INSTALL_HELM_TARGET) --wait --timeout 40m & helm_pid=$$!; \
+	while kill -0 $${helm_pid} 2>/dev/null; do \
+		if [ -n "$${bridge_pid}" ] && ! kill -0 $${bridge_pid} 2>/dev/null; then \
+			if wait $${bridge_pid}; then \
+				bridge_pid=""; \
+			else \
+				echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; \
+				kill $${helm_pid} 2>/dev/null || true; \
+				rc=1; \
+				bridge_pid=""; \
+			fi; \
+		fi; \
+		sleep 10; \
+	done; \
+	wait $${helm_pid} || rc=$$?; \
+	if [ -n "$${bridge_pid}" ] && [ "$${rc}" -ne 0 ]; then \
+		kill $${bridge_pid} 2>/dev/null || true; \
+		echo "ERROR: helm failed; stopping the gateway bridge discovery loop" >&2; \
+		wait $${bridge_pid} 2>/dev/null || true; \
+		bridge_pid=""; \
+	fi; \
+	if [ -n "$${bridge_pid}" ]; then \
+		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
+	fi; \
+	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
+		cleanup_bridge_slices; \
+	fi; \
+	if [ "$$rc" -eq 0 ] && [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" 300 \
+		|| { echo "ERROR: the post-helm bridge refresh failed; the bridge EndpointSlices may be missing" >&2; rc=1; }; \
+	fi; \
+	exit $$rc
 .PHONY: uninstall-osac
 uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= required)
-	helm uninstall osac --namespace $(NS) --ignore-not-found
+# The gateway bridge EndpointSlices of a gatewayapi install are applied by
+# scripts/gateway-bridge.sh with the installer's credentials, not by helm, so
+# they survive the release uninstall and must be removed explicitly or a
+# stale bridge breaks the next install. Read the driver from the release
+# BEFORE uninstalling (the release is gone afterwards), keep the default
+# envoy/kind path free of any oc dependency, and fail loudly instead of
+# silently skipping when gatewayapi cleanup is required but oc is missing.
+	@values_out=""; values_rc=0; \
+	values_out=$$(helm get values osac --namespace $(NS) -o json 2>&1) || values_rc=$$?; \
+	if [ $$values_rc -eq 0 ]; then \
+		if echo "$$values_out" | grep -q '"driver":"gatewayapi"'; then driver=gatewayapi; else driver=; fi; \
+	elif echo "$$values_out" | grep -qi 'no release\|not found'; then \
+		driver=; \
+	else \
+		echo "ERROR: could not read the osac release values; not uninstalling blind: $$values_out" >&2; exit 1; \
+	fi; \
+	helm uninstall osac --namespace $(NS) --ignore-not-found; \
+	if [ "$$driver" = "gatewayapi" ]; then \
+		if command -v oc >/dev/null 2>&1; then \
+			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		else \
+			echo "ERROR: the release used the gatewayapi driver but oc is not available; remove the bridge EndpointSlices manually:" >&2; \
+			echo "  oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway" >&2; \
+			exit 1; \
+		fi; \
+	fi
 
 ##@ Entity: Dev Stack (kind PROFILE=dev-full only)
 
@@ -1131,6 +1410,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set keycloak.uiUrl=https://osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(INFRA_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS)
 endif
@@ -1141,6 +1421,7 @@ endif
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(if $(filter openshift,$(PLATFORM)),--set service.externalHostname=fulfillment-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set service.internalHostname=fulfillment-internal-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set global.clusterDomain=$(DRY_RUN_CLUSTER_DOMAIN) --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac --set ui.externalHostname=osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN)) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS)
 ifeq ($(PROFILE),dev-full)
@@ -1258,8 +1539,22 @@ test-platform-images: validate-ns ## Build and load the API, metering and operat
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
 
+BMF_IT_IMAGE := localhost/bmf-operator:it
+BMF_TEST_PHASES := $(filter bmf bmf-netbox,$(SUITE))
+ifeq ($(SUITE)/$(BMF_NETBOX_TEST),bmf/true)
+BMF_TEST_PHASES += bmf-netbox
+endif
+
+.PHONY: bmf-test-images
+bmf-test-images: ## Build images for the BMF Kind suites (SUITE=bmf|bmf-netbox)
+ifeq ($(BMF_TEST_PHASES),)
+	$(error bmf-test-images requires SUITE=bmf or SUITE=bmf-netbox)
+endif
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(BMF_IT_IMAGE) -f ../bare-metal-fulfillment-operator/Containerfile ..)
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
+
 .PHONY: test
-test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|caas)
+test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas)
 ifeq ($(SUITE),caas)
 # The suite supplies its defaults when the installer selected the kubeconfig.
 ifeq ($(KUBECONFIG_DEFAULTED),true)
@@ -1274,40 +1569,55 @@ ifeq ($(SUITE),all)
 	$(MAKE) test SUITE=operator
 	$(MAKE) test SUITE=bmf
 endif
-ifneq ($(filter $(SUITE),fulfillment compute-storage),)
+ifneq ($(filter $(SUITE),fulfillment fulfillment-prepare compute-storage),)
 ifneq ($(strip $(FULFILLMENT_IT_REPORT_DIR)),)
 # A reused local output directory must not retain old reports for phases a failed run never reaches.
-	rm -f $(foreach phase,$(if $(filter fulfillment,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(phase).json)")
+	rm -f $(foreach phase,$(if $(filter fulfillment fulfillment-prepare,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(phase).json)")
 endif
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 # Same contract for the JUnit phase reports CI merges into one junit.xml.
-	rm -f $(foreach phase,$(if $(filter fulfillment,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
+	rm -f $(foreach phase,$(if $(filter fulfillment fulfillment-prepare,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
+endif
+ifneq ($(filter $(SUITE),fulfillment fulfillment-prepare),)
+ifeq ($(MCP_TEST_ENABLED),true)
+	KUBECONFIG="$$KIND_KUBECONFIG" MCP_RESOURCE_URL="$(MCP_TEST_URL)/" \
+		python3 scripts/prepare-mcp-scope-regression.py $(KIND_CLUSTER_NAME)
+	$(MAKE) install-infra PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS)
+endif
 endif
 # Exercise event-driven reconciliation without full synchronization in every test phase.
-	python3 -m unittest discover -s ../fulfillment-service/it/testdata -p test_compute_storage_aap.py
+	cd ../fulfillment-service && go test -race ./it/testdata/computestorageaap
 	$(MAKE) test-platform-images
 endif
-ifeq ($(SUITE),fulfillment)
-	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)"
+ifneq ($(filter $(SUITE),fulfillment fulfillment-service-only),)
+	$(if $(filter fulfillment-service-only,$(SUITE)),$(call clear-fulfillment-reports,service-only))
 # OSAC and BMF CRDs come from the installed charts. Only HostedCluster is external.
-	kubectl apply --server-side --field-manager=helm --force-conflicts \
-		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
 # No operator runs in this phase: the specs report networking and tenant status
 # through the private API as the operator's feedback controllers would, so a
 # running operator would race them. The networking-operator phase covers it.
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" ginkgo run $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m -v --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m -v --label-filter 'networking-operator' it
-	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h -v --focus 'Service enablement' it
+		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES)"
+	kubectl apply --server-side --field-manager=helm --force-conflicts \
+		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true $(GINKGO) run $(FULFILLMENT_SERVICE_ONLY_ARGS)
 endif
-ifneq ($(filter $(SUITE),fulfillment compute-storage),)
+ifneq ($(filter $(SUITE),fulfillment fulfillment-networking),)
+	$(if $(filter fulfillment-networking,$(SUITE)),$(call clear-fulfillment-reports,networking-operator))
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m -v --label-filter 'compute-storage' it
+		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" $(GINKGO) run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),30m) --label-filter 'networking-operator' it
+endif
+ifneq ($(filter $(SUITE),fulfillment fulfillment-bmaas-disabled),)
+	$(if $(filter fulfillment-bmaas-disabled,$(SUITE)),$(call clear-fulfillment-reports,bmaas-disabled))
+	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
+		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled $(GINKGO) run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),1h) --focus 'Service enablement' it
+endif
+ifneq ($(filter $(SUITE),fulfillment compute-storage fulfillment-compute-storage),)
+	$(if $(filter fulfillment-compute-storage,$(SUITE)),$(call clear-fulfillment-reports,compute-storage))
+	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
+		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage $(GINKGO) run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),30m) --label-filter 'compute-storage' it
 endif
 ifeq ($(SUITE),operator)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
@@ -1323,26 +1633,58 @@ endif
 	# above, so the operator phase needs no extra values file.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
-	cd ../osac-operator && IT_TEST_SUITE=operator ginkgo run $(call junit-report,operator) --timeout 30m -v test/integration
+	cd ../osac-operator && IT_TEST_SUITE=operator $(GINKGO) run $(call junit-report,operator) --timeout 30m -v test/integration
+ifeq ($(PLATFORM),kind)
+	cd ../osac-operator && KUBECONFIG="$$KIND_KUBECONFIG" \
+		OSAC_TEST_KIND_CONTEXT="kind-$(KIND_CLUSTER_NAME)" OSAC_TEST_VENDOR_CSI_TLS=1 \
+		OSAC_TEST_OPERATOR_IMAGE=localhost/osac-operator:it \
+		go test -v ./test/integration -run '^TestVASTNFSCSI(Operator|Transport)$$' -count=1
+endif
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP or networking CR is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
-	cd ../osac-operator && ginkgo run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
+	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
+endif
+ifneq ($(BMF_TEST_PHASES),)
+ifneq ($(strip $(JUNIT_REPORT_DIR)),)
+	rm -f $(foreach phase,$(BMF_TEST_PHASES),"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
+endif
+# Parallel CI jobs have already loaded the build job's images into Kind.
+ifneq ($(BMF_TEST_IMAGES_PRELOADED),true)
+	$(MAKE) bmf-test-images
+	$(call kind-load-image,$(BMF_IT_IMAGE))
+	$(call kind-load-image,$(METERING_IT_IMAGE))
+endif
+	kubectl apply --server-side --force-conflicts -f ../bare-metal-fulfillment-operator/test/crds/
 endif
 ifeq ($(SUITE),bmf)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
-	rm -f "$(abspath $(JUNIT_REPORT_DIR)/bmf.xml)"
+	rm -f "$(abspath $(JUNIT_REPORT_DIR)/bmaas-networking-enabled.xml)" \
+		"$(abspath $(JUNIT_REPORT_DIR)/bmaas-networking-disabled.xml)"
 endif
-	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/bmf-operator:it -f ../bare-metal-fulfillment-operator/Containerfile ..)
-	$(call kind-load-image,localhost/bmf-operator:it)
-	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
-	$(call kind-load-image,$(METERING_IT_IMAGE))
-	kubectl apply --server-side --force-conflicts -f ../bare-metal-fulfillment-operator/test/crds/
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
+	$(call kind-load-image,localhost/osac-operator:it)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../bare-metal-fulfillment-operator && ginkgo run $(call junit-report,bmf) --timeout 30m -v test/integration
+	cd ../bare-metal-fulfillment-operator && $(GINKGO) run $(call junit-report,bmf) --timeout 30m -v --label-filter '!bmf-netbox' test/integration
+	# Keep the cluster-mutating phases in a script so dry-run never executes the block.
+	METERING_IT_IMAGE_ARGS='$(METERING_IT_IMAGE_ARGS)' \
+	JUNIT_REPORT_DIR="$(if $(strip $(JUNIT_REPORT_DIR)),$(abspath $(JUNIT_REPORT_DIR)))" \
+		./scripts/test-bmf-handoff.sh
+endif
+ifneq ($(filter bmf-netbox,$(BMF_TEST_PHASES)),)
+	./scripts/test-bmf-netbox-fixtures.sh
+	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
+		INSTANCE_VALUES_EXTRA="$${INSTANCE_VALUES_EXTRA} -f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-values.yaml" \
+		EXTRA_HELM_ARGS="--set bmf.netbox.bmhNamespace=$(NS) \
+			--set bmf.netbox.url=http://bmf-netbox-fixture.$(NS).svc.cluster.local:8080 \
+			--set bmf.secretAPI.url=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443 \
+			--set service.auth.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443/realms/osac \
+			--set bmf.secretAPI.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443/realms/osac \
+			$(METERING_IT_IMAGE_ARGS)"
+	cd ../bare-metal-fulfillment-operator && BMF_NETBOX_IT_NAMESPACE="$(NS)" $(GINKGO) run $(call junit-report,bmf-netbox) --timeout 30m -v --label-filter bmf-netbox test/integration
 endif
 
 ##@ Charts
@@ -1375,7 +1717,11 @@ $(INFRA_DEP_ARCHIVES):
 endif
 
 .PHONY: helm-devstack-deps
-helm-devstack-deps: ## Build osac-devstack Helm dependencies
+helm-devstack-deps: $(DEVSTACK_DEP_ARCHIVES) ## Build osac-devstack Helm dependencies
+	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
+	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
+
+$(DEVSTACK_DEP_ARCHIVES):
 	@for repo in $(DEVSTACK_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done
@@ -1395,17 +1741,18 @@ helm-template: helm-infra-deps ## Dry-run render all templates
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: helm-deps helm-infra-deps vendor-csi-tls-render-test ## Verify CSI and storage-provider chart rendering
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \
 		default_operator_render="$$(mktemp)"; \
 		full_render="$$(mktemp)"; \
 		custom_render="$$(mktemp)"; \
+		controller_render="$$(mktemp)"; \
 		node_render="$$(mktemp)"; \
 		infra_render="$$(mktemp)"; \
 		error_render="$$(mktemp)"; \
-		trap 'rm -f "$$caas_render" "$$vmaas_render" "$$default_operator_render" "$$full_render" "$$custom_render" "$$node_render" "$$infra_render" "$$error_render"' EXIT; \
+		trap 'rm -f "$$caas_render" "$$vmaas_render" "$$default_operator_render" "$$full_render" "$$custom_render" "$$controller_render" "$$node_render" "$$infra_render" "$$error_render"' EXIT; \
 		assert_helm_failure() { \
 			expected="$$1"; shift; \
 			if "$$@" >/dev/null 2>"$$error_render"; then \
@@ -1438,6 +1785,28 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		helm template osac $(OSAC_CHART) \
 			--values $(OSAC_CHART)/ci/default-values.yaml > "$$default_operator_render"; \
 		! rg -q 'name: OSAC_VENDOR_CONTROLLERS' "$$default_operator_render"; \
+		assert_vendor_routes() { \
+			expected="$$1"; shift; \
+			helm template osac $(OSAC_CHART) --values $(OSAC_CHART)/ci/default-values.yaml \
+				--show-only charts/operator/templates/deployment.yaml "$$@" > "$$custom_render"; \
+			actual="$$(uv run --project .. python -c 'import sys, yaml; \
+				pod = yaml.safe_load(sys.stdin)["spec"]["template"]["spec"]; \
+				env = [e for c in pod["containers"] for e in c.get("env") or []]; \
+				print(next((e["value"] for e in env \
+					if e["name"] == "OSAC_VENDOR_CONTROLLERS"), ""))' < "$$custom_render")"; \
+			if [ "$$actual" != "$$expected" ]; then \
+				printf 'Expected vendor routes "%s", got "%s"\n' "$$expected" "$$actual" >&2; exit 1; \
+			fi; \
+		}; \
+		assert_vendor_routes 'lvms=none' --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true; \
+		assert_vendor_routes 'lvms=none,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=nfs.example.svc:1' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=nfs.example.svc:1; \
+		assert_vendor_routes '' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=null; \
 		test "$$(rg -c '^  OSAC_FULFILLMENT_ENDPOINT:' "$$default_operator_render")" -eq 1; \
 		assert_helm_failure 'operator[./]vendorControllers[./]lvms' \
 			helm template osac $(OSAC_CHART) \
@@ -1456,23 +1825,92 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--set operator.fulfillment.configMap.name=osac-custom-fulfillment-config > "$$custom_render"; \
 		rg -q '^  name: "?osac-custom-fulfillment-config"?$$' "$$custom_render"; \
 		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
+			--show-only templates/controller-deployment.yaml \
+			--set namespace=osac-csi \
+			--set global.fulfillmentTrust.enabled=true \
+			--set global.fulfillmentTrust.clusterOrderUID=test-order-1 \
+			--set global.fulfillmentTrust.tenant=test-tenant \
+			--set global.fulfillmentTrust.admission.image.tag=v0.0.1 \
+			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
+			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
+			--set controller.fulfillment.allowStub=false > "$$controller_render"; \
+		rg -Fq -- '--fulfillment-endpoint=$$(OSAC_FULFILLMENT_ENDPOINT)' "$$controller_render"; \
+		rg -Fq -- '--fulfillment-issuer-url=$$(OSAC_FULFILLMENT_ISSUER_URL)' "$$controller_render"; \
+		rg -Fq -- '--fulfillment-client-id=$$(FULFILLMENT_CLIENT_ID)' "$$controller_render"; \
+		rg -Fq -- '--fulfillment-ca-file=/etc/osac-csi/fulfillment-ca/bundle.pem' "$$controller_render"; \
+		rg -q 'name: osac-csi-fulfillment-config' "$$controller_render"; \
+		rg -q 'secretName: osac-csi-driver-credentials' "$$controller_render"; \
+		rg -q 'name: fulfillment-ca' "$$controller_render"; \
+		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--show-only templates/node-daemonset.yaml \
 			--set namespace=osac-csi \
+			--set global.fulfillmentTrust.enabled=true \
+			--set global.fulfillmentTrust.clusterOrderUID=test-order-1 \
+			--set global.fulfillmentTrust.tenant=test-tenant \
+			--set global.fulfillmentTrust.admission.image.tag=v0.0.1 \
 			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
 			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
 			--set controller.fulfillment.allowStub=false > "$$node_render"; \
-		rg -Fq -- '--fulfillment-endpoint=$$(OSAC_FULFILLMENT_ENDPOINT)' "$$node_render"; \
-		rg -Fq -- '--fulfillment-issuer-url=$$(OSAC_FULFILLMENT_ISSUER_URL)' "$$node_render"; \
-		rg -Fq -- '--fulfillment-client-id=$$(FULFILLMENT_CLIENT_ID)' "$$node_render"; \
-		rg -q 'name: osac-csi-fulfillment-config' "$$node_render"; \
-		rg -q 'secretName: osac-csi-driver-credentials' "$$node_render"; \
+		rg -Fq -- '--node-only' "$$node_render"; \
+		rg -Fq -- '--node-state-dir=/csi/osac/volumes' "$$node_render"; \
+		rc=0; rg -q -- '--fulfillment-|osac-csi-fulfillment-config|OSAC_FULFILLMENT_|FULFILLMENT_CLIENT_ID|osac-csi-driver-credentials|fulfillment-credentials|fulfillment-ca' "$$node_render" || rc=$$?; \
+		if [ "$$rc" -ne 1 ]; then \
+			printf 'Unexpected fulfillment reference or rg error (rc=%s) in node-daemonset render\n' "$$rc" >&2; \
+			exit 1; \
+		fi; \
 		helm template osac-infra $(INFRA_CHART) \
 			--values values/caas-ci/infra.yaml > "$$infra_render"; \
 		! rg -q 'osac-infra-create-csi-creds|osac-csi-driver-credentials' "$$infra_render"; \
 		assert_helm_failure 'namespace.*must be one of' \
 			helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--set namespace=not-osac-csi; \
+		hub_values="--set namespace=osac-csi --set mode=hubController \
+			--set controller.tenant=ci-tenant \
+			--set controller.guestKubeconfigSecret=ci-guest-kubeconfig \
+			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
+			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
+			--set controller.fulfillment.allowStub=false"; \
+		assert_helm_failure 'controller.clusterID is required when mode is hubController' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values; \
+		hub_render="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values \
+			--show-only templates/controller-deployment.yaml \
+			--set controller.clusterID=ci-cluster-id)"; \
+		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
+		rg -Fq -- '--tenant=ci-tenant' <<< "$$hub_render"; \
+		nfs_values="--set namespace=osac-csi --set mode=guestNode \
+			--set vendors.vast.enabled=true \
+			--set vendors.vast.protocols.nfs.enabled=true \
+			--api-versions security.openshift.io/v1"; \
+		assert_helm_failure 'credentialsSecret must be empty when mode is guestNode' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--set vendors.vast.config.credentialsSecret=ci-vast-creds; \
+		for scc_mode in all guestNode; do \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values --set mode=$$scc_mode \
+				--set vendors.trident.enabled=true --set vendors.pure.enabled=true \
+				| uv run --project .. python scripts/test-csi-scc-render.py; \
+		done; \
+		nfs_scc="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-scc.yaml)"; \
+		rg -q '^allowHostNetwork: false$$' <<< "$$nfs_scc"; \
+		nfs_access="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node-nfs-access.yaml)"; \
+		rg -q '^allowHostNetwork: true$$' <<< "$$nfs_access"; \
+		rg -Fq 'system:serviceaccount:osac-csi:csi-driver-vast-node-nfs' <<< "$$nfs_access"; \
+		nfs_node="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node.yaml)"; \
+		rg -q 'serviceAccountName: csi-driver-vast-node-nfs' <<< "$$nfs_node"; \
+		test "$$(rg -c '^          resources:$$' <<< "$$nfs_node")" -eq 2; \
+		rg -Uq 'name: csi-nfs-services(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 100m\n {14}memory: 128Mi' <<< "$$nfs_node"; \
+		rg -Uq 'name: vast-csi-node(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 500m\n {14}memory: 500Mi' <<< "$$nfs_node"; \
+		nfs_sockets="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-daemonset.yaml \
+			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \
+		rg -Fq -- '"--vendor-sockets=vast/NFS=/var/lib/kubelet/custom/csi.sock"' <<< "$$nfs_sockets"; \
 		echo 'CSI render checks passed.'
+
+.PHONY: vendor-csi-tls-render-test
+vendor-csi-tls-render-test: ## Check the hub VAST NFS Service and operator trust templates
+	uv run --frozen --project .. python scripts/test-vendor-csi-tls-render.py
 
 .PHONY: fulfillment-trust-render-test
 fulfillment-trust-render-test: helm-deps ## Check verified fulfillment transport renders
@@ -1497,6 +1935,12 @@ billing-render-test: helm-osac-deps ## Check billing provider config renders and
 .PHONY: mce-render-test
 mce-render-test: helm-infra-deps ## Check disabled MCE defaults, explicit enablement, and CaaS inheritance
 	uv run --project .. python scripts/test-mce-render.py
+
+.PHONY: mcp-keycloak-test
+mcp-keycloak-test: helm-infra-deps ## Test MCP Keycloak scope and mapper reconciliation
+	@command -v helm >/dev/null 2>&1 || { printf '%s\n' 'ERROR: helm is required for the MCP Keycloak chart-render test' >&2; exit 1; }
+	@python3 -c 'import yaml' >/dev/null 2>&1 || { printf '%s\n' 'ERROR: PyYAML is required for the MCP Keycloak chart-render test' >&2; exit 1; }
+	python3 scripts/test-mcp-keycloak-reconciliation.py
 
 .PHONY: lvms-optional-path-render-test
 lvms-optional-path-render-test: ## Check the OSAC-managed LVMS worker allowlist renders
@@ -1538,9 +1982,11 @@ kind-runtime-test: ## Check Kind runtime, sudo, image loading, and cluster clean
 dev-full-fedora-test: ## Check Mac Fedora image build/load and catalog create/upgrade contracts
 	python3 scripts/test-dev-full-fedora.py
 
-.PHONY: bmf-netbox-render-test
-bmf-netbox-render-test: helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
-	uv run --project .. python scripts/test-bmf-netbox-render.py
+.PHONY: bmf-render-test bmf-netbox-render-test
+bmf-render-test: helm-deps ## Check BMF backend and Secret API Helm wiring
+	uv run --project .. python scripts/test-bmf-render.py
+
+bmf-netbox-render-test: bmf-render-test
 
 .PHONY: netris-ca-lifecycle-test
 netris-ca-lifecycle-test: helm-deps ## Check Netris CA validation and protection
@@ -1551,7 +1997,7 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-netbox-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
 	@for d in values/*/; do \
@@ -1574,6 +2020,7 @@ helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-ne
 .PHONY: helm-networking-test
 helm-networking-test: helm-deps ## Test global.networking values, validation, and networking manifests
 	uv run --project .. python scripts/test-networking-values.py
+	uv run --project .. python -m pytest -q scripts/test-caas-dns-settings.py
 	python3 scripts/test_it_networking_checks.py
 	uv run --with ansible-core --project .. python scripts/test-networking-provisioning-overlay.py
 

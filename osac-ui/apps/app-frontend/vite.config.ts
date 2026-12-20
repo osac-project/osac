@@ -1,13 +1,20 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { resolve } from 'path'
-import { viteStaticCopy } from 'vite-plugin-static-copy'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { resolve } from 'path';
+import { federation } from '@module-federation/vite';
+import { viteStaticCopy } from 'vite-plugin-static-copy';
+import { moduleFederationShared } from './src/extensions/module-federation-shared';
 
-const uiComponentsSrc = resolve(__dirname, '../../libs/ui-components/src')
+const uiComponentsSrc = resolve(__dirname, '../../libs/ui-components/src');
 
 export default defineConfig({
   plugins: [
     react(),
+    federation({
+      name: 'osac_ui',
+      dts: false,
+      shared: moduleFederationShared,
+    }),
     viteStaticCopy({
       targets: [
         {
@@ -54,4 +61,4 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
-})
+});

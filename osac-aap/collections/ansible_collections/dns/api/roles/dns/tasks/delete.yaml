@@ -1,4 +1,9 @@
 ---
+- name: Reject RFC 2136 through the legacy DNS dispatcher
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class == 'dns.rfc2136.dns'
+
 - name: "Delete DNS record - {{ dns_class }}"
   ansible.builtin.include_role:
     name: "{{ dns_class }}"

@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -35,10 +36,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-var _ = Describe("OPA Authorization Evaluator", func() {
-	Describe("BuildOPAAuthorizationEvaluator", func() {
+var _ = Describe("Role authorization evaluator", func() {
+	Describe("Build", func() {
 		It("Can be built with empty emergency service accounts", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -46,7 +47,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("Can be built with emergency service accounts", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin", "backup"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -54,7 +55,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("Rejects whitespace-only emergency service account name", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"  "}).
 				Build()
 			Expect(err).To(HaveOccurred())
@@ -63,7 +64,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("Rejects emergency service account name with colon", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"system:admin"}).
 				Build()
 			Expect(err).To(HaveOccurred())
@@ -72,7 +73,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("Rejects emergency service account name with uppercase", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"Admin"}).
 				Build()
 			Expect(err).To(HaveOccurred())
@@ -81,7 +82,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("Rejects emergency service account name starting with hyphen", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"-admin"}).
 				Build()
 			Expect(err).To(HaveOccurred())
@@ -90,20 +91,36 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 	})
 
+	It("fails closed when the User RoleBinding lookup fails", func(ctx context.Context) {
+		lookupErr := errors.New("RoleBinding lookup unavailable")
+		evaluator, err := newTestEvaluator().SetUserRoleBindings(testRoleIssuer,
+			func(context.Context, []string, string, string) (map[string][]authz.RoleKey, error) {
+				return nil, lookupErr
+			}).Build()
+		Expect(err).NotTo(HaveOccurred())
+		identity := &AuthContext{
+			AuthMethod: "jwt", Username: "user", Issuer: testRoleIssuer,
+			TokenSubject: "subject", Organization: []any{"tenant"},
+		}
+		decision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.Clusters/Create")
+		Expect(err).To(MatchError(lookupErr))
+		Expect(decision).To(BeNil())
+	})
+
 	Describe("AAP Secret reader", func() {
 		const clientID = "osac-aap-secret-reader"
 		const getSecret = "/osac.private.v1.Secrets/Get"
 		const issuer = "https://keycloak.example/realms/osac"
 		const otherIssuer = "https://another-keycloak.example/realms/osac"
 
-		var evaluator *OPAAuthorizationEvaluator
+		var evaluator *RoleEvaluator
 		var claims jwt.MapClaims
 		var identity *AuthContext
 
 		BeforeEach(func() {
 			readerIssuer, err := ResolveAAPSecretReaderIssuer([]string{issuer}, "")
 			Expect(err).NotTo(HaveOccurred())
-			evaluator, err = NewEvaluator().SetAAPSecretReaderIssuer(readerIssuer).Build()
+			evaluator, err = newTestEvaluator().SetAAPSecretReaderIssuer(readerIssuer).Build()
 			Expect(err).NotTo(HaveOccurred())
 			claims = jwt.MapClaims{
 				"iss":                issuer,
@@ -135,7 +152,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 
 		It("denies the reader when no issuer is configured", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().Build()
+			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
 			identity.Issuer = ""
 			decision, err := evaluator.Evaluate(ctx, identity, getSecret)
@@ -222,8 +239,55 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		)
 	})
 
+	Describe("controller OAuth issuer selection", func() {
+		const (
+			issuer      = "https://keycloak.example/realms/osac"
+			otherIssuer = "https://another-keycloak.example/realms/osac"
+		)
+
+		It("uses the only trusted issuer by default", func() {
+			selected, err := ResolveControllerOAuthIssuer([]string{issuer}, "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selected).To(Equal(issuer))
+		})
+
+		It("requires an explicit issuer when multiple issuers are trusted", func() {
+			_, err := ResolveControllerOAuthIssuer([]string{issuer, otherIssuer}, "")
+			Expect(err).To(MatchError("controller OAuth issuer must be configured when there is not exactly one trusted token issuer"))
+		})
+
+		It("accepts an explicit trusted issuer and rejects an untrusted one", func() {
+			selected, err := ResolveControllerOAuthIssuer([]string{issuer, otherIssuer}, otherIssuer)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selected).To(Equal(otherIssuer))
+
+			_, err = ResolveControllerOAuthIssuer([]string{issuer}, otherIssuer)
+			Expect(err).To(MatchError("controller OAuth issuer must be one of the trusted token issuers"))
+		})
+	})
+
+	Describe("Reserved system Project creation authorization", func() {
+		It("uses the existing controller admin grant for private Project creation", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, username := range []string{"service-account-osac-controller", "service-account-osac-admin"} {
+				identity := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					AuthMethod:      "jwt",
+				}
+				decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Projects/Create")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue())
+				Expect(decision.SubjectUser).To(Equal(username))
+				Expect(decision.SubjectTenants).To(ContainElement("*"))
+			}
+		})
+	})
+
 	Describe("Evaluate", func() {
-		var evaluator *OPAAuthorizationEvaluator
+		var evaluator *RoleEvaluator
 
 		// Determine the namespace the evaluator will use, following the same logic as
 		// buildEmergencyServiceAccounts: read from the Kubernetes namespace file,
@@ -244,7 +308,7 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 		BeforeEach(func() {
 			var err error
-			evaluator, err = NewEvaluator().
+			evaluator, err = newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin", "emergency-backup"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -257,18 +321,34 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
 
-			controller := &AuthContext{Username: "service-account-osac-controller", AuthMethod: "jwt"}
+			controller := &AuthContext{Username: "service-account-osac-controller", AuthorizedParty: "osac-controller", AuthMethod: "jwt"}
 			decision, err = evaluator.Evaluate(ctx, controller, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
 
-			client := &AuthContext{Username: "ordinary-user", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
+			client := &AuthContext{Username: "ordinary-user", Issuer: testRoleIssuer, TokenSubject: "ordinary", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
 			decision, err = evaluator.Evaluate(ctx, client, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
 		})
 
 		Context("With Kubernetes service account", func() {
+			DescribeTable("denies malformed service account usernames", func(ctx context.Context, username string) {
+				identity := &AuthContext{Username: username, AuthMethod: "serviceaccount"}
+				decision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.Clusters/List")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse())
+				Expect(decision.SubjectUser).To(BeEmpty())
+				Expect(decision.SubjectTenant).To(BeEmpty())
+				Expect(decision.SubjectTenants).To(BeEmpty())
+			},
+				Entry("incorrect prefix", "system:serviceaccounts:team-a:client"),
+				Entry("missing account name", "system:serviceaccount:team-a"),
+				Entry("empty account name", "system:serviceaccount:team-a:"),
+				Entry("empty namespace", "system:serviceaccount::client"),
+				Entry("extra segment", "system:serviceaccount:team-a:client:extra"),
+			)
+
 			It("Allows admin service account with all tenants", func(ctx context.Context) {
 				authContext := &AuthContext{
 					Username:   fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace),
@@ -330,9 +410,10 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		Context("With JWT user token", func() {
 			It("Allows user with organization membership", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "john.doe",
-					Groups:       []any{},
-					AuthMethod:   "jwt",
+					Username:   "john.doe",
+					Groups:     []any{},
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"acme-corp"},
 					RealmAccess: map[string]any{
 						"roles": []any{"user"},
@@ -355,8 +436,9 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 			It("Allows client tenant listing without granting tenant management", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "john.doe",
-					AuthMethod:   "jwt",
+					Username:   "john.doe",
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"acme-corp"},
 					RealmAccess:  map[string]any{"roles": []any{"user"}},
 				}
@@ -373,9 +455,10 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 			It("Makes authorization decision for user accessing different organization", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "john.doe",
-					Groups:       []any{},
-					AuthMethod:   "jwt",
+					Username:   "john.doe",
+					Groups:     []any{},
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"acme-corp"},
 					Tenant:       "different-org",
 				}
@@ -391,15 +474,13 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 				// Authorization policy determines access - we just verify evaluation succeeds
 			})
 
-			It("Preserves all identity claims in OPA input", func(ctx context.Context) {
+			It("Uses verified identity claims", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "jane.smith",
-					Groups:       []any{"developers", "team-leads"},
-					AuthMethod:   "jwt",
+					Username:   "jane.smith",
+					Groups:     []any{"developers", "team-leads"},
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"tech-startup"},
-					Organizations: []any{
-						map[string]any{"name": "tech-startup", "role": "admin"},
-					},
 					RealmAccess: map[string]any{
 						"roles": []any{"admin", "user"},
 					},
@@ -424,13 +505,13 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 				roles := []string{"tenant-automation"}
 				resolverCalls := 0
 				var err error
-				evaluator, err = NewEvaluator().
+				evaluator, err = newTestEvaluator().
 					SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
 						resolverCalls++
 						return &serviceaccounts.AuthorizationIdentity{
 							ClientID: clientID,
 							Tenant:   tenant,
-							Roles:    roles,
+							Roles:    testBoundRoles(roles),
 						}, nil
 					}).Build()
 				Expect(err).ToNot(HaveOccurred())
@@ -496,12 +577,12 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 			})
 
 			It("keeps managed IdP managers from writing RoleBindings", func(ctx context.Context) {
-				evaluator, err = NewEvaluator().
+				evaluator, err = newTestEvaluator().
 					SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
 						return &serviceaccounts.AuthorizationIdentity{
 							ClientID: clientID,
 							Tenant:   tenant,
-							Roles:    []string{"tenant-idp-manager"},
+							Roles:    testBoundRoles([]string{"tenant-idp-manager"}),
 						}, nil
 					}).Build()
 				Expect(err).ToNot(HaveOccurred())
@@ -545,8 +626,9 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		Context("With context extensions", func() {
 			It("Uses tenant from context extensions", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "user",
-					AuthMethod:   "jwt",
+					Username:   "user",
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"tenant-a"},
 					ID:           "cluster-123",
 					Tenant:       "tenant-a",
@@ -565,8 +647,9 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 			It("Uses project from context extensions", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "user",
-					AuthMethod:   "jwt",
+					Username:   "user",
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"tenant-a"},
 					Tenant:       "tenant-a",
 					Project:      "project-1",
@@ -603,8 +686,9 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 			It("Extracts specific tenant list", func(ctx context.Context) {
 				authContext := &AuthContext{
-					Username:     "multi-tenant-user",
-					AuthMethod:   "jwt",
+					Username:   "multi-tenant-user",
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"tenant-1", "tenant-2"},
 				}
 
@@ -626,138 +710,12 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		})
 	})
 
-	Describe("constructOPAInput", func() {
-		DescribeTable(
-			"Builds correct OPA input structure",
-			func(authContext *AuthContext, method string, expectedFields map[string]bool) {
-				input := constructOPAInput(authContext, method)
-
-				Expect(input).To(HaveKey("auth"))
-				Expect(input).To(HaveKey("context"))
-
-				auth := input["auth"].(map[string]any)
-				Expect(auth).To(HaveKey("identity"))
-
-				identity := auth["identity"].(map[string]any)
-				Expect(identity["authnMethod"]).To(Equal(authContext.AuthMethod))
-
-				if authContext.AuthMethod == "serviceaccount" {
-					Expect(identity).To(HaveKey("user"))
-					user := identity["user"].(map[string]any)
-					Expect(user["username"]).To(Equal(authContext.Username))
-				} else {
-					Expect(identity["username"]).To(Equal(authContext.Username))
-
-					if expectedFields["groups"] && authContext.Groups != nil {
-						Expect(identity).To(HaveKey("groups"))
-					}
-					if expectedFields["organization"] && authContext.Organization != nil {
-						Expect(identity).To(HaveKey("organization"))
-					}
-					if expectedFields["organizations"] && authContext.Organizations != nil {
-						Expect(identity).To(HaveKey("organizations"))
-					}
-					if expectedFields["realm_access"] && authContext.RealmAccess != nil {
-						Expect(identity).To(HaveKey("realm_access"))
-					}
-				}
-
-				contextMap := input["context"].(map[string]any)
-				Expect(contextMap).To(HaveKey("request"))
-				request := contextMap["request"].(map[string]any)
-				Expect(request).To(HaveKey("http"))
-				http := request["http"].(map[string]any)
-				Expect(http["path"]).To(Equal(method))
-
-				Expect(contextMap).To(HaveKey("context_extensions"))
-			},
-			Entry(
-				"Kubernetes service account",
-				&AuthContext{
-					Username:   "system:serviceaccount:osac:admin",
-					Groups:     []any{"system:serviceaccounts:osac"},
-					AuthMethod: "serviceaccount",
-				},
-				"/osac.private.v1.Hubs/Create",
-				map[string]bool{},
-			),
-			Entry(
-				"JWT with all claims",
-				&AuthContext{
-					Username:      "john.doe",
-					Groups:        []any{"developers"},
-					AuthMethod:    "jwt",
-					Organization:  []any{"acme-corp"},
-					Organizations: []any{map[string]any{"name": "acme-corp"}},
-					RealmAccess:   map[string]any{"roles": []any{"user"}},
-					Tenant:        "acme-corp",
-				},
-				"/osac.public.v1.Clusters/List",
-				map[string]bool{
-					"groups":        true,
-					"organization":  true,
-					"organizations": true,
-					"realm_access":  true,
-				},
-			),
-			Entry(
-				"JWT with minimal claims",
-				&AuthContext{
-					Username:   "jane.smith",
-					AuthMethod: "jwt",
-					Tenant:     "cluster-123",
-				},
-				"/osac.public.v1.Clusters/Get",
-				map[string]bool{},
-			),
-		)
-
-		It("Omits nil fields from identity", func() {
-			authContext := &AuthContext{
-				Username:   "user",
-				AuthMethod: "jwt",
-				// All optional fields are nil
-			}
-
-			input := constructOPAInput(authContext, "/osac.public.v1.Clusters/List")
-
-			auth := input["auth"].(map[string]any)
-			identity := auth["identity"].(map[string]any)
-
-			Expect(identity).ToNot(HaveKey("groups"))
-			Expect(identity).ToNot(HaveKey("organization"))
-			Expect(identity).ToNot(HaveKey("organizations"))
-			Expect(identity).ToNot(HaveKey("realm_access"))
-		})
-
-		It("Includes context extensions fields", func() {
-			authContext := &AuthContext{
-				Username:   "user",
-				AuthMethod: "jwt",
-				ID:         "resource-123",
-				Tenant:     "tenant-a",
-				Name:       "my-resource",
-				Project:    "project-1",
-			}
-
-			input := constructOPAInput(authContext, "/osac.public.v1.Clusters/Get")
-
-			contextMap := input["context"].(map[string]any)
-			extensions := contextMap["context_extensions"].(map[string]any)
-
-			Expect(extensions["id"]).To(Equal("resource-123"))
-			Expect(extensions["tenant"]).To(Equal("tenant-a"))
-			Expect(extensions["name"]).To(Equal("my-resource"))
-			Expect(extensions["project"]).To(Equal("project-1"))
-		})
-	})
-
 	Describe("buildSubjectFromDecision", func() {
 		var interceptor *GrpcAuthzInterceptor
 
 		BeforeEach(func() {
 			var err error
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -810,11 +768,11 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 	})
 
 	Describe("reader role authorization", func() {
-		var evaluator *OPAAuthorizationEvaluator
+		var evaluator *RoleEvaluator
 
 		BeforeEach(func() {
 			var err error
-			evaluator, err = NewEvaluator().
+			evaluator, err = newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -822,14 +780,15 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 		It("limits reader roles to reviewed reads and preserves explicit grants", func(ctx context.Context) {
 			makeUser := func(roles []any, groups []any) *AuthContext {
-				return &AuthContext{
-					Username:     "reader-test",
-					Groups:       groups,
-					AuthMethod:   "jwt",
+				return testRoleIdentity(&AuthContext{
+					Username:   "reader-test",
+					Groups:     groups,
+					AuthMethod: "jwt",
+					Issuer:     testRoleIssuer, TokenSubject: "unbound",
 					Organization: []any{"acme-corp"},
-					RealmAccess:  map[string]any{"roles": roles},
-					Tenant:       "acme-corp",
-				}
+
+					Tenant: "acme-corp",
+				}, roles)
 			}
 
 			clientContext := makeUser([]any{"user"}, []any{})
@@ -901,6 +860,8 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 				"/osac.public.v1.InstanceTypes/List":                 {},
 				"/osac.public.v1.NATGateways/Get":                    {},
 				"/osac.public.v1.NATGateways/List":                   {},
+				"/osac.public.v1.Notifications/Get":                  {},
+				"/osac.public.v1.Notifications/List":                 {},
 				"/osac.public.v1.ProjectMemberships/List":            {},
 				"/osac.public.v1.Projects/List":                      {},
 				"/osac.public.v1.QuotaUsage/Get":                     {},
@@ -929,8 +890,18 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 
 			for _, method := range methods {
 				_, isExpectedReaderMethod := expectedReaderMethods[method]
-				expected := isExpectedReaderMethod || method == "/osac.public.v1.SelfSubjectAccessReviews/Create"
 				for role, authContext := range readerContexts {
+					expected := isExpectedReaderMethod || method == "/osac.public.v1.SelfSubjectAccessReviews/Create"
+					if role == "cloud-provider-reader" && strings.HasPrefix(method, "/osac.public.v1.") {
+						service, verb, _ := strings.Cut(strings.TrimPrefix(method, "/"), "/")
+						if verb == "Get" || verb == "List" {
+							switch service {
+							case "osac.public.v1.Capabilities", "osac.public.v1.JsonWebKeySet":
+							default:
+								expected = !projectMembershipMethods.Contains(method)
+							}
+						}
+					}
 					decision, err := evaluator.Evaluate(ctx, authContext, method)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(decision).ToNot(BeNil())
@@ -954,16 +925,9 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 				}
 			}
 
-			for _, method := range []string{
-				"/metadata.v1.Metadata/Get",
-				"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
-				"/grpc.health.v1.Health/Check",
-			} {
-				decision, err := evaluator.Evaluate(ctx, tenantAdminReader, method)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(decision).ToNot(BeNil())
-				Expect(decision.Allowed).To(BeTrue(), "mixed role on %q", method)
-			}
+			mixedReflection, err := evaluator.Evaluate(ctx, tenantAdminReader, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mixedReflection.Allowed).To(BeTrue())
 
 			for role, authContext := range readerContexts {
 				for _, method := range []string{
@@ -1011,21 +975,164 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(clientCreate.Allowed).To(BeTrue())
 
-			adminReader := makeUser([]any{"tenant-reader"}, []any{"admins"})
+			adminReader := makeUser([]any{"tenant-reader", CloudProviderAdminRole}, nil)
 			adminCreate, err := evaluator.Evaluate(ctx, adminReader, "/osac.private.v1.Hubs/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(adminCreate.Allowed).To(BeTrue())
+
+			clientNotificationCreate, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/Create")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(clientNotificationCreate.Allowed).To(BeFalse())
+
+			tenantAdminNotificationCreate, err := evaluator.Evaluate(ctx, makeUser([]any{"tenant-admin"}, []any{}),
+				"/osac.public.v1.Notifications/Create")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tenantAdminNotificationCreate.Allowed).To(BeTrue())
+
+			clientNotificationList, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/List")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(clientNotificationList.Allowed).To(BeTrue())
 		})
 	})
 
 	Describe("billing provider status authorization", func() {
 		const (
-			publicStatusGet  = "/osac.public.v1.BillingProviderStatuses/Get"
 			privateStatusGet = "/osac.private.v1.BillingProviderStatuses/Get"
 		)
-		DescribeTable("only admins may read the status",
+		DescribeTable("only admins, including the cloud-provider-admin binding, may read the status",
 			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
-				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					Groups:          groups,
+					AuthMethod:      "jwt",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateStatusGet, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("private: osac-admin service account", privateStatusGet, "service-account-osac-admin",
+				[]any{}, []any{}, true),
+			Entry("private: osac-controller service account", privateStatusGet, "service-account-osac-controller",
+				[]any{}, []any{}, true),
+			Entry("private: cloud-provider-admin binding", privateStatusGet, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("private: tenant user", privateStatusGet, "billing-test", []any{"user"}, []any{}, false),
+			Entry("private: tenant admin", privateStatusGet, "billing-test", []any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant IdP manager", privateStatusGet, "billing-test", []any{"tenant-idp-manager"},
+				[]any{}, false),
+			Entry("private: tenant reader", privateStatusGet, "billing-test", []any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateStatusGet, "billing-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
+	Describe("billing accounts authorization", func() {
+		const (
+			privateAccountsList = "/osac.private.v1.BillingAccounts/List"
+		)
+		DescribeTable("only admins, including the cloud-provider-admin binding, may list billing accounts",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					Groups:          groups,
+					AuthMethod:      "jwt",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateAccountsList, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("private: osac-admin service account", privateAccountsList, "service-account-osac-admin",
+				[]any{}, []any{}, true),
+			Entry("private: osac-controller service account", privateAccountsList, "service-account-osac-controller",
+				[]any{}, []any{}, true),
+			Entry("private: cloud-provider-admin binding", privateAccountsList, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("private: tenant user", privateAccountsList, "billing-test", []any{"user"}, []any{}, false),
+			Entry("private: tenant admin", privateAccountsList, "billing-test", []any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant IdP manager", privateAccountsList, "billing-test", []any{"tenant-idp-manager"},
+				[]any{}, false),
+			Entry("private: tenant reader", privateAccountsList, "billing-test", []any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateAccountsList, "billing-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
+	Describe("tenant billing assignments authorization", func() {
+		const (
+			privateAssignmentsList   = "/osac.private.v1.TenantBillingAssignments/List"
+			privateAssignmentsGet    = "/osac.private.v1.TenantBillingAssignments/Get"
+			privateAssignmentsCreate = "/osac.private.v1.TenantBillingAssignments/Create"
+			privateAssignmentsUpdate = "/osac.private.v1.TenantBillingAssignments/Update"
+		)
+		DescribeTable("only admins may read or write assignments; there is no tenant self-service path",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					Groups:          groups,
+					AuthMethod:      "jwt",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("List: admin group", privateAssignmentsList, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("List: osac-admin service account", privateAssignmentsList, "service-account-osac-admin",
+				[]any{}, []any{}, true),
+			Entry("List: osac-controller service account", privateAssignmentsList, "service-account-osac-controller",
+				[]any{}, []any{}, true),
+			Entry("List: cloud-provider-admin binding", privateAssignmentsList, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("List: tenant user", privateAssignmentsList, "billing-test", []any{"user"}, []any{}, false),
+			Entry("List: tenant admin", privateAssignmentsList, "billing-test", []any{"tenant-admin"}, []any{}, false),
+			Entry("List: tenant IdP manager", privateAssignmentsList, "billing-test", []any{"tenant-idp-manager"}, []any{}, false),
+			Entry("List: tenant reader", privateAssignmentsList, "billing-test", []any{"tenant-reader"}, []any{}, false),
+			Entry("List: cloud provider reader", privateAssignmentsList, "billing-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+			Entry("Get: admin group", privateAssignmentsGet, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("Get: cloud-provider-admin binding", privateAssignmentsGet, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("Get: tenant user", privateAssignmentsGet, "billing-test", []any{"user"}, []any{}, false),
+			Entry("Get: tenant reader", privateAssignmentsGet, "billing-test", []any{"tenant-reader"}, []any{}, false),
+			Entry("Create: admin group", privateAssignmentsCreate, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("Create: cloud-provider-admin binding", privateAssignmentsCreate, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("Create: tenant user", privateAssignmentsCreate, "billing-test", []any{"user"}, []any{}, false),
+			Entry("Create: tenant admin", privateAssignmentsCreate, "billing-test", []any{"tenant-admin"}, []any{}, false),
+			Entry("Update: admin group", privateAssignmentsUpdate, "billing-test", []any{"user"}, []any{"admins"}, false),
+			Entry("Update: cloud-provider-admin binding", privateAssignmentsUpdate, "billing-test",
+				[]any{"cloud-provider-admin"}, []any{}, true),
+			Entry("Update: tenant user", privateAssignmentsUpdate, "billing-test", []any{"user"}, []any{}, false),
+		)
+	})
+
+	Describe("catalog pricing inputs authorization", func() {
+		const privateCatalogPricingInputsList = "/osac.private.v1.CatalogPricingInputs/List"
+		DescribeTable("only admins may list the metered catalog inventory",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 				Expect(err).ToNot(HaveOccurred())
 				authContext := &AuthContext{
 					Username:     username,
@@ -1035,34 +1142,242 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
-			Entry("public: admin group", publicStatusGet, "billing-test", []any{"user"}, []any{"admins"}, true),
-			Entry("public: osac-admin service account", publicStatusGet, "service-account-osac-admin",
-				[]any{}, []any{}, true),
-			Entry("public: osac-controller service account", publicStatusGet, "service-account-osac-controller",
-				[]any{}, []any{}, true),
-			Entry("public: tenant user", publicStatusGet, "billing-test", []any{"user"}, []any{}, false),
-			Entry("public: tenant admin", publicStatusGet, "billing-test", []any{"tenant-admin"}, []any{}, false),
-			Entry("public: tenant IdP manager", publicStatusGet, "billing-test", []any{"tenant-idp-manager"},
-				[]any{}, false),
-			Entry("public: tenant reader", publicStatusGet, "billing-test", []any{"tenant-reader"}, []any{}, false),
-			Entry("public: cloud provider reader", publicStatusGet, "billing-test",
-				[]any{"cloud-provider-reader"}, []any{}, false),
-			Entry("private: admin group", privateStatusGet, "billing-test", []any{"user"}, []any{"admins"}, true),
-			Entry("private: osac-admin service account", privateStatusGet, "service-account-osac-admin",
-				[]any{}, []any{}, true),
-			Entry("private: osac-controller service account", privateStatusGet, "service-account-osac-controller",
-				[]any{}, []any{}, true),
-			Entry("private: tenant user", privateStatusGet, "billing-test", []any{"user"}, []any{}, false),
-			Entry("private: tenant admin", privateStatusGet, "billing-test", []any{"tenant-admin"}, []any{}, false),
-			Entry("private: tenant IdP manager", privateStatusGet, "billing-test", []any{"tenant-idp-manager"},
-				[]any{}, false),
-			Entry("private: tenant reader", privateStatusGet, "billing-test", []any{"tenant-reader"}, []any{}, false),
-			Entry("private: cloud provider reader", privateStatusGet, "billing-test",
+			Entry("private: admin group", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"user"}, []any{"admins"}, false),
+			Entry("private: tenant admin", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateCatalogPricingInputsList, "catalog-pricing-test",
 				[]any{"cloud-provider-reader"}, []any{}, false),
 		)
+	})
+
+	Describe("provider rate card items authorization", func() {
+		const privateProviderRateCardItemsList = "/osac.private.v1.ProviderRateCardItems/List"
+		DescribeTable("only admins may list provider rate card items",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"user"}, []any{"admins"}, false),
+			Entry("private: tenant admin", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
+	Describe("billing authorization is admin-only", func() {
+		const cloudProviderAdminRole = "cloud-provider-admin"
+
+		// Billing endpoints are private and only accessible to platform admins and controllers.
+		billingAllowedMethods := []string{
+			"/osac.private.v1.BillingAccounts/List",
+			"/osac.private.v1.BillingProviderStatuses/Get",
+			"/osac.private.v1.TenantBillingAssignments/List",
+			"/osac.private.v1.TenantBillingAssignments/Get",
+			"/osac.private.v1.TenantBillingAssignments/Create",
+			"/osac.private.v1.TenantBillingAssignments/Update",
+		}
+		const privateSignalMethod = "/osac.private.v1.TenantBillingAssignments/Signal"
+
+		// Determine the namespace the evaluator will use, mirroring the Evaluate suite above so emergency service
+		// account usernames match the registered accounts.
+		testNamespace := grpcAuthzDefaultNamespace
+		if nsBytes, err := os.ReadFile(k8sfiles.ServiceAccountNamespace); err == nil {
+			if ns := strings.TrimSpace(string(nsBytes)); ns != "" {
+				testNamespace = ns
+			}
+		}
+
+		makeJWTSubject := func(username string, roles []any, groups []any) *AuthContext {
+			return testRoleIdentity(&AuthContext{
+				Username:        username,
+				AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+				Groups:          groups,
+				AuthMethod:      "jwt",
+				Issuer:          testRoleIssuer, TokenSubject: "unbound",
+				Organization: []any{"acme-corp"},
+				RealmAccess:  map[string]any{"roles": roles},
+				Tenant:       "acme-corp",
+			}, roles)
+		}
+
+		makeEmergencyAdmin := func() *AuthContext {
+			return &AuthContext{
+				Username:   fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace),
+				Groups:     []any{"system:serviceaccounts", fmt.Sprintf("system:serviceaccounts:%s", testNamespace)},
+				AuthMethod: "serviceaccount",
+			}
+		}
+
+		It("grants platform admins access to private billing methods", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{"admin"}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			admins := map[string]*AuthContext{
+				"platform binding":                makeJWTSubject("billing-test", []any{CloudProviderAdminRole}, nil),
+				"osac-admin service account":      makeJWTSubject("service-account-osac-admin", []any{}, []any{}),
+				"osac-controller service account": makeJWTSubject("service-account-osac-controller", []any{}, []any{}),
+				"emergency service account":       makeEmergencyAdmin(),
+			}
+			methods := append([]string{}, billingAllowedMethods...)
+			methods = append(methods, privateSignalMethod)
+			for admin, authContext := range admins {
+				for _, method := range methods {
+					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					Expect(evaluateErr).ToNot(HaveOccurred())
+					Expect(decision.Allowed).To(BeTrue(), "admin %q on %q", admin, method)
+				}
+			}
+		})
+
+		It("allows the cloud-provider-admin binding every billing method", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			authContext := makeJWTSubject("provider-admin-test", []any{cloudProviderAdminRole}, []any{})
+			methods := append([]string{}, billingAllowedMethods...)
+			methods = append(methods, privateSignalMethod)
+			for _, method := range methods {
+				decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+				Expect(evaluateErr).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
+		})
+
+		DescribeTable("the cloud-provider-admin binding is an admin role for nonbilling methods too",
+			func(ctx context.Context, method string, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := makeJWTSubject("provider-admin-test", []any{cloudProviderAdminRole}, []any{})
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed), method)
+			},
+			Entry("public cluster list", "/osac.public.v1.Clusters/List", true),
+			Entry("public cluster create", "/osac.public.v1.Clusters/Create", true),
+			Entry("public user create", "/osac.public.v1.Users/Create", true),
+			Entry("public tenant get", "/osac.public.v1.Tenants/Get", true),
+			Entry("public self access review", "/osac.public.v1.SelfSubjectAccessReviews/Create", true),
+			Entry("public project list", "/osac.public.v1.Projects/List", true),
+			Entry("private hub create", "/osac.private.v1.Hubs/Create", true),
+			Entry("private installation settings get", "/osac.private.v1.InstallationSettings/Get", true),
+		)
+
+		It("denies tenant personas, readers, and automation on every billing method", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			personas := map[string][]any{
+				"tenant user":           {"user"},
+				"tenant admin":          {"tenant-admin"},
+				"tenant IdP manager":    {"tenant-idp-manager"},
+				"tenant reader":         {"tenant-reader"},
+				"cloud provider reader": {"cloud-provider-reader"},
+				"tenant automation":     {"tenant-automation"},
+			}
+			methods := append([]string{}, billingAllowedMethods...)
+			methods = append(methods, privateSignalMethod)
+			for persona, roles := range personas {
+				authContext := makeJWTSubject("billing-test", roles, []any{})
+				for _, method := range methods {
+					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					Expect(evaluateErr).ToNot(HaveOccurred())
+					Expect(decision.Allowed).To(BeFalse(), "persona %q on %q", persona, method)
+				}
+			}
+		})
+
+		DescribeTable("keeps the private billing Signal endpoint admin and controller only",
+			func(ctx context.Context, authContext *AuthContext, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{"admin"}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				decision, err := evaluator.Evaluate(ctx, authContext, privateSignalMethod)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("admin group", makeJWTSubject("billing-test", []any{"user"}, []any{"admins"}), false),
+			Entry("osac-admin service account", makeJWTSubject("service-account-osac-admin", []any{}, []any{}), true),
+			Entry("osac-controller service account",
+				makeJWTSubject("service-account-osac-controller", []any{}, []any{}), true),
+			Entry("emergency service account", makeEmergencyAdmin(), true),
+			Entry("cloud-provider-admin binding",
+				makeJWTSubject("provider-admin-test", []any{cloudProviderAdminRole}, []any{}), true),
+			Entry("tenant admin", makeJWTSubject("billing-test", []any{"tenant-admin"}, []any{}), false),
+			Entry("tenant reader", makeJWTSubject("billing-test", []any{"tenant-reader"}, []any{}), false),
+			Entry("tenant user", makeJWTSubject("billing-test", []any{"user"}, []any{}), false),
+		)
+
+		It("denies managed service accounts every billing method, including forged admin claims", func(ctx context.Context) {
+			resolvedRoles := []string{"tenant-automation"}
+			evaluator, err := newTestEvaluator().
+				SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
+					return &serviceaccounts.AuthorizationIdentity{
+						ClientID: clientID,
+						Tenant:   tenant,
+						Roles:    testBoundRoles(resolvedRoles),
+					}, nil
+				}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			// Managed identity resolution is authoritative: token-supplied admin roles and groups cannot grant
+			// billing access to a managed service account.
+			authContext := &AuthContext{
+				AuthMethod:                       "jwt",
+				Username:                         "machine-user",
+				Groups:                           []any{"admins"},
+				RealmAccess:                      map[string]any{"roles": []any{cloudProviderAdminRole}},
+				ManagedServiceAccountCandidate:   true,
+				ManagedServiceAccountClaimsValid: true,
+				ManagedServiceAccountClientID:    "osac-sa-tenant-a-d3c4e3db-95b8-481d-8b5c-963da477da12",
+				ManagedServiceAccountTenantClaim: "tenant-a",
+			}
+
+			methods := append([]string{}, billingAllowedMethods...)
+			methods = append(methods, privateSignalMethod)
+			for _, method := range methods {
+				decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+				Expect(evaluateErr).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse(), "forged claim on %q", method)
+			}
+
+			// No database-resolved role reaches billing through a managed grant path: tenant and automation
+			// roles grant only their reviewed non-billing method sets.
+			for _, roles := range [][]string{
+				{"tenant-automation"},
+				{"tenant-admin"},
+				{"tenant-idp-manager"},
+				{cloudProviderAdminRole},
+			} {
+				resolvedRoles = roles
+				for _, method := range methods {
+					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					Expect(evaluateErr).ToNot(HaveOccurred())
+					Expect(decision.Allowed).To(BeFalse(), "resolved roles %v on %q", roles, method)
+				}
+			}
+		})
 	})
 })

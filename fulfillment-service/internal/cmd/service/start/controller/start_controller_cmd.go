@@ -64,6 +64,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/user"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/virtualnetwork"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/volume"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/workloadcluster"
 	internalhealth "github.com/osac-project/osac/fulfillment-service/internal/health"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
@@ -75,6 +76,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	"github.com/osac-project/osac/fulfillment-service/internal/version"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	_ "github.com/osac-project/osac/proto/gen/cleanapi"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -232,7 +234,6 @@ const fabricDomainEventFilter = "has(event.fabric_domain) || (has(event.virtual_
 // run runs the `start controllers` command.
 func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:gocyclo
 	var err error
-
 	// Get the context:
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
@@ -945,6 +946,34 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 	}()
 
+	// Create the WorkloadCluster projection reconciler.
+	r.logger.InfoContext(ctx, "Creating WorkloadCluster reconciler")
+	workloadClusterFunction, err := workloadcluster.NewFunction().
+		SetLogger(r.logger).
+		SetConnection(r.client).
+		SetHubCache(hubCache.FreshFor(osacv1alpha1.GroupVersion.WithKind("WorkloadCluster"))).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler function: %w", err)
+	}
+	workloadClusterReconciler, err := controllers.NewReconciler[*privatev1.WorkloadCluster]().
+		SetSync(r.args.sync).
+		SetLogger(r.logger).
+		SetName("workload-cluster").
+		SetClient(r.client).
+		SetFunction(workloadClusterFunction).
+		SetEventFilter("has(event.workload_cluster)").
+		SetHealthReporter(healthAggregator).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler: %w", err)
+	}
+	go func() {
+		if err := workloadClusterReconciler.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.logger.ErrorContext(ctx, "WorkloadCluster reconciler failed", slog.Any("error", err))
+		}
+	}()
+
 	// Create the volume reconciler:
 	r.logger.InfoContext(ctx, "Creating volume reconciler")
 	volumeReconcilerFunction, err := volume.NewFunction().
@@ -1102,6 +1131,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
 		SetConnection(r.client).
+		SetSystemProjectCreator(privatev1.NewProjectsClient(r.client)).
 		SetIdpManager(idpManager).
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
@@ -1458,7 +1488,10 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		slog.String("!client_id", clientId),
 		slog.String("!client_secret", clientSecret),
 	)
+	return r.buildClientTokenSource(caPool, issuerUrl, clientId, clientSecret)
+}
 
+func (r *runnerContext) buildClientTokenSource(caPool *trust.CertPool, issuerURL, clientID, clientSecret string) (auth.TokenSource, error) {
 	// Create a token store that saves the token in memory:
 	tokenStore, err := auth.NewMemoryTokenStore().
 		SetLogger(r.logger).
@@ -1467,23 +1500,19 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		return nil, fmt.Errorf("failed to create token store: %w", err)
 	}
 
-	// Create an token source:
 	tokenSource, err := oauth.NewTokenSource().
 		SetLogger(r.logger).
 		SetStore(tokenStore).
 		SetCaPool(caPool).
-		SetIssuer(issuerUrl).
+		SetIssuer(issuerURL).
 		SetFlow(oauth.CredentialsFlow).
-		SetClientId(clientId).
+		SetClientId(clientID).
 		SetClientSecret(clientSecret).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token source: %w", err)
 	}
-
-	// Return the token source:
-	result = tokenSource
-	return
+	return tokenSource, nil
 }
 
 // createIDPClient creates the IDP client. The IDP URL and credentials are mandatory.

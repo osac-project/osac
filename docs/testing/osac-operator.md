@@ -20,16 +20,32 @@ The CI job runs the installer's Kind target with the operator suite
 | Component integration | Deployed `test/integration/` | Installed operator, API, CRDs, console proxy, networking, worker RBAC, startup without LVMS/TopoLVM | No AAP/provider/infra; some tests remove finalizers to bypass provider boundaries. |
 | Component integration (CI) | Installer Kind target, operator suite | Thin Kind install, Fulfillment client disabled | Same provider limits; installation settings need separate deployed coverage. |
 | Component integration ([DEV] [OSAC-6685](https://redhat.atlassian.net/browse/OSAC-6685)) | Installer Kind target, compute-storage suite | Real Fulfillment APIs/PostgreSQL, installed storage and ComputeInstance controllers, and target StorageClass lookup | AAP is a recording double; tenant compute readiness is supplied by the fixture. No provider or VM execution; see the [fulfillment-service guide](fulfillment-service.md#computeinstance-disk-handoff-osac-6685) for the boundary. |
+| Component integration ([DEV] [OSAC-7603](https://redhat.atlassian.net/browse/OSAC-7603)) | Installer Kind target, `SUITE=bmf` | Installed BMF and OSAC controllers, Kubernetes persistence, and a test-controlled AAP recorder for BMaaS handoff, DHCP discovery, and cleanup | BareMetalHost/power and Fabric outcomes are simulated; no real Metal3, Fabric, Ironic, BMC, hardware, or Fulfillment ExternalIP API. Deployed automatic ExternalIP feedback remains a gap under [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619). |
 | Contract | `test/contract/` | Helm RBAC templates vs permission contract | No deployed operator/provider. |
 | E2E | `../tests/e2e/` | Cross-component fulfillment journeys | Environment/provider-dependent. |
 
 ## Coverage boundaries
 
-The Kind operator leg disables provider networking and Fulfillment: it proves
-CRD/admission/RBAC and controller wiring, not a deployed Fulfillment endpoint,
-AAP job or provider. Manager registration enables networking only to inspect
-registrations, not to run provider tasks. Inspect the deployed suite before a
-focused run.
+The standard Kind operator install disables provider networking and Fulfillment.
+It exercises CRDs, admission, RBAC and controller wiring. The manager
+registration phase enables networking to inspect registrations.
+
+The installer's Kind operator suite (`SUITE=operator`) also runs two VAST NFS
+TLS checks.
+
+- The [Service transport test](../../osac-operator/test/integration/vendor_csi_tls_test.go)
+  uses real HAProxy and VAST CSI to verify TLS with a CSI Identity request,
+  reject TLS 1.2 and plaintext, and check serving certificate reload.
+- The [installed operator test](../../osac-operator/test/integration/vendor_csi_operator_test.go)
+  uses the operator chart's projected CA, synthetic Fulfillment responses and
+  a direct TLS connection to a recording CSI server. It checks that create
+  and delete wait for trust and resume after the CA is available.
+
+Real-array provisioning is tracked in [OSAC-7842](https://redhat.atlassian.net/browse/OSAC-7842).
+
+ComputeInstance Envtest coverage feeds a retryable missing-namespace error from
+an in-memory AAP to the controller, then checks backoff and the next attempt.
+It does not run the Ansible job or a deployed AAP server.
 
 The networking suite and task engine use an in-memory AAP; shared wire goldens
 under `../tests/contract/network-task/` bind covered producer inputs and result
@@ -38,9 +54,6 @@ NetworkAttachment apply, delete and query_dhcp_lease inputs are bound with the
 same fixtures as osac-aap; the DHCP lease result is parsed against the input
 MAC and Subnet IPAM. NetworkAttachment overlay delete/detach, other
 delete/detach tasks, SecurityGroup and FabricDomain shapes remain unbound.
-Cluster ingress reservation (`reserve_cluster_ingress_ip`) is bound by its
-shared input and result goldens. Cluster ingress release
-(`release_cluster_ingress_ip`) is unbound.
 
 ExternalIP Envtest specs verify that allocation sends the stable Fulfillment API
 ID separately from Kubernetes `metadata.uid`, and that a failed release retains
@@ -53,8 +66,14 @@ or credentials
 ([OSAC-5939](https://redhat.atlassian.net/browse/OSAC-5939)); LVMS Envtest uses
 a minimal TopoLVM CRD and fixture status, so real device provisioning and CSI
 mounting remain E2E
-([OSAC-3711](https://redhat.atlassian.net/browse/OSAC-3711)). Remote StorageClass
-coverage needs dual Envtest plus a second Kind cluster.
+([OSAC-3711](https://redhat.atlassian.net/browse/OSAC-3711)). Remote StorageClass coverage needs dual Envtest plus a second Kind cluster.
+Remote Tenant namespace lifecycle ([OSAC-7297](https://redhat.atlassian.net/browse/OSAC-7297))
+uses the same two-cluster Kind suite to verify that the operator marks new
+namespaces with the Tenant UID, repairs removed or changed association labels
+through the namespace watch, and leaves a same-name namespace with a different
+owner untouched. It checks
+that deletion waits for the owned remote namespace and that this fixture creates
+no management-cluster namespace. It does not run AAP or create a VM.
 
 ClusterOrder upgrade dispatch, observation, and deadline coverage
 ([DEV] OSAC-6265, OSAC-7232) uses Envtest for dispatch and feedback against the
@@ -69,6 +88,15 @@ Fulfillment servers suite (see the
 [osac-aap guide](osac-aap.md)). These checks do not establish live OVN
 readiness or packet continuity; deployed provider coverage remains
 [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
+
+### ComputeInstance retry-status projection
+
+Controller Envtest checks durable failure projection across real status-write
+conflicts and restart, using in-memory AAP and a Fulfillment client double.
+The combined Kind suite checks public feedback against deployed Fulfillment
+and PostgreSQL with an AAP recorder and fixture-controlled VM state. See the
+[suite boundary and commands](fulfillment-service.md#computeinstance-retry-status-projection)
+for prerequisites, timing bounds and the real-AAP follow-up.
 
 ## Bare-metal worker coverage ([DEV])
 
@@ -125,3 +153,5 @@ approved fix and a dedicated owner/ticket (unresolved). Bound-worker cleanup
 waits for owner-driven detachment; no Machine/CAP-Agent hooks or NodePool
 replicas are manipulated to force cleanup. No new environment is required for
 local status-projection or cleanup-policy changes.
+
+BMaaS controller and automatic ExternalIPAttachment coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

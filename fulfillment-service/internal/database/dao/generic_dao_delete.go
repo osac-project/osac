@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -61,7 +62,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -102,6 +103,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
@@ -121,11 +123,15 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 		creator         string
 		tenant          string
 		project         string
+		description     *string
 		labelsData      []byte
 		annotationsData []byte
 		version         int32
 		data            []byte
 	)
+	if err = r.setLocalVariables(ctx); err != nil {
+		return
+	}
 	err = func() (err error) {
 		start := time.Now()
 		row := r.queryRow(ctx, updateOpType, sql, r.sql.params...)
@@ -140,6 +146,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 			&creator,
 			&tenant,
 			&project,
+			&description,
 			&labelsData,
 			&annotationsData,
 			&version,
@@ -165,6 +172,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 		creator:         creator,
 		tenant:          tenant,
 		project:         project,
+		description:     description,
 		labelsData:      labelsData,
 		annotationsData: annotationsData,
 		version:         version,
@@ -191,6 +199,7 @@ func (r *DeleteRequest[O]) do(ctx context.Context) (response *DeleteResponse[O],
 		tenant:          tenant,
 		project:         project,
 		name:            name,
+		description:     description,
 		labelsData:      labelsData,
 		annotationsData: annotationsData,
 		version:         version,

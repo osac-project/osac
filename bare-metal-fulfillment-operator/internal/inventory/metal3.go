@@ -49,7 +49,6 @@ const (
 
 	Metal3HostTypeLabel  = metal3LabelPrefix + "host-type"
 	Metal3ManagedByLabel = shared.OsacManagedByLabel
-	Metal3PoolIDLabel    = metal3LabelPrefix + "pool-id"
 
 	// HostInterfaceMACsAnnotation stores an administrator-supplied JSON map of
 	// OSAC logical port names to physical MAC addresses on a BareMetalHost.
@@ -325,6 +324,7 @@ func (m *Metal3Client) AssignHost(ctx context.Context, inventoryHostID string, b
 	return bmhToHost(bmh, m.hostClass), nil
 }
 
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	namespace, name, err := ParseHostID(inventoryHostID)
 	if err != nil {
@@ -345,8 +345,9 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	if hd != nil {
-		if nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, nil)); len(nics) > 0 {
-			return nics, nil
+		macs := baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, nil))
+		if len(macs) > 0 {
+			return HostNICsFromMACs(macs), nil
 		}
 	}
 
@@ -355,11 +356,8 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 		return nil, fmt.Errorf("failed to get BareMetalHost %s: %w", inventoryHostID, err)
 	}
 
-	nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, bmh))
-	if len(nics) == 0 {
-		return nil, fmt.Errorf("BareMetalHost %s has no NIC inventory despite being allocated", inventoryHostID)
-	}
-	return nics, nil
+	macs := baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, bmh))
+	return HostNICsFromMACs(macs), nil
 }
 
 // GetHostLogicalPortMACs reads the logical port mapping used for DHCP lease matching.
@@ -386,18 +384,6 @@ func (m *Metal3Client) GetHostLogicalPortMACs(ctx context.Context, inventoryHost
 	}
 
 	return macs, nil
-}
-
-func metal3HostNICs(details *metal3api.HardwareDetails) []HostNIC {
-	macs := baremetalhost.HardwareMACs(details)
-	if len(macs) == 0 {
-		return nil
-	}
-	nics := make([]HostNIC, 0, len(macs))
-	for _, mac := range macs {
-		nics = append(nics, HostNIC{MAC: mac})
-	}
-	return nics
 }
 
 func (m *Metal3Client) UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error {
@@ -453,7 +439,6 @@ func bmhToHost(bmh *metal3api.BareMetalHost, hostClass string) *Host {
 	}
 
 	return &Host{
-		BareMetalPoolID:     labels[Metal3PoolIDLabel],
 		BareMetalInstanceID: bareMetalInstanceID,
 		InventoryHostID:     fmt.Sprintf("%s/%s", bmh.Namespace, bmh.Name),
 		Name:                bmh.Name,

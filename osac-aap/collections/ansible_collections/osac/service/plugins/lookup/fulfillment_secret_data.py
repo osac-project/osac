@@ -35,7 +35,10 @@ def _read_secret(url: str, token: str) -> dict:
     )
 
 
-def _get_secret_data(secret_id: str, data_key: str) -> dict:
+def _get_secret_data(secret_id: str, data_key: str, expected_tenant: str | None) -> dict:
+    if expected_tenant is not None and (not isinstance(expected_tenant, str) or not expected_tenant.strip()):
+        return {"error": "An expected tenant is required for this Fulfillment Secret read."}
+
     try:
         endpoint = parse_fulfillment_api_url(os.environ.get("OSAC_FULFILLMENT_INTERNAL_API_URL", ""))
         if not isinstance(secret_id, str) or not secret_id or secret_id in (".", "..") or "/" in secret_id:
@@ -52,6 +55,11 @@ def _get_secret_data(secret_id: str, data_key: str) -> dict:
                     return {"error": _READ_ERRORS.get(err.status, str(err))}
     except AnsibleError as err:
         return {"error": str(err)}
+
+    if expected_tenant is not None:
+        metadata = response.get("metadata")
+        if not isinstance(metadata, dict) or metadata.get("tenant") != expected_tenant:
+            return {"error": "The Fulfillment Secret does not belong to the expected tenant."}
 
     data = response.get("data")
     value = data.get(data_key) if isinstance(data, dict) else None
@@ -70,4 +78,5 @@ class LookupModule(LookupBase):
         data_key = kwargs.get("data_key")
         if not isinstance(data_key, str) or not data_key:
             raise AnsibleError("The fulfillment_secret_data lookup requires a data_key.")
-        return [_get_secret_data(secret_id, data_key) for secret_id in terms]
+        expected_tenant = kwargs.get("expected_tenant")
+        return [_get_secret_data(secret_id, data_key, expected_tenant) for secret_id in terms]

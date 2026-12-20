@@ -97,6 +97,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	c.logger = logging.LoggerFromContext(ctx)
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Save the flags:
@@ -159,22 +160,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 
 	// Create the gateway multiplexer:
 	c.logger.InfoContext(ctx, "Creating REST gateway server")
-	gatewayMarshaller := &runtime.JSONPb{
-		MarshalOptions: protojson.MarshalOptions{
-			UseProtoNames: true,
-		},
-	}
-	gatewayMux := runtime.NewServeMux(
-		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
-			Marshaler: gatewayMarshaller,
-		}),
-		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
-			if strings.EqualFold(key, servers.DryRunHTTPHeader) {
-				return servers.DryRunMetadataKey, true
-			}
-			return runtime.DefaultHeaderMatcher(key)
-		}),
-	)
+	gatewayMux := newGatewayMux()
 
 	// Register the public and private API service handlers:
 	err = c.registerHandlers(ctx, gatewayMux)
@@ -268,6 +254,22 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	return shutdown.Wait()
 }
 
+func newGatewayMux() *runtime.ServeMux {
+	return runtime.NewServeMux(
+		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
+			Marshaler: &runtime.JSONPb{
+				MarshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+			},
+		}),
+		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
+			if strings.EqualFold(key, servers.DryRunHTTPHeader) {
+				return servers.DryRunMetadataKey, true
+			}
+			return runtime.DefaultHeaderMatcher(key)
+		}),
+	)
+}
+
 func (c *runnerContext) handleHealth(
 	w http.ResponseWriter, r *http.Request, p map[string]string) {
 	response, err := c.healthClient.Check(r.Context(), &healthv1.HealthCheckRequest{})
@@ -312,7 +314,7 @@ func buildHandlerList() []handlerRegistrar {
 	return []handlerRegistrar{
 		// Shared public API:
 		publicv1.RegisterCapabilitiesHandler,
-		publicv1.RegisterBillingProviderStatusesHandler,
+		publicv1.RegisterProjectsHandler,
 		publicv1.RegisterVirtualNetworksHandler,
 		publicv1.RegisterSubnetsHandler,
 		publicv1.RegisterSecurityGroupsHandler,
@@ -324,11 +326,14 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterRolesHandler,
 		publicv1.RegisterRoleBindingsHandler,
 		publicv1.RegisterServiceAccountsHandler,
+		publicv1.RegisterUsersHandler,
 		publicv1.RegisterSecretsHandler,
 		publicv1.RegisterJsonWebKeySetHandler,
 		publicv1.RegisterStorageTiersHandler,
+		publicv1.RegisterDocumentsHandler,
 		publicv1.RegisterVolumesHandler,
 		publicv1.RegisterSelfSubjectAccessReviewsHandler,
+		publicv1.RegisterSelfSubjectRulesReviewsHandler,
 		// Quota:
 		publicv1.RegisterQuotaLimitsHandler,
 		publicv1.RegisterQuotaThresholdsHandler,
@@ -337,14 +342,21 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterQuotaDefaultLimitsHandler,
 		// Shared private API:
 		privatev1.RegisterCapabilitiesHandler,
+		privatev1.RegisterProjectsHandler,
+		privatev1.RegisterBillingAccountsHandler,
 		privatev1.RegisterBillingProviderStatusesHandler,
+		privatev1.RegisterTenantBillingAssignmentsHandler,
+		privatev1.RegisterCatalogPricingInputsHandler,
+		privatev1.RegisterProviderRateCardItemsHandler,
 		privatev1.RegisterEventsHandler,
 		privatev1.RegisterHubsHandler,
+		privatev1.RegisterWorkloadClustersHandler,
 		privatev1.RegisterNetworkClassesHandler,
 		privatev1.RegisterFabricDomainsHandler,
 		privatev1.RegisterSecretsHandler,
 		privatev1.RegisterStorageBackendsHandler,
 		privatev1.RegisterStorageTiersHandler,
+		privatev1.RegisterDocumentsHandler,
 		privatev1.RegisterVirtualNetworksHandler,
 		privatev1.RegisterSubnetsHandler,
 		privatev1.RegisterSecurityGroupsHandler,
@@ -355,8 +367,10 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterRolesHandler,
 		privatev1.RegisterRoleBindingsHandler,
 		privatev1.RegisterServiceAccountsHandler,
+		privatev1.RegisterUsersHandler,
 		privatev1.RegisterVolumesHandler,
 		privatev1.RegisterSelfSubjectAccessReviewsHandler,
+		privatev1.RegisterSelfSubjectRulesReviewsHandler,
 		// Quota:
 		privatev1.RegisterQuotaLimitsHandler,
 		privatev1.RegisterQuotaThresholdsHandler,

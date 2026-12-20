@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Tenant onboarding status", func() {
+var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 	var (
 		ctx            context.Context
 		publicClient   publicv1.TenantsClient

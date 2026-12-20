@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +30,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Tenant storage onboarding feedback", func() {
+var _ = Describe("Tenant storage onboarding feedback", Label("area:storage"), func() {
 	It("projects and retains operator storage conditions through signaling and reads", func(ctx context.Context) {
 		const conditionType = privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY
 		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())

@@ -184,12 +184,6 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		return nil, fmt.Errorf("failed to create break-glass account: %w", err)
 	}
 
-	// Step 3: Assign IdP manager permissions to break-glass account
-	err = m.assignIdpManagerPermissions(ctx, credentials.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to assign IdP manager permissions: %w", err)
-	}
-
 	m.logger.InfoContext(ctx, "IdP tenant created successfully",
 		slog.String("tenant", createdTenant.Name),
 	)
@@ -267,6 +261,16 @@ func (m *TenantManager) rollback(ctx context.Context, tenantName string, deleteT
 	}
 }
 
+// BreakGlassUsername returns the default username for a tenant's break-glass account.
+func BreakGlassUsername(tenant string) string {
+	return tenant + "-osac-break-glass"
+}
+
+// BreakGlassEmail returns the default email for a tenant's break-glass account.
+func BreakGlassEmail(tenant string) string {
+	return fmt.Sprintf("break-glass@%s.osac.local", tenant)
+}
+
 // createBreakGlassAccount creates the break-glass account for a tenant.
 // Returns the break-glass credentials and error.
 // The break-glass account is a built-in OSAC user with limited privileges (idp-manager role)
@@ -275,12 +279,12 @@ func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *Ten
 	// Set defaults if not provided
 	username := config.BreakGlassUsername
 	if username == "" {
-		username = fmt.Sprintf("%s-osac-break-glass", config.Name)
+		username = BreakGlassUsername(config.Name)
 	}
 
 	email := config.BreakGlassEmail
 	if email == "" {
-		email = fmt.Sprintf("break-glass@%s.osac.local", config.Name)
+		email = BreakGlassEmail(config.Name)
 	}
 	pw := config.BreakGlassPassword
 	if pw == "" {
@@ -326,25 +330,6 @@ func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *Ten
 	)
 
 	return credentials, nil
-}
-
-// assignIdpManagerPermissions assigns limited IdP manager permissions to a user.
-// This grants the user permissions to manage user roles and identity providers but not
-// critical realm settings.
-func (m *TenantManager) assignIdpManagerPermissions(ctx context.Context, userID string) error {
-	m.logger.InfoContext(ctx, "Assigning IdP manager permissions to user",
-		slog.String("user_id", userID),
-	)
-
-	err := m.client.AssignIdpManagerPermissions(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("failed to assign IdP manager permissions: %w", err)
-	}
-
-	m.logger.InfoContext(ctx, "IdP manager permissions assigned",
-		slog.String("user_id", userID),
-	)
-	return nil
 }
 
 // DeleteTenant deletes a tenant from the IdP and all of its resources.

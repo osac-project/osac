@@ -2,6 +2,7 @@ import { Divider, PageSection, Stack, StackItem, Title } from '@patternfly/react
 
 import type { Cluster } from '@osac/types';
 
+import ClusterAddOnOperatorsCard from './ClusterAddOnOperatorsCard';
 import { ClusterConfigurationCard } from './ClusterConfigurationCard';
 import ClusterDetailsSummary from './ClusterDetailsSummary';
 import ClusterLifecycleSection from './ClusterLifecycleSection';
@@ -43,6 +44,12 @@ const ClusterDetailsSections = ({ cluster }: ClusterDetailsSectionsProps) => {
                 <ClusterNetworkingCard cluster={cluster} />
               </StackItem>
             </Stack>
+          </StackItem>
+          <StackItem>
+            <Divider />
+          </StackItem>
+          <StackItem>
+            <ClusterAddOnOperatorsCard cluster={cluster} />
           </StackItem>
           <StackItem>
             <Divider />

@@ -24,242 +24,156 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc"
-	grpccodes "google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Role binding authorization", func() {
-	It("grants system-wide tenant listing while a tenant admin is in admins", func(ctx context.Context) {
-		const roleName = "tenant-admin"
-		username := fmt.Sprintf("role-binding-auth-%s", uuid.New()[24:32])
-
-		rolesClient := privatev1.NewRolesClient(tool.InternalView().AdminConn())
-		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
-		roleBindingClient := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
-
-		roleResponse, err := rolesClient.List(ctx, privatev1.RolesListRequest_builder{
-			Filter: new("this.metadata.name == 'tenant-admin'"),
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(roleResponse.GetItems()).To(HaveLen(1))
-		tenantAdminRoleID := roleResponse.GetItems()[0].GetId()
-		Expect(tenantAdminRoleID).ToNot(BeEmpty())
-
-		keycloakRoleCode, _, err := tool.KeycloakAdminRequest(
-			ctx, http.MethodGet, "/roles/tenant-admin", nil,
-		)
-		Expect(err).ToNot(HaveOccurred())
-		if keycloakRoleCode == http.StatusNotFound {
-			keycloakRoleCode, _, err = tool.KeycloakAdminRequest(
-				ctx, http.MethodPost, "/roles", map[string]any{"name": roleName},
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(keycloakRoleCode).To(Equal(http.StatusCreated))
-			DeferCleanup(func(cleanupCtx context.Context) {
-				code, _, cleanupErr := tool.KeycloakAdminRequest(
-					cleanupCtx, http.MethodDelete, "/roles/tenant-admin", nil,
-				)
-				Expect(cleanupErr).ToNot(HaveOccurred())
-				Expect(code).To(Equal(http.StatusNoContent))
-			})
-			keycloakRoleCode, _, err = tool.KeycloakAdminRequest(
-				ctx, http.MethodGet, "/roles/tenant-admin", nil,
-			)
-			Expect(err).ToNot(HaveOccurred())
-		}
-		Expect(keycloakRoleCode).To(Equal(http.StatusOK))
-
-		groupsCode, groupsBody, err := tool.KeycloakAdminRequest(
-			ctx, http.MethodGet, "/groups?search=admins", nil,
-		)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(groupsCode).To(Equal(http.StatusOK))
-		var groups []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Path string `json:"path"`
-		}
-		Expect(json.Unmarshal(groupsBody, &groups)).To(Succeed())
-		var adminsGroupID string
-		for _, group := range groups {
-			if group.Name == "admins" && (group.Path == "" || group.Path == "/admins") {
-				adminsGroupID = group.ID
-				break
+var _ = Describe("Role binding authorization", Label("area:core"), func() {
+	It("provisions an ordinary User on first login without a binding", func(ctx context.Context) {
+		username := "unbound-" + uuid.New()[24:]
+		createFirstLoginIdentity(ctx, username)
+		Expect(tool.ensureUserInOrg(ctx, username, usersGroup)).To(Succeed())
+		users := privatev1.NewUsersClient(tool.InternalView().AdminConn())
+		filter := fmt.Sprintf("this.spec.username == %q && this.metadata.tenant == %q", username, usersGroup)
+		page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetItems()).To(BeEmpty())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			page, err := users.List(cleanupCtx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			if len(page.GetItems()) == 0 {
+				return
 			}
-		}
-		Expect(adminsGroupID).ToNot(BeEmpty(), "Keycloak realm must contain the admins group")
+			Expect(page.GetItems()).To(HaveLen(1))
+			id := page.GetItems()[0].GetId()
+			_, err = users.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: id}.Build())
+			if status.Code(err) == codes.NotFound {
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() codes.Code {
+				ctx, cancel := context.WithTimeout(cleanupCtx, userCleanupRPCTimeout)
+				defer cancel()
+				_, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: id}.Build())
+				return status.Code(err)
+			}, time.Minute, time.Second).Should(Equal(codes.NotFound))
+		}, NodeTimeout(time.Minute+2*userCleanupRPCTimeout))
 
-		userMetadata := privatev1.Metadata_builder{
-			Name:   username,
-			Tenant: usersGroup,
-		}.Build()
-		userID, createdKeycloakUserID := createRoleBindingTestUser(ctx, usersClient, username, userMetadata)
-		keycloakUserID, err := tool.keycloakEnsureUserReady(ctx, username)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(keycloakUserID).To(Equal(createdKeycloakUserID))
+		conn, err := tool.MakeUserConnection(ctx, username, usersPassword)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		_, err = publicv1.NewClustersClient(conn).List(ctx, &publicv1.ClustersListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		page, err = users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetItems()).To(HaveLen(1))
+	})
+
+	It("applies a custom API grant without projection and revokes it with the same token", func(ctx context.Context) {
+		admin := tool.InternalView().AdminConn()
+		username := "role-binding-auth-" + uuid.New()[24:]
+		userID, keycloakID := createRoleBindingTestUser(ctx, privatev1.NewUsersClient(admin), username,
+			privatev1.Metadata_builder{Name: username, Tenant: usersGroup}.Build())
 		Expect(tool.ensureUserInOrg(ctx, username, usersGroup)).To(Succeed())
 
-		realmRoleMappingPresent := func() bool {
-			code, body, err := tool.KeycloakAdminRequest(
-				ctx, http.MethodGet, fmt.Sprintf("/users/%s/role-mappings/realm", keycloakUserID), nil,
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(code).To(Equal(http.StatusOK))
-			var roleMappings []map[string]any
-			Expect(json.Unmarshal(body, &roleMappings)).To(Succeed())
-			for _, mapping := range roleMappings {
-				if mapping["name"] == roleName {
-					return true
-				}
-			}
-			return false
-		}
-		adminsGroupMembershipPresent := func() bool {
-			code, body, err := tool.KeycloakAdminRequest(
-				ctx, http.MethodGet, fmt.Sprintf("/users/%s/groups", keycloakUserID), nil,
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(code).To(Equal(http.StatusOK))
-			var userGroups []struct {
-				ID string `json:"id"`
-			}
-			Expect(json.Unmarshal(body, &userGroups)).To(Succeed())
-			for _, group := range userGroups {
-				if group.ID == adminsGroupID {
-					return true
-				}
-			}
-			return false
-		}
-		Expect(adminsGroupMembershipPresent()).To(BeFalse())
+		// A direct Keycloak grant must never authorize the API on its own.
+		assignKeycloakRealmRole(ctx, keycloakID, getOrCreateKeycloakTenantAdminRole(ctx))
+		source, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readerTokenRoles(ctx, source)).To(ContainElement("tenant-admin"))
+		token, err := source.Token(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		fixed, err := auth.NewStaticTokenSource().SetLogger(tool.logger).SetToken(token).Build()
+		Expect(err).NotTo(HaveOccurred())
+		conn, err := tool.makeGrpcConn(externalServiceAddr, fixed)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
 
-		// A new token source for each phase forces a fresh login after role or
-		// group changes; an existing token keeps its old authorization claims.
-		newInternalUserConnection := func() *grpc.ClientConn {
-			tokenSource, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
-			Expect(err).ToNot(HaveOccurred())
-			connection, err := tool.makeGrpcConn(internalServiceAddr, tokenSource)
-			Expect(err).ToNot(HaveOccurred())
-			DeferCleanup(func() {
-				Expect(connection.Close()).To(Succeed())
-			})
-			return connection
-		}
-		expectTenantListDenied := func(connection *grpc.ClientConn) {
-			_, err := privatev1.NewTenantsClient(connection).List(ctx, privatev1.TenantsListRequest_builder{}.Build())
-			Expect(err).To(HaveOccurred())
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
-		}
-
-		bindingResponse, err := roleBindingClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
-			Object: privatev1.RoleBinding_builder{
-				Metadata: privatev1.Metadata_builder{
-					Name:   fmt.Sprintf("tenant-admin-%s", uuid.New()[24:32]),
-					Tenant: usersGroup,
+		check := func(expected bool) {
+			_, err := publicv1.NewUsersClient(conn).List(ctx, publicv1.UsersListRequest_builder{}.Build())
+			code := codes.PermissionDenied
+			if expected {
+				code = codes.OK
+			}
+			Expect(status.Code(err)).To(Equal(code))
+			review, err := publicv1.NewSelfSubjectAccessReviewsClient(conn).Create(ctx, publicv1.SelfSubjectAccessReviewsCreateRequest_builder{
+				Object: publicv1.SelfSubjectAccessReview_builder{
+					Metadata: publicv1.Metadata_builder{Name: "users-list-review", Tenant: usersGroup}.Build(),
+					Spec:     publicv1.SelfSubjectAccessReviewSpec_builder{Service: publicv1.Users_ServiceDesc.ServiceName, Method: "List"}.Build(),
 				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(review.GetObject().GetStatus().GetAllowed()).To(Equal(expected))
+		}
+		check(false)
+		roleName := "custom-" + username
+		roles := privatev1.NewRolesClient(admin)
+		role, err := roles.Create(ctx, privatev1.RolesCreateRequest_builder{Object: privatev1.Role_builder{
+			Metadata: privatev1.Metadata_builder{Name: roleName, Tenant: usersGroup}.Build(),
+			Spec: privatev1.RoleSpec_builder{Permissions: []*privatev1.PermissionRule{
+				privatev1.PermissionRule_builder{Service: "osac.public.users", Methods: []string{"list"}}.Build(),
+				privatev1.PermissionRule_builder{Service: "osac.public.selfsubjectaccessreviews", Methods: []string{"create"}}.Build(),
+			}}.Build(),
+		}.Build()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) {
+			_, err := roles.Delete(ctx, privatev1.RolesDeleteRequest_builder{Id: role.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+		binding, err := privatev1.NewRoleBindingsClient(admin).Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+			Object: privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{Name: username, Tenant: usersGroup}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role: privatev1.RoleReference_builder{Id: tenantAdminRoleID}.Build(),
-					Users: []*privatev1.UserReference{
-						privatev1.UserReference_builder{Id: userID}.Build(),
-					},
+					Role:  privatev1.RoleReference_builder{Id: role.GetObject().GetId()}.Build(),
+					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		bindingID := bindingResponse.GetObject().GetId()
-		bindingDeleted := false
-		deleteRoleBinding := func(requestCtx context.Context) {
-			if bindingID == "" || bindingDeleted {
-				return
-			}
-			_, err := roleBindingClient.Delete(requestCtx, privatev1.RoleBindingsDeleteRequest_builder{
-				Id: bindingID,
-			}.Build())
-			if err != nil {
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
-			}
-			Eventually(func(g Gomega) {
-				_, getErr := roleBindingClient.Get(requestCtx, privatev1.RoleBindingsGetRequest_builder{
-					Id: bindingID,
-				}.Build())
-				g.Expect(getErr).To(HaveOccurred())
-				g.Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
-			}, time.Minute, time.Second).Should(Succeed())
-			bindingDeleted = true
-		}
-		DeferCleanup(deleteRoleBinding)
+		id := binding.GetObject().GetId()
+		Expect(err).NotTo(HaveOccurred())
+		bindings := privatev1.NewRoleBindingsClient(admin)
+		DeferCleanup(func(ctx context.Context) {
+			_, err := bindings.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+			Expect(status.Code(err)).To(BeElementOf(codes.OK, codes.NotFound))
+			Eventually(func() codes.Code {
+				_, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: id}.Build())
+				return status.Code(err)
+			}, time.Minute, time.Second).Should(Equal(codes.NotFound))
+		})
+		check(true)
+		_, err = bindings.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		check(false)
+	})
 
-		Eventually(func(g Gomega) {
-			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{
-				Id: bindingID,
-			}.Build())
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(binding.GetObject().GetStatus().GetState()).To(
-				Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY),
-			)
-		}, time.Minute, time.Second).Should(Succeed())
-		Eventually(realmRoleMappingPresent, time.Minute, time.Second).Should(BeTrue())
-
-		By("Tenant-admin alone cannot list every tenant")
-		expectTenantListDenied(newInternalUserConnection())
-
-		groupMembershipAdded := false
-		removeAdminsMembership := func(requestCtx context.Context) {
-			if !groupMembershipAdded {
-				return
-			}
-			code, _, err := tool.KeycloakAdminRequest(
-				requestCtx, http.MethodDelete,
-				fmt.Sprintf("/users/%s/groups/%s", keycloakUserID, adminsGroupID), nil,
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(code).To(Equal(http.StatusNoContent))
-			groupMembershipAdded = false
-		}
-		DeferCleanup(removeAdminsMembership)
-
-		By("Adding the user to Keycloak's admins group")
-		code, _, err := tool.KeycloakAdminRequest(
-			ctx, http.MethodPut,
-			fmt.Sprintf("/users/%s/groups/%s", keycloakUserID, adminsGroupID), nil,
-		)
-		Expect(err).ToNot(HaveOccurred())
+	It("does not grant provider access when an existing system User joins the admins group", func(ctx context.Context) {
+		username := "group-auth-" + uuid.New()[24:]
+		admin := tool.InternalView().AdminConn()
+		_, keycloakID := createRoleBindingTestUser(ctx, privatev1.NewUsersClient(admin), username,
+			privatev1.Metadata_builder{Name: username, Tenant: auth.SystemTenant}.Build())
+		Expect(tool.ensureUserInOrg(ctx, username, usersGroup)).To(Succeed())
+		groupCode, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/groups?search=admins&exact=true", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(groupCode).To(Equal(http.StatusOK))
+		var groups []struct{ ID string }
+		Expect(json.Unmarshal(body, &groups)).To(Succeed())
+		Expect(groups).To(HaveLen(1))
+		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPut, "/users/"+keycloakID+"/groups/"+groups[0].ID, nil)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(code).To(Equal(http.StatusNoContent))
-		groupMembershipAdded = true
-		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeTrue())
-
-		By("A fresh login with both grants can list every tenant")
-		groupAdminConnection := newInternalUserConnection()
-		groupTenantResponse, err := privatev1.NewTenantsClient(groupAdminConnection).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
-		)
-		Expect(err).ToNot(HaveOccurred())
-		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
-			ctx, privatev1.TenantsListRequest_builder{}.Build(),
-		)
-		Expect(err).ToNot(HaveOccurred())
-		platformTenantIDs := make([]string, 0, len(platformTenantResponse.GetItems()))
-		for _, tenant := range platformTenantResponse.GetItems() {
-			platformTenantIDs = append(platformTenantIDs, tenant.GetId())
-		}
-		groupTenantIDs := make([]string, 0, len(groupTenantResponse.GetItems()))
-		for _, tenant := range groupTenantResponse.GetItems() {
-			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
-		}
-		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
-
-		By("Removing both grants")
-		deleteRoleBinding(ctx)
-		Eventually(realmRoleMappingPresent, time.Minute, time.Second).Should(BeFalse())
-		removeAdminsMembership(ctx)
-		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeFalse())
-
-		By("A fresh login after both grants are removed is denied")
-		expectTenantListDenied(newInternalUserConnection())
+		source, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
+		Expect(err).NotTo(HaveOccurred())
+		conn, err := tool.makeGrpcConn(internalServiceAddr, source)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		_, err = privatev1.NewTenantsClient(conn).List(ctx, privatev1.TenantsListRequest_builder{}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 	})
 })

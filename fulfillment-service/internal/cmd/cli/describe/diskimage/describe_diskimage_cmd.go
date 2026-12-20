@@ -68,7 +68,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewDiskImagesClient(conn)
 
-	matched, err := lookup.Find(ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
+	matched, err := lookup.FindScoped(ctx, ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
 		resp, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -98,6 +98,9 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		fmt.Fprintf(writer, "Source Type:\t%s\n", sourceType)
 
 		fmt.Fprintf(writer, "Source Ref:\t%s\n", spec.GetSourceRef())
+		if spec.HasSha256Digest() {
+			fmt.Fprintf(writer, "SHA-256 Digest:\t%s\n", spec.GetSha256Digest())
+		}
 
 		guestOsFamily := strings.TrimPrefix(spec.GetGuestOsFamily().String(), "GUEST_OS_FAMILY_")
 		fmt.Fprintf(writer, "Guest OS Family:\t%s\n", guestOsFamily)
@@ -108,8 +111,24 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		}
 		fmt.Fprintf(writer, "Architecture:\t%s\n", strings.Join(archStrings, ", "))
 
+		minimum := "unset"
+		if spec.HasMinimumBootVolumeSizeGib() {
+			minimum = fmt.Sprintf("%d GiB", spec.GetMinimumBootVolumeSizeGib())
+		}
+		fmt.Fprintf(writer, "Minimum Boot Volume Size:\t%s\n", minimum)
+
 		lifecycle := strings.TrimPrefix(spec.GetLifecycle().String(), "DISK_IMAGE_LIFECYCLE_")
 		fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle)
+
+		secureBoot := "not declared (incompatible)"
+		if spec.HasUefiSecureBootCompatible() {
+			if spec.GetUefiSecureBootCompatible() {
+				secureBoot = "compatible"
+			} else {
+				secureBoot = "incompatible"
+			}
+		}
+		fmt.Fprintf(writer, "UEFI Secure Boot:\t%s\n", secureBoot)
 
 		if dep := spec.GetDeprecation(); dep != nil {
 			hasContent := dep.GetDeprecationTimestamp() != nil ||
@@ -133,8 +152,9 @@ const shortHelp = `Describe a disk image`
 const longHelp = `
 Describe a disk image.
 
-Displays detailed information about a disk image, including its source reference, guest OS family,
-architecture, lifecycle state, and deprecation details if applicable.
+Displays detailed information about a disk image, including its source reference, SHA-256 digest,
+guest OS family, architecture, minimum boot-volume size, lifecycle state, UEFI Secure Boot
+compatibility, and deprecation details when available.
 
 To describe a disk image by name:
 

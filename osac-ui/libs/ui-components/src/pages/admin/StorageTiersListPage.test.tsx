@@ -84,7 +84,6 @@ describe('StorageTiersListPage', () => {
     });
     expect(screen.getByText('Fast NVMe')).toBeInTheDocument();
     expect(screen.getByText('NFS')).toBeInTheDocument();
-    expect(screen.getByText('2 storage tiers')).toBeInTheDocument();
   });
 
   it('renders comma-separated backend names for a tier with multiple backend associations, falling back to the raw id when a backend cannot be resolved', async () => {
@@ -206,9 +205,6 @@ describe('StorageTiersListPage', () => {
       routerEntries: ['/admin/infrastructure/storage/tiers?search=fast'],
       transportOverrides: {
         onStorageTierList: (request) => {
-          if (request.limit === 0) {
-            return { items: [], size: 0, total: defaultTiers.length };
-          }
           if (request.filter?.includes('fast')) {
             return { items: [singleBackendTier], size: 1, total: 1 };
           }
@@ -219,9 +215,7 @@ describe('StorageTiersListPage', () => {
       },
     });
 
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'fast' })).toBeInTheDocument();
-    });
+    await screen.findByRole('link', { name: 'fast' });
 
     await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
 

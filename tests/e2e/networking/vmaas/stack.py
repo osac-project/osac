@@ -217,10 +217,11 @@ def traffic_kind_for_guest(vm_namespace: str, vm_name: str, identity_file: str) 
     return refine
 
 
-def register_guest_snapshot(name: str, instances: list[dict[str, str]], identity_file: str) -> None:
-    """Add the guests in `instances` to the failure snapshot; the list is read at failure time."""
+def register_guest_snapshot(name: str, instances: list[dict[str, str]], identity_file: str | None) -> None:
+    """Register KubeVirt snapshots and guest snapshots when SSH credentials are available."""
 
     def runner_for(vm: dict[str, str]) -> Callable[[str, int], tuple[str, int]]:
+        assert identity_file is not None
         return lambda command, timeout: guest_ssh.ssh_guest_unchecked(
             vm_namespace=vm["vm_namespace"],
             vm_name=vm["cr"],
@@ -232,7 +233,10 @@ def register_guest_snapshot(name: str, instances: list[dict[str, str]], identity
     def guests() -> list[tuple[str, Callable[[str, int], tuple[str, int]]]]:
         return [(vm["name"], runner_for(vm)) for vm in list(instances) if vm.get("vm_namespace") and vm.get("cr")]
 
-    failure_snapshot.SOURCES.register(name, failure_snapshot.guest_source(guests), kinds=failure_snapshot.GUEST_KINDS)
+    if identity_file is not None:
+        failure_snapshot.SOURCES.register(
+            name, failure_snapshot.guest_source(guests), kinds=failure_snapshot.GUEST_KINDS
+        )
     failure_snapshot.SOURCES.register(f"{name}-kubevirt", kubevirt_source(instances))
 
 
@@ -509,11 +513,11 @@ def route_uses_default(route_get: str, default_route: str) -> bool:
 
 
 def assert_pool_routed(pool_cidr: str) -> None:
-    """Fail unless the pytest host has a specific route for the pool, not just its default route."""
+    """Fail unless the runner has a specific route for the pool, not just its default route."""
     first_host = str(next(ipaddress.ip_network(pool_cidr, strict=False).hosts()))
     message = (
-        f"pytest host has no route for ExternalIP pool {pool_cidr}; run pytest on the lab host "
-        "or set OSAC_EXTERNAL_IP_POOL_CIDR to a routed range"
+        f"the runner has no specific route for ExternalIP pool {pool_cidr}; configure a route "
+        "from the direct lab host or conformance container, or set OSAC_EXTERNAL_IP_POOL_CIDR to a routed range"
     )
     outputs: list[str] = []
     for command in (["ip", "-o", "route", "get", first_host], ["ip", "-o", "route", "show", "default"]):
@@ -524,6 +528,8 @@ def assert_pool_routed(pool_cidr: str) -> None:
         if result.returncode != 0:
             pytest.fail(f"{message} (`{' '.join(command)}` exited {result.returncode}: {result.stderr.strip()})")
         outputs.append(result.stdout)
+    if not outputs[0].strip():
+        pytest.fail(message)
     if route_uses_default(outputs[0], outputs[1]):
         pytest.fail(message)
 

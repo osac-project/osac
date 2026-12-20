@@ -21,10 +21,13 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
 
@@ -32,7 +35,13 @@ const (
 	TenantAuthMountPath  = "jwt"
 	ServiceAuthRole      = "service-access"
 	TenantKVAccessPolicy = "tenant-kv-access"
+
+	namespaceCleanupPollInterval = 250 * time.Millisecond
+	namespaceCleanupPollTimeout  = 2 * time.Second
 )
+
+// ErrNamespaceCleanupPending indicates that the polling deadline elapsed before removal was confirmed.
+var ErrNamespaceCleanupPending = errors.New("vault namespace cleanup is still pending")
 
 // LifecycleClient manages tenant namespace lifecycle in a Vault-compatible secret store.
 // Implementations handle creating and configuring per-tenant namespaces with KV v2
@@ -44,8 +53,8 @@ type LifecycleClient interface {
 	// Each step is idempotent — "already exists" errors are tolerated.
 	EnsureTenantNamespace(ctx context.Context, tenantName string) error
 
-	// DeleteTenantNamespace deletes a tenant namespace and all resources within it.
-	// Deletion is idempotent — "not found" errors are tolerated.
+	// DeleteTenantNamespace requests deletion and returns success when the tenant namespace no longer exists.
+	// The operation is idempotent. An error wrapping ErrNamespaceCleanupPending means another check is needed.
 	DeleteTenantNamespace(ctx context.Context, tenantName string) error
 }
 
@@ -58,7 +67,7 @@ type VaultLifecycleClientBuilder struct {
 	transitMountPath  string
 	keycloakIssuerURL string
 	keycloakAudience  string
-	serviceClientID   string
+	serviceClientID   oauth.ClientID
 	caPool            *trust.CertPool
 	caPEM             string
 }
@@ -72,7 +81,7 @@ type VaultLifecycleClient struct {
 	transitMountPath  string
 	keycloakIssuerURL string
 	keycloakAudience  string
-	serviceClientID   string
+	serviceClientID   oauth.ClientID
 	caPEM             string
 }
 
@@ -130,7 +139,12 @@ func (b *VaultLifecycleClientBuilder) SetCaPool(value *trust.CertPool) *VaultLif
 }
 
 func (b *VaultLifecycleClientBuilder) SetServiceClientID(value string) *VaultLifecycleClientBuilder {
-	b.serviceClientID = value
+	b.serviceClientID.Value = value
+	return b
+}
+
+func (b *VaultLifecycleClientBuilder) SetServiceClientIDFile(path string) *VaultLifecycleClientBuilder {
+	b.serviceClientID.File = path
 	return b
 }
 
@@ -160,8 +174,7 @@ func (b *VaultLifecycleClientBuilder) Build() (result *VaultLifecycleClient, err
 		err = errors.New("keycloak issuer URL is mandatory")
 		return
 	}
-	if b.serviceClientID == "" {
-		err = errors.New("service client ID is mandatory")
+	if err = b.serviceClientID.Validate("service client ID"); err != nil {
 		return
 	}
 	if err = validatePathComponent(b.kvMountPath, "KV mount path"); err != nil {
@@ -215,6 +228,11 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 		return err
 	}
 
+	serviceID, err := c.serviceClientID.Resolve()
+	if err != nil {
+		return fmt.Errorf("resolve client ID for tenant Vault role: %w", err)
+	}
+
 	parentClient, err := c.parentClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
@@ -245,9 +263,15 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 	if err := c.createPolicy(ctx, tenantClient, tenantName); err != nil {
 		return err
 	}
-	if err := c.createRole(ctx, tenantClient, tenantName); err != nil {
+	if err := c.createRole(ctx, tenantClient, tenantName, serviceID); err != nil {
 		return err
 	}
+	// The identifier is not a secret, and recording it shows which identity a
+	// re-bind picked up.
+	c.logger.DebugContext(ctx, "Tenant Vault role bound to client ID",
+		slog.String("tenant", tenantName),
+		slog.String("client_id", serviceID),
+	)
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace provisioned",
 		slog.String("tenant", tenantName),
@@ -266,10 +290,31 @@ func (c *VaultLifecycleClient) DeleteTenantNamespace(ctx context.Context, tenant
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
 	}
 
-	_, err = parentClient.Logical().DeleteWithContext(ctx,
-		fmt.Sprintf("sys/namespaces/%s", tenantName))
+	logical := parentClient.Logical()
+	namespacePath := "sys/namespaces/" + tenantName
+	_, err = logical.DeleteWithContext(ctx, namespacePath)
 	if err != nil && !isNotFoundError(err) {
 		return fmt.Errorf("failed to delete namespace %q: %w", tenantName, err)
+	}
+
+	// OpenBao can acknowledge DELETE while namespace cleanup is still running.
+	pollCtx, cancel := context.WithTimeoutCause(ctx, namespaceCleanupPollTimeout, ErrNamespaceCleanupPending)
+	defer cancel()
+	err = wait.PollUntilContextCancel(pollCtx, namespaceCleanupPollInterval, true,
+		func(ctx context.Context) (bool, error) {
+			response, err := logical.ReadRawWithContext(ctx, namespacePath)
+			remaining, err := logical.ParseRawResponseAndCloseBody(response, err)
+			if err != nil {
+				return false, err
+			}
+			return response.StatusCode == http.StatusNotFound && remaining == nil, nil
+		},
+	)
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(pollCtx), ErrNamespaceCleanupPending) {
+		return fmt.Errorf("namespace %q: %w", tenantName, ErrNamespaceCleanupPending)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to verify deletion of namespace %q: %w", tenantName, err)
 	}
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace deleted",
@@ -383,13 +428,13 @@ path "%s/metadata/*" {
 }
 
 func (c *VaultLifecycleClient) createRole(ctx context.Context, client *vaultapi.Client,
-	tenantName string) error {
+	tenantName, serviceID string) error {
 	_, err := client.Logical().WriteWithContext(ctx,
 		fmt.Sprintf("auth/%s/role/%s", TenantAuthMountPath, ServiceAuthRole), map[string]any{
 			"role_type":       "jwt",
 			"bound_audiences": []string{c.keycloakAudience},
 			"bound_claims": map[string]any{
-				"azp": []string{c.serviceClientID},
+				"azp": []string{serviceID},
 			},
 			"user_claim": "azp",
 			"policies":   []string{TenantKVAccessPolicy},

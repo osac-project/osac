@@ -20,6 +20,10 @@ const (
 type PowerStatus struct {
 	State           PowerState
 	IsTransitioning bool
+	// PendingChange reports an accepted provider-side power change that is
+	// not yet reflected in the observed state. Nil when the backend cannot
+	// report queued work; the observation alone is then the signal.
+	PendingChange *bool
 }
 
 type Config struct {

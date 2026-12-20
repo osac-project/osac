@@ -61,7 +61,7 @@ func init() {
 type nicoPowerAPI interface {
 	GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*nico.Machine, error)
 	MachinePowerControl(ctx context.Context, providerOrg, machineID, action string) error
-	GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error)
+	GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (*nico.TrayPower, error)
 	GetInstance(ctx context.Context, tenantOrg, instanceID string) (*nico.Instance, error)
 	TriggerInstanceReboot(ctx context.Context, tenantOrg, instanceID string) error
 }
@@ -125,7 +125,8 @@ func (c *NICoManagementClient) Capabilities() ProviderCapabilities {
 	return ProviderCapabilities{SecureBoot: SecureBootSupportUnsupported}
 }
 
-// GetPowerState returns the observed power state from the tray hardware.
+// GetPowerState returns the observed power state from the tray hardware and
+// whether the provider still has a power change pending for the Machine.
 func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string) (*PowerStatus, error) {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {
@@ -137,22 +138,49 @@ func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string)
 	if machine.ProviderOrg == "" {
 		return nil, fmt.Errorf("%w: machine %s has no infrastructure provider org", ErrPowerUnconfirmed, hostID)
 	}
-	state, err := c.api.GetTrayPower(ctx, machine.ProviderOrg, *machine.ControllerMachineID, machine.SiteID)
+	tray, err := c.api.GetTrayPower(ctx, machine.ProviderOrg, *machine.ControllerMachineID, machine.SiteID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPowerUnconfirmed, err)
 	}
-	switch state {
+	var state PowerState
+	var transitioning bool
+	switch tray.State {
 	case nico.TrayPowerStateOn:
-		return &PowerStatus{State: PowerOn}, nil
+		state = PowerOn
 	case nico.TrayPowerStateOff:
-		return &PowerStatus{State: PowerOff}, nil
+		state = PowerOff
 	case nico.TrayPowerStatePoweringOn:
-		return &PowerStatus{State: PowerOn, IsTransitioning: true}, nil
+		state, transitioning = PowerOn, true
 	case nico.TrayPowerStatePoweringOff:
-		return &PowerStatus{State: PowerOff, IsTransitioning: true}, nil
+		state, transitioning = PowerOff, true
 	default:
-		return nil, fmt.Errorf("%w: tray reported unknown state %q", ErrPowerUnconfirmed, state)
+		return nil, fmt.Errorf("%w: tray reported unknown state %q", ErrPowerUnconfirmed, tray.State)
 	}
+	pending := policyPending(tray, state)
+	return &PowerStatus{State: state, IsTransitioning: transitioning, PendingChange: &pending}, nil
+}
+
+// policyPending reports whether NICo still has an accepted power change it
+// can apply to the Machine. The machine power endpoint only acknowledges a
+// command, and the tray endpoint returns the observation and the stored
+// policy as independent sections that can describe different instants, so a
+// readable On/Off policy that disagrees with the settled observation is
+// still pending. The policy state is set only when the status is Available,
+// so it is read first; a policy without a representable state stays pending
+// — release waits rather than assuming the change drained — except for
+// non-compute resources, which cannot queue changes.
+func policyPending(tray *nico.TrayPower, observed PowerState) bool {
+	switch tray.DesiredState {
+	case nico.TrayPowerStateOn:
+		return observed != PowerOn
+	case nico.TrayPowerStateOff:
+		return observed != PowerOff
+	case nico.PowerPolicyStatePowerManagerDisabled:
+		return false
+	}
+	// No representable policy state: non-compute resources cannot queue
+	// changes, anything else is unreadable and stays pending.
+	return tray.DesiredStatus != nico.PowerPolicyStatusNotApplicable
 }
 
 // SetPowerState verifies ownership and requests a Machine power change.

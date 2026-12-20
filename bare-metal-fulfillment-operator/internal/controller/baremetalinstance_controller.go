@@ -760,15 +760,83 @@ func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *
 	return r.updateMetadataPreservingStatus(ctx, bmi)
 }
 
-// clearPendingPower removes the record only when the observed settled state
-// matches the recorded target; a still-in-flight request must keep it.
+// clearPendingPower removes the record only once the request can no longer
+// act: the observation settled on the recorded target with nothing pending
+// behind it (powerReadingSettled). The release flow waits on the record, so
+// clearing it earlier would silently disable that wait.
 func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
 	recorded, present := bmi.Annotations[PendingPowerAnnotation]
-	if !present || powerStatus.IsTransitioning || string(powerStatus.State) != recorded {
+	if !present || string(powerStatus.State) != recorded || !powerReadingSettled(powerStatus) {
 		return nil
 	}
 	delete(bmi.Annotations, PendingPowerAnnotation)
 	return r.updateMetadataPreservingStatus(ctx, bmi)
+}
+
+// powerReadingSettled reports whether a power reading proves the provider has
+// nothing outstanding for the host: the observation is settled and the
+// provider reports no pending change behind it. Backends without a
+// pending-change signal rely on the observation alone.
+func powerReadingSettled(powerStatus *management.PowerStatus) bool {
+	return powerStatus != nil && !powerStatus.IsTransitioning &&
+		(powerStatus.PendingChange == nil || !*powerStatus.PendingChange)
+}
+
+// reconcilePendingPowerRelease holds the deletion finalizers while an
+// outstanding power request can still act on the Machine. The request was
+// recorded (setPendingPower) because a write timed out, and the provider may
+// have accepted it and apply it after a controller restart; the record lives
+// on the CR, so the hold survives restarts.
+func (r *BareMetalInstanceReconciler) reconcilePendingPowerRelease(ctx context.Context, bmi *v1alpha1.BareMetalInstance) (ctrl.Result, bool, error) {
+	log := logf.FromContext(ctx)
+	target, present := bmi.Annotations[PendingPowerAnnotation]
+	if !present {
+		return ctrl.Result{}, true, nil
+	}
+
+	// Recorded before a host was assigned; the request has no Machine to act on.
+	if bmi.Spec.ExternalHostID == "" {
+		log.Info("Clearing outstanding power request: no host is assigned", "target", target)
+		delete(bmi.Annotations, PendingPowerAnnotation)
+		return ctrl.Result{}, true, r.updateMetadataPreservingStatus(ctx, bmi)
+	}
+
+	if !r.outstandingPowerDrained(ctx, bmi, target) {
+		interval := r.ManagementRecheckIntervalDuration
+		if interval <= 0 {
+			interval = DefaultManagementRecheckIntervalDuration
+		}
+		return ctrl.Result{RequeueAfter: interval}, false, nil
+	}
+
+	log.Info("Outstanding power request drained; continuing release",
+		"nodeID", bmi.Spec.ExternalHostID, "target", target)
+	delete(bmi.Annotations, PendingPowerAnnotation)
+	return ctrl.Result{}, true, r.updateMetadataPreservingStatus(ctx, bmi)
+}
+
+// outstandingPowerDrained reports whether the recorded request can no longer
+// act on the Machine, logging why an unconfirmed reading keeps the release
+// waiting.
+func (r *BareMetalInstanceReconciler) outstandingPowerDrained(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target string) bool {
+	log := logf.FromContext(ctx)
+	if r.ManagementClient == nil {
+		log.Error(nil, "Outstanding power request cannot be observed: management client is not configured",
+			"nodeID", bmi.Spec.ExternalHostID, "target", target)
+		return false
+	}
+	powerStatus, err := r.ManagementClient.GetPowerState(ctx, bmi.Spec.ExternalHostID)
+	if err != nil {
+		log.Info("Waiting for a confirmed power reading before release",
+			"nodeID", bmi.Spec.ExternalHostID, "target", target, "reason", err.Error())
+		return false
+	}
+	if !powerReadingSettled(powerStatus) {
+		log.Info("Waiting for the outstanding power request to settle before release",
+			"nodeID", bmi.Spec.ExternalHostID, "target", target)
+		return false
+	}
+	return true
 }
 
 // provisionRetryMessagePrefix is the operator-facing prefix for retryable
@@ -1548,6 +1616,16 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 			if !done {
 				return result, nil
 			}
+		}
+
+		// Hold the claim and deletion finalizers while an outstanding
+		// power request can still act on the Machine.
+		powerResult, powerSettled, err := r.reconcilePendingPowerRelease(ctx, bareMetalInstance)
+		if err != nil {
+			return powerResult, err
+		}
+		if !powerSettled {
+			return powerResult, nil
 		}
 
 		controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)

@@ -625,6 +625,12 @@ def check_nico_inventory() -> None:
         "inventory.yaml",
     )
     assert http_config["options"]["nico"]["url"] == "http://nico.example"
+    # Networking-disabled is the supported NICo install mode.
+    disabled = render("osac", OSAC_CHART, *args, "--set", "global.networking.provisioningEnabled=false")
+    assert embedded_config(disabled, secret_name, "inventory.yaml")["type"] == "nico"
+    management = embedded_config(disabled, "osac-management-config", "management.yaml")
+    assert management["type"] == "nico"
+    assert management["options"]["nico"]["org"] == "osac"
     assert_helm_failure(
         "must start with http:// or https://",
         "osac",

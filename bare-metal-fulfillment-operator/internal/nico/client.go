@@ -439,7 +439,37 @@ const (
 	TrayPowerStateOff         = "Off"
 	TrayPowerStatePoweringOn  = "PoweringOn"
 	TrayPowerStatePoweringOff = "PoweringOff"
+	TrayPowerStateUnknown     = "Unknown"
+
+	// PowerPolicyStatusAvailable marks a readable stored policy; disabled
+	// power management reports Available with the
+	// PowerManagerDisabled state.
+	PowerPolicyStatusAvailable = "Available"
+	// PowerPolicyStatusUnavailable marks a policy or managed target that
+	// could not be found; it does not prove an intentionally absent policy.
+	PowerPolicyStatusUnavailable = "Unavailable"
+	// PowerPolicyStatusNotApplicable marks resources without a compute
+	// policy, such as managed switches and shelves.
+	PowerPolicyStatusNotApplicable = "NotApplicable"
+
+	// PowerPolicyStatePowerManagerDisabled is the stored policy when power
+	// management is disabled; it is a policy, not missing information.
+	PowerPolicyStatePowerManagerDisabled = "PowerManagerDisabled"
 )
+
+// TrayPower is the tray power state as NICo reports it: the live hardware
+// observation and the power manager's stored policy are independent sections
+// that can describe different instants.
+type TrayPower struct {
+	// State is the observed state, one of the TrayPowerState values.
+	State string
+	// DesiredStatus is the stored policy status, one of the
+	// PowerPolicyStatus values.
+	DesiredStatus string
+	// DesiredState is the stored policy when DesiredStatus is Available:
+	// On, Off, or PowerManagerDisabled. Empty otherwise.
+	DesiredState string
+}
 
 // InstanceStatusReady is the NICo instance status for a provisioned Instance.
 const InstanceStatusReady = string(sdk.INSTANCESTATUS_READY)
@@ -477,32 +507,39 @@ func (c *Client) MachinePowerControl(ctx context.Context, providerOrg, machineID
 	return nil
 }
 
-// GetTrayPower returns the observed power state of the tray hosting the
-// Machine's controller hardware, read from the tray power endpoint. The
-// controller machine ID is the tray component ID; the site is required.
-func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error) {
+// GetTrayPower returns the tray power state of the tray hosting the
+// Machine's controller hardware: the live observation and the stored power
+// policy, read from the tray power endpoint. The controller machine ID is
+// the tray component ID; the site is required.
+func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (*TrayPower, error) {
 	if controllerMachineID == "" {
-		return "", errors.New("controller machine id is required")
+		return nil, errors.New("controller machine id is required")
 	}
 	if providerOrg == "" {
-		return "", errors.New("provider org is required")
+		return nil, errors.New("provider org is required")
 	}
 	if siteID == "" {
-		return "", errors.New("site id is required")
+		return nil, errors.New("site id is required")
 	}
 	power, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.TrayPowerState, *http.Response, error) {
 		return c.trayAPI.GetTrayPowerState(ctx, providerOrg, controllerMachineID).SiteId(siteID).Execute()
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	tray := &TrayPower{}
 	if state := power.Actual.State.Get(); state != nil {
-		return *state, nil
+		tray.State = *state
+	} else if readErr := power.Actual.Error.Get(); readErr != nil {
+		return nil, fmt.Errorf("nico tray power read failed: %s", *readErr)
+	} else {
+		return nil, errors.New("nico tray power response reported no state")
 	}
-	if readErr := power.Actual.Error.Get(); readErr != nil {
-		return "", fmt.Errorf("nico tray power read failed: %s", *readErr)
+	tray.DesiredStatus = power.Desired.Status
+	if state := power.Desired.State.Get(); state != nil {
+		tray.DesiredState = *state
 	}
-	return "", errors.New("nico tray power response reported no state")
+	return tray, nil
 }
 
 // GetInstance returns the Instance in the tenant org.

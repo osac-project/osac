@@ -90,6 +90,8 @@ func (m *mockInventoryClient) GetHostLogicalPortMACs(ctx context.Context, invent
 	return map[string]string{}, nil
 }
 
+func boolPtr(b bool) *bool { return &b }
+
 // mockManagementClient implements management.Client for testing
 type mockManagementClient struct {
 	getPowerStateFunc     func(ctx context.Context, hostID string) (*management.PowerStatus, error)
@@ -2073,6 +2075,35 @@ var _ = Describe("BareMetalInstance Controller", func() {
 			})
 		})
 
+		Context("when the observation matches the recorded target", func() {
+			BeforeEach(func() {
+				powerStatus = &management.PowerStatus{State: management.PowerOn}
+				bareMetalInstance.Spec.RunStrategy = v1alpha1.RunStrategyAlways
+				bareMetalInstance.Annotations = map[string]string{PendingPowerAnnotation: string(management.PowerOn)}
+				Expect(k8sClient.Update(ctx, bareMetalInstance)).To(Succeed())
+			})
+
+			DescribeTable("keeps or clears the record per the provider signal",
+				func(pendingChange *bool, wantCleared bool) {
+					powerStatus.PendingChange = pendingChange
+
+					_, err := reconciler.reconcilePower(ctx, bareMetalInstance, powerStatus, log)
+					Expect(err).NotTo(HaveOccurred())
+
+					latest := &v1alpha1.BareMetalInstance{}
+					Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bareMetalInstance), latest)).To(Succeed())
+					if wantCleared {
+						Expect(latest.Annotations).NotTo(HaveKey(PendingPowerAnnotation))
+					} else {
+						Expect(latest.Annotations).To(HaveKey(PendingPowerAnnotation))
+					}
+				},
+				Entry("clears once the provider reports convergence", boolPtr(false), true),
+				Entry("clears for backends without a pending-change signal", nil, true),
+				Entry("preserves while the provider still has a pending change", boolPtr(true), false),
+			)
+		})
+
 		Context("when recording the pending power request fails", func() {
 			BeforeEach(func() {
 				powerStatus = &management.PowerStatus{State: management.PowerOff}
@@ -2434,6 +2465,247 @@ var _ = Describe("BareMetalInstance Controller", func() {
 						Expect(updateCalled).To(BeFalse())
 						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeTrue())
 					})
+				})
+
+				Context("when an outstanding power request is recorded", func() {
+					BeforeEach(func() {
+						bareMetalInstance.Spec.TemplateID = shared.OsacNoopTemplate
+						if bareMetalInstance.Annotations == nil {
+							bareMetalInstance.Annotations = map[string]string{}
+						}
+						bareMetalInstance.Annotations[PendingPowerAnnotation] = string(management.PowerOn)
+					})
+
+					expectHeld := func(result ctrl.Result, err error) {
+						Expect(err).NotTo(HaveOccurred())
+						Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeTrue())
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeTrue())
+						Expect(bareMetalInstance.Annotations).To(HaveKey(PendingPowerAnnotation))
+					}
+
+					It("holds the finalizers while the reading is transitional", func() {
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOn, IsTransitioning: true}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						expectHeld(result, err)
+						Expect(unassignCalled).To(BeFalse())
+					})
+
+					It("holds the finalizers while an accepted change has not converged", func() {
+						// The settled reading is the previous state; NICo still has the
+						// recorded command stored as an unconverged power policy.
+						pending := true
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOn, PendingChange: &pending}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						expectHeld(result, err)
+						Expect(unassignCalled).To(BeFalse())
+					})
+
+					It("preserves a converged-but-pending record through reconciliation and retains the claim on deletion", func() {
+						// The recorded request reached its target, but the provider
+						// accepted another change that has not applied: the record
+						// must survive normal reconciliation so deletion still waits.
+						pending := true
+						bareMetalInstance.Spec.RunStrategy = v1alpha1.RunStrategyAlways
+
+						needsRequeue, err := reconciler.reconcilePower(ctx, bareMetalInstance,
+							&management.PowerStatus{State: management.PowerOn, PendingChange: &pending}, logr.Discard())
+						Expect(err).NotTo(HaveOccurred())
+						Expect(needsRequeue).To(BeFalse())
+						Expect(bareMetalInstance.Annotations).To(HaveKey(PendingPowerAnnotation),
+							"reconciliation must preserve the record while the provider has a pending change")
+
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOn, PendingChange: &pending}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						expectHeld(result, err)
+						Expect(unassignCalled).To(BeFalse())
+					})
+
+					It("holds the finalizers while the reading is unavailable", func() {
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return nil, errors.New("nico power state is not confirmed")
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						expectHeld(result, err)
+						Expect(unassignCalled).To(BeFalse())
+					})
+
+					It("holds the finalizers when no management client is configured", func() {
+						reconciler.ManagementClient = nil
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						expectHeld(result, err)
+					})
+
+					It("releases once a request that outlived a timeout settles", func() {
+						// First pass: the tray still shows the transition the
+						// outstanding request drives. Second pass, as after a
+						// controller restart: the request drained and settled.
+						transitioning := true
+						converged := false
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOn, IsTransitioning: transitioning, PendingChange: &converged}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(_ context.Context, hostID, uid string, _ []string) error {
+							Expect(hostID).To(Equal("host-to-delete"))
+							Expect(uid).To(Equal("bmi-123"))
+							Expect(bareMetalInstance.Annotations).NotTo(HaveKey(PendingPowerAnnotation),
+								"release must observe the settled power before clearing the claim")
+							unassignCalled = true
+							return nil
+						}
+						mockK8sClient.updateFunc = func(_ context.Context, obj client.Object, _ ...client.UpdateOption) error {
+							Expect(obj.(*v1alpha1.BareMetalInstance).Annotations).NotTo(HaveKey(PendingPowerAnnotation))
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+						expectHeld(result, err)
+
+						transitioning = false
+						result, err = reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(result).To(Equal(ctrl.Result{}))
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeFalse())
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeFalse())
+						Expect(unassignCalled).To(BeTrue())
+					})
+
+					It("releases for backends without a pending-change signal", func() {
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOn}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+						mockK8sClient.updateFunc = func(context.Context, client.Object, ...client.UpdateOption) error {
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(result).To(Equal(ctrl.Result{}))
+						Expect(bareMetalInstance.Annotations).NotTo(HaveKey(PendingPowerAnnotation))
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeFalse())
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeFalse())
+						Expect(unassignCalled).To(BeTrue())
+					})
+
+					It("releases a superseded request that settles opposite the recorded target", func() {
+						// The recorded On never reached the provider: the stored policy
+						// still agrees with the observation, so nothing can act later.
+						converged := false
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							return &management.PowerStatus{State: management.PowerOff, PendingChange: &converged}, nil
+						}
+						unassignCalled := false
+						mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+							unassignCalled = true
+							return nil
+						}
+						mockK8sClient.updateFunc = func(_ context.Context, _ client.Object, _ ...client.UpdateOption) error {
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(result).To(Equal(ctrl.Result{}))
+						Expect(bareMetalInstance.Annotations).NotTo(HaveKey(PendingPowerAnnotation))
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeFalse())
+						Expect(unassignCalled).To(BeTrue())
+					})
+
+					It("clears the record without observing power when no host is assigned", func() {
+						bareMetalInstance.Spec.ExternalHostID = ""
+						observed := false
+						mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+							observed = true
+							return &management.PowerStatus{State: management.PowerOn}, nil
+						}
+						updateCalled := false
+						mockK8sClient.updateFunc = func(_ context.Context, obj client.Object, _ ...client.UpdateOption) error {
+							updateCalled = true
+							Expect(obj.(*v1alpha1.BareMetalInstance).Annotations).NotTo(HaveKey(PendingPowerAnnotation))
+							return nil
+						}
+
+						result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(result).To(Equal(ctrl.Result{}))
+						Expect(observed).To(BeFalse())
+						Expect(updateCalled).To(BeTrue())
+						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeFalse())
+					})
+				})
+
+				It("completes release without any power action when networking is not provisioned", func() {
+					bareMetalInstance.Spec.TemplateID = shared.OsacNoopTemplate
+					mockMgmtClient.getPowerStateFunc = func(context.Context, string) (*management.PowerStatus, error) {
+						return &management.PowerStatus{State: management.PowerOn}, nil
+					}
+					setPowerCalls := 0
+					mockMgmtClient.setPowerStateFunc = func(context.Context, string, management.PowerState) error {
+						setPowerCalls++
+						return nil
+					}
+					mockK8sClient.updateFunc = func(context.Context, client.Object, ...client.UpdateOption) error {
+						return nil
+					}
+					unassignCalled := false
+					mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+						unassignCalled = true
+						return nil
+					}
+
+					result, err := reconciler.handleDeletion(ctx, bareMetalInstance)
+
+					Expect(err).NotTo(HaveOccurred())
+					Expect(result).To(Equal(ctrl.Result{}))
+					Expect(setPowerCalls).To(BeZero(), "release must skip the offboard power-off when networking is not provisioned")
+					Expect(unassignCalled).To(BeTrue())
+					Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeFalse())
 				})
 			})
 		})

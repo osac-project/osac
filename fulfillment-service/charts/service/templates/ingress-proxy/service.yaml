@@ -11,6 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 specific language governing permissions and limitations under the License.
 */}}
 
+{{- $egSelector := and (eq .Values.ingress.driver "gatewayapi") (eq .Values.variant "kind") }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -20,11 +21,31 @@ spec:
 {{- if eq .Values.ingress.driver "envoy" }}
   selector:
     app: fulfillment-ingress-proxy
+{{- else if $egSelector }}
+  {{- /* Legacy dials (operator fulfillment client, console-proxy JWKS sync,
+       anything else not yet on the Gateway-Service dial) keep reaching these
+       service names. On kind under the gatewayapi driver the traffic must
+       cross the Envoy Gateway like everything else, so the Service selects
+       the gateway proxy Pods and the ports map to the proxy's HTTPS port:
+       the dial hostname rides along as SNI and matches the gateway's
+       service-name listeners, which terminate TLS and route to the
+       backends. */}}
+  selector:
+    app.kubernetes.io/name: envoy
+    gateway.envoyproxy.io/owning-gateway-name: {{ include "fulfillment-api.gatewayName" . }}
+    gateway.envoyproxy.io/owning-gateway-namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
 {{- end }}
+{{- if $egSelector }}
+  ports:
+  - name: external-api
+    port: 8000
+    targetPort: 10443
+{{- else }}
   ports:
   - name: external-api
     port: 8000
     targetPort: external-api
+{{- end }}
 
 ---
 
@@ -37,11 +58,23 @@ spec:
 {{- if eq .Values.ingress.driver "envoy" }}
   selector:
     app: fulfillment-ingress-proxy
+{{- else if $egSelector }}
+  selector:
+    app.kubernetes.io/name: envoy
+    gateway.envoyproxy.io/owning-gateway-name: {{ include "fulfillment-api.gatewayName" . }}
+    gateway.envoyproxy.io/owning-gateway-namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
 {{- end }}
+{{- if $egSelector }}
+  ports:
+  - name: internal-api
+    port: 8001
+    targetPort: 10443
+{{- else }}
   ports:
   - name: internal-api
     port: 8001
     targetPort: internal-api
+{{- end }}
 
 {{- if eq .Values.ingress.driver "envoy" }}
 ---

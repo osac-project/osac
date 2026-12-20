@@ -323,13 +323,19 @@ tests:
           path: spec.rules[0].backendRefs[0].port
           value: 8090
       - equal:
+          path: spec.rules[1].matches[0].path.value
+          value: /.well-known/jwks.json
+      - equal:
           path: spec.rules[1].backendRefs[0].name
           value: fulfillment-rest-gateway
       - equal:
-          path: spec.rules[1].timeouts.request
+          path: spec.rules[2].backendRefs[0].name
+          value: fulfillment-rest-gateway
+      - equal:
+          path: spec.rules[2].timeouts.request
           value: "300s"
       - equal:
-          path: spec.rules[1].timeouts.backendRequest
+          path: spec.rules[2].timeouts.backendRequest
           value: "300s"
 
   - it: keeps the public and private routes off the Gateway Service hostname
@@ -520,3 +526,25 @@ tests:
       - equal:
           path: spec.hostnames[0]
           value: default-default.envoy-gateway.svc
+
+
+  - it: serves the jwks on the gateway-service route on kind
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/gateway-api/httproute-gateway-service.yaml
+    asserts:
+      - contains:
+          path: spec.rules[1].matches
+          content:
+            path:
+              type: Exact
+              value: /.well-known/jwks.json
+      - equal:
+          path: spec.rules[1].backendRefs[0].name
+          value: fulfillment-rest-gateway

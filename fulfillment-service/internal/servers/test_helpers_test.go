@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega"
@@ -51,6 +52,50 @@ func seedCommittedCatalogFixtures(seed func(context.Context)) {
 		return struct{}{}, nil
 	})
 	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+}
+
+func newVariant(title string, content string) *privatev1.DocumentVariant {
+	return privatev1.DocumentVariant_builder{
+		Title:   title,
+		Content: []byte(content),
+	}.Build()
+}
+
+var documentLanguageTags = []string{
+	"en", "es", "fr", "de", "it", "pt", "ru", "ja",
+	"ko", "zh", "ar", "hi", "nl", "sv", "pl", "tr",
+	"vi", "th", "id", "cs", "el", "he", "hu", "ro",
+	"fi", "da", "no", "uk", "bg", "sk", "sl", "lt",
+}
+
+func newDocumentVariants(
+	tags []string,
+	title string,
+	content string,
+) map[string]*privatev1.DocumentVariant {
+	variants := make(map[string]*privatev1.DocumentVariant, len(tags))
+	for _, tag := range tags {
+		variants[tag] = newVariant(title, content)
+	}
+	return variants
+}
+
+// newExactAggregateVariants returns the fallback and 16 variants that exactly reach the
+// 1,048,576-byte aggregate content limit shared by validation and server tests.
+func newExactAggregateVariants() (map[string]*privatev1.DocumentVariant, string) {
+	fallback := "en"
+	keys := documentLanguageTags[:16]
+	keyBytes := len(strings.Join(keys, ""))
+	variants := make(map[string]*privatev1.DocumentVariant, len(keys))
+	for index, key := range keys {
+		contentSize := maxDocumentVariantBytes
+		if index == len(keys)-1 {
+			contentSize = maxDocumentAggregateBytes -
+				maxDocumentVariantBytes*(len(keys)-1) - keyBytes - len(fallback)
+		}
+		variants[key] = newVariant("", strings.Repeat("a", contentSize))
+	}
+	return variants, fallback
 }
 
 // stubHubClientProvider is a test double for HubClientProvider that returns a fixed client.

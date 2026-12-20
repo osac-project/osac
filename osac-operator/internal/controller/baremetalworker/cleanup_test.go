@@ -149,7 +149,7 @@ var _ = It("uses a UID precondition when deleting an Agent", func() {
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseUnbinding
 	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
-	agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
+	agent := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}, "status": map[string]any{"debugInfo": map[string]any{"state": "known-unbound"}}}}
 	agent.SetGroupVersionKind(agentGVK)
 	agent.SetName("agent")
 	agent.SetNamespace(co.Namespace)
@@ -184,7 +184,7 @@ var _ = It("preserves the retry category for a bound failed worker", func() {
 	w.LastFailureReason = eventReasonAgentRegistrationTimeout
 	past := metav1.NewTime(time.Now().Add(-time.Hour))
 	w.LastFailureTime = &past
-	agent := &unstructured.Unstructured{Object: map[string]interface{}{"status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "installed"}}}}
+	agent := &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"debugInfo": map[string]any{"state": "installed"}}}}
 	agent.SetName("bound")
 	agent.SetUID("bound-uid")
 	Expect(r.requestCleanupAgent(context.Background(), co, &w, agent)).To(Succeed())
@@ -200,7 +200,7 @@ var _ = It("ends the invocation after a teardown mutation", func() {
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	w := co.Status.Workers[0]
 	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
-	agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
+	agent := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}, "status": map[string]any{"debugInfo": map[string]any{"state": "known-unbound"}}}}
 	agent.SetGroupVersionKind(agentGVK)
 	agent.SetName("old-agent")
 	agent.SetNamespace(co.Namespace)
@@ -223,9 +223,9 @@ var _ = DescribeTable("Agent tenant metadata during cleanup",
 		w := co.Status.Workers[0]
 		w.Phase = workerPhaseUnbinding
 		fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
-		agent := &unstructured.Unstructured{Object: map[string]interface{}{
-			"spec":   map[string]interface{}{},
-			"status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}},
+		agent := &unstructured.Unstructured{Object: map[string]any{
+			"spec":   map[string]any{},
+			"status": map[string]any{"debugInfo": map[string]any{"state": "known-unbound"}},
 		}}
 		agent.SetGroupVersionKind(agentGVK)
 		agent.SetNamespace(co.Namespace)
@@ -295,8 +295,8 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 		conflicting.SetNamespace(co.Namespace)
 		conflicting.SetName("different-agent")
 		conflicting.SetUID("different-agent-uid")
-		Expect(unstructured.SetNestedSlice(conflicting.Object, []interface{}{
-			map[string]interface{}{"macAddress": mac},
+		Expect(unstructured.SetNestedSlice(conflicting.Object, []any{
+			map[string]any{"macAddress": mac},
 		}, "status", "inventory", "interfaces")).To(Succeed())
 		Expect(r.Create(ctx, conflicting)).To(Succeed())
 
@@ -328,7 +328,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 			w := co.Status.Workers[0]
 			w.Phase = workerPhaseDeleting
 			fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
-			agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
+			agent := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}, "status": map[string]any{"debugInfo": map[string]any{"state": "known-unbound"}}}}
 			agent.SetGroupVersionKind(agentGVK)
 			agent.SetName("old-agent")
 			agent.SetNamespace(co.Namespace)
@@ -345,7 +345,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 				Expect(unstructured.SetNestedField(agent.Object, "invalid", "status", "inventory", "interfaces")).To(Succeed())
 			case "malformed-lookup-entry":
 				agent.SetLabels(map[string]string{clusterOrderLabel: co.Name})
-				Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{"invalid"}, "status", "inventory", "interfaces")).To(Succeed())
+				Expect(unstructured.SetNestedSlice(agent.Object, []any{"invalid"}, "status", "inventory", "interfaces")).To(Succeed())
 			case "detached":
 				agent.SetFinalizers([]string{"test/hold"})
 			case "malformed":
@@ -471,12 +471,12 @@ var _ = DescribeTable("keeps an unsafe replacement Agent pending",
 )
 
 func replacementAgentFixture(namespace, name, uid, mac string) *unstructured.Unstructured {
-	agent := &unstructured.Unstructured{Object: map[string]interface{}{
-		"spec": map[string]interface{}{},
-		"status": map[string]interface{}{
-			"debugInfo": map[string]interface{}{"state": "known-unbound"},
-			"inventory": map[string]interface{}{"interfaces": []interface{}{
-				map[string]interface{}{"macAddress": mac},
+	agent := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{},
+		"status": map[string]any{
+			"debugInfo": map[string]any{"state": "known-unbound"},
+			"inventory": map[string]any{"interfaces": []any{
+				map[string]any{"macAddress": mac},
 			}},
 		},
 	}}

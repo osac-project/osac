@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -469,9 +470,7 @@ func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, 
 		template = TemplateName(e.cfg.TemplatePrefix, req.Task)
 	}
 	vars := make(map[string]any)
-	for k, v := range req.Vars {
-		vars[k] = v
-	}
+	maps.Copy(vars, req.Vars)
 	vars["task"] = req.Task
 	if req.Manager != v1alpha1.NetworkJobManagerNone {
 		vars["manager"] = ManagerVars(req.ManagerRef, req.Manager)
@@ -567,8 +566,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 	}
 	job, err := e.aap.GetJob(ctx, entry.JobID)
 	if err != nil {
-		var notFound *aap.NotFoundError
-		if errors.As(err, &notFound) {
+		if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 			if e.blocked(obj, req) {
 				entry.State = v1alpha1.NetworkJobStateCancelled
 				entry.LastFailure = nil
@@ -663,8 +661,7 @@ func (e *Engine) cancelNotStarted(ctx context.Context, obj v1alpha1.NetworkTaskO
 // on the next reconcile.
 func (e *Engine) cancelJob(ctx context.Context, jobID string) {
 	if err := e.aap.CancelJob(ctx, jobID); err != nil {
-		var notAllowed *aap.MethodNotAllowedError
-		if !errors.As(err, &notAllowed) {
+		if _, ok := errors.AsType[*aap.MethodNotAllowedError](err); !ok {
 			ctrllog.FromContext(ctx).Error(err, "Failed to cancel an AAP job", "jobID", jobID)
 		}
 	}
@@ -1065,8 +1062,7 @@ func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkT
 	}
 	job, err := e.aap.GetJob(ctx, entry.JobID)
 	if err != nil {
-		var notFound *aap.NotFoundError
-		if errors.As(err, &notFound) {
+		if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 			return cancelled()
 		}
 		log.Error(err, "Failed to read a job to cancel", "jobID", entry.JobID)

@@ -374,9 +374,9 @@ func unstructuredNestedBool(object *unstructured.Unstructured, fields ...string)
 }
 
 func workerProofAgent(mac, ip string) *unstructured.Unstructured {
-	agent := &unstructured.Unstructured{Object: map[string]interface{}{}}
-	_ = unstructured.SetNestedSlice(agent.Object, []interface{}{
-		map[string]interface{}{"macAddress": mac, "ipV4Addresses": []interface{}{ip + "/24"}},
+	agent := &unstructured.Unstructured{Object: map[string]any{}}
+	_ = unstructured.SetNestedSlice(agent.Object, []any{
+		map[string]any{"macAddress": mac, "ipV4Addresses": []any{ip + "/24"}},
 	}, "status", "inventory", "interfaces")
 	return agent
 }

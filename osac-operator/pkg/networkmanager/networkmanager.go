@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -111,22 +112,12 @@ type Manager struct {
 
 // HasCapability reports whether the manager declares the capability.
 func (m *Manager) HasCapability(capability string) bool {
-	for _, c := range m.Capabilities {
-		if c == capability {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.Capabilities, capability)
 }
 
 // HasNetworkType reports whether a Fabric Manager declares the network type.
 func (m *Manager) HasNetworkType(networkType string) bool {
-	for _, t := range m.NetworkTypes {
-		if t == networkType {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.NetworkTypes, networkType)
 }
 
 // ParseConfigMap validates a registration ConfigMap as a manager of the given

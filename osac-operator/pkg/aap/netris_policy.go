@@ -89,11 +89,12 @@ func protectedPath(path []string) bool {
 }
 
 func protectedPathText(path []string) string {
-	result := "$"
+	var result strings.Builder
+	result.WriteString("$")
 	for _, component := range path {
-		result += fmt.Sprintf("[%q]", component)
+		result.WriteString(fmt.Sprintf("[%q]", component))
 	}
-	return result
+	return result.String()
 }
 
 // ValidateProtectedNetrisExtraVars rejects protected names recursively without mutation.

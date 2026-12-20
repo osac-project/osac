@@ -307,7 +307,7 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, co *v1alpha1.ClusterO
 
 	pullSecret := co.Spec.PullSecret
 	if pullSecret == "" && co.Spec.TemplateParameters != "" {
-		var params map[string]interface{}
+		var params map[string]any
 		if err := json.Unmarshal([]byte(co.Spec.TemplateParameters), &params); err == nil {
 			if ps, ok := params["pull_secret"].(string); ok {
 				pullSecret = ps
@@ -319,11 +319,9 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, co *v1alpha1.ClusterO
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      secretName,
-			Namespace: co.Namespace,
-		},
-		Type: corev1.SecretTypeDockerConfigJson,
+		Name:      secretName,
+		Namespace: co.Namespace,
+		Type:      corev1.SecretTypeDockerConfigJson,
 		Data: map[string][]byte{
 			corev1.DockerConfigJsonKey: []byte(pullSecret),
 		},
@@ -379,8 +377,8 @@ func (r *Reconciler) buildInfraEnv(co *v1alpha1.ClusterOrder, name, sshAuthorize
 	// The pull-secret Secret is ensured by ensurePullSecret before InfraEnv creation.
 	// Leave clusterRef unset so Agents register unbound and CAP-Agent can
 	// claim them after OSAC matches their MACs.
-	spec := map[string]interface{}{
-		"pullSecretRef": map[string]interface{}{jsonNameField: co.Name + pullSecretNameSuffix},
+	spec := map[string]any{
+		"pullSecretRef": map[string]any{jsonNameField: co.Name + pullSecretNameSuffix},
 	}
 	if sshAuthorizedKey != "" {
 		spec["sshAuthorizedKey"] = sshAuthorizedKey

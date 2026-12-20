@@ -238,7 +238,7 @@ func agentMatchesWorkerLease(agent *unstructured.Unstructured, mac, lease string
 		return false
 	}
 	for _, raw := range interfaces {
-		iface, ok := raw.(map[string]interface{})
+		iface, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -246,7 +246,7 @@ func agentMatchesWorkerLease(agent *unstructured.Unstructured, mac, lease string
 		if !strings.EqualFold(interfaceMAC, mac) {
 			continue
 		}
-		addresses, ok := iface["ipV4Addresses"].([]interface{})
+		addresses, ok := iface["ipV4Addresses"].([]any)
 		if !ok {
 			continue
 		}

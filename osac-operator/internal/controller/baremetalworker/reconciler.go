@@ -332,7 +332,7 @@ func (r *Reconciler) mapBMIIDToClusterOrder(ctx context.Context, bmiID string) [
 	if name == "" {
 		return nil
 	}
-	return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: name, Namespace: r.clusterOrderNamespace}}}
+	return []ctrl.Request{{Name: name, Namespace: r.clusterOrderNamespace}}
 }
 
 // crdExists checks whether a CRD for the given GVK is registered in the API server.
@@ -354,13 +354,13 @@ func (r *Reconciler) agentToClusterOrderMapper() handler.MapFunc {
 		labels := obj.GetLabels()
 		if coName := labels[clusterOrderLabel]; coName != "" {
 			return []ctrl.Request{{
-				NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+				Name: coName, Namespace: r.clusterOrderNamespace,
 			}}
 		}
 		if infraEnv := labels[infraEnvAgentLabel]; infraEnv != "" {
 			coName := strings.TrimSuffix(infraEnv, infraEnvNameSuffix)
 			return []ctrl.Request{{
-				NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+				Name: coName, Namespace: r.clusterOrderNamespace,
 			}}
 		}
 		return nil
@@ -376,7 +376,7 @@ func (r *Reconciler) labelToClusterOrderMapper(labelKey string) handler.MapFunc 
 			return nil
 		}
 		return []ctrl.Request{{
-			NamespacedName: client.ObjectKey{Name: coName, Namespace: r.clusterOrderNamespace},
+			Name: coName, Namespace: r.clusterOrderNamespace,
 		}}
 	}
 }

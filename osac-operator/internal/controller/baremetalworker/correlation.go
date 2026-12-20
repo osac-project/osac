@@ -215,7 +215,7 @@ func extractAgentMACs(agent *unstructured.Unstructured) []string {
 	}
 	macs := make([]string, 0, len(interfaces))
 	for _, iface := range interfaces {
-		m, ok := iface.(map[string]interface{})
+		m, ok := iface.(map[string]any)
 		if !ok {
 			continue
 		}

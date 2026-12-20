@@ -37,11 +37,9 @@ func histogramSampleCount(vec *prometheus.HistogramVec, tenant, instanceType str
 
 func coWithWorkers(name, tenant string, workers ...v1alpha1.WorkerStatus) v1alpha1.ClusterOrder {
 	return v1alpha1.ClusterOrder{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Annotations: map[string]string{tenantAnnotationKey: tenant},
-		},
-		Status: v1alpha1.ClusterOrderStatus{Workers: workers},
+		Name:        name,
+		Annotations: map[string]string{tenantAnnotationKey: tenant},
+		Status:      v1alpha1.ClusterOrderStatus{Workers: workers},
 	}
 }
 

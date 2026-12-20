@@ -39,15 +39,21 @@ type rebootCall struct {
 }
 
 type fakeNICoPowerAPI struct {
-	machines    map[string]*nico.Machine
-	instances   map[string]*nico.Instance
-	provider    *nico.InfrastructureProvider
-	trayPower   map[string]string
-	trayErr     error
-	powerCalls  []powerCall
-	powerErr    error
-	rebootCalls []rebootCall
-	rebootErr   error
+	machines      map[string]*nico.Machine
+	instances     map[string]*nico.Instance
+	trayPower     map[string]string
+	trayErr       error
+	powerCalls    []powerCall
+	powerErr      error
+	rebootCalls   []rebootCall
+	rebootErr     error
+	instanceCalls []instanceGetCall
+	trayCallOrgs  []string
+}
+
+type instanceGetCall struct {
+	org        string
+	instanceID string
 }
 
 func ptr(s string) *string { return &s }
@@ -72,10 +78,6 @@ func (f *fakeNICoPowerAPI) GetMachine(_ context.Context, machineID string, _ boo
 	return machine, nil
 }
 
-func (f *fakeNICoPowerAPI) CurrentInfrastructureProvider(_ context.Context) (*nico.InfrastructureProvider, error) {
-	return f.provider, nil
-}
-
 func (f *fakeNICoPowerAPI) MachinePowerControl(_ context.Context, org, machineID, action string) error {
 	f.powerCalls = append(f.powerCalls, powerCall{org: org, machineID: machineID, action: action})
 	if f.powerErr != nil && len(f.powerCalls) == 1 {
@@ -84,7 +86,8 @@ func (f *fakeNICoPowerAPI) MachinePowerControl(_ context.Context, org, machineID
 	return nil
 }
 
-func (f *fakeNICoPowerAPI) GetTrayPower(_ context.Context, _, controllerMachineID, _ string) (string, error) {
+func (f *fakeNICoPowerAPI) GetTrayPower(_ context.Context, org, controllerMachineID, _ string) (string, error) {
+	f.trayCallOrgs = append(f.trayCallOrgs, org)
 	if f.trayErr != nil {
 		return "", f.trayErr
 	}
@@ -95,7 +98,8 @@ func (f *fakeNICoPowerAPI) GetTrayPower(_ context.Context, _, controllerMachineI
 	return state, nil
 }
 
-func (f *fakeNICoPowerAPI) GetInstance(_ context.Context, _, instanceID string) (*nico.Instance, error) {
+func (f *fakeNICoPowerAPI) GetInstance(_ context.Context, org, instanceID string) (*nico.Instance, error) {
+	f.instanceCalls = append(f.instanceCalls, instanceGetCall{org: org, instanceID: instanceID})
 	instance, ok := f.instances[instanceID]
 	if !ok {
 		return nil, &nico.APIError{StatusCode: 404, Message: "instance not found"}
@@ -110,7 +114,6 @@ func (f *fakeNICoPowerAPI) TriggerInstanceReboot(_ context.Context, org, instanc
 
 const (
 	testProviderOrg  = "infra"
-	testProviderID   = "provider-1"
 	testMachineID    = "m1"
 	testControllerID = "ctrl-1"
 	testInstanceID   = "inst-1"
@@ -126,7 +129,7 @@ func claimedMachine(claimUID, controllerID string) *nico.Machine {
 	}
 	if controllerID != "" {
 		m.ControllerMachineID = ptr(controllerID)
-		m.InfrastructureProviderID = ptr(testProviderID)
+		m.InfrastructureProviderID = ptr("provider-id")
 	}
 	return m
 }
@@ -137,8 +140,11 @@ func assignedMachine(claimUID, instanceUID string) *nico.Machine {
 	return m
 }
 
-func testAdapter(fake *fakeNICoPowerAPI) *NICoManagementClient {
-	return &NICoManagementClient{api: fake, tenantOrg: "osac"}
+func testAdapter(fake *fakeNICoPowerAPI, tenantOrg string) *NICoManagementClient {
+	if tenantOrg == "" {
+		tenantOrg = "osac"
+	}
+	return &NICoManagementClient{api: fake, providerOrg: testProviderOrg, tenantOrg: tenantOrg}
 }
 
 func ownerCtx(uid string) context.Context {
@@ -150,14 +156,13 @@ var _ = Describe("NICo Management Adapter", func() {
 
 	BeforeEach(func() {
 		fake = newFakeNICoPowerAPI(claimedMachine(testOwnerUID, testControllerID))
-		fake.provider = &nico.InfrastructureProvider{ID: testProviderID, Org: testProviderOrg}
 	})
 
 	Describe("GetPowerState", func() {
 		DescribeTable("maps tray observations to PowerStatus",
 			func(trayState string, expectedState PowerState, expectedTransitioning bool) {
 				fake.trayPower[testControllerID] = trayState
-				status, err := testAdapter(fake).GetPowerState(context.Background(), testMachineID)
+				status, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(status.State).To(Equal(expectedState))
 				Expect(status.IsTransitioning).To(Equal(expectedTransitioning))
@@ -170,32 +175,27 @@ var _ = Describe("NICo Management Adapter", func() {
 
 		It("returns unconfirmed for an unknown tray state", func() {
 			fake.trayPower[testControllerID] = "SomethingElse"
-			_, err := testAdapter(fake).GetPowerState(context.Background(), testMachineID)
+			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
 
 		It("returns unconfirmed when the tray read fails", func() {
 			fake.trayErr = &nico.APIError{StatusCode: 404, Message: "tray not found"}
-			_, err := testAdapter(fake).GetPowerState(context.Background(), testMachineID)
+			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
 
 		It("returns unconfirmed when the machine has no controller hardware", func() {
 			fake.machines[testMachineID] = claimedMachine(testOwnerUID, "")
-			_, err := testAdapter(fake).GetPowerState(context.Background(), testMachineID)
+			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
 
-		It("rejects a machine from a different provider", func() {
-			fake.machines[testMachineID].InfrastructureProviderID = ptr("other-provider")
-			_, err := testAdapter(fake).GetPowerState(context.Background(), testMachineID)
-			Expect(err).To(MatchError(ContainSubstring("other-provider")))
-		})
 	})
 
 	Describe("SetPowerState", func() {
 		It("powers on through the provider org", func() {
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.powerCalls).To(HaveLen(1))
 			Expect(fake.powerCalls[0].org).To(Equal(testProviderOrg))
@@ -203,20 +203,20 @@ var _ = Describe("NICo Management Adapter", func() {
 		})
 
 		It("powers off with ForceOff", func() {
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOff)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOff)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.powerCalls[0].action).To(Equal(nico.MachinePowerActionForceOff))
 		})
 
 		It("refuses a write without owner context", func() {
-			err := testAdapter(fake).SetPowerState(context.Background(), testMachineID, PowerOn)
+			err := testAdapter(fake, "").SetPowerState(context.Background(), testMachineID, PowerOn)
 			Expect(err).To(MatchError(ContainSubstring("UID in the context")))
 			Expect(fake.powerCalls).To(BeEmpty())
 		})
 
 		It("refuses a machine claimed by another BMI", func() {
 			fake.machines[testMachineID] = claimedMachine("uid-other", testControllerID)
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
 			Expect(errors.Is(err, ErrNotOwner)).To(BeTrue())
 			Expect(fake.powerCalls).To(BeEmpty())
 		})
@@ -227,7 +227,7 @@ var _ = Describe("NICo Management Adapter", func() {
 				ID: testInstanceID, Status: nico.InstanceStatusReady,
 				Labels: map[string]string{inventory.NICoClaimLabel: "uid-other"},
 			}
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
 			Expect(errors.Is(err, ErrNotOwner)).To(BeTrue())
 			Expect(fake.powerCalls).To(BeEmpty())
 		})
@@ -238,14 +238,14 @@ var _ = Describe("NICo Management Adapter", func() {
 				ID: testInstanceID, Status: nico.InstanceStatusReady,
 				Labels: map[string]string{inventory.NICoClaimLabel: testOwnerUID},
 			}
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOff)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOff)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.powerCalls).To(HaveLen(1))
 		})
 
 		It("maps a 409 conflict to ErrTransitioning", func() {
 			fake.powerErr = &nico.APIError{StatusCode: 409, Message: "conflict"}
-			err := testAdapter(fake).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
 			Expect(errors.Is(err, ErrTransitioning)).To(BeTrue())
 		})
 	})
@@ -257,7 +257,7 @@ var _ = Describe("NICo Management Adapter", func() {
 				ID: testInstanceID, Status: nico.InstanceStatusReady,
 				Labels: map[string]string{inventory.NICoClaimLabel: testOwnerUID},
 			}
-			err := testAdapter(fake).TriggerRestart(ownerCtx(testOwnerUID), testMachineID)
+			err := testAdapter(fake, "").TriggerRestart(ownerCtx(testOwnerUID), testMachineID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.rebootCalls).To(HaveLen(1))
 			Expect(fake.rebootCalls[0].org).To(Equal("osac"))
@@ -265,12 +265,12 @@ var _ = Describe("NICo Management Adapter", func() {
 		})
 
 		It("refuses a machine without an Instance", func() {
-			err := testAdapter(fake).TriggerRestart(ownerCtx(testOwnerUID), testMachineID)
+			err := testAdapter(fake, "").TriggerRestart(ownerCtx(testOwnerUID), testMachineID)
 			Expect(err).To(MatchError(ContainSubstring("no attached instance")))
 		})
 
 		It("refuses without owner context", func() {
-			err := testAdapter(fake).TriggerRestart(context.Background(), testMachineID)
+			err := testAdapter(fake, "").TriggerRestart(context.Background(), testMachineID)
 			Expect(err).To(MatchError(ContainSubstring("UID in the context")))
 		})
 	})
@@ -282,14 +282,14 @@ var _ = Describe("NICo Management Adapter", func() {
 
 		It("reports complete when the Instance is Ready", func() {
 			fake.instances[testInstanceID] = &nico.Instance{ID: testInstanceID, Status: nico.InstanceStatusReady}
-			complete, err := testAdapter(fake).IsRestartComplete(context.Background(), testMachineID)
+			complete, err := testAdapter(fake, "").IsRestartComplete(context.Background(), testMachineID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(complete).To(BeTrue())
 		})
 
 		It("reports incomplete when the Instance is still provisioning", func() {
 			fake.instances[testInstanceID] = &nico.Instance{ID: testInstanceID, Status: "Provisioning"}
-			complete, err := testAdapter(fake).IsRestartComplete(context.Background(), testMachineID)
+			complete, err := testAdapter(fake, "").IsRestartComplete(context.Background(), testMachineID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(complete).To(BeFalse())
 		})
@@ -297,7 +297,7 @@ var _ = Describe("NICo Management Adapter", func() {
 
 	Describe("Capabilities", func() {
 		It("reports Secure Boot as unsupported", func() {
-			Expect(testAdapter(fake).Capabilities().SecureBoot).To(Equal(SecureBootSupportUnsupported))
+			Expect(testAdapter(fake, "").Capabilities().SecureBoot).To(Equal(SecureBootSupportUnsupported))
 		})
 	})
 
@@ -307,7 +307,7 @@ var _ = Describe("NICo Management Adapter", func() {
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
 					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "osac",
+						"url": "http://nico.example.com", "org": "osac", "providerOrg": "infra",
 						"credentials": map[string]any{
 							"tokenUrl": "http://idp.example.com/token",
 							"clientId": "osac-nico", "clientSecret": "secret",
@@ -324,6 +324,88 @@ var _ = Describe("NICo Management Adapter", func() {
 			cfg := &Config{Name: "nico-management", Type: "nico", Options: map[string]any{}}
 			_, err := NewNICoManagementClient(context.Background(), cfg)
 			Expect(err).To(MatchError(ContainSubstring("nico options not found")))
+		})
+
+		It("requires providerOrg", func() {
+			cfg := &Config{
+				Name: "nico-management", Type: "nico",
+				Options: map[string]any{
+					"nico": map[string]any{
+						"url": "http://nico.example.com", "org": "tenant-1",
+						"credentials": map[string]any{
+							"tokenUrl": "http://idp.example.com/token",
+							"clientId": "osac-nico", "clientSecret": "secret",
+						},
+					},
+				},
+			}
+			_, err := NewNICoManagementClient(context.Background(), cfg)
+			Expect(err).To(MatchError(ContainSubstring("providerOrg is required")))
+		})
+
+		It("uses org as the tenant org and providerOrg as the provider", func() {
+			cfg := &Config{
+				Name: "nico-management", Type: "nico",
+				Options: map[string]any{
+					"nico": map[string]any{
+						"url": "http://nico.example.com", "org": "tenant-1", "providerOrg": "infra",
+						"credentials": map[string]any{
+							"tokenUrl": "http://idp.example.com/token",
+							"clientId": "osac-nico", "clientSecret": "secret",
+						},
+					},
+				},
+			}
+			client, err := NewNICoManagementClient(context.Background(), cfg)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
+			Expect(client.(*NICoManagementClient).providerOrg).To(Equal("infra"))
+		})
+	})
+
+	Describe("org routing", func() {
+		const tenantOrg = "tenant-1"
+
+		assignedSetup := func(fake *fakeNICoPowerAPI) {
+			fake.machines[testMachineID] = assignedMachine(testOwnerUID, testOwnerUID)
+			fake.instances[testInstanceID] = &nico.Instance{
+				ID: testInstanceID, Status: nico.InstanceStatusReady,
+				Labels: map[string]string{inventory.NICoClaimLabel: testOwnerUID},
+			}
+		}
+
+		It("reads the attached Instance from the tenant org during SetPowerState", func() {
+			assignedSetup(fake)
+			err := testAdapter(fake, tenantOrg).SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.instanceCalls).To(HaveLen(1))
+			Expect(fake.instanceCalls[0].org).To(Equal(tenantOrg),
+				"verifyOwner must read the Instance from the tenant org, not the provider org")
+		})
+
+		It("sends the reboot to the tenant org", func() {
+			assignedSetup(fake)
+			err := testAdapter(fake, tenantOrg).TriggerRestart(ownerCtx(testOwnerUID), testMachineID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.rebootCalls).To(HaveLen(1))
+			Expect(fake.rebootCalls[0].org).To(Equal(tenantOrg))
+		})
+
+		It("reads the Instance status from the tenant org", func() {
+			assignedSetup(fake)
+			_, err := testAdapter(fake, tenantOrg).IsRestartComplete(context.Background(), testMachineID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.instanceCalls).To(HaveLen(1))
+			Expect(fake.instanceCalls[0].org).To(Equal(tenantOrg))
+		})
+
+		It("reads the tray from the provider org, not the tenant org", func() {
+			fake.trayPower[testControllerID] = nico.TrayPowerStateOn
+			_, err := testAdapter(fake, tenantOrg).GetPowerState(context.Background(), testMachineID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.trayCallOrgs).To(HaveLen(1))
+			Expect(fake.trayCallOrgs[0]).To(Equal(testProviderOrg),
+				"tray reads must use the provider org from the config")
 		})
 	})
 })

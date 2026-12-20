@@ -34,6 +34,7 @@ stringData:
       nico:
         url: {{ .Values.nico.url | quote }}
         org: {{ required "nico.org is required" .Values.nico.org | quote }}
+        providerOrg: {{ default .Values.nico.org .Values.nico.providerOrg | quote }}
         {{- if .Values.nico.siteId }}
         siteId: {{ .Values.nico.siteId | quote }}
         {{- end }}

@@ -91,6 +91,7 @@ type nicoCredentials struct {
 type nicoOptions struct {
 	URL                 string            `json:"url"`
 	Org                 string            `json:"org"`
+	ProviderOrg         string            `json:"providerOrg"`
 	Credentials         nicoCredentials   `json:"credentials"`
 	MachinePoolSelector map[string]string `json:"machinePoolSelector"`
 	SiteID              string            `json:"siteId"`
@@ -117,6 +118,12 @@ func ParseNICoOptions(cfg *Config) (*nicoOptions, error) {
 		return nil, fmt.Errorf("nico machinePoolSelector is required in config")
 	}
 
+	// Machine, tray, and infrastructure-provider calls require the provider
+	// org; single-org deployments set only org.
+	if opts.ProviderOrg == "" {
+		opts.ProviderOrg = opts.Org
+	}
+
 	return &opts, nil
 }
 
@@ -129,7 +136,7 @@ func NewNICoClient(_ context.Context, cfg *Config) (Client, error) {
 
 	api, err := nico.New(nico.Config{
 		URL:              opts.URL,
-		Org:              opts.Org,
+		Org:              opts.ProviderOrg,
 		TokenURL:         opts.Credentials.TokenURL,
 		ClientID:         opts.Credentials.ClientID,
 		ClientSecret:     opts.Credentials.ClientSecret,

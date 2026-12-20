@@ -60,7 +60,6 @@ func init() {
 // nicoPowerAPI is the subset of the NICo REST client the adapter needs.
 type nicoPowerAPI interface {
 	GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*nico.Machine, error)
-	CurrentInfrastructureProvider(ctx context.Context) (*nico.InfrastructureProvider, error)
 	MachinePowerControl(ctx context.Context, providerOrg, machineID, action string) error
 	GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error)
 	GetInstance(ctx context.Context, tenantOrg, instanceID string) (*nico.Instance, error)
@@ -68,16 +67,17 @@ type nicoPowerAPI interface {
 }
 
 // NICoManagementClient implements management.Client for NICo.
-// Machine and tray power run in the provider org; Instance reboots
-// run in the configured tenant org.
+// Machine/tray calls use the provider org; Instance calls use the tenant org.
 type NICoManagementClient struct {
-	api       nicoPowerAPI
-	tenantOrg string
+	api         nicoPowerAPI
+	providerOrg string
+	tenantOrg   string
 }
 
 type nicoManagementOptions struct {
 	URL         string                    `json:"url"`
 	Org         string                    `json:"org"`
+	ProviderOrg string                    `json:"providerOrg"`
 	Credentials nicoManagementCredentials `json:"credentials"`
 }
 
@@ -102,9 +102,15 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err := json.Unmarshal(encoded, &opts); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal nico options: %w", err)
 	}
+	if opts.Org == "" {
+		return nil, fmt.Errorf("nico org is required")
+	}
+	if opts.ProviderOrg == "" {
+		return nil, fmt.Errorf("nico providerOrg is required")
+	}
 	api, err := nico.New(nico.Config{
 		URL:              opts.URL,
-		Org:              opts.Org,
+		Org:              opts.ProviderOrg,
 		TokenURL:         opts.Credentials.TokenURL,
 		ClientID:         opts.Credentials.ClientID,
 		ClientSecret:     opts.Credentials.ClientSecret,
@@ -114,7 +120,7 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create nico client: %w", err)
 	}
-	return &NICoManagementClient{api: api, tenantOrg: opts.Org}, nil
+	return &NICoManagementClient{api: api, providerOrg: opts.ProviderOrg, tenantOrg: opts.Org}, nil
 }
 
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {
@@ -132,11 +138,7 @@ func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string)
 	if machine.ControllerMachineID == nil || *machine.ControllerMachineID == "" {
 		return nil, fmt.Errorf("%w: machine %s is not linked to controller hardware", ErrPowerUnconfirmed, hostID)
 	}
-	providerOrg, err := c.providerOrgFor(ctx, machine)
-	if err != nil {
-		return nil, err
-	}
-	state, err := c.api.GetTrayPower(ctx, providerOrg, *machine.ControllerMachineID, machine.SiteID)
+	state, err := c.api.GetTrayPower(ctx, c.providerOrg, *machine.ControllerMachineID, machine.SiteID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPowerUnconfirmed, err)
 	}
@@ -163,10 +165,6 @@ func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string,
 	if err := c.verifyOwner(ctx, machine, hostID); err != nil {
 		return err
 	}
-	providerOrg, err := c.providerOrgFor(ctx, machine)
-	if err != nil {
-		return err
-	}
 	var action string
 	switch target {
 	case PowerOn:
@@ -176,7 +174,7 @@ func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string,
 	default:
 		return fmt.Errorf("unsupported nico power target %q", string(target))
 	}
-	if err := c.api.MachinePowerControl(ctx, providerOrg, hostID, action); err != nil {
+	if err := c.api.MachinePowerControl(ctx, c.providerOrg, hostID, action); err != nil {
 		if nico.IsConflict(err) {
 			return ErrTransitioning
 		}
@@ -227,19 +225,6 @@ func (c *NICoManagementClient) getMachine(ctx context.Context, hostID string) (*
 		return nil, fmt.Errorf("failed to read nico machine %s: %w", hostID, err)
 	}
 	return machine, nil
-}
-
-// providerOrgFor resolves the provider org. The provider is cached after
-// the first lookup; machines from a different provider are rejected.
-func (c *NICoManagementClient) providerOrgFor(ctx context.Context, machine *nico.Machine) (string, error) {
-	provider, err := c.api.CurrentInfrastructureProvider(ctx)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve nico infrastructure provider: %w", err)
-	}
-	if id := machine.InfrastructureProviderID; id != nil && *id != "" && provider.ID != "" && *id != provider.ID {
-		return "", fmt.Errorf("nico machine belongs to infrastructure provider %q, not the installation provider %q", *id, provider.ID)
-	}
-	return provider.Org, nil
 }
 
 // verifyOwner checks the Machine's claim and, when an Instance is attached,

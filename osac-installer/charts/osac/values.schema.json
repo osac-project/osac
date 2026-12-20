@@ -2645,6 +2645,10 @@
               "type": "object",
               "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
               "additionalProperties": { "type": "string" }
+            },
+            "providerOrg": {
+              "type": "string",
+              "description": "Optional provider org for machine, tray, and infrastructure-provider calls. Defaults to org in single-org environments."
             }
           },
           "additionalProperties": false

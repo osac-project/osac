@@ -59,6 +59,7 @@ const (
 	maasSpokeRequestTimeout           = 10 * time.Second
 	maasPolicyReadTimeout             = 5 * time.Second
 	maasGPURefreshInterval            = time.Minute
+	maasGPUInventoryMaxAge            = 5 * time.Minute
 	maasReadyPolicyNamespace          = "ai-grid-policies"
 	maasReadyPolicyName               = "ai-grid-ready"
 	managedClusterReadFailed          = "ManagedClusterReadFailed"
@@ -1307,7 +1308,13 @@ func (r *MaaSWorkloadClusterReconciler) runMaaSGPUSearchQueue(
 			} else {
 				current = true
 				if err == nil {
+					if inventory == nil {
+						inventory = privatev1.MaasGPUInventory_builder{}.Build()
+					}
+					inventory.SetObservedAt(timestamppb.Now())
 					err = r.publishMaaSGPUInventory(publishCtx, remote, key, inventory, checkedProjection)
+				} else {
+					err = errors.Join(err, r.expireMaaSGPUInventory(publishCtx, remote, key, checkedProjection, time.Now()))
 				}
 			}
 			cancelPublish()
@@ -1321,11 +1328,49 @@ func (r *MaaSWorkloadClusterReconciler) runMaaSGPUSearchQueue(
 			searchQueue.Forget(key)
 		}
 		if watchCtx.Err() == nil && current {
-			searchQueue.AddAfter(key, maasGPURefreshInterval)
+			delay := maasGPURefreshInterval
+			if err != nil {
+				delay = maaSGPURefreshDelay(checkedProjection, time.Now())
+			}
+			searchQueue.AddAfter(key, delay)
 		}
 		cancel()
 		searchQueue.Done(key)
 	}
+}
+
+func maaSGPURefreshDelay(projected *v1alpha1.WorkloadCluster, now time.Time) time.Duration {
+	delay := maasGPURefreshInterval
+	if projected == nil {
+		return delay
+	}
+	gpus := privateWorkloadClusterStatus(projected.Status).GetMaasSpokeStatus().GetManagedCluster().GetGpus()
+	if gpus == nil || gpus.GetObservedAt() == nil {
+		return delay
+	}
+	untilExpiry := gpus.GetObservedAt().AsTime().Add(maasGPUInventoryMaxAge).Sub(now)
+	if untilExpiry > 0 && untilExpiry < delay {
+		return untilExpiry
+	}
+	return delay
+}
+
+func (r *MaaSWorkloadClusterReconciler) expireMaaSGPUInventory(
+	ctx context.Context, remote dynamic.Interface, key maasGPUSearchKey, projected *v1alpha1.WorkloadCluster, now time.Time,
+) error {
+	if projected == nil {
+		return nil
+	}
+	gpus := privateWorkloadClusterStatus(projected.Status).GetMaasSpokeStatus().GetManagedCluster().GetGpus()
+	if gpus == nil {
+		return nil
+	}
+	if gpus.GetObservedAt() != nil && now.Before(gpus.GetObservedAt().AsTime().Add(maasGPUInventoryMaxAge)) {
+		return nil
+	}
+	// Reuse the Search publication checks so stale results are cleared only
+	// while the registration still owns the same accepted ManagedCluster.
+	return r.publishMaaSGPUInventory(ctx, remote, key, nil, projected)
 }
 
 func (r *MaaSWorkloadClusterReconciler) publishMaaSGPUInventory(

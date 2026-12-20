@@ -155,6 +155,8 @@ message MaasGPUInventory {
   int32 node_count = 2;
   repeated MaasGPUConfiguration configurations = 3;
   repeated MaasGPUNode nodes = 4;
+  // Time of the last successful inventory search.
+  google.protobuf.Timestamp observed_at = 5;
 }
 
 // GPU node configuration shared by a set of nodes.

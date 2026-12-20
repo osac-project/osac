@@ -21,6 +21,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -112,6 +113,7 @@ func TestSetManagedClusterObservationPersistsNormalizedUIFields(t *testing.T) {
 func TestKubernetesMaaSGPUInventoryBoundsDetailsAndKeepsSummary(t *testing.T) {
 	const nodeCount = 5000
 	inventory := privatev1.MaasGPUInventory_builder{Total: nodeCount, NodeCount: nodeCount}.Build()
+	inventory.SetObservedAt(timestamppb.New(time.Date(2026, time.December, 20, 12, 0, 0, 0, time.UTC)))
 	inventory.SetConfigurations([]*privatev1.MaasGPUConfiguration{
 		privatev1.MaasGPUConfiguration_builder{Product: "NVIDIA GPU", NodeCount: nodeCount}.Build(),
 	})
@@ -131,8 +133,17 @@ func TestKubernetesMaaSGPUInventoryBoundsDetailsAndKeepsSummary(t *testing.T) {
 	require.Equal(t, int32(nodeCount), observed.Total)
 	require.Equal(t, int32(nodeCount), observed.NodeCount)
 	require.Equal(t, int32(nodeCount), observed.Configurations[0].NodeCount)
+	require.Equal(t, inventory.GetObservedAt().AsTime(), observed.ObservedAt.Time)
 	require.Less(t, len(observed.Nodes), nodeCount,
 		"optional node detail is truncated when the full inventory exceeds the status budget")
+}
+
+func TestMaaSGPUInventoryObservationTimeRoundTrips(t *testing.T) {
+	observedAt := metav1.NewTime(time.Date(2026, time.December, 20, 12, 0, 0, 0, time.UTC))
+	inventory := &v1alpha1.MaaSGPUInventory{Total: 3, ObservedAt: &observedAt}
+
+	roundTrip := kubernetesMaaSGPUs(privateMaaSGPUs(inventory))
+	require.Equal(t, inventory, roundTrip)
 }
 
 func TestSetManagedClusterObservationRejectsMalformedKubernetesVersion(t *testing.T) {

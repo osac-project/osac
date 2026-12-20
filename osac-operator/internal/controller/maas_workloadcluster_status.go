@@ -460,6 +460,10 @@ func kubernetesMaaSGPUs(input *privatev1.MaasGPUInventory) *v1alpha1.MaaSGPUInve
 		return nil
 	}
 	result := &v1alpha1.MaaSGPUInventory{Total: input.GetTotal(), NodeCount: input.GetNodeCount()}
+	if input.GetObservedAt() != nil {
+		observedAt := metav1.NewTime(input.GetObservedAt().AsTime())
+		result.ObservedAt = &observedAt
+	}
 	for _, item := range input.GetConfigurations() {
 		result.Configurations = append(result.Configurations, v1alpha1.MaaSGPUConfiguration{
 			Product: item.GetProduct(), MemoryMiB: item.GetMemoryMib(), GPUsPerNode: item.GetGpusPerNode(),
@@ -500,6 +504,9 @@ func privateMaaSGPUs(input *v1alpha1.MaaSGPUInventory) *privatev1.MaasGPUInvento
 		return nil
 	}
 	result := privatev1.MaasGPUInventory_builder{Total: input.Total, NodeCount: input.NodeCount}.Build()
+	if input.ObservedAt != nil {
+		result.SetObservedAt(timestamppb.New(input.ObservedAt.Time))
+	}
 	for _, item := range input.Configurations {
 		result.Configurations = append(result.Configurations, privatev1.MaasGPUConfiguration_builder{
 			Product: item.Product, MemoryMib: item.MemoryMiB, GpusPerNode: item.GPUsPerNode,

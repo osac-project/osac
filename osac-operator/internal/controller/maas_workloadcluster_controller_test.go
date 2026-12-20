@@ -2671,13 +2671,37 @@ func TestMaaSGPUSearchStatusWritePreservesObservedGeneration(t *testing.T) {
 	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, client, "osac", key.registrationID, labelsReconciledCondition).Status)
 }
 
-func TestMaaSGPUSearchFailurePreservesLastSuccessfulInventory(t *testing.T) {
+func TestMaaSGPUSearchFailureRetainsFreshAndClearsExpiredInventory(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		age      time.Duration
+		wantGPUs bool
+	}{
+		{name: "fresh inventory is retained", age: time.Minute, wantGPUs: true},
+		{name: "expired inventory is cleared", age: maasGPUInventoryMaxAge + time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			updated := runMaaSGPUSearchFailure(t, test.age)
+			if test.wantGPUs {
+				require.Equal(t, int32(2), updated.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total,
+					"a failed refresh retains a still-fresh successful inventory")
+			} else {
+				require.Nil(t, updated.Status.MaaSSpokeStatus.ManagedCluster.GPUs,
+					"a failed refresh clears inventory older than the freshness window")
+			}
+		})
+	}
+}
+
+func runMaaSGPUSearchFailure(t *testing.T, inventoryAge time.Duration) *v1alpha1.WorkloadCluster {
+	t.Helper()
 	watchCtx, cancel := context.WithCancel(t.Context())
 	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
 	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
 	projected := getWorkloadClusterForTest(t, client, key.registrationID)
-	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2}
+	observedAt := metav1.NewTime(time.Now().Add(-inventoryAge))
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2, ObservedAt: &observedAt}
 	require.NoError(t, client.Status().Update(t.Context(), projected))
 	remote := maasSearchRemote(managedCluster,
 		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
@@ -2710,9 +2734,54 @@ func TestMaaSGPUSearchFailurePreservesLastSuccessfulInventory(t *testing.T) {
 	case <-time.After(maasTestWatchdog(t)):
 		t.Fatal("Search failure did not complete and schedule its next refresh")
 	}
-	require.Equal(t, int32(2), getWorkloadClusterForTest(t, client, key.registrationID).
-		Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total,
-		"a failed refresh retains the last successful inventory")
+	return getWorkloadClusterForTest(t, client, key.registrationID)
+}
+
+func TestMaaSGPURefreshDelayTracksInventoryExpiry(t *testing.T) {
+	now := time.Date(2026, time.December, 20, 12, 0, 0, 0, time.UTC)
+	observedAt := metav1.NewTime(now.Add(-4 * time.Minute))
+	projected := &v1alpha1.WorkloadCluster{Status: v1alpha1.WorkloadClusterStatus{
+		MaaSSpokeStatus: &v1alpha1.MaaSSpokeStatus{ManagedCluster: &v1alpha1.MaaSManagedClusterStatus{
+			GPUs: &v1alpha1.MaaSGPUInventory{ObservedAt: &observedAt},
+		}},
+	}}
+
+	require.Equal(t, time.Minute, maaSGPURefreshDelay(projected, now))
+	observedAt = metav1.NewTime(now.Add(-4*time.Minute - 30*time.Second))
+	require.Equal(t, 30*time.Second, maaSGPURefreshDelay(projected, now))
+	observedAt = metav1.NewTime(now.Add(-6 * time.Minute))
+	require.Equal(t, time.Minute, maaSGPURefreshDelay(projected, now),
+		"an already expired inventory is cleared now and resumes the normal refresh cadence")
+}
+
+func TestMaaSGPUInventoryExpiresOnlyForCurrentManagedCluster(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	observedAt := metav1.NewTime(time.Now().Add(-6 * time.Minute))
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2, ObservedAt: &observedAt}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	remote := maasSearchRemote(managedCluster)
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	projected = getWorkloadClusterForTest(t, client, key.registrationID)
+
+	require.NoError(t, reconciler.expireMaaSGPUInventory(t.Context(), remote, key, projected, time.Now()))
+	updated := getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Nil(t, updated.Status.MaaSSpokeStatus.ManagedCluster.GPUs)
+
+	projected = getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 4, ObservedAt: &observedAt}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	changed := managedCluster.DeepCopy()
+	require.NoError(t, unstructured.SetNestedSlice(changed.Object, []any{
+		map[string]any{"name": managedClusterIdentityClaim, "value": "different-identity"},
+	}, "status", "clusterClaims"))
+	remote = maasSearchRemote(changed)
+	projected = getWorkloadClusterForTest(t, client, key.registrationID)
+	require.NoError(t, reconciler.expireMaaSGPUInventory(t.Context(), remote, key, projected, time.Now()))
+	updated = getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Equal(t, int32(4), updated.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total,
+		"an expired answer is preserved when the key no longer owns the ManagedCluster identity")
 }
 
 func TestMaaSGPUSearchOwnershipReadFailurePreservesInventory(t *testing.T) {
@@ -2721,7 +2790,8 @@ func TestMaaSGPUSearchOwnershipReadFailurePreservesInventory(t *testing.T) {
 	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
 	projected := getWorkloadClusterForTest(t, client, key.registrationID)
-	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2}
+	observedAt := metav1.NewTime(time.Now())
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2, ObservedAt: &observedAt}
 	require.NoError(t, client.Status().Update(t.Context(), projected))
 	remote := maasSearchRemote(managedCluster,
 		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),

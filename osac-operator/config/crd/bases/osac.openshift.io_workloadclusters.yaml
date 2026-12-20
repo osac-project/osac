@@ -228,6 +228,11 @@ spec:
                                   type: string
                               type: object
                             type: array
+                          observedAt:
+                            description: ObservedAt is the time of the last successful
+                              inventory search.
+                            format: date-time
+                            type: string
                           total:
                             format: int32
                             type: integer

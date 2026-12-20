@@ -113,6 +113,8 @@ type MaaSGPUInventory struct {
 	NodeCount      int32                  `json:"nodeCount,omitempty"`
 	Configurations []MaaSGPUConfiguration `json:"configurations,omitempty"`
 	Nodes          []MaaSGPUNode          `json:"nodes,omitempty"`
+	// ObservedAt is the time of the last successful inventory search.
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
 type MaaSGPUConfiguration struct {

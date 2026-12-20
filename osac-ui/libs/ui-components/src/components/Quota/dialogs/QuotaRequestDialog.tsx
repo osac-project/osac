@@ -194,7 +194,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                 },
               },
             });
-            addToast({ title: t('Quota increase requested'), variant: 'success' });
+            addToast({ title: t('Quota change requested'), variant: 'success' });
             onClose();
           } catch {
             // ignore
@@ -219,10 +219,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
           return (
             <>
               <UsageValidationSync usage={usageReply} />
-              <ModalHeader
-                title={t('Request quota increase')}
-                labelId="quota-request-dialog-title"
-              />
+              <ModalHeader title={t('Request quota change')} labelId="quota-request-dialog-title" />
               <ModalBody>
                 <Stack hasGutter>
                   <StackItem>
@@ -264,7 +261,11 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                   ) : null}
                   {createRequest.error ? (
                     <StackItem>
-                      <Alert variant="danger" isInline title={t('Failed to request the increase')}>
+                      <Alert
+                        variant="danger"
+                        isInline
+                        title={t('Failed to request the quota change')}
+                      >
                         {getErrorMessage(createRequest.error)}
                       </Alert>
                     </StackItem>

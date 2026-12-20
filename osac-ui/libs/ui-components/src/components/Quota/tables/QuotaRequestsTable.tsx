@@ -204,7 +204,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
               <EmptyStateBody>{t('No quota requests have been made yet.')}</EmptyStateBody>
             </EmptyState>
           ) : (
-            <Table aria-label={t('Quota increase requests')} variant="compact" borders>
+            <Table aria-label={t('Quota change requests')} variant="compact" borders>
               <Thead>
                 <Tr>
                   {tenant ? null : <Th>{t('Tenant')}</Th>}

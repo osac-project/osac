@@ -177,6 +177,28 @@ func createCatalogItemSSHKeySecretFixture(ctx context.Context, tenant string) st
 		map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)})
 }
 
+func createCatalogItemSystemSSHKeySecretFixture(ctx context.Context, tenant string) string {
+	GinkgoHelper()
+	client := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+	name := resourceFixtureName()
+	response, err := client.Create(ctx, privatev1.SecretsCreateRequest_builder{
+		Object: privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: name, Tenant: tenant, Project: auth.SystemProjectName,
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data: map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
+		}.Build(),
+	}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	id := response.GetObject().GetId()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+		return err
+	}, nil)
+	return id
+}
+
 // createCatalogItemSSHKeySecretNameFixture registers an SSH-key Secret and
 // returns its name, for CLI paths that select the key by name.
 func createCatalogItemSSHKeySecretNameFixture(ctx context.Context, tenant string) string {

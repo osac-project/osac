@@ -37,7 +37,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			By("authoring a tenant offering with network and node-set policies")
 			network := createNetworkFixture(ctx, usersGroup, "")
 			secret := createCatalogItemPullSecretFixture(ctx, usersGroup)
-			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
+			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			extraBmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
@@ -117,7 +117,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 
 			Expect(spec.GetNetwork().GetPodCidr()).To(Equal("10.132.0.0/14"))
 			Expect(spec.GetNetwork().GetServiceCidr()).To(Equal("172.32.0.0/16"))
-			Expect(spec.GetSshKey().GetId()).To(Equal(sshKeySecret))
+			Expect(spec.GetSshKey().GetId()).To(BeEmpty(), "public reads must redact protected Secret references")
+			privateStored, e := privatev1.NewClustersClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.ClustersGetRequest_builder{Id: created.GetId()}.Build(),
+			)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(privateStored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(spec.GetPullSecretSecret().GetId()).To(Equal(secret))
 			Expect(spec.GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 			Expect(spec.GetNetworkAttachment().GetSecurityGroups()[0].GetId()).To(Equal(network.securityGroupID))
@@ -304,7 +309,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			By("authoring a shared offering with Template and catalog defaults")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
-			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
+			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
 			template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
 				Version: privatev1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
 				SshKey:  privatev1.SecretReference_builder{Id: sshKeySecret}.Build(),
@@ -352,7 +357,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			Expect(result.GetObject().GetSpec().GetVersion().GetId()).To(Equal(version))
-			Expect(result.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
+			Expect(result.GetObject().GetSpec().HasSshKey()).To(BeTrue())
+			Expect(result.GetObject().GetSpec().GetSshKey().GetId()).To(BeEmpty(), "public responses must redact protected Secret references")
 			Expect(result.GetObject().GetSpec().GetPullSecretSecret().GetId()).To(Equal(secret))
 			Expect(result.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 			listed, e := client.List(ctx, publicv1.ClustersListRequest_builder{Filter: new("this.metadata.name == '" + name + "'")}.Build())
@@ -395,6 +401,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			Expect(e).NotTo(HaveOccurred())
 			Expect(direct.GetSpec().HasCatalogItem()).To(BeFalse())
 			Expect(direct.GetSpec().GetVersion().GetId()).To(Equal(version))
+			Expect(direct.GetSpec().GetSshKey().GetId()).To(BeEmpty(), "public responses must redact protected Secret references")
+			directStored, e := privatev1.NewClustersClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.ClustersGetRequest_builder{Id: direct.GetId()}.Build(),
+			)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(directStored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			By("falling back to the system version without an authored default")
 			systemTemplate := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			system, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{

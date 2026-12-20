@@ -102,6 +102,29 @@ func canonicalSSHKeySecretReference(secret *privatev1.Secret) *privatev1.SecretR
 	}.Build()
 }
 
+// catalogItemSSHKeyReference returns a locked or default key that the selected
+// Catalog Item supplies when the caller omits spec.ssh_key. Caller-provided
+// values still go through the normal protected-reference authorization path.
+func catalogItemSSHKeyReference(
+	policy *privatev1.FullSecretReferenceFieldPolicy,
+	callerSupplied bool,
+) *privatev1.SecretReference {
+	if policy == nil || callerSupplied {
+		return nil
+	}
+	if policy.HasLocked() {
+		if reference := policy.GetLocked(); reference != nil {
+			return cloneMessage(reference)
+		}
+	}
+	if policy.HasEditable() && policy.GetEditable() != nil {
+		if reference := policy.GetEditable().GetDefaultValue(); reference != nil {
+			return cloneMessage(reference)
+		}
+	}
+	return nil
+}
+
 // resolveAndCanonicalizeSSHKeyReference resolves the tenant-scoped SSH-key
 // Secret referenced by an instance's spec.ssh_key field and returns its
 // canonical reference for storage. A nil reference is a no-op. NotFound
@@ -116,6 +139,51 @@ func resolveAndCanonicalizeSSHKeyReference(
 	metadata *privatev1.Metadata,
 	reference *privatev1.SecretReference,
 ) (*privatev1.SecretReference, error) {
+	return resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
+		ctx, logger, secretsDao, secretStore, metadata, reference,
+		func() error {
+			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, metadata.GetTenant(), reference.GetProject())
+		},
+	)
+}
+
+// resolveAndCanonicalizeTrustedPolicySSHKeyReference accepts the exact key
+// supplied by an already-validated Catalog Item or Template policy without
+// treating the consuming tenant as its writer. The caller passes a policy
+// reference only when the request omitted spec.ssh_key; any other reference
+// uses the normal platform-writer check.
+func resolveAndCanonicalizeTrustedPolicySSHKeyReference(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	tenancyLogic auth.TenancyLogic,
+	metadata *privatev1.Metadata,
+	reference *privatev1.SecretReference,
+	trustedPolicyReference *privatev1.SecretReference,
+) (*privatev1.SecretReference, error) {
+	if trustedPolicyReference == nil || reference == nil || metadata == nil ||
+		!proto.Equal(reference, trustedPolicyReference) ||
+		!auth.IsInReservedSystemProjectScope(metadata.GetTenant(), reference.GetProject()) {
+		return resolveAndCanonicalizeSSHKeyReference(
+			ctx, logger, secretsDao, secretStore, tenancyLogic, metadata, reference,
+		)
+	}
+	return resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
+		ctx, logger, secretsDao, secretStore, metadata, reference,
+		func() error { return nil },
+	)
+}
+
+func resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	metadata *privatev1.Metadata,
+	reference *privatev1.SecretReference,
+	authorizeProtected func() error,
+) (*privatev1.SecretReference, error) {
 	if reference == nil {
 		return nil, nil
 	}
@@ -123,15 +191,15 @@ func resolveAndCanonicalizeSSHKeyReference(
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
 			"cannot resolve ssh_key reference without instance metadata")
 	}
-	resolved, err := resolveTenantScopedSSHKey(
+	resolved, err := resolveTenantScopedSSHKeyWithAuthorization(
 		ctx,
 		logger,
 		secretsDao,
 		secretStore,
-		tenancyLogic,
 		metadata.GetTenant(),
 		reference,
 		"spec.ssh_key",
+		authorizeProtected,
 	)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {

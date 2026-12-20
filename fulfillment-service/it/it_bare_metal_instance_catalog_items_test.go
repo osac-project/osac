@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	bmfv1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -454,7 +455,9 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 			secrets := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
 			secretResp, err := secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{
 				Object: privatev1.Secret_builder{
-					Metadata: privatev1.Metadata_builder{Name: secretName, Tenant: usersGroup}.Build(),
+					Metadata: privatev1.Metadata_builder{
+						Name: secretName, Tenant: usersGroup, Project: auth.SystemProjectName,
+					}.Build(),
 					Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 					Data:     map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
 				}.Build(),
@@ -481,6 +484,12 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 			}.Build())
 			locked := item.GetFields().GetSshKey().GetLocked()
 			Expect(locked).ToNot(BeNil())
+			Expect(locked.GetId()).To(BeEmpty(), "public catalog-item reads must redact protected Secret references")
+			privateItem, err := privatev1.NewBareMetalInstanceCatalogItemsClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build(),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			locked = privateItem.GetObject().GetFields().GetSshKey().GetLocked()
 			Expect(locked.GetId()).To(Equal(secret.GetId()), "the locked policy must store the canonical Secret ID")
 			Expect(locked.GetName()).To(Equal(secretName))
 
@@ -489,7 +498,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(created.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()),
+			Expect(created.GetSpec().GetSshKey().GetId()).To(BeEmpty(),
+				"public responses must redact protected Secret references")
+			privateStored, err := privatev1.NewBareMetalInstancesClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.BareMetalInstancesGetRequest_builder{Id: created.GetId()}.Build(),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(privateStored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()),
 				"the locked registered key must be applied without caller input")
 		})
 	})

@@ -654,12 +654,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			By("publishing a catalog item that sets the VM's SSH key")
 			network := createNetworkFixture(ctx, usersGroup, "")
 			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-			sshKeySecret := createCatalogItemSecretFixture(
-				ctx,
-				usersGroup,
-				privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-				map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
-			)
+			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
 			item := createComputeInstanceCatalogItemFixture(
 				ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 					Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
@@ -712,7 +707,12 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			spec := stored.GetObject().GetSpec()
 			Expect(spec.GetTemplate().GetId()).To(Equal(template))
 			Expect(spec.GetCatalogItem().GetId()).To(Equal(item.GetId()))
-			Expect(spec.GetSshKey().GetId()).To(Equal(sshKeySecret))
+			Expect(spec.GetSshKey().GetId()).To(BeEmpty(), "public reads must redact protected Secret references")
+			privateStored, err := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn()).Get(
+				ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build(),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(privateStored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(spec.GetNetworkAttachments()).To(HaveLen(1))
 			Expect(spec.GetNetworkAttachments()[0].GetSubnet().GetId()).To(Equal(network.subnetID))
 		})

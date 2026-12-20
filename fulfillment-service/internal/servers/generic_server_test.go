@@ -1445,14 +1445,15 @@ var _ = Describe("Generic server protected Secret references", func() {
 
 	It("hides protected Secret attachments by ID and name while allowing ordinary references", func() {
 		for _, testCase := range []struct {
-			name string
-			ref  *privatev1.SecretReference
+			name           string
+			ref            *privatev1.SecretReference
+			expectedStatus codes.Code
 		}{
-			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build()},
-			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build()},
-			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build()},
-			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build()},
-			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build()},
+			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build(), expectedStatus: codes.NotFound},
+			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build(), expectedStatus: codes.PermissionDenied},
+			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build(), expectedStatus: codes.PermissionDenied},
+			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build(), expectedStatus: codes.PermissionDenied},
+			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build(), expectedStatus: codes.NotFound},
 		} {
 			By(testCase.name)
 			var reference *publicv1.SecretReference
@@ -1477,7 +1478,7 @@ var _ = Describe("Generic server protected Secret references", func() {
 			}.Build())
 			Expect(err).To(HaveOccurred())
 			Expect(response).To(BeNil())
-			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			Expect(status.Code(err)).To(Equal(testCase.expectedStatus))
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
 			if referenceID := testCase.ref.GetId(); referenceID != "" {

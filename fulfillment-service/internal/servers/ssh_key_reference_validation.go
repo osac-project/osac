@@ -286,6 +286,9 @@ func resolveSSHKeySecretMetadata(
 	}
 	secret, err := lookup(lookupCtx)
 	if err != nil {
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
+		}
 		return nil, err
 	}
 	if err := validateResolvedSecretLifecycleAndType(

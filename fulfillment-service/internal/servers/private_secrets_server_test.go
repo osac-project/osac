@@ -428,7 +428,10 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		It("rejects a Hub Secret in a tenant's reserved system project", func() {
-			_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+			platformAdminCtx := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: "platform-admin", Tenants: auth.AllTenants,
+			})
+			_, err := server.Create(platformAdminCtx, privatev1.SecretsCreateRequest_builder{
 				Object: privatev1.Secret_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name: "hub-system-project-secret", Tenant: testTenant, Project: auth.SystemProjectName,

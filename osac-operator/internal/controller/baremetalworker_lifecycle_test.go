@@ -205,8 +205,8 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		Expect(co.Status.Workers).To(HaveLen(2))
 		for _, w := range co.Status.Workers {
 			Expect(w.Phase).To(Equal("WaitingForAgent"))
-			Expect(w.Kind).To(Equal("BareMetalInstance"))
-			Expect(w.BareMetalInstance.ID).ToNot(BeEmpty())
+			Expect(w.Kind).To(Equal(osacv1alpha1.WorkerKindBareMetalInstance))
+			Expect(w.Instance.ID).ToNot(BeEmpty())
 		}
 
 		// Two tenant-owned worker BMIs were created with the supplied network
@@ -226,7 +226,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		co = get()
 		worker0 := co.Status.Workers[0]
 		worker1 := co.Status.Workers[1]
-		fc.SetHostMAC(worker0.BareMetalInstance.ID, "aa:bb:cc:00:00:00")
+		fc.SetHostMAC(worker0.Instance.ID, "aa:bb:cc:00:00:00")
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: coName + "-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:00:00:00",
 		})).To(Succeed())
@@ -383,7 +383,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 			{
 				Name:              "bmw-rebuild-worker-0",
 				Kind:              "BareMetalInstance",
-				BareMetalInstance: osacv1alpha1.BareMetalInstanceReference{Name: "bmw-rebuild-worker-0", ID: "bmw-rebuild-worker-0"},
+				Instance:          osacv1alpha1.WorkerInstanceReference{Name: "bmw-rebuild-worker-0", ID: "bmw-rebuild-worker-0"},
 				NodeSet:           "bm-standard",
 				Phase:             "Provisioning",
 				CreationTimestamp: now,
@@ -391,7 +391,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 			{
 				Name:               "bmw-rebuild-worker-1",
 				Kind:               "BareMetalInstance",
-				BareMetalInstance:  osacv1alpha1.BareMetalInstanceReference{Name: "bmw-rebuild-worker-1", ID: "bmw-rebuild-worker-1"},
+				Instance:           osacv1alpha1.WorkerInstanceReference{Name: "bmw-rebuild-worker-1", ID: "bmw-rebuild-worker-1"},
 				NodeSet:            "bm-standard",
 				Phase:              "Binding",
 				CreationTimestamp:  now,

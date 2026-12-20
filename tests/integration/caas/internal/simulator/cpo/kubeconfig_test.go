@@ -11,7 +11,6 @@ import (
 	. "github.com/onsi/gomega"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,12 +46,10 @@ var _ = Describe("Control-plane kubeconfig publication", func() {
 			Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
 
 			cp := &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original-hcp"},
+				Namespace: "cp", Name: "cluster", UID: "original-hcp",
 				Spec: hypershiftv1.HostedControlPlaneSpec{Services: []hypershiftv1.ServicePublishingStrategyMapping{{
 					Service: hypershiftv1.APIServer,
-					ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{
-						Type: strategy, NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.10"},
-					},
+					Type:    strategy, NodePort: &hypershiftv1.NodePortPublishingStrategy{Address: "192.0.2.10"},
 				}}},
 			}
 			service := &corev1.Service{Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 6443}}}}

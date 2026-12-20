@@ -74,6 +74,24 @@ func newWorkerFulfillmentStub() *workerFulfillmentStub {
 	}
 }
 
+func (f *workerFulfillmentStub) CreateComputeInstance(
+	context.Context, *privatev1.ComputeInstance,
+) (*privatev1.ComputeInstance, error) {
+	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance Create")
+}
+
+func (f *workerFulfillmentStub) GetComputeInstance(context.Context, string) (*privatev1.ComputeInstance, error) {
+	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance Get")
+}
+
+func (f *workerFulfillmentStub) ListComputeInstances(context.Context, string) ([]*privatev1.ComputeInstance, error) {
+	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance List")
+}
+
+func (f *workerFulfillmentStub) DeleteComputeInstance(context.Context, string) error {
+	return status.Error(codes.Unimplemented, "unexpected ComputeInstance Delete")
+}
+
 func cloneBMI(b *privatev1.BareMetalInstance) *privatev1.BareMetalInstance {
 	return proto.Clone(b).(*privatev1.BareMetalInstance)
 }

@@ -31,17 +31,17 @@ import (
 var _ = Describe("MachineSet workers", func() {
 	DescribeTable("persists MachineSet deletion protection before Cluster checks", func(ctx SpecContext, paused bool) {
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "set"},
-			Spec:       capiv1.MachineSetSpec{ClusterName: "cluster"},
+			Namespace: "cp", Name: "workers", UID: "set",
+			Spec: capiv1.MachineSetSpec{ClusterName: "cluster"},
 		}
-		worker := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		worker := &capiv1.Machine{
 			Namespace: set.Namespace, Name: "worker", UID: "worker", Finalizers: []string{machineFinalizer},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet"))},
-		}}
+		}
 		builder := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(set, worker)
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: set.Namespace, Name: set.Spec.ClusterName},
-			Spec:       capiv1.ClusterSpec{Paused: true},
+			Namespace: set.Namespace, Name: set.Spec.ClusterName,
+			Spec: capiv1.ClusterSpec{Paused: true},
 		}
 
 		if paused {
@@ -77,10 +77,10 @@ var _ = Describe("MachineSet workers", func() {
 	}, Entry("paused Cluster", true), Entry("missing Cluster", false))
 
 	DescribeTable("updates readiness when replica reconciliation fails", func(ctx SpecContext, variant string) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "set"},
+			Namespace: "cp", Name: "workers", UID: "set",
 			Spec: capiv1.MachineSetSpec{
 				ClusterName: cluster.Name, Replicas: new(int32(2)),
 				Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
@@ -96,13 +96,13 @@ var _ = Describe("MachineSet workers", func() {
 			conditions.MarkTrue(set, kind)
 		}
 
-		machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		machine := &capiv1.Machine{
 			Namespace: "cp", Name: "workers-0", UID: "machine", Labels: map[string]string{capiv1.ClusterNameLabel: cluster.Name},
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(set, machine, capiScheme())).To(Succeed())
 		conditions.MarkTrue(machine, capiv1.ReadyCondition)
 
-		template := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "template"}}
+		template := &agentv1.AgentMachineTemplate{Namespace: "cp", Name: "template"}
 		failure, refuse := errors.New("replica write failed"), true
 
 		builder := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(cluster, set, machine).
@@ -165,10 +165,8 @@ var _ = Describe("MachineSet workers", func() {
 	DescribeTable("reads the referenced template namespace and clones into the worker namespace",
 		func(ctx SpecContext, namespace, name, label string) {
 			set := &capiv1.MachineSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "cp", Name: name, UID: "original-set",
-					Labels: map[string]string{capiv1.MachineDeploymentNameLabel: "deployment"},
-				},
+				Namespace: "cp", Name: name, UID: "original-set",
+				Labels: map[string]string{capiv1.MachineDeploymentNameLabel: "deployment"},
 				Spec: capiv1.MachineSetSpec{
 					ClusterName: "cluster",
 					Template: capiv1.MachineTemplateSpec{
@@ -187,7 +185,7 @@ var _ = Describe("MachineSet workers", func() {
 					},
 				},
 			}
-			template := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "template"}}
+			template := &agentv1.AgentMachineTemplate{Namespace: "cp", Name: "template"}
 
 			template.Spec.Template.Spec.AgentLabelSelector = &metav1.LabelSelector{
 				MatchLabels: map[string]string{"selected": "yes"},
@@ -233,13 +231,13 @@ var _ = Describe("MachineSet workers", func() {
 
 	DescribeTable("selects scale-down Machines using the native policy",
 		func(ctx SpecContext, policy string, selected string) {
-			set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "workers", UID: "set",
-			}, Spec: capiv1.MachineSetSpec{DeletePolicy: policy}}
-			older := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+			set := &capiv1.MachineSet{
+				Namespace: "cp", Name: "workers", UID: "set", Spec: capiv1.MachineSetSpec{DeletePolicy: policy},
+			}
+			older := &capiv1.Machine{
 				Namespace: set.Namespace, Name: "a-older", UID: "older",
 				CreationTimestamp: metav1.NewTime(time.Now().Add(-48 * time.Hour)),
-			}}
+			}
 			older.Status.NodeRef = &corev1.ObjectReference{Name: "observed-node"}
 			newer := older.DeepCopy()
 			newer.Name, newer.UID = "z-newer", "newer"
@@ -268,13 +266,18 @@ var _ = Describe("MachineSet workers", func() {
 
 	DescribeTable("prioritizes native deletion and health observations before age",
 		func(ctx SpecContext, policy, observation string) {
-			set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "workers", UID: "set",
-			}, Spec: capiv1.MachineSetSpec{DeletePolicy: policy}}
-			ordinary := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
-				Namespace: set.Namespace, Name: "a-ordinary", UID: "ordinary",
-				CreationTimestamp: metav1.NewTime(time.Now().Add(-24 * time.Hour)),
-			}, Status: capiv1.MachineStatus{NodeRef: &corev1.ObjectReference{Name: "observed-node"}}}
+			set := &capiv1.MachineSet{
+				Namespace: "cp", Name: "workers", UID: "set", Spec: capiv1.MachineSetSpec{DeletePolicy: policy},
+			}
+			ordinary := &capiv1.Machine{
+				Namespace: set.Namespace,
+				Name:      "a-ordinary",
+				UID:       "ordinary",
+				CreationTimestamp: metav1.NewTime(
+					time.Now().Add(-24 * time.Hour),
+				),
+				Status: capiv1.MachineStatus{NodeRef: &corev1.ObjectReference{Name: "observed-node"}},
+			}
 			priority := ordinary.DeepCopy()
 			priority.Name, priority.UID = "z-priority", "priority"
 			priority.Finalizers = []string{"native.example/cleanup"}
@@ -336,15 +339,13 @@ var _ = Describe("MachineSet workers", func() {
 
 	DescribeTable("handles replica inputs without silently scaling live nil replicas",
 		func(ctx SpecContext, replicas *int32, deleting bool) {
-			cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+			cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 
 			set := &capiv1.MachineSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace:  "cp",
-					Name:       "workers",
-					UID:        "set",
-					Finalizers: []string{capiv1.MachineSetFinalizer},
-				},
+				Namespace:  "cp",
+				Name:       "workers",
+				UID:        "set",
+				Finalizers: []string{capiv1.MachineSetFinalizer},
 				Spec: capiv1.MachineSetSpec{
 					ClusterName: cluster.Name, Replicas: replicas,
 					Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
@@ -356,11 +357,11 @@ var _ = Describe("MachineSet workers", func() {
 				set.DeletionTimestamp = new(metav1.Now())
 			}
 
-			machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+			machine := &capiv1.Machine{
 				Namespace: "cp", Name: "workers-0", UID: "machine", Finalizers: []string{machineFinalizer},
 				Labels:          map[string]string{capiv1.ClusterNameLabel: cluster.Name},
 				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet"))},
-			}}
+			}
 			c := fake.NewClientBuilder().
 				WithScheme(capiScheme()).
 				WithObjects(cluster, set, machine).
@@ -386,16 +387,14 @@ var _ = Describe("MachineSet workers", func() {
 	)
 
 	It("syncs live workers by selector while retaining all owned workers for deletion", func(ctx SpecContext) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		deployment := metav1.OwnerReference{
 			APIVersion: capiv1.GroupVersion.String(), Kind: "MachineDeployment", Name: "deployment", UID: "deployment",
 			Controller: new(true),
 		}
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "workers", UID: "set", OwnerReferences: []metav1.OwnerReference{deployment},
-				Labels: map[string]string{capiv1.MachineDeploymentNameLabel: deployment.Name},
-			},
+			Namespace: "cp", Name: "workers", UID: "set", OwnerReferences: []metav1.OwnerReference{deployment},
+			Labels: map[string]string{capiv1.MachineDeploymentNameLabel: deployment.Name},
 			Spec: capiv1.MachineSetSpec{
 				ClusterName: cluster.Name, Replicas: new(int32(1)),
 				Selector: metav1.LabelSelector{MatchLabels: map[string]string{"role": "worker"}},
@@ -407,11 +406,11 @@ var _ = Describe("MachineSet workers", func() {
 				},
 			},
 		}
-		worker := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		worker := &capiv1.Machine{
 			Namespace: "cp", Name: "worker", UID: "worker", Finalizers: []string{machineFinalizer},
 			Labels:          map[string]string{capiv1.ClusterNameLabel: cluster.Name, "role": "worker", "unrelated": "keep"},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet"))},
-		}}
+		}
 		drifted := worker.DeepCopy()
 		drifted.Name, drifted.UID, drifted.Labels["role"] = "drifted", "drifted", "other"
 		c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(cluster, set, worker, drifted).
@@ -442,9 +441,9 @@ var _ = Describe("MachineSet workers", func() {
 	})
 
 	It("converges sparse worker names after double-digit scale-down and subsequent growth", func(ctx SpecContext) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "original-set"},
+			Namespace: "cp", Name: "workers", UID: "original-set",
 			Spec: capiv1.MachineSetSpec{
 				ClusterName: cluster.Name, Replicas: new(int32(3)),
 				Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{
@@ -455,15 +454,15 @@ var _ = Describe("MachineSet workers", func() {
 				}},
 			},
 		}
-		template := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers"}}
+		template := &agentv1.AgentMachineTemplate{Namespace: "cp", Name: "workers"}
 		objects := []client.Object{cluster, set, template}
 
 		for i := range 11 {
-			objects = append(objects, &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+			objects = append(objects, &capiv1.Machine{
 				Namespace: "cp", Name: fmt.Sprintf("workers-%d", i), UID: types.UID(fmt.Sprintf("machine-%d", i)),
 				Labels:          map[string]string{capiv1.ClusterNameLabel: cluster.Name},
 				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet"))},
-			}})
+			})
 		}
 
 		c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(objects...).WithStatusSubresource(set).Build()
@@ -483,18 +482,18 @@ var _ = Describe("MachineSet workers", func() {
 
 		By("creating only the missing replica around both kinds of name collision")
 
-		foreign := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		foreign := &capiv1.Machine{
 			Namespace: set.Namespace, Name: "workers-0", UID: "foreign-machine",
 			Annotations: map[string]string{"retained": "yes"},
-		}}
+		}
 		Expect(c.Create(ctx, foreign)).To(Succeed())
 		original := foreign.DeepCopy()
-		foreignInfra := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{
+		foreignInfra := &agentv1.AgentMachine{
 			Namespace: set.Namespace, Name: "workers-1", UID: "foreign-infra",
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: capiv1.GroupVersion.String(), Kind: "MachineSet", Name: set.Name, UID: "previous-set",
 			}},
-		}}
+		}
 		Expect(c.Create(ctx, foreignInfra)).To(Succeed())
 		originalInfra := foreignInfra.DeepCopy()
 
@@ -519,12 +518,17 @@ var _ = Describe("MachineSet workers", func() {
 	DescribeTable(
 		"checks existing Machines before reading templates or creating clones",
 		func(ctx SpecContext, original bool) {
-			set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "original-set"}}
-			machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "workers-0", UID: "original-machine",
-				Annotations:     map[string]string{"foreign.example/retained": "yes"},
-				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet"))},
-			}, Spec: capiv1.MachineSpec{ProviderID: new("agent://installed")}}
+			set := &capiv1.MachineSet{Namespace: "cp", Name: "workers", UID: "original-set"}
+			machine := &capiv1.Machine{
+				Namespace:   "cp",
+				Name:        "workers-0",
+				UID:         "original-machine",
+				Annotations: map[string]string{"foreign.example/retained": "yes"},
+				OwnerReferences: []metav1.OwnerReference{
+					*metav1.NewControllerRef(set, capiv1.GroupVersion.WithKind("MachineSet")),
+				},
+				Spec: capiv1.MachineSpec{ProviderID: new("agent://installed")},
+			}
 			if !original {
 				machine.OwnerReferences[0].UID = "another-set"
 			}
@@ -554,16 +558,16 @@ var _ = Describe("MachineSet workers", func() {
 	)
 
 	DescribeTable("finds children only for the current controller", func(ctx SpecContext, variant string) {
-		parent := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
+		parent := &capiv1.MachineSet{
 			Namespace: "control-plane", Name: "workers", UID: "current-parent",
-		}}
-		current := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		}
+		current := &capiv1.Machine{
 			Namespace: parent.Namespace,
 			Name:      "current",
 			OwnerReferences: []metav1.OwnerReference{
 				*metav1.NewControllerRef(parent, capiv1.GroupVersion.WithKind("MachineSet")),
 			},
-		}}
+		}
 		old := current.DeepCopy()
 		old.Name, old.OwnerReferences[0].UID = "old", "old-parent"
 		foreign := current.DeepCopy()
@@ -596,15 +600,13 @@ var _ = Describe("MachineSet workers", func() {
 		By("interrupting the Machine create after its infrastructure clone is persisted")
 
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"},
+			Namespace: "cp", Name: "cluster", UID: "cluster",
 		}
 
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "workers",
-				UID:       "original-set",
-			},
+			Namespace: "cp",
+			Name:      "workers",
+			UID:       "original-set",
 			Spec: capiv1.MachineSetSpec{
 				ClusterName: "cluster", Replicas: new(int32(2)),
 				Template: capiv1.MachineTemplateSpec{Spec: capiv1.MachineSpec{
@@ -622,7 +624,7 @@ var _ = Describe("MachineSet workers", func() {
 
 		set.Spec.Selector.MatchLabels = map[string]string{"retained": "yes"}
 		set.Spec.Template.Labels = map[string]string{"retained": "yes"}
-		template := &agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers"}}
+		template := &agentv1.AgentMachineTemplate{Namespace: "cp", Name: "workers"}
 		failCreate := true
 		failure := errors.New("interrupted Machine create")
 		created := 0

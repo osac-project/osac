@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { AUTH_FILE } from './src/auth-file';
+import '../../libs/test-utils/src/general/suppress_sensitive_snapshots';
 import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
@@ -238,6 +239,27 @@ export default defineConfig({
       testMatch: /lifecycle\.vm\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: ['vm-flow'],
+    },
+    {
+      // Delete-during-provisioning test, selected by the
+      // full_vm_delete_provisioning flow tag. The spec creates and deletes its
+      // own VM, so it only needs the tenant and catalog resources.
+      name: 'vm-flow-delete-provisioning',
+      testDir: vmaasDir,
+      testMatch: /delete-provisioning\.vm\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      dependencies: ['vmaas-full-flow-pre-resource'],
+      teardown: 'vm-flow-delete-provisioning-teardown',
+    },
+    {
+      // Removes a VM the delete-during-provisioning flow leaves behind when it
+      // fails or times out. Idempotent: a green run leaves nothing to delete,
+      // and the shared resource teardown never removes compute instances.
+      name: 'vm-flow-delete-provisioning-teardown',
+      testDir: vmaasDir,
+      testMatch: /delete-provisioning-teardown\.vm\.spec\.ts/,
+      fullyParallel: false,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
     {
       name: 'vmaas_full_happy_basic',

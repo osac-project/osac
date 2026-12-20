@@ -8,6 +8,21 @@
 global:
   # Required stable identity for this OSAC/fulfillment-service deployment.
   osacDeploymentId: ""
+  # Ingress driver for the deployment (envoy or gatewayapi). Shared through
+  # global values so every subchart can derive its own dial addresses from
+  # the same source of truth (OSAC-9197). The Makefile always sets this
+  # alongside service.ingress.driver; a direct helm install must set it too.
+  ingressDriver: ""
+  # Gateway identity for the gatewayapi driver, mirrored from
+  # service.ingress.gatewayapi. The Makefile sets both together; a direct
+  # helm install must keep them in sync. Subcharts that cannot see the
+  # fulfillment subchart's values (the UI) derive their dial address from
+  # these. Empty gatewayName defaults to osac-gateway-<release-namespace>,
+  # matching the service chart's default.
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
   # topic (osac.events.acme by default). Metering discovers tenants by this
   # prefix, and the Kafka ACLs for event topics use it too. Include the
@@ -22,6 +37,12 @@ global:
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
   eventTopicPrefix: "osac.events."
+  # Prefix fulfillment prepends to a tenant name for lifecycle notification
+  # CloudEvent topics (osac.notifications.acme by default). The fulfillment
+  # KafkaUser ACLs for notification produce use the same value. Include the
+  # trailing dot. Only empty or osac.notifications. until the consumer accepts
+  # a custom prefix (discovery is hard-coded to osac.notifications.).
+  notificationTopicPrefix: "osac.notifications."
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically
@@ -168,7 +189,7 @@ operator:
   image:
     repository: ghcr.io/osac-project/osac-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
     limits:
@@ -218,6 +239,11 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  vendorCSI:
+    tls:
+      caBundle:
+        configMap: ""
+        key: service-ca.crt
   configSecret:
     name: "osac-config"
     optional: true
@@ -293,7 +319,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0
@@ -392,6 +418,11 @@ aap:
       redisMode: standalone
       routeTlsTerminationMechanism: Edge
       imagePullPolicy: IfNotPresent
+      # Operand image overrides; empty uses the AAP operator bundle defaults.
+      postgresImage: ""
+      postgresImageVersion: ""
+      redisImage: ""
+      redisImageVersion: ""
   bootstrap:
     enabled: true
     image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
@@ -424,6 +455,8 @@ aap:
     clusterFulfillment:
       enabled: false
       config:
+        # CaaS public names use the HostedCluster certificate base domain.
+        # The installer blocks changes to these DNS settings while Clusters exist.
         DNS_CLASS: "dns.route53.dns"
         DNS_ZONE: ""
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
@@ -465,7 +498,10 @@ ui:
     enabled: true
   api:
     fulfillment:
-      url: https://fulfillment-internal-api:8001
+      # Empty derives the URL from the ingress driver (gatewayapi: the
+      # CIO-managed Gateway's Service; envoy: fulfillment-internal-api:8001).
+      # An explicit value overrides both modes.
+      url: ""
       certs:
         caBundle:
           configMap: ca-bundle
@@ -527,7 +563,7 @@ bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
     limits:

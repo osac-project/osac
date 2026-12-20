@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
@@ -238,7 +239,17 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 		err = grpcstatus.Error(grpccodes.PermissionDenied, "permission denied")
 		return
 	}
-	result = ctx
+	// Authn owns identity. Apply only the permission-derived scope from the
+	// current RoleBindings without changing the authenticated subject.
+	subject := *SubjectFromContext(ctx)
+	subject.Tenant = decision.SubjectTenant
+	subject.Tenants = collections.NewSet(decision.SubjectTenants...)
+	if slices.Contains(decision.SubjectTenants, "*") {
+		subject.Tenants = AllTenants
+	}
+	subject.TenantAdminTenants = decision.TenantAdminTenants
+	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
+	result = ContextWithSubject(ctx, &subject)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
 	result = withRoleMutationDecision(result, method, decision.TenantGrants)
 

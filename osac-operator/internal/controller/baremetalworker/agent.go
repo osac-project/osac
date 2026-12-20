@@ -21,7 +21,6 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 )
 
 const (
@@ -50,8 +49,6 @@ const (
 
 	eventReasonAgentCorrelated           = "AgentCorrelated"
 	eventReasonAgentRegistrationTimeout  = "AgentRegistrationTimeout"
-	eventReasonRegistryAccessFailed      = "RegistryAccessFailed"
-	eventReasonRegistryAccessTimeout     = "RegistryAccessTimeout"
 	eventReasonWorkerRegistrationStalled = "WorkerRegistrationStalled"
 	eventReasonWorkerReady               = "WorkerReady"
 )
@@ -156,7 +153,7 @@ func (r *Reconciler) extendRegistrationDeadlines(
 	for i := range workers {
 		w := &workers[i]
 		if !eligibleForAgentObservation(*w) || w.Phase != workerPhaseWaitingForAgent ||
-			w.BareMetalInstance.ID == "" || !managementOK {
+			w.Instance.ID == "" || !managementOK {
 			continue
 		}
 		proof, ready, err := r.workerNetworkProof(ctx, co, *w, o)
@@ -249,12 +246,6 @@ func (r *Reconciler) matchAndBindAgents(
 		if co.Spec.SupportsAutomaticCaaSEndpoints {
 			ready, err := r.caasAgentReadyForBinding(ctx, co, w, association.agent, o)
 			if err != nil {
-				if w.Phase == workerPhaseFailed && w.LastFailureReason == eventReasonRegistryAccessFailed {
-					// The terminal probe result is already recorded on the worker.
-					// Persist that transition before retrying guest-side cleanup.
-					log.Info("deferring registry probe cleanup after terminal failure", "worker", w.Name)
-					continue
-				}
 				recordError(w.Name, err)
 				continue
 			}
@@ -358,19 +349,6 @@ func (r *Reconciler) caasAgentReadyForBinding(
 			return false, nil
 		}
 	}
-	if r.NetworkingProvisioningEnabled && worker.RegistryProbePrepared {
-		image := registryprobe.Image(co, worker)
-		if image == "" {
-			return false, fmt.Errorf("ClusterOrder has no ClusterVersion release image for worker %s registry probe", worker.Name)
-		}
-		registryReady, err := r.registryProbes().ReconcileResult(ctx, co, worker, image)
-		if err != nil {
-			return false, err
-		}
-		if !registryReady {
-			return false, nil
-		}
-	}
 	return true, nil
 }
 
@@ -388,7 +366,7 @@ func (r *Reconciler) workerNetworkConfigReady(
 		reader = r.Client
 	}
 	err := reader.List(ctx, list, client.InNamespace(co.Namespace), client.MatchingLabels{
-		legacyClusterOrderLabel: co.Name,
+		clusterOrderLabel: co.Name,
 	})
 	if err != nil {
 		// Older installations may not have the NMStateConfig CRD. Preserve the
@@ -493,7 +471,6 @@ func (r *Reconciler) bindAgent(
 	labels[workerNameLabel] = workerName
 	labels[agentBareMetalRoleLabel] = literalTrue
 	labels[clusterOrderLabel] = co.Name
-	labels[legacyClusterOrderLabel] = co.Name
 	latest.SetLabels(labels)
 
 	return r.Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -519,10 +496,8 @@ func agentBindingConflict(agent *unstructured.Unstructured, co *v1alpha1.Cluster
 		return fmt.Errorf("agent %s is outside cluster namespace %s", agent.GetName(), co.Namespace)
 	}
 	labels := agent.GetLabels()
-	for _, key := range []string{clusterOrderLabel, legacyClusterOrderLabel} {
-		if labels[key] != "" && labels[key] != co.Name {
-			return fmt.Errorf("agent %s belongs to another cluster", agent.GetName())
-		}
+	if label := labels[clusterOrderLabel]; label != "" && label != co.Name {
+		return fmt.Errorf("agent %s belongs to another cluster", agent.GetName())
 	}
 	if labels[workerNameLabel] != "" && labels[workerNameLabel] != workerName {
 		return fmt.Errorf("agent %s belongs to another worker", agent.GetName())
@@ -554,7 +529,7 @@ func isCAPAgentWorkerBinding(agent *unstructured.Unstructured, co *v1alpha1.Clus
 	}
 	labels := agent.GetLabels()
 	if labels[workerNameLabel] != workerName ||
-		(labels[clusterOrderLabel] != co.Name && labels[legacyClusterOrderLabel] != co.Name) {
+		labels[clusterOrderLabel] != co.Name {
 		return false
 	}
 	name, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", jsonNameField)
@@ -629,12 +604,6 @@ func (r *Reconciler) checkAgentRegistrationTimeout(
 		clearWorkerStall(w)
 		w.LastFailureReason = eventReasonAgentRegistrationTimeout
 		w.LastFailureMessage = fmt.Sprintf("no agent registered within %s", agentRegistrationTimeout)
-		if r.NetworkingProvisioningEnabled && w.RegistryAccessReady != nil && w.RegistryAccessReady.Status == metav1.ConditionFalse &&
-			w.RegistryAccessReady.Reason == "ProbePending" {
-			w.LastFailureReason = eventReasonRegistryAccessTimeout
-			w.LastFailureMessage = fmt.Sprintf("worker registry probe result was unavailable before timeout: %s",
-				w.RegistryAccessReady.Message)
-		}
 		failTime := metav1.NewTime(now)
 		w.LastFailureTime = &failTime
 		observeProvisioningFailure(tenantOf(co), *w)
@@ -687,11 +656,6 @@ func bindingPrerequisiteReason(
 	}
 	if networkingEnabled && !workerAPIRecordsPublished(co) {
 		return "APIDNSRecordsPending"
-	}
-	if networkingEnabled && w.RegistryProbePrepared {
-		if w.RegistryAccessReady == nil || w.RegistryAccessReady.Status != metav1.ConditionTrue {
-			return "RegistryProbePending"
-		}
 	}
 	if w.Agent != nil {
 		// The identity was recorded only after the gates passed, so the remaining

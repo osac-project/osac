@@ -37,7 +37,7 @@ const TenantCard = ({ tenant }: TenantCardProps) => {
         />
       }
       icon={<Content component={ContentVariants.h1}>{tenantName[0].toUpperCase()}</Content>}
-      statusLabel={<TenantStatusLabel state={tenant.status?.state} />}
+      statusLabel={<TenantStatusLabel tenant={tenant} />}
       actionMenu={<TenantActionsMenu tenant={tenant} />}
     >
       <CardBody>

@@ -154,7 +154,7 @@ var _ = Describe("Role authorization interceptor", func() {
 				"email_verified": true,
 				"exp":            now.Add(time.Hour).Unix(),
 				"iat":            now.Unix(),
-				"iss":            "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":            testRoleIssuer,
 				"jti":            uuid.New(),
 				"scope":          "openid email profile",
 				"sub":            uuid.New(),
@@ -176,7 +176,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					tenant,
 				},
 				"iat":      now.Unix(),
-				"iss":      "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":      testRoleIssuer,
 				"jti":      uuid.New(),
 				"scope":    "openid organization",
 				"sid":      uuid.New(),
@@ -289,11 +289,8 @@ var _ = Describe("Role authorization interceptor", func() {
 		})
 
 		DescribeTable("Allows platform administrators without a tenant delegation decision", func(ctx context.Context, method string) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": []any{"tenant-a", "tenant-b"},
-				"groups": []any{
-					"admins",
-				},
+			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			})
 			ctx = ContextWithToken(ctx, token)
 			ctx = withSubject(ctx, token)
@@ -872,14 +869,17 @@ var _ = Describe("Role authorization interceptor", func() {
 			},
 			Entry("Tenant user", createKeycloakUserToken("my-tenant", "my-user", nil), false),
 			Entry("Tenant admin", createKeycloakUserToken("my-tenant", "tenant-admin", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			}), false),
 			Entry("Tenant IdP manager", createKeycloakUserToken("my-tenant", "idp-manager", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-idp-manager"}},
+				"iss": testRoleIssuer, "sub": "tenant-idp-manager",
 			}), false),
-			Entry("Admin group", createKeycloakUserToken("my-tenant", "platform-admin", jwt.MapClaims{
-				"groups": []any{"admins"},
+			Entry("Platform binding", createKeycloakUserToken(SystemTenant, "platform-admin", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			}), true),
+			Entry("Legacy admin group", createKeycloakUserToken("my-tenant", "legacy-admin", jwt.MapClaims{
+				"groups": []any{"admins"},
+			}), false),
 			Entry("Admin service account", createKeycloakServiceAccountToken("osac-admin", nil), true),
 			Entry("Controller service account", createKeycloakServiceAccountToken("osac-controller", nil), true),
 			Entry("Emergency service account", createKubernetesToken(testNamespace, "admin", nil), true),
@@ -1062,11 +1062,7 @@ var _ = Describe("Role authorization interceptor", func() {
 
 		It("Allows tenant admin to manage users", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
 			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
@@ -1117,7 +1113,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			Expect(handled).To(BeFalse())
 		})
 
-		It("Grants admin privileges when groups include the admins group", func(ctx context.Context) {
+		It("Denies elevated API privileges from the admins group", func(ctx context.Context) {
 			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
 				"organization": nil,
 				"groups": []any{
@@ -1140,17 +1136,13 @@ var _ = Describe("Role authorization interceptor", func() {
 					return nil, nil
 				},
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(handled).To(BeTrue())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			Expect(handled).To(BeFalse())
 		})
 
 		It("Allows tenant admin to manage project memberships", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
 			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
@@ -1252,7 +1244,7 @@ var _ = Describe("Role authorization interceptor", func() {
 		})
 
 		It("does not let a reserved project group distinguish an ID from a missing one", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().Build()
+			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
 			fetch := func(_ context.Context, id string) *ObjectMetadata {
 				if id == "hidden" {
@@ -1417,11 +1409,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows tenant admin to manage catalog items",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-					"realm_access": map[string]any{
-						"roles": []any{
-							"tenant-admin",
-						},
-					},
+					"iss": testRoleIssuer, "sub": "tenant-admin",
 				})
 				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
@@ -1511,12 +1499,9 @@ var _ = Describe("Role authorization interceptor", func() {
 				"/osac.public.v1.ComputeInstanceCatalogItems/Delete"),
 		)
 
-		It("Grants admin via groups access to private API", func(ctx context.Context) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": nil,
-				"groups": []any{
-					"admins",
-				},
+		It("Grants private API access to platform bindings", func(ctx context.Context) {
+			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			})
 			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
@@ -1581,7 +1566,9 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 		func(ctx context.Context, method string, want *RoleMutationDecision) {
 			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
 			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), method).Return(&AuthzDecision{
-				Allowed: true,
+				Allowed:        true,
+				SubjectTenant:  homeTenant,
+				SubjectTenants: []string{targetTenant},
 				TenantGrants: map[string]*authz.Grants{
 					homeTenant:   {Tenant: homeTenant},
 					targetTenant: targetGrant,
@@ -1591,14 +1578,15 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 			Expect(err).NotTo(HaveOccurred())
 			ctx = ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": "caller"}})
 			caller := &Subject{
-				User: "caller", Tenant: homeTenant, Tenants: collections.NewSet(targetTenant),
+				User: "caller", Tenant: homeTenant, Tenants: collections.NewSet(homeTenant, targetTenant),
 			}
 			ctx = ContextWithSubject(ctx, caller)
 
 			result, err := interceptor.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
 				func(ctx context.Context, _ any) (any, error) {
 					subject := SubjectFromContext(ctx)
-					Expect(subject).To(BeIdenticalTo(caller))
+					Expect(subject.User).To(Equal(caller.User))
+					Expect(subject.ManagedServiceAccount).To(Equal(caller.ManagedServiceAccount))
 					Expect(subject.Tenant).To(Equal(homeTenant))
 					Expect(subject.Tenants.Inclusions()).To(ConsistOf(targetTenant))
 					decision, scoped := RoleMutationDecisionFromContext(ctx)
@@ -1610,6 +1598,7 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 				})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal("handled"))
+			Expect(caller.Tenants.Inclusions()).To(ConsistOf(homeTenant, targetTenant))
 		},
 		Entry("public Role Create", publicv1.Roles_Create_FullMethodName, writeDecision),
 		Entry("public Role Update", publicv1.Roles_Update_FullMethodName, writeDecision),

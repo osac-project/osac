@@ -1016,7 +1016,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 				NodeSet:            "compute",
 				Name:               name,
 				Kind:               "BareMetalInstance",
-				BareMetalInstance:  osacv1alpha1.BareMetalInstanceReference{Name: name, ID: resourceID},
+				Instance:           osacv1alpha1.WorkerInstanceReference{Name: name, ID: resourceID},
 				Phase:              "Failed",
 				AttemptCount:       attemptCount,
 				CreationTimestamp:  metav1.Now(),
@@ -1121,6 +1121,27 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 			Expect(cond.GetMessage()).To(ContainSubstring("blocked"))
 			Expect(cond.GetMessage()).NotTo(ContainSubstring("DiskImage"))
+		})
+
+		It("should translate WorkersStalled=True to WORKER_PROVISIONING_BLOCKED", func() {
+			co := &osacv1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(testCtx, typeNamespacedName, co)).To(Succeed())
+			co.Status.Phase = osacv1alpha1.ClusterOrderPhaseProgressing
+			apimeta.SetStatusCondition(&co.Status.Conditions, metav1.Condition{
+				Type: osacv1alpha1.ConditionWorkersStalled, Status: metav1.ConditionTrue,
+				Reason: "BindingPrerequisiteUnmet:NetworkProofPending", Message: "internal stall detail",
+			})
+			Expect(k8sClient.Status().Update(testCtx, co)).To(Succeed())
+
+			request := reconcile.Request{NamespacedName: typeNamespacedName}
+			_, err := reconciler.Reconcile(testCtx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			cond := findProtoCondition(mockClient.lastUpdate, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_BLOCKED)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(cond.GetMessage()).To(ContainSubstring("blocked"))
+			Expect(cond.GetMessage()).NotTo(ContainSubstring("NetworkProofPending"))
 		})
 
 		It("should clear worker conditions when all workers are Ready", func() {
@@ -1426,6 +1447,44 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(progressing.GetReason()).To(Equal(osacv1alpha1.ReasonProgressing))
 			Expect(progressing.GetMessage()).To(Equal("installing"))
 			Expect(mockClient.lastUpdate.GetStatus().GetConditions()).To(HaveLen(1))
+		})
+
+		It("should surface a blocked management image pull as the PROGRESSING stage", func() {
+			// The management registry probe blocks the install before the first
+			// provisioning stage, so its reason must win over the furthest stage
+			// reached and carry the image and failure to the tenant.
+			setCRCondition(osacv1alpha1.ConditionProgressing, metav1.ConditionTrue,
+				osacv1alpha1.ReasonPreparingInfrastructure, "Preparing Infrastructure")
+			setCRCondition(osacv1alpha1.ConditionControlPlaneCreated, metav1.ConditionTrue,
+				osacv1alpha1.ReasonAsExpected, "control plane created")
+			setCRCondition(registryAccessReadyCondition, metav1.ConditionFalse,
+				"ManagementImagePullFailed",
+				"Management image source could not pull registry.example.test/ocp/release:4.22.0: ErrImagePull (unauthorized)")
+
+			reconcileOnce()
+			Expect(mockClient.updateCalled).To(BeTrue())
+
+			progressing := findRemoteCondition(privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)
+			Expect(progressing).NotTo(BeNil())
+			Expect(progressing.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(progressing.GetReason()).To(Equal("ManagementImagePullFailed"))
+			Expect(progressing.GetMessage()).To(ContainSubstring("registry.example.test/ocp/release:4.22.0"))
+			Expect(mockClient.lastUpdate.GetStatus().GetConditions()).To(HaveLen(1))
+		})
+
+		It("should keep the furthest stage when the management image pull is not blocking", func() {
+			setCRCondition(osacv1alpha1.ConditionProgressing, metav1.ConditionTrue,
+				osacv1alpha1.ReasonPreparingInfrastructure, "Preparing Infrastructure")
+			setCRCondition(osacv1alpha1.ConditionControlPlaneCreated, metav1.ConditionTrue,
+				osacv1alpha1.ReasonAsExpected, "control plane created")
+			setCRCondition(registryAccessReadyCondition, metav1.ConditionTrue,
+				"ManagementImagePulled", "Management image source pulled the release image")
+
+			reconcileOnce()
+
+			progressing := findRemoteCondition(privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING)
+			Expect(progressing).NotTo(BeNil())
+			Expect(progressing.GetReason()).To(Equal(osacv1alpha1.ReasonPreparingInfrastructure))
 		})
 
 		It("should not create a PROGRESSING condition from a stage when Progressing itself is absent", func() {

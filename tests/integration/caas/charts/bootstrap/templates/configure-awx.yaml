@@ -9,8 +9,8 @@ metadata:
     helm.sh/hook-weight: "10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 900
+  backoffLimit: 2
+  activeDeadlineSeconds: 1200
   template:
     spec:
       serviceAccountName: caas-it-bootstrap
@@ -56,6 +56,10 @@ spec:
               value: {{ .Values.project.url | quote }}
             - name: AAP_PROJECT_GIT_BRANCH
               value: {{ .Values.project.commit | quote }}
+            - name: NETWORKING_ENABLED
+              value: {{ .Values.networking.enabled | quote }}
+            - name: AGENTLESS_FIXTURE_NODE_PATH
+              value: {{ .Values.networking.agentlessFixtureNodePath | default "" | quote }}
             - name: CAAS_NODEPORT_ADDRESS
               valueFrom:
                 fieldRef:

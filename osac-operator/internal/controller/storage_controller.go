@@ -213,19 +213,6 @@ func (r *StorageReconciler) Reconcile(ctx context.Context, req mcreconcile.Reque
 	var err error
 	if tenant.ObjectMeta.DeletionTimestamp.IsZero() {
 		res, err = r.handleUpdate(ctx, tenant)
-		// SecretsService does not provide Kubernetes watch events to this
-		// controller. Poll while delegated VAST NFS preparation is missing so a
-		// newly created or corrected bundle is observed without an unrelated
-		// catalog change.
-		if err == nil && res.RequeueAfter <= 0 {
-			condition := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
-			if condition != nil && condition.Status == metav1.ConditionFalse && condition.Reason == tenantReasonVASTNFSPreparationNotReady {
-				res.RequeueAfter = r.StatusPollInterval
-				if res.RequeueAfter <= 0 {
-					res.RequeueAfter = 30 * time.Second
-				}
-			}
-		}
 	} else {
 		res, err = r.handleDelete(ctx, tenant)
 	}
@@ -425,7 +412,7 @@ func (r *StorageReconciler) handleBackendReadinessWithVASTNFS(
 
 // handleUpdate reconciles Tenant storage readiness and provisioning across the
 // VMaaS target cluster and any CaaS ClusterOrders owned by the Tenant.
-func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.Tenant) (ctrl.Result, error) {
+func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.Tenant) (result ctrl.Result, resultErr error) {
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
@@ -481,6 +468,11 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	vastNFSPreparations := resolveTenantVASTNFSPreparations(
 		ctx, tenantName, osacTiers, r.BackendsClient, r.VASTNFSSecretsClient,
 	)
+	defer func() {
+		if resultErr == nil {
+			result = r.pollVASTNFSPreparations(result, vastNFSPreparations)
+		}
+	}()
 	vmaasTiers := tiersWithoutDelegatedVASTNFS(osacTiers, vastNFSPreparations.DelegatedBackends)
 	caasTiers := tiersWithReadyVASTNFSPreparation(osacTiers, vastNFSPreparations.UnreadyBackends)
 	vmaasCtx := withStorageCatalogForTiers(
@@ -594,6 +586,20 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	// A cluster that waits or fails must not hold back the Tenant's own storage.
 	vmaasResult, vmaasErr = r.pollOrRetryVMaaSStorage(ctx, vmaasCtx, tenant, hubSecretReady, hasMissingTiers)
 	return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
+}
+
+// pollVASTNFSPreparations requeues the Tenant while it uses a VAST NFS backend
+// whose preparation is in SecretsService. SecretsService sends no events, so only
+// a poll notices that a preparation was created, corrected or deleted.
+func (r *StorageReconciler) pollVASTNFSPreparations(result ctrl.Result, preparations *tenantVASTNFSPreparationResolution) ctrl.Result {
+	if len(preparations.DelegatedBackends) == 0 {
+		return result
+	}
+	interval := r.StatusPollInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	return mergeReconcileResult(result, ctrl.Result{RequeueAfter: interval})
 }
 
 // pollOrRetryVMaaSStorage follows the Tenant's running class job, or retries
@@ -868,7 +874,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			return ctrl.Result{}, fmt.Errorf("build CaaS client for ClusterOrder %s: %w", co.Name, err)
 		}
 
-		scResult, err := getTenantStorageClasses(ctx, caasClient, tenantName)
+		scResult, err := getCaaSStorageClasses(ctx, caasClient, tenantName)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("get StorageClasses on CaaS cluster %s: %w", co.Name, err)
 		}
@@ -1507,8 +1513,17 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 			// without attempting cleanup (OSAC-4340).
 			log.Info("no cluster storage provider configured, skipping CaaS cluster-side cleanup",
 				"clusterOrder", co.Name, "tenant", tenantName)
-		} else if len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 &&
-			!canDeprovisionConnectionlessVASTNFS(ctx) {
+		} else if shouldDeferCaaSDeprovisioningWithoutConnections(ctx, co.Status.ClusterStorageJobs) {
+			// A previous failed deprovision job explicitly blocks deletion. Do not
+			// discard that guard when the catalog or backend connections are
+			// temporarily unavailable, and do not launch a replacement job without
+			// its required inputs. Keep the finalizer until the inputs recover.
+			log.Info("blocking CaaS storage finalizer until backend connections are available",
+				"clusterOrder", co.Name, "tenant", tenantName)
+			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, "DeprovisionBlocked", "Teardown",
+				"A previous CaaS storage deprovision job failed and blocks deletion; waiting for storage configuration to recover")
+			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
+		} else if shouldSkipCaaSDeprovisioningWithoutConnections(ctx, co.Status.ClusterStorageJobs) {
 			// Backend connections are unavailable (fulfillment service down,
 			// tier resolution failed, or clients not configured). The AAP
 			// deprovisioning job would receive no credentials and fail, and
@@ -1523,8 +1538,15 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 		} else {
 			provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 
-			result, done, err := provisioning.RunDeprovisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
-				&co.Status.ClusterStorageJobs, r.MaxJobHistory, r.StatusPollInterval)
+			var result ctrl.Result
+			var done bool
+			if canLaunchCaaSDeprovisioning(ctx) {
+				result, done, err = provisioning.RunDeprovisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
+					&co.Status.ClusterStorageJobs, r.MaxJobHistory, r.StatusPollInterval)
+			} else {
+				result, done, err = provisioning.PollDeprovisioningWithoutLaunch(provCtx, r.ClusterStorageProvider, co,
+					&co.Status.ClusterStorageJobs, r.StatusPollInterval)
+			}
 			if err != nil {
 				if updateErr := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); updateErr != nil {
 					log.Error(updateErr, "failed to update ClusterOrder status after teardown error", "clusterOrder", co.Name)
@@ -1566,6 +1588,23 @@ func canDeprovisionConnectionlessVASTNFS(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+func shouldSkipCaaSDeprovisioningWithoutConnections(ctx context.Context, jobs []v1alpha1.JobStatus) bool {
+	return !canLaunchCaaSDeprovisioning(ctx) && !hasActiveDeprovisionJob(jobs)
+}
+
+func shouldDeferCaaSDeprovisioningWithoutConnections(ctx context.Context, jobs []v1alpha1.JobStatus) bool {
+	if canLaunchCaaSDeprovisioning(ctx) {
+		return false
+	}
+	latestJob := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeDeprovision)
+	return latestJob != nil && latestJob.State.IsTerminal() &&
+		!latestJob.State.IsSuccessful() && latestJob.BlockDeletionOnFailure
+}
+
+func canLaunchCaaSDeprovisioning(ctx context.Context) bool {
+	return len(provisioning.StorageBackendConnectionsFromContext(ctx)) != 0 || canDeprovisionConnectionlessVASTNFS(ctx)
 }
 
 func (r *StorageReconciler) removeTenantClusterStorageEntry(tenant *v1alpha1.Tenant, clusterName string) {

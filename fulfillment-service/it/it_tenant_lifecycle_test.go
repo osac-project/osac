@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -382,6 +383,69 @@ func verifyTenantRemovedFromKeycloak(ctx context.Context, name string) {
 	).Should(Succeed())
 }
 
+func findBreakGlassRoleBinding(ctx context.Context, bindings privatev1.RoleBindingsClient, tenantName string) *privatev1.RoleBinding {
+	GinkgoHelper()
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.deletion_timestamp == null", tenantName)
+	list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
+		role := binding.GetSpec().GetRole()
+		return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
+	})
+	Expect(matches).To(HaveLen(1), "tenant %q must have one live break-glass binding", tenantName)
+	return matches[0]
+}
+
+func waitForBreakGlassRoleBinding(
+	ctx context.Context, tenants privatev1.TenantsClient, bindings privatev1.RoleBindingsClient,
+	users privatev1.UsersClient, tenantName, tenantID string,
+) *privatev1.RoleBinding {
+	GinkgoHelper()
+	waitForTenantSynced(ctx, tenants, tenantID)
+	tenant, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	binding := findBreakGlassRoleBinding(ctx, bindings, tenantName)
+	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1), "break-glass binding %q must reference one user", binding.GetId())
+	userID := binding.GetSpec().GetUsers()[0].GetId()
+	userResponse, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	user := userResponse.GetObject()
+	Expect(user.GetMetadata().GetTenant()).To(Equal(tenantName))
+	Expect(user.GetSpec().GetEnabled()).To(BeTrue())
+	Expect(user.GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+
+	// The tenant controller marks SYNCED after creating the binding. Wait for
+	// Keycloak projection before the test client can acquire and cache a token.
+	waitCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	request := privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build()
+	Eventually(waitCtx, func() error {
+		response, err := bindings.Get(waitCtx, request)
+		if err != nil {
+			return StopTrying("could not read the break-glass binding").Wrap(err)
+		}
+		current := response.GetObject()
+		if current.GetMetadata().HasDeletionTimestamp() {
+			return StopTrying("break-glass binding is being deleted")
+		}
+		status := current.GetStatus()
+		state := status.GetState()
+		if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
+			return StopTrying(fmt.Sprintf("break-glass binding reconciliation failed: %s", status.GetMessage()))
+		}
+		synced := slices.ContainsFunc(status.GetUsers(), func(user *privatev1.UserReference) bool {
+			return user.GetId() == userID
+		})
+		if state != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY || !synced {
+			return fmt.Errorf("binding state=%s, expected user synced=%t, status message=%q", state, synced, status.GetMessage())
+		}
+		binding = current
+		return nil
+	}, time.Minute, time.Second).Should(Succeed(),
+		"tenant %q break-glass binding %q must be READY with user %q in status.users", tenantName, binding.GetId(), userID)
+	return binding
+}
+
 // loginAsBreakGlass creates a gRPC connection authenticated as the break-glass user
 // for the given tenant. It waits for the tenant to reach SYNCED, retrieves or sets
 // the break-glass password, clears the UPDATE_PASSWORD required action, and returns
@@ -673,37 +737,33 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, tenantsClient, name)
 
-		By("Verifying the break-glass identity and binding were created")
-		waitForTenantSynced(ctx, tenantsClient, id)
-		tenant, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
-		Expect(err).NotTo(HaveOccurred())
+		By("Waiting for the break-glass user's RoleBinding to sync to Keycloak")
 		admin := tool.InternalView().AdminConn()
 		bindings := privatev1.NewRoleBindingsClient(admin)
-		findBinding := func(tenantName string) *privatev1.RoleBinding {
-			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
-			list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
-				role := binding.GetSpec().GetRole()
-				return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
-			})
-			Expect(matches).To(HaveLen(1), "tenant %q must have one break-glass binding", tenantName)
-			return matches[0]
-		}
-		binding := findBinding(name)
-		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
-		userID := binding.GetSpec().GetUsers()[0].GetId()
 		users := privatev1.NewUsersClient(admin)
-		user, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(user.GetObject().GetSpec().GetEnabled()).To(BeTrue())
-		Expect(user.GetObject().GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+		binding := waitForBreakGlassRoleBinding(ctx, tenantsClient, bindings, users, name, id)
+		userID := binding.GetSpec().GetUsers()[0].GetId()
+
+		By("Waiting for the break-glass role binding to be READY with the user synced")
+		Eventually(func(g Gomega) {
+			current, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(current.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY),
+			)
+
+			syncedUserIDs := make([]string, 0, len(current.GetObject().GetStatus().GetUsers()))
+			for _, syncedUser := range current.GetObject().GetStatus().GetUsers() {
+				syncedUserIDs = append(syncedUserIDs, syncedUser.GetId())
+			}
+			g.Expect(syncedUserIDs).To(ContainElement(userID))
+		}, time.Minute, time.Second).Should(Succeed())
 
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)
 
 		By("Verifying the existing Keycloak grant still enables tenant identity provider access")
-		_, err = publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
+		_, err := publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
 		Expect(err).NotTo(HaveOccurred())
 
 		By("Verifying break-glass user cannot list orgs on private API")
@@ -718,7 +778,7 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		secondName := fmt.Sprintf("test-%s", uuid.New())
 		secondID := createTenant(ctx, tenantsClient, secondName)
 		waitForTenantSynced(ctx, tenantsClient, secondID)
-		secondBinding := findBinding(secondName)
+		secondBinding := findBreakGlassRoleBinding(ctx, bindings, secondName)
 		Expect(secondBinding.GetMetadata().GetName()).NotTo(Equal(binding.GetMetadata().GetName()))
 
 		By("Verifying tenant deletion archives the binding and User")
@@ -729,6 +789,48 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBinding.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("binds the global IdP manager role to the system break-glass user", func(ctx context.Context) {
+		By("Waiting for the built-in system tenant to reach SYNCED state")
+		var breakGlassUserID string
+		Eventually(func(g Gomega) {
+			response, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{
+				Id: auth.SystemTenant,
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+			)
+			breakGlassUserID = response.GetObject().GetStatus().GetBreakGlassUserId()
+			g.Expect(breakGlassUserID).ToNot(BeEmpty())
+		}, time.Minute, time.Second).Should(Succeed())
+
+		By("Verifying the system break-glass user has a cloud-provider IdP manager RoleBinding")
+		Eventually(func(g Gomega) {
+			admin := tool.InternalView().AdminConn()
+			bindings := privatev1.NewRoleBindingsClient(admin)
+			users := privatev1.NewUsersClient(admin)
+			filter := fmt.Sprintf("this.metadata.tenant == %q", auth.SystemTenant)
+			response, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			var matches []*privatev1.RoleBinding
+			for _, binding := range response.GetItems() {
+				role := binding.GetSpec().GetRole()
+				if role.GetName() != auth.CloudProviderIDPManagerRole || role.GetTenant() != auth.SharedTenant ||
+					len(binding.GetSpec().GetUsers()) != 1 {
+					continue
+				}
+				userResponse, getErr := users.Get(ctx, privatev1.UsersGetRequest_builder{
+					Id: binding.GetSpec().GetUsers()[0].GetId(),
+				}.Build())
+				g.Expect(getErr).ToNot(HaveOccurred())
+				if userResponse.GetObject().GetStatus().GetKeycloakUserId() == breakGlassUserID {
+					matches = append(matches, binding)
+				}
+			}
+			g.Expect(matches).To(HaveLen(1))
+		}, time.Minute, time.Second).Should(Succeed())
 	})
 
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {
@@ -873,6 +975,132 @@ var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 	})
 })
 
+var _ = Describe("Protected Secret offboarding", Label("area:core"), func() {
+	It("removes the retiring tenant's protected project and Vault data", func(ctx context.Context) {
+		admin := tool.InternalView().AdminConn()
+		tenants := privatev1.NewTenantsClient(admin)
+		projects := privatev1.NewProjectsClient(admin)
+		secrets := privatev1.NewSecretsClient(admin)
+		parent, store := openProtectedOffboardingVault(ctx)
+
+		retiringName := "offboard-" + uuid.New()
+		survivingName := "offboard-" + uuid.New()
+		retiring := createTenant(ctx, tenants, retiringName)
+		surviving := createTenant(ctx, tenants, survivingName)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, retiring)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, surviving)
+		projectPage, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", retiringName, auth.SystemProjectName)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(projectPage.GetItems()).To(HaveLen(1))
+		retiringProject := projectPage.GetItems()[0].GetId()
+
+		name := "protected-" + uuid.New()
+		seed := func(tenant, project, value string) string {
+			GinkgoHelper()
+			created, err := secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: tenant, Project: project, Name: name}.Build(),
+					Data:     map[string][]byte{"value": []byte(value)},
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+			Expect(id).NotTo(BeEmpty())
+			DeferCleanup(func(ctx context.Context) {
+				_, err := secrets.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+				Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
+			})
+			return id
+		}
+
+		Expect(store.Store(ctx, retiringName, auth.SystemProjectName, name,
+			map[string][]byte{"value": []byte("historical fixture")})).To(Succeed())
+		retiringSecret := seed(retiringName, auth.SystemProjectName, "retiring fixture")
+		survivingSecret := seed(survivingName, auth.SystemProjectName, "surviving fixture")
+		globalSecret := seed(auth.SystemTenant, "", "global fixture")
+		Expect(store.FetchVersion(ctx, retiringName, auth.SystemProjectName, name)).To(BeNumerically(">=", 2))
+		Expect(store.Store(ctx, retiringName, auth.SystemProjectName, "orphan-"+uuid.New(),
+			map[string][]byte{"value": []byte("orphan fixture")})).To(Succeed())
+		Expect(parent.Logical().ReadWithContext(ctx, "sys/namespaces/"+retiringName)).NotTo(BeNil())
+
+		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: retiring}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		waitForProtectedTenantRemoval(ctx, tenants, parent, retiring, retiringName)
+		_, err = projects.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: retiringProject}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: retiringSecret}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		verifyControl := func(id, value string) {
+			saved, err := secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(saved.GetObject().GetData()).To(HaveKeyWithValue("value", []byte(value)))
+		}
+		verifyControl(survivingSecret, "surviving fixture")
+		verifyControl(globalSecret, "global fixture")
+	})
+
+	It("retains the tenant finalizer through a namespace permission denial", Serial, func(ctx context.Context) {
+		policyTokenFile := os.Getenv("FULFILLMENT_IT_OPENBAO_POLICY_TOKEN_FILE")
+		if policyTokenFile == "" {
+			Skip("requires a disposable OpenBao fixture token with permission to manage the lifecycle policy")
+		}
+		policyToken, err := os.ReadFile(policyTokenFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(string(policyToken))).NotTo(BeEmpty())
+		admin := tool.InternalView().AdminConn()
+		tenants := privatev1.NewTenantsClient(admin)
+		projects := privatev1.NewProjectsClient(admin)
+		parent, store := openProtectedOffboardingVault(ctx)
+		policyClient, err := parent.Clone()
+		Expect(err).NotTo(HaveOccurred())
+		policyClient.SetNamespace(vaultNamespace)
+		policyClient.SetToken(strings.TrimSpace(string(policyToken)))
+
+		name := "offboard-denial-" + uuid.New()
+		id := createTenant(ctx, tenants, name)
+		waitForTenantSyncedWithFinalizers(ctx, tenants, id)
+		projectPage, err := projects.List(ctx, privatev1.ProjectsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.tenant == %q", name)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(projectPage.GetItems()).NotTo(BeEmpty())
+		Expect(store.Store(ctx, name, auth.SystemProjectName, "denial-fixture",
+			map[string][]byte{"value": []byte("protected fixture")})).To(Succeed())
+		namespacePath := "sys/namespaces/" + name
+		Expect(parent.Logical().ReadWithContext(ctx, namespacePath)).NotTo(BeNil())
+		const policyName = "lifecycle"
+		original, err := policyClient.Sys().GetPolicyWithContext(ctx, policyName)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(original).NotTo(BeEmpty())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			Expect(policyClient.Sys().PutPolicyWithContext(cleanupCtx, policyName, original)).To(Succeed())
+		})
+		deny := fmt.Sprintf("\npath %q { capabilities = [\"deny\"] }\n", namespacePath)
+		Expect(policyClient.Sys().PutPolicyWithContext(ctx, policyName, original+deny)).To(Succeed())
+		deletionStarted := time.Now()
+		_, err = tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func(g Gomega) {
+			for _, project := range projectPage.GetItems() {
+				_, err := projects.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: project.GetId()}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "project %s must be removed", project.GetId())
+			}
+		}, 5*time.Minute, time.Second).Should(Succeed())
+		waitForProtectedNamespaceDeleteDenial(ctx, id, deletionStarted)
+		Consistently(func(g Gomega) {
+			saved, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			g.Expect(err).NotTo(HaveOccurred())
+			metadata := saved.GetObject().GetMetadata()
+			g.Expect(metadata.HasDeletionTimestamp()).To(BeTrue())
+			g.Expect(metadata.GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
+		}, 15*time.Second, time.Second).Should(Succeed())
+		Expect(policyClient.Sys().PutPolicyWithContext(ctx, policyName, original)).To(Succeed())
+		waitForProtectedTenantRemoval(ctx, tenants, parent, id, name)
+	})
+})
+
 var _ = Describe("Tenant authorization boundaries", Label("area:core"), func() {
 	var (
 		ctx    context.Context
@@ -986,11 +1214,17 @@ var _ = Describe("Tenant authorization boundaries", Label("area:core"), func() {
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
 	})
 
-	It("Break-glass JWT contains correct org membership", func() {
+	It("Break-glass JWT contains correct org membership", func(ctx context.Context) {
 		name := fmt.Sprintf("test-%s", uuid.New())
 
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, client, name)
+
+		By("Waiting for the break-glass user's RoleBinding to sync to Keycloak")
+		admin := tool.InternalView().AdminConn()
+		bindings := privatev1.NewRoleBindingsClient(admin)
+		users := privatev1.NewUsersClient(admin)
+		waitForBreakGlassRoleBinding(ctx, client, bindings, users, name, id)
 
 		By("Logging in as break-glass user")
 		_, tokenSource := loginAsBreakGlass(ctx, client, name, id)

@@ -18,8 +18,10 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
+          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          it-fulfillment-service, it-osac-operator,
+          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
+          helm-unit, python-unit, release-scripts or
           it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
@@ -51,6 +53,21 @@ on:  # yamllint disable-line rule:truthy
         description: ID of the shared image archive for the selected BMF suite
         type: string
         default: ""
+      extra_values:
+        description: Optional CaaS OSAC Helm values overrides
+        required: false
+        type: string
+        default: ""
+      test_suites:
+        description: Optional space-separated CaaS suites to run
+        required: false
+        type: string
+        default: ""
+      ginkgo_label_filter:
+        description: Optional CaaS Ginkgo label filter
+        required: false
+        type: string
+        default: ""
       timeout:
         description: Minutes before the job is cancelled
         required: false
@@ -67,6 +84,10 @@ jobs:
     timeout-minutes: ${{ inputs.timeout }}
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
+      # The quarantine list (quarantine/quarantine.yml of osac-test-infra) applies to every run except flake detection, which must keep
+      # seeing the failures of quarantined tests.
+      OSAC_QUARANTINE: ${{ github.workflow == 'Flake detection' && 'off' || 'on' }}
+      QUARANTINE_GATE: python3 ${{ github.workspace }}/.github/scripts/quarantine_gate.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'e2e-workflow-policy'
@@ -95,7 +116,12 @@ jobs:
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+        run: >-
+          uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
+          tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+          tests/workflow_policy/test_quarantine.py
+          tests/workflow_policy/test_maas_e2e_wiring.py
+          tests/workflow_policy/test_kind_node_image_policy.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -111,6 +137,7 @@ jobs:
         if: inputs.kind == 'go-unit'
         env:
           COMMAND: ${{ inputs.cmd }}
+          DIR: ${{ inputs.dir }}
         run: |
           set -euo pipefail
           # The command comes from .github/ci-tests.yml. It is run as a plain command line, never through a shell, and
@@ -120,8 +147,15 @@ jobs:
             exit 1
           fi
           read -r -a args <<<"${COMMAND}"
+          # A failed spec of the quarantine list of osac-test-infra does not fail the step: the gate judges the JUnit report that
+          # ginkgo writes (one file for all packages of a recursive run).
+          report="${RUNNER_TEMP}/quarantine-junit.xml"
           # Bound the runner even when leaked child processes keep test output pipes open.
-          timeout --kill-after=30s 1h "${args[@]}"
+          # The flags go right after `run`: ginkgo reads no flag after the first package argument. --keep-going makes a
+          # recursive run reach every suite after a failure, which the gate needs to judge the whole run, and
+          # --no-color keeps ginkgo's summary readable by it.
+          python3 "${GITHUB_WORKSPACE}/.github/scripts/quarantine_gate.py" --suite "go-unit:${DIR}" -- \
+            timeout --kill-after=30s 1h "${args[@]:0:2}" --keep-going --no-color "--junit-report=${report}" "${args[@]:2}"
       # --- generated metering contract and the published-schema release gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'metering-contract'
@@ -206,6 +240,11 @@ jobs:
         if: inputs.kind == 'it-caas'
         with:
           working-directory: tests/integration/caas
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'it-caas'
+      - name: Install YAML support for the Kind config helper
+        if: inputs.kind == 'it-caas'
+        run: uv pip install --python "$(command -v python3)" PyYAML==6.0.3
       - name: Install Helm
         if: inputs.kind == 'it-caas'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
@@ -247,11 +286,13 @@ jobs:
           LOG_LEVEL: debug
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          EXTRA_VALUES: ${{ inputs.extra_values }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
-            PROJECT_URL="https://github.com/${PROJECT_REPO}.git"
+            PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
+            EXTRA_VALUES="${EXTRA_VALUES}"
 
       - name: Run CaaS integration tests
         if: inputs.kind == 'it-caas'
@@ -259,7 +300,15 @@ jobs:
           CONTAINER_TOOL: docker
           LOG_LEVEL: debug
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
-        run: make -C tests/integration/caas run
+          EXTRA_VALUES: ${{ inputs.extra_values }}
+          TEST_SUITES: ${{ inputs.test_suites }}
+          GINKGO_LABEL_FILTER: ${{ inputs.ginkgo_label_filter }}
+          GINKGO: ${{ format('{0} --suite it-caas -- ginkgo', env.QUARANTINE_GATE) }}
+        run: |
+          make -C tests/integration/caas run \
+            EXTRA_VALUES="${EXTRA_VALUES}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |
@@ -298,7 +347,6 @@ jobs:
           name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
           retention-days: 30
-
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'it-fulfillment-service'
@@ -392,6 +440,7 @@ jobs:
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           FULFILLMENT_GINKGO_ARGS: --label-filter=${{ join(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), ',') }}
           FULFILLMENT_GINKGO_TIMEOUT: 60m
+          GINKGO: ${{ format('{0} --suite it-fulfillment-service -- ginkgo', env.QUARANTINE_GATE) }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 fulfillment-internal-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
@@ -500,6 +549,8 @@ jobs:
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
+          # See .github/CI.md#operator-integration-kind-node-image when updating this pin.
+          KIND_NODE_IMAGE: quay.io/osac-project/kind-node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
       - name: Check out osac-test-infra
@@ -527,6 +578,7 @@ jobs:
         env:
           CONTAINER_TOOL: docker
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          GINKGO: ${{ format('{0} --suite it-osac-operator -- ginkgo', env.QUARANTINE_GATE) }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=operator
 
       - name: Collect diagnostic logs
@@ -660,6 +712,7 @@ jobs:
           BMF_SUITE: ${{ inputs.bmf_suite || 'bmf' }}
           BMF_NETBOX_TEST: ${{ inputs.bmf_suite == '' }}
           BMF_TEST_IMAGES_PRELOADED: ${{ inputs.bmf_suite != '' }}
+          GINKGO: ${{ format('{0} --suite it-bare-metal-fulfillment-operator -- ginkgo', env.QUARANTINE_GATE) }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE="$BMF_SUITE"
 
       - name: Collect diagnostic logs
@@ -1027,6 +1080,10 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: uv run --script scripts/test-preflight-render.py
+      - name: Test VAST CSI TLS chart rendering
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: make vendor-csi-tls-render-test
       # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'
@@ -1042,6 +1099,21 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      # --- unit tests of the release automation helpers (mocked GitHub CLI)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'release-scripts'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'release-scripts'
+      - name: Run umbrella release tests
+        if: inputs.kind == 'release-scripts'
+        run: |
+          # Keep discovery scoped to this file: the sibling
+          # test_billing_ci.py is stale and would fail discovery today.
+          uv run --no-project --with pyyaml==6.0.3 python -m unittest discover \
+            -s .github/scripts -p 'test_umbrella_release.py' -v
       - name: Test MCP Keycloak reconciliation
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

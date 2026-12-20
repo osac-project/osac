@@ -50,7 +50,7 @@ var _ = Describe("CAP-Agent handoff phase projection", func() {
 			got, err := projectAgentWorkerPhases(co, []v1alpha1.WorkerStatus{worker}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got[0].Phase).To(Equal(want), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
-			Expect(got[0].BareMetalInstance).To(Equal(worker.BareMetalInstance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
+			Expect(got[0].Instance).To(Equal(worker.Instance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
 			Expect(a).To(Equal(before), "projection changed CAP-Agent's binding")
 		})
 	}
@@ -86,7 +86,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 	tests := make([]scopeCase, 0, 17)
 	tests = append(tests, []scopeCase{
 		{name: "exact established handoff"},
-		{name: "legacy cluster label", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "legacy cluster label is not accepted", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{workerNameLabel: "worker", "osac.openshift.io/clusterorder": "order"})
 		}},
 		{name: "foreign Agent namespace", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) { a.SetNamespace("foreign") }},
@@ -109,7 +109,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 		{name: "foreign cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "foreign", workerNameLabel: "worker"})
 		}},
-		{name: "conflicting legacy cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "unrelated legacy cluster label is ignored", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "order", "osac.openshift.io/clusterorder": "foreign", workerNameLabel: "worker"})
 		}},
 	}...)

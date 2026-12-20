@@ -52,7 +52,7 @@ const TenantDetailsPageContent = ({ tenant }: TenantDetailsPageContentProps) => 
                 <ResourceDetailHeader
                   parents={[{ to: TENANTS_LIST_PATH, label: t('Tenants') }]}
                   resourceName={tenant.metadata?.name ?? tenant.id}
-                  titleAddon={<TenantStatusLabel state={tenant.status?.state} />}
+                  titleAddon={<TenantStatusLabel tenant={tenant} />}
                 />
               </FlexItem>
               <FlexItem>

@@ -31,10 +31,8 @@ var _ = Describe("NodePool inputs and observations", func() {
 			retained := metav1.OwnerReference{APIVersion: "v1", Kind: "Secret", Name: "retained", UID: "retained"}
 
 			pool := &hypershiftv1.NodePool{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hc.Namespace, Name: "workers", UID: "pool",
-					OwnerReferences: []metav1.OwnerReference{retained},
-				},
+				Namespace: hc.Namespace, Name: "workers", UID: "pool",
+				OwnerReferences: []metav1.OwnerReference{retained},
 				Spec: hypershiftv1.NodePoolSpec{
 					ClusterName: hc.Name,
 					Platform:    hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
@@ -68,17 +66,15 @@ var _ = Describe("NodePool inputs and observations", func() {
 	DescribeTable("preserves and clamps native autoscaling demand",
 		func(ctx SpecContext, existing bool, replicas, want int32) {
 			pool := &hypershiftv1.NodePool{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"},
-				Spec:       hypershiftv1.NodePoolSpec{AutoScaling: &hypershiftv1.NodePoolAutoScaling{Min: 2, Max: 4}},
+				Namespace: "hub", Name: "workers", UID: "pool",
+				Spec: hypershiftv1.NodePoolSpec{AutoScaling: &hypershiftv1.NodePoolAutoScaling{Min: 2, Max: 4}},
 			}
-			cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+			cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 
 			set := &capiv1.MachineSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: cluster.Namespace, Name: pool.Name, UID: "original-set",
-					Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers", "retained": "yes"},
-				},
-				Spec: capiv1.MachineSetSpec{Replicas: new(replicas)},
+				Namespace: cluster.Namespace, Name: pool.Name, UID: "original-set",
+				Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers", "retained": "yes"},
+				Spec:        capiv1.MachineSetSpec{Replicas: new(replicas)},
 			}
 			builder := fake.NewClientBuilder().WithScheme(hypershiftScheme())
 			if existing {
@@ -129,7 +125,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 
 	It("rejects Replace upgrades before publishing worker inputs", func(ctx SpecContext) {
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers"},
+			Namespace: "hub", Name: "workers",
 			Spec: hypershiftv1.NodePoolSpec{
 				Management: hypershiftv1.NodePoolManagement{UpgradeType: hypershiftv1.UpgradeTypeReplace},
 			},
@@ -155,7 +151,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 
 	DescribeTable("preserves the NodePool when the HostedCluster cannot be read", func(ctx SpecContext, deleting bool) {
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "working", Name: "workers", UID: "original-pool"},
+			Namespace: "working", Name: "workers", UID: "original-pool",
 			Spec: hypershiftv1.NodePoolSpec{
 				ClusterName: "cluster", Replicas: new(int32(2)),
 				Platform: hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
@@ -181,25 +177,23 @@ var _ = Describe("NodePool inputs and observations", func() {
 	DescribeTable("cleans bootstrap inputs and preserves foreign tokens", func(ctx SpecContext, parentExists bool) {
 		hc := agentHostedCluster()
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "hub", Name: "workers", UID: "pool", Finalizers: []string{nodePoolFinalizer},
-				DeletionTimestamp: new(metav1.Now()),
-			},
+			Namespace: "hub", Name: "workers", UID: "pool", Finalizers: []string{nodePoolFinalizer},
+			DeletionTimestamp: new(metav1.Now()),
 			Spec: hypershiftv1.NodePoolSpec{
 				ClusterName: hc.Name, Platform: hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
 			},
 		}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+		cluster := &capiv1.Cluster{
 			Namespace: "hub-cluster", Name: "cluster", UID: "capi-cluster",
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
-		source := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		}
+		source := &corev1.Secret{
 			Namespace: "hub-cluster", Name: "workers-bootstrap", UID: "shared-input",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}}
-		token := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		}
+		token := &corev1.Secret{
 			Namespace: "hub-cluster", Name: "workers-token", UID: "foreign-token",
-		}}
+		}
 
 		Expect(controllerutil.SetControllerReference(cluster, source, hypershiftScheme())).To(Succeed())
 
@@ -235,10 +229,8 @@ var _ = Describe("NodePool inputs and observations", func() {
 			}
 
 			pool := &hypershiftv1.NodePool{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hc.Namespace, Name: "workers", UID: "original-pool",
-					Finalizers: []string{nodePoolFinalizer}, DeletionTimestamp: new(metav1.Now()),
-				},
+				Namespace: hc.Namespace, Name: "workers", UID: "original-pool",
+				Finalizers: []string{nodePoolFinalizer}, DeletionTimestamp: new(metav1.Now()),
 				Spec: hypershiftv1.NodePoolSpec{
 					ClusterName: hc.Name, Platform: hypershiftv1.NodePoolPlatform{Type: hypershiftv1.AgentPlatform},
 				},
@@ -261,7 +253,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 		hc := agentHostedCluster()
 		hc.Status.IgnitionEndpoint = "ignition.example.invalid"
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "original-pool"},
+			Namespace: "hub", Name: "workers", UID: "original-pool",
 			Spec: hypershiftv1.NodePoolSpec{
 				ClusterName: hc.Name,
 				Replicas:    new(int32(2)),
@@ -270,20 +262,16 @@ var _ = Describe("NodePool inputs and observations", func() {
 			},
 		}
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   "hub-cluster",
-				Name:        "cluster",
-				UID:         "original-cluster",
-				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			},
+			Namespace:   "hub-cluster",
+			Name:        "cluster",
+			UID:         "original-cluster",
+			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
 		}
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   cluster.Namespace,
-				Name:        pool.Name,
-				UID:         "original-set",
-				Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-			},
+			Namespace:   cluster.Namespace,
+			Name:        pool.Name,
+			UID:         "original-set",
+			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
 			Spec: capiv1.MachineSetSpec{
 				Replicas: new(int32(2)),
 				Selector: metav1.LabelSelector{MatchLabels: map[string]string{kube.ClusterLabel: cluster.Name}},
@@ -299,7 +287,7 @@ var _ = Describe("NodePool inputs and observations", func() {
 		)
 		Expect(controllerutil.SetOwnerReference(cluster, set, hypershiftScheme())).To(Succeed())
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: set.Namespace, Name: "worker", UID: "original-machine"},
+			Namespace: set.Namespace, Name: "worker", UID: "original-machine",
 		}
 		conditions.MarkTrue(machine, capiv1.ReadyCondition)
 		Expect(controllerutil.SetControllerReference(set, machine, hypershiftScheme())).To(Succeed())

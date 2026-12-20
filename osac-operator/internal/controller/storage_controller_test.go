@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -709,11 +710,105 @@ var _ = Describe("Storage Controller", func() {
 			}}
 			result, err = r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.RequeueAfter).To(BeZero())
+			Expect(result.RequeueAfter).To(Equal(pollInterval), "a ready preparation can still be deleted")
 			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
 			condition = tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
 			Expect(condition).NotTo(BeNil())
 			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("should notice a deleted VAST NFS preparation without any other event", func() {
+			name := "vast-nfs-preparation-deleted"
+			watchNamespace := "test-preparation-poll-ns"
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{Name: watchNamespace},
+			}))).To(Succeed())
+
+			localMgr, err := ctrl.NewManager(cfg, ctrl.Options{
+				Scheme:     k8sClient.Scheme(),
+				Metrics:    metricsserver.Options{BindAddress: "0"},
+				Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			mcMgr, err := mcmanager.WithMultiCluster(localMgr, nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			secrets := &deletableVASTNFSSecret{name: name + "--vast-east"}
+			secrets.exists.Store(true)
+			var tierRemoved atomic.Bool
+			r := NewStorageReconciler(
+				mcMgr, watchNamespace, mcmanager.LocalCluster,
+				nil, nil, 100*time.Millisecond, provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					if tierRemoved.Load() {
+						return &privatev1.StorageTiersListResponse{}, nil
+					}
+					tier := newTestStorageTier("gold", "backend-vast")
+					tier.GetSpec().SetProtocol(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
+					return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{tier}}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return privatev1.StorageBackendsGetResponse_builder{
+						Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
+					}.Build(), nil
+				},
+			}
+			r.VASTNFSSecretsClient = secrets
+			Expect(r.SetupWithManager(mcMgr)).To(Succeed())
+
+			createReadyTenantForStorage(ctx, name, watchNamespace)
+			nn := types.NamespacedName{Name: name, Namespace: watchNamespace}
+			DeferCleanup(func() {
+				tenant := &v1alpha1.Tenant{}
+				err := k8sClient.Get(ctx, nn, tenant)
+				if apierrors.IsNotFound(err) {
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				tenant.Finalizers = nil
+				Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+			})
+
+			mgrCtx, stopMgr := context.WithCancel(ctx)
+			stopped := make(chan struct{})
+			go func() {
+				defer GinkgoRecover()
+				defer close(stopped)
+				Expect(mcMgr.Start(mgrCtx)).To(Or(BeNil(), MatchError(context.Canceled)))
+			}()
+			DeferCleanup(func() {
+				stopMgr()
+				<-stopped
+			})
+
+			backendReady := func(g Gomega) metav1.ConditionStatus {
+				tenant := &v1alpha1.Tenant{}
+				g.Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+				condition := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
+				g.Expect(condition).NotTo(BeNil())
+				return condition.Status
+			}
+			Eventually(backendReady, 10*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+			// Let the events of the controller's own writes pass first.
+			Consistently(backendReady, time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+
+			secrets.exists.Store(false)
+			Eventually(backendReady, 5*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionFalse))
+			secrets.exists.Store(true)
+			Eventually(backendReady, 5*time.Second, 50*time.Millisecond).Should(Equal(metav1.ConditionTrue))
+
+			By("stopping the poll once no tier uses the backend")
+			tierRemoved.Store(true)
+			Eventually(func() int32 {
+				before := secrets.reads.Load()
+				time.Sleep(500 * time.Millisecond)
+				return secrets.reads.Load() - before
+			}, 5*time.Second, time.Millisecond).Should(BeZero())
 		})
 
 		It("should set StorageBackendReady=False with NoProvider and ClusterStorageReady=False when no tenant SCs exist", func() {
@@ -3978,6 +4073,84 @@ var _ = Describe("Storage Controller", func() {
 				"a catalog resolved from the cached snapshot must still launch the delete job")
 		})
 
+		It("polls CaaS teardown without retrying a failed job until backend connections return", func() {
+			tenantName := "caas-blocked-deprovision-no-connections"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-blocked-deprovision-no-connections-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			co.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+				JobID:                  "blocking-deprovision",
+				Type:                   v1alpha1.JobTypeDeprovision,
+				State:                  v1alpha1.JobStateRunning,
+				BlockDeletionOnFailure: true,
+				Timestamp:              metav1.NewTime(time.Now().Add(-time.Hour)),
+			}}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "blocked-deprov")
+
+			triggered := 0
+			polled := 0
+			jobState := v1alpha1.JobStateFailed
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				getDeprovisionStatusFunc: func(context.Context, client.Object, string) (provisioning.ProvisionStatus, error) {
+					polled++
+					return provisioning.ProvisionStatus{State: jobState}, nil
+				},
+				triggerDeprovisionFunc: func(context.Context, client.Object, []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					triggered++
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "replacement-deprovision",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: tenantName}}
+			result, err := r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero(), "a replacement job must not run without its backend inputs")
+
+			updated := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updated.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updated.Status.ClusterStorageJobs[0].JobID).To(Equal("blocking-deprovision"))
+			Expect(updated.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateFailed))
+
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero())
+
+			restoredCtx := provisioning.WithStorageBackendConnections(ctx, map[string]provisioning.BackendConnection{
+				"backend-vast": {Endpoint: "vast.example.com"},
+			})
+			result, err = r.handleCaaSDelete(restoredCtx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			replacement := provisioning.FindLatestJobByType(updated.Status.ClusterStorageJobs, v1alpha1.JobTypeDeprovision)
+			Expect(replacement).NotTo(BeNil())
+			Expect(replacement.JobID).To(Equal("replacement-deprovision"))
+
+			jobState = v1alpha1.JobStateSucceeded
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeZero())
+			Expect(polled).To(Equal(2))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+		})
+
 		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
 			tenantName := "caas-finalizer-refresh-ready"
 			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")
@@ -4245,6 +4418,39 @@ var _ = Describe("Storage Controller", func() {
 				Expect(condition).NotTo(BeNil())
 				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
 				Expect(condition.Message).To(ContainSubstring(`skipped: "silver"`))
+			})
+
+			It("discovers pared-down CLaaS StorageClasses with managed-by label and osac.tier parameter", func() {
+				f := newSkipFixture("caas-pared-down-sc", false,
+					map[string]string{"gold": "vast-east"})
+				prepare(f, "vast-east")
+
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1))
+				Expect((*f.launches)[0]).To(ConsistOf("gold"))
+
+				sc := &storagev1.StorageClass{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "osac-caas-pared-down-sc-gold",
+						Labels: map[string]string{
+							osacManagedByLabel: osacCSIDriverManagedByValue,
+						},
+					},
+					Provisioner: "csi.osac.openshift.io",
+					Parameters: map[string]string{
+						osacCSITierParameter: "gold",
+					},
+				}
+				Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+				waitForIndexedClientObject(sc)
+				DeferCleanup(func() {
+					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, sc))).To(Succeed())
+				})
+
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
 			})
 
 			It("installs a tenant's other tiers when it has no VAST NFS preparation", func() {
@@ -4627,13 +4833,19 @@ var _ = Describe("Storage Controller", func() {
 			createReadyTenantForStorage(ctx, tenantName, testNamespace)
 			createCaaSTierHubSecret(tenantName)
 			co := createReadyClusterOrderFor(tenantName, "caas-nosc-co-trigger")
+			createCaaSKubeconfig(co, "caas-nosc-trigger")
 
 			r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
 			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
 			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
 
-			expectCaaSTriggered(co)
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updatedCO.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updatedCO.Status.ClusterStorageJobs[0].ConfigVersion).NotTo(BeEmpty(),
+				"CaaS provision jobs must record the resolved tier catalog version")
 		})
 
 		It("should trigger CaaS provisioning when VMaaS StorageClasses are ambiguous", func() {
@@ -8142,5 +8354,20 @@ var _ = Describe("Storage Controller", func() {
 				}))
 			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		})
+	})
+})
+
+var _ = Describe("CaaS deprovisioning without backend connections", func() {
+	It("continues polling an active deprovision job", func() {
+		jobs := []v1alpha1.JobStatus{{
+			JobID: "cluster-storage-deprovision",
+			Type:  v1alpha1.JobTypeDeprovision,
+			State: v1alpha1.JobStateRunning,
+		}}
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), jobs)).To(BeFalse())
+	})
+
+	It("skips deprovisioning when no job is active", func() {
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), nil)).To(BeTrue())
 	})
 })

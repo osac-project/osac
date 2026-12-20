@@ -766,8 +766,11 @@ The default ingress driver is the bundled Envoy proxy. As an alternative,
 `INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
 Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
 `openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
-to the Gateway's Service. OpenShift only — on Kind/dev the Envoy Gateway
-above stays.
+to the Gateway's Service. Internal callers (the fulfillment controller,
+REST gateway, MCP server and UI proxy) dial the Gateway's own Service
+directly (OSAC-9197) — the CIO reconciles its endpoints on Pod
+replacement, so those callers need no bridge. OpenShift only — on Kind/dev
+the Envoy Gateway above stays.
 
 Prerequisites beyond the usual `oc`, Helm and git:
 
@@ -1021,7 +1024,7 @@ longer needs them. The VTEP range, the fabric loopback ranges and the uplink
 ranges must not overlap tenant address space. Add them to
 `global.networking.excludedIpv4Cidrs` in the `osac` chart.
 
-For phase 2 with chart `0.5.0`, use the complete
+For phase 2 with chart `0.6.0`, use the complete
 [CUDN EVPN with Netris example](customer-install-guide.md#cudn-evpn-with-netris).
 Set `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn`. The umbrella chart renders both
@@ -1031,7 +1034,7 @@ registrations; do not add duplicate Netris or CUDN EVPN entries there.
 Configure Netris coordinates and credentials in
 `aap.instanceGroups.networkFulfillment.config` and `.secret`.
 The old expert NetworkClass block and `k8s_only` selection do not apply to
-`0.5.0`. Networking selection and the provider-provisioning switch are fixed
+`0.6.0`. Networking selection and the provider-provisioning switch are fixed
 at the first installation; a successful Helm render does not verify the fabric.
 
 ### Unnumbered BGP and active-backup ACLs

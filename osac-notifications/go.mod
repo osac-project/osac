@@ -1,6 +1,6 @@
 module github.com/osac-project/osac/osac-notifications
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/IBM/sarama v1.60.2

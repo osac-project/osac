@@ -6,7 +6,7 @@ Three checks must pass before a pull request merges, and one approval must be on
 |---|---|---|
 | `CI` | Everything cheap: linters, unit and integration tests, builds, chart checks, generated-code checks. Only the parts your change touches run. | `workflows/ci.yml` |
 | `E2E` | The full-install end-to-end suites on a real cluster, about 100 minutes. | `workflows/e2e-pr.yml`, `workflows/e2e-queue.yml` |
-| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. | `workflows/jira-reference.yml` |
+| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. Against a `release-X.Y` branch it starts with `[release-X.Y] ` first; against any other branch it has no such prefix. | `workflows/jira-reference.yml` |
 
 The approval is a normal GitHub review from someone with write access (and from a code owner when you touch a path
 that has one in `CODEOWNERS`: the CI definition under `.github/`, and any folder a team has claimed). A new commit drops it; a clean rebase or "Update branch" keeps it. The approval is also
@@ -48,11 +48,27 @@ that, which can take a few minutes, without holding the queue. Only the first fa
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
+### A queued pull request that conflicts with an entry ahead of it
+
+GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
+When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
+workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead
+takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
+the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
+the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
+on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
+conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
+`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
+`E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
+summary can be read.
+
 ## Optional: full regression tests on a pull request
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.
@@ -157,7 +173,7 @@ caught before the change merges. Every repetition must pass: one failure fails `
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
-and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the integer
+and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the
 weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
 counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
 test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled
@@ -170,6 +186,91 @@ the 120-minute job limit. CI sets `FULFILLMENT_GINKGO_TIMEOUT` for the Make invo
 phase's local default. Ginkgo deadlines include compilation and suite setup/cleanup; step limits also include deployment.
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
+
+## Quarantining a flaky test
+
+A test that fails at random can be quarantined without touching its code or this repository: add an entry to
+`quarantine/quarantine.yml` of osac-test-infra in a pull request there. The entry names the suite, the test, a ticket and the
+team that fixes it; the test stays quarantined until they do. The file explains each field and starts empty. The list is not
+in this repository on purpose: a change to it would need a pull request here with a full CI and E2E run, could not be fast
+tracked (`.github/` never is), and merging it would make the merge queue rebuild every entry behind it. A list-only pull
+request in osac-test-infra runs no E2E suite.
+
+- **How the list is read.** The Go gate fetches it from the main branch of osac-test-infra only after a suite has failed (a
+  green run makes no request), and the E2E tests fetch it when they start; a change takes effect when its pull request merges,
+  plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
+  an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
+  keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
+  (a file or an https URL) replaces the source, for a trial. The E2E hook also needs `.github/scripts/quarantine_gate.py`:
+  a run that has only a copy of `tests/` (the workflows of osac-test-infra overlay `tests/` onto their checkout) must bring
+  that script along, and without it a warning says that nothing is quarantined.
+
+- **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
+  suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
+  decides after the run from the JUnit report that Ginkgo writes: the job passes only when every failed spec is quarantined.
+  A compile error, a timeout (of the suite, or of a single spec), an interrupted or aborted spec, focused specs, a failed
+  `BeforeSuite`, a missing report or any other failing spec still fails it. The gate also
+  reads Ginkgo's own list of failed suites and counts the failed Go test functions, so a plain Go test that fails next to a
+  quarantined spec (in another package, or in the package of the suite) still fails the job,
+  and a recursive run must pass `--keep-going` (the unit step does) so that no suite is left unrun after a failure. A quarantined
+  `tests/e2e` test runs as an expected failure: `xfailed` when it fails, `xpassed` when it passes. pytest applies that to every
+  phase of the test, so an error in one of its fixtures (set-up or tear-down) is ignored too.
+- **Where it applies:** the Go unit suites of `ci-tests.yml` (`go-unit:<dir>`, which includes osac-csi-driver), the unit tests of
+  osac-operator and bare-metal-fulfillment-operator (`go-unit:osac-operator`, `go-unit:bare-metal-fulfillment-operator`; their
+  build workflows run them with `ginkgo run -r` through `make test GO_TEST=...`, while a plain `make test` is still `go test`),
+  the Ginkgo integration suites (`it-fulfillment-service`, `it-osac-operator`, `it-bare-metal-fulfillment-operator`, `it-caas`)
+  and every full-install suite of `tests/e2e` (`e2e`). Not covered: the Helm, shell and metering-contract tests.
+- **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
+  it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
+- **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
+
+## Operator integration Kind node image
+
+The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
+public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
+maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
+CI pulls anonymously.
+
+Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
+for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
+their pinned images available while older commits and merge queue runs can still use them. If a destination tag already
+exists, reuse it only if the digest matches. Choose an unused tag for a different digest.
+
+The example uses the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+Run the copy with authorized write access after checking the destination tag. `--all` copies the index and all its
+platform images. `--preserve-digests` makes the copy fail if the registry or client would change a digest.
+
+```bash
+tag=v1.35.0
+digest=sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+mirror=quay.io/osac-project/kind-node
+skopeo copy --all --preserve-digests --src-no-creds \
+  "docker://docker.io/kindest/node@$digest" "docker://$mirror:$tag"
+```
+
+In the same shell, use Skopeo's anonymous mode to verify that the raw index fetched by digest and by tag has the
+expected hash. Skopeo's `docker://` transport rejects a reference containing both a tag and a digest. Check the
+exact tag-and-digest reference in the Docker CI run described below.
+
+```bash
+(
+  set -euo pipefail
+  check_dir=$(mktemp -d)
+  trap 'rm -rf -- "$check_dir"' EXIT
+  for ref in "$mirror@$digest" "$mirror:$tag"; do
+    skopeo inspect --no-creds --raw "docker://$ref" > "$check_dir/index.json"
+    printf '%s  %s\n' "${digest#sha256:}" "$check_dir/index.json" | sha256sum --check
+  done
+  jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] |
+    index("linux/amd64") != null and index("linux/arm64") != null' "$check_dir/index.json"
+)
+```
+
+Update the operator step's `KIND_NODE_IMAGE` tag and digest together. On a clean Docker runner with an empty image
+cache and no registry credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds.
+Run the operator integration job on the candidate commit. Confirm `install-infra PLATFORM=kind PROFILE=dev NS=osac`
+creates a Ready Kind control-plane node using the pinned image and the `SUITE=operator` step passes. When the change
+enters the merge queue, confirm the operator integration job passes there on the merge commit as well.
 
 ## What you see on a pull request
 
@@ -214,7 +315,7 @@ comes within about a quarter of an hour). Anything else gets a person.
 - A `manual_only` suite is never selected automatically and has no merge-queue job: it starts only from `/test <suite id>`
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
+  `e2e-pr-maas.yml`, `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
   `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
@@ -228,7 +329,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the nine suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -243,7 +344,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the nine `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same nine); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

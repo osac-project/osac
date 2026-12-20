@@ -271,7 +271,7 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 		Entry("Shared is not a home tenant", []any{SharedTenant}, "", []string{SharedTenant}),
 	)
 
-	DescribeTable("sets the complete subject before authorization and preserves it through the decision",
+	DescribeTable("sets identity before authorization and applies live RoleBinding scope afterward",
 		func(ctx context.Context, role, client, method string, universal, allowed, revoke bool) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
@@ -279,21 +279,19 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 			evaluator.roleLoader = func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 				reads++
 				rules, err := loader(ctx, keys)
-				if revoke && reads > 1 {
+				if revoke {
 					delete(rules, authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant})
 				}
 				return rules, err
 			}
-			scopeReads := 0
-			if role == CloudProviderIDPManagerRole {
-				scopeReads = 1
-			}
 			claims := jwt.MapClaims{
-				"iss": issuerUrl, "preferred_username": "caller", "organization": []any{"tenant-a"},
+				"iss": testRoleIssuer, "sub": "subject," + role,
+				"preferred_username": "caller", "organization": []any{"tenant-a"},
 				"realm_access": map[string]any{"roles": []any{role}},
 			}
 			if revoke {
 				claims["realm_access"] = map[string]any{"roles": []any{role, "tenant-admin"}}
+				claims["sub"] = "subject," + role + ",tenant-admin"
 			}
 			if client != "" {
 				claims["azp"], claims["preferred_username"] = client, "service-account-"+client
@@ -309,11 +307,12 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(Authorization, "Bearer "+token.Raw))
 			_, err = authn.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
 				func(ctx context.Context, _ any) (any, error) {
-					Expect(reads).To(Equal(scopeReads), "authn must not load the caller's permission set")
+					Expect(reads).To(BeZero(), "authn must not load the caller's permission set")
 					subject := SubjectFromContext(ctx)
 					before := *subject
-					Expect(subject.Tenants.Universal()).To(Equal(universal))
-					if universal {
+					platformClient := client == controllerClientID || client == "osac-csi-driver"
+					Expect(subject.Tenants.Universal()).To(Equal(platformClient))
+					if platformClient {
 						Expect(subject.Tenant).To(Equal(SystemTenant))
 					} else {
 						Expect(subject.Tenant).To(Equal("tenant-a"))
@@ -322,7 +321,13 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 					handled := false
 					_, authorizeErr := authzInterceptor.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
 						func(authorized context.Context, _ any) (any, error) {
-							Expect(SubjectFromContext(authorized)).To(BeIdenticalTo(subject))
+							scoped := SubjectFromContext(authorized)
+							Expect(scoped.User).To(Equal(subject.User))
+							Expect(scoped.ManagedServiceAccount).To(Equal(subject.ManagedServiceAccount))
+							Expect(scoped.Tenants.Universal()).To(Equal(universal))
+							if !universal {
+								Expect(scoped.Tenants.Inclusions()).To(ConsistOf("tenant-a"))
+							}
 							handled = true
 							return nil, nil
 						})
@@ -336,15 +341,15 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 					return nil, nil
 				})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(reads).To(Equal(scopeReads+1), "authz must load its own live Role permissions")
+			Expect(reads).To(Equal(1), "authz must load its own live Role permissions")
 		},
 		Entry("ordinary tenant user", "", "", "/osac.public.v1.Clusters/List", false, true, false),
 		Entry("platform administrator", CloudProviderAdminRole, "", "/osac.private.v1.Hubs/List", true, true, false),
 		Entry("controller client", "", controllerClientID, "/osac.private.v1.Hubs/List", true, true, false),
-		Entry("platform CSI", "osac-csi-driver", "", "/osac.private.v1.Volumes/List", true, true, false),
+		Entry("platform CSI", "osac-csi-driver", "osac-csi-driver", "/osac.private.v1.Volumes/List", true, true, false),
 		Entry("provider IdP grant", CloudProviderIDPManagerRole, "", "/osac.public.v1.IdentityProviders/List", true, true, false),
 		Entry("provider IdP unrelated method", CloudProviderIDPManagerRole, "", "/osac.public.v1.ComputeInstances/List", false, false, false),
-		Entry("provider grant revoked after authn", CloudProviderIDPManagerRole, "", "/osac.public.v1.IdentityProviders/List", true, false, true),
+		Entry("provider grant revoked after authn", CloudProviderIDPManagerRole, "", "/osac.public.v1.IdentityProviders/List", false, true, true),
 	)
 
 	It("Doesn't require authorization header for anonymous method", func(ctx context.Context) {

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.e2e.core import failure_report, failure_snapshot, telemetry
+from tests.e2e.core import failure_report, failure_snapshot, quarantine, telemetry
 from tests.e2e.core.caas_versions import ensure_caas_cluster_version
 from tests.e2e.core.grpc_client import PRIVATE_API, QUOTA_DEFAULT_VALUE, GRPCClient, _retry_transport
 from tests.e2e.core.helpers import (
@@ -52,15 +52,15 @@ def default_storage_tier() -> str:
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
-    CaaS, BMaaS serial/full, and enablement suites require ``-n 0``.
+    CaaS, BMaaS regression/full, and enablement suites require ``-n 0``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
     if not normalized:
         return False
     return any(
-        a.endswith("e2e/bmaas/serial")
-        or "/e2e/bmaas/serial/" in (a + "/")
+        a.endswith("e2e/bmaas/regression")
+        or "/e2e/bmaas/regression/" in (a + "/")
         or a.endswith("tests/e2e/bmaas")
         or a.endswith("/e2e/bmaas")
         or a == "e2e/bmaas"
@@ -93,6 +93,11 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
     return None
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py)."""
+    quarantine.apply(items)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Give each xdist worker its own log_file so records stay chronologically ordered.
 
@@ -109,9 +114,6 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")
     config.addinivalue_line("markers", "regression: broader/slower coverage, run on a schedule or on demand")
-    config.addinivalue_line(
-        "markers", "serial: must run alone, not in parallel with other tests (e.g. exhausts a shared resource)"
-    )
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)
@@ -239,7 +241,10 @@ def _private_grpc_for_hooks() -> GRPCClient:
     namespace = env("OSAC_NAMESPACE", "osac-devel")
     service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
     cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    address = env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
     token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
     return GRPCClient(address=address, token=token)
 
@@ -336,14 +341,41 @@ def cluster_domain() -> str:
     return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
 
 
+def _in_cluster_gatewayapi(namespace: str) -> str | None:
+    """The CIO-managed Gateway's Service DNS, or None.
+
+    In gatewayapi mode the release-namespace fulfillment Services have no
+    Envoy selector and the Routes off-cluster remain the browser path, so an
+    in-cluster runner (KUBERNETES_SERVICE_HOST set) dials the Gateway's own
+    Service instead — the same address the deployed callers use, exercising
+    the direct path the E2E harness runs on. Off-cluster runners keep the
+    Route hostname defaults; an explicit OSAC_FULFILLMENT_*_ADDRESS wins in
+    both cases.
+    """
+    if env("OSAC_INGRESS_DRIVER", "envoy") != "gatewayapi":
+        return None
+    if not os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return None
+    gateway_name = env("OSAC_GATEWAY_NAME", f"osac-gateway-{namespace}")
+    class_name = env("OSAC_GATEWAY_CLASS_NAME", "openshift-default")
+    gateway_namespace = env("OSAC_GATEWAY_NAMESPACE", "openshift-ingress")
+    return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
+
+
 @pytest.fixture(scope="session")
 def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_ADDRESS", f"fulfillment-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")
 def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")
@@ -523,9 +555,8 @@ def _wait_for_default_networking_ready(
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_jwt_users(ensure_tenants: None, private_grpc: GRPCClient) -> None:
-    """Pre-create users that JWT fixtures authenticate as, so JIT provisioning
-    doesn't race on concurrent first requests from xdist workers."""
+def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
+    """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
     for username, tenant in [
         ("tenant1_admin", "tenant1"),
         ("tenant1_user", "tenant1"),
@@ -542,6 +573,57 @@ def ensure_jwt_users(ensure_tenants: None, private_grpc: GRPCClient) -> None:
                     }
                 },
             )
+
+        if username.endswith("_admin"):
+            name = username.replace("_", "-")
+            binding_name = f"e2e-{name}"
+            user_filter = (
+                f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+                " && this.metadata.deletion_timestamp == null"
+            )
+            users = poll_until(
+                fn=lambda user_filter=user_filter: private_grpc.call(
+                    service=f"{PRIVATE_API}.Users/List", data={"filter": user_filter}
+                ),
+                until=lambda response: any(
+                    user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+                    for user in response.get("items", [])
+                ),
+                retries=30,
+                delay=2,
+                description=f"Keycloak identity for {username}",
+                resource_kind=WaitResourceKind.USER,
+                resource_id=username,
+            )
+            user_id = next(
+                user["id"]
+                for user in users["items"]
+                if user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+            )
+            payload = {
+                "object": {
+                    "metadata": {"name": binding_name, "tenant": tenant},
+                    "spec": {"role": {"name": "tenant-admin", "tenant": "shared"}, "users": [{"id": user_id}]},
+                }
+            }
+            try:
+                private_grpc.call(service=f"{PRIVATE_API}.RoleBindings/Create", data=payload)
+            except subprocess.CalledProcessError:
+                existing = private_grpc.call(
+                    service=f"{PRIVATE_API}.RoleBindings/List",
+                    data={"filter": f'this.metadata.name == "{binding_name}" && this.metadata.tenant == "{tenant}"'},
+                )
+                items = existing.get("items", [])
+                if len(items) != 1:
+                    raise
+                spec = items[0].get("spec", {})
+                role = spec.get("role", {})
+                if (
+                    role.get("name") != "tenant-admin"
+                    or role.get("tenant") != "shared"
+                    or [user.get("id") for user in spec.get("users", [])] != [user_id]
+                ):
+                    raise
 
 
 @pytest.fixture(scope="session")

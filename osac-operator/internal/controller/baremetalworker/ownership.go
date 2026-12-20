@@ -29,7 +29,6 @@ const (
 	// the fulfillment-service Cluster UUID. Same key as controller.osacClusterOrderIDLabel (unexported).
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
-	legacyClusterOrderLabel  = "osac.openshift.io/clusterorder"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
 	jsonNameField            = "name"
 	literalTrue              = "true"
@@ -112,18 +111,18 @@ func checkWorkerBMI(co *v1alpha1.ClusterOrder, tenant, name string, bmi *private
 // Worker names identify status slots and are not a source of external identity.
 func validateWorkerBMIReferences(co *v1alpha1.ClusterOrder) error {
 	for _, w := range co.Status.Workers {
-		if w.Kind == workerKindBMI && w.BareMetalInstance.Name == "" {
-			return fmt.Errorf("worker %q: bareMetalInstance.name is required", w.Name)
+		if w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.Name == "" {
+			return fmt.Errorf("worker %q: instance.name is required", w.Name)
 		}
 	}
 	return nil
 }
 
 func checkRecordedWorkerBMI(co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) error {
-	if err := checkWorkerBMI(co, tenant, w.BareMetalInstance.Name, bmi); err != nil {
+	if err := checkWorkerBMI(co, tenant, w.Instance.Name, bmi); err != nil {
 		return err
 	}
-	if bmi.GetId() != w.BareMetalInstance.ID {
+	if bmi.GetId() != w.Instance.ID {
 		return fmt.Errorf("BMI ID does not match the recorded reference")
 	}
 	return nil

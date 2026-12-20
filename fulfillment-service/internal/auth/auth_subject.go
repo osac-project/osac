@@ -37,6 +37,12 @@ type Subject struct {
 	// It may be the universal set if all tenants are visible.
 	Tenants collections.Set[string]
 
+	// TenantAdminTenants contains tenants with a live built-in Tenant Admin assignment.
+	TenantAdminTenants []string
+
+	// RestrictSharedVisibility limits shared objects to an explicit method grant.
+	RestrictSharedVisibility bool
+
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
 }
@@ -46,8 +52,8 @@ type SubjectResolver interface {
 	ResolveSubject(context.Context, *AuthContext, string) (*Subject, error)
 }
 
-// ResolveSubject determines identity and tenant scope without assigning Roles or
-// expanding the caller's full permission set. Authz performs those operations.
+// ResolveSubject determines identity and membership without assigning Roles or
+// expanding permissions. Authz applies the live permission-derived tenant scope.
 func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContext, method string) (*Subject, error) {
 	subject, err := resolveSubject(identity)
 	if err != nil {
@@ -79,41 +85,15 @@ func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContex
 	case identity.AuthMethod == "serviceaccount":
 		platform = slices.Contains(e.emergencyServiceAccounts, identity.Username)
 	case identity.AuthMethod == "jwt":
-		if matchesClient(identity, "osac-ui-backend") {
-			return subject, nil
-		}
 		roles, _ := identity.RealmAccess["roles"].([]any)
 		platform = matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) ||
-			slices.Contains(identity.Groups, any(bootstrapAdminGroup)) ||
-			slices.Contains(roles, any(CloudProviderAdminRole)) || slices.Contains(roles, any("osac-csi-driver"))
-		if !platform && slices.Contains(roles, any(CloudProviderIDPManagerRole)) &&
-			!projectMembershipMethods.Contains(method) && !roleMutationMethods.Contains(method) {
-			// This scope is method-specific and follows the live provider grant,
-			// unlike the fixed platform identities above.
-			platform, err = e.hasProviderTenantScope(ctx, method)
-			if err != nil {
-				return nil, err
-			}
-		}
+			(matchesClient(identity, "osac-csi-driver") && slices.Contains(roles, any("osac-csi-driver")))
 	}
 	if platform {
 		subject.Tenant = SystemTenant
 		subject.Tenants = AllTenants
 	}
 	return subject, nil
-}
-
-func (e *RoleEvaluator) hasProviderTenantScope(ctx context.Context, method string) (bool, error) {
-	key := authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
-	grants, err := e.roleLoader(ctx, []authz.RoleKey{key})
-	if err != nil {
-		return false, fmt.Errorf("load provider tenant scope: %w", err)
-	}
-	methods, err := authz.ExpandPermissionRules(e.permissionCatalog, grants[key])
-	if err != nil {
-		return false, fmt.Errorf("resolve provider tenant scope: %w", err)
-	}
-	return slices.Contains(methods, strings.TrimPrefix(method, "/")), nil
 }
 
 // resolveSubject constructs the caller's base identity and tenant membership.

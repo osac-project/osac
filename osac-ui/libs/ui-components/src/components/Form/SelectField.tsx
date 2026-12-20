@@ -26,6 +26,8 @@ export interface SelectFieldOption {
   value: string | number;
   label: string;
   isDisabled?: boolean;
+  /** Rendered disabled but still reachable and announced, unlike a native disabled option. */
+  isAriaDisabled?: boolean;
   description?: React.ReactNode;
 }
 
@@ -46,6 +48,8 @@ export interface SelectFieldProps {
   asFormGroup?: boolean;
   labelInfo?: ReactNode;
   popperProps?: SelectProps['popperProps'];
+  isScrollable?: boolean;
+  maxMenuHeight?: string;
 }
 
 export const SelectField = ({
@@ -64,6 +68,8 @@ export const SelectField = ({
   asFormGroup = true,
   labelInfo,
   popperProps,
+  isScrollable,
+  maxMenuHeight,
 }: SelectFieldProps) => {
   const [field, meta, helpers] = useField<string | number>(name);
   const [isOpen, setIsOpen] = useState(false);
@@ -139,6 +145,8 @@ export const SelectField = ({
         toggle={toggle}
         shouldFocusToggleOnSelect
         popperProps={popperProps}
+        isScrollable={isScrollable}
+        maxMenuHeight={maxMenuHeight}
         onKeyDownCapture={onEscapeCapture}
         aria-label={label}
       >
@@ -148,6 +156,7 @@ export const SelectField = ({
               key={option.value}
               value={option.value}
               isDisabled={option.isDisabled}
+              isAriaDisabled={option.isAriaDisabled}
               description={option.description}
             >
               {option.label}

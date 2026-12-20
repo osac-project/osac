@@ -32,23 +32,21 @@ var _ = DescribeTable("Machine infrastructure adoption", func(ctx SpecContext, v
 	By("preparing a pending clone with its MachineSet and an independent owner")
 
 	scheme := capiScheme()
-	set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "current-set"}}
+	set := &capiv1.MachineSet{Namespace: "cp", Name: "workers", UID: "current-set"}
 	machine := &capiv1.Machine{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "cp", Name: "worker", UID: "current-machine",
-		},
+		Namespace: "cp", Name: "worker", UID: "current-machine",
 		Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
 			APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachine", Namespace: "cp", Name: "worker",
 		}},
 	}
 	Expect(controllerutil.SetControllerReference(set, machine, scheme)).To(Succeed())
-	clone := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{
+	clone := &agentv1.AgentMachine{
 		Namespace: "cp", Name: "worker",
 		OwnerReferences: []metav1.OwnerReference{
 			{APIVersion: capiv1.GroupVersion.String(), Kind: "MachineSet", Name: set.Name, UID: set.UID},
 			{APIVersion: "v1", Kind: "Secret", Name: "foreign", UID: "preserve-me"},
 		},
-	}}
+	}
 
 	switch variant {
 	case "standalone":
@@ -94,7 +92,7 @@ var _ = DescribeTable("Machine infrastructure adoption", func(ctx SpecContext, v
 	}
 
 	cluster := &capiv1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Namespace: machine.Namespace, Name: "cluster", UID: "cluster"},
+		Namespace: machine.Namespace, Name: "cluster", UID: "cluster",
 	}
 	machine.Spec.ClusterName = cluster.Name
 
@@ -160,8 +158,8 @@ var _ = DescribeTable("Machine infrastructure adoption", func(ctx SpecContext, v
 )
 
 var _ = DescribeTable("Machine infrastructure controller ownership", func(variant string, unowned bool) {
-	machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker", UID: "current-machine"}}
-	infra := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker"}}
+	machine := &capiv1.Machine{Namespace: "cp", Name: "worker", UID: "current-machine"}
+	infra := &agentv1.AgentMachine{Namespace: "cp", Name: "worker"}
 	if !unowned {
 		Expect(controllerutil.SetControllerReference(machine, infra, capiScheme())).To(Succeed())
 	}
@@ -195,17 +193,15 @@ var _ = Describe("Machine deletion hooks", func() {
 	DescribeTable("preserves providers outside the Machine reference during deletion",
 		func(ctx SpecContext, version, namespace string, uid types.UID) {
 			machine := &capiv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "cp", Name: "worker", UID: "machine", DeletionTimestamp: new(metav1.Now()),
-					Finalizers: []string{machineFinalizer, "example.invalid/hold"},
-				},
+				Namespace: "cp", Name: "worker", UID: "machine", DeletionTimestamp: new(metav1.Now()),
+				Finalizers: []string{machineFinalizer, "example.invalid/hold"},
 				Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
 					APIVersion: version, Kind: "AgentMachine", Namespace: namespace, Name: "provider", UID: uid,
 				}},
 			}
-			infra := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{
+			infra := &agentv1.AgentMachine{
 				Namespace: machine.Namespace, Name: "provider", UID: "provider",
-			}}
+			}
 			c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(machine, infra).WithStatusSubresource(machine).
 				Build()
 			infraKey := client.ObjectKeyFromObject(infra)
@@ -231,12 +227,12 @@ var _ = Describe("Machine deletion hooks", func() {
 		"deletes infrastructure before persisting hook success and joins errors",
 		func(ctx SpecContext, failStatus bool) {
 			machine := &capiv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker", UID: "machine"},
+				Namespace: "cp", Name: "worker", UID: "machine",
 				Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachine", Name: "provider",
 				}},
 			}
-			infra := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "provider", UID: "provider"}}
+			infra := &agentv1.AgentMachine{Namespace: "cp", Name: "provider", UID: "provider"}
 			Expect(controllerutil.SetControllerReference(machine, infra, capiScheme())).To(Succeed())
 
 			deleteFailure, statusFailure := errors.New("infrastructure Delete failed"), errors.New("status patch failed")
@@ -279,23 +275,21 @@ var _ = Describe("Machine deletion hooks", func() {
 
 	It("waits for every pre-terminate hook before deleting infrastructure", func(ctx SpecContext) {
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "worker", UID: "original-machine",
-				DeletionTimestamp: new(metav1.Now()), Finalizers: []string{machineFinalizer},
-				Annotations: map[string]string{
-					kube.MachineHook: "", capiv1.PreTerminateDeleteHookAnnotationPrefix + "/external": "",
-				},
+			Namespace: "cp", Name: "worker", UID: "original-machine",
+			DeletionTimestamp: new(metav1.Now()), Finalizers: []string{machineFinalizer},
+			Annotations: map[string]string{
+				kube.MachineHook: "", capiv1.PreTerminateDeleteHookAnnotationPrefix + "/external": "",
 			},
 			Spec: capiv1.MachineSpec{InfrastructureRef: corev1.ObjectReference{
 				APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachine", Name: "worker",
 			}},
 		}
-		infra := &agentv1.AgentMachine{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentMachine{
 			Namespace: "cp", Name: "worker", UID: "original-provider", Finalizers: []string{"provider.example/cleanup"},
-		}}
+		}
 		Expect(controllerutil.SetOwnerReference(machine, infra, capiScheme())).To(Succeed())
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: machine.Namespace, Name: "cluster", UID: "cluster"},
+			Namespace: machine.Namespace, Name: "cluster", UID: "cluster",
 		}
 		machine.Spec.ClusterName = cluster.Name
 		c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(cluster, machine, infra).
@@ -334,16 +328,16 @@ var _ = Describe("Machine readiness observations", func() {
 	DescribeTable("observes a terminating provider without publishing Machine provisioning",
 		func(ctx SpecContext, providerID *string) {
 			machine := &capiv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker", UID: "machine"},
+				Namespace: "cp", Name: "worker", UID: "machine",
 				Spec: capiv1.MachineSpec{
 					ProviderID: providerID, Bootstrap: capiv1.Bootstrap{DataSecretName: new("bootstrap")},
 				},
 				Status: capiv1.MachineStatus{InfrastructureReady: providerID != nil},
 			}
 			infra := &agentv1.AgentMachine{
-				ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: new(metav1.Now()), Finalizers: []string{"provider.example/hold"}},
-				Spec:       agentv1.AgentMachineSpec{ProviderID: new("agent://terminating")},
-				Status:     agentv1.AgentMachineStatus{Ready: true},
+				DeletionTimestamp: new(metav1.Now()), Finalizers: []string{"provider.example/hold"},
+				Spec:   agentv1.AgentMachineSpec{ProviderID: new("agent://terminating")},
+				Status: agentv1.AgentMachineStatus{Ready: true},
 			}
 			c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(machine).WithStatusSubresource(machine).Build()
 			key := client.ObjectKeyFromObject(machine)
@@ -361,10 +355,10 @@ var _ = Describe("Machine readiness observations", func() {
 	)
 
 	DescribeTable("protects Machines before waiting for dependencies or pause", func(ctx SpecContext, variant string) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker", UID: "machine"},
+			Namespace: "cp", Name: "worker", UID: "machine",
 			Spec: capiv1.MachineSpec{ClusterName: cluster.Name, InfrastructureRef: corev1.ObjectReference{
 				APIVersion: agentv1.GroupVersion.String(), Kind: "AgentMachine", Name: "worker",
 			}},
@@ -402,15 +396,13 @@ var _ = Describe("Machine readiness observations", func() {
 	DescribeTable(
 		"normalizes Cluster metadata while preserving adoption boundaries",
 		func(ctx SpecContext, variant string) {
-			cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "current-cluster"}}
+			cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "current-cluster"}
 			machine := &capiv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "cp",
-					Name:      "worker",
-					UID:       "original-machine",
-					Labels:    map[string]string{"retained": "yes"},
-				},
-				Spec: capiv1.MachineSpec{ClusterName: cluster.Name},
+				Namespace: "cp",
+				Name:      "worker",
+				UID:       "original-machine",
+				Labels:    map[string]string{"retained": "yes"},
+				Spec:      capiv1.MachineSpec{ClusterName: cluster.Name},
 			}
 
 			switch variant {
@@ -419,7 +411,7 @@ var _ = Describe("Machine readiness observations", func() {
 				previous.UID = "previous-cluster"
 				Expect(controllerutil.SetOwnerReference(previous, machine, capiScheme())).To(Succeed())
 			case "controller":
-				set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers", UID: "original-set"}}
+				set := &capiv1.MachineSet{Namespace: "cp", Name: "workers", UID: "original-set"}
 				Expect(controllerutil.SetControllerReference(set, machine, capiScheme())).To(Succeed())
 			case "set label":
 				machine.Labels[capiv1.MachineSetNameLabel] = "workers"
@@ -467,13 +459,11 @@ var _ = Describe("Machine readiness observations", func() {
 	)
 
 	It("separates current provider conditions from sticky infrastructure and bootstrap readiness", func(ctx SpecContext) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original-cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "original-cluster"}
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "worker",
-				UID:       "original",
-			},
+			Namespace: "cp",
+			Name:      "worker",
+			UID:       "original",
 			Spec: capiv1.MachineSpec{
 				ClusterName: cluster.Name,
 				Bootstrap:   capiv1.Bootstrap{DataSecretName: new("bootstrap")},
@@ -485,8 +475,8 @@ var _ = Describe("Machine readiness observations", func() {
 			},
 		}
 		infra := &agentv1.AgentMachine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker", UID: "original-provider"},
-			Spec:       agentv1.AgentMachineSpec{ProviderID: new("agent://host")},
+			Namespace: "cp", Name: "worker", UID: "original-provider",
+			Spec: agentv1.AgentMachineSpec{ProviderID: new("agent://host")},
 		}
 		Expect(controllerutil.SetControllerReference(machine, infra, capiScheme())).To(Succeed())
 

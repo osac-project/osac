@@ -29,6 +29,11 @@ FROM registry.access.redhat.com/ubi9/python-312-minimal:latest
 ARG OSAC_RELEASE=""
 LABEL org.osac.conformance.release="${OSAC_RELEASE}"
 
+# The Netris VMaaS preflight inspects the runner's route table.
+USER 0
+RUN microdnf install -y iproute && microdnf clean all
+USER 1001
+
 # The suite reads its own image digest from the container runtime socket. Any
 # runtime that serves the Podman or Docker unix API works; mount the socket and
 # a results directory the image UID can write. Pass the release resolved from

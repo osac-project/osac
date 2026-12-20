@@ -15,6 +15,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -48,21 +49,21 @@ var _ = It("retains the BMI identity after a lost Delete acknowledgement", func(
 	co.Status.Workers[0].Phase = workerPhaseFailed
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	w := co.Status.Workers[0]
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	if err := r.handleFailedWorkers(context.Background(), co); !errors.Is(err, lost) {
 		Fail(fmt.Sprintf("lost response: %v", err))
 	}
 	for range 2 {
 		Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 		Expect(fc.deletes).To(Equal(1), "persisted pending Delete repeated/released: %+v deletes=%d", co.Status.Workers, fc.deletes)
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(w.BareMetalInstance.ID), "persisted pending Delete repeated/released: %+v deletes=%d", co.Status.Workers, fc.deletes)
+		Expect(co.Status.Workers[0].Instance.ID).To(Equal(w.Instance.ID), "persisted pending Delete repeated/released: %+v deletes=%d", co.Status.Workers, fc.deletes)
 		Expect(co.Status.Workers[0].AttemptCount).To(Equal(int32(0)), "persisted pending Delete repeated/released: %+v deletes=%d", co.Status.Workers, fc.deletes)
 	}
 	fc.returned = nil
 	base.getErr = status.Error(codes.NotFound, "archived")
 	Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 	Expect(co.Status.Workers[0].AttemptCount).To(Equal(int32(1)), "missing retry checkpoint: %+v", co.Status.Workers)
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(""), "missing retry checkpoint: %+v", co.Status.Workers)
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(""), "missing retry checkpoint: %+v", co.Status.Workers)
 })
 
 var _ = It("polls for missing cleanup inventory without releasing the failed BMI", func() {
@@ -73,7 +74,7 @@ var _ = It("polls for missing cleanup inventory without releasing the failed BMI
 	w := &co.Status.Workers[0]
 	w.Phase = workerPhaseFailed
 	Expect(r.Status().Update(ctx, co)).To(Succeed())
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	fc.listed = []*privatev1.BareMetalInstance{fc.returned}
 	agent := &unstructured.Unstructured{}
 	agent.SetGroupVersionKind(agentGVK)
@@ -88,7 +89,7 @@ var _ = It("polls for missing cleanup inventory without releasing the failed BMI
 	Expect(res.RequeueAfter).To(Equal(teardownRequeueInterval))
 	Expect(fc.deletes).To(BeZero())
 	Expect(r.Get(ctx, req.NamespacedName, co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(fc.returned.GetId()))
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(fc.returned.GetId()))
 	Expect(co.Status.Workers[0].NextRetryTime).To(BeNil())
 })
 
@@ -98,9 +99,9 @@ var _ = It("rejects cleanup when the recorded worker slot has changed", func() {
 	r.fulfillment = fc
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseDeleting
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	latest := co.DeepCopy()
-	latest.Status.Workers[0].BareMetalInstance.ID = "concurrent-reference"
+	latest.Status.Workers[0].Instance.ID = "concurrent-reference"
 	Expect(r.Status().Update(context.Background(), latest)).To(Succeed())
 	gone, err := r.cleanupWorker(context.Background(), co, &w)
 	Expect(err).To(HaveOccurred(), "changed slot authorized deletion: gone=%v err=%v deletes=%d", gone, err, fc.deletes)
@@ -114,14 +115,14 @@ var _ = It("recovers an ID-less worker before retirement", func() {
 	r.fulfillment = fc
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseUnbinding
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	base.listed = []*privatev1.BareMetalInstance{fc.returned}
-	w.BareMetalInstance.ID = ""
+	w.Instance.ID = ""
 	gone, err := r.cleanupWorker(context.Background(), co, &w)
 	Expect(err).NotTo(HaveOccurred(), "name recovery boundary: %+v gone=%v err=%v deletes=%d", w, gone, err, fc.deletes)
 	Expect(gone).To(BeFalse(), "name recovery boundary: %+v gone=%v err=%v deletes=%d", w, gone, err, fc.deletes)
 	Expect(fc.deletes).To(Equal(0), "name recovery boundary: %+v gone=%v err=%v deletes=%d", w, gone, err, fc.deletes)
-	Expect(w.BareMetalInstance.ID).To(Equal(fc.returned.GetId()), "name recovery boundary: %+v gone=%v err=%v deletes=%d", w, gone, err, fc.deletes)
+	Expect(w.Instance.ID).To(Equal(fc.returned.GetId()), "name recovery boundary: %+v gone=%v err=%v deletes=%d", w, gone, err, fc.deletes)
 })
 
 type cleanupRaceClient struct {
@@ -147,7 +148,7 @@ var _ = It("uses a UID precondition when deleting an Agent", func() {
 	r.fulfillment = fc
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseUnbinding
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
 	agent.SetGroupVersionKind(agentGVK)
 	agent.SetName("agent")
@@ -198,7 +199,7 @@ var _ = It("ends the invocation after a teardown mutation", func() {
 	co.Status.Workers[0].Phase = workerPhaseUnbinding
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	w := co.Status.Workers[0]
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
 	agent.SetGroupVersionKind(agentGVK)
 	agent.SetName("old-agent")
@@ -221,7 +222,7 @@ var _ = DescribeTable("Agent tenant metadata during cleanup",
 		r.fulfillment = fc
 		w := co.Status.Workers[0]
 		w.Phase = workerPhaseUnbinding
-		fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+		fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 		agent := &unstructured.Unstructured{Object: map[string]interface{}{
 			"spec":   map[string]interface{}{},
 			"status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}},
@@ -277,7 +278,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 		retryTime := metav1.NewTime(time.Unix(1_700_000_000, 0).UTC())
 		blocked.NextRetryTime = &retryTime
 		const mac = "02:00:00:00:00:01"
-		bmi := ownedBMIFixture(co, blocked.BareMetalInstance.Name, blocked.BareMetalInstance.ID)
+		bmi := ownedBMIFixture(co, blocked.Instance.Name, blocked.Instance.ID)
 		bmi.SetStatus(privatev1.BareMetalInstanceStatus_builder{
 			Hardware: privatev1.BareMetalHardware_builder{
 				Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()},
@@ -302,7 +303,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 		Expect(r.handleFailedWorkers(ctx, co)).To(Succeed(), "an Agent conflict must not stop the failed-worker sweep")
 		Expect(co.Status.Workers[0]).To(Equal(*blockedBefore))
 		second := co.Status.Workers[1]
-		Expect(second.BareMetalInstance.ID).To(BeEmpty(), "the unrelated worker must reach its retry checkpoint in the same pass")
+		Expect(second.Instance.ID).To(BeEmpty(), "the unrelated worker must reach its retry checkpoint in the same pass")
 		Expect(second.NextRetryTime).NotTo(BeNil())
 		Expect(second.AttemptCount).To(Equal(int32(1)))
 		Expect(second.RetryCount).To(Equal(int32(1)))
@@ -326,7 +327,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 			r.fulfillment = fc
 			w := co.Status.Workers[0]
 			w.Phase = workerPhaseDeleting
-			fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+			fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 			agent := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}, "status": map[string]interface{}{"debugInfo": map[string]interface{}{"state": "known-unbound"}}}}
 			agent.SetGroupVersionKind(agentGVK)
 			agent.SetName("old-agent")
@@ -375,3 +376,113 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 		})
 	}
 })
+
+// A host that still runs the discovery image re-registers as a new Agent with
+// the same name and a new UID after the recorded one is deleted. The uncached
+// list proves the recorded identity is gone, so the unbound replacement becomes
+// the cleanup target instead of pending forever.
+var _ = It("records and deletes a same-name unbound replacement Agent", func() {
+	ctx := context.Background()
+	r, base, co := workerReadHarness()
+	fc := &teardownReadClient{workerReadClient: base}
+	r.fulfillment = fc
+	w := co.Status.Workers[0]
+	w.Phase = workerPhaseDeleting
+	w.Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "recorded-uid"}
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
+	mac := "aa:bb:cc:dd:ee:ff"
+	fc.returned.SetStatus(privatev1.BareMetalInstanceStatus_builder{
+		Hardware: privatev1.BareMetalHardware_builder{
+			Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()},
+		}.Build(),
+	}.Build())
+	replacement := replacementAgentFixture(co.Namespace, "agent", "replacement-uid", mac)
+	Expect(r.Create(ctx, replacement)).To(Succeed())
+
+	gone, err := r.cleanupWorker(ctx, co, &w)
+	Expect(err).NotTo(HaveOccurred(), "replacement adoption: gone=%v err=%v deletes=%d", gone, err, fc.deletes)
+	Expect(gone).To(BeFalse())
+	Expect(w.Agent).NotTo(BeNil())
+	Expect(w.Agent.UID).To(Equal("replacement-uid"), "replacement identity not recorded: %+v", w.Agent)
+	Expect(fc.deletes).To(Equal(0), "BMI released before the replacement was cleaned")
+	Expect(r.Get(ctx, client.ObjectKeyFromObject(replacement), replacement)).To(Succeed())
+	Expect(replacement.GetDeletionTimestamp().IsZero()).To(BeTrue(), "replacement deleted before its identity was recorded")
+
+	gone, err = r.cleanupWorker(ctx, co, &w)
+	Expect(err).NotTo(HaveOccurred(), "replacement deletion: gone=%v err=%v deletes=%d", gone, err, fc.deletes)
+	Expect(gone).To(BeFalse())
+	Expect(apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(replacement), replacement))).To(BeTrue(),
+		"unbound replacement was not deleted")
+
+	gone, err = r.cleanupWorker(ctx, co, &w)
+	Expect(err).NotTo(HaveOccurred(), "cleanup completion: gone=%v err=%v deletes=%d", gone, err, fc.deletes)
+	Expect(fc.deletes).To(Equal(1), "cleanup did not terminate after the replacement disappeared: %+v", w)
+})
+
+// A replacement that another cluster, machine or tenant owns must never be
+// adopted: cleanup stays pending and the object is left untouched.
+var _ = DescribeTable("keeps an unsafe replacement Agent pending",
+	func(mutation string) {
+		ctx := context.Background()
+		r, base, co := workerReadHarness()
+		fc := &teardownReadClient{workerReadClient: base}
+		r.fulfillment = fc
+		w := co.Status.Workers[0]
+		w.Phase = workerPhaseDeleting
+		w.Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "recorded-uid"}
+		fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
+		mac := "aa:bb:cc:dd:ee:ff"
+		fc.returned.SetStatus(privatev1.BareMetalInstanceStatus_builder{
+			Hardware: privatev1.BareMetalHardware_builder{
+				Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()},
+			}.Build(),
+		}.Build())
+		replacement := replacementAgentFixture(co.Namespace, "agent", "replacement-uid", mac)
+		switch mutation {
+		case "bound-machine":
+			replacement.SetLabels(map[string]string{"agentMachineRef": "machine"})
+		case "bound-cluster":
+			Expect(unstructured.SetNestedField(replacement.Object, "other-cluster", "spec", "clusterDeploymentName", "name")).To(Succeed())
+		case "foreign-worker":
+			replacement.SetLabels(map[string]string{workerNameLabel: "other-worker"})
+		case "foreign-tenant":
+			replacement.SetAnnotations(map[string]string{tenantAnnotationKey: "other-tenant"})
+		case "not-detached":
+			Expect(unstructured.SetNestedField(replacement.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
+		}
+		Expect(r.Create(ctx, replacement)).To(Succeed())
+
+		gone, err := r.cleanupWorker(ctx, co, &w)
+		Expect(errors.Is(err, errReplacementAgentPending)).To(BeTrue(),
+			"unsafe replacement did not park the worker: gone=%v err=%v", gone, err)
+		Expect(gone).To(BeFalse())
+		Expect(w.Agent.UID).To(Equal("recorded-uid"), "unsafe replacement recorded: %+v", w.Agent)
+		Expect(fc.deletes).To(Equal(0))
+		latest := &unstructured.Unstructured{}
+		latest.SetGroupVersionKind(agentGVK)
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(replacement), latest)).To(Succeed())
+		Expect(latest.GetDeletionTimestamp().IsZero()).To(BeTrue(), "unsafe replacement mutated: %+v", latest)
+	},
+	Entry("bound to a machine", "bound-machine"),
+	Entry("bound to another cluster", "bound-cluster"),
+	Entry("bound to another worker", "foreign-worker"),
+	Entry("owned by another tenant", "foreign-tenant"),
+	Entry("not detached", "not-detached"),
+)
+
+func replacementAgentFixture(namespace, name, uid, mac string) *unstructured.Unstructured {
+	agent := &unstructured.Unstructured{Object: map[string]interface{}{
+		"spec": map[string]interface{}{},
+		"status": map[string]interface{}{
+			"debugInfo": map[string]interface{}{"state": "known-unbound"},
+			"inventory": map[string]interface{}{"interfaces": []interface{}{
+				map[string]interface{}{"macAddress": mac},
+			}},
+		},
+	}}
+	agent.SetGroupVersionKind(agentGVK)
+	agent.SetNamespace(namespace)
+	agent.SetName(name)
+	agent.SetUID(types.UID(uid))
+	return agent
+}

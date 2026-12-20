@@ -31,7 +31,7 @@ run-name: >-
 
 on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out; the suites run the approved commit
   workflow_run:
-    # These exact workflow names are the decision inputs; the eight suite runs
+    # These exact workflow names are the decision inputs; the nine suite runs
     # are tracked individually so each can be retried without restarting others.
     workflows:
       - "CI"
@@ -40,6 +40,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E VMaaS PR suite"
       - "E2E CaaS PR suite"
       - "E2E BMaaS PR suite"
+      - "E2E MaaS PR suite"
       - "E2E BMaaS NetBox PR suite"
       - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"
@@ -61,7 +62,7 @@ permissions: {}
 
 jobs:
   decide:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@17b6c4caeaecc8fb3dbd93e592bebc4bc17438e1  # v1.3.24
     with:
       lines-kind: statuses
       # An approval turns on auto-merge, which queues the pull request. Set the repository variable OSAC_AUTO_MERGE to

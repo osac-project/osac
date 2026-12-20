@@ -30,9 +30,8 @@ import (
 )
 
 const (
-	eventReasonWorkerRetry                    = "WorkerRetry"
-	eventReasonWorkerFailed                   = "WorkerFailed"
-	eventReasonRegistryProbePreparationFailed = "RegistryProbePreparationFailed"
+	eventReasonWorkerRetry  = "WorkerRetry"
+	eventReasonWorkerFailed = "WorkerFailed"
 )
 
 // FailureCategory classifies a worker failure for backoff schedule selection.
@@ -71,7 +70,7 @@ var backoffSchedules = map[FailureCategory]backoffSchedule{
 // ClassifyFailure maps a LastFailureReason string to a FailureCategory.
 func ClassifyFailure(reason string) FailureCategory {
 	switch reason {
-	case eventReasonAgentRegistrationTimeout, eventReasonRegistryAccessTimeout:
+	case eventReasonAgentRegistrationTimeout:
 		return FailureCategoryAgentTimeout
 	case "NoHostAvailable", "ResourceExhausted":
 		return FailureCategoryResource
@@ -103,21 +102,17 @@ func (r *Reconciler) handleFailedWorkers(
 	log := ctrllog.FromContext(ctx)
 	for i := range co.Status.Workers {
 		w := &co.Status.Workers[i]
-		if w.Phase != workerPhaseFailed || (w.BareMetalInstance.ID == "" && w.NextRetryTime != nil) {
+		if w.Phase != workerPhaseFailed || (w.Instance.ID == "" && w.NextRetryTime != nil) {
 			continue
 		}
 		gone, err := r.cleanupWorker(ctx, co, w)
 		if err != nil {
-			if errors.Is(err, errWorkerRegistryProbeCleanup) {
-				log.Error(err, "failed worker registry probe cleanup is pending", "worker", w.Name)
-				continue
-			}
 			if errors.Is(err, errReplacementAgentPending) {
 				log.Error(err, "replacement Agent association is pending", "worker", w.Name)
 				continue
 			}
 			if errors.Is(err, errConflictingAgentPending) {
-				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.BareMetalInstance.ID)
+				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.Instance.ID)
 				continue
 			}
 			if errors.Is(err, errWorkerRecoveryPending) {
@@ -129,14 +124,8 @@ func (r *Reconciler) handleFailedWorkers(
 		if !gone {
 			return nil
 		}
-		if w.RegistryProbePrepared {
-			if err := r.cleanupFailedWorkerRegistryProbe(ctx, co, *w); err != nil {
-				log.Error(err, "failed worker registry probe cleanup is pending", "worker", w.Name)
-				continue
-			}
-		}
-		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "bmiID", w.BareMetalInstance.ID)
-		// AttemptCount is the monotonic identity used by probe resources. RetryCount
+		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "bmiID", w.Instance.ID)
+		// AttemptCount is the monotonic identity of the worker attempt. RetryCount
 		// is deliberately independent: a healthy interval may clear it without
 		// changing the resource identity or making the next failure look old.
 		w.AttemptCount++
@@ -146,17 +135,14 @@ func (r *Reconciler) handleFailedWorkers(
 		now := metav1.Now()
 		retryTime := metav1.NewTime(now.Add(backoff))
 		w.NextRetryTime = &retryTime
-		w.BareMetalInstance.ID = ""
+		w.Instance.ID = ""
 		w.Agent = nil
 		w.RegistrationDeadline = nil
 		w.StallReason = ""
 		w.StalledSince = nil
-		w.RegistryProbePrepared = false
-		w.RegistryProbeImage = ""
-		w.RegistryAccessReady = nil
 		// Only confirmed old-incarnation absence makes a new reservation safe to
 		// cancel. Unknown Create outcomes never pass this cleanup checkpoint.
-		w.BMICreateState = v1alpha1.WorkerBMICreateStateReserved
+		w.CreateState = v1alpha1.WorkerCreateStateReserved
 		w.ReadySince = nil
 		// The attempt origin belongs to the attempt that just ended. A fresh one
 		// is persisted before the replacement Create, so retry backoff is never
@@ -170,58 +156,14 @@ func (r *Reconciler) handleFailedWorkers(
 	return nil
 }
 
-func workerRegistryProbeMayExist(worker v1alpha1.WorkerStatus, networkingEnabled bool) bool {
-	return worker.RegistryProbePrepared || (networkingEnabled && worker.AttemptStartedAt != nil)
-}
-
 func workerHasRetryHistory(worker v1alpha1.WorkerStatus) bool {
 	return worker.RetryCount > 0 || worker.LastFailureReason != "" ||
 		worker.LastFailureMessage != "" || worker.LastFailureTime != nil || worker.NextRetryTime != nil
 }
 
-// cleanupRetiringWorkerRegistryProbes removes guest probe resources even when
-// injection failed before RegistryProbePrepared could be persisted. The
-// attempt clock is written before probe preparation, so it is durable evidence
-// that preparation may have created resources.
-func (r *Reconciler) cleanupRetiringWorkerRegistryProbes(
-	ctx context.Context, order *v1alpha1.ClusterOrder,
-) error {
-	if !order.Spec.SupportsAutomaticCaaSEndpoints || !r.NetworkingProvisioningEnabled {
-		return nil
-	}
-	for _, worker := range order.Status.Workers {
-		if worker.Phase != workerPhaseUnbinding && worker.Phase != workerPhaseDeleting {
-			continue
-		}
-		if !workerRegistryProbeMayExist(worker, r.NetworkingProvisioningEnabled) {
-			continue
-		}
-		if err := r.cleanupFailedWorkerRegistryProbe(ctx, order, worker); err != nil {
-			// Retiring probe cleanup is independently retried by the worker
-			// recheck timer. Do not let one guest/API deletion failure block
-			// creation, Agent binding, or convergence of other workers.
-			ctrllog.FromContext(ctx).Error(err, "retiring worker registry probe cleanup is pending",
-				"worker", worker.Name)
-			continue
-		}
-		if recorded := workerByName(order.Status.Workers, worker.Name); recorded != nil {
-			recorded.RegistryProbePrepared = false
-			recorded.RegistryProbeImage = ""
-			recorded.AttemptStartedAt = nil
-		}
-	}
-	return nil
-}
-
-func (r *Reconciler) cleanupFailedWorkerRegistryProbe(
-	ctx context.Context, order *v1alpha1.ClusterOrder, worker v1alpha1.WorkerStatus,
-) error {
-	return r.registryProbes().CleanupFailedWorker(ctx, order, worker)
-}
-
 func hasFailedIncarnations(workers []v1alpha1.WorkerStatus) bool {
 	for _, w := range workers {
-		if w.Phase == workerPhaseFailed && w.BareMetalInstance.ID != "" {
+		if w.Phase == workerPhaseFailed && w.Instance.ID != "" {
 			return true
 		}
 	}
@@ -236,11 +178,11 @@ func (r *Reconciler) retryFailedWorker(
 	nr *v1alpha1.NodeRequest, prev *v1alpha1.WorkerStatus,
 	image *privatev1.DiskImageReference, ignitionRaw, filter string,
 ) (ctrl.Result, error) {
-	if prev.Phase != workerPhaseFailed || prev.BareMetalInstance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
+	if prev.Phase != workerPhaseFailed || prev.Instance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
 		return ctrl.Result{}, nil
 	}
 	log := ctrllog.FromContext(ctx)
-	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, prev.BareMetalInstance.Name, image, ignitionRaw, filter)
+	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, prev.Instance.Name, image, ignitionRaw, filter)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -281,7 +223,7 @@ func (r *Reconciler) workerRecheckDeadline(workers []v1alpha1.WorkerStatus, now 
 	for i := range workers {
 		w := &workers[i]
 		switch {
-		case w.Phase == workerPhaseFailed && w.BareMetalInstance.ID != "":
+		case w.Phase == workerPhaseFailed && w.Instance.ID != "":
 			// Provider cleanup is still pending; recheck its completion.
 			consider(teardownRequeueInterval)
 		case w.Phase == workerPhaseFailed && w.NextRetryTime == nil:

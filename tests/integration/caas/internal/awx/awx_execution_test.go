@@ -26,7 +26,7 @@ var _ = Describe("Observed AWX execution evidence", func() {
 		job = testAWXJob(7, "successful", "uid", "osac", "tenant", createPlaybook)
 		job.ProjectID, job.ExecutionEnvironmentID, job.InstanceGroupID, job.SCMRevision = 1, 2, 3, "commit"
 		pod = corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "execution", UID: "pod-uid"},
+			Name: "execution", UID: "pod-uid",
 			Spec: corev1.PodSpec{
 				NodeName:           "node",
 				ServiceAccountName: "osac-sa",
@@ -73,6 +73,63 @@ var _ = Describe("Observed AWX execution evidence", func() {
 			"osac-aap/playbook_osac_create_hosted_cluster.yml", 4),
 		Entry("cluster delete",
 			"osac-aap/playbook_osac_delete_hosted_cluster.yml", 4),
+	)
+
+	It("selects the networking operations group only when networking is enabled", func() {
+		selected.NetworkingEnabled = true
+		selected.instanceGroupIDs["osac-networking-operations-ig"] = 5
+
+		actual, err := selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual).To(Equal(5))
+
+		selected.NetworkingEnabled = false
+		_, err = selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
+		Expect(err).To(MatchError("networking execution is disabled"))
+	})
+
+	DescribeTable(
+		"validates manager identity in production network jobs",
+		func(extraVars, wantError string) {
+			err := selected.checkNetworkManager(aap.Job{ID: 7, ExtraVars: extraVars})
+			if wantError != "" {
+				Expect(err).To(MatchError(ContainSubstring(wantError)))
+				return
+			}
+
+			Expect(err).NotTo(HaveOccurred())
+		},
+		Entry(
+			"accepts the selected Fabric Manager",
+			`{"osac_job_vars":{"task":"create_subnet","manager":{"name":"netris","type":"fabric"}}}`,
+			"",
+		),
+		Entry(
+			"accepts the selected Kubernetes Manager",
+			`{"osac_job_vars":{"task":"create_subnet","manager":{"name":"cudn_evpn","type":"kubernetes"}}}`,
+			"",
+		),
+		Entry(
+			"accepts a different installed manager",
+			`{"osac_job_vars":{"task":"create_subnet","manager":{"name":"other","type":"fabric"}}}`,
+			"",
+		),
+		Entry(
+			"rejects a missing manager name",
+			`{"osac_job_vars":{"task":"create_subnet","manager":{"type":"fabric"}}}`,
+			"no selected fabric manager name",
+		),
+		Entry(
+			"rejects a missing task",
+			`{"osac_job_vars":{"manager":{"name":"netris","type":"fabric"}}}`,
+			"no production task name",
+		),
+		Entry(
+			"rejects an unknown manager type",
+			`{"osac_job_vars":{"task":"create_subnet","manager":{"name":"netris","type":"other"}}}`,
+			"unsupported manager type",
+		),
+		Entry("rejects invalid job input", `{`, "unreadable task and manager inputs"),
 	)
 
 	DescribeTable(

@@ -21,10 +21,6 @@ export const hasPendingRemediation = (assignment: TenantBillingAssignment) =>
   assignment.status?.connectionState === TenantBillingAssignmentConnectionState.PENDING &&
   assignment.status.message?.startsWith(`${PENDING_REMEDIATION_REASON}:`) === true;
 
-export type BillingAssignmentAlert =
-  | { variant: 'warning'; title: string; message: string }
-  | { variant: 'danger'; error: unknown };
-
 export const assignmentUpdateObject = (assignment: TenantBillingAssignment, accountId: string) => ({
   id: assignment.id,
   spec: { billingAccount: { id: accountId } },

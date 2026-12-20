@@ -68,9 +68,14 @@ def _inventory() -> dict[str, object]:
             "children": {
                 "net_nodes": {
                     "hosts": {
-                        "network-node": {
+                        # AWX's checked-in inventory defines localhost with
+                        # ansible_connection=local. Reuse that host so the
+                        # state module runs in the worker against the mounted
+                        # fixture path; fake SSH remains for switch commands.
+                        "localhost": {
                             "ansible_host": "127.0.0.1",
                             "ansible_user": "contract-test",
+                            "ansible_become": False,
                         }
                     }
                 },
@@ -152,6 +157,9 @@ def _record_owned_files(workspace: Path) -> None:
             "network.sqlite3-shm",
             "network.sqlite3-wal",
             "switch-failed-once",
+            "mgmt-reconcile-failed",
+            "mgmt-delete-failed",
+            "mgmt-preflight-failed",
         }
     )
     files.update(

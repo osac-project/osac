@@ -8,4 +8,6 @@ data:
 {{ .Files.Get "files/configure-awx.yml" | indent 4 }}
   render-execution-groups.j2: |
 {{ .Files.Get "files/render-execution-groups.j2" | indent 4 }}
+  attach_agentless_fixture_hostpath.py: |
+{{ .Files.Get "files/attach_agentless_fixture_hostpath.py" | indent 4 }}
 {{- end }}

@@ -37,7 +37,6 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -55,16 +54,15 @@ const (
 // creates BMIs, correlates registered Agents by MAC, and converges NodePool replicas.
 type Reconciler struct {
 	client.Client
-	apiReader                  client.Reader
-	scheme                     *runtime.Scheme
-	fulfillment                FulfillmentClient
-	ignition                   IgnitionFetcher
-	recorder                   events.EventRecorder
-	clusterOrderNamespace      string
-	networkingNamespace        string
-	macResolver                MACResolver
-	secrets                    SecretsClient
-	registryProbeGuestResolver registryprobe.GuestResolver
+	apiReader             client.Reader
+	scheme                *runtime.Scheme
+	fulfillment           FulfillmentClient
+	ignition              IgnitionFetcher
+	recorder              events.EventRecorder
+	clusterOrderNamespace string
+	networkingNamespace   string
+	macResolver           MACResolver
+	secrets               SecretsClient
 	// NetworkingProvisioningEnabled reflects global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
 	// WorkerNetworkConfigGate prevents Assisted from approving a CaaS Agent until
@@ -296,7 +294,7 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	if crdExists(mgr, npGVK) {
 		npObj := &unstructured.Unstructured{}
 		npObj.SetGroupVersionKind(npGVK)
-		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(legacyClusterOrderLabel)))
+		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(clusterOrderLabel)))
 		log.Info("watching NodePool CRs for replica convergence")
 	} else {
 		log.Info("NodePool CRD not found, skipping NodePool watch")

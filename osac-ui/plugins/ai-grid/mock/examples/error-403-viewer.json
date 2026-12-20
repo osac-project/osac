@@ -1,0 +1,9 @@
+{
+  "request": "GET /perses/api/api/v1/projects/ai-grid/dashboards",
+  "token": "viewer-token",
+  "user": "viewer",
+  "status": 403,
+  "body": {
+    "message": "this console is only for provider admins, users the hub's ai-grid-provider-admin role allows, and the hub says you are not one"
+  }
+}

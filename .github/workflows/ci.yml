@@ -60,6 +60,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Reject retired harness unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          tracked_files=$(git ls-files -- tests/unit/)
+          [[ -z "$tracked_files" ]] || { echo "::error::Remove files under tests/unit/. Do not write or relocate unit tests of E2E test code; cover product behavior in the E2E suite instead."; exit 1; }
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:
@@ -258,8 +264,11 @@ jobs:
       cmd: ${{ matrix.cmd || '' }}
       timeout: ${{ matrix.timeout || 360 }}
       fulfillment_group: ${{ matrix.fulfillment_group || 0 }}
-      # The repetitions of one suite upload the same artifact name; name them apart so none overwrites another.
-      artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
+      # Per-leg suffixes distinguish CaaS profiles; repeat suffixes separate retries.
+      artifact_suffix: ${{ format('{0}{1}', matrix.artifact_suffix || '', matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '') }}
+      extra_values: ${{ matrix.extra_values || '' }}
+      test_suites: ${{ matrix.test_suites || '' }}
+      ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
 
   bmf-tests:
     name: ${{ matrix.id }}

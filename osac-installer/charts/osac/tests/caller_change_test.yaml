@@ -1,6 +1,8 @@
 suite: "caller change: dial the Gateway's Service in gatewayapi mode"
 templates:
   - charts/service/templates/controller/deployment.yaml
+  - charts/service/templates/grpc-server/deployment.yaml
+  - charts/service/templates/console-proxy/deployment.yaml
   - charts/service/templates/mcp-server/deployment.yaml
   - charts/service/templates/rest-gateway/deployment.yaml
   - charts/service/templates/gateway-api/certificate.yaml
@@ -201,6 +203,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default
@@ -240,6 +243,7 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
     templates:
@@ -251,6 +255,7 @@ tests:
   - it: dials the Gateway Service from the UI proxy on kind in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
@@ -265,3 +270,22 @@ tests:
           path: data.FULFILLMENT_API_URL
           value: "https://default-default.envoy-gateway.svc:443"
 
+  - it: issues and validates console tickets at the Gateway Service issuer on kind in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/grpc-server/deployment.yaml
+      - charts/service/templates/console-proxy/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: "--token-issuer=https://default-default.envoy-gateway.svc"
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: "--token-issuer=https://default-default.envoy-gateway.svc"

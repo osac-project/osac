@@ -46,11 +46,16 @@ projections.
 Generate the token issuer URL for JWT signing and JWKS discovery.
 
 On OpenShift a Route provides TLS passthrough on port 443, so the URL omits the port. In the kind
-variant traffic goes directly to the Kubernetes Service on port 8000.
+variant traffic goes directly to the Kubernetes Service on port 8000 -- except under the gatewayapi
+driver, where the api Services are selectorless and the issuer is the stable-named Gateway Service
+the chart renders; its hostname is served by the gateway's gateway-service route, which carries
+the JWKS rule.
 */}}
 {{- define "fulfillment-api.tokenIssuerUrl" -}}
 {{- if eq .Values.variant "openshift" -}}
 https://{{ include "fulfillment-api.hostname" . }}
+{{- else if eq .Values.ingress.driver "gatewayapi" -}}
+https://{{ include "fulfillment-api.gatewayServiceHost" . }}
 {{- else -}}
 https://{{ include "fulfillment-api.hostname" . }}:8000
 {{- end -}}

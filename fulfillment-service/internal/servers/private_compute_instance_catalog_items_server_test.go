@@ -655,6 +655,120 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Expect(updateResponse.GetObject().GetFields()).ToNot(BeNil())
 		})
 
+		It("allows a tenant admin to edit the boot disk while preserving a protected SSH key", func() {
+			seedTenantProject(testTenant, "system")
+			secret, err := dao.NewGenericDAO[*privatev1.Secret]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = secret.Create().SetObject(privatev1.Secret_builder{
+				Id: "catalog-protected-bootdisk-key",
+				Metadata: privatev1.Metadata_builder{
+					Name: "catalog-protected-bootdisk-key", Tenant: testTenant, Project: "system",
+				}.Build(),
+				Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			initialSize := int32(20)
+			created, err := server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "protected-key-bootdisk-edit"}.Build(),
+					Title:    "Catalog item with protected SSH key",
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{
+								DefaultValue: privatev1.SecretReference_builder{
+									Name: "catalog-protected-bootdisk-key", Project: "system",
+								}.Build(),
+							}.Build(),
+						}.Build(),
+						BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+							SizeGib: privatev1.Int32FieldPolicy_builder{
+								Editable: privatev1.EditableInt32Field_builder{DefaultValue: &initialSize}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			tenantAdminCtx := jwtSubjectContext(ctx, &auth.Subject{
+				User: "tenant-admin", Tenants: collections.NewSet(testTenant),
+			})
+			restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+			restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+				Return(collections.NewSet(testTenant), nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+				Return(testTenant, nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+				Return(auth.TotalVisibility(), nil).AnyTimes()
+			tenantAdminServer, err := NewPrivateComputeInstanceCatalogItemsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(restrictedTenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			updatedSize := int32(40)
+			updated, err := tenantAdminServer.Update(tenantAdminCtx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Id: created.GetObject().GetId(),
+					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+						BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+							SizeGib: privatev1.Int32FieldPolicy_builder{
+								Editable: privatev1.EditableInt32Field_builder{DefaultValue: &updatedSize}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.boot_disk"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updated.GetObject().GetFields().GetBootDisk().GetSizeGib().GetEditable().GetDefaultValue()).
+				To(Equal(updatedSize))
+			Expect(proto.Equal(updated.GetObject().GetFields().GetSshKey(), created.GetObject().GetFields().GetSshKey())).
+				To(BeTrue(), "the protected reference remains unchanged")
+
+			seedTenantProject(testTenant, "apps")
+			_, err = secret.Create().SetObject(privatev1.Secret_builder{
+				Id: "catalog-replacement-bootdisk-key",
+				Metadata: privatev1.Metadata_builder{
+					Name: "catalog-replacement-bootdisk-key", Tenant: testTenant, Project: "apps",
+				}.Build(),
+				Type:    privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tenantAdminServer.Update(tenantAdminCtx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Id: created.GetObject().GetId(),
+					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{
+								DefaultValue: privatev1.SecretReference_builder{
+									Name: "catalog-replacement-bootdisk-key", Project: "apps",
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			stored, err := tenantAdminServer.Get(tenantAdminCtx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(stored.GetObject().GetFields().GetSshKey(), updated.GetObject().GetFields().GetSshKey())).
+				To(BeTrue(), "a denied destination change must preserve the protected reference")
+			Expect(stored.GetObject().GetFields().GetBootDisk().GetSizeGib().GetEditable().GetDefaultValue()).
+				To(Equal(updatedSize))
+		})
+
 		Describe("Instance type validation in fields", func() {
 			var itServer *PrivateInstanceTypesServer
 

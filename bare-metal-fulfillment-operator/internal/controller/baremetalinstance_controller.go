@@ -650,9 +650,14 @@ func (r *BareMetalInstanceReconciler) reconcileManagement(ctx context.Context, b
 		}
 	}
 
-	if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
-		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
-		return ctrl.Result{}, err
+	// MAC recording feeds DHCP lease matching, which the disabled-networking
+	// mode skips entirely; a backend that cannot discover MACs must not be
+	// blocked from reaching Ready (OSAC-8777).
+	if r.NetworkingEnabled {
+		if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
+			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
+			return ctrl.Result{}, err
+		}
 	}
 
 	bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseReady
@@ -892,6 +897,22 @@ func (r *BareMetalInstanceReconciler) recordBMIEvent(
 }
 
 func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
+	// Reject an incompatible disk image before launching the provisioning
+	// job. Backends that require an HTTP(S)-source image declare it through
+	// the inventory ImageSourceRequirer capability; the rejection is
+	// provider-neutral and terminal, so no job runs and a later catalog
+	// change does not provision the instance on its own.
+	if rejection := r.rejectIncompatibleImage(bareMetalInstance); rejection != "" {
+		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+		bareMetalInstance.SetStatusCondition(
+			v1alpha1.HostConditionProvisionTemplateComplete,
+			metav1.ConditionFalse,
+			v1alpha1.HostConditionReasonUnsupportedDiskImage,
+			rejection,
+		)
+		return ctrl.Result{}, nil
+	}
+
 	desiredVersion, err := provisioning.ComputeDesiredConfigVersion(struct {
 		ExternalHostID            string
 		ExternalHostName          string

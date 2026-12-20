@@ -77,6 +77,18 @@ type Client interface {
 	GetHostLogicalPortMACs(ctx context.Context, inventoryHostID string) (map[string]string, error)
 }
 
+// ImageSourceRequirer is an optional capability implemented by inventory
+// backends that can only install disk images resolved from a plain HTTP(S)
+// URL with a SHA-256 checksum. Controllers validate the image parameters
+// written by fulfillment-service against this requirement before launching
+// the provisioning job, so an incompatible image fails without contacting
+// the provider. Backends that do not implement it accept every image source.
+type ImageSourceRequirer interface {
+	// RequiresHTTPImageSource reports whether the backend can only install
+	// images resolved from an HTTP(S) URL with a SHA-256 checksum.
+	RequiresHTTPImageSource() bool
+}
+
 // NewClientFunc is a function that creates a new inventory client from config
 type NewClientFunc func(ctx context.Context, cfg *Config) (Client, error)
 

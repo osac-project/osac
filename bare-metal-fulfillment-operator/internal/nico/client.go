@@ -310,12 +310,14 @@ func (c *Client) FindReadyMachine(ctx context.Context, siteID, instanceTypeID st
 func (c *Client) listMachines(ctx context.Context, siteID, instanceTypeID string, page int) ([]Machine, *http.Response, error) {
 	sdkMachines, resp, err := doGET(ctx, c, func(ctx context.Context) ([]sdk.Machine, *http.Response, error) {
 		request := c.machineAPI.GetAllMachine(ctx, c.org).
-			InstanceTypeId(instanceTypeID).
-			Status(MachineStatusReady).
+			Status([]string{MachineStatusReady}).
 			IsMissingOnSite(false).
 			OrderBy("ID_ASC").
 			PageNumber(int32(page)).
 			PageSize(int32(DefaultPageSize))
+		if instanceTypeID != "" {
+			request = request.InstanceTypeId([]string{instanceTypeID})
+		}
 		if siteID != "" {
 			request = request.SiteId(siteID).HasInstance(false)
 		}
@@ -423,10 +425,10 @@ func (c *Client) CurrentInfrastructureProvider(ctx context.Context) (*Infrastruc
 	if err != nil {
 		return nil, err
 	}
-	if provider == nil || provider.Org == nil || *provider.Org == "" {
+	if provider == nil || provider.Org == "" {
 		return nil, errors.New("nico infrastructure provider response was empty")
 	}
-	resolved := &InfrastructureProvider{ID: valueOrZero(provider.Id), Org: *provider.Org}
+	resolved := &InfrastructureProvider{ID: provider.Id, Org: provider.Org}
 	c.mu.Lock()
 	c.provider = resolved
 	c.mu.Unlock()
@@ -459,8 +461,8 @@ func (c *Client) MachinePowerControl(ctx context.Context, providerOrg, machineID
 }
 
 // GetTrayPower returns the observed power state of the tray hosting the
-// Machine's controller hardware. The controller machine ID is the tray
-// component ID; the site is optional.
+// Machine's controller hardware, read from the tray power endpoint. The
+// controller machine ID is the tray component ID; the site is required.
 func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error) {
 	if controllerMachineID == "" {
 		return "", errors.New("controller machine id is required")
@@ -468,20 +470,22 @@ func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachin
 	if providerOrg == "" {
 		return "", errors.New("provider org is required")
 	}
-	tray, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.Tray, *http.Response, error) {
-		request := c.trayAPI.GetTray(ctx, providerOrg, controllerMachineID)
-		if siteID != "" {
-			request = request.SiteId(siteID)
-		}
-		return request.Execute()
+	if siteID == "" {
+		return "", errors.New("site id is required")
+	}
+	power, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.TrayPowerState, *http.Response, error) {
+		return c.trayAPI.GetTrayPowerState(ctx, providerOrg, controllerMachineID).SiteId(siteID).Execute()
 	})
 	if err != nil {
 		return "", err
 	}
-	if tray == nil || tray.PowerState == nil {
-		return "", errors.New("nico tray response reported no power state")
+	if state := power.Actual.State.Get(); state != nil {
+		return *state, nil
 	}
-	return *tray.PowerState, nil
+	if readErr := power.Actual.Error.Get(); readErr != nil {
+		return "", fmt.Errorf("nico tray power read failed: %s", *readErr)
+	}
+	return "", errors.New("nico tray power response reported no state")
 }
 
 // GetInstance returns the Instance in the tenant org.
@@ -501,10 +505,8 @@ func (c *Client) GetInstance(ctx context.Context, tenantOrg, instanceID string) 
 	if instance == nil {
 		return nil, errors.New("nico instance response was empty")
 	}
-	result := Instance{ID: valueOrZero(instance.Id), Labels: instance.Labels}
-	if instance.Status != nil {
-		result.Status = string(*instance.Status)
-	}
+	result := Instance{ID: instance.Id, Labels: instance.Labels}
+	result.Status = string(instance.Status)
 	if machineID := instance.MachineId.Get(); machineID != nil {
 		result.MachineID = *machineID
 	}
@@ -669,24 +671,26 @@ func machineFromSDK(m *sdk.Machine) Machine {
 		return Machine{}
 	}
 	machine := Machine{
-		ID:                       valueOrZero(m.Id),
-		SiteID:                   valueOrZero(m.SiteId),
-		InstanceTypeID:           valueOrZero(m.InstanceTypeId.Get()),
-		InstanceID:               m.InstanceId.Get(),
-		TenantID:                 m.TenantId.Get(),
-		SerialNumber:             valueOrZero(m.SerialNumber.Get()),
-		Labels:                   m.Labels,
-		ControllerMachineID:      m.ControllerMachineId,
-		InfrastructureProviderID: m.InfrastructureProviderId,
+		ID:             m.Id,
+		SiteID:         m.SiteId,
+		InstanceTypeID: valueOrZero(m.InstanceTypeId.Get()),
+		InstanceID:     m.InstanceId.Get(),
+		TenantID:       m.TenantId.Get(),
+		SerialNumber:   valueOrZero(m.SerialNumber.Get()),
+		Labels:         m.Labels,
 	}
-	if m.Status != nil {
-		machine.Status = string(*m.Status)
+	if m.ControllerMachineId != "" {
+		machine.ControllerMachineID = &m.ControllerMachineId
 	}
+	if m.InfrastructureProviderId != "" {
+		machine.InfrastructureProviderID = &m.InfrastructureProviderId
+	}
+	machine.Status = string(m.Status)
 	for _, iface := range m.MachineInterfaces {
 		machine.MachineInterfaces = append(machine.MachineInterfaces, MachineInterface{
 			MACAddress: valueOrZero(iface.MacAddress.Get()),
 			Hostname:   valueOrZero(iface.Hostname.Get()),
-			IsPrimary:  iface.IsPrimary != nil && *iface.IsPrimary,
+			IsPrimary:  iface.IsPrimary,
 		})
 	}
 	if m.Metadata != nil {

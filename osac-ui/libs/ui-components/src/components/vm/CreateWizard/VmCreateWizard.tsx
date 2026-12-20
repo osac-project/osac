@@ -7,6 +7,7 @@ import {
   ComputeInstanceCatalogItem,
   ComputeInstanceCatalogItems,
   ComputeInstances,
+  type GuestOSFamily,
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { FieldValidationProvider } from '@osac/ui-components/components/Form/FieldValidationContext';
@@ -22,6 +23,7 @@ import { type VmWizardStepId, buildComputeInstanceStepSchema } from './schemas';
 import VmAccessStep from './VmAccessStep';
 import { VmConfigurationStep } from './VmConfigurationStep';
 import VmGeneralStep from './VmGeneralStep';
+import VmImageMetadata from './VmImageMetadata';
 import { VmNetworkingStep } from './VmNetworkingStep';
 import { VmReviewStep } from './VmReviewStep';
 import { VmStorageStep } from './VmStorageStep';
@@ -37,6 +39,8 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const navigate = useNavigate();
   const provision = useCreateResource(ComputeInstances);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState(catalogItem);
+  // Keep resolved image-family history outside the form to avoid marking it dirty.
+  const [previousFamily, setPreviousFamily] = useState<GuestOSFamily>();
   const includeCatalogStep = !catalogItem;
   const [activeStep, setActiveStep] = useState<VmWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
@@ -98,44 +102,51 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
       validationSchema={schema}
       onSubmit={handleSubmit}
     >
-      <FieldValidationProvider showErrors={validationAlert}>
-        <LeaveFormConfirmation />
-        <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
-          <Wizard
-            isVisitRequired
-            onStepChange={(_, step) => {
-              setActiveStep(String(step.id) as VmWizardStepId);
-              setValidationAlert(false);
-            }}
-            footer={
-              <OSACWizardFooter
-                onCancel={onClosed}
-                stepHasErrors={stepHasErrors}
-                error={provision.error}
-                onErrorReset={provision.reset}
-              />
-            }
-          >
-            {steps.map((step) => (
-              <WizardStep key={step} id={step} name={stepLabels[step]}>
-                {includeCatalogStep && step === 'catalog' && (
-                  <CatalogStep<ComputeInstanceCatalogItem, ComputeInstanceWizardValues>
-                    catalogService={ComputeInstanceCatalogItems}
-                    getInitialFormValues={getComputeInstanceInitialValues}
-                    onCatalogItemSelected={setSelectedCatalogItem}
+      <VmImageMetadata previousFamily={previousFamily} onFamilyResolved={setPreviousFamily}>
+        {(imageMetadata) => (
+          <FieldValidationProvider showErrors={validationAlert}>
+            <LeaveFormConfirmation />
+            <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
+              <Wizard
+                isVisitRequired
+                onStepChange={(_, step) => {
+                  setActiveStep(String(step.id) as VmWizardStepId);
+                  setValidationAlert(false);
+                }}
+                footer={
+                  <OSACWizardFooter
+                    onCancel={onClosed}
+                    stepHasErrors={stepHasErrors}
+                    error={provision.error}
+                    onErrorReset={provision.reset}
                   />
-                )}
-                {step === 'general' && <VmGeneralStep />}
-                {step === 'configuration' && <VmConfigurationStep />}
-                {step === 'storage' && <VmStorageStep />}
-                {step === 'networking' && <VmNetworkingStep />}
-                {step === 'access' && <VmAccessStep />}
-                {step === 'review' && <VmReviewStep />}
-              </WizardStep>
-            ))}
-          </Wizard>
-        </PageSection>
-      </FieldValidationProvider>
+                }
+              >
+                {steps.map((step) => (
+                  <WizardStep key={step} id={step} name={stepLabels[step]}>
+                    {includeCatalogStep && step === 'catalog' && (
+                      <CatalogStep<ComputeInstanceCatalogItem, ComputeInstanceWizardValues>
+                        catalogService={ComputeInstanceCatalogItems}
+                        getInitialFormValues={getComputeInstanceInitialValues}
+                        onCatalogItemSelected={(item) => {
+                          setSelectedCatalogItem(item);
+                          setPreviousFamily(undefined);
+                        }}
+                      />
+                    )}
+                    {step === 'general' && <VmGeneralStep />}
+                    {step === 'configuration' && <VmConfigurationStep />}
+                    {step === 'storage' && <VmStorageStep />}
+                    {step === 'networking' && <VmNetworkingStep />}
+                    {step === 'access' && <VmAccessStep imageMetadata={imageMetadata} />}
+                    {step === 'review' && <VmReviewStep />}
+                  </WizardStep>
+                ))}
+              </Wizard>
+            </PageSection>
+          </FieldValidationProvider>
+        )}
+      </VmImageMetadata>
     </Formik>
   );
 };

@@ -14,6 +14,7 @@ export const VmConfigurationStep = () => {
           <DiskImageField
             name={valueName}
             guestOsFamilyName="spec.guestOsFamily"
+            disableBackgroundRefresh
             isDisabled={isDisabled}
           />
         )}

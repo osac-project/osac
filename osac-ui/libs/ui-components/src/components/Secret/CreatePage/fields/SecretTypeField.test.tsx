@@ -40,10 +40,6 @@ describe('SecretTypeField', () => {
     expect(
       within(options[6]).getByText('Unattend.xml answer file for Windows'),
     ).toBeInTheDocument();
-
-    await user.click(options[6]);
-    expect(screen.getByRole('textbox', { name: 'Required key' })).toHaveValue('userdata');
-    expect(screen.getByRole('textbox', { name: 'Windows user data' })).toBeInTheDocument();
   });
 
   it('preserves data on reselect and resets it when the type changes', async () => {

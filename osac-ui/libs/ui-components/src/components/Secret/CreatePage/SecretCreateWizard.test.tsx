@@ -35,7 +35,8 @@ describe('SecretCreatePage', () => {
 
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'ssh-secret');
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(screen.getByText('SSH public key'));
+    await user.click(screen.getByRole('button', { name: 'Secret type' }));
+    await user.click(screen.getByRole('option', { name: /^SSH public key/ }));
     await user.click(screen.getByRole('radio', { name: 'Upload file' }));
     const fileInput = container.querySelector('input[type="file"]');
     expect(fileInput).not.toBeNull();

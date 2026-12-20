@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import { SecretSchema, SecretType } from '@osac/types';
 
@@ -24,7 +24,8 @@ describe('Windows user-data values', () => {
       }),
     );
     expect(values.data.map(({ key }) => key)).toEqual(['userdata', 'extra']);
-    const data = buildSecretCreatePayload(values).data ?? {};
+    const data = buildSecretCreatePayload(values).data;
+    assert(data, 'Expected the hydrated Secret payload to contain data');
     expect(Object.keys(data)).toEqual(['userdata', 'extra']);
     expect(Array.from(data.userdata)).toEqual(Array.from(bytes));
     expect(Array.from(data.extra)).toEqual([42]);

@@ -246,7 +246,79 @@ describe('VmCreateWizard', () => {
     expect(screen.getByLabelText('Current path')).toHaveTextContent('/elsewhere');
   });
 
-  it('allows a Review shortcut and revalidates the retained Secret on returning to Access', async () => {
+  it('preserves a new catalog default when switching to a catalog with another image family', async () => {
+    const windowsImage = create(DiskImageSchema, {
+      id: 'windows-image',
+      spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS },
+    });
+    const windowsSecret = create(SecretSchema, {
+      id: 'windows-secret',
+      metadata: { name: 'windows-init' },
+      type: SecretType.WINDOWS_USER_DATA,
+    });
+    const windowsCatalog = create(ComputeInstanceCatalogItemSchema, {
+      id: 'windows-catalog',
+      metadata: { name: 'windows-catalog' },
+      title: 'Windows VM',
+      published: true,
+      fields: {
+        runStrategy: vmCatalogItem.fields?.runStrategy,
+        instanceType: vmCatalogItem.fields?.instanceType,
+        bootDisk: vmCatalogItem.fields?.bootDisk,
+        diskImage: {
+          behavior: { case: 'locked', value: { id: windowsImage.id, name: 'Windows' } },
+        },
+        userDataSource: {
+          behavior: {
+            case: 'editable',
+            value: {
+              defaultValue: { source: { case: 'secret', value: { name: 'windows-init' } } },
+            },
+          },
+        },
+      },
+    });
+    const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+      create(ComputeInstancesCreateResponseSchema, {
+        object: { id: 'windows-vm', metadata: request.object?.metadata },
+      }),
+    );
+    const { user } = renderWithProviders(<VmCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        catalogItems: [vmCatalogItem, windowsCatalog],
+        diskImages: [vmDiskImage, windowsImage],
+        secrets: [windowsSecret],
+      },
+      transportOverrides: { onComputeInstanceCreate },
+      session: { role: 'tenant-user' },
+    });
+    await selectCatalogItemAndFillName(user, 'linux-vm');
+    await advanceThroughRemainingSteps(user);
+    await user.click(screen.getByRole('button', { name: 'Catalog item' }));
+    const windowsCard = document.getElementById('selectedCatalogItem-windows-catalog');
+    if (!windowsCard) {
+      throw new Error('Windows catalog radio input not found');
+    }
+    await user.click(windowsCard);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'windows-vm');
+    await user.click(screen.getByRole('button', { name: 'Access & Initial run' }));
+    const secretPicker = await screen.findByRole('button', { name: 'windows-init' });
+    await waitFor(() => expect(secretPicker).toBeEnabled());
+    expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+    expect(
+      onComputeInstanceCreate.mock.calls[0][0].object?.spec?.userDataSource?.source,
+    ).toMatchObject({
+      case: 'secret',
+      value: { name: 'windows-init' },
+    });
+  });
+
+  it('clears a Secret outside Access after a real family-card change and submits a replacement', async () => {
     const initialImage = create(DiskImageSchema, {
       id: DISK_IMAGE_ID,
       metadata: { name: 'default-image' },
@@ -259,11 +331,6 @@ describe('VmCreateWizard', () => {
         lifecycle: DiskImageLifecycle.AVAILABLE,
         guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
       },
-    });
-    const otherWindowsImage = create(DiskImageSchema, {
-      id: 'other-windows-image',
-      metadata: { name: 'other-windows-image' },
-      spec: windowsImage.spec,
     });
     const catalog = create(ComputeInstanceCatalogItemSchema, {
       ...vmCatalogItem,
@@ -300,14 +367,9 @@ describe('VmCreateWizard', () => {
       createRouterTransport((router) => {
         router.service(Secrets, {
           list: ({ filter }) => {
-            const name = /this\.metadata\.name == "([^"]*)"/.exec(filter ?? '')?.[1];
             const type = /this\.type == (\d+)/.exec(filter ?? '')?.[1];
             return {
-              items: secrets.filter(
-                (secret) =>
-                  (name === undefined || secret.metadata?.name === name) &&
-                  (type === undefined || secret.type === Number(type)),
-              ),
+              items: secrets.filter((secret) => type === undefined || secret.type === Number(type)),
             };
           },
         });
@@ -315,33 +377,23 @@ describe('VmCreateWizard', () => {
     );
     let resolveWindows: (value: { object: typeof windowsImage }) => void = () => undefined;
     let windowsRequested = false;
-    const onComputeInstanceCreate = vi
-      .fn((request: ComputeInstancesCreateRequest) =>
-        create(ComputeInstancesCreateResponseSchema, {
-          object: { id: 'windows-vm', metadata: request.object?.metadata },
-        }),
-      )
-      .mockImplementationOnce(() => {
-        // Fake admission verifies existing UI error handling, not real backend validation.
-        throw new ConnectError(
-          'The selected user-data Secret is incompatible with Windows',
-          Code.InvalidArgument,
-        );
-      });
+    const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+      create(ComputeInstancesCreateResponseSchema, {
+        object: { id: 'windows-vm', metadata: request.object?.metadata },
+      }),
+    );
+    const getImage = vi.fn(({ id }: { id: string }) => {
+      if (id === windowsImage.id) {
+        windowsRequested = true;
+        return new Promise<{ object: typeof windowsImage }>((resolve) => {
+          resolveWindows = resolve;
+        });
+      }
+      return { object: initialImage };
+    });
     const baseTransport = createMockConnectTransport(
-      { diskImages: [initialImage, windowsImage, otherWindowsImage] },
-      {
-        onComputeInstanceCreate,
-        onDiskImageGet: ({ id }) => {
-          if (id === windowsImage.id) {
-            windowsRequested = true;
-            return new Promise<{ object: typeof windowsImage }>((resolve) => {
-              resolveWindows = resolve;
-            });
-          }
-          return { object: initialImage };
-        },
-      },
+      { diskImages: [initialImage, windowsImage] },
+      { onComputeInstanceCreate, onDiskImageGet: getImage },
     );
     const transport: Transport = {
       ...baseTransport,
@@ -357,7 +409,12 @@ describe('VmCreateWizard', () => {
     };
     const { user } = renderWithProviders(
       <VmCreateWizard catalogItem={catalog} onClosed={vi.fn()} />,
-      { transport },
+      {
+        transport,
+        queryClient: new QueryClient({
+          defaultOptions: { queries: { retry: false, staleTime: 0, refetchOnMount: true } },
+        }),
+      },
     );
     await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
     await user.click(screen.getByRole('button', { name: 'Next' }));
@@ -386,28 +443,30 @@ describe('VmCreateWizard', () => {
     await waitFor(() => expect(windowsRequested).toBe(true));
 
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await user.click(await screen.findByRole('button', { name: 'Create' }));
-    await screen.findByText('The selected user-data Secret is incompatible with Windows');
-    expect(
-      onComputeInstanceCreate.mock.calls[0][0].object?.spec?.userDataSource?.source,
-    ).toMatchObject({ case: 'secret', value: { name: 'linux-init' } });
+    expect(await screen.findByRole('button', { name: 'Create' })).toBeEnabled();
 
-    await user.click(screen.getByRole('button', { name: 'Access & Initial run' }));
-    expect(picker()).toBeDisabled();
+    expect(await screen.findByText('linux-init')).toBeInTheDocument();
     await act(() => Promise.resolve(resolveWindows({ object: windowsImage })));
+    await waitFor(() => expect(screen.queryByText('linux-init')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Access & Initial run' }));
     await waitFor(() => expect(picker()).toBeEnabled());
+    expect(getImage.mock.calls.map(([request]) => request.id)).toEqual([
+      initialImage.id,
+      windowsImage.id,
+    ]);
     expect(picker()).toHaveTextContent('Select a user data secret');
+    expect(screen.getByText('User-data secret cleared')).toBeInTheDocument();
     await user.click(picker());
     expect(screen.queryByRole('option', { name: 'linux-init' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'windows-init' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(await screen.findByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(2));
-    expect(onComputeInstanceCreate.mock.calls[1][0].object?.spec?.diskImage?.id).toBe(
+    await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+    expect(onComputeInstanceCreate.mock.calls[0][0].object?.spec?.diskImage?.id).toBe(
       'windows-image',
     );
     expect(
-      onComputeInstanceCreate.mock.calls[1][0].object?.spec?.userDataSource?.source,
+      onComputeInstanceCreate.mock.calls[0][0].object?.spec?.userDataSource?.source,
     ).toMatchObject({ case: 'secret', value: { name: 'windows-init' } });
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/vms/windows-vm'));
   });

@@ -19,12 +19,21 @@ import {
 
 import { type ComputeInstanceWizardValues, createEmptyComputeInstanceValues } from './fields';
 import VmAccessStep from './VmAccessStep';
+import VmImageMetadata from './VmImageMetadata';
 import { wrapWithAuthInterceptor } from '../../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const linuxImage = create(DiskImageSchema, {
   id: 'linux-image',
   spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+});
+const otherLinuxImage = create(DiskImageSchema, {
+  id: 'other-linux-image',
+  spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+});
+const unspecifiedImage = create(DiskImageSchema, {
+  id: 'unspecified-image',
+  spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED },
 });
 const windowsImage = create(DiskImageSchema, {
   id: 'windows-image',
@@ -50,7 +59,7 @@ const accessValues = (secret = '') => {
 };
 
 const accessTransport = ({
-  images = [linuxImage, windowsImage],
+  images = [linuxImage, otherLinuxImage, unspecifiedImage, windowsImage],
   secrets = [linuxSecret, windowsSecret],
   getImage,
   listSecrets,
@@ -70,16 +79,12 @@ const accessTransport = ({
           if (listSecrets) {
             return listSecrets(filter);
           }
-          const tenant = /this\.metadata\.tenant == "([^"]*)"/.exec(filter ?? '')?.[1];
           const project = /this\.metadata\.project == "([^"]*)"/.exec(filter ?? '')?.[1];
-          const name = /this\.metadata\.name == "([^"]*)"/.exec(filter ?? '')?.[1];
           const type = /this\.type == (\d+)/.exec(filter ?? '')?.[1];
           return {
             items: secrets.filter(
               (secret) =>
-                (tenant === undefined || secret.metadata?.tenant === tenant) &&
                 (project === undefined || secret.metadata?.project === project) &&
-                (name === undefined || secret.metadata?.name === name) &&
                 (type === undefined || secret.type === Number(type)),
             ),
           };
@@ -90,25 +95,41 @@ const accessTransport = ({
 
 const AccessHarness = ({ initialValues }: { initialValues: ComputeInstanceWizardValues }) => {
   const [visible, setVisible] = useState(true);
+  const [previousFamily, setPreviousFamily] = useState<GuestOSFamily>();
   return (
     <Formik initialValues={initialValues} onSubmit={() => undefined}>
       {({ values, setFieldValue, dirty }) => (
-        <>
-          <button onClick={() => setVisible(!visible)}>
-            {visible ? 'Leave Access' : 'Return to Access'}
-          </button>
-          <button
-            onClick={() =>
-              void setFieldValue('spec.diskImage.value', { id: windowsImage.id, name: 'Windows' })
-            }
-          >
-            Choose Windows image
-          </button>
-          <output aria-label="Selected SSH key">{values.spec.sshKey.value}</output>
-          <output aria-label="Selected Secret">{values.spec.userData.value.secret}</output>
-          <output aria-label="Form state">{dirty ? 'Changed' : 'Unchanged'}</output>
-          {visible && <VmAccessStep />}
-        </>
+        <VmImageMetadata previousFamily={previousFamily} onFamilyResolved={setPreviousFamily}>
+          {(imageMetadata) => (
+            <>
+              <button onClick={() => setVisible(!visible)}>
+                {visible ? 'Leave Access' : 'Return to Access'}
+              </button>
+              {(
+                [
+                  [linuxImage, 'Choose Linux image'],
+                  [otherLinuxImage, 'Choose other Linux image'],
+                  [unspecifiedImage, 'Choose unspecified image'],
+                  [windowsImage, 'Choose Windows image'],
+                ] as const
+              ).map(([image, label]) => (
+                <button
+                  key={label}
+                  onClick={() =>
+                    void setFieldValue('spec.diskImage.value', { id: image.id, name: image.id })
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+              <output aria-label="Resolved image family">{previousFamily}</output>
+              <output aria-label="Selected SSH key">{values.spec.sshKey.value}</output>
+              <output aria-label="Selected Secret">{values.spec.userData.value.secret}</output>
+              <output aria-label="Form state">{dirty ? 'Changed' : 'Unchanged'}</output>
+              {visible && <VmAccessStep imageMetadata={imageMetadata} />}
+            </>
+          )}
+        </VmImageMetadata>
       )}
     </Formik>
   );
@@ -141,7 +162,10 @@ describe('VM access user-data secrets', () => {
   ] as const)(
     'uses the resolved image family %s for the project Secret filter',
     async (family, expectedType, heading) => {
-      const image = create(DiskImageSchema, { id: linuxImage.id, spec: { guestOsFamily: family } });
+      const image = create(DiskImageSchema, {
+        id: linuxImage.id,
+        spec: family === undefined ? undefined : { guestOsFamily: family },
+      });
       const filters: (string | undefined)[] = [];
       renderAccess(
         accessValues(),
@@ -159,125 +183,68 @@ describe('VM access user-data secrets', () => {
           `this.metadata.project == "project-a" && this.type == ${expectedType}`,
         ),
       );
+      await waitForPicker();
       expect(screen.getByLabelText('Form state')).toHaveTextContent('Unchanged');
     },
   );
 
-  it.each([
-    [SecretType.WINDOWS_USER_DATA, 'default-init'],
-    [SecretType.USER_DATA, ''],
-  ] as const)(
-    'checks the actual catalog Secret type %s rather than an earlier family',
-    async (type, retained) => {
-      const values = accessValues('default-init');
-      values.spec.diskImage.value.id = windowsImage.id;
-      const shared = create(SecretSchema, {
-        id: 'shared-default',
-        metadata: { name: 'default-init', tenant: 'shared', project: 'project-a' },
-        type: type === SecretType.USER_DATA ? SecretType.WINDOWS_USER_DATA : SecretType.USER_DATA,
-      });
-      const local = create(SecretSchema, {
-        id: 'local-default',
-        metadata: { name: 'default-init', tenant: 'tenant-a', project: 'project-a' },
-        type,
-      });
-      const { user } = renderAccess(values, accessTransport({ secrets: [shared, local] }));
-      await waitForPicker();
-      expect(screen.getByLabelText('Selected Secret').textContent).toBe(retained);
-      if (retained) {
-        expect(picker()).toHaveTextContent('default-init');
-        expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
-      } else {
-        expect(screen.getByText('User-data secret cleared')).toBeInTheDocument();
-        await user.click(screen.getByRole('radio', { name: 'Enter value' }));
-        await waitFor(() =>
-          expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument(),
-        );
-      }
-    },
-  );
+  it('preserves the initial catalog Secret on first image-family resolution', async () => {
+    const values = accessValues('default-init');
+    values.spec.diskImage.value.id = windowsImage.id;
+    renderAccess(values);
+    await waitForPicker();
+    expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('default-init');
+    expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+  });
 
-  it.each([false, true])(
-    'refreshes cached image and selected Secret on Access reentry (offline=%s) without losing the selection',
-    async (offline) => {
-      let resolveImage: (value: { object: DiskImage }) => void = () => undefined;
-      let resolveSecret: (value: { items: Secret[] }) => void = () => undefined;
-      let holdChecks = false;
-      const checks = vi.fn((filter: string | undefined) => {
-        if (filter?.includes('this.metadata.name')) {
-          if (holdChecks) {
-            return new Promise<{ items: Secret[] }>((resolve) => {
-              resolveSecret = resolve;
-            });
-          }
-          return { items: [linuxSecret] };
-        }
-        return { items: [linuxSecret] };
-      });
-      const getImage = vi.fn(() =>
-        holdChecks
-          ? new Promise<{ object: DiskImage }>((resolve) => {
-              resolveImage = resolve;
-            })
-          : { object: linuxImage },
-      );
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const { user, unmount } = renderWithProviders(
-        <AccessHarness initialValues={accessValues('linux-init')} />,
-        {
-          transport: accessTransport({ getImage, listSecrets: checks }),
-          session: { tenantId: 'tenant-a' },
-          queryClient,
-        },
-      );
-      await waitForPicker();
-      expect(picker()).toHaveTextContent('linux-init');
-      holdChecks = true;
-      await user.click(screen.getByRole('button', { name: 'Leave Access' }));
-      try {
-        if (offline) {
-          // A stale Windows snapshot conflicts with the retained Linux Secret.
-          // The fresh image response below confirms Linux, so it must be kept.
-          queryClient.setQueryData([DiskImages.typeName, 'get', { id: linuxImage.id }], {
-            object: create(DiskImageSchema, { ...windowsImage, id: linuxImage.id }),
-          });
-          onlineManager.setOnline(false);
-        }
-        await user.click(screen.getByRole('button', { name: 'Return to Access' }));
-        if (offline) {
-          expect(
-            queryClient.getQueryState([DiskImages.typeName, 'get', { id: linuxImage.id }])
-              ?.fetchStatus,
-          ).toBe('paused');
-          expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
-          expect(picker()).toBeDisabled();
-          act(() => onlineManager.setOnline(true));
-        }
-        await waitFor(() => expect(getImage).toHaveBeenCalledTimes(2));
-        expect(
-          checks.mock.calls.filter(([filter]) => filter?.includes('this.metadata.name')),
-        ).toHaveLength(2);
-        expect(picker()).toBeDisabled();
-        expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
-        expect(picker()).toHaveAccessibleDescription('Checking user-data compatibility…');
-        await act(() => Promise.resolve(resolveImage({ object: linuxImage })));
-        expect(picker()).toBeDisabled();
-        expect(picker()).toHaveAccessibleDescription('Checking user-data compatibility…');
-        await act(() => Promise.resolve(resolveSecret({ items: [linuxSecret] })));
-        await waitForPicker();
-        expect(screen.queryByText('Checking user-data compatibility…')).not.toBeInTheDocument();
-        expect(picker()).toHaveTextContent('linux-init');
-        expect(screen.getByLabelText('Form state')).toHaveTextContent('Unchanged');
-      } finally {
-        unmount();
-        onlineManager.setOnline(true);
-        queryClient.clear();
-      }
-    },
-  );
+  it('keeps the resolved image and selection when Access is revisited without an image change', async () => {
+    const getImage = vi.fn(() => ({ object: linuxImage }));
+    const { user } = renderAccess(accessValues('linux-init'), accessTransport({ getImage }));
+    await waitForPicker();
+    expect(picker()).toHaveTextContent('linux-init');
+    await user.click(screen.getByRole('button', { name: 'Leave Access' }));
+    await user.click(screen.getByRole('button', { name: 'Return to Access' }));
+    await waitForPicker();
+    expect(getImage).toHaveBeenCalledTimes(1);
+    expect(picker()).toHaveTextContent('linux-init');
+    expect(screen.getByLabelText('Form state')).toHaveTextContent('Unchanged');
+  });
 
-  it('keeps a cached selection until the current image resolves and confirms incompatibility', async () => {
+  it('keeps the previous selection disabled while the new image lookup is paused offline', async () => {
+    const getImage = vi.fn((id: string) => ({
+      object: id === windowsImage.id ? windowsImage : linuxImage,
+    }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { user, unmount } = renderWithProviders(
+      <AccessHarness initialValues={accessValues('linux-init')} />,
+      { transport: accessTransport({ getImage }), queryClient },
+    );
+    await waitForPicker();
+    try {
+      act(() => onlineManager.setOnline(false));
+      await user.click(screen.getByRole('button', { name: 'Choose Windows image' }));
+      expect(
+        queryClient.getQueryState([DiskImages.typeName, 'get', { id: windowsImage.id }])
+          ?.fetchStatus,
+      ).toBe('paused');
+      expect(picker()).toBeDisabled();
+      expect(picker()).toHaveAccessibleDescription('Checking disk image…');
+      expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
+      expect(screen.getByRole('heading', { name: 'Cloud-init' })).toBeInTheDocument();
+      act(() => onlineManager.setOnline(true));
+      await waitForPicker();
+      expect(screen.getByLabelText('Selected Secret')).toBeEmptyDOMElement();
+      expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    } finally {
+      unmount();
+      onlineManager.setOnline(true);
+      queryClient.clear();
+    }
+  });
+
+  it('clears a retained selection when a different family resolves while Access is unmounted', async () => {
     let resolveImage: (value: { object: DiskImage }) => void = () => undefined;
+    let windowsRequested = false;
     const values = accessValues('linux-init');
     values.spec.sshKey.value = 'linux-ssh';
     const { user } = renderAccess(
@@ -286,6 +253,7 @@ describe('VM access user-data secrets', () => {
         getImage: (id) =>
           id === windowsImage.id
             ? new Promise<{ object: DiskImage }>((resolve) => {
+                windowsRequested = true;
                 resolveImage = resolve;
               })
             : { object: linuxImage },
@@ -295,11 +263,12 @@ describe('VM access user-data secrets', () => {
     expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('linux-ssh');
     await user.click(screen.getByRole('button', { name: 'Leave Access' }));
     await user.click(screen.getByRole('button', { name: 'Choose Windows image' }));
-    await user.click(screen.getByRole('button', { name: 'Return to Access' }));
-    expect(picker()).toBeDisabled();
+    await waitFor(() => expect(windowsRequested).toBe(true));
     expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
     expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('linux-ssh');
     await act(() => Promise.resolve(resolveImage({ object: windowsImage })));
+    await waitFor(() => expect(screen.getByLabelText('Selected Secret')).toBeEmptyDOMElement());
+    await user.click(screen.getByRole('button', { name: 'Return to Access' }));
     await waitForPicker();
     expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('linux-ssh');
     expect(screen.getByLabelText('Selected Secret')).toBeEmptyDOMElement();
@@ -308,7 +277,7 @@ describe('VM access user-data secrets', () => {
     expect(warning.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
     expect(
       screen.getByText(
-        'The previously selected secret is incompatible with the selected disk image. Select a compatible secret or provide inline user data.',
+        'The guest OS family changed, so the previously selected user-data secret was cleared. Select a secret or provide inline user data.',
       ),
     ).toBeInTheDocument();
     await user.click(picker());
@@ -319,30 +288,67 @@ describe('VM access user-data secrets', () => {
     );
   });
 
-  it('ignores an old image response when a newer image matches the selected Secret', async () => {
+  it.each([
+    ['Windows to Linux', windowsImage, 'windows-init', 'Choose Linux image', ''],
+    ['Linux to Linux', linuxImage, 'linux-init', 'Choose other Linux image', 'linux-init'],
+    ['Unspecified to Linux', unspecifiedImage, 'linux-init', 'Choose Linux image', 'linux-init'],
+    ['Linux to Unspecified', linuxImage, 'linux-init', 'Choose unspecified image', 'linux-init'],
+  ] as const)(
+    'handles the retained Secret when switching %s',
+    async (_label, initialImage, secret, action, retained) => {
+      const values = accessValues(secret);
+      values.spec.diskImage.value.id = initialImage.id;
+      const { user } = renderAccess(values);
+      await waitForPicker();
+      await user.click(screen.getByRole('button', { name: 'Leave Access' }));
+      await user.click(screen.getByRole('button', { name: action }));
+      await user.click(screen.getByRole('button', { name: 'Return to Access' }));
+      await waitForPicker();
+      if (retained) {
+        expect(screen.getByLabelText('Selected Secret')).toHaveTextContent(retained);
+        expect(picker()).toHaveTextContent(retained);
+        expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByLabelText('Selected Secret')).toBeEmptyDOMElement();
+        expect(screen.getByText('User-data secret cleared')).toBeInTheDocument();
+      }
+      await user.click(picker());
+      expect(screen.getByRole('option', { name: 'linux-init' })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'windows-init' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('ignores a stale image response without changing the current family or clearing its Secret', async () => {
     let resolveOldImage: (value: { object: DiskImage }) => void = () => undefined;
+    let oldImageRequested = false;
     const { user } = renderAccess(
       accessValues('windows-init'),
       accessTransport({
-        getImage: (id) =>
-          id === linuxImage.id
-            ? new Promise<{ object: DiskImage }>((resolve) => {
-                resolveOldImage = resolve;
-              })
-            : { object: windowsImage },
+        getImage: (id) => {
+          if (id === linuxImage.id) {
+            oldImageRequested = true;
+            return new Promise<{ object: DiskImage }>((resolve) => {
+              resolveOldImage = resolve;
+            });
+          }
+          return { object: windowsImage };
+        },
       }),
     );
+    await waitFor(() => expect(oldImageRequested).toBe(true));
     expect(picker()).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Choose Windows image' }));
     await waitForPicker();
     await act(() => Promise.resolve(resolveOldImage({ object: linuxImage })));
     expect(picker()).toHaveTextContent('windows-init');
     expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('windows-init');
+    expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
   });
 
   it('does not offer old-family options when an earlier Secret list finishes late', async () => {
     let resolveLinux: (value: { items: Secret[] }) => void = () => undefined;
     let resolveWindows: (value: { items: Secret[] }) => void = () => undefined;
+    let linuxStarted = false;
     let windowsStarted = false;
     const { user } = renderAccess(
       accessValues(),
@@ -354,13 +360,17 @@ describe('VM access user-data secrets', () => {
               resolveWindows = resolve;
             });
           }
-          return new Promise<{ items: Secret[] }>((resolve) => {
-            resolveLinux = resolve;
-          });
+          if (filter?.endsWith(`this.type == ${SecretType.USER_DATA}`)) {
+            linuxStarted = true;
+            return new Promise<{ items: Secret[] }>((resolve) => {
+              resolveLinux = resolve;
+            });
+          }
+          return { items: [] };
         },
       }),
     );
-    await screen.findByRole('heading', { name: 'Cloud-init' });
+    await waitFor(() => expect(linuxStarted).toBe(true));
     await user.click(screen.getByRole('button', { name: 'Choose Windows image' }));
     await waitFor(() => expect(windowsStarted).toBe(true));
     await act(() => Promise.resolve(resolveLinux({ items: [linuxSecret] })));
@@ -373,91 +383,37 @@ describe('VM access user-data secrets', () => {
   });
 
   it.each(['inline', 'locked'] as const)(
-    'does not check or clear an inactive or %s Secret',
+    'handles an OS family change with %s user data',
     async (mode) => {
       const values = accessValues('linux-init');
-      values.spec.diskImage.value.id = windowsImage.id;
       values.spec.userData.locked = mode === 'locked';
       values.spec.userData.value.source = mode === 'inline' ? 'inline' : 'secret';
       values.spec.userData.value.inline = '<unattend>keep this</unattend>';
-      const exactLookup = vi.fn();
-      renderAccess(
-        values,
-        accessTransport({
-          listSecrets: (filter) => {
-            if (filter?.includes('this.metadata.name')) {
-              exactLookup();
-            }
-            return { items: [linuxSecret] };
-          },
-        }),
+      const { user } = renderAccess(values);
+      await waitFor(() =>
+        expect(screen.getByLabelText('Resolved image family')).toHaveTextContent(
+          String(GuestOSFamily.GUEST_OS_FAMILY_LINUX),
+        ),
       );
+      await user.click(screen.getByRole('button', { name: 'Leave Access' }));
+      await user.click(screen.getByRole('button', { name: 'Choose Windows image' }));
+      await user.click(screen.getByRole('button', { name: 'Return to Access' }));
       await screen.findByRole('heading', { name: 'Sysprep' });
-      expect(exactLookup).not.toHaveBeenCalled();
-      expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
+      await waitFor(() => {
+        const selected = screen.getByLabelText('Selected Secret');
+        if (mode === 'locked') {
+          expect(selected).toHaveTextContent('linux-init');
+        } else {
+          expect(selected).toBeEmptyDOMElement();
+        }
+      });
       if (mode === 'inline') {
         expect(screen.getByPlaceholderText('Paste Unattend.xml content')).toHaveValue(
           '<unattend>keep this</unattend>',
         );
-      }
-    },
-  );
-
-  it('allows switching to inline while an active Secret check is still pending', async () => {
-    let resolveSecret: (value: { items: Secret[] }) => void = () => undefined;
-    const { user } = renderAccess(
-      accessValues('linux-init'),
-      accessTransport({
-        listSecrets: (filter) =>
-          filter?.includes('this.metadata.name')
-            ? new Promise<{ items: Secret[] }>((resolve) => {
-                resolveSecret = resolve;
-              })
-            : { items: [linuxSecret] },
-      }),
-    );
-    expect(picker()).toBeDisabled();
-    await user.click(screen.getByRole('radio', { name: 'Enter value' }));
-    const input = await screen.findByPlaceholderText('Add cloud-init configuration');
-    await user.type(input, 'keep inline');
-    await act(() => Promise.resolve(resolveSecret({ items: [windowsSecret] })));
-    expect(input).toHaveValue('keep inline');
-    expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
-  });
-
-  it.each(['failed', 'missing'] as const)(
-    'preserves a reference after a %s Secret lookup for backend validation',
-    async (outcome) => {
-      const { user } = renderAccess(
-        accessValues('linux-init'),
-        accessTransport({
-          listSecrets: (filter) => {
-            if (filter?.includes('this.metadata.name')) {
-              if (outcome === 'failed') {
-                throw new ConnectError('Secret lookup failed', Code.Unavailable);
-              }
-              return { items: [] };
-            }
-            return { items: [linuxSecret] };
-          },
-        }),
-      );
-      await waitForPicker();
-      expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
-      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-      if (outcome === 'failed') {
-        expect(screen.getByText('Could not check user-data compatibility')).toBeInTheDocument();
-        expect(screen.getByText('Secret lookup failed')).toBeInTheDocument();
-        await user.click(screen.getByRole('radio', { name: 'Enter value' }));
-        expect(screen.getByPlaceholderText('Add cloud-init configuration')).toBeEnabled();
-        expect(
-          screen.queryByText('Could not check user-data compatibility'),
-        ).not.toBeInTheDocument();
-        expect(screen.queryByText('Secret lookup failed')).not.toBeInTheDocument();
-      } else {
-        expect(
-          screen.queryByText('Could not check user-data compatibility'),
-        ).not.toBeInTheDocument();
+        await user.click(screen.getByRole('radio', { name: 'Select secret' }));
+        await waitForPicker();
+        expect(picker()).toHaveTextContent('Select a user data secret');
       }
     },
   );
@@ -502,9 +458,11 @@ describe('VM access user-data secrets', () => {
     expect(screen.getByRole('option', { name: 'windows-init' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'linux-init' })).not.toBeInTheDocument();
   });
-  it('resolves the selected image on Access before enabling its Secret picker', async () => {
+  it('keeps Windows SSH hidden while the user-data picker waits for image resolution', async () => {
     const initialValues = createEmptyComputeInstanceValues();
     initialValues.metadata.project = 'project-a';
+    initialValues.spec.guestOsFamily = GuestOSFamily.GUEST_OS_FAMILY_WINDOWS;
+    initialValues.spec.sshKey.value = 'keep-ssh';
     initialValues.spec.diskImage.value = { id: 'windows-image', name: 'Windows' };
     initialValues.spec.userData.value = { source: 'secret', secret: '', inline: '' };
     const image = create(DiskImageSchema, {
@@ -513,13 +471,8 @@ describe('VM access user-data secrets', () => {
     });
     let resolveImage: (value: { object: typeof image }) => void = () => undefined;
     let imageRequested = false;
-    const sshSecret = create(SecretSchema, {
-      id: 'ssh-id',
-      metadata: { name: 'ssh-key', tenant: 'tenant-a', project: 'project-a' },
-      type: SecretType.SSH_PUBLIC_KEY,
-    });
     const transport = accessTransport({
-      secrets: [windowsSecret, sshSecret],
+      secrets: [windowsSecret],
       getImage: () => {
         imageRequested = true;
         return new Promise<{ object: typeof image }>((resolve) => {
@@ -530,16 +483,10 @@ describe('VM access user-data secrets', () => {
     const { user } = renderAccess(initialValues, transport);
     await waitFor(() => expect(imageRequested).toBe(true));
     expect(picker()).toBeDisabled();
-    const sshPicker = document.getElementById('spec-sshKey-value');
-    if (!sshPicker) {
-      throw new Error('SSH picker not found');
-    }
-    await waitFor(() => expect(sshPicker).toBeEnabled());
-    await user.click(sshPicker);
-    await user.click(await screen.findByRole('option', { name: 'ssh-key' }));
-    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('ssh-key');
+    expect(document.getElementById('spec-sshKey-value')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('keep-ssh');
     await act(() => Promise.resolve(resolveImage({ object: image })));
-    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('ssh-key');
+    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('keep-ssh');
     expect(screen.queryByText('SSH public key')).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
     await waitFor(() =>

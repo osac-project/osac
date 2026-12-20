@@ -8,6 +8,7 @@ import { DISK_IMAGE_NON_OBSOLETE_FILTER } from '@osac/ui-components/api/v1/disk-
 import { diskImageArchitectureMismatchReason } from '@osac/ui-components/components/DiskImage/utils';
 import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 
+import { wizardPreloadQueryOptions } from '../wizardPreloadQueryOptions';
 import GuestOsFamilyField from './GuestOsFamilyField';
 import ProvisioningFieldGroup from './ProvisioningFieldGroup';
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
@@ -20,6 +21,8 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
+  /** Keep an in-progress wizard's selected image snapshot stable. */
+  disableBackgroundRefresh?: boolean;
   /** When set, incompatible images stay listed but disabled with an architecture reason. */
   instanceTypeCpuArchitecture?: string;
   /** Called when the user selects a disk image from the list (not on clear). */
@@ -34,6 +37,7 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
+  disableBackgroundRefresh = false,
   instanceTypeCpuArchitecture,
   onSelectDiskImage,
 }: DiskImageFieldProps) => {
@@ -51,6 +55,7 @@ const DiskImageField = ({
     DiskImages,
     { id: diskImageId },
     {
+      ...(disableBackgroundRefresh ? wizardPreloadQueryOptions : {}),
       enabled: Boolean(diskImageId),
     },
   );

@@ -29,18 +29,6 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// Helper functions for creating pointers
-//
-//go:fix inline
-func stringPtr(s string) *string {
-	return new(s)
-}
-
-//go:fix inline
-func int32Ptr(i int32) *int32 {
-	return new(i)
-}
-
 var _ = Describe("describe baremetalinstancetype command", func() {
 	var (
 		cmd     *cobra.Command
@@ -93,7 +81,7 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 								Type:     "GPU",
 								Model:    "NVIDIA A100",
 								Vendor:   new("NVIDIA"),
-								MemoryGb: int32Ptr(80),
+								MemoryGb: new(int32(80)),
 							},
 						},
 						Disks: []*publicv1.BareMetalDiskSpec{
@@ -330,7 +318,7 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 						Type:     "GPU",
 						Model:    "NVIDIA V100",
 						Vendor:   new("NVIDIA"),
-						MemoryGb: int32Ptr(32),
+						MemoryGb: new(int32(32)),
 					},
 					{
 						Type:  "FPGA",

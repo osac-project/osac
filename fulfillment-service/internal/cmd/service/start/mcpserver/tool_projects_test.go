@@ -303,8 +303,3 @@ var _ = Describe("handleUpdateProject", func() {
 		Expect(err.Error()).ToNot(ContainSubstring("private project group details"))
 	})
 })
-
-//go:fix inline
-func stringPointer(value string) *string {
-	return new(value)
-}

@@ -327,8 +327,3 @@ func assertProjectIdentityPreserved(before, after *privatev1.Project) {
 	Expect(after.GetStatus().GetState()).To(Equal(before.GetStatus().GetState()))
 	Expect(after.GetStatus().GetMessage()).To(Equal(before.GetStatus().GetMessage()))
 }
-
-//go:fix inline
-func projectStringPointer(value string) *string {
-	return new(value)
-}

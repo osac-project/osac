@@ -267,8 +267,3 @@ var _ = DescribeTable("Config.ValidateConnectionConfig checks the base URL",
 
 // maxDurationSeconds is the largest whole number of seconds a time.Duration holds.
 const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
-
-// ptr boxes s so DescribeTable entries can pass string pointers.
-//
-//go:fix inline
-func ptr(s string) *string { return new(s) }

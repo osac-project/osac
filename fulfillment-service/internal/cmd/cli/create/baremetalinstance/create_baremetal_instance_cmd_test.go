@@ -384,13 +384,3 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.HasInstanceType()).To(BeFalse())
 	})
 })
-
-//go:fix inline
-func strPtr(s string) *string {
-	return new(s)
-}
-
-//go:fix inline
-func boolPtr(b bool) *bool {
-	return new(b)
-}

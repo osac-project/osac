@@ -207,6 +207,3 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 		Expect(tx.Rollback(ctx)).To(Succeed())
 	})
 })
-
-//go:fix inline
-func ptr(value string) *string { return new(value) }

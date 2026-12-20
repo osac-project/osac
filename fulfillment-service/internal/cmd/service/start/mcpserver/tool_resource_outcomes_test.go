@@ -975,11 +975,6 @@ var _ = Describe("handleGetResourceOutcome", func() {
 	})
 })
 
-//go:fix inline
-func refString(value string) *string {
-	return new(value)
-}
-
 const unknownOutcomeNextAction = "Call get_resource_outcome again when more evidence is needed; this result does not indicate whether reconciliation is active."
 const pendingOutcomeNextAction = "Wait for the current operation to complete, then call get_resource_outcome again."
 const failedOutcomeNextAction = "Investigate the failure through an authorized OSAC interface before retrying any write."

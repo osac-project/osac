@@ -805,11 +805,6 @@ func toolSchemaPresent(schema any) bool {
 	return true
 }
 
-//go:fix inline
-func toolAnnotationBool(value bool) *bool {
-	return new(value)
-}
-
 // compatibleToolSchema converts inferred multi-type schemas to anyOf branches.
 // Several MCP hosts reject JSON Schema's otherwise-valid array form
 // of type, while accepting the equivalent anyOf representation.

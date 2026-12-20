@@ -699,7 +699,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 	g.existsKinds[creates.Kind] = true
 	row := g.nextAlias("v")
 	var from strings.Builder
-	from.WriteString(fmt.Sprintf("%s %s", dao.TableNameFor(string(created.Message.Name())), row))
+	fmt.Fprintf(&from, "%s %s", dao.TableNameFor(string(created.Message.Name())), row)
 	var prices []string
 	for _, price := range rowPrice(created, row) {
 		prices = append(prices, selectPrice(price.dimension, price.amount))

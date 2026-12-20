@@ -102,7 +102,7 @@ func (r *Reconciler) handleFailedWorkers(
 	log := ctrllog.FromContext(ctx)
 	for i := range co.Status.Workers {
 		w := &co.Status.Workers[i]
-		if w.Phase != workerPhaseFailed || (w.BareMetalInstance.ID == "" && w.NextRetryTime != nil) {
+		if w.Phase != workerPhaseFailed || (w.Instance.ID == "" && w.NextRetryTime != nil) {
 			continue
 		}
 		gone, err := r.cleanupWorker(ctx, co, w)
@@ -112,7 +112,7 @@ func (r *Reconciler) handleFailedWorkers(
 				continue
 			}
 			if errors.Is(err, errConflictingAgentPending) {
-				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.BareMetalInstance.ID)
+				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.Instance.ID)
 				continue
 			}
 			if errors.Is(err, errWorkerRecoveryPending) {
@@ -124,7 +124,7 @@ func (r *Reconciler) handleFailedWorkers(
 		if !gone {
 			return nil
 		}
-		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "bmiID", w.BareMetalInstance.ID)
+		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "bmiID", w.Instance.ID)
 		// AttemptCount is the monotonic identity of the worker attempt. RetryCount
 		// is deliberately independent: a healthy interval may clear it without
 		// changing the resource identity or making the next failure look old.
@@ -135,14 +135,14 @@ func (r *Reconciler) handleFailedWorkers(
 		now := metav1.Now()
 		retryTime := metav1.NewTime(now.Add(backoff))
 		w.NextRetryTime = &retryTime
-		w.BareMetalInstance.ID = ""
+		w.Instance.ID = ""
 		w.Agent = nil
 		w.RegistrationDeadline = nil
 		w.StallReason = ""
 		w.StalledSince = nil
 		// Only confirmed old-incarnation absence makes a new reservation safe to
 		// cancel. Unknown Create outcomes never pass this cleanup checkpoint.
-		w.BMICreateState = v1alpha1.WorkerBMICreateStateReserved
+		w.CreateState = v1alpha1.WorkerCreateStateReserved
 		w.ReadySince = nil
 		// The attempt origin belongs to the attempt that just ended. A fresh one
 		// is persisted before the replacement Create, so retry backoff is never
@@ -163,7 +163,7 @@ func workerHasRetryHistory(worker v1alpha1.WorkerStatus) bool {
 
 func hasFailedIncarnations(workers []v1alpha1.WorkerStatus) bool {
 	for _, w := range workers {
-		if w.Phase == workerPhaseFailed && w.BareMetalInstance.ID != "" {
+		if w.Phase == workerPhaseFailed && w.Instance.ID != "" {
 			return true
 		}
 	}
@@ -178,11 +178,11 @@ func (r *Reconciler) retryFailedWorker(
 	nr *v1alpha1.NodeRequest, prev *v1alpha1.WorkerStatus,
 	image *privatev1.DiskImageReference, ignitionRaw, filter string,
 ) (ctrl.Result, error) {
-	if prev.Phase != workerPhaseFailed || prev.BareMetalInstance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
+	if prev.Phase != workerPhaseFailed || prev.Instance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
 		return ctrl.Result{}, nil
 	}
 	log := ctrllog.FromContext(ctx)
-	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, prev.BareMetalInstance.Name, image, ignitionRaw, filter)
+	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, prev.Instance.Name, image, ignitionRaw, filter)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -223,7 +223,7 @@ func (r *Reconciler) workerRecheckDeadline(workers []v1alpha1.WorkerStatus, now 
 	for i := range workers {
 		w := &workers[i]
 		switch {
-		case w.Phase == workerPhaseFailed && w.BareMetalInstance.ID != "":
+		case w.Phase == workerPhaseFailed && w.Instance.ID != "":
 			// Provider cleanup is still pending; recheck its completion.
 			consider(teardownRequeueInterval)
 		case w.Phase == workerPhaseFailed && w.NextRetryTime == nil:

@@ -176,7 +176,7 @@ caught before the change merges. Every repetition must pass: one failure fails `
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
-and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the integer
+and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the
 weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
 counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
 test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled

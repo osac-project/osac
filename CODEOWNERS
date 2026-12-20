@@ -37,6 +37,7 @@
 /.github/workflows/ @osac-project/wg-infra
 /.github/actions/ @osac-project/wg-infra
 /.github/scripts/ @osac-project/wg-infra
+/.github/scripts/fulfillment_it_weights.json @osac-project/maintainers
 /.github/filters/ @osac-project/wg-infra
 /.github/e2e-policy.yml @osac-project/wg-infra
 /.github/ci-tests.yml @osac-project/wg-infra

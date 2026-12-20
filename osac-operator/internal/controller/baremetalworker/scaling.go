@@ -67,7 +67,7 @@ func planWorkerSlotsFor(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStat
 }
 
 func isExcessWorkerSlot(w v1alpha1.WorkerStatus, remainingSlots int) bool {
-	return w.Kind != workerKindBMI ||
+	return w.Kind != v1alpha1.WorkerKindBareMetalInstance ||
 		w.Phase == workerPhaseUnbinding ||
 		w.Phase == workerPhaseDeleting ||
 		remainingSlots == 0

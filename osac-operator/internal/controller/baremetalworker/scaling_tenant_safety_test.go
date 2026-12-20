@@ -54,7 +54,7 @@ var _ = Describe("BareMetalWorker failed excess tenant safety", func() {
 		foreign := &foreignExcessClient{bmi: privatev1.BareMetalInstance_builder{
 			Id: "foreign-id", Metadata: privatev1.Metadata_builder{
 				Tenant: "tenant2", Name: w.Name,
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+				Labels:      map[string]string{clusterOrderLabel: co.Name},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 			}.Build(),
 		}.Build()}

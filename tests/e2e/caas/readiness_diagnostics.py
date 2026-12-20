@@ -8,7 +8,7 @@ import subprocess
 from collections import Counter
 from typing import Any
 
-from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.k8s_client import CLUSTER_ORDER_LABEL, K8sClient
 from tests.e2e.core.runner import run_unchecked
 
 _SAFE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
@@ -136,9 +136,7 @@ def snapshot_cluster_readiness(k8s: K8sClient, name: str) -> list[str]:
         lines.append("nodepools unavailable")
     else:
         owned_pools = [
-            item
-            for item in node_pools
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == name
+            item for item in node_pools if item.get("metadata", {}).get("labels", {}).get(CLUSTER_ORDER_LABEL) == name
         ]
         desired = sum(
             item.get("spec", {}).get("replicas", 0)
@@ -158,7 +156,7 @@ def snapshot_cluster_readiness(k8s: K8sClient, name: str) -> list[str]:
         for agent in agents:
             labels = agent.get("metadata", {}).get("labels", {})
             if (
-                labels.get("osac.openshift.io/cluster-order") != name
+                labels.get(CLUSTER_ORDER_LABEL) != name
                 and labels.get("infraenvs.agent-install.openshift.io") != f"{name}-infraenv"
             ):
                 continue

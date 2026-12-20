@@ -1002,7 +1002,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		bmi := fc.CreateCalls()[0]
 		Expect(bmi.GetMetadata().GetTenant()).To(Equal("tenant1"))
 		Expect(bmi.GetMetadata().GetProject()).To(Equal("team1"))
-		Expect(bmi.GetMetadata().GetLabels()).To(HaveKeyWithValue("osac.openshift.io/cluster-order", co.Name))
+		Expect(bmi.GetMetadata().GetLabels()).To(HaveKeyWithValue(osacClusterOrderNameLabel, co.Name))
 		Expect(bmi.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
 			"osac.openshift.io/owner-reference", "ClusterOrder/bmw-tenant-owned"))
 		Expect(bmi.GetStatus().GetCluster().GetId()).To(Equal(clusterUUID))
@@ -1029,7 +1029,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		bmi := calls[0]
 		Expect(bmi.GetMetadata().GetTenant()).To(Equal("tenant1"))
 		Expect(bmi.GetMetadata().GetName()).To(Equal(getClusterOrder("bmw-create").Status.Workers[0].Instance.Name))
-		Expect(bmi.GetMetadata().GetLabels()).To(HaveKeyWithValue("osac.openshift.io/cluster-order", "bmw-create"))
+		Expect(bmi.GetMetadata().GetLabels()).To(HaveKeyWithValue(osacClusterOrderNameLabel, "bmw-create"))
 		Expect(bmi.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
 			"osac.openshift.io/owner-reference", "ClusterOrder/bmw-create"))
 		Expect(bmi.GetStatus().GetCluster().GetId()).To(Equal(clusterUUID))
@@ -1201,7 +1201,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 			Metadata: privatev1.Metadata_builder{
 				Tenant:      "tenant1",
 				Name:        "bmw-idem-worker-0",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": "bmw-idem"},
+				Labels:      map[string]string{osacClusterOrderNameLabel: "bmw-idem"},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/bmw-idem"},
 			}.Build(),
 		}.Build())
@@ -1235,7 +1235,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 			Metadata: privatev1.Metadata_builder{
 				Tenant:      "tenant1",
 				Name:        "bmw-catalog-heal-worker-0",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": "bmw-catalog-heal"},
+				Labels:      map[string]string{osacClusterOrderNameLabel: "bmw-catalog-heal"},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/bmw-catalog-heal"},
 			}.Build(),
 		}.Build())
@@ -1644,7 +1644,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		agent := &unstructured.Unstructured{}
 		agent.SetGroupVersionKind(agentGVK)
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: testNamespace}, agent)).To(Succeed())
-		agent.SetLabels(map[string]string{"osac.openshift.io/cluster-order": orderName})
+		agent.SetLabels(map[string]string{osacClusterOrderNameLabel: orderName})
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
 		return agent
@@ -1926,7 +1926,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-corr"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-corr"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -1988,7 +1988,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-ambig"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-ambig"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -2026,7 +2026,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-cache"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-cache"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -2067,7 +2067,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-agg"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-agg"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -2121,10 +2121,10 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		// The matching Agent carries only the cluster-order selector: an InfraEnv-only
 		// observation would omit it entirely.
 		clusterOnly := registerAgentWithLabels(name+"-cluster-agent", "aa:bb:cc:dd:ee:00",
-			map[string]string{"osac.openshift.io/cluster-order": name})
+			map[string]string{osacClusterOrderNameLabel: name})
 		// This object carries both selectors; the union must not count it twice.
 		both := registerAgentWithLabels(name+"-both-agent", "ff:ff:ff:ff:ff:02", map[string]string{
-			infraEnvLabel: name + "-infraenv", "osac.openshift.io/cluster-order": name,
+			infraEnvLabel: name + "-infraenv", osacClusterOrderNameLabel: name,
 		})
 
 		_, err := runReconcile(name)
@@ -2153,9 +2153,9 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		// Two unbound Agents share the worker's MAC: a worker -> several Agents
 		// ambiguity that must not bind or patch either Agent.
 		first := registerAgentWithLabels(name+"-ambig-a", "aa:bb:cc:dd:ee:00",
-			map[string]string{"osac.openshift.io/cluster-order": name})
+			map[string]string{osacClusterOrderNameLabel: name})
 		second := registerAgentWithLabels(name+"-ambig-b", "aa:bb:cc:dd:ee:00",
-			map[string]string{"osac.openshift.io/cluster-order": name})
+			map[string]string{osacClusterOrderNameLabel: name})
 		_, err := runReconcile(name)
 		Expect(err).ToNot(HaveOccurred())
 		co := getClusterOrder(name)
@@ -2445,7 +2445,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-retry-clear"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-retry-clear"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -2659,7 +2659,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-preserve"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-preserve"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -2759,7 +2759,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-partial"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-partial"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -3006,7 +3006,7 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-stale-safe"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-stale-safe"
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -3234,7 +3234,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = coName
+		agentLabels[osacClusterOrderNameLabel] = coName
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 
@@ -3704,8 +3704,8 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		key := types.NamespacedName{Name: "bmw-del-bound-agent", Namespace: testNamespace}
 		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
 		agent.SetLabels(map[string]string{
-			"osac.openshift.io/cluster-order": co.Name,
-			"osac.openshift.io/worker-name":   worker.Name,
+			osacClusterOrderNameLabel:       co.Name,
+			"osac.openshift.io/worker-name": worker.Name,
 		})
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
@@ -3742,10 +3742,10 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		agent.SetGroupVersionKind(agentGVK)
 		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
 		agent.SetLabels(map[string]string{
-			"osac.openshift.io/cluster-order": co.Name,
-			"osac.openshift.io/worker-name":   worker.Name,
-			"agentMachineRef":                 "machine-0",
-			"clusterdeployment-namespace":     testNamespace,
+			osacClusterOrderNameLabel:       co.Name,
+			"osac.openshift.io/worker-name": worker.Name,
+			"agentMachineRef":               "machine-0",
+			"clusterdeployment-namespace":   testNamespace,
 		})
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
@@ -3806,8 +3806,8 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		agent.SetGroupVersionKind(agentGVK)
 		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
 		agent.SetLabels(map[string]string{
-			"osac.openshift.io/cluster-order": co.Name,
-			"osac.openshift.io/worker-name":   worker.Name,
+			osacClusterOrderNameLabel:       co.Name,
+			"osac.openshift.io/worker-name": worker.Name,
 		})
 		Expect(unstructured.SetNestedField(agent.Object, "known-unbound", "status", "debugInfo", "state")).To(Succeed())
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
@@ -3834,9 +3834,9 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		agent.SetGroupVersionKind(agentGVK)
 		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
 		agent.SetLabels(map[string]string{
-			"osac.openshift.io/cluster-order": co.Name,
-			"osac.openshift.io/worker-name":   worker.Name,
-			"agentMachineRef":                 "machine-0",
+			osacClusterOrderNameLabel:       co.Name,
+			"osac.openshift.io/worker-name": worker.Name,
+			"agentMachineRef":               "machine-0",
 		})
 		Expect(unstructured.SetNestedField(agent.Object, "known-unbound", "status", "debugInfo", "state")).To(Succeed())
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())

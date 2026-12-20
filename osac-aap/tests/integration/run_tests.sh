@@ -31,6 +31,15 @@ export ANSIBLE_LOCALHOST_WARNING=False
 # Run Ansible and its Kubernetes modules from the uv-managed project environment
 # rather than the system interpreter discovered by local-connection hosts.
 ANSIBLE_PYTHON_INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
+CLUSTER_ORDER_LABEL="$(uv run python -c '
+import sys
+
+import yaml
+
+print(yaml.safe_load(sys.stdin)["cluster_order_label"])
+' < "${SCRIPT_DIR}/../../group_vars/all/osac_common_labels.yaml")"
+COMMON_TEST_VARS=(-e "@common_vars.yml" -e "cluster_order_label=${CLUSTER_ORDER_LABEL}")
+
 run_ansible_playbook() {
   uv run ansible-playbook \
     -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" \
@@ -45,7 +54,7 @@ run_storage_provider_test() {
     local -x ANSIBLE_STRATEGY=netapp_tbc_diagnostics
     local -x OSAC_NETAPP_TBC_DIAGNOSTICS="$diagnostics_file"
   fi
-  run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v
+  run_ansible_playbook "targets/${storage_test}/tasks/main.yml" "${COMMON_TEST_VARS[@]}" -v
 }
 
 run_config_as_code_playbook() {
@@ -127,7 +136,7 @@ for workflow in "${WORKFLOWS[@]}"; do
 
   # Baseline test
   echo "  [1/2] Running baseline test..."
-  if run_ansible_playbook "targets/${workflow}/tasks/baseline.yml" -e "@common_vars.yml" -v; then
+  if run_ansible_playbook "targets/${workflow}/tasks/baseline.yml" "${COMMON_TEST_VARS[@]}" -v; then
     echo "  ✓ Baseline passed"
     PASSED+=("$workflow:baseline")
   else
@@ -141,7 +150,7 @@ for workflow in "${WORKFLOWS[@]}"; do
     # Clear override log
     > /tmp/osac_test_overrides.log
 
-    if run_ansible_playbook "targets/${workflow}/tasks/overrides.yml" -e "@common_vars.yml" -v; then
+    if run_ansible_playbook "targets/${workflow}/tasks/overrides.yml" "${COMMON_TEST_VARS[@]}" -v; then
       # Verify override log has entries
       if [ -s /tmp/osac_test_overrides.log ]; then
         echo "  ✓ Override test passed"
@@ -189,7 +198,7 @@ for role in "${ROLE_TESTS[@]}"; do
   echo "Testing role: $role"
   echo "----------------------------------------"
 
-  if run_ansible_playbook "targets/${role}/tasks/baseline.yml" -e "@common_vars.yml" -v; then
+  if run_ansible_playbook "targets/${role}/tasks/baseline.yml" "${COMMON_TEST_VARS[@]}" -v; then
     echo "  ✓ Passed"
     PASSED+=("$role:baseline")
   else
@@ -214,7 +223,7 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
     if [ "$entry" = "compute_instance_create:user_data_sources" ]; then
       "${ANSIBLE_PYTHON_INTERPRETER}" targets/compute_instance_create/files/user_data_api.py
     else
-      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" "${COMMON_TEST_VARS[@]}" -v
     fi
   ); then
     echo "  ✓ Passed"

@@ -33,6 +33,9 @@ func handoffFixture() (*v1alpha1.ClusterOrder, *unstructured.Unstructured) {
 	return co, a
 }
 
+// legacyClusterOrderLabel is used to exercise Agents carrying the old spelling.
+const legacyClusterOrderLabel = "osac.openshift.io/clusterorder"
+
 var _ = Describe("CAP-Agent handoff phase projection", func() {
 	for _, installed := range []bool{false, true} {
 		want := workerPhaseBinding
@@ -87,7 +90,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 	tests = append(tests, []scopeCase{
 		{name: "exact established handoff"},
 		{name: "legacy cluster label is not accepted", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
-			a.SetLabels(map[string]string{workerNameLabel: "worker", "osac.openshift.io/clusterorder": "order"})
+			a.SetLabels(map[string]string{workerNameLabel: "worker", legacyClusterOrderLabel: "order"})
 		}},
 		{name: "foreign Agent namespace", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) { a.SetNamespace("foreign") }},
 		{name: "missing cluster reference", wantErr: true, change: func(co *v1alpha1.ClusterOrder, _ *unstructured.Unstructured) { co.Status.ClusterReference = nil }},
@@ -110,7 +113,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 			a.SetLabels(map[string]string{clusterOrderLabel: "foreign", workerNameLabel: "worker"})
 		}},
 		{name: "unrelated legacy cluster label is ignored", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
-			a.SetLabels(map[string]string{clusterOrderLabel: "order", "osac.openshift.io/clusterorder": "foreign", workerNameLabel: "worker"})
+			a.SetLabels(map[string]string{clusterOrderLabel: "order", legacyClusterOrderLabel: "foreign", workerNameLabel: "worker"})
 		}},
 	}...)
 	for _, field := range []string{jsonNameField, "namespace"} {

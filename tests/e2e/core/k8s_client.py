@@ -12,6 +12,8 @@ from typing import Any
 
 from tests.e2e.core.runner import CommandFailed, run, run_unchecked
 
+CLUSTER_ORDER_LABEL = "osac.openshift.io/cluster-order"
+
 _CLUSTER_ORDER_NOT_FOUND_RE = re.compile(
     r'Error from server \(NotFound\): clusterorders(?:\.osac\.openshift\.io)? "(?P<name>[^"]+)" not found',
     re.IGNORECASE,

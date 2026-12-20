@@ -3,13 +3,14 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars_files:
+    - ../../../../../group_vars/all/osac_common_labels.yaml
   vars:
     fixture_id: >-
       {{ lookup('env', 'POD_UID') | default('local', true)
       | regex_replace('[^a-z0-9]', '') | truncate(8, true, '') }}
     fixture_namespace: "cluster-upgrade-{{ fixture_id }}"
     cluster_order_name: "upgrade-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -31,6 +32,7 @@
         fixture_id: "{{ fixture_id }}"
         fixture_namespace: "{{ fixture_namespace }}"
         cluster_order_name: "{{ cluster_order_name }}"
+        cluster_order_label: "{{ cluster_order_label }}"
         initial_control_plane_image: "{{ initial_control_plane_image }}"
         pre_upgrade_node_image: "{{ pre_upgrade_node_image }}"
         pre_upgrade_batch_node_image: "{{ pre_upgrade_batch_node_image }}"
@@ -73,8 +75,7 @@
           kind: Namespace
           metadata:
             name: "{{ fixture_namespace }}"
-            labels:
-              osac.openshift.io/cluster-order: "{{ cluster_order_name }}"
+            labels: "{{ {cluster_order_label: cluster_order_name} }}"
 
     - name: Require the external pull-secret test variable
       ansible.builtin.assert:
@@ -133,7 +134,6 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-initial-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -182,7 +182,7 @@
         kind: NodePool
         namespace: "{{ fixture_namespace }}"
         label_selectors:
-          - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
+          - "{{ cluster_order_label }}={{ cluster_order_name }}"
       register: initial_nodepools
 
     - name: Read the workflow serialization Lease
@@ -288,7 +288,6 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-node-batch-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -337,7 +336,7 @@
         kind: NodePool
         namespace: "{{ fixture_namespace }}"
         label_selectors:
-          - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
+          - "{{ cluster_order_label }}={{ cluster_order_name }}"
       register: node_batch_nodepools
 
     - name: Assert the node-pool image batch was applied
@@ -414,7 +413,6 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-later-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -471,7 +469,7 @@
             kind: NodePool
             namespace: "{{ fixture_namespace }}"
             label_selectors:
-              - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
+              - "{{ cluster_order_label }}={{ cluster_order_name }}"
           register: later_nodepools
 
         - name: Assert a later reconciliation preserves NodePool images
@@ -562,6 +560,8 @@
               - "ansible_python_interpreter={{ ansible_playbook_python }}"
               - -e
               - "@{{ playbook_dir }}/../../../common_vars.yml"
+              - -e
+              - "cluster_order_label={{ cluster_order_label }}"
               - -e
               - "@{{ malformed_run_vars_file }}"
               - "{{ playbook_dir }}/run_malformed_nodepool_hook.yml"

@@ -4,6 +4,7 @@
   gather_facts: false
   vars_files:
     - ../../../common_vars.yml
+    - ../../../../../group_vars/all/osac_common_labels.yaml
 
   tasks:
     - name: Run not-found failure test

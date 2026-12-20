@@ -22,7 +22,7 @@ from tests.e2e.core.helpers import (
     wait_for_hosted_cluster_kubeconfig,
     wait_for_hosted_cluster_reference,
 )
-from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.k8s_client import CLUSTER_ORDER_LABEL, K8sClient
 from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
@@ -100,9 +100,7 @@ def resolve_cluster_references(
     def owned_pools() -> list[dict[str, Any]]:
         pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=namespace).get("items", [])
         return [
-            item
-            for item in pools
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
+            item for item in pools if item.get("metadata", {}).get("labels", {}).get(CLUSTER_ORDER_LABEL) == co_name
         ]
 
     try:

@@ -105,6 +105,69 @@ func (f *fakeBMIClient) Signal(
 	return nil, errors.New("not implemented")
 }
 
+type fakeComputeClient struct {
+	lastCtx       context.Context
+	err           error
+	object        *privatev1.ComputeInstance
+	items         []*privatev1.ComputeInstance
+	createRequest *privatev1.ComputeInstancesCreateRequest
+	getRequest    *privatev1.ComputeInstancesGetRequest
+	listRequest   *privatev1.ComputeInstancesListRequest
+	deleteRequest *privatev1.ComputeInstancesDeleteRequest
+}
+
+func (f *fakeComputeClient) Create(
+	ctx context.Context, req *privatev1.ComputeInstancesCreateRequest, _ ...grpc.CallOption,
+) (*privatev1.ComputeInstancesCreateResponse, error) {
+	f.lastCtx, f.createRequest = ctx, req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return privatev1.ComputeInstancesCreateResponse_builder{Object: f.object}.Build(), nil
+}
+
+func (f *fakeComputeClient) Get(
+	ctx context.Context, req *privatev1.ComputeInstancesGetRequest, _ ...grpc.CallOption,
+) (*privatev1.ComputeInstancesGetResponse, error) {
+	f.lastCtx, f.getRequest = ctx, req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return privatev1.ComputeInstancesGetResponse_builder{Object: f.object}.Build(), nil
+}
+
+func (f *fakeComputeClient) List(
+	ctx context.Context, req *privatev1.ComputeInstancesListRequest, _ ...grpc.CallOption,
+) (*privatev1.ComputeInstancesListResponse, error) {
+	f.lastCtx, f.listRequest = ctx, req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return privatev1.ComputeInstancesListResponse_builder{Items: f.items}.Build(), nil
+}
+
+func (f *fakeComputeClient) Delete(
+	ctx context.Context, req *privatev1.ComputeInstancesDeleteRequest, _ ...grpc.CallOption,
+) (*privatev1.ComputeInstancesDeleteResponse, error) {
+	f.lastCtx, f.deleteRequest = ctx, req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &privatev1.ComputeInstancesDeleteResponse{}, nil
+}
+
+func (f *fakeComputeClient) Update(
+	context.Context, *privatev1.ComputeInstancesUpdateRequest, ...grpc.CallOption,
+) (*privatev1.ComputeInstancesUpdateResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (f *fakeComputeClient) Signal(
+	context.Context, *privatev1.ComputeInstancesSignalRequest, ...grpc.CallOption,
+) (*privatev1.ComputeInstancesSignalResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 // fakeClustersClient is a hand-written stub of privatev1.ClustersClient.
 type fakeClustersClient struct {
 	lastCtx context.Context
@@ -348,6 +411,7 @@ func (f *fakeBMITypesClient) Signal(
 var _ = Describe("FulfillmentClient wrapper", func() {
 	var (
 		bmi           *fakeBMIClient
+		computes      *fakeComputeClient
 		cv            *fakeCVClient
 		clusters      *fakeClustersClient
 		diskImages    *fakeDiskImagesClient
@@ -364,7 +428,8 @@ var _ = Describe("FulfillmentClient wrapper", func() {
 		diskImages = &fakeDiskImagesClient{object: &privatev1.DiskImage{}}
 		catalogItems = &fakeBMICatalogItemsClient{object: &privatev1.BareMetalInstanceCatalogItem{}}
 		instanceTypes = &fakeBMITypesClient{object: &privatev1.BareMetalInstanceType{}}
-		fc = NewFulfillmentClient(bmi, cv, clusters, diskImages, catalogItems, instanceTypes)
+		computes = &fakeComputeClient{object: &privatev1.ComputeInstance{}}
+		fc = NewFulfillmentClient(bmi, cv, clusters, diskImages, catalogItems, instanceTypes, computes)
 		ctx = context.Background()
 	})
 
@@ -475,6 +540,42 @@ var _ = Describe("FulfillmentClient wrapper", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(got).To(BeIdenticalTo(want))
 		})
+	})
+
+	Context("ComputeInstance operations", func() {
+		It("forwards Create, Get and Delete requests with the per-call deadline", func() {
+			request := privatev1.ComputeInstance_builder{
+				Metadata: privatev1.Metadata_builder{Name: "worker"}.Build(),
+			}.Build()
+			created, err := fc.CreateComputeInstance(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created).To(BeIdenticalTo(computes.object))
+			Expect(computes.createRequest.GetObject()).To(BeIdenticalTo(request))
+			expectCallDeadline(computes.lastCtx)
+
+			got, err := fc.GetComputeInstance(ctx, "worker-id")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(BeIdenticalTo(computes.object))
+			Expect(computes.getRequest.GetId()).To(Equal("worker-id"))
+			expectCallDeadline(computes.lastCtx)
+
+			Expect(fc.DeleteComputeInstance(ctx, "worker-id")).To(Succeed())
+			Expect(computes.deleteRequest.GetId()).To(Equal("worker-id"))
+			expectCallDeadline(computes.lastCtx)
+		})
+
+		DescribeTable("forwards List filters and returns items", func(filter string) {
+			computes.items = []*privatev1.ComputeInstance{computes.object}
+			items, err := fc.ListComputeInstances(ctx, filter)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items).To(Equal(computes.items))
+			Expect(computes.listRequest.GetFilter()).To(Equal(filter))
+			Expect(computes.listRequest.HasFilter()).To(Equal(filter != ""))
+			expectCallDeadline(computes.lastCtx)
+		},
+			Entry("without a filter", ""),
+			Entry("with a cluster filter", `this.metadata.labels["osac.openshift.io/cluster-order"] == "cluster"`),
+		)
 	})
 
 	Context("Transport failure classification", func() {

@@ -41,7 +41,7 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 					NodeSet:            "compute",
 					Name:               "bm-cluster-a-worker-0",
 					Kind:               "BareMetalInstance",
-					BareMetalInstance:  v1alpha1.BareMetalInstanceReference{Name: "bm-cluster-a-worker-0", ID: "uuid-0"},
+					Instance:           v1alpha1.WorkerInstanceReference{Name: "bm-cluster-a-worker-0", ID: "uuid-0"},
 					Phase:              "Failed",
 					AttemptCount:       2,
 					CreationTimestamp:  now,

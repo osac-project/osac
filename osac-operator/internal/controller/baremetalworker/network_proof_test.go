@@ -95,10 +95,10 @@ func workerNetworkProofFixture(now time.Time) (*Reconciler, *v1alpha1.ClusterOrd
 		},
 	}
 	worker := v1alpha1.WorkerStatus{
-		Name:              "worker-0",
-		Kind:              workerKindBMI,
-		Phase:             workerPhaseWaitingForAgent,
-		BareMetalInstance: v1alpha1.BareMetalInstanceReference{ID: proofBMIID},
+		Name:     "worker-0",
+		Kind:     v1alpha1.WorkerKindBareMetalInstance,
+		Phase:    workerPhaseWaitingForAgent,
+		Instance: v1alpha1.WorkerInstanceReference{ID: proofBMIID},
 	}
 	return &Reconciler{NetworkingProvisioningEnabled: true}, co, worker, observation
 }
@@ -299,11 +299,11 @@ var _ = It("keeps recording other workers when an Agent read fails", func() {
 		State: v1alpha1.NetworkJobStateSucceeded,
 	}}
 	workerA.Name = "worker-a"
-	workerA.BareMetalInstance.Name = "worker-a"
+	workerA.Instance.Name = "worker-a"
 	workerB := workerA
 	workerB.Name = "worker-b"
-	workerB.BareMetalInstance.Name = "worker-b"
-	workerB.BareMetalInstance.ID = bmiB
+	workerB.Instance.Name = "worker-b"
+	workerB.Instance.ID = bmiB
 
 	bmi := proto.Clone(observation.byID[proofBMIID]).(*privatev1.BareMetalInstance)
 	bmi.SetId(bmiB)
@@ -424,12 +424,12 @@ var _ = It("binds a healthy worker while another worker's network proof read fai
 		State: v1alpha1.NetworkJobStateSucceeded,
 	}}
 	workerA.Name = "worker-a"
-	workerA.BareMetalInstance.Name = "worker-a"
-	workerA.BareMetalInstance.ID = bmiA
+	workerA.Instance.Name = "worker-a"
+	workerA.Instance.ID = bmiA
 	workerB := workerA
 	workerB.Name = "worker-b"
-	workerB.BareMetalInstance.Name = "worker-b"
-	workerB.BareMetalInstance.ID = bmiB
+	workerB.Instance.Name = "worker-b"
+	workerB.Instance.ID = bmiB
 
 	bmi := proto.Clone(observation.byID[proofBMIID]).(*privatev1.BareMetalInstance)
 	bmi.SetId(bmiB)

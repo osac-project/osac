@@ -318,11 +318,127 @@ describe('VmCreateWizard', () => {
     });
   });
 
-  it('clears a Secret outside Access after a real family-card change and submits a replacement', async () => {
+  it.each([
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, 'Sysprep', SecretType.WINDOWS_USER_DATA],
+    [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED, 'Cloud-init', SecretType.USER_DATA],
+  ] as const)(
+    'populates catalog image family %s after leaving Configuration without clearing its default',
+    async (family, heading, secretType) => {
+      const image = create(DiskImageSchema, { id: DISK_IMAGE_ID, spec: { guestOsFamily: family } });
+      const catalog = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        title: vmCatalogItem.title,
+        published: vmCatalogItem.published,
+        fields: {
+          runStrategy: vmCatalogItem.fields?.runStrategy,
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: vmCatalogItem.fields?.diskImage,
+          userDataSource: {
+            behavior: {
+              case: 'editable',
+              value: {
+                defaultValue: { source: { case: 'secret', value: { name: 'default-init' } } },
+              },
+            },
+          },
+        },
+      });
+      let resolveImage: (value: { object: typeof image }) => void = () => undefined;
+      let imageRequested = false;
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalog} onClosed={vi.fn()} />,
+        {
+          apiFixtures: {
+            diskImages: [image],
+            secrets: [
+              create(SecretSchema, {
+                id: 'default-secret',
+                metadata: { name: 'default-init' },
+                type: secretType,
+              }),
+            ],
+          },
+          transportOverrides: {
+            onDiskImageGet: () =>
+              new Promise<{ object: typeof image }>((resolve) => {
+                imageRequested = true;
+                resolveImage = resolve;
+              }),
+          },
+        },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await waitFor(() => expect(imageRequested).toBe(true));
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      const secretPicker = await screen.findByRole('button', { name: 'default-init' });
+      expect(secretPicker).toBeDisabled();
+      expect(secretPicker).toHaveAccessibleDescription('Checking disk image…');
+      await act(() => Promise.resolve(resolveImage({ object: image })));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'default-init' })).toBeEnabled(),
+      );
+      expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
+      expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps inline usable after initial image loading fails and recovers the Secret picker on retry', async () => {
+    let getCount = 0;
+    const { user } = renderWithProviders(
+      <VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: {
+          diskImages: [vmDiskImage],
+          secrets: [
+            create(SecretSchema, {
+              id: 'linux-secret',
+              metadata: { name: 'linux-init' },
+              type: SecretType.USER_DATA,
+            }),
+          ],
+        },
+        transportOverrides: {
+          onDiskImageGet: () => {
+            getCount += 1;
+            if (getCount === 1) {
+              throw new ConnectError('Image lookup failed', Code.Unavailable);
+            }
+            return { object: vmDiskImage };
+          },
+        },
+      },
+    );
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Image lookup failed');
+    for (let step = 0; step < 3; step += 1) {
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    expect(screen.getByText('Image lookup failed')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Add cloud-init configuration')).toBeEnabled();
+    await user.click(screen.getByRole('radio', { name: 'Select secret' }));
+    expect(await screen.findByRole('button', { name: 'Select a user data secret' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Select a user data secret' })).toBeEnabled(),
+    );
+    expect(screen.queryByText('Image lookup failed')).not.toBeInTheDocument();
+    expect(getCount).toBe(2);
+  });
+
+  it('validates an early image override before catalog hydration and submits a replacement', async () => {
     const initialImage = create(DiskImageSchema, {
       id: DISK_IMAGE_ID,
       metadata: { name: 'default-image' },
-      spec: { lifecycle: DiskImageLifecycle.AVAILABLE },
+      spec: {
+        lifecycle: DiskImageLifecycle.AVAILABLE,
+        guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+      },
     });
     const windowsImage = create(DiskImageSchema, {
       id: 'windows-image',
@@ -338,6 +454,14 @@ describe('VmCreateWizard', () => {
         runStrategy: vmCatalogItem.fields?.runStrategy,
         instanceType: vmCatalogItem.fields?.instanceType,
         bootDisk: vmCatalogItem.fields?.bootDisk,
+        userDataSource: {
+          behavior: {
+            case: 'editable',
+            value: {
+              defaultValue: { source: { case: 'secret', value: { name: 'linux-init' } } },
+            },
+          },
+        },
         diskImage: {
           behavior: {
             case: 'editable',
@@ -354,42 +478,56 @@ describe('VmCreateWizard', () => {
     const secrets = [
       create(SecretSchema, {
         id: 'linux-init-id',
-        metadata: { name: 'linux-init' },
+        metadata: { name: 'linux-init', tenant: 'test-tenant', project: '' },
         type: SecretType.USER_DATA,
       }),
       create(SecretSchema, {
         id: 'windows-init-id',
-        metadata: { name: 'windows-init' },
+        metadata: { name: 'windows-init', tenant: 'test-tenant', project: '' },
         type: SecretType.WINDOWS_USER_DATA,
       }),
     ];
+    let resolveSecret: (response: { items: typeof secrets }) => void = () => undefined;
+    const pendingSecret = new Promise<{ items: typeof secrets }>((resolve) => {
+      resolveSecret = resolve;
+    });
     const secretTransport = wrapWithAuthInterceptor(
       createRouterTransport((router) => {
         router.service(Secrets, {
           list: ({ filter }) => {
             const type = /this\.type == (\d+)/.exec(filter ?? '')?.[1];
+            const name = /this\.metadata\.name == "([^"]*)"/.exec(filter ?? '')?.[1];
+            const tenant = /this\.metadata\.tenant == "([^"]*)"/.exec(filter ?? '')?.[1];
+            const project = /this\.metadata\.project == "([^"]*)"/.exec(filter ?? '')?.[1];
+            if (name === 'linux-init') {
+              return pendingSecret;
+            }
             return {
-              items: secrets.filter((secret) => type === undefined || secret.type === Number(type)),
+              items: secrets.filter(
+                (secret) =>
+                  (type === undefined || secret.type === Number(type)) &&
+                  (name === undefined || secret.metadata?.name === name) &&
+                  (tenant === undefined || secret.metadata?.tenant === tenant) &&
+                  (project === undefined || secret.metadata?.project === project),
+              ),
             };
           },
         });
       }),
     );
-    let resolveWindows: (value: { object: typeof windowsImage }) => void = () => undefined;
-    let windowsRequested = false;
     const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
       create(ComputeInstancesCreateResponseSchema, {
         object: { id: 'windows-vm', metadata: request.object?.metadata },
       }),
     );
+    let resolveInitialImage: (value: { object: typeof initialImage }) => void = () => undefined;
     const getImage = vi.fn(({ id }: { id: string }) => {
-      if (id === windowsImage.id) {
-        windowsRequested = true;
-        return new Promise<{ object: typeof windowsImage }>((resolve) => {
-          resolveWindows = resolve;
-        });
+      if (id !== initialImage.id) {
+        throw new Error('Unexpected image lookup');
       }
-      return { object: initialImage };
+      return new Promise<{ object: typeof initialImage }>((resolve) => {
+        resolveInitialImage = resolve;
+      });
     });
     const baseTransport = createMockConnectTransport(
       { diskImages: [initialImage, windowsImage] },
@@ -418,11 +556,14 @@ describe('VmCreateWizard', () => {
     );
     await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByRole('button', { name: /^Select the image reference/ });
+    await waitFor(() => expect(getImage).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByText('Microsoft Windows'));
+    await user.click(screen.getByRole('button', { name: /^Select the image reference/ }));
+    await user.click(await screen.findByRole('option', { name: 'windows-image' }));
+
     for (let step = 0; step < 3; step += 1) {
       await user.click(screen.getByRole('button', { name: 'Next' }));
     }
-    await user.click(await screen.findByRole('radio', { name: 'Select secret' }));
     const picker = () => {
       const element = document.getElementById('spec-userData-value-secret');
       if (!element) {
@@ -430,36 +571,29 @@ describe('VmCreateWizard', () => {
       }
       return element;
     };
-    await waitFor(() => expect(picker()).toBeEnabled());
-    await user.click(picker());
-    await user.click(await screen.findByRole('option', { name: 'linux-init' }));
-    await waitFor(() => expect(picker()).toBeEnabled());
+    expect(picker()).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByRole('button', { name: 'Create' });
-    await user.click(screen.getByRole('button', { name: 'Compute configuration' }));
-    await user.click(await screen.findByText('Microsoft Windows'));
-    await user.click(screen.getByRole('button', { name: /^Select the image reference/ }));
-    await user.click(await screen.findByRole('option', { name: 'windows-image' }));
-    await waitFor(() => expect(windowsRequested).toBe(true));
-
-    await user.click(screen.getByRole('button', { name: 'Review' }));
-    expect(await screen.findByRole('button', { name: 'Create' })).toBeEnabled();
-
     expect(await screen.findByText('linux-init')).toBeInTheDocument();
-    await act(() => Promise.resolve(resolveWindows({ object: windowsImage })));
-    await waitFor(() => expect(screen.queryByText('linux-init')).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Access & Initial run' }));
+    expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+    await act(() => Promise.resolve(resolveSecret({ items: [secrets[0]] })));
+    expect(await screen.findByText('User-data secret cleared')).toBeInTheDocument();
+    expect(screen.getByText('Not configured')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(picker()).toBeEnabled());
-    expect(getImage.mock.calls.map(([request]) => request.id)).toEqual([
-      initialImage.id,
-      windowsImage.id,
-    ]);
+    expect(getImage.mock.calls.map(([request]) => request.id)).toEqual([initialImage.id]);
     expect(picker()).toHaveTextContent('Select a user data secret');
     expect(screen.getByText('User-data secret cleared')).toBeInTheDocument();
     await user.click(picker());
     expect(screen.queryByRole('option', { name: 'linux-init' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'windows-init' }));
+    await waitFor(() => expect(picker()).toBeEnabled());
+    await act(() => Promise.resolve(resolveInitialImage({ object: initialImage })));
+    expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    expect(picker()).toHaveTextContent('windows-init');
+    expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
     expect(onComputeInstanceCreate.mock.calls[0][0].object?.spec?.diskImage?.id).toBe(

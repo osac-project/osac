@@ -8,7 +8,6 @@ import { DISK_IMAGE_NON_OBSOLETE_FILTER } from '@osac/ui-components/api/v1/disk-
 import { diskImageArchitectureMismatchReason } from '@osac/ui-components/components/DiskImage/utils';
 import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 
-import { wizardPreloadQueryOptions } from '../wizardPreloadQueryOptions';
 import GuestOsFamilyField from './GuestOsFamilyField';
 import ProvisioningFieldGroup from './ProvisioningFieldGroup';
 import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
@@ -21,8 +20,8 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
-  /** Keep an in-progress wizard's selected image snapshot stable. */
-  disableBackgroundRefresh?: boolean;
+  /** Set false when the wizard initializes the family outside this step. */
+  initializeGuestOsFamily?: boolean;
   /** When set, incompatible images stay listed but disabled with an architecture reason. */
   instanceTypeCpuArchitecture?: string;
   /** Called when the user selects a disk image from the list (not on clear). */
@@ -37,7 +36,7 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
-  disableBackgroundRefresh = false,
+  initializeGuestOsFamily = true,
   instanceTypeCpuArchitecture,
   onSelectDiskImage,
 }: DiskImageFieldProps) => {
@@ -55,8 +54,7 @@ const DiskImageField = ({
     DiskImages,
     { id: diskImageId },
     {
-      ...(disableBackgroundRefresh ? wizardPreloadQueryOptions : {}),
-      enabled: Boolean(diskImageId),
+      enabled: initializeGuestOsFamily && Boolean(diskImageId),
     },
   );
   const initialDiskImage = initialDiskImageResponse?.object;
@@ -71,6 +69,7 @@ const DiskImageField = ({
 
   useEffect(() => {
     if (
+      !initializeGuestOsFamily ||
       rawGuestOsFamily !== undefined ||
       !diskImageId ||
       isInitialDiskImageLoading ||
@@ -90,6 +89,7 @@ const DiskImageField = ({
     void setFieldValue(guestOsFamilyName, initialGuestOsFamily);
   }, [
     diskImageId,
+    initializeGuestOsFamily,
     guestOsFamilyName,
     initialDiskImage,
     initialDiskImageError,
@@ -133,7 +133,10 @@ const DiskImageField = ({
         isDisabled={isDisabled}
         onSelect={handleGuestOsFamilySelect}
       />
-      {initialDiskImageError && diskImageId && rawGuestOsFamily === undefined ? (
+      {initializeGuestOsFamily &&
+      initialDiskImageError &&
+      diskImageId &&
+      rawGuestOsFamily === undefined ? (
         <Alert variant="danger" isInline title={t('Could not load disk images')}>
           <Stack hasGutter>
             <StackItem>{getErrorMessage(initialDiskImageError)}</StackItem>

@@ -21,12 +21,17 @@ import {
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { ComputeInstanceWizardValues } from './fields';
+import VmUserDataWarning from './VmUserDataWarning';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
 import { getVmStorageRows } from '../../ProvisioningWizard/storageRows';
 
-export const VmReviewStep = () => {
+interface Props {
+  isSecretCleared?: boolean;
+}
+
+export const VmReviewStep = ({ isSecretCleared = false }: Props) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
 
@@ -72,6 +77,11 @@ export const VmReviewStep = () => {
 
   return (
     <Stack hasGutter>
+      {isSecretCleared && (
+        <StackItem>
+          <VmUserDataWarning isSecretCleared={isSecretCleared} />
+        </StackItem>
+      )}
       {!!projectsError && (
         <StackItem>
           <Alert variant="warning" isInline title={t('Failed to fetch project')}>

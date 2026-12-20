@@ -3,7 +3,12 @@ import { screen, waitFor } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it } from 'vitest';
 
-import { ComputeInstanceCatalogItemSchema, DiskImageLifecycle, DiskImageSchema } from '@osac/types';
+import {
+  ComputeInstanceCatalogItemSchema,
+  DiskImageLifecycle,
+  DiskImageSchema,
+  GuestOSFamily,
+} from '@osac/types';
 
 import { getComputeInstanceInitialValues } from './fields';
 import { createEmptyComputeInstanceValues } from './payload';
@@ -12,6 +17,14 @@ import { getResourceSelectInput } from '../../../test-utils/query';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const diskImages = [
+  create(DiskImageSchema, {
+    id: 'disk-image-windows',
+    metadata: { name: 'windows' },
+    spec: {
+      lifecycle: DiskImageLifecycle.AVAILABLE,
+      guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
+    },
+  }),
   create(DiskImageSchema, {
     id: 'disk-image-fedora',
     metadata: { name: 'fedora' },
@@ -25,10 +38,15 @@ const diskImages = [
 ];
 
 describe('VmConfigurationStep', () => {
-  it('allows the user to select a disk image from the available images', async () => {
+  it('populates the form family from a directly selected image', async () => {
     const { user } = renderWithProviders(
       <Formik initialValues={createEmptyComputeInstanceValues()} onSubmit={() => undefined}>
-        <VmConfigurationStep />
+        {({ values }) => (
+          <>
+            <VmConfigurationStep />
+            <output aria-label="Selected family">{values.spec.guestOsFamily}</output>
+          </>
+        )}
       </Formik>,
       {
         apiFixtures: { diskImages },
@@ -45,10 +63,13 @@ describe('VmConfigurationStep', () => {
     expect(screen.getByRole('option', { name: /fedora/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /rhel/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('option', { name: /rhel/ }));
+    await user.click(screen.getByRole('option', { name: /windows/ }));
 
     await waitFor(() =>
-      expect(getResourceSelectInput(/^Select the image reference/)).toHaveValue('rhel'),
+      expect(getResourceSelectInput(/^Select the image reference/)).toHaveValue('windows'),
+    );
+    expect(screen.getByLabelText('Selected family')).toHaveTextContent(
+      String(GuestOSFamily.GUEST_OS_FAMILY_WINDOWS),
     );
   });
 

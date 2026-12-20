@@ -1,7 +1,6 @@
+import type { ReactNode } from 'react';
 import {
   Alert,
-  AlertGroup,
-  Button,
   Content,
   Divider,
   Flex,
@@ -21,7 +20,7 @@ import {
   VM_USER_DATA_FORM_PATH,
   getVmUserDataSecretType,
 } from './fields';
-import type { useVmImageMetadata } from './useVmImageMetadata';
+import VmUserDataWarning from './VmUserDataWarning';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
 import OsacForm from '../../Form/OsacForm';
@@ -30,14 +29,22 @@ import UserDataField from '../../Form/UserDataField';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
 interface Props {
-  imageMetadata: ReturnType<typeof useVmImageMetadata>;
+  isSecretCleared?: boolean;
+  isCheckingSecret?: boolean;
+  secretError?: unknown;
+  imageError?: ReactNode;
 }
 
-const VmAccessStep = ({ imageMetadata }: Props) => {
+const VmAccessStep = ({
+  isSecretCleared = false,
+  isCheckingSecret = false,
+  secretError,
+  imageError,
+}: Props) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
-  const { family, isSecretCleared, isSecretDisabled, isCheckingImage, error, refetchImage } =
-    imageMetadata;
+  const family = values.spec.guestOsFamily;
+  const isSecretDisabled = family === undefined || isCheckingSecret;
   const secretType = getVmUserDataSecretType(family);
   const isLinux = secretType === SecretType.USER_DATA;
   const showSshKey =
@@ -94,27 +101,13 @@ const VmAccessStep = ({ imageMetadata }: Props) => {
             )}
           </Flex>
           <div>{userDataDescription}</div>
-          {error ? (
-            <Alert variant="danger" isInline title={t('Could not load disk images')}>
-              <Stack hasGutter>
-                <StackItem>{getErrorMessage(error)}</StackItem>
-                <StackItem>
-                  <Button variant="link" isInline onClick={() => void refetchImage()}>
-                    {t('Retry')}
-                  </Button>
-                </StackItem>
-              </Stack>
+          {imageError}
+          {secretError ? (
+            <Alert variant="danger" isInline title={t('Failed to fetch secrets')}>
+              {getErrorMessage(secretError)}
             </Alert>
           ) : null}
-          <AlertGroup isLiveRegion>
-            {isSecretCleared && (
-              <Alert variant="warning" isInline title={t('User-data secret cleared')}>
-                {t(
-                  'The guest OS family changed, so the previously selected user-data secret was cleared. Select a secret or provide inline user data.',
-                )}
-              </Alert>
-            )}
-          </AlertGroup>
+          <VmUserDataWarning isSecretCleared={isSecretCleared} />
           <ProvisioningField name={VM_USER_DATA_FORM_PATH}>
             {({ valueName, isDisabled }) => (
               <UserDataField
@@ -127,7 +120,13 @@ const VmAccessStep = ({ imageMetadata }: Props) => {
                 secretType={secretType}
                 isDisabled={isDisabled}
                 isSecretDisabled={isSecretDisabled}
-                secretHelperText={isCheckingImage ? t('Checking disk image…') : undefined}
+                secretHelperText={
+                  isCheckingSecret
+                    ? t('Checking user-data compatibility…')
+                    : family === undefined && !imageError
+                      ? t('Checking disk image…')
+                      : undefined
+                }
               />
             )}
           </ProvisioningField>

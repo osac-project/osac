@@ -7,7 +7,6 @@ import {
   ComputeInstanceCatalogItem,
   ComputeInstanceCatalogItems,
   ComputeInstances,
-  type GuestOSFamily,
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { FieldValidationProvider } from '@osac/ui-components/components/Form/FieldValidationContext';
@@ -23,10 +22,10 @@ import { type VmWizardStepId, buildComputeInstanceStepSchema } from './schemas';
 import VmAccessStep from './VmAccessStep';
 import { VmConfigurationStep } from './VmConfigurationStep';
 import VmGeneralStep from './VmGeneralStep';
-import VmImageMetadata from './VmImageMetadata';
 import { VmNetworkingStep } from './VmNetworkingStep';
 import { VmReviewStep } from './VmReviewStep';
 import { VmStorageStep } from './VmStorageStep';
+import VmUserData from './VmUserData';
 
 interface Props {
   /** Catalog item snapshot for a catalog-origin launch; omit for list-origin creation. */
@@ -39,8 +38,6 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const navigate = useNavigate();
   const provision = useCreateResource(ComputeInstances);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState(catalogItem);
-  // Keep resolved image-family history outside the form to avoid marking it dirty.
-  const [previousFamily, setPreviousFamily] = useState<GuestOSFamily>();
   const includeCatalogStep = !catalogItem;
   const [activeStep, setActiveStep] = useState<VmWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
@@ -102,8 +99,8 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
       validationSchema={schema}
       onSubmit={handleSubmit}
     >
-      <VmImageMetadata previousFamily={previousFamily} onFamilyResolved={setPreviousFamily}>
-        {(imageMetadata) => (
+      <VmUserData initializeFamily={activeStep !== 'catalog' && activeStep !== 'general'}>
+        {({ isSecretCleared, isCheckingSecret, secretError, imageError }) => (
           <FieldValidationProvider showErrors={validationAlert}>
             <LeaveFormConfirmation />
             <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
@@ -128,25 +125,29 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
                       <CatalogStep<ComputeInstanceCatalogItem, ComputeInstanceWizardValues>
                         catalogService={ComputeInstanceCatalogItems}
                         getInitialFormValues={getComputeInstanceInitialValues}
-                        onCatalogItemSelected={(item) => {
-                          setSelectedCatalogItem(item);
-                          setPreviousFamily(undefined);
-                        }}
+                        onCatalogItemSelected={setSelectedCatalogItem}
                       />
                     )}
                     {step === 'general' && <VmGeneralStep />}
-                    {step === 'configuration' && <VmConfigurationStep />}
+                    {step === 'configuration' && <VmConfigurationStep imageError={imageError} />}
                     {step === 'storage' && <VmStorageStep />}
                     {step === 'networking' && <VmNetworkingStep />}
-                    {step === 'access' && <VmAccessStep imageMetadata={imageMetadata} />}
-                    {step === 'review' && <VmReviewStep />}
+                    {step === 'access' && (
+                      <VmAccessStep
+                        isSecretCleared={isSecretCleared}
+                        isCheckingSecret={isCheckingSecret}
+                        secretError={secretError}
+                        imageError={imageError}
+                      />
+                    )}
+                    {step === 'review' && <VmReviewStep isSecretCleared={isSecretCleared} />}
                   </WizardStep>
                 ))}
               </Wizard>
             </PageSection>
           </FieldValidationProvider>
         )}
-      </VmImageMetadata>
+      </VmUserData>
     </Formik>
   );
 };

@@ -129,14 +129,14 @@ var _ = Describe("Subject inside context", func() {
 })
 
 var _ = Describe("Authorized system-project references", func() {
-	It("allows only the authorized system-project lookup to see protected projects", func() {
+	It("does not change the caller's system-project hiding policy", func() {
 		ctx := ContextWithSubject(context.Background(), &Subject{Tenants: collections.NewSet("tenant-a")})
 		Expect(HideSystemProjects(ctx)).To(BeTrue())
 
 		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "apps"))).
 			To(BeTrue())
 		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "system"))).
-			To(BeFalse())
+			To(BeTrue())
 	})
 })
 

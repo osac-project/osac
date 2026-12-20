@@ -42,6 +42,11 @@ const (
 	controllerClientID      = "osac-controller"
 )
 
+type authorizedSystemProjectReference struct {
+	tenant  string
+	project string
+}
+
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
 	return context.WithValue(parent, subjectContextKey, subject)
@@ -65,14 +70,21 @@ func ContextForValidatedReference(ctx context.Context) context.Context {
 	return context.WithValue(ctx, validatedReferenceContextKey, true)
 }
 
-// ContextForAuthorizedSystemProjectReference grants system-project visibility
-// to a server-side lookup for a reference already authorized by its caller.
-// Keep this context on the scoped lookup only; request input must never set it.
+// ContextForAuthorizedSystemProjectReference scopes a server-side lookup to a
+// system-project reference already authorized by its caller. Keep this context
+// on the scoped lookup only; request input must never set it.
 func ContextForAuthorizedSystemProjectReference(ctx context.Context, tenant, project string) context.Context {
 	if !IsInReservedSystemProjectScope(tenant, project) {
 		return ctx
 	}
-	return context.WithValue(ctx, authorizedSystemProjectReferenceContextKey, true)
+	return context.WithValue(ctx, authorizedSystemProjectReferenceContextKey, authorizedSystemProjectReference{
+		tenant: tenant, project: project,
+	})
+}
+
+func authorizedSystemProjectReferenceFromContext(ctx context.Context) (authorizedSystemProjectReference, bool) {
+	reference, ok := ctx.Value(authorizedSystemProjectReferenceContextKey).(authorizedSystemProjectReference)
+	return reference, ok
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.

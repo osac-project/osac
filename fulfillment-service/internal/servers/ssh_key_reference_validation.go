@@ -87,6 +87,10 @@ func authorizeProtectedSSHKeyReferenceChange(
 		!auth.IsInReservedSystemProjectScope(ownerTenant, current.GetProject()) {
 		return nil
 	}
+	if isPublicAPIView(ctx) {
+		return grpcstatus.Error(grpccodes.PermissionDenied,
+			"protected SSH-key references can only be changed through the private API")
+	}
 	if candidate != nil && auth.IsInReservedSystemProjectScope(ownerTenant, candidate.GetProject()) {
 		return nil
 	}

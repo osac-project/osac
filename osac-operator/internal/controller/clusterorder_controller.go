@@ -53,6 +53,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 // NewComponentFn is the type of a function that creates a required component
@@ -113,6 +114,7 @@ const (
 	defaultPreparingInfrastructureStallThreshold = 15 * time.Minute
 	defaultControlPlaneStartingStallThreshold    = 30 * time.Minute
 	defaultWorkersJoiningStallThreshold          = 20 * time.Minute
+	sshKeySystemProjectName                      = "system"
 )
 
 // ClusterOrderStallThresholds configures the maximum time a ClusterOrder may spend
@@ -1789,8 +1791,6 @@ func (r *ClusterOrderReconciler) handleProvisioning(ctx context.Context, instanc
 // retry loop; this delay only prevents a hot loop.
 const sshKeyResolutionRetry = time.Minute
 
-const sshKeySystemProjectName = "system"
-
 // prepareSSHKeyLaunch resolves the Cluster's registered SSH-key Secret only
 // when a new provisioning job is about to be launched. The resolved material
 // is supplied as a trigger-only AAP variable and never persisted. A nil or
@@ -1856,38 +1856,34 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 	}
 	project := reference.GetProject()
 	protected := project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
-	id := reference.GetId()
+	var secret *privatev1.Secret
 	if protected {
 		if reference.GetName() == "" {
-			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", id)
+			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", reference.GetId())
 		}
-		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
-			tenant, project, reference.GetName())
-		listed, err := r.SecretsClient.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
+		fullReference := privatev1.SecretReference_builder{
+			Id: reference.GetId(), Name: reference.GetName(), Tenant: tenant, Project: project,
+		}.Build()
+		var err error
+		secret, err = secretreference.Resolve(ctx, r.SecretsClient, fullReference)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list SSH key Secret %q in its owner scope: %w", id, err)
+			return nil, fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", reference.GetId(), err)
 		}
-		if listed == nil || listed.GetSize() != 1 || listed.GetTotal() != 1 || len(listed.GetItems()) != 1 {
-			return nil, fmt.Errorf("SSH key Secret %q was not found in the Cluster tenant's system project", id)
+	} else {
+		response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: reference.GetId()}.Build())
+		if err != nil {
+			return nil, fmt.Errorf("failed to get SSH key Secret %q: %w", reference.GetId(), err)
 		}
-		candidate := listed.GetItems()[0]
-		if candidate.GetId() != id || !matchesClusterSSHKeySecret(candidate, tenant, project, reference.GetName()) {
-			return nil, fmt.Errorf("SSH key Secret %q was not found in the Cluster tenant's system project", id)
+		if response == nil || response.GetObject() == nil {
+			return nil, fmt.Errorf("SSH key Secret %q was not found", reference.GetId())
 		}
-	}
-	response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to get SSH key Secret %q: %w", id, err)
-	}
-	if response == nil || response.GetObject() == nil {
-		return nil, fmt.Errorf("SSH key Secret %q was not found", id)
-	}
-	secret := response.GetObject()
-	if secret.GetId() != id || !matchesClusterSSHKeySecret(secret, tenant, project, reference.GetName()) {
-		return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", id)
+		secret = response.GetObject()
+		if secret.GetId() != reference.GetId() || !matchesClusterSSHKeySecret(secret, tenant, project, reference.GetName()) {
+			return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", reference.GetId())
+		}
 	}
 	if secret.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
-		return nil, fmt.Errorf("secret %q is not an SSH public key", id)
+		return nil, fmt.Errorf("secret %q is not an SSH public key", reference.GetId())
 	}
 	return secret, nil
 }

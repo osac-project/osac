@@ -83,13 +83,16 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			}.Build()
 
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
-			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
+			catalogItem := publicv1.ClusterCatalogItem_builder{
 				Metadata:           publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:           publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published:          true,
 				Fields:             fields,
 				TemplateParameters: catalogItemParameterPolicies(),
-			}.Build())
+			}.Build()
+			_, err := items.Create(ctx, publicv1.ClusterCatalogItemsCreateRequest_builder{Object: catalogItem}.Build())
+			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			item := createPrivateClusterCatalogItemFixture(ctx, catalogItem)
 			Expect(item.GetFields().GetNetwork().GetPodCidr().GetLocked()).To(Equal("10.132.0.0/14"))
 			Expect(item.GetFields().GetNodeSets().GetEditable().GetDefaultValue().GetItems()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 

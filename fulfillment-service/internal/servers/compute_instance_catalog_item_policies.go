@@ -35,6 +35,7 @@ import (
 func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ComputeInstanceCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
 	tenancyLogic auth.TenancyLogic,
 	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
@@ -58,7 +59,7 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 	warnings = append(warnings, imageWarnings...)
-	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 	var validateInline func([]byte) error

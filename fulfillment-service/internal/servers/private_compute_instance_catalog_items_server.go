@@ -257,7 +257,7 @@ func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 		return nil, err
 	}
 	return validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
-		ctx, candidate, s.generic.tenancyLogic, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
+		ctx, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, s.instanceTypesDao, s.diskImagesDao, s.secretsDao, s.storageTiersDao, s.subnetsDao, s.securityGroupsDao,
 	)
 }
 

@@ -38,9 +38,6 @@ func IsInReservedSystemProjectScope(tenant, project string) bool {
 
 // HideSystemProjects reports whether the subject lacks platform project visibility.
 func HideSystemProjects(ctx context.Context) bool {
-	if ctx.Value(authorizedSystemProjectReferenceContextKey) == true {
-		return false
-	}
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return ok && subject != nil &&
 		(subject.ManagedServiceAccount || subject.Tenants.Finite() || IsAAPSecretReader(ctx))

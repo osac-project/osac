@@ -166,7 +166,7 @@ var _ = Describe("Private cluster templates server", func() {
 			Expect(stored.GetProject()).To(Equal(keyProject))
 		})
 
-		It("delegates public protected SSH-key defaults and requires authorization to remove them", func() {
+		It("keeps protected SSH-key defaults on the private API and requires authorization to remove them", func() {
 			seedTenantProject(testTenant, "system")
 			_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 				Id: "template-protected-key",
@@ -178,7 +178,7 @@ var _ = Describe("Private cluster templates server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			created, err := server.Create(withPublicAPIView(ctx), privatev1.ClusterTemplatesCreateRequest_builder{
+			request := privatev1.ClusterTemplatesCreateRequest_builder{
 				Object: privatev1.ClusterTemplate_builder{
 					Metadata: privatev1.Metadata_builder{Name: "template-protected-key-default"}.Build(),
 					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
@@ -187,7 +187,11 @@ var _ = Describe("Private cluster templates server", func() {
 						}.Build(),
 					}.Build(),
 				}.Build(),
-			}.Build())
+			}.Build()
+			_, err = server.Create(withPublicAPIView(ctx), request)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+			created, err := server.Create(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 
 			restrictedTenancy := auth.NewMockTenancyLogic(ctrl)

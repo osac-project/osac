@@ -248,7 +248,7 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return err
 	}
-	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.generic.tenancyLogic, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
+	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
 		return err
 	}
 	return nil

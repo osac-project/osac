@@ -2956,7 +2956,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 		})
 
-		It("reads a tenant-project Secret directly without a protected-project list", func() {
+		It("resolves an ID-only Secret reference in a tenant project without listing", func() {
 			client := &stubSSHKeyClient{
 				key:      launchTestKey,
 				secretID: "key-id",
@@ -2973,11 +2973,37 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 			secret, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
 				context.Background(), "tenant1", privatev1.SecretReference_builder{
-					Id: "key-id", Name: "key", Project: "project-a",
+					Id: "key-id", Project: "project-a",
 				}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(secret.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
-			Expect(client.filters).To(BeEmpty())
+			Expect(client.filters).To(BeEmpty(), "ordinary project references keep the existing Get-by-ID path")
+			Expect(client.getIDs).To(ConsistOf("key-id"))
+		})
+
+		It("uses the shared owner-scoped resolver for protected SSH-key references", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{
+				listResponse: privatev1.SecretsListResponse_builder{
+					Size: 1, Total: 1, Items: []*privatev1.Secret{secret},
+				}.Build(),
+				getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build(),
+			}
+			resolved, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.metadata.tenant == "tenant1" && this.metadata.project == "system" && this.metadata.name == "key"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
 		})
 	})
 })
@@ -3199,6 +3225,7 @@ type stubSSHKeyClient struct {
 	getResponse  *privatev1.SecretsGetResponse
 	secretID     string
 	filters      []string
+	getIDs       []string
 }
 
 func (s *stubSSHKeyClient) List(_ context.Context, in *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
@@ -3212,6 +3239,11 @@ func (s *stubSSHKeyClient) List(_ context.Context, in *privatev1.SecretsListRequ
 	if s.listResponse != nil {
 		return s.listResponse, nil
 	}
+	if s.getResponse != nil && s.getResponse.GetObject() != nil {
+		return privatev1.SecretsListResponse_builder{
+			Size: 1, Total: 1, Items: []*privatev1.Secret{s.getResponse.GetObject()},
+		}.Build(), nil
+	}
 	return privatev1.SecretsListResponse_builder{
 		Size: 1, Total: 1,
 		Items: []*privatev1.Secret{privatev1.Secret_builder{
@@ -3222,6 +3254,7 @@ func (s *stubSSHKeyClient) List(_ context.Context, in *privatev1.SecretsListRequ
 }
 
 func (s *stubSSHKeyClient) Get(_ context.Context, in *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	s.getIDs = append(s.getIDs, in.GetId())
 	if err := s.getErr; err != nil {
 		return nil, status.Error(codes.NotFound, err.Error())
 	}

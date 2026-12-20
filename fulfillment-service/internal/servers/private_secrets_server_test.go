@@ -427,6 +427,22 @@ var _ = Describe("Private secrets server", func() {
 			Expect(created.GetData()).To(BeEmpty())
 		})
 
+		It("rejects a Hub Secret in a tenant's reserved system project", func() {
+			_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "hub-system-project-secret", Tenant: testTenant, Project: auth.SystemProjectName,
+					}.Build(),
+					Backend: privatev1.SecretBackend_SECRET_BACKEND_HUB,
+					Coordinates: map[string]string{
+						"hub_id": "hub-1", "namespace": "default", "secret_name": "system-secret",
+					},
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("must use the Vault backend"))
+		})
+
 		It("List secrets", func() {
 			const count = 5
 			for i := range count {

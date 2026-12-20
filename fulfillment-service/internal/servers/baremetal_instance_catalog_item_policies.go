@@ -36,6 +36,7 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	ctx context.Context,
 	logger *slog.Logger,
 	item *privatev1.BareMetalInstanceCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
 	tenancyLogic auth.TenancyLogic,
 	template *privatev1.BareMetalInstanceTemplate,
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
@@ -61,7 +62,7 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	if err := validateBareMetalInstanceCatalogItemInstanceTypePolicy(ctx, fields.GetInstanceType(), bareMetalInstanceTypesDao); err != nil {
 		return nil, err
 	}
-	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 

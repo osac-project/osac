@@ -20,6 +20,9 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -166,7 +169,7 @@ func (s *PrivateClusterTemplatesServer) Create(ctx context.Context,
 	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.ClusterTemplate, candidate *privatev1.ClusterTemplate) error {
-			return s.validateSpecDefaults(ctx, candidate)
+			return s.validateSpecDefaults(ctx, nil, candidate)
 		})
 	return
 }
@@ -182,13 +185,13 @@ func (s *PrivateClusterTemplatesServer) Update(ctx context.Context,
 				current.GetMetadata().GetTenant(), current.GetSpecDefaults().GetSshKey(), candidate.GetSpecDefaults().GetSshKey()); err != nil {
 				return err
 			}
-			return s.validateSpecDefaults(ctx, candidate)
+			return s.validateSpecDefaults(ctx, current, candidate)
 		})
 	return
 }
 
 func (s *PrivateClusterTemplatesServer) validateSpecDefaults(
-	ctx context.Context, template *privatev1.ClusterTemplate,
+	ctx context.Context, current, template *privatev1.ClusterTemplate,
 ) error {
 	if err := s.validateSpecDefaultsVersion(ctx, template); err != nil {
 		return err
@@ -196,7 +199,7 @@ func (s *PrivateClusterTemplatesServer) validateSpecDefaults(
 	if err := s.validateSpecDefaultsPullSecret(ctx, template); err != nil {
 		return err
 	}
-	return s.validateSpecDefaultsSSHKey(ctx, template)
+	return s.validateSpecDefaultsSSHKey(ctx, current.GetSpecDefaults().GetSshKey(), template)
 }
 
 func (s *PrivateClusterTemplatesServer) validateSpecDefaultsPullSecret(
@@ -220,13 +223,26 @@ func (s *PrivateClusterTemplatesServer) validateSpecDefaultsPullSecret(
 // validateSpecDefaultsSSHKey resolves the template's registered SSH-key
 // default with the same tenant/project rules used by VMaaS and BMaaS.
 func (s *PrivateClusterTemplatesServer) validateSpecDefaultsSSHKey(
-	ctx context.Context, template *privatev1.ClusterTemplate) error {
+	ctx context.Context, current *privatev1.SecretReference, template *privatev1.ClusterTemplate) error {
 	ref := template.GetSpecDefaults().GetSshKey()
 	if ref == nil {
 		return nil
 	}
-	resolved, err := resolveTenantScopedSSHKey(ctx, s.logger, s.secretsDao, s.secretStore, s.generic.tenancyLogic,
-		template.GetMetadata().GetTenant(), ref, "spec_defaults.ssh_key")
+	unchangedProtectedReference := auth.IsInReservedSystemProjectScope(template.GetMetadata().GetTenant(), ref.GetProject()) &&
+		proto.Equal(current, ref)
+	if isPublicAPIView(ctx) && auth.IsInReservedSystemProjectScope(template.GetMetadata().GetTenant(), ref.GetProject()) &&
+		!unchangedProtectedReference {
+		return grpcstatus.Error(grpccodes.PermissionDenied,
+			"protected SSH-key references can only be set through the private API")
+	}
+	authorize := func() error {
+		if unchangedProtectedReference {
+			return nil
+		}
+		return authorizeProtectedSSHKeyReference(ctx, s.generic.tenancyLogic, template.GetMetadata().GetTenant(), ref.GetProject())
+	}
+	resolved, err := resolveTenantScopedSSHKeyWithAuthorization(ctx, s.logger, s.secretsDao, s.secretStore,
+		template.GetMetadata().GetTenant(), ref, "spec_defaults.ssh_key", authorize)
 	if err != nil {
 		return err
 	}

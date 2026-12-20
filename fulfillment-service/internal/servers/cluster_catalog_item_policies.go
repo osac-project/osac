@@ -33,6 +33,7 @@ import (
 func validateAndCanonicalizeClusterCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
 	tenancyLogic auth.TenancyLogic,
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
 	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
@@ -59,7 +60,7 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 		return err
 	}
 
-	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return err
 	}
 

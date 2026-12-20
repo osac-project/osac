@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -505,6 +506,58 @@ func createBareMetalInstanceCatalogItemFixture(ctx context.Context, conn *grpc.C
 	result := response.GetObject()
 	deferResourceFixtureDeletion(func(ctx context.Context) error {
 		_, err := client.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
+func copyPublicCatalogItemToPrivate(publicObject, privateObject proto.Message) {
+	GinkgoHelper()
+	encoded, err := protojson.Marshal(publicObject)
+	Expect(err).NotTo(HaveOccurred())
+	Expect((protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(encoded, privateObject)).To(Succeed())
+}
+
+func createPrivateComputeInstanceCatalogItemFixture(ctx context.Context, publicObject *publicv1.ComputeInstanceCatalogItem) *privatev1.ComputeInstanceCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.ComputeInstanceCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
+func createPrivateClusterCatalogItemFixture(ctx context.Context, publicObject *publicv1.ClusterCatalogItem) *privatev1.ClusterCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.ClusterCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewClusterCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
+func createPrivateBareMetalInstanceCatalogItemFixture(ctx context.Context, publicObject *publicv1.BareMetalInstanceCatalogItem) *privatev1.BareMetalInstanceCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.BareMetalInstanceCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewBareMetalInstanceCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
 		return err
 	}, nil)
 	return result

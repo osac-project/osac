@@ -469,7 +469,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
+			catalogItem := publicv1.BareMetalInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
@@ -481,8 +481,16 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 						Locked: publicv1.SecretReference_builder{Name: secretName, Project: auth.SystemProjectName}.Build(),
 					}.Build(),
 				}.Build(),
-			}.Build())
-			locked := item.GetFields().GetSshKey().GetLocked()
+			}.Build()
+			_, err = publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().AdminConn()).Create(ctx,
+				publicv1.BareMetalInstanceCatalogItemsCreateRequest_builder{Object: catalogItem}.Build())
+			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			item := createPrivateBareMetalInstanceCatalogItemFixture(ctx, catalogItem)
+			publicItem, err := publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().AdminConn()).Get(
+				ctx, publicv1.BareMetalInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build(),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			locked := publicItem.GetObject().GetFields().GetSshKey().GetLocked()
 			Expect(locked).ToNot(BeNil())
 			Expect(locked.GetId()).To(BeEmpty(), "public catalog-item reads must redact protected Secret references")
 			privateItem, err := privatev1.NewBareMetalInstanceCatalogItemsClient(tool.InternalView().AdminConn()).Get(

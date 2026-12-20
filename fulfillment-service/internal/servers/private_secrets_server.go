@@ -240,6 +240,11 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		if authErr := s.authorizeProtectedSecret(candidateCtx, candidate, true); authErr != nil {
 			return authErr
 		}
+		if requiresVaultSecretBackend(metadata.GetTenant(), metadata.GetProject()) &&
+			candidate.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_VAULT {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"Secrets in tenant %q project %q must use the Vault backend", metadata.GetTenant(), metadata.GetProject())
+		}
 		if metadata.GetTenant() != auth.SharedTenant ||
 			candidate.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
 			return nil
@@ -259,11 +264,6 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		if authErr := s.authorizePlatformSecretManagement(opCtx, created); authErr != nil {
 			return authErr
 		}
-		if tenant := created.GetMetadata().GetTenant(); tenant == auth.SharedTenant || tenant == auth.SystemTenant {
-			if created.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_VAULT {
-				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s Secrets must use the Vault backend", tenant)
-			}
-		}
 		if !persistInVault || isDryRun(opCtx) {
 			return nil
 		}
@@ -282,6 +282,11 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 		response = nil
 	}
 	return
+}
+
+func requiresVaultSecretBackend(tenant, project string) bool {
+	return tenant == auth.SharedTenant || tenant == auth.SystemTenant ||
+		auth.IsInReservedSystemProjectScope(tenant, project)
 }
 
 func (s *PrivateSecretsServer) Update(ctx context.Context,

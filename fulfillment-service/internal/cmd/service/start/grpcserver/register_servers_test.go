@@ -991,6 +991,14 @@ func registerWithFlags(svcFlags *services.Flags) (map[string]grpc.ServiceInfo, *
 	if err != nil {
 		return nil, nil, err
 	}
+	// The spend status servers are registered by production's start path beside the other billing servers, not
+	// through RegisterResourceServers. Register them through the same function so this suite pins their presence
+	// and their metrics-registerer wiring instead of only the servers they share a provider with.
+	spendStatusProvider := billing.NewProvider("", nil, nil)
+	if err := registerSpendStatusServers(ctx, srv, logger, tenancy, prometheus.NewRegistry(),
+		spendStatusProvider); err != nil {
+		return nil, nil, err
+	}
 	return srv.GetServiceInfo(), rs, nil
 }
 
@@ -1088,11 +1096,13 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.public.v1.QuotaLimitRequests",
 		"osac.public.v1.QuotaUsage",
 		"osac.public.v1.QuotaDefaultLimits",
+		"osac.public.v1.SpendStatuses",
 		"osac.private.v1.QuotaLimits",
 		"osac.private.v1.QuotaThresholds",
 		"osac.private.v1.QuotaLimitRequests",
 		"osac.private.v1.QuotaUsage",
 		"osac.private.v1.QuotaDefaultLimits",
+		"osac.private.v1.SpendStatuses",
 	}
 
 	It("registers all services when all flags are enabled", func() {

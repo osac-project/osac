@@ -155,12 +155,61 @@ for another tenant. The billing history of a deleted tenant also reserves its na
 bypass other restrictive tenant dependencies and does not define a purge schedule or reserve
 never-known names.
 
+## Spend status
+
+`SpendStatuses.Get` is the provider-neutral answer to whether a tenant can still spend and how much
+is left. The request takes the tenant as a path parameter; the public route is
+`/api/fulfillment/v1/spend_status/{tenant}` and the private route is
+`/api/private/v1/spend_status/{tenant}`. The request also carries `scope`: tenant scope is served,
+and project scope is rejected with `INVALID_ARGUMENT` and reason
+`SPEND_STATUS_PROJECT_SCOPE_UNSUPPORTED`.
+
+The read resolves the tenant's active billing assignment to its billing account, then reads the
+provider once per request through the account's provider-native reference. Nothing is stored or
+cached: there is no poller, no new table and no status to age. An unknown tenant and the built-in
+`shared` and `system` tenants are `NotFound`. A tenant without an active assignment, and a
+deployment without billing, still succeed with status `UNKNOWN` and a reason.
+
+The response reports funding mode, balance, ceiling, remaining percentage with its source, state,
+unknown reason, provisioning eligibility, retrieval time and staleness. Balance and ceiling are
+provider-reported decimal text with an uppercase three-letter currency; neither is invented or
+defaulted. The percentage is the provider's when it sends one, otherwise derived from balance and
+ceiling and marked `DERIVED`; it is absent when there is no ceiling. Eligibility is always derived
+from the state. Unknown is distinct from zero in both directions: the balance is empty only when the provider
+did not report one, a provider-reported balance is kept even when the state is unknown, and only a
+provider-reported zero balance is `DEPLETED`. OSAC never derives `LOW` from an amount.
+
+The unknown reasons are `NOT_CONFIGURED`, `NO_ACTIVE_BILLING_ASSIGNMENT`, `UNSUPPORTED`,
+`PROVIDER_UNAVAILABLE` and `PROVIDER_REPORTED`. They separate a deployment gap from a provider gap.
+Provider failures are classified and sanitized; no provider identifier, credential or response body
+reaches the response, logs or metrics. Reads are counted per provider and outcome by
+`osac_fulfillment_billing_spend_status_reads_total`, with an `UNKNOWN` outcome split by reason.
+
+The adapter declares the operations it implements, and `BillingProviderStatuses.Get` reports that
+declaration instead of a fixed list. A provider with wallet reads reports `PRICING` and
+`SPEND_STATUS`; a provider without them reports the capability absent, and a read then returns
+`UNKNOWN` with reason `UNSUPPORTED` rather than a provider failure or a synthesized value.
+
+The public read is the one billing surface a tenant role reaches: the `tenant-admin` built-in Role
+gets `SpendStatuses/Get` for its own tenant (migration 180), and platform
+administrators read any tenant through the admin rule and total visibility. Every other billing
+service stays private and admin-only. This is a recorded, deliberate difference from the
+private-only billing services of [OSAC-6871](https://redhat.atlassian.net/browse/OSAC-6871).
+
+The deterministic `billingfake` scripts funded, low, depleted and unknown wallets per account, plus
+a scenario-level unsupported switch. [`cmd/billing-stub`](../../cmd/billing-stub/README.md) serves
+the same scenario over in-cluster HTTPS for a lab or demo deployment. The M360 wallet mapping and
+its unverified status are described in the
+[M360 adapter README](m360/README.md#spend-status-wallet-mapping).
+
 ## Authorization and attribution
 
-Billing endpoints are private and reachable only by platform admins (`is_admin`), including holders
-of a system `cloud-provider-admin` RoleBinding. Assignment access is additionally
+The private billing endpoints are reachable only by platform admins (`is_admin`), including holders
+of the provisioned `cloud-provider-admin` Keycloak realm role. Assignment access is additionally
 limited to the subject's trusted tenant scope; platform admins have universal scope.
-`TenantBillingAssignments.Signal` is admin-only. No tenant role grants billing access.
+`TenantBillingAssignments.Signal` is admin-only. The public spend status read is the one tenant-facing
+exception: the `tenant-admin` built-in Role reads its own tenant, never another. No tenant role
+grants access to the private billing services.
 
 Account `Get`, `Create`, `Update` and `Delete`, and assignment `Delete`, are descriptor-only
 scaffolds: administrators can reach them through the private API, where their generated handlers

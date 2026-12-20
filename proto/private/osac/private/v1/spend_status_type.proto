@@ -1,0 +1,173 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// The scope a spend status covers. Tenant scope is the only scope served today; project scope is rejected with a
+// clear reason so project-scoped and hybrid funding can be added later without changing this shape.
+enum SpendStatusScope {
+  // Unset. Reads as `TENANT` in requests and is never reported in responses.
+  SPEND_STATUS_SCOPE_UNSPECIFIED = 0;
+
+  // One tenant's whole spend status.
+  SPEND_STATUS_SCOPE_TENANT = 1;
+
+  // Not served: a project's share of the tenant's funding is not defined yet.
+  SPEND_STATUS_SCOPE_PROJECT = 2;
+}
+
+// How the tenant's spending is funded. One read model serves both modes; only this field differs.
+enum SpendFundingMode {
+  // Unset. Never reported by the server.
+  SPEND_FUNDING_MODE_UNSPECIFIED = 0;
+
+  // Money already settled, held by the provider; the tenant consumes against it until it runs out.
+  SPEND_FUNDING_MODE_PREPAID_WALLET = 1;
+
+  // A ceiling on future spend, settled later by invoice.
+  SPEND_FUNDING_MODE_POSTPAID_BUDGET = 2;
+}
+
+// The provider-reported state of the tenant's funds.
+enum SpendState {
+  // Unset. Never reported by the server.
+  SPEND_STATE_UNSPECIFIED = 0;
+
+  // Funds remain and the provider reports no constraint.
+  SPEND_STATE_FUNDED = 1;
+
+  // The provider itself reports the funds are low. OSAC never derives this from an amount; threshold
+  // evaluation is a separate feature.
+  SPEND_STATE_LOW = 2;
+
+  // The provider reports a balance of zero.
+  SPEND_STATE_DEPLETED = 3;
+
+  // The provider did not answer the question. Distinct from zero everywhere it is surfaced; see
+  // `unknown_reason` for why.
+  SPEND_STATE_UNKNOWN = 4;
+}
+
+// Why a spend status is `UNKNOWN`. The reasons distinguish a deployment gap from a provider gap, so a
+// provider outage is never mistaken for available credit and a missing capability is never mistaken for an outage.
+enum SpendUnknownReason {
+  // Unset. Never reported by the server.
+  SPEND_UNKNOWN_REASON_UNSPECIFIED = 0;
+
+  // No billing provider is configured: billing is off for this deployment.
+  SPEND_UNKNOWN_REASON_NOT_CONFIGURED = 1;
+
+  // The tenant has no active billing assignment, so no billing account to read.
+  SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT = 2;
+
+  // The configured provider does not implement the spend-status capability.
+  SPEND_UNKNOWN_REASON_UNSUPPORTED = 3;
+
+  // The provider was asked and failed to answer.
+  SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE = 4;
+
+  // The provider was asked and answered that it does not know.
+  SPEND_UNKNOWN_REASON_PROVIDER_REPORTED = 5;
+}
+
+// Whether OSAC would allow this tenant's next order, derived from the state. This is a signal for later
+// spend-control features, not an enforcement decision: nothing is blocked by this API.
+enum SpendProvisioningEligibility {
+  // Unset. Never reported by the server.
+  SPEND_PROVISIONING_ELIGIBILITY_UNSPECIFIED = 0;
+
+  // `FUNDED` or `LOW`: funds remain.
+  SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE = 1;
+
+  // `DEPLETED`: the provider reports a zero balance.
+  SPEND_PROVISIONING_ELIGIBILITY_NOT_ELIGIBLE = 2;
+
+  // `UNKNOWN`: the answer is not safe to act on.
+  SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN = 3;
+}
+
+// Whether one value came from the provider or was derived by OSAC, so a computed figure is never presented as an
+// authoritative balance.
+enum SpendValueSource {
+  // Unset. Never reported by the server.
+  SPEND_VALUE_SOURCE_UNSPECIFIED = 0;
+
+  // The provider reported the value.
+  SPEND_VALUE_SOURCE_PROVIDER = 1;
+
+  // OSAC computed the value from provider-reported inputs.
+  SPEND_VALUE_SOURCE_DERIVED = 2;
+}
+
+// An amount of money as the provider reported it. `amount` is decimal text exactly as received; empty when the
+// provider sends none. `currency` is an uppercase three-letter code; no currency is invented or defaulted.
+message SpendAmount {
+  // Decimal text of the amount, exactly as received from the provider.
+  string amount = 1;
+
+  // Uppercase three-letter currency code, such as `USD`.
+  string currency = 2;
+}
+
+// The spend status of one tenant: the provider-neutral answer to whether the tenant can still spend and how much
+// is left. Every value is either provider-reported or derived, and derived values are marked. Nothing is stored:
+// each response comes from one provider read made during the request.
+message SpendStatus {
+  // The scope this status covers. Echoes the requested scope.
+  SpendStatusScope scope = 1;
+
+  // Canonical name of the tenant the status covers.
+  string tenant = 2;
+
+  // How the tenant's spending is funded.
+  SpendFundingMode funding_mode = 3;
+
+  // The remaining funds: the wallet balance for prepaid, the remaining budget for postpaid. Empty only when the
+  // provider did not report one; a reported balance is kept even when the state is `UNKNOWN`, so unknown is
+  // never mistaken for zero in either direction.
+  SpendAmount balance = 4;
+
+  // The ceiling the funds are measured against: the wallet's funded amount or the budget ceiling. Empty when the
+  // provider reports none.
+  SpendAmount ceiling = 5;
+
+  // Remaining funds as a percentage of the ceiling, decimal text such as `42.85`. Empty when there is no ceiling.
+  string remaining_percentage = 6;
+
+  // Whether `remaining_percentage` came from the provider or was derived from balance and ceiling.
+  SpendValueSource remaining_percentage_source = 7;
+
+  // The provider-reported state of the funds.
+  SpendState state = 8;
+
+  // Why the state is `UNKNOWN`. Unset for every other state.
+  SpendUnknownReason unknown_reason = 9;
+
+  // Whether OSAC would allow this tenant's next order, derived from `status`.
+  SpendProvisioningEligibility provisioning_eligibility = 10;
+
+  // When the provider answered. Omitted when the provider was not asked.
+  google.protobuf.Timestamp retrieved_at = 11;
+
+  // Age of the answer at response time. Every response comes from a read made during the request, so this is the
+  // response time of that read.
+  google.protobuf.Duration staleness = 12;
+}

@@ -44,6 +44,35 @@ var _ = Describe("Rule expansion", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	Describe("Known-only expansion skips what the catalog lacks", func() {
+		It("skips an unknown service and keeps the rule's other grants", func() {
+			granted := permissionCatalog.ExpandKnown("osac.public.deltas", []string{"get"})
+			Expect(granted).To(BeEmpty())
+			granted = permissionCatalog.ExpandKnown("osac.public.alphas", []string{"get", "purge"})
+			Expect(granted).To(Equal([]string{"osac.public.v1.Alphas/Get"}))
+		})
+
+		It("skips a stored rule that names an unknown method of a known service", func() {
+			granted := permissionCatalog.ExpandKnown("osac.public.betas", []string{"purge", "delete"})
+			Expect(granted).To(Equal([]string{"osac.public.v1.Betas/Delete"}))
+		})
+
+		It("still resolves wildcards and layer selectors", func() {
+			granted := permissionCatalog.ExpandKnown(PublicLayerWildcard, []string{"get"})
+			Expect(granted).To(Equal([]string{
+				"osac.public.v1.Alphas/Get",
+				"osac.public.v1.Betas/Get",
+			}))
+		})
+
+		It("leaves strict expansion rejecting unknown names", func() {
+			_, err := permissionCatalog.Expand("osac.public.deltas", []string{"get"})
+			Expect(err).To(MatchError("unknown service"))
+			_, err = permissionCatalog.Expand("osac.public.betas", []string{"purge"})
+			Expect(err).To(MatchError("unknown method"))
+		})
+	})
+
 	DescribeTable("Expands rules",
 		func(service string, methods []string, expected []string) {
 			granted, err := permissionCatalog.Expand(service, methods)

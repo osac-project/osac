@@ -122,6 +122,37 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 	return nil
 }
 
+// registerSpendStatusServers registers the public and private spend status servers. They belong beside the billing
+// registration because they share its provider, and they are registered here rather than inline so registration
+// stays in one testable code path. The public read is the one billing surface a tenant admin reaches; the private
+// one is admin-only and reads any tenant.
+func registerSpendStatusServers(ctx context.Context, registrar grpc.ServiceRegistrar, logger *slog.Logger,
+	tenancyLogic auth.TenancyLogic, metricsRegisterer prometheus.Registerer, provider *billing.Provider) error {
+	logger.InfoContext(ctx, "Creating spend status server")
+	spendStatusServer, err := servers.NewSpendStatusServer().
+		SetLogger(logger).
+		SetTenancyLogic(tenancyLogic).
+		SetProvider(provider).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create spend status server: %w", err)
+	}
+	publicv1.RegisterSpendStatusesServer(registrar, spendStatusServer)
+
+	logger.InfoContext(ctx, "Creating private spend status server")
+	privateSpendStatusServer, err := servers.NewPrivateSpendStatusServer().
+		SetLogger(logger).
+		SetProvider(provider).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private spend status server: %w", err)
+	}
+	privatev1.RegisterSpendStatusesServer(registrar, privateSpendStatusServer)
+	return nil
+}
+
 // RegisterResourceServers constructs and registers every filterable resource's public and private server onto
 // registrar. Takes a grpc.ServiceRegistrar, not a concrete *grpc.Server, so production and tests share the exact
 // same code path.

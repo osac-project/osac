@@ -15,29 +15,19 @@ package billingproviderstatus
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/statusdisplay"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
-)
-
-const (
-	formatTable = "table"
-	formatJson  = "json"
-	formatYaml  = "yaml"
 )
 
 // Cmd creates the command that shows the billing provider status.
@@ -52,7 +42,7 @@ func Cmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE:    runner.run,
 	}
-	result.Flags().StringVarP(&runner.format, "output", "o", formatTable, outputFlagHelp)
+	result.Flags().StringVarP(&runner.format, "output", "o", statusdisplay.FormatTable, outputFlagHelp)
 	return result
 }
 
@@ -63,9 +53,8 @@ type runnerContext struct {
 // run fetches the status over gRPC and renders it in the requested format.
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	if c.format != formatTable && c.format != formatJson && c.format != formatYaml {
-		return fmt.Errorf("unknown output format '%s', should be '%s', '%s' or '%s'",
-			c.format, formatTable, formatJson, formatYaml)
+	if err := statusdisplay.ValidateFormat(c.format); err != nil {
+		return err
 	}
 	cfg := config.SettingsFromContext(ctx)
 	if !cfg.Armed() {
@@ -89,40 +78,18 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 // render writes the status as a table, JSON or YAML.
 func render(ctx context.Context, console *terminal.Console, format string, status proto.Message) error {
-	if format == formatTable {
-		switch status := status.(type) {
-		case *privatev1.BillingProviderStatus:
-			return renderTable(console, status)
-		}
-		return fmt.Errorf("unexpected billing provider status type %T", status)
+	if format != statusdisplay.FormatTable {
+		return statusdisplay.RenderStructured(ctx, console, format, status)
 	}
-	object, err := anypb.New(status)
-	if err != nil {
-		return fmt.Errorf("failed to encode billing provider status: %w", err)
+	switch status := status.(type) {
+	case *privatev1.BillingProviderStatus:
+		return renderTable(console, status)
 	}
-	data, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(object)
-	if err != nil {
-		return fmt.Errorf("failed to encode billing provider status: %w", err)
-	}
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return fmt.Errorf("failed to encode billing provider status: %w", err)
-	}
-	if format == formatJson {
-		console.RenderJson(ctx, value)
-	} else {
-		console.RenderYaml(ctx, value)
-	}
-	return nil
-}
-
-type statusEnum interface {
-	~int32
-	String() string
+	return fmt.Errorf("unexpected billing provider status type %T", status)
 }
 
 // renderTable uses the same columns for both API versions without registering a collection layout.
-func renderTable[S, C, U statusEnum](console *terminal.Console, status interface {
+func renderTable[S, C, U statusdisplay.Enum](console *terminal.Console, status interface {
 	GetState() S
 	GetProviderKey() string
 	GetMessage() string
@@ -132,41 +99,22 @@ func renderTable[S, C, U statusEnum](console *terminal.Console, status interface
 }) error {
 	capabilities := make([]string, 0, len(status.GetSupportedCapabilities()))
 	for _, capability := range status.GetSupportedCapabilities() {
-		capabilities = append(capabilities, enumLabel(capability, "BILLING_PROVIDER_CAPABILITY_"))
+		capabilities = append(capabilities, statusdisplay.EnumLabel(capability, "BILLING_PROVIDER_CAPABILITY_"))
 	}
 	lastCheck := "-"
 	if timestamp := status.GetLastSuccessfulCheck(); timestamp != nil {
 		lastCheck = timestamp.AsTime().Format(time.RFC3339Nano)
 	}
-	writer := tabwriter.NewWriter(console, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(writer, "STATE\tPROVIDER\tMESSAGE\tCAPABILITIES\tLAST-SUCCESSFUL-CHECK\tUSAGE-DELIVERY")
-	fmt.Fprintln(writer, strings.Join([]string{
-		enumLabel(status.GetState(), "BILLING_PROVIDER_STATE_"),
-		orDash(status.GetProviderKey()), orDash(status.GetMessage()),
-		orDash(strings.Join(capabilities, ",")), lastCheck,
-		enumLabel(status.GetUsageDeliveryState(), "BILLING_USAGE_DELIVERY_STATE_"),
-	}, "\t"))
-	return writer.Flush()
-}
-
-func enumLabel[E statusEnum](value E, prefix string) string {
-	if label, ok := strings.CutPrefix(value.String(), prefix); ok {
-		return label
-	}
-	return fmt.Sprintf("UNKNOWN:%d", value)
-}
-
-// orDash replaces an empty value with a dash for table output.
-func orDash(value string) string {
-	if value == "" {
-		return "-"
-	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
+	return statusdisplay.WriteTable(
+		console,
+		[]string{"STATE", "PROVIDER", "MESSAGE", "CAPABILITIES", "LAST-SUCCESSFUL-CHECK", "USAGE-DELIVERY"},
+		[]string{
+			statusdisplay.EnumLabel(status.GetState(), "BILLING_PROVIDER_STATE_"),
+			statusdisplay.OrDash(status.GetProviderKey()), statusdisplay.OrDash(status.GetMessage()),
+			statusdisplay.OrDash(strings.Join(capabilities, ",")), lastCheck,
+			statusdisplay.EnumLabel(status.GetUsageDeliveryState(), "BILLING_USAGE_DELIVERY_STATE_"),
+		},
+	)
 }
 
 const shortHelp = `Show the billing provider status`

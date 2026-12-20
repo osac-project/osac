@@ -65,6 +65,12 @@ var _ = Describe("render", func() {
 		Expect(output).To(MatchRegexp(`(?m)^NOT_CONFIGURED\s+-\s+-\s+-\s+-\s+UNKNOWN$`))
 	})
 
+	It("shows a dash for an enumeration value the server left unset", func() {
+		output := run("table", &privatev1.BillingProviderStatus{})
+		Expect(output).To(MatchRegexp(`(?m)^-\s+-\s+-\s+-\s+-\s+-$`))
+		Expect(output).NotTo(ContainSubstring("UNSPECIFIED"))
+	})
+
 	It("renders JSON with the API field names and omits an absent last check", func() {
 		output := run("json", notConfigured())
 		Expect(output).To(MatchJSON(`{

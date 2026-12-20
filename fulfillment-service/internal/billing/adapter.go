@@ -98,4 +98,13 @@ type Adapter interface {
 	ListPriceableAttributes(ctx context.Context, svc ServiceRef) ([]PriceableAttribute, error)
 	GetServiceRateCard(ctx context.Context, svc ServiceRef, currency string) (RateCard, error)
 	HealthCheck(ctx context.Context) error
+
+	// GetSpendStatus reads the spend status of one provider account: funding mode, balance, ceiling, provider
+	// state and the retrieval time. An adapter without wallet reads reports it by failing with a UNSUPPORTED
+	// *Error, never by synthesizing values.
+	GetSpendStatus(ctx context.Context, ref AccountRef) (SpendStatus, error)
+
+	// Capabilities reports the operations this adapter implements. A provider lacking an operation is reported
+	// as the capability being absent, not as a failure.
+	Capabilities() []Capability
 }

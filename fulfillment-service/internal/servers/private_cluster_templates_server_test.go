@@ -166,7 +166,7 @@ var _ = Describe("Private cluster templates server", func() {
 			Expect(stored.GetProject()).To(Equal(keyProject))
 		})
 
-		It("requires platform authorization to remove a protected SSH-key default", func() {
+		It("delegates public protected SSH-key defaults and requires authorization to remove them", func() {
 			seedTenantProject(testTenant, "system")
 			_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 				Id: "template-protected-key",
@@ -178,7 +178,7 @@ var _ = Describe("Private cluster templates server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			created, err := server.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
+			created, err := server.Create(withPublicAPIView(ctx), privatev1.ClusterTemplatesCreateRequest_builder{
 				Object: privatev1.ClusterTemplate_builder{
 					Metadata: privatev1.Metadata_builder{Name: "template-protected-key-default"}.Build(),
 					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{

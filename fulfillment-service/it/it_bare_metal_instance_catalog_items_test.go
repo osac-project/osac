@@ -489,9 +489,9 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 				ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build(),
 			)
 			Expect(err).NotTo(HaveOccurred())
-			locked = privateItem.GetObject().GetFields().GetSshKey().GetLocked()
-			Expect(locked.GetId()).To(Equal(secret.GetId()), "the locked policy must store the canonical Secret ID")
-			Expect(locked.GetName()).To(Equal(secretName))
+			privateLocked := privateItem.GetObject().GetFields().GetSshKey().GetLocked()
+			Expect(privateLocked.GetId()).To(Equal(secret.GetId()), "the locked policy must store the canonical Secret ID")
+			Expect(privateLocked.GetName()).To(Equal(secretName))
 
 			created, err := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
 				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),

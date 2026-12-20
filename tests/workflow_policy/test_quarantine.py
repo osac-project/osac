@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -405,6 +406,42 @@ def test_a_yaml_merge_key_is_accepted_and_an_explicit_key_overrides_it() -> None
     assert [(e.test, e.owner) for e in entries] == [("x", "a"), ("y", "override")]
 
 
+@pytest.mark.parametrize(
+    "tests",
+    [
+        "  - {<<: {test: narrow, test: '*'}, suite: e2e}\n",
+        "  - {<<: [{owner: a}, {owner: b, owner: c}], suite: e2e}\n",
+        "  - {<<: &x {test: narrow, test: '*'}, suite: e2e}\n  - {<<: *x, suite: e2e2}\n",
+        "  - {<<: {<<: {test: narrow, test: '*'}}, suite: e2e}\n",
+    ],
+)
+def test_a_repeated_key_inside_a_merge_source_is_refused(tests: str) -> None:
+    """The merge source is flattened into the entry, so a repeated key in it would silently keep the last value."""
+    with pytest.raises(gate.QuarantineError, match="twice"):
+        gate._load_yaml("version: 1\ntests:\n" + tests)
+
+
+def test_a_second_merge_key_in_one_mapping_is_refused() -> None:
+    """PyYAML merges both and the later source silently replaces the earlier: test narrow became test star."""
+    text = "version: 1\ntests:\n  - <<: {test: narrow, suite: e2e}\n    <<: {test: '*'}\n"
+    with pytest.raises(gate.QuarantineError, match="merge key"):
+        gate._load_yaml(text)
+    one_key = "version: 1\nbase: &b {test: narrow}\ntests:\n  - <<: [*b, {suite: e2e}]\n    test: '*'\n"
+    assert gate._load_yaml(one_key)["tests"][0] == {"test": "*", "suite": "e2e"}
+
+
+def test_a_merge_source_that_merges_another_and_is_reused_with_overrides_is_accepted() -> None:
+    """Merged pairs are not explicit keys: owner is set by the base, overridden by the middle one, then by the entry."""
+    text = (
+        "version: 1\nbase: &a {suite: e2e, ticket: OSAC-1, owner: x, since: 2026-12-01}\n"
+        "middle: &b {<<: *a, owner: y}\ntests:\n  - {<<: *b, test: p}\n  - {<<: *b, owner: z, test: q}\n"
+        # Sources of a sequence that do not share a key: which of two conflicting sources wins depends on the PyYAML version.
+        "  - {<<: [*a, {reason: ra}], test: r}\n  - {<<: [*b, {reason: rb}], test: s}\n"
+    )
+    entries = gate.parse_entries(gate._load_yaml(text))
+    assert [(e.test, e.owner) for e in entries] == [("p", "y"), ("q", "z"), ("r", "x"), ("s", "y")]
+
+
 def test_a_repeated_explicit_key_next_to_a_merge_key_is_still_refused() -> None:
     text = "version: 1\nbase: &b {suite: e2e}\ntests:\n  - {<<: *b, test: x, test: y}\n"
     with pytest.raises(gate.QuarantineError, match="twice"):
@@ -498,7 +535,14 @@ def test_a_copy_of_the_tests_without_the_gate_script_quarantines_nothing(tmp_pat
     module = _e2e_module()
     monkeypatch.setattr(module, "GATE", tmp_path / "no-such-script.py")
     monkeypatch.setenv("OSAC_QUARANTINE", "on")
-    assert module.apply([_Item("a")], listing) == []
+    # The overlay of osac-test-infra copies tests/ only. A list that excuses a test then does nothing, and without a
+    # line in the log nothing says why the run failed: the warning is that line.
+    with pytest.warns(UserWarning, match=r"no-such-script\.py is missing: no test is quarantined"):
+        assert module.apply([_Item("a")], listing) == []
+    monkeypatch.setenv("OSAC_QUARANTINE", "off")  # turned off on purpose (flake detection): nothing to say
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert module.apply([_Item("a")], listing) == []
 
 
 def test_an_xfail_test_also_hides_fixture_errors_which_the_docs_say(tmp_path: Path) -> None:

@@ -398,7 +398,7 @@ unit-tests-e2e-policy:
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-vendor-csi-tls-render.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/operator/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:
   - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The conformance suite's own unit tests (tests/conformance/unit/**). They import the shared E2E core and networking
@@ -406,6 +406,11 @@ unit-tests-caas-integration:
 # the container allowlist decide what goes into the suite image, so they are included as well.
 unit-tests-conformance:
   - '{tests/conformance/**,tests/e2e/core/**,tests/e2e/networking/**,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
+# The umbrella release publisher turns the packaged chart into release notes,
+# umbrella-dependencies.json, and the durable images.txt asset. Its tests mock
+# the GitHub CLI, so they need no release credentials or network.
+unit-tests-release-scripts:
+  - '{.github/scripts/umbrella_release.py,.github/scripts/test_umbrella_release.py,.github/workflows/osac-build-and-publish.yaml,.github/workflows/tests.yml,.github/ci-tests.yml}'
 
 # The CaaS Kind suite builds the platform and simulator images, installs the
 # dev infrastructure and AWX, and runs the API-led cluster scenarios.
@@ -438,7 +443,7 @@ integration-tests-machine-client-realm-auth:
   - '!**/docs/**'
   - '!**/LICENSE'
 integration-tests-osac-operator:
-  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-bare-metal-fulfillment-operator:
   - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:

@@ -37,6 +37,12 @@ global:
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
   eventTopicPrefix: "osac.events."
+  # Prefix fulfillment prepends to a tenant name for lifecycle notification
+  # CloudEvent topics (osac.notifications.acme by default). The fulfillment
+  # KafkaUser ACLs for notification produce use the same value. Include the
+  # trailing dot. Only empty or osac.notifications. until the consumer accepts
+  # a custom prefix (discovery is hard-coded to osac.notifications.).
+  notificationTopicPrefix: "osac.notifications."
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically
@@ -183,7 +189,7 @@ operator:
   image:
     repository: ghcr.io/osac-project/osac-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
     limits:
@@ -233,6 +239,11 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  vendorCSI:
+    tls:
+      caBundle:
+        configMap: ""
+        key: service-ca.crt
   configSecret:
     name: "osac-config"
     optional: true
@@ -308,7 +319,7 @@ service:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
       tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-      pullPolicy: Always
+      pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
       tag: v1.33.0
@@ -552,7 +563,7 @@ bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
     limits:

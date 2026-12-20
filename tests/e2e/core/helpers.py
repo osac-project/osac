@@ -780,7 +780,7 @@ def assert_cluster_order_deleting_event(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
+def wait_for_cluster_ready(*, k8s: K8sClient, name: str, retries: int = 480) -> None:
     # Must stay safely above osac-aap's own wait_for_clusteroperators_retries
     # budget (60 min) plus earlier steps in the same AAP job (create hosted
     # cluster, retrieve kubeconfig, etc.), or this times out first with a
@@ -795,7 +795,7 @@ def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
         poll_until(
             fn=_check,
             until=lambda v: v == "Ready",
-            retries=480,
+            retries=retries,
             delay=15,
             description=f"{name} ClusterOrder Ready",
             retry_on_error=True,
@@ -1020,7 +1020,7 @@ def _condition_status(resource: dict[str, Any], condition_type: str) -> str:
     return ""
 
 
-def _condition(resource: dict[str, Any], condition_type: str) -> dict[str, Any]:
+def condition(resource: dict[str, Any], condition_type: str) -> dict[str, Any]:
     """The condition of one type, or an empty dict when it is not carried."""
     conditions = resource.get("status", {}).get("conditions", [])
     return next((condition for condition in conditions if condition.get("type") == condition_type), {})
@@ -1038,8 +1038,8 @@ def _one_line(text: str, limit: int = 300) -> str:
 
 def _condition_detail(resource: dict[str, Any], condition_type: str) -> str:
     """The reason and message a condition carries, which say why it is not met."""
-    condition = _condition(resource, condition_type)
-    parts = (condition.get("reason") or "", condition.get("message") or "")
+    condition_item = condition(resource, condition_type)
+    parts = (condition_item.get("reason") or "", condition_item.get("message") or "")
     return _one_line(": ".join(part for part in parts if part))
 
 

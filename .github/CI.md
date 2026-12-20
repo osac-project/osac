@@ -6,7 +6,7 @@ Three checks must pass before a pull request merges, and one approval must be on
 |---|---|---|
 | `CI` | Everything cheap: linters, unit and integration tests, builds, chart checks, generated-code checks. Only the parts your change touches run. | `workflows/ci.yml` |
 | `E2E` | The full-install end-to-end suites on a real cluster, about 100 minutes. | `workflows/e2e-pr.yml`, `workflows/e2e-queue.yml` |
-| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. | `workflows/jira-reference.yml` |
+| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. Against a `release-X.Y` branch it starts with `[release-X.Y] ` first; against any other branch it has no such prefix. | `workflows/jira-reference.yml` |
 
 The approval is a normal GitHub review from someone with write access (and from a code owner when you touch a path
 that has one in `CODEOWNERS`: the CI definition under `.github/`, and any folder a team has claimed). A new commit drops it; a clean rebase or "Update branch" keeps it. The approval is also
@@ -53,13 +53,16 @@ dependency review) do not stop an entry. When every suite passed, `result` write
 GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
 When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
 workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
-result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead is
-reported in the job summary (`queue-conflict: report`, today) or, with `remove`, the pull request is taken out of the queue,
-its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and the `Merge queue`
-row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns on again once the
-new commit is approved. A conflict with the base branch alone is GitHub's to report, and an entry ahead that does not merge
-on its own is not blamed. The report is in the job summary of the `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other
-run of the workflow) so the summary can be read.
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead
+takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
+the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
+the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
+on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
+conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
+`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
+`E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
+summary can be read.
 
 ## Optional: full regression tests on a pull request
 
@@ -198,7 +201,9 @@ request in osac-test-infra runs no E2E suite.
   plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
   an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
   keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
-  (a file or an https URL) replaces the source, for a trial.
+  (a file or an https URL) replaces the source, for a trial. The E2E hook also needs `.github/scripts/quarantine_gate.py`:
+  a run that has only a copy of `tests/` (the workflows of osac-test-infra overlay `tests/` onto their checkout) must bring
+  that script along, and without it a warning says that nothing is quarantined.
 
 - **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
   suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`
@@ -218,6 +223,54 @@ request in osac-test-infra runs no E2E suite.
 - **Flake detection ignores the list** (`OSAC_QUARANTINE=off`), so its report keeps showing the quarantined test and tells when
   it is stable again. A quarantined test that is renamed no longer matches and fails again: change the entry with the rename.
 - **Remove the entry when the test is fixed.** The job summary shows the age of each entry.
+
+## Operator integration Kind node image
+
+The operator integration step in [`workflows/tests.yml`](workflows/tests.yml) pulls its Kind node image from the
+public `quay.io/osac-project/kind-node` repository. When bumping Kind, coordinate the mirror update with an authorized
+maintainer for that repository. Use the dedicated Quay publishing robot `osac-project+kind-mirror` for the copy.
+CI pulls anonymously.
+
+Take the default node image **index digest** from the [upstream Kind release notes](https://github.com/kubernetes-sigs/kind/releases)
+for the Kind version being installed. The Docker Hub tag can move independently of the release. Keep previous tags and
+their pinned images available while older commits and merge queue runs can still use them. If a destination tag already
+exists, reuse it only if the digest matches. Choose an unused tag for a different digest.
+
+The example uses the [Kind v0.31.0 default image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+Run the copy with authorized write access after checking the destination tag. `--all` copies the index and all its
+platform images. `--preserve-digests` makes the copy fail if the registry or client would change a digest.
+
+```bash
+tag=v1.35.0
+digest=sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+mirror=quay.io/osac-project/kind-node
+skopeo copy --all --preserve-digests --src-no-creds \
+  "docker://docker.io/kindest/node@$digest" "docker://$mirror:$tag"
+```
+
+In the same shell, use Skopeo's anonymous mode to verify that the raw index fetched by digest and by tag has the
+expected hash. Skopeo's `docker://` transport rejects a reference containing both a tag and a digest. Check the
+exact tag-and-digest reference in the Docker CI run described below.
+
+```bash
+(
+  set -euo pipefail
+  check_dir=$(mktemp -d)
+  trap 'rm -rf -- "$check_dir"' EXIT
+  for ref in "$mirror@$digest" "$mirror:$tag"; do
+    skopeo inspect --no-creds --raw "docker://$ref" > "$check_dir/index.json"
+    printf '%s  %s\n' "${digest#sha256:}" "$check_dir/index.json" | sha256sum --check
+  done
+  jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] |
+    index("linux/amd64") != null and index("linux/arm64") != null' "$check_dir/index.json"
+)
+```
+
+Update the operator step's `KIND_NODE_IMAGE` tag and digest together. On a clean Docker runner with an empty image
+cache and no registry credentials, verify that `docker pull --platform linux/amd64 "$mirror:$tag@$digest"` succeeds.
+Run the operator integration job on the candidate commit. Confirm `install-infra PLATFORM=kind PROFILE=dev NS=osac`
+creates a Ready Kind control-plane node using the pinned image and the `SUITE=operator` step passes. When the change
+enters the merge queue, confirm the operator integration job passes there on the merge commit as well.
 
 ## What you see on a pull request
 

@@ -669,7 +669,7 @@ _osac_ui_source_from_manifest() {
 # rationale as build_slack_charts_published_summary's table: unfenced,
 # Slack reflows the plain-text list into a proportional font and long
 # image refs wrap awkwardly. This is the one place a nightly's exact,
-# already-promoted image tags show up without downloading the run
+# digest-pinned image references show up without downloading the run
 # artifact -- the Slack message a nightly success already sends to
 # everyone, rather than something you have to know to go look for.
 build_slack_images_published_summary() {

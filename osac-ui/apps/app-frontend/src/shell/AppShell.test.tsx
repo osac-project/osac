@@ -6,8 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PluginDescriptorsContext } from '@osac/extensions';
 import type { PluginDescriptor } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
-import { AddOnOperatorSchema } from '@osac/types/private';
+import {
+  AddOnOperatorSchema,
+  BillingProviderState,
+  BillingProviderStatusSchema,
+} from '@osac/types/private';
 import type { UserRole } from '@osac/ui-components/shellTypes';
+import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 vi.mock('./StorageRoutes', () => ({
@@ -52,6 +57,7 @@ const renderAppShell = (
   role: UserRole = 'admin',
   enabledServices: ServiceTier[] = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
   descriptors: PluginDescriptor[] = [],
+  transportOverrides?: MockTransportOverrides,
 ) =>
   renderWithProviders(
     <TestPluginDescriptors descriptors={descriptors}>
@@ -66,6 +72,7 @@ const renderAppShell = (
         privateInstanceTypes: [],
         privateBaremetalInstanceTypes: [],
       },
+      transportOverrides,
       routerEntries: [entry],
       session: { role, tenantId: 'tenant-1' },
     },
@@ -96,6 +103,28 @@ const pluginDescriptor: PluginDescriptor = {
     },
   ],
 };
+
+const stubFundedSpendStatus = () =>
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          scope: 'SPEND_STATUS_SCOPE_TENANT',
+          tenant: 'tenant-1',
+          funding_mode: 'SPEND_FUNDING_MODE_PREPAID_WALLET',
+          balance: { amount: '18.40', currency: 'USD' },
+          state: 'SPEND_STATE_FUNDED',
+          provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ),
+  );
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('AppShell', () => {
   afterEach(() => {
@@ -142,6 +171,7 @@ describe('AppShell', () => {
 
     expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
     expect(await screen.findByText('Billing is not configured')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Spend status' })).not.toBeInTheDocument();
   });
 
   it('shows an unauthorized billing page to tenant admins', async () => {
@@ -149,6 +179,85 @@ describe('AppShell', () => {
 
     expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Billing', level: 1 })).not.toBeInTheDocument();
+  });
+
+  it('routes provider admins to the tenants page', async () => {
+    const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+    renderAppShell('/admin/tenants', 'admin', undefined, [], { onTenantList });
+
+    expect(await screen.findByRole('heading', { name: 'Tenants', level: 1 })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(onTenantList).toHaveBeenCalled();
+    });
+  });
+
+  it.each(['tenant-user', 'tenant-admin', 'tenant-idp-manager'] as const)(
+    'shows an unauthorized tenants page to %s without querying tenants',
+    async (role) => {
+      const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+      renderAppShell('/admin/tenants', role, undefined, [], { onTenantList });
+
+      expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Tenants' })).not.toBeInTheDocument();
+      expect(onTenantList).not.toHaveBeenCalled();
+    },
+  );
+
+  it('guards tenant subroutes for non-admin roles', async () => {
+    const onTenantList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
+    renderAppShell('/admin/tenants/create', 'tenant-user', undefined, [], { onTenantList });
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Register tenant' })).not.toBeInTheDocument();
+    expect(onTenantList).not.toHaveBeenCalled();
+  });
+
+  it('shows the spend status panel on the admin billing page only when billing is configured', async () => {
+    renderAppShell('/admin/billing', 'admin', undefined, [], {
+      onBillingProviderStatusGet: () => ({
+        object: create(BillingProviderStatusSchema, {
+          state: BillingProviderState.AVAILABLE,
+          providerKey: 'm360',
+        }),
+      }),
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Spend status' })).toBeInTheDocument();
+    expect(screen.getByText('Spend status is read live from M360')).toBeInTheDocument();
+  });
+
+  it('routes tenant admins to their own spend status page', async () => {
+    stubFundedSpendStatus();
+    renderAppShell('/tenant/spend-status', 'tenant-admin');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Spend status', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('article', { name: 'Spend status' })).toBeInTheDocument();
+    expect(await screen.findByText('Funded')).toBeInTheDocument();
+    expect(screen.getByText('18.40 USD')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Unauthorized' })).not.toBeInTheDocument();
+  });
+
+  it('does not register the spend status route for tenant users — falls through to default', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    renderAppShell('/tenant/spend-status', 'tenant-user');
+
+    expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Spend status', level: 1 }),
+    ).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not register the spend status route for admins — falls through to default', async () => {
+    renderAppShell('/tenant/spend-status', 'admin');
+
+    expect(await screen.findByRole('heading', { name: 'Tenants' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Spend status', level: 1 }),
+    ).not.toBeInTheDocument();
   });
 
   it('renders the storage route through the admin shell', async () => {

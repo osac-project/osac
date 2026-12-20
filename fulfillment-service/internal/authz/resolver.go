@@ -16,7 +16,6 @@ package authz
 import (
 	"context"
 	"errors"
-	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -107,10 +106,7 @@ func (r *Resolver) Resolve(ctx context.Context, tenant string, subject Subject) 
 		}
 		expanded, known := roleMethods[binding.RoleID]
 		if !known {
-			expanded, err = ExpandPermissionRules(r.catalog, binding.Rules)
-			if err != nil {
-				return nil, fmt.Errorf("expand Role %q: %w", binding.RoleID, err)
-			}
+			expanded = ExpandKnownPermissionRules(r.catalog, binding.Rules)
 			roleMethods[binding.RoleID] = expanded
 		}
 		for _, method := range expanded {
@@ -138,4 +134,18 @@ func ExpandPermissionRules(permissionCatalog *catalog.Catalog, rules []*privatev
 		}
 	}
 	return slices.Sorted(maps.Keys(methods)), nil
+}
+
+// ExpandKnownPermissionRules resolves stored rules the way ExpandPermissionRules does, except that
+// a rule naming a service or method this binary's catalog does not know grants nothing instead of
+// failing: stored rules may come from a newer release's migration, and an unknown name can never
+// match an incoming method. Read paths use this; write paths validate strictly.
+func ExpandKnownPermissionRules(permissionCatalog *catalog.Catalog, rules []*privatev1.PermissionRule) []string {
+	methods := make(map[string]struct{})
+	for _, rule := range rules {
+		for _, method := range permissionCatalog.ExpandKnown(rule.GetService(), rule.GetMethods()) {
+			methods[method] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(methods))
 }

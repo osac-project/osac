@@ -660,6 +660,20 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(status.Convert(err).Message()).To(ContainSubstring("only platform administrators may delegate"))
 	})
 
+	// The grant migration gives the spend status read to the tenant-admin built-in Role, and the
+	// cloud-provider-reader Role reaches it through its seeded osac.public.* wildcard. Both are database-role
+	// decisions, so pin them here as known behavior: spend status is financial data and no other built-in tenant
+	// Role may read it.
+	It("grants the tenant spend status read to tenant admins and the reader wildcard only", func() {
+		spendStatusGet := publicv1.SpendStatuses_Get_FullMethodName
+		Expect(review(caller("tenant-admin"), spendStatusGet, tenant, "")).To(BeTrue(), "tenant-admin")
+		Expect(review(caller("cloud-provider-reader"), spendStatusGet, auth.SystemTenant, "")).To(BeTrue(),
+			"cloud-provider-reader reaches every public read through the seeded osac.public.* wildcard")
+		for _, role := range []string{"", "tenant-reader", "tenant-idp-manager"} {
+			Expect(review(caller(role), spendStatusGet, tenant, "")).To(BeFalse(), role)
+		}
+	})
+
 	It("scopes tenant-admin Role CRUD and delegation", func() {
 		admin := caller("tenant-admin")
 		roles := publicv1.NewRolesClient(client)

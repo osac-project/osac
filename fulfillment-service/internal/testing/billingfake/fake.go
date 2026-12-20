@@ -20,8 +20,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
@@ -35,10 +38,14 @@ type Scenario struct {
 	Services []ServiceSpec `json:"services"`
 	// Failures scripts a failure per adapter method name, such as "ListAccounts".
 	Failures map[string]Failure `json:"failures"`
+	// SpendStatusUnsupported scripts a provider without wallet reads: the spend-status capability is
+	// absent, and GetSpendStatus fails UNSUPPORTED instead of returning a balance.
+	SpendStatusUnsupported bool `json:"spendStatusUnsupported"`
 }
 
 // AccountSpec scripts one provider account. ExternalID is its correlation value, empty when it has none.
-// BaseCurrency is empty when the scripted provider does not supply one, mimicking M360.
+// BaseCurrency is empty when the scripted provider does not supply one, mimicking M360. Wallet scripts
+// the account's spend status; an account without one has no wallet.
 type AccountSpec struct {
 	ID             string               `json:"id"`
 	Name           string               `json:"name"`
@@ -47,6 +54,32 @@ type AccountSpec struct {
 	RawStatus      string               `json:"rawStatus"`
 	ApprovalStatus string               `json:"approvalStatus"`
 	BaseCurrency   string               `json:"baseCurrency"`
+	Wallet         *WalletSpec          `json:"wallet"`
+}
+
+// WalletSpec scripts one account's wallet. Percentage is the provider-reported remaining percentage,
+// empty when the provider reports none; Ceiling is what the balance is measured against, empty when
+// there is none, exactly as a provider that sends neither field leaves them.
+type WalletSpec struct {
+	ID          string                   `json:"id"`
+	FundingMode billing.SpendFundingMode `json:"fundingMode"`
+	Balance     string                   `json:"balance"`
+	Currency    string                   `json:"currency"`
+	Ceiling     string                   `json:"ceiling"`
+	Percentage  string                   `json:"percentage"`
+	State       billing.SpendState       `json:"state"`
+}
+
+// status maps the scripted wallet to billing.SpendStatus, read at time at.
+func (w *WalletSpec) status(at time.Time) billing.SpendStatus {
+	return billing.SpendStatus{
+		FundingMode:         w.FundingMode,
+		Balance:             billing.SpendAmount{Amount: w.Balance, Currency: w.Currency},
+		Ceiling:             billing.SpendAmount{Amount: w.Ceiling, Currency: w.Currency},
+		RemainingPercentage: w.Percentage,
+		State:               w.State,
+		RetrievedAt:         at,
+	}
 }
 
 // ServiceSpec scripts one provider service. Rates are keyed by the requested currency; two services with the same
@@ -65,8 +98,17 @@ type RateCardSpec struct {
 	Rows     []billing.RateRow `json:"rows"`
 }
 
-// Failure scripts a classified adapter failure. Times is the number of calls that fail before the method starts
-// succeeding; 0 means every call fails.
+// Failure scripts a classified adapter failure. Times is the number of attempts that fail before the method starts
+// succeeding; 0 means every attempt fails.
+//
+// What counts as an attempt depends on the fixture serving the failure:
+//
+//   - The in-process Fake counts adapter calls, so Times: 1 fails the first call and the next call succeeds. The
+//     Fake holds no retry, so a caller sees the failure on that call.
+//   - The HTTP Stub counts requests, so one scripted failure is one HTTP attempt. The M360 client retries a
+//     retryable failure RetryCount times, so Times: 1 is absorbed by that retry and the caller sees a success.
+//     To make a caller observe a retryable failure through the Stub, script at least RetryCount+1 attempts (the
+//     default is 3 retries, so Times: 4), or script a non-retryable reason.
 type Failure struct {
 	Reason    billing.Reason `json:"reason"`
 	Retryable bool           `json:"retryable"`
@@ -74,13 +116,53 @@ type Failure struct {
 	Times     int            `json:"times"`
 }
 
-// Load decodes a JSON scenario fixture, rejecting unknown fields so that a typo cannot silently script nothing.
+// The enum literals a scenario may script. Load rejects any other non-empty literal so a misspelled fixture fails
+// instead of scripting a value the billing types do not define.
+var (
+	knownAccountStates = []billing.AccountState{
+		billing.AccountActive, billing.AccountInactive, billing.AccountUnknown,
+	}
+	knownFundingModes = []billing.SpendFundingMode{
+		billing.FundingModePrepaidWallet, billing.FundingModePostpaidBudget,
+	}
+	knownSpendStates = []billing.SpendState{
+		billing.SpendStateFunded, billing.SpendStateLow, billing.SpendStateDepleted, billing.SpendStateUnknown,
+	}
+)
+
+// validate rejects an enum literal the billing types do not define, naming the account, the field and the bad
+// value. An empty literal means the field is not scripted and is allowed, so a minimal fixture remains valid.
+func (s Scenario) validate() error {
+	for _, account := range s.Accounts {
+		if account.State != "" && !slices.Contains(knownAccountStates, account.State) {
+			return fmt.Errorf("account %q: state %q is not a known account state", account.ID, account.State)
+		}
+		if account.Wallet == nil {
+			continue
+		}
+		if mode := account.Wallet.FundingMode; mode != "" && !slices.Contains(knownFundingModes, mode) {
+			return fmt.Errorf("account %q: wallet fundingMode %q is not a known funding mode", account.ID, mode)
+		}
+		if state := account.Wallet.State; state != "" && !slices.Contains(knownSpendStates, state) {
+			return fmt.Errorf("account %q: wallet state %q is not a known spend state", account.ID, state)
+		}
+	}
+	return nil
+}
+
+// Load decodes a JSON scenario fixture, rejecting unknown fields so that a typo cannot silently script nothing,
+// and unknown enum literals so that a misspelled state cannot silently script one the fake never reports.
 func Load(data []byte) (Scenario, error) {
 	var s Scenario
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	err := decoder.Decode(&s)
-	return s, err
+	if err := decoder.Decode(&s); err != nil {
+		return Scenario{}, err
+	}
+	if err := s.validate(); err != nil {
+		return Scenario{}, err
+	}
+	return s, nil
 }
 
 // Call is one recorded adapter call. Failed is true when the call returned an error and so had no effect.
@@ -106,9 +188,22 @@ var _ billing.Adapter = (*Fake)(nil)
 func New(s Scenario) *Fake {
 	return &Fake{
 		scenario: s,
-		accounts: append([]AccountSpec(nil), s.Accounts...),
+		accounts: CloneAccounts(s.Accounts),
 		failed:   map[string]int{},
 	}
+}
+
+// CloneAccounts copies accounts and their wallets, so a caller changing either after a copy cannot change what a
+// Fake or Stub serves. New and SetScenario use it to take their own copy of the scripted accounts.
+func CloneAccounts(accounts []AccountSpec) []AccountSpec {
+	cloned := slices.Clone(accounts)
+	for i := range cloned {
+		if cloned[i].Wallet != nil {
+			wallet := *cloned[i].Wallet
+			cloned[i].Wallet = &wallet
+		}
+	}
+	return cloned
 }
 
 // Provider is the injection seam: it describes a configured deployment backed by this Fake.
@@ -293,4 +388,34 @@ func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, cur
 // HealthCheck implements billing.Adapter and always succeeds.
 func (f *Fake) HealthCheck(context.Context) error {
 	return f.run("HealthCheck", "", "", func() error { return nil })
+}
+
+// GetSpendStatus implements billing.Adapter over the scripted wallet of the account.
+func (f *Fake) GetSpendStatus(_ context.Context, ref billing.AccountRef) (
+	status billing.SpendStatus, err error) {
+	err = f.run("GetSpendStatus", ref.ID(), "", func() error {
+		if f.scenario.SpendStatusUnsupported {
+			return billing.NewError(billing.ReasonUnsupported, "GetSpendStatus", false, 0)
+		}
+		account, err := f.find(ref.ID())
+		if err != nil {
+			return err
+		}
+		if account.Wallet == nil {
+			return billing.NewError(billing.ReasonNotFound, "GetSpendStatus", false, 404)
+		}
+		status = account.Wallet.status(time.Now().UTC())
+		return nil
+	})
+	return
+}
+
+// Capabilities implements billing.Adapter. Spend status is absent when the scenario scripts a provider
+// without wallet reads.
+func (f *Fake) Capabilities() []billing.Capability {
+	capabilities := []billing.Capability{billing.CapabilityPricing}
+	if !f.scenario.SpendStatusUnsupported {
+		capabilities = append(capabilities, billing.CapabilitySpendStatus)
+	}
+	return capabilities
 }

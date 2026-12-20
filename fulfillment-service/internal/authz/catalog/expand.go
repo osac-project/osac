@@ -62,6 +62,35 @@ func (c *Catalog) Expand(service string, methods []string) ([]string, error) {
 	return slices.Sorted(maps.Keys(granted)), nil
 }
 
+// ExpandKnown resolves a permission rule the way Expand does, except that service and method names
+// this catalog does not know are skipped instead of rejected: they can grant nothing in this
+// binary, so a stored rule that names a service introduced by a newer release degrades to no
+// grant instead of failing every request that carries the role. Write-time validation stays
+// strict through Expand and ValidateRule.
+func (c *Catalog) ExpandKnown(service string, methods []string) []string {
+	services, err := c.matchServices(service)
+	if err != nil {
+		return nil
+	}
+	granted := make(map[string]bool)
+	for _, method := range methods {
+		if method == AllMethodsWildcard {
+			for _, service := range services {
+				for _, fullMethod := range service.allMethods {
+					granted[fullMethod] = true
+				}
+			}
+			continue
+		}
+		for _, service := range services {
+			if fullMethod, ok := service.methods[method]; ok {
+				granted[fullMethod] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(granted))
+}
+
 // matchServices returns the services selected by the service name of a rule.
 func (c *Catalog) matchServices(service string) ([]*Service, error) {
 	switch service {

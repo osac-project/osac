@@ -446,3 +446,9 @@ integration-tests-osac-aap:
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).
 integration-tests-osac-installer-preflight:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+
+# Advisory workflow wiring and the Buf runner.
+advisory-api-csi:
+  - .github/workflows/advisory-buf.yaml
+advisory-buf:
+  - tools/advisory-buf-breaking.sh

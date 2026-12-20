@@ -1349,9 +1349,9 @@ oauthlib==4.0.1 \
     # via
     #   osac-aap (pyproject.toml)
     #   requests-oauthlib
-openstacksdk==4.10.0 \
-    --hash=sha256:5dde9ae3f1e2411a87ff57b2d78da53fac8eae9e5bac8e5870927cb62ddfc033 \
-    --hash=sha256:c75927fb29a9c82d8dd116f16c72093a623d507f9a4aca63f3c26ad8ddf99855
+openstacksdk==4.27.0 \
+    --hash=sha256:63329056b1e2826895bb1fc652a1dae0aabbb57c41fbab824e29c90683f2a406 \
+    --hash=sha256:b21cba1bd7d2981c7b18d7fc7d57b2e74d23ed3a6deea6d31a871336adef3b8d
     # via
     #   esisdk
     #   metalsmith

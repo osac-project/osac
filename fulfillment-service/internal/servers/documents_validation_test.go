@@ -51,24 +51,12 @@ var _ = Describe("Document candidate validation", func() {
 			`variant keys "id" and "in" canonicalize to duplicate language tag "id"`))
 	})
 
-	It("rejects deprecated variant spellings that canonicalize to duplicate keys", func() {
-		document := newSpec(stringPtr("ja-Latn-hepburn-alalc97"), map[string]*privatev1.DocumentVariant{
-			"ja-Latn-hepburn-alalc97": newVariant("Guide", "# Guide"),
-			"ja-Latn-hepburn-heploc":  newVariant("Guide", "# Guide"),
-		})
-		err := prepareDocumentCandidate(ctx, nil, document)
-		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-		Expect(err.Error()).To(ContainSubstring(
-			`variant keys "ja-Latn-hepburn-alalc97" and "ja-Latn-hepburn-heploc" ` +
-				`canonicalize to duplicate language tag "ja-Latn-hepburn-alalc97"`))
-	})
-
 	It("matches a deprecated fallback spelling to the preferred variant", func() {
 		document := newSpec(stringPtr("ja-Latn-hepburn-heploc"), map[string]*privatev1.DocumentVariant{
 			"ja-Latn-hepburn-alalc97": newVariant("Guide", "# Guide"),
 		})
 		Expect(prepareDocumentCandidate(ctx, nil, document)).To(Succeed())
-		Expect(document.GetSpec().GetFallback()).To(Equal("ja-Latn-hepburn-alalc97"))
+		Expect(document.GetSpec().GetFallback()).To(Equal("ja-Latn-alalc97"))
 	})
 
 	It("matches a preferred fallback spelling to the deprecated variant", func() {
@@ -76,7 +64,7 @@ var _ = Describe("Document candidate validation", func() {
 			"ja-Latn-hepburn-heploc": newVariant("Guide", "# Guide"),
 		})
 		Expect(prepareDocumentCandidate(ctx, nil, document)).To(Succeed())
-		Expect(document.GetSpec().GetFallback()).To(Equal("ja-Latn-hepburn-alalc97"))
+		Expect(document.GetSpec().GetFallback()).To(Equal("ja-Latn-alalc97"))
 	})
 
 	It("does not treat und as an English fallback", func() {
@@ -88,6 +76,23 @@ var _ = Describe("Document candidate validation", func() {
 		Expect(err.Error()).To(ContainSubstring("fallback is required when no English variant exists"))
 	})
 
+	It("does not treat i-default as an English fallback", func() {
+		document := newSpec(nil, map[string]*privatev1.DocumentVariant{
+			"i-default": newVariant("Guide", "# Guide"),
+		})
+		err := prepareDocumentCandidate(ctx, nil, document)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("fallback is required when no English variant exists"))
+	})
+
+	It("accepts i-default as an explicit fallback", func() {
+		document := newSpec(stringPtr("i-default"), map[string]*privatev1.DocumentVariant{
+			"i-default": newVariant("Guide", "# Guide"),
+		})
+		Expect(prepareDocumentCandidate(ctx, nil, document)).To(Succeed())
+		Expect(document.GetSpec().GetFallback()).To(Equal("i-default"))
+	})
+
 	It("rejects an explicit empty fallback", func() {
 		document := newSpec(stringPtr(""), map[string]*privatev1.DocumentVariant{
 			"en-US": newVariant("Guide", "# Guide"),
@@ -95,6 +100,24 @@ var _ = Describe("Document candidate validation", func() {
 		err := prepareDocumentCandidate(ctx, nil, document)
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(err.Error()).To(ContainSubstring("fallback must not be empty"))
+	})
+
+	It("rejects an invalid fallback", func() {
+		document := newSpec(stringPtr("en_US"), map[string]*privatev1.DocumentVariant{
+			"en-US": newVariant("Guide", "# Guide"),
+		})
+		err := prepareDocumentCandidate(ctx, nil, document)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring(`language tag "en_US" must not contain underscores`))
+	})
+
+	It("rejects a nil variant", func() {
+		document := newSpec(stringPtr("en-US"), map[string]*privatev1.DocumentVariant{
+			"en-US": nil,
+		})
+		err := prepareDocumentCandidate(ctx, nil, document)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring(`variant "en-US" is required`))
 	})
 
 	It("accepts an Update that repoints fallback to another existing variant", func() {

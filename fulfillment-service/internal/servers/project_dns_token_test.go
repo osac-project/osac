@@ -621,7 +621,7 @@ var _ = Describe("Project DNS token assignment", func() {
 		beginTx := func() *specTx {
 			tx, err := tm.Begin(context.Background())
 			Expect(err).ToNot(HaveOccurred())
-			return trackTx(tx, auth.ContextWithSubject(
+			return trackTx(tx, jwtSubjectContext(
 				database.TxIntoContext(context.Background(), tx),
 				&auth.Subject{User: "test-user"},
 			))

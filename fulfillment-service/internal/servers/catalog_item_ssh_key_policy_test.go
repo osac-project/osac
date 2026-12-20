@@ -55,7 +55,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 			Metadata: privatev1.Metadata_builder{
 				Name: "catalog-protected-key", Tenant: testTenant, Project: auth.SystemProjectName,
 			}.Build(),
-			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 		}.Build()
 		lookupCalled := false
 		resolved, err := resolveSSHKeySecretMetadata(

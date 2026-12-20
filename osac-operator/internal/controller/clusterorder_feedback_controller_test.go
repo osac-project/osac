@@ -1334,6 +1334,34 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		})
 
+		It("should publish WorkerSecurityGroupsUnfiltered with the fixed message", func() {
+			setCRCondition(string(osacv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+				metav1.ConditionTrue, "ProviderPhysicalSecurityGroupNoop", "hub-internal text")
+
+			reconcileOnce()
+			Expect(mockClient.updateCalled).To(BeTrue())
+
+			condition := findRemoteCondition(
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)
+			Expect(condition).NotTo(BeNil())
+			Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(condition.GetReason()).To(Equal("ProviderPhysicalSecurityGroupNoop"))
+			Expect(condition.GetMessage()).To(Equal("The provider does not filter worker-port SecurityGroups."))
+		})
+
+		It("should remove a stale WorkerSecurityGroupsUnfiltered condition when it no longer applies", func() {
+			stale := findClusterCondition(mockClient.getResponse.Object,
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)
+			stale.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_TRUE)
+			stale.SetReason("ProviderPhysicalSecurityGroupNoop")
+			stale.SetMessage("The provider does not filter worker-port SecurityGroups.")
+
+			reconcileOnce()
+			Expect(mockClient.updateCalled).To(BeTrue())
+			Expect(findRemoteCondition(
+				privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)).To(BeNil())
+		})
+
 		It("should take PROGRESSING status from Progressing and forward its sub-stage reason to proto", func() {
 			// The resource controller sets Accepted=True and Progressing with a sub-stage
 			// reason. PROGRESSING's status comes from Progressing (the installation-status
@@ -1735,6 +1763,8 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			string(osacv1alpha1.ClusterOrderConditionFulfillmentTrustReady),
 			string(osacv1alpha1.ClusterOrderConditionManagementPublicationReady),
 			string(osacv1alpha1.ClusterOrderConditionEndpointsReady),
+			string(osacv1alpha1.ClusterOrderConditionClusterTeardownReady),
+			string(osacv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
 			osacv1alpha1.ConditionProgressing,
 			osacv1alpha1.ConditionDeleting,
 		}

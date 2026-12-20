@@ -4,18 +4,16 @@ on:
   push:
     branches: [main]
     paths:
-      - "presentations/**"
-      - "tools/generate-site-index.py"
       - ".github/workflows/publish-site.yml"
       - "fulfillment-service/**"
       - "proto/**"
   workflow_dispatch:
 
 concurrency:
-  group: pr-dashboard-pages
+  group: osac-pages
   cancel-in-progress: false
 
-permissions: {}
+permissions: {} # Least-privilege default; deploy-site declares its own Pages permissions.
 
 jobs:
   deploy-site:
@@ -32,7 +30,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # --- OpenAPI generation (merged from publish-openapi.yaml) ---
       - uses: ./.github/actions/setup-go
         with:
           working-directory: fulfillment-service
@@ -48,37 +45,11 @@ jobs:
         run: |
           go build ./cmd/osac-dev
           ./osac-dev generate openapi --project-dir . --output-dir pages/openapi
-      # --- End OpenAPI generation ---
-
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.13"
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "22"
-
-      - name: Install presentation dependencies
-        run: npm ci --prefix presentations
-
-      - name: Build presentations
-        run: |
-          presentations/node_modules/.bin/marp --html --allow-local-files \
-            --theme-set presentations/themes/redhat.css \
-            --input-dir presentations/ \
-            --output presentations/
 
       - name: Assemble site
         run: |
-          mkdir -p _site/presentations
-          python3 tools/generate-site-index.py presentations _site/index.html --redirects-dir _site
-          cp presentations/*.html _site/presentations/
-          if [ -d presentations/assets ]; then
-            cp -R presentations/assets _site/presentations/
-          fi
-          if [ -d presentations/themes ]; then
-            cp -R presentations/themes _site/presentations/
-          fi
+          mkdir -p _site
+          cp fulfillment-service/pages/index.html _site/index.html
           cp -R fulfillment-service/pages/openapi _site/openapi
           cp fulfillment-service/pages/index.html _site/openapi/index.html
           sed -i 's|openapi/v3/|v3/|g' _site/openapi/index.html

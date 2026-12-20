@@ -80,22 +80,6 @@ Do not disable host security controls to troubleshoot generation.
 
 - Review facts, relative links, heading anchors and code examples against their
   actual consumers. Distinguish documented commands from checks executed.
-- Markdown-only changes do not require live deployments, diagram regeneration
-  or unrelated site-index/presentation checks.
-
-### Publication inputs
-
-Site-index and presentation changes follow
-[pr-dashboard-verify.yml](../.github/workflows/pr-dashboard-verify.yml).
-Its repository-root checks include:
-
-```bash
-python3 tools/test_generate_site_index.py
-```
-
-For presentation or publication-input changes, use the same workflow's render
-and site-index validation steps. These use Python and Node; presentation
-rendering also requires `npm ci --prefix presentations` from the repository
-root. Do not treat an isolated generator invocation as the publication build
-without checking its workflow inputs. PR dashboards live in
-`osac-project/osac-dashboards`.
+- Markdown-only changes do not require live deployments or diagram
+  regeneration. PR dashboards and presentations live in
+  `osac-project/osac-dashboards`.

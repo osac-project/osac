@@ -3,6 +3,7 @@
 // packages/maas/frontend/src/app/utilities/maasGovernanceNavigation.ts
 // upstream commit: 8051fbbea117457b4da4074fb2856b732e6677a4
 // The authorization policy URLs are not ported: the PoC has no routes for them.
+import { parsePath } from 'react-router-dom';
 import type { NotFound } from '../components/LoadError';
 
 export type GovernanceSection = 'subscriptions';
@@ -17,19 +18,19 @@ export const getSubscriptionEditUrl = (name: string, listPath = getSectionUrl('s
 
 export const getSubscriptionCreateUrl = (listPath = getSectionUrl('subscriptions')): string => `${listPath}/create`;
 
-/** A same-origin path from router state's returnTo, or undefined. */
-export const getReturnToFromState = (state: unknown): string | undefined => {
-  if (state == null || typeof state !== 'object' || !('returnTo' in state)) {
-    return undefined;
-  }
-  const { returnTo } = state as { returnTo: unknown };
-  if (typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//')) {
-    return returnTo;
-  }
-  return undefined;
+const getReturnPath = (state: unknown, key: 'returnTo' | 'listReturnTo', allowed: string[]) => {
+  if (state === null || typeof state !== 'object' || !(key in state)) return undefined;
+  const path = (state as Record<typeof key, unknown>)[key];
+  if (typeof path !== 'string') return undefined;
+  const { pathname } = parsePath(path);
+  return pathname && allowed.includes(pathname) ? path : undefined;
 };
 
-export const getBackUrl = (state: unknown, listPath: string): string => getReturnToFromState(state) ?? listPath;
+export const getBackUrl = (state: unknown, listPath: string, detailsPath?: string) =>
+  getReturnPath(state, 'returnTo', detailsPath ? [listPath, detailsPath] : [listPath]) ?? listPath;
+
+export const getListBackUrl = (state: unknown, listPath: string) =>
+  getReturnPath(state, 'listReturnTo', [listPath]) ?? getBackUrl(state, listPath);
 
 /** What a subscription page says when there is no such subscription; the way back is `listPath`. */
 export const subscriptionNotFound = (name: string, listPath: string): NotFound => ({

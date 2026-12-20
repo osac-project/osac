@@ -26,6 +26,7 @@ import (
 	"github.com/ai-grid-cloud/ai-grid-provider-console/bff/internal/backend/backendtest"
 	"github.com/ai-grid-cloud/ai-grid-provider-console/bff/internal/config"
 	"github.com/ai-grid-cloud/ai-grid-provider-console/bff/internal/hub"
+	"github.com/ai-grid-cloud/ai-grid-provider-console/bff/internal/identity"
 )
 
 func testConfig(t *testing.T) config.Config {
@@ -325,14 +326,67 @@ func TestConfigEndpoint(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
 	cfg.GridEndpoint = "https://grid.example.com"
+	cfg.APIRouting = `{"models":"provider","writesPaused":["models"]}`
 	var out ConsoleConfig
-	decodeData(t, serve(newTestApp(t, cfg, nil), asUser(http.MethodGet, "/api/v1/config")), &out)
-	if out.GridEndpoint != cfg.GridEndpoint || out.Version != Version {
+	rec := serve(newTestApp(t, cfg, nil), asUser(http.MethodGet, "/api/v1/config"))
+	decodeData(t, rec, &out)
+	if out.GridEndpoint != cfg.GridEndpoint || out.Version != Version || out.APIRouting != "" {
 		t.Fatalf("config = %+v", out)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 	// Without MODEL_HARDWARE, the wizard gets the built-in hardware list.
 	if !reflect.DeepEqual(out.Models.Hardware, config.DefaultModelHardware()) {
 		t.Fatalf("models.hardware = %+v, want the built-in list", out.Models.Hardware)
+	}
+}
+
+func TestProviderRoutingConfigRequiresAdminInBothAuthModes(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	cfg.APIRouting = `{"tenants":"fulfillment","tenantOrganizationIds":{"tenant-private":"organization-private"}}`
+	for _, mode := range []string{"standalone", "OSAC plugin"} {
+		for _, admin := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/admin=%t", mode, admin), func(t *testing.T) {
+				app := newTestAppWithHub(t, cfg, nil, &fakeHub{allowed: admin})
+				handler := app.Handler()
+				if mode == "OSAC plugin" {
+					authenticated := func(next http.Handler) http.Handler {
+						return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							caller := identity.NewPlugin("token", "operator", "", nil, admin)
+							next.ServeHTTP(w, r.WithContext(identity.WithIdentity(r.Context(), caller)))
+						})
+					}
+					handler = app.handler(authenticated, app.requireOSACAdmin, nil)
+				}
+				public := httptest.NewRecorder()
+				handler.ServeHTTP(public, asUser(http.MethodGet, "/api/v1/config"))
+				if public.Code != http.StatusOK || strings.Contains(public.Body.String(), "tenant-private") {
+					t.Fatalf("startup config = %d %s", public.Code, public.Body)
+				}
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					protected := httptest.NewRecorder()
+					handler.ServeHTTP(protected, asUser(method, "/api/v1/provider-config"))
+					if !admin {
+						if protected.Code != http.StatusForbidden || strings.Contains(protected.Body.String(), "tenant-private") {
+							t.Fatalf("%s provider config = %d %s", method, protected.Code, protected.Body)
+						}
+						continue
+					}
+					if protected.Code != http.StatusOK || protected.Header().Get("Cache-Control") != "no-store" {
+						t.Fatalf("%s provider config = %d %s", method, protected.Code, protected.Body)
+					}
+					if method == http.MethodGet {
+						var out ConsoleConfig
+						decodeData(t, protected, &out)
+						if out.APIRouting != cfg.APIRouting {
+							t.Fatalf("provider routing = %q", out.APIRouting)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -1673,6 +1674,81 @@ var _ = Describe("Private external IPs server", func() {
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(err).To(MatchError(ContainSubstring("belongs to tenant")))
+		})
+	})
+
+	Describe("Shared pool allocation with restricted shared visibility", func() {
+		var (
+			restrictedCtx     context.Context
+			restrictedServer  *PrivateExternalIPsServer
+			restrictedPoolDao *dao.GenericDAO[*privatev1.ExternalIPPool]
+		)
+
+		BeforeEach(func() {
+			realTenancy, err := auth.NewDefaultTenancyLogic().
+				SetLogger(logger).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			// The authorization interceptor builds this subject for a persona user whose RoleBindings grant
+			// no shared-tenant write.
+			restrictedCtx = auth.ContextWithSubject(ctx, &auth.Subject{
+				User:                     "restricted-user",
+				Tenants:                  collections.NewSet(testTenant),
+				RestrictSharedVisibility: true,
+			})
+
+			restrictedServer, err = NewPrivateExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(realTenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			restrictedPoolDao, err = dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(realTenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("allocates from a shared ExternalIPPool as a restricted tenant user", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-shared-pool", 100, 4)
+			_, err := restrictedServer.Create(restrictedCtx, privatev1.ExternalIPsCreateRequest_builder{
+				Object: privatev1.ExternalIP_builder{
+					Metadata: privatev1.Metadata_builder{Name: "restricted-shared-pool-eip", Tenant: testTenant}.Build(),
+					Spec:     privatev1.ExternalIPSpec_builder{Pool: privatev1.ExternalIPPoolReference_builder{Id: poolID}.Build()}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			poolResponse, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(poolResponse.GetObject().GetStatus().GetAllocated()).To(Equal(int64(5)))
+			Expect(poolResponse.GetObject().GetStatus().GetAvailable()).To(Equal(int64(95)))
+		})
+
+		It("updates shared pool capacity for automatic allocations as a restricted tenant user", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-auto-pool", 100, 4)
+			err := UpdatePoolCapacity(restrictedCtx, restrictedPoolDao, poolID, 1)
+			Expect(err).ToNot(HaveOccurred())
+
+			poolResponse, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(poolResponse.GetObject().GetStatus().GetAllocated()).To(Equal(int64(5)))
+			Expect(poolResponse.GetObject().GetStatus().GetAvailable()).To(Equal(int64(95)))
+		})
+
+		It("still refuses a direct write of the shared ExternalIPPool", func() {
+			poolID := createReadyExternalIPPool(ctx, "restricted-direct-pool", 100, 4)
+			poolResponse, err := restrictedPoolDao.Get().SetId(poolID).Do(restrictedCtx)
+			Expect(err).ToNot(HaveOccurred())
+			pool := poolResponse.GetObject()
+			pool.GetStatus().SetAllocated(5)
+			pool.GetStatus().SetAvailable(95)
+			_, err = restrictedPoolDao.Update().SetObject(pool).Do(restrictedCtx)
+			var notFound *dao.ErrNotFound
+			Expect(errors.As(err, &notFound)).To(BeTrue())
 		})
 	})
 })

@@ -53,6 +53,10 @@ const (
 	CapabilityEastWestEthernet = "eastWestEthernet"
 	// CapabilitySecurityGroupICMP means the manager's create_security_group accepts icmp rules.
 	CapabilitySecurityGroupICMP = "security_group_icmp"
+	// CapabilitySecurityGroupPhysicalNoop means the Fabric Manager documents a
+	// no-op for physical SecurityGroup creation or attachment binding, so physical
+	// worker traffic is unfiltered.
+	CapabilitySecurityGroupPhysicalNoop = "security_group_physical_noop"
 	// NetworkTypeEVPN is the only network type of this release.
 	NetworkTypeEVPN = "evpn"
 )
@@ -80,7 +84,11 @@ var (
 	ansibleRolePattern = regexp.MustCompile(`^[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+$`)
 
 	validCapabilities = map[ManagerType]map[string]bool{
-		FabricManager:     {CapabilityEastWestEthernet: true, CapabilitySecurityGroupICMP: true},
+		FabricManager: {
+			CapabilityEastWestEthernet:          true,
+			CapabilitySecurityGroupICMP:         true,
+			CapabilitySecurityGroupPhysicalNoop: true,
+		},
 		KubernetesManager: {CapabilitySecurityGroupICMP: true},
 	}
 	validNetworkTypes = map[string]bool{NetworkTypeEVPN: true}
@@ -265,6 +273,12 @@ func (r *Resolution) SecurityGroupICMP() bool {
 		return false
 	}
 	return r.Kubernetes == nil || r.Kubernetes.HasCapability(CapabilitySecurityGroupICMP)
+}
+
+// SecurityGroupPhysicalNoop reports whether the Fabric Manager declares that
+// physical SecurityGroup creation or attachment binding is a no-op.
+func (r *Resolution) SecurityGroupPhysicalNoop() bool {
+	return r.Fabric != nil && r.Fabric.HasCapability(CapabilitySecurityGroupPhysicalNoop)
 }
 
 // Resolve resolves the managers a NetworkClass selects (contract §4.2).

@@ -8,6 +8,7 @@ import { isObject, readRecords, removeRecords, writeRecords } from './sessionRec
 import { notificationsKey } from './storageKeys';
 import {
   type ConsoleNotification,
+  type NotificationLink,
   type NotificationsContextValue,
   type NotifyInput,
   type Toast,
@@ -49,6 +50,14 @@ const isNotification =
     typeof value.read === 'boolean' &&
     variants.has(value.variant as string);
 
+type ActionPath = (action: NotificationLink) => string | undefined;
+
+const actionLinks = (actions: NotificationLink[] | undefined, pathFor: ActionPath | undefined) =>
+  actions?.flatMap((action) => {
+    const to = pathFor ? pathFor(action) : action.to;
+    return to ? [{ title: action.title, to }] : [];
+  });
+
 let counter = 0;
 const newId = () => `${Date.now().toString(36)}-${(counter++).toString(36)}`;
 
@@ -61,18 +70,30 @@ type Props = {
    * and when it changes the previous user's leave the tab.
    */
   owner?: string;
+  actionPath?: ActionPath;
+  storedActionPath?: ActionPath;
   /** For tests. */
   now?: () => number;
 };
 
-export const NotificationsProvider: React.FC<Props> = ({ children, storage, owner, now = Date.now }) => {
+export const NotificationsProvider: React.FC<Props> = ({
+  children,
+  storage,
+  owner,
+  actionPath,
+  storedActionPath,
+  now = Date.now,
+}) => {
   const [notifications, setNotifications] = useState<ConsoleNotification[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   // The user whose list this is. A first user takes on what was raised before it was known; another
   // user replaces the list, and the previous user's stored one is removed.
   const [loadedFor, setLoadedFor] = useState<string>();
   if (owner !== undefined && owner !== loadedFor) {
-    const restored = readRecords(storage, notificationsKey(owner), isNotification(now()));
+    const restored = readRecords(storage, notificationsKey(owner), isNotification(now())).map((entry) => ({
+      ...entry,
+      actions: actionLinks(entry.actions, storedActionPath),
+    }));
     setLoadedFor(owner);
     if (loadedFor === undefined) {
       setNotifications((prev) => [...prev, ...restored.filter((r) => !prev.some((n) => n.id === r.id))]);
@@ -98,12 +119,13 @@ export const NotificationsProvider: React.FC<Props> = ({ children, storage, owne
   const notify = useCallback(
     ({ id: replaces, variant, title, message, actions, read = false, page }: NotifyInput) => {
       const id = replaces ?? newId();
+      const links = actionLinks(actions, actionPath);
       const entry: ConsoleNotification = {
         id,
         variant,
         title,
         ...(message ? { message } : {}),
-        ...(actions?.length ? { actions } : {}),
+        ...(links?.length ? { actions: links } : {}),
         timestamp: now(),
         read,
       };
@@ -122,7 +144,7 @@ export const NotificationsProvider: React.FC<Props> = ({ children, storage, owne
       setToasts((prev) => [...prev.filter((t) => t.id !== id), page ? { id, page } : { id }]);
       return id;
     },
-    [now, storage],
+    [now, storage, actionPath],
   );
   const dismissToast = useCallback((id: string) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
   const markRead = useCallback(

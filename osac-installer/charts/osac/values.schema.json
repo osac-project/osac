@@ -273,6 +273,12 @@
             }
           ]
         },
+        "notificationTopicPrefix": {
+          "type": "string",
+          "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
+          "default": "osac.notifications.",
+          "enum": ["", "osac.notifications."]
+        },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
         }
@@ -811,6 +817,36 @@
           },
           "additionalProperties": false
         },
+        "vendorCSI": {
+          "type": "object",
+          "description": "Trust settings for the hub VAST NFS CSI service",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "CA ConfigMap in the operator namespace. Leave empty to request OpenShift service CA injection.",
+                      "default": ""
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "PEM data key in a supplied CA ConfigMap.",
+                      "minLength": 1,
+                      "default": "service-ca.crt"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
@@ -1054,6 +1090,64 @@
               "default": "-1s"
             }
           }
+        },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
         },
         "certs": {
           "type": "object",

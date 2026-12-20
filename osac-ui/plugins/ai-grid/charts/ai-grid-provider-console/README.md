@@ -77,19 +77,78 @@ Set `console.plugin.enabled` to run the BFF with OSAC authentication. The BFF
 verifies the caller's Keycloak access token and allows access to OSAC admins
 with the `admins` group or the `cloud-provider-admin` realm role. The Service
 exposes the HTTPS listener to the OSAC proxy, and the Route serves the public
-plugin assets under `/plugins/ai-grid-provider-console/`. Plugin mode uses the
-OSAC login session and needs no standalone OpenShift OAuth secret.
+plugin assets under `/plugins/ai-grid-provider-console/`. When
+`console.hubOAuth.url` is also set, the chart adds a sibling Route for
+`/oauth/callback` on the configured callback host. Set the same host in
+`route.host` when using an explicit plugin assets hostname. Register the HTTPS callback URL with
+the hub OAuth client and set `console.hubOAuth.returnDefault` to an
+absolute HTTPS URL on the OSAC UI origin. Use `console.hubOAuth.existingSecret`
+for confidential client credentials. The hub sign-in is requested by
+Monitoring as needed. Provider API authorization continues to use the
+validated OSAC session. The BFF keeps pending OAuth flows and hub tokens
+in memory, so the callback must reach that deployment's single replica.
+
+The BFF caches a hub grant by the verified OSAC account's subject and preferred
+username. Any OSAC session for that account can reuse the grant while it has a
+valid OSAC access token and provider admin access. Logging out of OSAC leaves
+the grant cached for later sessions until the hub rejects it or its cache
+lifetime ends. The cache uses the OAuth token's reported lifetime, capped at
+eight hours, or one hour when the hub omits a positive lifetime. Restarting the
+BFF clears the cache.
+
+When the console runs outside the hub, also set `console.hubOAuth.apiUrl` to
+the hub's reachable HTTPS API endpoint. The BFF verifies the OAuth token
+against this endpoint. For private certificates, set
+`console.hubOAuth.caBundleConfigMapName` to a ConfigMap in the release namespace
+with the PEM CA certificates for the hub API and OAuth endpoints. The chart
+mounts the `ca.crt` key by default. Override it with
+`console.hubOAuth.caBundleKey`. Leaving these settings unset uses the in-cluster
+API URL and CA, with system roots also trusted for hub OAuth.
 
 Set `console.plugin.oidcIssuerUrl` and `console.plugin.oidcClientId` to the values
 used by OSAC UI. For a private issuer CA, configure
-`console.plugin.caBundleConfigMapName` and `console.plugin.caBundleKey`.
+`console.plugin.caBundleConfigMapName` and `console.plugin.caBundleKey` for the
+BFF's token validation. When the backend uses the same private CA for Keycloak
+Admin API calls, also configure [its trust bundle](#trusted-cas).
 
-Monitoring uses `console.perses`. Configure Perses to accept the OSAC user's
-access token and restrict the configured project and global datasources to
-trusted destinations.
+Monitoring uses `console.perses`. With hub OAuth enabled, Perses receives the
+hub access token. Otherwise configure Perses to accept the OSAC user's access
+token. Restrict the configured project and global datasources to trusted
+destinations.
 
 See the [plugin guide](../../README.md) for building the image, registering the
 remote in `ui.plugins`, and configuring the OSAC proxy's TLS trust.
+
+## Remote Perses
+
+A console outside the hub can use a reachable Perses HTTPS endpoint. Set
+`console.perses.url` and `console.perses.project`. If the URL host differs
+from the DNS name on the server's certificate, set `console.perses.serverName`
+to that certificate name. If the console lacks DNS for the URL host, an optional
+`console.hostAliases` entry maps it to the reachable IP inside the console pod.
+
+Keep a ConfigMap in the release namespace with the CA that issued the remote
+Perses certificate. Set `console.perses.caBundleConfigMapName` to that ConfigMap.
+The chart mounts `ca.crt` by default or the key named by
+`console.perses.caBundleKey`. The BFF uses this CA instead of
+`console.perses.caFile`. Without the ConfigMap, the existing `caFile` setting
+still defaults to the local OpenShift service CA. After changing the CA,
+restart the console pod to reload it.
+
+```yaml
+console:
+  hostAliases:
+    - ip: 192.0.2.10
+      hostnames: [perses.example.net]
+  perses:
+    url: https://perses.example.net:18443
+    project: ai-grid
+    serverName: perses.monitoring.svc
+    caBundleConfigMapName: hub-perses-ca
+```
+
+Perses must accept the caller's existing access token. These settings apply in
+standalone and plugin deployments.
 
 ## Images
 

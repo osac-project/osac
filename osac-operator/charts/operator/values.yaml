@@ -82,13 +82,25 @@ csiInstall:
 # VAST uses separate controller processes for block and NFS. When
 # csiInstall.enabled is true and no vast/nfs entry is set, vast/nfs is routed
 # to the csi-backends chart's NFS controller; null turns that default off.
+# The NFS Service requires TLS.
 #   vendorControllers:
 #     vast: vast-csi-controller.osac-csi-backends.svc:50051
 #     "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
 # For non-production LVMS/dev, use the same provider key as the CSI route:
 #   vendorControllers:
 #     lvms: none
+# Pure FlashBlade dials a per-tenant controller whose endpoint is stored in the
+# tenant's hub Secret, so the value is only an enablement marker (like lvms):
+#   vendorControllers:
+#     pure: none
 vendorControllers: {}
+vendorCSI:
+  tls:
+    caBundle:
+      # Empty creates an OpenShift service CA ConfigMap alongside the operator.
+      configMap: ""
+      # Key in a supplied ConfigMap. OpenShift injection uses service-ca.crt.
+      key: service-ca.crt
 
 configSecret:
   name: "osac-config"

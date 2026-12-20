@@ -114,8 +114,16 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 
 	// Start by adding the shared tenant and the tenants from the subject. Tenants from the subject are visible even
 	// when the user has no project memberships in them; memberships only grant additional projects.
+	//
+	// A restricted subject loses the shared tenant only while the data access layer looks up the target of a
+	// direct mutation, which is what prevents user-directed writes to shared objects. Everything else keeps
+	// ordinary shared visibility, including server-side bookkeeping on a reference the request already validated
+	// (ContextForValidatedReference), such as ExternalIPPool capacity during an allocation: the server, not the
+	// requester, authors that write.
 	builder := NewVisibility().SetSystemProjectsHidden(hideSystemProjects)
-	if !subject.RestrictSharedVisibility || ctx.Value(mutationTargetContextKey) != true {
+	if !subject.RestrictSharedVisibility ||
+		ctx.Value(mutationTargetContextKey) != true ||
+		ctx.Value(validatedReferenceContextKey) == true {
 		builder.AddVisibleTenant(SharedTenant)
 	}
 	builder.AddVisibleTenants(subject.Tenants.Inclusions()...)

@@ -112,9 +112,9 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 		return agent
 	}
 	workers := []v1alpha1.WorkerStatus{
-		{Name: "w-0", Kind: workerKindBMI, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "w-0", ID: "bmi-0"}, Phase: workerPhaseWaitingForAgent},
-		{Name: "w-1", Kind: workerKindBMI, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "w-1", ID: "bmi-1"}, Phase: workerPhaseWaitingForAgent},
-		{Name: "w-2", Kind: workerKindBMI, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "w-2", ID: "bmi-2"}, Phase: workerPhaseBinding},
+		{Name: "w-0", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-0", ID: "bmi-0"}, Phase: workerPhaseWaitingForAgent},
+		{Name: "w-1", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-1", ID: "bmi-1"}, Phase: workerPhaseWaitingForAgent},
+		{Name: "w-2", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-2", ID: "bmi-2"}, Phase: workerPhaseBinding},
 	}
 	// bmi-1 reports two NICs — correlation must match against any of them.
 	hostMACs := map[string][]string{
@@ -236,8 +236,8 @@ var _ = Describe("Agent Installed phase projection", func() {
 		func(conditionStatus string, debugInstalled bool, wantPhase string) {
 			workers := []v1alpha1.WorkerStatus{{
 				Name:              "w-0",
-				Kind:              workerKindBMI,
-				BareMetalInstance: v1alpha1.BareMetalInstanceReference{ID: "bmi-0"},
+				Kind:              v1alpha1.WorkerKindBareMetalInstance,
+				Instance:          v1alpha1.WorkerInstanceReference{ID: "bmi-0"},
 				Phase:             workerPhaseBinding,
 				CreationTimestamp: metav1.Now(),
 			}}
@@ -509,20 +509,20 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: clusterOrderName, Namespace: namespace},
 			Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{
 				{
-					NodeSet:           "compute",
-					InstanceType:      "bm-compute",
-					Name:              "ci-worker-bm",
-					Kind:              workerKindBMI,
-					BareMetalInstance: v1alpha1.BareMetalInstanceReference{ID: "bmi-compute"},
-					Phase:             workerPhaseWaitingForAgent,
+					NodeSet:      "compute",
+					InstanceType: "bm-compute",
+					Name:         "ci-worker-bm",
+					Kind:         v1alpha1.WorkerKindBareMetalInstance,
+					Instance:     v1alpha1.WorkerInstanceReference{ID: "bmi-compute"},
+					Phase:        workerPhaseWaitingForAgent,
 				},
 				{
-					NodeSet:           "gpu",
-					InstanceType:      "bm-gpu",
-					Name:              "ci-worker-bm-gpu",
-					Kind:              workerKindBMI,
-					BareMetalInstance: v1alpha1.BareMetalInstanceReference{ID: "bmi-gpu"},
-					Phase:             workerPhaseWaitingForAgent,
+					NodeSet:      "gpu",
+					InstanceType: "bm-gpu",
+					Name:         "ci-worker-bm-gpu",
+					Kind:         v1alpha1.WorkerKindBareMetalInstance,
+					Instance:     v1alpha1.WorkerInstanceReference{ID: "bmi-gpu"},
+					Phase:        workerPhaseWaitingForAgent,
 				},
 			}},
 		}

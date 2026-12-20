@@ -7,7 +7,12 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core';
 import { useCatalogPages } from '../catalogPages';
 import { PageStateSection } from '../../components/states/PageStateSection';
-import { getBackUrl, getSubscriptionViewUrl, subscriptionNotFound } from '../../utilities/maasGovernanceNavigation';
+import {
+  getBackUrl,
+  getListBackUrl,
+  getSubscriptionViewUrl,
+  subscriptionNotFound,
+} from '../../utilities/maasGovernanceNavigation';
 import type { SubscriptionsGetResponse } from '../../gen/ai_grid/v1/subscriptions_service_pb';
 import { CreateSubscriptionForm } from './createSubscription/CreateSubscriptionForm';
 import { displayNameOf } from '../models/modelView';
@@ -18,7 +23,10 @@ export const EditSubscriptionPage: React.FC = () => {
   const { subscriptionsPath } = useCatalogPages();
   const { id = '' } = useParams<{ id: string }>();
   const { state } = useLocation();
-  const returnTo = getBackUrl(state, subscriptionsPath);
+  const detailsPath = getSubscriptionViewUrl(id, subscriptionsPath);
+  const returnTo = getBackUrl(state, subscriptionsPath, detailsPath);
+  const listReturnTo = getListBackUrl(state, subscriptionsPath);
+  const detailsState = { returnTo: listReturnTo };
   const { data: loadedInfo, loaded: infoLoaded, error: infoError, refresh: reloadInfo } = useSubscription(id);
   // The first answer stays the form's: Save sends its version with lock, and the fields the form
   // doesn't edit as they were then, so a later answer (a refetch on window focus) mustn't replace
@@ -45,9 +53,13 @@ export const EditSubscriptionPage: React.FC = () => {
       }
       breadcrumb={
         <Breadcrumb>
-          <BreadcrumbItem render={() => <Link to={returnTo}>Subscriptions</Link>} />
+          <BreadcrumbItem render={() => <Link to={listReturnTo}>Subscriptions</Link>} />
           <BreadcrumbItem
-            render={() => <Link to={getSubscriptionViewUrl(id, subscriptionsPath)}>{displayName}</Link>}
+            render={() => (
+              <Link to={detailsPath} state={detailsState}>
+                {displayName}
+              </Link>
+            )}
           />
           <BreadcrumbItem isActive>Edit</BreadcrumbItem>
         </Breadcrumb>
@@ -64,7 +76,14 @@ export const EditSubscriptionPage: React.FC = () => {
         void reloadModels();
       }}
     >
-      {info && <CreateSubscriptionForm models={models} subscriptionInfo={info} returnTo={returnTo} />}
+      {info && (
+        <CreateSubscriptionForm
+          models={models}
+          subscriptionInfo={info}
+          returnTo={returnTo}
+          returnState={detailsState}
+        />
+      )}
     </PageStateSection>
   );
 };

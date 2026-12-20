@@ -92,6 +92,33 @@ console:
     # Optional ConfigMap containing the CA certificate for a private Keycloak issuer.
     caBundleConfigMapName: ""
     caBundleKey: ca.crt
+    # Runtime API sources and paused resource groups for the OSAC plugin.
+    apiRouting: {}
+  # Pod-local hostname mappings, for example to a remote Perses load balancer.
+  hostAliases: []
+  # Hub OpenShift OAuth when this console runs as an OSAC UI plugin (OSAC-8173). The BFF
+  # exchanges the OSAC Keycloak session for a hub token used for Perses. After token
+  # exchange it confirms identity via HUB_API_URL users/~ (OpenShift has no OAuth userinfo).
+  # Empty url disables it. OAuthClient redirect URIs must include redirectUrl (.../oauth/callback).
+  # See ai-grid-cluster-gitops scripts/osac-single-login for federation + secret handoff.
+  hubOAuth:
+    url: ""  # e.g. https://oauth-openshift.apps.<hub>
+    # Hub API used to verify the OAuth token. Empty uses the in-cluster API URL.
+    apiUrl: ""  # e.g. https://api.<hub>:6443
+    # Optional ConfigMap with PEM certificates for the hub API and OAuth endpoints.
+    # Empty uses the in-cluster API CA alongside system roots.
+    caBundleConfigMapName: ""
+    caBundleKey: ca.crt
+    clientId: ""  # typically ai-grid-proxy
+    existingSecret: ""  # Secret with key existingSecretKey (default clientSecret)
+    existingSecretKey: clientSecret
+    idp: osac
+    # Public BFF callback, e.g. https://ai-grid-provider-console-<ns>.apps.../oauth/callback.
+    # With console.plugin.enabled the chart adds Route …-oauth on route.host (path /oauth/callback) for this URL.
+    redirectUrl: ""
+    # Required with url: absolute OSAC plugin URL after hub login (https://<osac-ui>/…).
+    # Post-callback redirects are limited to this URL's host (open-redirect guard).
+    returnDefault: ""
   # The Monitoring page's Perses (docs/bff.md, "The Perses relay"): its dashboard-*-admin
   # dashboards are the page's tabs. Empty url: Monitoring says it is not set up and names these.
   perses:
@@ -108,9 +135,15 @@ console:
     # PersesGlobalDatasources, and the global datasources must point only at the hub's own Thanos
     # and Loki.
     project: ""
+    # Expected TLS server name when the URL host differs (port-forward / hostAlias). Empty: URL host.
+    serverName: ""
+    # ConfigMap with the hub service CA (preferred over caFile when the console is not on the hub).
+    # Mounted at /etc/ai-grid/hub-perses-ca/<caBundleKey>; sets PERSES_CA_FILE to that path.
+    caBundleConfigMapName: ""
+    caBundleKey: ca.crt
     # The CA that verifies the server's certificate. The default is OpenShift's service CA, which
     # every pod gets next to its ServiceAccount token and which issues the Cluster Observability
-    # Operator's Perses certificate. Empty: the system roots.
+    # Operator's Perses certificate. Empty: the system roots. Ignored when caBundleConfigMapName is set.
     caFile: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
   # The Deploy model wizard (README.md, "Model hardware").
   models:

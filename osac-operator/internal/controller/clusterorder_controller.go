@@ -215,6 +215,12 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	oldstatus := instance.Status.DeepCopy()
 
+	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
+		if err := r.syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance); err != nil {
+			return ctrl.Result{}, fmt.Errorf("sync WorkerSecurityGroupsUnfiltered condition: %w", err)
+		}
+	}
+
 	var res ctrl.Result
 	var clusterLookup *fulfillmentClusterLookup
 	reconcileAutomaticAttachments := false
@@ -363,6 +369,13 @@ type statusTransition struct {
 	newStatus v1alpha1.ClusterOrderStatus
 }
 
+// clusterOrderConditionsRemovableWhenAbsent are ClusterOrder conditions the
+// controller owns and may drop. Their absence in the computed status deletes
+// them from the persisted status, rather than leaving the last-known value.
+var clusterOrderConditionsRemovableWhenAbsent = []string{
+	string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+}
+
 // setClusterOrderPhase records the phase and, when it changes, the time of the change, so
 // metering can bill the state transition from the moment it happened rather than from when
 // feedback noticed it. The time is stamped once per phase change and kept while the phase is
@@ -415,6 +428,13 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		latest.Status.IngressDNSBaseDomain = computed.IngressDNSBaseDomain
 		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
+		for _, conditionType := range clusterOrderConditionsRemovableWhenAbsent {
+			// A condition this controller may remove must also disappear from the
+			// persisted status; merging computed conditions only ever sets them.
+			if apimeta.FindStatusCondition(computed.Conditions, conditionType) == nil {
+				apimeta.RemoveStatusCondition(&latest.Status.Conditions, conditionType)
+			}
+		}
 		for _, c := range computed.Conditions {
 			if c.Type == v1alpha1.ConditionFulfillmentServiceUnavailable {
 				// This condition is owned by the worker reconciler. Preserve the
@@ -515,6 +535,11 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		Watches(
 			&v1alpha1.Subnet{},
 			handler.EnqueueRequestsFromMapFunc(r.mapSubnetToCluster),
+			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
+		).
+		Watches(
+			&v1alpha1.NetworkClass{},
+			handler.EnqueueRequestsFromMapFunc(r.mapNetworkClassToClusters),
 			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
 		).
 		Watches(
@@ -623,6 +648,25 @@ func (r *ClusterOrderReconciler) mapSubnetToCluster(ctx context.Context, obj cli
 		if ref == subnetID || ref == subnet.Name {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)})
 		}
+	}
+	return requests
+}
+
+// mapNetworkClassToClusters enqueues the namespace's ClusterOrders when the
+// deployment's NetworkClass changes, because WorkerSecurityGroupsUnfiltered is
+// derived from its status.
+func (r *ClusterOrderReconciler) mapNetworkClassToClusters(ctx context.Context, obj client.Object) []reconcile.Request {
+	if _, ok := obj.(*v1alpha1.NetworkClass); !ok || obj.GetNamespace() != r.NetworkingNamespace {
+		return nil
+	}
+	orders := &v1alpha1.ClusterOrderList{}
+	if err := r.List(ctx, orders, client.InNamespace(r.ClusterOrderNamespace)); err != nil {
+		ctrllog.FromContext(ctx).Error(err, "failed to map NetworkClass to ClusterOrders")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(orders.Items))
+	for i := range orders.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&orders.Items[i])})
 	}
 	return requests
 }
@@ -1447,8 +1491,22 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
+	if usesCaaSEndpointLifecycle && apimeta.FindStatusCondition(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) == nil {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionFalse, "Waiting for endpoint cleanup", "CleanupPending")
+	}
 	if result, handled, err := r.prepareClusterOrderDeletion(ctx, instance, usesCaaSEndpointLifecycle); handled || err != nil {
 		return result, err
+	}
+	// Persist the endpoint teardown gate before either the core delete job or
+	// worker cleanup can proceed. Returning here lets Reconcile write the status
+	// condition before the next pass starts either cleanup path.
+	if usesCaaSEndpointLifecycle && !apimeta.IsStatusConditionTrue(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionTrue, "Endpoint resources and cancelled endpoint jobs are cleaned up", "CleanupComplete")
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	// Handle deprovisioning via provider
 	// Waits for provision job termination and polls deprovision job if needed

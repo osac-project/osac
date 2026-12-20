@@ -6,7 +6,7 @@ Three checks must pass before a pull request merges, and one approval must be on
 |---|---|---|
 | `CI` | Everything cheap: linters, unit and integration tests, builds, chart checks, generated-code checks. Only the parts your change touches run. | `workflows/ci.yml` |
 | `E2E` | The full-install end-to-end suites on a real cluster, about 100 minutes. | `workflows/e2e-pr.yml`, `workflows/e2e-queue.yml` |
-| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. | `workflows/jira-reference.yml` |
+| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. Against a `release-X.Y` branch it starts with `[release-X.Y] ` first; against any other branch it has no such prefix. | `workflows/jira-reference.yml` |
 
 The approval is a normal GitHub review from someone with write access (and from a code owner when you touch a path
 that has one in `CODEOWNERS`: the CI definition under `.github/`, and any folder a team has claimed). A new commit drops it; a clean rebase or "Update branch" keeps it. The approval is also
@@ -53,13 +53,16 @@ dependency review) do not stop an entry. When every suite passed, `result` write
 GitHub takes a queued pull request out when it does not merge, but not always at once, and it says only "merge conflict".
 When a pull request is queued, the `E2E comment` workflow (`e2e-comment.yml`, the `queue-conflict` input of the shared
 workflow of osac-ci) applies the entries ahead of it to the base branch in queue order and merges the pull request into the
-result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead is
-reported in the job summary (`queue-conflict: report`, today) or, with `remove`, the pull request is taken out of the queue,
-its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and the `Merge queue`
-row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns on again once the
-new commit is approved. A conflict with the base branch alone is GitHub's to report, and an entry ahead that does not merge
-on its own is not blamed. The report is in the job summary of the `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other
-run of the workflow) so the summary can be read.
+result with `git merge-tree` (objects only: nothing is checked out or run). A conflict that comes from the entries ahead
+takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
+the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
+the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
+on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
+conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
+`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
+`E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
+summary can be read.
 
 ## Optional: full regression tests on a pull request
 
@@ -170,7 +173,7 @@ caught before the change merges. Every repetition must pass: one failure fails `
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
-and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the integer
+and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the
 weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
 counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
 test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled
@@ -198,7 +201,9 @@ request in osac-test-infra runs no E2E suite.
   plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
   an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
   keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
-  (a file or an https URL) replaces the source, for a trial.
+  (a file or an https URL) replaces the source, for a trial. The E2E hook also needs `.github/scripts/quarantine_gate.py`:
+  a run that has only a copy of `tests/` (the workflows of osac-test-infra overlay `tests/` onto their checkout) must bring
+  that script along, and without it a warning says that nothing is quarantined.
 
 - **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
   suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`

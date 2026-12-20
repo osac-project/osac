@@ -110,27 +110,29 @@ func agentPhaseFixture(worker string, installed bool) *unstructured.Unstructured
 
 var _ = Describe("Agent convergence", func() {
 	tests := []struct {
-		name, phase, kind, id string
-		agent, installed      bool
-		want                  string
+		name, phase      string
+		kind             v1alpha1.WorkerKind
+		id               string
+		agent, installed bool
+		want             string
 	}{
-		{"waiting to binding", workerPhaseWaitingForAgent, workerKindBMI, "id", true, false, workerPhaseBinding},
-		{"waiting to ready repairs interrupted status", workerPhaseWaitingForAgent, workerKindBMI, "id", true, true, workerPhaseReady},
-		{"binding to ready", workerPhaseBinding, workerKindBMI, "id", true, true, workerPhaseReady},
-		{"ready to binding", workerPhaseReady, workerKindBMI, "id", true, false, workerPhaseBinding},
-		{"ready to waiting", workerPhaseReady, workerKindBMI, "id", false, false, workerPhaseWaitingForAgent},
-		{"binding to waiting", workerPhaseBinding, workerKindBMI, "id", false, false, workerPhaseWaitingForAgent},
-		{"failed protected", workerPhaseFailed, workerKindBMI, "id", true, true, workerPhaseFailed},
-		{"unbinding protected", workerPhaseUnbinding, workerKindBMI, "id", true, true, workerPhaseUnbinding},
-		{"deleting protected", workerPhaseDeleting, workerKindBMI, "id", true, true, workerPhaseDeleting},
-		{"reservation protected", workerPhaseProvisioning, workerKindBMI, "", true, true, workerPhaseProvisioning},
+		{"waiting to binding", workerPhaseWaitingForAgent, v1alpha1.WorkerKindBareMetalInstance, "id", true, false, workerPhaseBinding},
+		{"waiting to ready repairs interrupted status", workerPhaseWaitingForAgent, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseReady},
+		{"binding to ready", workerPhaseBinding, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseReady},
+		{"ready to binding", workerPhaseReady, v1alpha1.WorkerKindBareMetalInstance, "id", true, false, workerPhaseBinding},
+		{"ready to waiting", workerPhaseReady, v1alpha1.WorkerKindBareMetalInstance, "id", false, false, workerPhaseWaitingForAgent},
+		{"binding to waiting", workerPhaseBinding, v1alpha1.WorkerKindBareMetalInstance, "id", false, false, workerPhaseWaitingForAgent},
+		{"failed protected", workerPhaseFailed, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseFailed},
+		{"unbinding protected", workerPhaseUnbinding, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseUnbinding},
+		{"deleting protected", workerPhaseDeleting, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseDeleting},
+		{"reservation protected", workerPhaseProvisioning, v1alpha1.WorkerKindBareMetalInstance, "", true, true, workerPhaseProvisioning},
 		{"non BMI protected", workerPhaseBinding, "Other", "id", true, true, workerPhaseBinding},
 	}
 	for _, tt := range tests {
 		It(tt.name, func() {
 			co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac", CreationTimestamp: metav1.Now()}}
 			readySince := metav1.NewTime(time.Unix(100, 0))
-			workers := []v1alpha1.WorkerStatus{{Name: "worker", Kind: tt.kind, Phase: tt.phase, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "bmi", ID: tt.id}, AttemptCount: 2, LastFailureReason: "previous", ReadySince: &readySince}}
+			workers := []v1alpha1.WorkerStatus{{Name: "worker", Kind: tt.kind, Phase: tt.phase, Instance: v1alpha1.WorkerInstanceReference{Name: "bmi", ID: tt.id}, AttemptCount: 2, LastFailureReason: "previous", ReadySince: &readySince}}
 			if tt.agent {
 				workers[0].Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "agent-uid"}
 			}
@@ -233,11 +235,11 @@ var _ = It("protects non-BMI workers and reservations from Agent matching and ti
 	ctx := context.Background()
 	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
 	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac", CreationTimestamp: metav1.NewTime(time.Unix(100, 0))}}
-	for _, kind := range []string{"Other", workerKindBMI} {
-		By(kind)
+	for _, kind := range []v1alpha1.WorkerKind{v1alpha1.WorkerKindComputeInstance, v1alpha1.WorkerKindBareMetalInstance} {
+		By(string(kind))
 		func() {
 			id := "id"
-			if kind == workerKindBMI {
+			if kind == v1alpha1.WorkerKindBareMetalInstance {
 				id = ""
 			}
 			w := newWorkerStatus("standard", "standard", "worker", id, workerPhaseWaitingForAgent)
@@ -368,7 +370,7 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	observed := &unstructured.UnstructuredList{}
 	for i := range workers {
 		w := &workers[i]
-		id := w.BareMetalInstance.ID
+		id := w.Instance.ID
 		a := agentPhaseFixture("", false)
 		a.SetName(w.Name + "-agent")
 		a.SetUID(types.UID(a.GetName() + "-uid"))
@@ -533,7 +535,7 @@ var _ = It("recovers Agent binding after an interrupted status write", func() {
 	Expect(err).NotTo(HaveOccurred(), "status repair: %+v %+v %v", recovered, res, err)
 	Expect(recovered[0].Phase).To(Equal(workerPhaseBinding), "status repair: %+v %+v %v", recovered, res, err)
 	Expect(res.IsZero()).To(BeTrue(), "status repair: %+v %+v %v", recovered, res, err)
-	Expect(recovered[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "status repair changed BMI identity")
+	Expect(recovered[0].Instance).To(Equal(w.Instance), "status repair changed BMI identity")
 	after := &dto.Metric{}
 	Expect(histogram.(interface{ Write(*dto.Metric) error }).Write(after)).To(Succeed())
 	if delta := after.GetHistogram().GetSampleCount() - before.GetHistogram().GetSampleCount(); delta != 1 {
@@ -738,7 +740,7 @@ var _ = It("enforces stored deadlines and keeps proved extensions when a proof r
 	expired := metav1.NewTime(time.Now().Add(-time.Minute))
 	blocked := newWorkerStatus("standard", "standard", "blocked", "unreadable-id", workerPhaseWaitingForAgent)
 	blocked.RegistrationDeadline = &expired
-	observation.gets[blocked.BareMetalInstance.ID] = bmiGetResult{err: errors.New("fulfillment unavailable")}
+	observation.gets[blocked.Instance.ID] = bmiGetResult{err: errors.New("fulfillment unavailable")}
 	worker.Name = "ready-worker"
 	r.recorder = events.NewFakeRecorder(10)
 
@@ -763,7 +765,7 @@ var _ = It("surfaces a proof read failure when no stored deadline expires", func
 	future := metav1.NewTime(time.Now().Add(time.Hour))
 	w := newWorkerStatus("standard", "standard", "waiting", "unreadable-id", workerPhaseWaitingForAgent)
 	w.RegistrationDeadline = &future
-	observation.gets[w.BareMetalInstance.ID] = bmiGetResult{err: proofFailure}
+	observation.gets[w.Instance.ID] = bmiGetResult{err: proofFailure}
 
 	got, _, err := r.reconcileObservedAgents(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation)
 	Expect(err).To(MatchError(proofFailure), "a still-valid deadline must surface the read failure for retry")

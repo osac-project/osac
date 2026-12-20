@@ -1,0 +1,134 @@
+name: Recalculate Fulfillment IT weights
+
+on:
+  workflow_dispatch:
+    inputs: &parameters
+      weights:
+        description: Weights JSON file
+        type: string
+        default: .github/scripts/fulfillment_it_weights.json
+      title:
+        description: PR and commit title
+        type: string
+        default: 'NO-ISSUE: Recalculate Fulfillment IT weights'
+      runs:
+        description: Complete executions to sample
+        type: number
+        default: 100
+      days:
+        description: Lookback in days
+        type: number
+        default: 7
+      min-improvement:
+        description: Minimum projected improvement in seconds
+        type: number
+        default: 30
+  workflow_call:
+    inputs: *parameters
+    secrets:
+      OSAC_CI_APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: fulfillment-weights
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      WEIGHTS: ${{ inputs.weights }}
+      TITLE: ${{ inputs.title }}
+      RUNS: ${{ inputs.runs }}
+      DAYS: ${{ inputs.days }}
+      MIN_IMPROVEMENT: ${{ inputs.min-improvement }}
+    steps:
+      - name: Find an open weights PR
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" --jq '
+            .[] | select(.user.login == "osac-ci[bot]") |
+            select(.head.repo.full_name == .base.repo.full_name) |
+            select(.head.ref | startswith("automation/fulfillment-weights-")) | .html_url')
+          if [[ -n "$existing" ]]; then
+            printf 'An existing weights PR is open:\n%s\n' "$existing" >> "$GITHUB_STEP_SUMMARY"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.existing.outputs.exists != 'true'
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Recalculate weights
+        id: calculate
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$WEIGHTS" == *.json && -f "$WEIGHTS" && ! -L "$WEIGHTS" ]]
+          git ls-files --error-unmatch -- "$WEIGHTS" >/dev/null
+          [[ "$TITLE" == 'NO-ISSUE: '* && "$TITLE" != *$'\n'* && "$TITLE" != *$'\r'* && ${#TITLE} -le 80 ]]
+          groups=$(yq -e '.[] | select(.kind == "it-fulfillment-service") | .fulfillment_group_count' .github/ci-tests.yml)
+          python3 .github/scripts/suggest_fulfillment_weights.py \
+            --weights "$WEIGHTS" --groups "$groups" \
+            --runs "$RUNS" --days "$DAYS" --min-improvement "$MIN_IMPROVEMENT" --apply |
+            tee "$RUNNER_TEMP/weights-analysis.md"
+          {
+            printf '\nSource commit: %s. Lookback: %s days. Minimum improvement: %ss.\n' \
+              "$(git rev-parse HEAD)" "$DAYS" "$MIN_IMPROVEMENT"
+            printf 'Workflow: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } >> "$RUNNER_TEMP/weights-analysis.md"
+          cat "$RUNNER_TEMP/weights-analysis.md" >> "$GITHUB_STEP_SUMMARY"
+          if ! git diff --quiet -- "$WEIGHTS"; then
+            [[ "$(git diff --name-only)" == "$WEIGHTS" ]]
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Token of the OSAC CI app
+        id: app-token
+        if: steps.calculate.outputs.changed == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3.2.0
+        with:
+          app-id: "4966101"
+          private-key: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: osac
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open a weights PR
+        if: steps.calculate.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD)
+          branch="automation/fulfillment-weights-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          bot='osac-ci[bot]'
+          bot_id=$(gh api "users/$bot" --jq .id)
+          signoff="Signed-off-by: $bot <$bot_id+$bot@users.noreply.github.com>"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/heads/$branch" -f "sha=$base" --silent
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg base "$base" \
+            --arg title "$TITLE" --arg signoff "$signoff" --arg path "$WEIGHTS" --rawfile content "$WEIGHTS" '
+            {
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $base,
+                message: {headline: $title, body: $signoff},
+                fileChanges: {additions: [{path: $path, contents: ($content | @base64)}]}
+              }}
+            }' | gh api graphql --input - --jq .data.createCommitOnBranch.commit.oid
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "$TITLE" --body-file "$RUNNER_TEMP/weights-analysis.md"

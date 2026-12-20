@@ -153,7 +153,7 @@ func (r *Reconciler) extendRegistrationDeadlines(
 	for i := range workers {
 		w := &workers[i]
 		if !eligibleForAgentObservation(*w) || w.Phase != workerPhaseWaitingForAgent ||
-			w.BareMetalInstance.ID == "" || !managementOK {
+			w.Instance.ID == "" || !managementOK {
 			continue
 		}
 		proof, ready, err := r.workerNetworkProof(ctx, co, *w, o)

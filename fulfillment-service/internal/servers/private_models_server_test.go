@@ -160,6 +160,56 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}))
 	})
 
+	ginkgo.It("rejects private writes whose requests exceed their limits", func() {
+		_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "over-limit", Metadata: privatev1.Metadata_builder{Name: "over-limit"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://over-limit"}.Build(),
+					Main: privatev1.ModelContainer_builder{
+						Requests: map[string]string{"cpu": "2"},
+						Limits:   map[string]string{"cpu": "1"},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "limited", Metadata: privatev1.Metadata_builder{Name: "limited"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://limited"}.Build(),
+					Main: privatev1.ModelContainer_builder{
+						Requests: map[string]string{"cpu": "2"},
+						Limits:   map[string]string{"cpu": "4"},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		// A limits-only update must not drop below the stored request.
+		lowerLimit := proto.Clone(created.GetObject()).(*privatev1.Model)
+		lowerLimit.GetSpec().GetMain().SetLimits(map[string]string{"cpu": "1"})
+		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: lowerLimit, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.main.limits"}},
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		got, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: "limited"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(got.GetObject().GetSpec().GetMain().GetLimits()).To(gomega.Equal(map[string]string{"cpu": "4"}))
+
+		// Controller status writes do not revalidate desired state.
+		statusUpdate := proto.Clone(got.GetObject()).(*privatev1.Model)
+		statusUpdate.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "SavedToGit"})
+		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: statusUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
 	ginkgo.It("preserves explicit limits when requests and limits are updated together", func() {
 		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{

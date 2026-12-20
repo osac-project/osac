@@ -415,7 +415,9 @@ func collectBackendModelDeployments(
 			summary.ready++
 		}
 		summary.failed = summary.failed || projection.failed
-		if report.Live == LiveReady && report.Sync != SyncFailed {
+		// A healthy live deployment keeps serving after a failed sync: count it
+		// for MaaS availability. The failed sync still fails the rollout.
+		if report.Live == LiveReady {
 			summary.liveRunning++
 		}
 		if report.Live == LiveStopped {

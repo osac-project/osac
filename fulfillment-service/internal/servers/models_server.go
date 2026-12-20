@@ -422,29 +422,8 @@ func validateOSACModel(model *publicv1.Model) error {
 	if name := modelSourceName(source); name != "" && name != model.GetId() {
 		return status.Error(codes.InvalidArgument, "spec.model.name must be empty or match id")
 	}
-	if spec.HasReplicas() && spec.GetScaling() != nil {
-		return status.Error(codes.InvalidArgument, "spec.replicas and spec.scaling are mutually exclusive")
-	}
-	if !spec.HasReplicas() && spec.GetScaling() == nil {
-		return status.Error(codes.InvalidArgument, "spec.replicas or spec.scaling is required")
-	}
-	if spec.HasReplicas() && (spec.GetReplicas() < 0 || spec.GetReplicas() > 99) {
-		return status.Error(codes.InvalidArgument, "spec.replicas must be between 0 and 99")
-	}
-	if scaling := spec.GetScaling(); scaling != nil {
-		minReplicas := scaling.GetMinReplicas()
-		if minReplicas <= 0 {
-			minReplicas = 1
-		}
-		if scaling.GetMaxReplicas() < 1 {
-			return status.Error(codes.InvalidArgument, "spec.scaling.max_replicas is required and must be at least 1")
-		}
-		if minReplicas > scaling.GetMaxReplicas() {
-			return status.Error(codes.InvalidArgument, "spec.scaling.min_replicas cannot exceed max_replicas")
-		}
-		if !scaling.GetKeda() || len(scaling.GetTriggers()) == 0 {
-			return status.Error(codes.InvalidArgument, "spec.scaling requires KEDA and at least one trigger")
-		}
+	if err := validateModelReplicaStrategy(spec); err != nil {
+		return err
 	}
 	if err := validateModelResourceRequirements(spec.GetMain()); err != nil {
 		return err
@@ -564,15 +543,54 @@ func modelResourceRequiresMatchingLimit(name string) bool {
 		(strings.Contains(name, "/") && !strings.HasPrefix(name, "kubernetes.io/"))
 }
 
+// validateModelReplicaStrategy checks that exactly one of fixed replicas and
+// KEDA scaling is set, and that the chosen strategy is within bounds.
+func validateModelReplicaStrategy(spec *publicv1.ModelSpec) error {
+	if spec.HasReplicas() && spec.GetScaling() != nil {
+		return status.Error(codes.InvalidArgument, "spec.replicas and spec.scaling are mutually exclusive")
+	}
+	if !spec.HasReplicas() && spec.GetScaling() == nil {
+		return status.Error(codes.InvalidArgument, "spec.replicas or spec.scaling is required")
+	}
+	if spec.HasReplicas() && (spec.GetReplicas() < 0 || spec.GetReplicas() > 99) {
+		return status.Error(codes.InvalidArgument, "spec.replicas must be between 0 and 99")
+	}
+	scaling := spec.GetScaling()
+	if scaling == nil {
+		return nil
+	}
+	minReplicas := scaling.GetMinReplicas()
+	if minReplicas <= 0 {
+		minReplicas = 1
+	}
+	if scaling.GetMaxReplicas() < 1 {
+		return status.Error(codes.InvalidArgument, "spec.scaling.max_replicas is required and must be at least 1")
+	}
+	if minReplicas > scaling.GetMaxReplicas() {
+		return status.Error(codes.InvalidArgument, "spec.scaling.min_replicas cannot exceed max_replicas")
+	}
+	if !scaling.GetKeda() || len(scaling.GetTriggers()) == 0 {
+		return status.Error(codes.InvalidArgument, "spec.scaling requires KEDA and at least one trigger")
+	}
+	return nil
+}
+
 func validateModelResourceRequirements(container *publicv1.ModelContainer) error {
 	if container == nil {
 		return nil
 	}
-	requests := make(map[string]resource.Quantity, len(container.GetRequests()))
-	limits := make(map[string]resource.Quantity, len(container.GetLimits()))
+	return validateModelResourceQuantities(container.GetRequests(), container.GetLimits())
+}
+
+// validateModelResourceQuantities checks that every quantity parses, that
+// extended resources are whole numbers with equal requests and limits, and
+// that no request exceeds its limit.
+func validateModelResourceQuantities(requestValues, limitValues map[string]string) error {
+	requests := make(map[string]resource.Quantity, len(requestValues))
+	limits := make(map[string]resource.Quantity, len(limitValues))
 	parse := func(values map[string]string, field string, output map[string]resource.Quantity) error {
 		for name, value := range values {
-			quantity, err := resource.ParseQuantity(value)
+			quantity, err := parseModelResourceQuantity(value)
 			if err != nil || quantity.Sign() < 0 {
 				return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a non-negative Kubernetes quantity", field, name)
 			}
@@ -585,10 +603,10 @@ func validateModelResourceRequirements(container *publicv1.ModelContainer) error
 		}
 		return nil
 	}
-	if err := parse(container.GetRequests(), "requests", requests); err != nil {
+	if err := parse(requestValues, "requests", requests); err != nil {
 		return err
 	}
-	if err := parse(container.GetLimits(), "limits", limits); err != nil {
+	if err := parse(limitValues, "limits", limits); err != nil {
 		return err
 	}
 	for name, request := range requests {
@@ -745,7 +763,24 @@ func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
 	return nil
 }
 
+// parseModelResourceQuantity parses a Kubernetes quantity and normalizes an
+// exact zero. The parser keeps the scale of a zero such as "0e-999999999",
+// and comparing or dividing such a value computes 10^scale.
+func parseModelResourceQuantity(value string) (resource.Quantity, error) {
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return quantity, err
+	}
+	if quantity.IsZero() {
+		return *resource.NewQuantity(0, quantity.Format), nil
+	}
+	return quantity, nil
+}
+
 func modelResourceQuantityIsIntegral(quantity resource.Quantity) bool {
+	if quantity.Sign() == 0 {
+		return true
+	}
 	decimal := quantity.AsDec()
 	scale := int64(decimal.Scale())
 	if scale <= 0 {
@@ -757,8 +792,8 @@ func modelResourceQuantityIsIntegral(quantity resource.Quantity) bool {
 }
 
 func modelResourceQuantitiesEqual(left, right string) bool {
-	leftQuantity, leftErr := resource.ParseQuantity(left)
-	rightQuantity, rightErr := resource.ParseQuantity(right)
+	leftQuantity, leftErr := parseModelResourceQuantity(left)
+	rightQuantity, rightErr := parseModelResourceQuantity(right)
 	return leftErr == nil && rightErr == nil && leftQuantity.Cmp(rightQuantity) == 0
 }
 

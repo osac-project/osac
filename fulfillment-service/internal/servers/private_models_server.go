@@ -146,7 +146,12 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 			}
 		}
 		items = append(items, page.GetItems()...)
-		if int64(len(items)) >= int64(total) {
+		if int64(len(items)) > int64(total) {
+			// Rows were deleted and inserted between pages, so the unchanged
+			// count no longer describes the accumulated result.
+			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+		}
+		if int64(len(items)) == int64(total) {
 			break
 		}
 		if page.GetSize() == 0 || len(page.GetItems()) == 0 {
@@ -206,6 +211,9 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {
 			return invalidModelIdentityError()
 		}
+		if err := validatePrivateModelResources(candidate); err != nil {
+			return err
+		}
 		metadata := candidate.GetMetadata()
 		if !slices.Contains(metadata.GetFinalizers(), ModelGitFinalizer) {
 			metadata.SetFinalizers(append(metadata.GetFinalizers(), ModelGitFinalizer))
@@ -230,41 +238,78 @@ func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.Mod
 	var response *privatev1.ModelsUpdateResponse
 	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
 		func(_ context.Context, current, candidate *privatev1.Model) error {
-			if !request.HasUpdateMask() {
-				if main := candidate.GetSpec().GetMain(); main != nil {
-					main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
-				}
-				return nil
+			if err := prepareModelUpdateCandidate(request, current, candidate); err != nil {
+				return err
 			}
-			paths := request.GetUpdateMask().GetPaths()
-			if slices.Contains(paths, "spec.replicas") && candidate.GetSpec().HasReplicas() {
-				candidate.GetSpec().SetScaling(nil)
-			}
-			if slices.Contains(paths, "spec.scaling") && candidate.GetSpec().GetScaling() != nil {
-				candidate.GetSpec().ClearReplicas()
-			}
-			if slices.Contains(paths, "spec.main") {
-				if main := candidate.GetSpec().GetMain(); main != nil {
-					main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
-				}
-			}
-			if slices.Contains(paths, "spec.main.requests") &&
-				!slices.Contains(paths, "spec.main") && !slices.Contains(paths, "spec.main.limits") {
-				currentMain := current.GetSpec().GetMain()
-				candidateMain := candidate.GetSpec().GetMain()
-				if candidateMain == nil {
-					candidateMain = &privatev1.ModelContainer{}
-					candidate.GetSpec().SetMain(candidateMain)
-				}
-				candidateMain.SetLimits(updateMatchingModelResourceLimits(
-					currentMain.GetRequests(), currentMain.GetLimits(),
-					candidateMain.GetRequests(), candidateMain.GetLimits(),
-				))
-				candidateMain.SetLimits(defaultMatchingModelResourceLimits(candidateMain.GetRequests(), candidateMain.GetLimits()))
+			if privateModelUpdateTouchesSpec(request) {
+				return validatePrivateModelResources(candidate)
 			}
 			return nil
 		})
 	return response, err
+}
+
+// prepareModelUpdateCandidate applies the Models replica, scaling and
+// matching-limit rules to the merged candidate.
+func prepareModelUpdateCandidate(request *privatev1.ModelsUpdateRequest, current, candidate *privatev1.Model) error {
+	if !request.HasUpdateMask() {
+		if main := candidate.GetSpec().GetMain(); main != nil {
+			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+		}
+		return nil
+	}
+	paths := request.GetUpdateMask().GetPaths()
+	if slices.Contains(paths, "spec.replicas") && candidate.GetSpec().HasReplicas() {
+		candidate.GetSpec().SetScaling(nil)
+	}
+	if slices.Contains(paths, "spec.scaling") && candidate.GetSpec().GetScaling() != nil {
+		candidate.GetSpec().ClearReplicas()
+	}
+	if slices.Contains(paths, "spec.main") {
+		if main := candidate.GetSpec().GetMain(); main != nil {
+			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+		}
+	}
+	if slices.Contains(paths, "spec.main.requests") &&
+		!slices.Contains(paths, "spec.main") && !slices.Contains(paths, "spec.main.limits") {
+		currentMain := current.GetSpec().GetMain()
+		candidateMain := candidate.GetSpec().GetMain()
+		if candidateMain == nil {
+			candidateMain = &privatev1.ModelContainer{}
+			candidate.GetSpec().SetMain(candidateMain)
+		}
+		candidateMain.SetLimits(updateMatchingModelResourceLimits(
+			currentMain.GetRequests(), currentMain.GetLimits(),
+			candidateMain.GetRequests(), candidateMain.GetLimits(),
+		))
+		candidateMain.SetLimits(defaultMatchingModelResourceLimits(candidateMain.GetRequests(), candidateMain.GetLimits()))
+	}
+	return nil
+}
+
+// privateModelUpdateTouchesSpec reports whether an update can change desired
+// state. Controller writes to status or finalizers leave spec untouched and
+// must not be rejected because of the stored resources.
+func privateModelUpdateTouchesSpec(request *privatev1.ModelsUpdateRequest) bool {
+	if !request.HasUpdateMask() {
+		return true
+	}
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		if path == "spec" || strings.HasPrefix(path, "spec.") {
+			return true
+		}
+	}
+	return false
+}
+
+// validatePrivateModelResources applies the public request and limit rules to
+// the candidate a private caller is about to store.
+func validatePrivateModelResources(model *privatev1.Model) error {
+	main := model.GetSpec().GetMain()
+	if main == nil {
+		return nil
+	}
+	return validateModelResourceQuantities(main.GetRequests(), main.GetLimits())
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {

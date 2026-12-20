@@ -153,7 +153,9 @@ func TestApplyBackendModelStatus(t *testing.T) {
 			wantMaas:       "MODEL_MAAS_STATE_UNSPECIFIED",
 		},
 		{
-			name:  "failed sync does not count as ready",
+			// The failed sync fails the rollout, but the previous deployment
+			// is still live and healthy, so MaaS can keep serving it.
+			name:  "failed sync fails the rollout but keeps the live deployment available",
 			model: testBackendModel("granite-3b"),
 			inference: ObjectReports{"site-a": {"granite-3b": {
 				State: StateReady, Sync: SyncFailed, Live: LiveReady,
@@ -165,7 +167,7 @@ func TestApplyBackendModelStatus(t *testing.T) {
 			wantReason:      "Failed",
 			wantState:       "MODEL_STATE_FAILED",
 			wantDeployment:  "MODEL_DEPLOYMENT_STATE_FAILED",
-			wantMaas:        "MODEL_MAAS_STATE_UNAVAILABLE",
+			wantMaas:        "MODEL_MAAS_STATE_AVAILABLE",
 		},
 	}
 

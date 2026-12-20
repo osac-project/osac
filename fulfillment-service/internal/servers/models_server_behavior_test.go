@@ -115,6 +115,9 @@ func TestValidateModelResourceRequirementsUsesExactWholeQuantities(t *testing.T)
 		{name: "milli quantity is a whole resource", request: "1000m", limit: "1.0"},
 		{name: "decimal spelling is a whole resource", request: "1.0", limit: "1"},
 		{name: "fractional resource is rejected", request: "1.5", limit: "1.5", wantErr: true},
+		// The parser keeps the scale of an exact zero; checking it must not
+		// compute 10^999999999.
+		{name: "zero with a huge negative exponent is a whole resource", request: "0e-999999999", limit: "0"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

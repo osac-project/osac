@@ -51,6 +51,12 @@ class GenerateSiteIndexTest(unittest.TestCase):
             self.assertIn("A &amp; B", output)
             self.assertIn("Use &lt;care&gt;", output)
             self.assertNotIn("presentations/ignored.html", output)
+            for slug in (
+                "pr-dashboard",
+                "storage-pr-dashboard",
+                "connectivity-pr-dashboard",
+            ):
+                self.assertFalse((temporary_path / slug).exists())
 
     def test_rejects_marp_presentations_without_required_metadata(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -114,6 +120,17 @@ class GenerateSiteIndexTest(unittest.TestCase):
                 self.assertIn(f'content="0; url={target}"', content)
                 self.assertIn(f'<link rel="canonical" href="{target}">', content)
                 self.assertIn(f'<a href="{target}">{target}</a>', content)
+
+            # Re-running against an existing site directory overwrites cleanly.
+            (redirects_dir / "pr-dashboard" / "index.html").write_text("stale")
+            rerun = self.run_generator(
+                presentations_dir, output_path, redirects_dir=redirects_dir
+            )
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertIn(
+                'content="0; url=https://osac-project.github.io/osac-dashboards/pr-dashboard/"',
+                (redirects_dir / "pr-dashboard" / "index.html").read_text(),
+            )
 
 
 if __name__ == "__main__":

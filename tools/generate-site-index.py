@@ -202,7 +202,7 @@ def main():
   </header>
 
   <div class="section-title">Tools</div>
-  <div class="cards" id="tools-cards">
+  <div class="cards">
 {card_html(f"{DASHBOARDS_BASE_URL}/", "OSAC Dashboards", "Pull request dashboards for OSAC working groups (hosted in osac-project/osac-dashboards).")}
   </div>
 

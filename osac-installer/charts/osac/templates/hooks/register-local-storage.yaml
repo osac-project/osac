@@ -43,7 +43,7 @@ spec:
           - |
             {{- include "osac.fulfillmentAccessTokenFunction" . | nindent 12 }}
             AUTH_TOKEN=$(get_fulfillment_access_token)
-            API="https://fulfillment-internal-api:8001/api/private/v1"
+            API="{{ include "osac.fulfillmentInternalUrl" . }}/api/private/v1"
 
             # Step 1: Create the local StorageBackend. Capture the ID whether
             # this is the first install (2xx) or a re-install (409 = already exists).

@@ -132,7 +132,7 @@ spec:
             - name: PROPOSED_CAAS_ENABLED
               value: {{ .Values.global.services.caas.enabled | quote }}
             - name: FULFILLMENT_URL
-              value: https://fulfillment-internal-api:8001
+              value: {{ include "osac.fulfillmentInternalUrl" . }}
             - name: FULFILLMENT_CA_FILE
               value: /etc/ca-bundle/bundle.pem
             {{- include "osac.fulfillmentAuthEnvOptional" . | nindent 12 }}

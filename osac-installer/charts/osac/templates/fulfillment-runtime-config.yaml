@@ -9,8 +9,16 @@ Fulfillment outside the cluster.
 {{- $operatorConfigMapName := required "operator.fulfillment.configMap.name is required when operator.enabled is true" .Values.operator.fulfillment.configMap.name }}
 {{- $operatorIssuer := tpl (required "service.auth.issuerUrl is required when operator.enabled is true" .Values.service.auth.issuerUrl) . }}
 {{- $operatorEndpoint := .Values.global.fulfillment.endpoint }}
-{{- if and (not $operatorEndpoint) .Values.service.externalHostname }}
+{{- if not $operatorEndpoint }}
+{{- if and (eq .Values.service.ingress.driver "gatewayapi") (eq .Values.service.variant "kind") }}
+{{- /* The api Services are selectorless under the kind gatewayapi driver, so
+     the operator and installer jobs dial the stable-named Gateway Service;
+     the gateway-service route carries the private API paths on it. */}}
+{{- $gw := .Values.service.ingress.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) }}
+{{- $operatorEndpoint = printf "%s-%s.%s.svc:443" $gw .Values.service.ingress.gatewayapi.gatewayClassName .Values.service.ingress.gatewayapi.gatewayNamespace }}
+{{- else if .Values.service.externalHostname }}
 {{- $operatorEndpoint = printf "%s:443" .Values.service.externalHostname }}
+{{- end }}
 {{- end }}
 {{- $clientIDCredential := include "osac.fulfillmentAuthCredential" (list . "client-id") | fromJson }}
 {{- $clientSecretCredential := include "osac.fulfillmentAuthCredential" (list . "client-secret") | fromJson }}

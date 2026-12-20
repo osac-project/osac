@@ -18,7 +18,7 @@ OSAC accepts a target when:
 - It resolves to an enabled [ClusterVersion](../../fulfillment-service/docs/CAAS.md#manage-cluster-versions) with a release image.
 - Its catalog state is ACTIVE or DEPRECATED.
 
-You can select a target by ClusterVersion catalog name or OpenShift semantic version. Selecting the currently stored target again creates no new upgrade.
+In the CLI, you can select a target by ClusterVersion catalog name or OpenShift semantic version. API requests must use the exact ClusterVersion catalog name or ID. Selecting the currently stored target again creates no new upgrade when no upgrade is active.
 
 OSAC rejects:
 
@@ -31,6 +31,8 @@ OSAC rejects:
 - You can monitor progress and history.
 - You can make other cluster changes that do not change the target version.
 - You cannot select a new target until the current upgrade reaches `SUCCEEDED`.
+- OSAC rejects an explicit `spec.version` update while an upgrade is active, even when it names the stored target.
+- A full-object update that keeps the stored target does not select a new target.
 - A `TIMED_OUT` upgrade remains active.
 - If you delete a participating node set during an upgrade, OSAC stops including it in the upgrade. The aggregate status reflects the remaining participants, and OSAC later clears its stale status entry.
 - If you add a node set during an upgrade, OSAC creates it with the target version. The new node set does not participate in the upgrade.
@@ -190,7 +192,7 @@ For deeper OpenShift diagnostics, see [Performing a cluster update](https://docs
 
 ## Recovery and limitations
 
-- If the control plane does not finish its upgrade, the node sets stay at the current version.
+- If the control plane does not finish its upgrade, the participating node sets stay at their previous versions.
 - Node sets progress independently after OSAC schedules them. An error on one node set does not stop the other participating node sets.
 - You cannot cancel a running upgrade.
 

@@ -37,7 +37,7 @@ argument_specs:
       cluster_csi_install_chart_version:
         type: str
         required: false
-        default: "0.0.1"
+        default: "0.6.0-nightly.20261220.c5fe53d.211.1"
         description: csi-driver chart version for both halves.
       cluster_csi_install_fulfillment_endpoint:
         type: str

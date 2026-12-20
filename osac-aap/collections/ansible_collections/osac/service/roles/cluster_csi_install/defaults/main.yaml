@@ -4,7 +4,7 @@
 # as osac_csi_driver_chart_ref and osac_csi_driver_chart_version). The chart must
 # support the hubController and guestNode modes.
 cluster_csi_install_chart_ref: oci://ghcr.io/osac-project/charts/csi-driver
-cluster_csi_install_chart_version: "0.0.1"
+cluster_csi_install_chart_version: "0.6.0-nightly.20261220.c5fe53d.211.1"
 
 # Hub controller release, installed in the hosted control plane namespace
 # <clusterReference.namespace>-<clusterReference.hostedClusterName>.

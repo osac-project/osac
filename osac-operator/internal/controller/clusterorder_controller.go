@@ -51,6 +51,7 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
+	operatorSSHKey "github.com/osac-project/osac/osac-operator/internal/sshkey"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"github.com/osac-project/osac/proto/secretreference"
@@ -1836,10 +1837,15 @@ func (r *ClusterOrderReconciler) prepareSSHKeyLaunch(ctx context.Context, instan
 			r.setSSHKeyResolutionPending(instance, err.Error())
 			return nil, false, sshKeyResolutionRetry
 		}
-		key := string(secret.GetData()["public_key"])
+		key := strings.TrimSpace(string(secret.GetData()["public_key"]))
 		if key == "" {
 			r.setSSHKeyResolutionPending(instance,
 				fmt.Sprintf("SSH key Secret %q has no public_key data", ref.GetId()))
+			return nil, false, sshKeyResolutionRetry
+		}
+		if err := operatorSSHKey.ValidateOpenSSHPublicKey(key); err != nil {
+			r.setSSHKeyResolutionPending(instance,
+				fmt.Sprintf("SSH key Secret %q contains invalid public_key data", ref.GetId()))
 			return nil, false, sshKeyResolutionRetry
 		}
 		return map[string]any{"ssh_public_key": key}, true, 0
@@ -1857,10 +1863,7 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 	project := reference.GetProject()
 	protected := project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
 	var secret *privatev1.Secret
-	if protected {
-		if reference.GetName() == "" {
-			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", reference.GetId())
-		}
+	if reference.GetName() != "" {
 		fullReference := privatev1.SecretReference_builder{
 			Id: reference.GetId(), Name: reference.GetName(), Tenant: tenant, Project: project,
 		}.Build()
@@ -1870,6 +1873,20 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 			return nil, fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", reference.GetId(), err)
 		}
 	} else {
+		if protected {
+			return nil, fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", reference.GetId())
+		}
+		listed, err := secretreference.ResolveIDMetadata(ctx, r.SecretsClient, reference.GetId(), tenant)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve SSH key Secret %q metadata: %w", reference.GetId(), err)
+		}
+		metadata := listed.GetMetadata()
+		if isProtectedSSHKeyProject(metadata.GetProject()) {
+			return nil, fmt.Errorf("SSH key Secret %q is protected and requires a full reference", reference.GetId())
+		}
+		if metadata.GetProject() != project {
+			return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", reference.GetId())
+		}
 		response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: reference.GetId()}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to get SSH key Secret %q: %w", reference.GetId(), err)
@@ -1878,7 +1895,8 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 			return nil, fmt.Errorf("SSH key Secret %q was not found", reference.GetId())
 		}
 		secret = response.GetObject()
-		if secret.GetId() != reference.GetId() || !matchesClusterSSHKeySecret(secret, tenant, project, reference.GetName()) {
+		if secret.GetId() != reference.GetId() || !matchesClusterSSHKeySecret(
+			secret, tenant, metadata.GetProject(), metadata.GetName()) {
 			return nil, fmt.Errorf("SSH key Secret %q is outside the Cluster tenant's selected project", reference.GetId())
 		}
 	}
@@ -1892,6 +1910,10 @@ func matchesClusterSSHKeySecret(secret *privatev1.Secret, tenant, project, name 
 	metadata := secret.GetMetadata()
 	return metadata != nil && metadata.GetTenant() == tenant && metadata.GetProject() == project &&
 		(name == "" || metadata.GetName() == name)
+}
+
+func isProtectedSSHKeyProject(project string) bool {
+	return project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
 }
 
 // setSSHKeyResolutionPending records a recoverable SSH-key resolution failure

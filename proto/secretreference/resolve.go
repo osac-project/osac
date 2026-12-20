@@ -79,6 +79,40 @@ func Resolve(
 	return response.GetObject(), nil
 }
 
+// ResolveIDMetadata returns identity metadata for a Secret in the selected
+// tenant without fetching its value. Callers must check its project before
+// deciding whether the ID-only reference is eligible for a Get.
+func ResolveIDMetadata(
+	ctx context.Context,
+	client SecretsReader,
+	id string,
+	tenant string,
+) (*privatev1.Secret, error) {
+	if id == "" || tenant == "" {
+		return nil, status.Error(codes.InvalidArgument, "Secret ID and tenant are required for metadata lookup")
+	}
+	filter := fmt.Sprintf("this.id == %s && this.metadata.tenant == %s", strconv.Quote(id), strconv.Quote(tenant))
+	listed, err := client.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
+	if err != nil {
+		return nil, err
+	}
+	if listed == nil || listed.GetSize() != 1 || listed.GetTotal() != 1 || len(listed.GetItems()) != 1 {
+		return nil, status.Errorf(codes.NotFound, "Secret %q was not found in the selected tenant", id)
+	}
+	listedSecret := listed.GetItems()[0]
+	if listedSecret == nil || listedSecret.GetId() != id || listedSecret.GetMetadata() == nil ||
+		listedSecret.GetMetadata().GetTenant() != tenant {
+		return nil, status.Errorf(codes.NotFound, "Secret %q was not found in the selected tenant", id)
+	}
+	metadata := listedSecret.GetMetadata()
+	return privatev1.Secret_builder{
+		Id: listedSecret.GetId(),
+		Metadata: privatev1.Metadata_builder{
+			Name: metadata.GetName(), Tenant: metadata.GetTenant(), Project: metadata.GetProject(),
+		}.Build(),
+	}.Build(), nil
+}
+
 func matchesIdentity(secret *privatev1.Secret, reference *privatev1.SecretReference) bool {
 	if secret == nil || reference == nil || secret.GetMetadata() == nil {
 		return false

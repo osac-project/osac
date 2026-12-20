@@ -25,7 +25,9 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
+	operatorSSHKey "github.com/osac-project/osac/osac-operator/internal/sshkey"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -348,22 +350,84 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, co *v1alpha1.ClusterO
 func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
 ) (string, error) {
-	if cluster == nil || cluster.GetSpec().GetSshKey().GetId() == "" {
+	if cluster == nil {
+		return "", nil
+	}
+	reference := cluster.GetSpec().GetSshKey()
+	if reference.GetId() == "" {
 		return "", nil
 	}
 	if r.secrets == nil {
 		return "", fmt.Errorf("ssh key secret resolution is not configured")
 	}
-	id := cluster.GetSpec().GetSshKey().GetId()
-	response, err := r.secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
-	if err != nil {
-		return "", err
+	id := reference.GetId()
+	tenant := co.GetAnnotations()[tenantAnnotation]
+	if tenant == "" || cluster.GetMetadata().GetTenant() != tenant {
+		return "", fmt.Errorf("SSH key Secret %q is outside the ClusterOrder tenant", id)
 	}
-	key := strings.TrimSpace(string(response.GetObject().GetData()["public_key"]))
+	if reference.GetShared() || (reference.GetTenant() != "" && reference.GetTenant() != tenant) {
+		return "", fmt.Errorf("SSH key Secret %q does not select the ClusterOrder tenant", id)
+	}
+	project := reference.GetProject()
+	protected := project == "system" || strings.HasPrefix(project, "system.")
+	var secret *privatev1.Secret
+	if reference.GetName() != "" {
+		fullReference := privatev1.SecretReference_builder{
+			Id: id, Name: reference.GetName(), Tenant: tenant, Project: project,
+		}.Build()
+		resolved, err := secretreference.Resolve(ctx, r.secrets, fullReference)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", id, err)
+		}
+		secret = resolved
+	} else {
+		if protected {
+			return "", fmt.Errorf("SSH key Secret %q has no name for owner-scoped lookup", id)
+		}
+		listed, err := secretreference.ResolveIDMetadata(ctx, r.secrets, id, tenant)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve SSH key Secret %q metadata: %w", id, err)
+		}
+		metadata := listed.GetMetadata()
+		if isProtectedWorkerSSHKeyProject(metadata.GetProject()) {
+			return "", fmt.Errorf("SSH key Secret %q is protected and requires a full reference", id)
+		}
+		if metadata.GetProject() != project {
+			return "", fmt.Errorf("SSH key Secret %q is outside the ClusterOrder tenant's selected project", id)
+		}
+		response, err := r.secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
+		if err != nil {
+			return "", err
+		}
+		if response == nil || response.GetObject() == nil {
+			return "", fmt.Errorf("SSH key Secret %q was not found", id)
+		}
+		secret = response.GetObject()
+		if secret.GetId() != id || !matchesWorkerSSHKeySecret(secret, tenant, metadata.GetProject(), metadata.GetName()) {
+			return "", fmt.Errorf("SSH key Secret %q is outside the ClusterOrder tenant's selected project", id)
+		}
+	}
+	if secret.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
+		return "", fmt.Errorf("SSH key Secret %q has the wrong Secret type", id)
+	}
+	key := strings.TrimSpace(string(secret.GetData()["public_key"]))
 	if key == "" {
 		return "", fmt.Errorf("SSH key Secret %q: %w", id, errSSHKeyDataMissing)
 	}
+	if err := operatorSSHKey.ValidateOpenSSHPublicKey(key); err != nil {
+		return "", fmt.Errorf("SSH key Secret %q contains invalid public_key data", id)
+	}
 	return key, nil
+}
+
+func isProtectedWorkerSSHKeyProject(project string) bool {
+	return project == "system" || strings.HasPrefix(project, "system.")
+}
+
+func matchesWorkerSSHKeySecret(secret *privatev1.Secret, tenant, project, name string) bool {
+	metadata := secret.GetMetadata()
+	return metadata != nil && metadata.GetTenant() == tenant && metadata.GetProject() == project &&
+		metadata.GetName() == name
 }
 
 // buildInfraEnv constructs the (unstructured) InfraEnv object: late binding (no clusterRef),

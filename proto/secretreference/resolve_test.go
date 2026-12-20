@@ -107,3 +107,31 @@ func TestResolvePreservesSecretTypeAndData(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveIDMetadataListsTheOwnerBeforeAnyGet(t *testing.T) {
+	listedSecret := privatev1.Secret_builder{
+		Id: "secret-id",
+		Metadata: privatev1.Metadata_builder{
+			Tenant: "tenant-a", Project: "storage", Name: "deploy-key",
+		}.Build(),
+		Data: map[string][]byte{"public_key": []byte("must not be returned")},
+	}.Build()
+	client := &stubSecretsClient{listed: listedSecret}
+
+	resolved, err := ResolveIDMetadata(context.Background(), client, "secret-id", "tenant-a")
+	if err != nil {
+		t.Fatalf("ResolveIDMetadata() error = %v", err)
+	}
+	if resolved.GetId() != "secret-id" || resolved.GetMetadata().GetProject() != "storage" {
+		t.Fatalf("ResolveIDMetadata() identity = %v, want Secret in tenant-a/storage", resolved)
+	}
+	if len(resolved.GetData()) != 0 {
+		t.Fatalf("ResolveIDMetadata() returned Secret data: %v", resolved.GetData())
+	}
+	if client.getReq != nil {
+		t.Fatalf("ResolveIDMetadata() unexpectedly fetched Secret data with Get(%q)", client.getReq.GetId())
+	}
+	if got, want := client.listReq.GetFilter(), `this.id == "secret-id" && this.metadata.tenant == "tenant-a"`; got != want {
+		t.Fatalf("List() filter = %q, want %q", got, want)
+	}
+}

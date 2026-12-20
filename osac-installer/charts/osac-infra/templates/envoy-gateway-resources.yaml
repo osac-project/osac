@@ -7,6 +7,18 @@ metadata:
   labels:
     {{- include "osac-infra.labels" . | nindent 4 }}
 spec:
+  # OSAC backends terminate TLS 1.3 only (the platform TLS floor, OSAC-8702)
+  # and gRPC needs h2 negotiated via ALPN. Without these settings the
+  # Envoy Gateway dials backend-TLS-policy'd services with its defaults
+  # (max TLS 1.2, no ALPN), which the backends reject with a
+  # protocol-version alert; this applies only to backends carrying a
+  # BackendTLSPolicy, i.e. the fulfillment services under driver=gatewayapi.
+  backendTLS:
+    minVersion: "1.3"
+    maxVersion: "1.3"
+    alpnProtocols:
+      - h2
+      - http/1.1
   provider:
     type: Kubernetes
     kubernetes:
@@ -62,6 +74,48 @@ spec:
       allowedRoutes:
         namespaces:
           from: All
+    {{- if .Values.envoygateway.fulfillmentListeners.enabled }}
+    {{- $ns := .Values.envoygateway.fulfillmentListeners.namespace }}
+    {{- $cert := required "envoygateway.fulfillmentListeners.certificateName is required when the fulfillment listeners are enabled" .Values.envoygateway.fulfillmentListeners.certificateName }}
+    {{- $extFqdn := printf "fulfillment-api.%s.svc.cluster.local" $ns }}
+    {{- $intFqdn := printf "fulfillment-internal-api.%s.svc.cluster.local" $ns }}
+    {{- $listeners := list
+        (dict "name" "ext-svc" "hostname" "fulfillment-api")
+        (dict "name" "int-svc" "hostname" "fulfillment-internal-api")
+        (dict "name" "ext-svc-fqdn" "hostname" $extFqdn)
+        (dict "name" "int-svc-fqdn" "hostname" $intFqdn) }}
+    {{- with .Values.envoygateway.fulfillmentListeners.externalHostname }}
+    {{- if ne . $extFqdn }}
+    {{- $listeners = append $listeners (dict "name" "external" "hostname" .) }}
+    {{- end }}
+    {{- end }}
+    {{- with .Values.envoygateway.fulfillmentListeners.internalHostname }}
+    {{- if ne . $intFqdn }}
+    {{- $listeners = append $listeners (dict "name" "internal" "hostname" .) }}
+    {{- end }}
+    {{- end }}
+    {{- with .Values.envoygateway.fulfillmentListeners.gatewayServiceHost }}
+    {{- $listeners = append $listeners (dict "name" "ext-gw-svc" "hostname" .) }}
+    {{- end }}
+    {{- range $l := $listeners }}
+    - name: {{ $l.name }}
+      hostname: {{ $l.hostname | quote }}
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ $cert }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ns }}
+    {{- end }}
+    {{- end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1alpha2
 kind: TLSRoute

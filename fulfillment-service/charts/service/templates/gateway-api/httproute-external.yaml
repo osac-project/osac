@@ -25,16 +25,21 @@ metadata:
   namespace: {{ .Release.Namespace }}
   name: fulfillment-external
 spec:
+  {{- /* On kind the `external` listener exists only when externalHostname
+       differs from the service FQDN form (two listeners may not share a
+       hostname); on OpenShift it always exists. Compute the section list so
+       every parentRef names a listener that exists on the target Gateway. */}}
+  {{- $extFqdn := printf "fulfillment-api.%s.svc.cluster.local" .Release.Namespace }}
+  {{- $sections := list "ext-svc" "ext-svc-fqdn" }}
+  {{- if or (eq .Values.variant "openshift") (ne (include "fulfillment-api.hostname" .) $extFqdn) }}
+  {{- $sections = prepend $sections "external" }}
+  {{- end }}
   parentRefs:
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: external
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: ext-svc
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: ext-svc-fqdn
+  {{- range $s := $sections }}
+  - name: {{ include "fulfillment-api.gatewayName" $ }}
+    namespace: {{ $.Values.ingress.gatewayapi.gatewayNamespace }}
+    sectionName: {{ $s }}
+  {{- end }}
   hostnames:
   - {{ include "fulfillment-api.hostname" . | quote }}
   - fulfillment-api

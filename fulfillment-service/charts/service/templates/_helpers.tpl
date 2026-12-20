@@ -180,6 +180,18 @@ SANs (SANs are hostnames without ports).
 {{- end -}}
 
 {{/*
+Name of the Gateway's own Service (the first DNS label of the Service
+hostname). On OpenShift the CIO creates it; on kind this chart renders it
+(gateway-api/gateway-service.yaml) with that name, selecting the Envoy
+Gateway proxy Pods, because Envoy Gateway's own managed Service carries a
+generated name the callers cannot derive.
+*/}}
+{{- define "fulfillment-api.gatewayServiceName" -}}
+{{- $gw := include "fulfillment-api.gatewayName" . -}}
+{{- printf "%s-%s" $gw .Values.ingress.gatewayapi.gatewayClassName -}}
+{{- end -}}
+
+{{/*
 Name of the frontend TLS Secret in the gateway namespace (distinct from the
 release-namespace envoy secret of the same base name; the gateway copy must
 also be unique per release).

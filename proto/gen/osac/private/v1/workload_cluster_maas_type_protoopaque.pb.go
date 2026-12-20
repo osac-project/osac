@@ -1127,7 +1127,8 @@ type MaasGPUInventory_builder struct {
 	NodeCount      int32
 	Configurations []*MaasGPUConfiguration
 	Nodes          []*MaasGPUNode
-	ObservedAt     *timestamppb.Timestamp
+	// Time of the last successful inventory search.
+	ObservedAt *timestamppb.Timestamp
 }
 
 func (b0 MaasGPUInventory_builder) Build() *MaasGPUInventory {

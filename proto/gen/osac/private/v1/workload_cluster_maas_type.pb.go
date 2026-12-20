@@ -1019,9 +1019,10 @@ type MaasGPUInventory struct {
 	NodeCount      int32                   `protobuf:"varint,2,opt,name=node_count,json=nodeCount,proto3" json:"node_count,omitempty"`
 	Configurations []*MaasGPUConfiguration `protobuf:"bytes,3,rep,name=configurations,proto3" json:"configurations,omitempty"`
 	Nodes          []*MaasGPUNode          `protobuf:"bytes,4,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	ObservedAt     *timestamppb.Timestamp  `protobuf:"bytes,5,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Time of the last successful inventory search.
+	ObservedAt    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MaasGPUInventory) Reset() {
@@ -1122,7 +1123,8 @@ type MaasGPUInventory_builder struct {
 	NodeCount      int32
 	Configurations []*MaasGPUConfiguration
 	Nodes          []*MaasGPUNode
-	ObservedAt     *timestamppb.Timestamp
+	// Time of the last successful inventory search.
+	ObservedAt *timestamppb.Timestamp
 }
 
 func (b0 MaasGPUInventory_builder) Build() *MaasGPUInventory {

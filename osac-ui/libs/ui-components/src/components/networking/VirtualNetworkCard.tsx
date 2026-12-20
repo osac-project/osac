@@ -11,7 +11,7 @@ import {
 } from '@patternfly/react-core';
 import RhUiZoneIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-zone-icon';
 
-import type { Project, VirtualNetwork } from '@osac/types';
+import type { VirtualNetwork } from '@osac/types';
 import {
   type NatGatewayWithAddress,
   isDefaultNetworkingResource,
@@ -29,7 +29,6 @@ import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 
 import { CidrDisplay } from './CidrDisplay';
 import NatGatewayField from './NatGatewayField';
-import ProjectPathLink from './ProjectPathLink';
 import { getVirtualNetworkName } from './virtual-network-list-utils';
 import { VirtualNetworkStatusLabel } from './VirtualNetworkStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -37,7 +36,6 @@ import ResourceNameField from '../Resource/ResourceNameField';
 
 interface VirtualNetworkCardProps {
   virtualNetwork: VirtualNetwork;
-  projectsByPath: Map<string, Project>;
   subnetCount: number;
   subnetsLoading?: boolean;
   subnetsError?: unknown;
@@ -51,7 +49,6 @@ interface VirtualNetworkCardProps {
 
 const VirtualNetworkCard = ({
   virtualNetwork,
-  projectsByPath,
   subnetCount,
   subnetsLoading,
   subnetsError,
@@ -64,6 +61,7 @@ const VirtualNetworkCard = ({
 }: VirtualNetworkCardProps) => {
   const { t } = useTranslation();
   const name = getVirtualNetworkName(virtualNetwork);
+  const project = virtualNetwork.metadata?.project;
   const deleteGuard = virtualNetworkDeleteGuard(t, virtualNetwork, {
     subnetCount,
     securityGroupCount,
@@ -102,7 +100,6 @@ const VirtualNetworkCard = ({
               <CidrDisplay ipv4Cidr={virtualNetwork.spec?.ipv4Cidr} />
             </DescriptionListDescription>
           </DescriptionListGroup>
-          <Divider />
           <DescriptionListGroup>
             <DescriptionListTerm>{t('NAT gateway')}</DescriptionListTerm>
             <DescriptionListDescription>
@@ -147,13 +144,7 @@ const VirtualNetworkCard = ({
       <CardFooter>
         <OsacCardFooterRow
           term={t('Project')}
-          description={
-            <ProjectPathLink
-              projectPath={virtualNetwork.metadata?.project}
-              tenant={virtualNetwork.metadata?.tenant}
-              projectsByPath={projectsByPath}
-            />
-          }
+          description={project === '' ? t('Root') : (project ?? '—')}
         />
         <OsacCardFooterRow
           term={t('Created')}

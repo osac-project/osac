@@ -15,7 +15,6 @@ import {
 import { SecurityGroups, Subnets, type VirtualNetwork, VirtualNetworks } from '@osac/types';
 import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import { useNatGateways, virtualNetworksScopeFilter } from '@osac/ui-components/api/v1/networking';
-import { useProjectsByPath } from '@osac/ui-components/api/v1/projects';
 import {
   STATE_FILTER_PARAM,
   VIRTUAL_NETWORK_STATE_FILTER_TO_ENUM,
@@ -50,7 +49,7 @@ const VIRTUAL_NETWORKS_VIEW_KEY = 'virtual-networks';
 
 export const VirtualNetworksListPage = () => {
   const { t } = useTranslation();
-  const { projects } = useSession();
+  const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [stateFilters, toggleStateFilter, clearStateFilter] =
@@ -82,16 +81,6 @@ export const VirtualNetworksListPage = () => {
   const isLoading = dataLoading || isPlaceholderData;
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
-  const projectsByPath = useProjectsByPath(
-    useMemo(
-      () =>
-        items.map((virtualNetwork) => ({
-          tenant: virtualNetwork.metadata?.tenant,
-          path: virtualNetwork.metadata?.project,
-        })),
-      [items],
-    ),
-  );
 
   const virtualIdsFilter = useMemo(() => {
     if (isLoading || error || !data?.items?.length) {
@@ -159,6 +148,7 @@ export const VirtualNetworksListPage = () => {
     params: [STATE_FILTER_PARAM],
     onClear: () => {
       setSearchResetKey((key) => key + 1);
+      setProjects([]);
     },
   });
 
@@ -206,6 +196,7 @@ export const VirtualNetworksListPage = () => {
                       resetKey={searchResetKey}
                       onChange={setSearch}
                       aria-label={t('Search by name or CIDR')}
+                      style={{ width: '20rem' }}
                     />
                   </ToolbarFilter>
                 </ToolbarGroup>
@@ -227,7 +218,6 @@ export const VirtualNetworksListPage = () => {
                     <GalleryItem key={vn.id}>
                       <VirtualNetworkCard
                         virtualNetwork={vn}
-                        projectsByPath={projectsByPath}
                         subnetCount={subnetCountByVN[vn.id] || 0}
                         subnetsLoading={subnetsLoading}
                         subnetsError={subnetsError}
@@ -244,7 +234,6 @@ export const VirtualNetworksListPage = () => {
               ) : (
                 <VirtualNetworkTable
                   virtualNetworks={items}
-                  projectsByPath={projectsByPath}
                   subnetCountByVirtualNetworkId={subnetCountByVN}
                   subnetsLoading={subnetsLoading}
                   subnetsError={subnetsError}

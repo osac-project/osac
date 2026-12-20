@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ExternalIP,
   NATGateway,
-  Project,
   SecurityGroup,
   Subnet,
   VirtualNetwork,
@@ -16,7 +15,6 @@ import type {
 import {
   ExternalIPState,
   NATGatewayState,
-  NATGatewayStatusSchema,
   Protocol,
   SecurityGroupState,
   SubnetState,
@@ -25,7 +23,6 @@ import {
   VirtualNetworksDeleteResponseSchema,
 } from '@osac/types';
 
-import AttachNatGatewayWizardPage from './AttachNatGatewayWizardPage';
 import { VirtualNetworkDetailPage } from './VirtualNetworkDetailPage';
 import type {
   MockApiFixtures,
@@ -44,10 +41,6 @@ const mockVN = {
   spec: { ipv4Cidr: '10.0.0.0/16' },
   status: { state: VirtualNetworkState.READY },
 } as VirtualNetwork;
-
-const mockProjects = [
-  { id: 'project-1', metadata: { name: 'ml-project', tenant: 'test-tenant' } },
-] as Project[];
 
 const mockSubnets = [
   {
@@ -121,18 +114,12 @@ const renderPage = (
 ) =>
   renderWithProviders(
     <Routes>
-      <Route
-        path="/networking/virtual-networks/:id/nat-gateway/attach"
-        element={<AttachNatGatewayWizardPage />}
-      />
       <Route path="/networking/virtual-networks" element={<div>virtual networks list</div>} />
-      <Route path="/projects/:id" element={<div>project details</div>} />
       <Route path="/networking/virtual-networks/:id" element={<VirtualNetworkDetailPage />} />
     </Routes>,
     {
       routerEntries: ['/networking/virtual-networks/vn-1'],
       apiFixtures: {
-        projects: mockProjects,
         virtualNetworks: [mockVN],
         subnets: mockSubnets,
         securityGroups: mockSecurityGroups,
@@ -161,13 +148,10 @@ describe('VirtualNetworkDetailPage', () => {
     expect(screen.getByText('10.0.0.0/16')).toBeInTheDocument();
   });
 
-  it('links the project and shows when the network was created', async () => {
+  it('shows the project and when the network was created', async () => {
     renderPage();
 
-    expect(await screen.findByRole('link', { name: 'ml-project' })).toHaveAttribute(
-      'href',
-      '/projects/project-1',
-    );
+    expect(await screen.findByText('ml-project')).toBeInTheDocument();
     expect(screen.getByText('Created')).toBeInTheDocument();
     expect(document.querySelector('time')).not.toBeNull();
   });
@@ -222,69 +206,12 @@ describe('VirtualNetworkDetailPage', () => {
     expect(screen.getByText(/namespace exists/)).toBeInTheDocument();
   });
 
-  it('offers Create NAT gateway when none is attached and opens the attach wizard', async () => {
-    const { user } = renderPage({ natGateways: [] });
-
-    const createButton = await screen.findByRole('button', { name: 'Create NAT gateway' });
-    await user.click(createButton);
-
-    expect(screen.getByRole('heading', { name: 'NAT gateway attachment' })).toBeInTheDocument();
-  });
-
   it('shows the NAT gateway name, status and address when attached', async () => {
     renderPage({ natGateways: [attachedNat], externalIps: [attachedIp] });
 
     expect(await screen.findByText('nat-egress')).toBeInTheDocument();
     expect(screen.getByText('203.0.113.10')).toBeInTheDocument();
     expect(screen.getAllByText('Ready').length).toBeGreaterThan(0);
-  });
-
-  it('detaches the NAT gateway after confirmation', async () => {
-    const { user } = renderPage({ natGateways: [attachedNat], externalIps: [attachedIp] });
-
-    await user.click(await screen.findByRole('button', { name: 'Detach' }));
-
-    expect(await screen.findByRole('heading', { name: /Delete nat-egress\?/ })).toBeInTheDocument();
-  });
-
-  it('disables Detach while the NAT gateway is deleting', async () => {
-    const { user } = renderPage({
-      natGateways: [
-        {
-          ...attachedNat,
-          status: create(NATGatewayStatusSchema, {
-            state: NATGatewayState.NAT_GATEWAY_STATE_DELETING,
-          }),
-        },
-      ],
-      externalIps: [attachedIp],
-    });
-
-    const detach = await screen.findByRole('button', { name: 'Detach' });
-    expect(detach).toHaveAttribute('aria-disabled', 'true');
-
-    await user.click(detach);
-    expect(screen.queryByRole('heading', { name: /Delete nat-egress\?/ })).not.toBeInTheDocument();
-  });
-
-  it('disables Detach for a default NAT gateway', async () => {
-    renderPage({
-      natGateways: [
-        {
-          ...attachedNat,
-          metadata: {
-            ...attachedNat.metadata,
-            labels: { 'osac.openshift.io/default': 'true' },
-          },
-        } as NATGateway,
-      ],
-      externalIps: [attachedIp],
-    });
-
-    expect(await screen.findByRole('button', { name: 'Detach' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
   });
 
   describe('delete', () => {

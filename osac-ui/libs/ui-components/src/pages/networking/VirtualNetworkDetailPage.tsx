@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -14,13 +14,7 @@ import {
   StackItem,
 } from '@patternfly/react-core';
 
-import {
-  type NATGateway,
-  SecurityGroups,
-  Subnets,
-  VirtualNetworkState,
-  VirtualNetworks,
-} from '@osac/types';
+import { SecurityGroups, Subnets, VirtualNetworkState, VirtualNetworks } from '@osac/types';
 import {
   useDeleteResource,
   useGetResource,
@@ -31,8 +25,6 @@ import {
   useNatGateway,
   virtualNetworkScopeFilter,
 } from '@osac/ui-components/api/v1/networking';
-import { useProjectsByPath } from '@osac/ui-components/api/v1/projects';
-import { DetachNatGatewayModal } from '@osac/ui-components/components/networking/DetachNatGatewayModal';
 import SystemManagedBadge from '@osac/ui-components/components/networking/SystemManagedBadge';
 import {
   type VirtualNetworkDeleteGuard,
@@ -52,14 +44,10 @@ export const VirtualNetworkDetailPage = () => {
   const { id = '' } = useParams<{ id: string }>();
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isActionsOpen, setIsActionsOpen] = useState(false);
-  const [detachTarget, setDetachTarget] = useState<NATGateway>();
 
   const { data: vnResponse, isLoading, error } = useGetResource(VirtualNetworks, { id });
   const vn = vnResponse?.object;
   const deleteVirtualNetwork = useDeleteResource(VirtualNetworks);
-  const projectsByPath = useProjectsByPath(
-    useMemo(() => [{ tenant: vn?.metadata?.tenant, path: vn?.metadata?.project }], [vn]),
-  );
 
   // The inventory only needs the counts, so one row per list returns the total.
   const {
@@ -188,7 +176,6 @@ export const VirtualNetworkDetailPage = () => {
               <StackItem>
                 <VirtualNetworkOverviewCard
                   virtualNetwork={vn}
-                  projectsByPath={projectsByPath}
                   subnetCount={subnetCount}
                   subnetsLoading={isLoadingSubnets}
                   subnetsError={subnetsError}
@@ -199,23 +186,12 @@ export const VirtualNetworkDetailPage = () => {
                   natAddress={natAddress}
                   natGatewayLoading={isLoadingNatGateway}
                   natGatewayError={natGatewayError}
-                  onAttachNatGateway={() =>
-                    navigate(`/networking/virtual-networks/${id}/nat-gateway/attach`)
-                  }
-                  onDetachNatGateway={setDetachTarget}
                 />
               </StackItem>
             ) : null}
           </Stack>
         </ListPageBody>
       </ListPage>
-
-      {detachTarget && (
-        <DetachNatGatewayModal
-          natGateway={detachTarget}
-          onClose={() => setDetachTarget(undefined)}
-        />
-      )}
 
       {isDeleteModalOpen && deleteGuard.canDelete && (
         <DeleteResourceModal

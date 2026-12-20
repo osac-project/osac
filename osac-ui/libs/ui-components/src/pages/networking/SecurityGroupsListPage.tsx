@@ -50,7 +50,7 @@ const SECURITY_GROUPS_VIEW_KEY = 'security-groups';
 
 export const SecurityGroupsListPage = () => {
   const { t } = useTranslation();
-  const { projects } = useSession();
+  const { projects, setProjects } = useSession();
   const navigate = useNavigate();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(SECURITY_GROUPS_VIEW_KEY);
@@ -99,7 +99,10 @@ export const SecurityGroupsListPage = () => {
 
   const clearAllFilters = useClearListFilters({
     params: [VIRTUAL_NETWORK_FILTER_PARAM],
-    onClear: () => setSearchResetKey((key) => key + 1),
+    onClear: () => {
+      setSearchResetKey((key) => key + 1);
+      setProjects([]);
+    },
   });
 
   const emptyState = !isFiltered ? (

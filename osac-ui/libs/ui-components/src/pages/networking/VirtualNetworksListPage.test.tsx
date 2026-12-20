@@ -206,17 +206,22 @@ describe('VirtualNetworksListPage', () => {
     expect(await screen.findByRole('heading', { name: /Delete vn-dev\?/ })).toBeInTheDocument();
   });
 
-  it('shows a System managed badge and disables Delete on the default network', async () => {
+  it('shows a System managed badge next to the name and disables Delete on the default network', async () => {
+    localStorage.setItem(getViewTypePrefKey('virtual-networks'), 'list');
     const { user } = renderPage({ virtualNetworks: [defaultVirtualNetwork] });
 
     expect(await screen.findByText('System managed')).toBeInTheDocument();
+
+    // The badge sits in the name cell, next to the network link.
+    const nameCell = getTableCellByLabel(findRow('default'), 'Name');
+    expect(within(nameCell).getByRole('link', { name: 'default' })).toBeInTheDocument();
+    expect(within(nameCell).getByText('System managed')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Actions for default' }));
     expect(screen.getByRole('menuitem', { name: /Delete/ })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
-    expect(screen.getAllByText('System managed').length).toBeGreaterThan(0);
   });
 
   it('shows an empty state when no virtual networks exist', async () => {
@@ -318,18 +323,14 @@ describe('VirtualNetworksListPage', () => {
     ).toHaveAttribute('href', '/networking/security-groups?virtualNetwork=vn-1');
   });
 
-  it('links the project and shows when the network was created', async () => {
+  it('shows the project and when the network was created', async () => {
     localStorage.setItem(getViewTypePrefKey('virtual-networks'), 'list');
     renderPage();
 
     await screen.findByRole('link', { name: 'vn-prod' });
     const prodRow = findRow('vn-prod');
 
-    await waitFor(() => {
-      expect(
-        within(getTableCellByLabel(prodRow, 'Project')).getByRole('link', { name: 'ml-project' }),
-      ).toHaveAttribute('href', '/projects/project-1');
-    });
+    expect(getTableCellByLabel(prodRow, 'Project')).toHaveTextContent('ml-project');
     expect(getTableCellByLabel(prodRow, 'Created').querySelector('time')).not.toBeNull();
   });
 

@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
+import { Flex, FlexItem } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import type { Project, VirtualNetwork } from '@osac/types';
+import type { VirtualNetwork } from '@osac/types';
 import {
   type NatGatewayWithAddress,
   isDefaultNetworkingResource,
@@ -17,7 +18,6 @@ import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 
 import { CidrDisplay } from './CidrDisplay';
 import NatGatewayField from './NatGatewayField';
-import ProjectPathLink from './ProjectPathLink';
 import { getVirtualNetworkName } from './virtual-network-list-utils';
 import { VirtualNetworkStatusLabel } from './VirtualNetworkStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -25,7 +25,6 @@ import ResourceNameField from '../Resource/ResourceNameField';
 
 interface VirtualNetworkTableProps {
   virtualNetworks: VirtualNetwork[];
-  projectsByPath: Map<string, Project>;
   subnetCountByVirtualNetworkId: Record<string, number>;
   subnetsLoading?: boolean;
   subnetsError?: unknown;
@@ -39,7 +38,6 @@ interface VirtualNetworkTableProps {
 
 const VirtualNetworkTable = ({
   virtualNetworks,
-  projectsByPath,
   subnetCountByVirtualNetworkId,
   subnetsLoading,
   subnetsError,
@@ -97,12 +95,24 @@ const VirtualNetworkTable = ({
           return (
             <Tr key={vn.id}>
               <Td dataLabel={columnLabels.name}>
-                <ResourceNameField
-                  resource={vn}
-                  title={name}
-                  detailsUrl={`/networking/virtual-networks/${vn.id}`}
-                  subTitle={isDefaultNetworkingResource(vn) ? <SystemManagedBadge /> : undefined}
-                />
+                <Flex
+                  alignItems={{ default: 'alignItemsCenter' }}
+                  spaceItems={{ default: 'spaceItemsSm' }}
+                  flexWrap={{ default: 'wrap' }}
+                >
+                  <FlexItem>
+                    <ResourceNameField
+                      resource={vn}
+                      title={name}
+                      detailsUrl={`/networking/virtual-networks/${vn.id}`}
+                    />
+                  </FlexItem>
+                  {isDefaultNetworkingResource(vn) ? (
+                    <FlexItem>
+                      <SystemManagedBadge />
+                    </FlexItem>
+                  ) : null}
+                </Flex>
               </Td>
               <Td dataLabel={columnLabels.status}>
                 <VirtualNetworkStatusLabel state={vn.status?.state} />
@@ -140,11 +150,7 @@ const VirtualNetworkTable = ({
                 />
               </Td>
               <Td dataLabel={columnLabels.project}>
-                <ProjectPathLink
-                  projectPath={vn.metadata?.project}
-                  tenant={vn.metadata?.tenant}
-                  projectsByPath={projectsByPath}
-                />
+                {vn.metadata?.project === '' ? t('Root') : (vn.metadata?.project ?? '—')}
               </Td>
               <Td dataLabel={columnLabels.created}>
                 <Timestamp value={vn.metadata?.creationTimestamp} />

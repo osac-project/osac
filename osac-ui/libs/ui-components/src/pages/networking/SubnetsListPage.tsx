@@ -40,7 +40,7 @@ import VirtualNetworkFilter from '../../components/networking/VirtualNetworkFilt
 
 export const SubnetsListPage = () => {
   const { t } = useTranslation();
-  const { projects } = useSession();
+  const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [virtualNetworkFilter, toggleVirtualNetwork, clearVirtualNetworks] = useArrayPageFilter(
@@ -78,7 +78,10 @@ export const SubnetsListPage = () => {
 
   const clearAllFilters = useClearListFilters({
     params: [VIRTUAL_NETWORK_FILTER_PARAM],
-    onClear: () => setSearchResetKey((key) => key + 1),
+    onClear: () => {
+      setSearchResetKey((key) => key + 1);
+      setProjects([]);
+    },
   });
 
   const emptyState = !isFiltered ? (

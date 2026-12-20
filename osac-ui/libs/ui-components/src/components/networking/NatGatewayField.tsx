@@ -39,9 +39,9 @@ const NatGatewayField = ({ natGatewayWithAddress, showAddress = false }: NatGate
         <FlexItem>
           <Popover
             aria-label={t('NAT gateway details')}
-            headerContent={name}
+            minWidth="22rem"
             bodyContent={
-              <DescriptionList isCompact>
+              <DescriptionList isCompact isHorizontal>
                 <DescriptionListGroup>
                   <DescriptionListTerm>{t('External IP')}</DescriptionListTerm>
                   <DescriptionListDescription>

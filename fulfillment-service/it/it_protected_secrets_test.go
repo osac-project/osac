@@ -182,12 +182,12 @@ var _ = Describe("Protected tenant system Secrets", Label("secrets", "ssh-keys",
 		publicInstance, err := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()).Get(ctx,
 			publicv1.ComputeInstancesGetRequest_builder{Id: instanceID}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		if reference := publicInstance.GetObject().GetSpec().GetSshKey(); reference != nil {
-			Expect(reference.GetId()).To(BeEmpty())
-			Expect(reference.GetName()).To(BeEmpty())
-			Expect(reference.GetProject()).To(BeEmpty())
-			Expect(reference.GetTenant()).To(BeEmpty())
-		}
+		reference := publicInstance.GetObject().GetSpec().GetSshKey()
+		Expect(reference).NotTo(BeNil(), "redaction should preserve the configured SSH-key reference")
+		Expect(reference.GetId()).To(BeEmpty())
+		Expect(reference.GetName()).To(BeEmpty())
+		Expect(reference.GetProject()).To(BeEmpty())
+		Expect(reference.GetTenant()).To(BeEmpty())
 		_, err = publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()).Update(ctx,
 			publicv1.ComputeInstancesUpdateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{

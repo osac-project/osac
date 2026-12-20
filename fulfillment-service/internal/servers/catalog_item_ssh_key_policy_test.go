@@ -178,6 +178,13 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
 		Expect(status.Code(publicErr)).To(Equal(codes.PermissionDenied),
 			"the public API must reject a new protected SSH-key reference")
+		platformAdminCtx := withPublicAPIView(auth.ContextWithSubject(ctx, &auth.Subject{
+			User: "platform-admin", Tenants: auth.AllTenants,
+		}))
+		publicPlatformAdminErr := validateCatalogItemSSHKeyPolicy(platformAdminCtx, tenancy,
+			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		Expect(status.Code(publicPlatformAdminErr)).To(Equal(codes.PermissionDenied),
+			"platform-wide authorization must not permit a public protected-key attachment")
 
 		currentPolicy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,
@@ -189,5 +196,10 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 			ctx, restrictedTenancy, testTenant, currentPolicy, clearedPolicy,
 		)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		publicChangeErr := authorizeProtectedCatalogItemSSHKeyPolicyChange(
+			platformAdminCtx, tenancy, testTenant, currentPolicy, clearedPolicy,
+		)
+		Expect(status.Code(publicChangeErr)).To(Equal(codes.PermissionDenied),
+			"platform administrators must use the private API to change protected references")
 	})
 })

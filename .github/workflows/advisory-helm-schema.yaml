@@ -1,0 +1,83 @@
+name: Advisory Helm and schema checks
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    branches: [main, 'release-*']
+  merge_group:
+
+concurrency:
+  group: advisory-helm-schema-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read  # Checkout only.
+
+jobs:
+  plan:
+    name: Plan advisory Helm scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read  # Path filtering on pull_request events.
+      checks: read  # Read the fast-track check for this pull request or queue entry.
+    outputs:
+      selected: >-
+        ${{ vars.CI_GATING_ENABLED == 'false' || (steps.fast.outputs.fast != 'true' &&
+          (steps.filter.outputs.ci-config == 'true' || steps.filter.outputs.advisory-helm-schema == 'true' ||
+          contains(steps.filter.outputs.changes, '"helm-'))) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        id: filter
+        with:
+          predicate-quantifier: 'every'
+          filters: .github/filters/ci-filters.yml
+      - uses: osac-project/osac-ci/.github/actions/fast-track-check@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+        id: fast
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          number: ${{ github.event.pull_request.number }}
+          head-ref: ${{ github.event.merge_group.head_ref }}
+  helm-schema:
+    name: Advisory Helm and strict schema checks
+    needs: plan
+    if: needs.plan.outputs.selected == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Install pinned YAML parser
+        run: python3 -m pip install 'PyYAML==6.0.3'
+
+      - name: Prepare infrastructure Helm charts
+        uses: ./.github/actions/prepare-helm-infra
+
+      - name: Build installer chart dependencies
+        working-directory: osac-installer
+        run: timeout --kill-after=10s 5m helm dependency build charts/osac/
+
+      - name: Run advisory Helm and schema checks
+        run: timeout --kill-after=30s 35m python3 tools/advisory-helm-schema-checks.py
+
+      - name: Report an incomplete scan
+        if: failure()
+        run: |
+          echo '**Advisory Helm and schemas: INCOMPLETE** — see failed setup or scan step.' >> "$GITHUB_STEP_SUMMARY"

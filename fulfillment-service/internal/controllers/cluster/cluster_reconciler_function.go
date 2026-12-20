@@ -33,7 +33,6 @@ import (
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -314,15 +313,13 @@ func (t *task) update(ctx context.Context) error {
 		}
 		setUpgradeAttemptAnnotations(orderAnnotations, t.cluster.GetStatus())
 		object := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: t.cluster.GetId(),
-				},
-				Annotations: orderAnnotations,
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: t.cluster.GetId(),
 			},
-			Spec: spec,
+			Annotations: orderAnnotations,
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {

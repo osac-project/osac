@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
@@ -461,11 +462,9 @@ func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision)
 		RestrictSharedVisibility: decision.RestrictSharedVisibility,
 	}
 	// Check for the universal tenant marker "*".
-	for _, tenant := range decision.SubjectTenants {
-		if tenant == "*" {
-			result.Tenants = AllTenants
-			return
-		}
+	if slices.Contains(decision.SubjectTenants, "*") {
+		result.Tenants = AllTenants
+		return
 	}
 
 	result.Tenants = collections.NewSet(decision.SubjectTenants...)

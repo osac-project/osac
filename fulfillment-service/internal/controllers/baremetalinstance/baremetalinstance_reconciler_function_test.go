@@ -332,12 +332,10 @@ var _ = Describe("run user-data failure handling", func() {
 
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.BareMetalInstanceUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -1549,14 +1547,12 @@ var _ = Describe("update", func() {
 		)
 
 		existingCR := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels: map[string]string{
-					labels.BareMetalInstanceUuid: bmiID,
-				},
-				Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels: map[string]string{
+				labels.BareMetalInstanceUuid: bmiID,
 			},
+			Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
 			Spec: bmfov1alpha1.BareMetalInstanceSpec{
 				TemplateID:     "osac.templates.default",
 				ExternalHostID: "host-42",
@@ -2009,11 +2005,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		owner = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      crName,
-				UID:       crUID,
-			},
+			Namespace: hubNamespace,
+			Name:      crName,
+			UID:       crUID,
 		}
 	})
 
@@ -2101,7 +2095,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
+			Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix,
 			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
@@ -2277,13 +2271,11 @@ var _ = Describe("syncStatus", func() {
 			hubNamespace = "hub-ns"
 		)
 		operatorObject := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
-			},
-			Spec:   bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
-			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
+			Spec:      bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
+			Status:    bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
 		}
 		fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(operatorObject).Build()
 		ctrl := gomock.NewController(GinkgoT())
@@ -2531,7 +2523,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{
@@ -2555,7 +2547,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{

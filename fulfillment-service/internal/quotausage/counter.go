@@ -658,7 +658,8 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 		} else if creates.CountField != "" {
 			count = intCast(itemPath(g.item, creates.CountField))
 		}
-		from := g.itemsFrom(field, descriptor)
+		var from strings.Builder
+		from.WriteString(g.itemsFrom(field, descriptor))
 		for _, createdField := range created.Fields {
 			if createdField.Through == "" {
 				continue
@@ -672,19 +673,19 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 			}
 			key, tenant, project := itemReferenceExprs(g.item, source)
 			alias := g.nextAlias("t")
-			from += g.typeJoin(createdField.Through, key, tenant, project, "r", alias)
+			from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, "r", alias))
 			// A planned child whose type resolves to nothing would ask for zero of its
 			// dimensions, so the sentinel makes the count fail loudly instead:
-			g.asks = append(g.asks, missingTypeAsk(key, alias, from))
+			g.asks = append(g.asks, missingTypeAsk(key, alias, from.String()))
 			for _, price := range rowPrice(g.counter.kinds[createdField.Through], alias) {
 				g.asks = append(g.asks, selectFrom(
-					price.dimension, fmt.Sprintf("%s * %s", count, price.amount), from,
+					price.dimension, fmt.Sprintf("%s * %s", count, price.amount), from.String(),
 				))
 			}
 		}
 		for _, price := range plannedPrice(created, creates.Set, g.item) {
 			g.asks = append(g.asks, selectFrom(
-				price.dimension, fmt.Sprintf("%s * %s", count, price.amount), from,
+				price.dimension, fmt.Sprintf("%s * %s", count, price.amount), from.String(),
 			))
 		}
 	}
@@ -697,7 +698,8 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 	}
 	g.existsKinds[creates.Kind] = true
 	row := g.nextAlias("v")
-	from := fmt.Sprintf("%s %s", dao.TableNameFor(string(created.Message.Name())), row)
+	var from strings.Builder
+	from.WriteString(fmt.Sprintf("%s %s", dao.TableNameFor(string(created.Message.Name())), row))
 	var prices []string
 	for _, price := range rowPrice(created, row) {
 		prices = append(prices, selectPrice(price.dimension, price.amount))
@@ -708,7 +710,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 		}
 		key, tenant, project := referenceExprs(row, createdField.Path)
 		alias := g.nextAlias("t")
-		from += g.typeJoin(createdField.Through, key, tenant, project, row, alias)
+		from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, row, alias))
 		for _, price := range rowPrice(g.counter.kinds[createdField.Through], alias) {
 			prices = append(prices, selectPrice(price.dimension, price.amount))
 		}
@@ -727,7 +729,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 			and %s.creator = 'system'
 			and %s
 		`,
-		from, union(prices), row, row, link,
+		from.String(), union(prices), row, row, link,
 	))
 	return nil
 }

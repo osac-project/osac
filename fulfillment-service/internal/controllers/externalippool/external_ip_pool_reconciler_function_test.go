@@ -123,12 +123,10 @@ var _ = Describe("validateIPFamily", func() {
 // newExternalIPPoolCR creates a typed ExternalIPPool CR for use with the fake client.
 func newExternalIPPoolCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.ExternalIPPool {
 	obj := &osacv1alpha1.ExternalIPPool{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.ExternalIPPoolUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.ExternalIPPoolUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {

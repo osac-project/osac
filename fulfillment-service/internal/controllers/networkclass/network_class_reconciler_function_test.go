@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -46,9 +45,9 @@ func (f *fakeNetworkClassHubResolver) Resolve(context.Context) (controllers.Netw
 	f.calls++
 	if f.result.State == privatev1.NetworkClassState_NETWORK_CLASS_STATE_UNSPECIFIED {
 		f.result = controllers.NetworkingHubResolution{
-			NetworkingHub: controllers.NetworkingHub{ID: "hub-a"},
-			HubID:         "hub-a",
-			State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+			ID:    "hub-a",
+			HubID: "hub-a",
+			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 		}
 	}
 	return f.result, f.err
@@ -238,11 +237,9 @@ var _ = Describe("NetworkClass reconciler", func() {
 		DeferCleanup(ctrl.Finish)
 		kube := newKubeClient()
 		Expect(kube.Create(context.Background(), &osacv1alpha1.NetworkClass{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "osac-networking",
-				Name:      "networkclass-a",
-				Labels:    map[string]string{labels.NetworkClassUuid: "nc-a"},
-			},
+			Namespace: "osac-networking",
+			Name:      "networkclass-a",
+			Labels:    map[string]string{labels.NetworkClassUuid: "nc-a"},
 		})).To(Succeed())
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().Get(gomock.Any(), "hub-a").Return(&controllers.HubEntry{
@@ -390,9 +387,9 @@ func newKubeClient() clnt.Client {
 
 func readyResolution(kube clnt.Client) controllers.NetworkingHubResolution {
 	return controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: "hub-a", Namespace: "osac-networking", Client: kube},
-		HubID:         "hub-a",
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+		ID: "hub-a", Namespace: "osac-networking", Client: kube,
+		HubID: "hub-a",
+		State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 	}
 }
 
@@ -401,7 +398,7 @@ func fullNetworkClass() *privatev1.NetworkClass {
 		Id:            "nc-a",
 		Metadata:      withFinalizer(),
 		FabricManager: "netris",
-		K8SManager:    proto.String("cudn"),
+		K8SManager:    new("cudn"),
 		Spec: privatev1.NetworkClassSpec_builder{
 			Defaults: privatev1.NetworkDefaults_builder{
 				VirtualNetworkIpv4Cidr: "10.0.0.0/16",
@@ -409,7 +406,7 @@ func fullNetworkClass() *privatev1.NetworkClass {
 				IngressRules: []*privatev1.SecurityRule{
 					privatev1.SecurityRule_builder{
 						Protocol: privatev1.Protocol_PROTOCOL_ALL,
-						Ipv4Cidr: proto.String("10.0.0.0/16"),
+						Ipv4Cidr: new("10.0.0.0/16"),
 					}.Build(),
 				},
 			}.Build(),

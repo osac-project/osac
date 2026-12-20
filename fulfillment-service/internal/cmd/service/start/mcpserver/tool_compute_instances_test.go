@@ -727,8 +727,9 @@ var _ = Describe("handleCreateComputeInstance", func() {
 	})
 })
 
+//go:fix inline
 func int32Pointer(value int32) *int32 {
-	return &value
+	return new(value)
 }
 
 // currentComputeInstance builds a catalog-backed instance at the given version.

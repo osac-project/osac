@@ -116,7 +116,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				&corev1.PodLogOptions{Container: billingStubContainer}).DoRaw(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			var entries []map[string]any
-			for _, line := range strings.Split(string(raw), "\n") {
+			for line := range strings.SplitSeq(string(raw), "\n") {
 				var entry map[string]any
 				if json.Unmarshal([]byte(line), &entry) == nil {
 					entries = append(entries, entry)

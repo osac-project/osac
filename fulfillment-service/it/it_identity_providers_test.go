@@ -472,7 +472,6 @@ var _ = Describe("Identity provider lifecycle", Label("area:core"), func() {
 		}
 
 		for _, entry := range idps {
-			entry := entry
 			Eventually(
 				func(g Gomega) {
 					getResponse, err := client.Get(ctx, privatev1.IdentityProvidersGetRequest_builder{
@@ -588,7 +587,7 @@ var _ = Describe("Identity provider lifecycle", Label("area:core"), func() {
 			fmt.Sprintf("/identity-provider/instances/%s", expectedAlias), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(Equal(http.StatusOK))
-		var kcIdp map[string]interface{}
+		var kcIdp map[string]any
 		Expect(json.Unmarshal(body, &kcIdp)).To(Succeed())
 		Expect(kcIdp["displayName"]).To(Equal("Upserted Title"))
 	})
@@ -867,7 +866,7 @@ var _ = Describe("Identity provider client_secret_secret", Label("area:core"), f
 			fmt.Sprintf("/identity-provider/instances/%s", expectedAlias), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(Equal(http.StatusOK))
-		var kcIdp map[string]interface{}
+		var kcIdp map[string]any
 		Expect(json.Unmarshal(body, &kcIdp)).To(Succeed())
 		Expect(kcIdp["displayName"]).To(Equal("Updated Title"))
 	})
@@ -949,7 +948,7 @@ var _ = Describe("Identity provider client_secret_secret", Label("area:core"), f
 			fmt.Sprintf("/identity-provider/instances/%s", expectedAlias), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(Equal(http.StatusOK))
-		var kcIdp map[string]interface{}
+		var kcIdp map[string]any
 		Expect(json.Unmarshal(body, &kcIdp)).To(Succeed())
 		Expect(kcIdp["enabled"]).To(BeFalse())
 	})
@@ -1050,7 +1049,7 @@ var _ = Describe("Identity provider client_secret_secret", Label("area:core"), f
 			fmt.Sprintf("/identity-provider/instances/%s", expectedAlias), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(Equal(http.StatusOK))
-		var kcIdp map[string]interface{}
+		var kcIdp map[string]any
 		Expect(json.Unmarshal(body, &kcIdp)).To(Succeed())
 		Expect(kcIdp["alias"]).To(Equal(expectedAlias),
 			"Keycloak IdP alias should match after secret rotation")

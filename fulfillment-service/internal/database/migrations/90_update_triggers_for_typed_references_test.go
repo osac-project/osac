@@ -51,13 +51,13 @@ var _ = DescribeMigration("Update triggers for typed references", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
 		vn := spec["virtual_network"]
-		vnObj, ok := vn.(map[string]interface{})
+		vnObj, ok := vn.(map[string]any)
 		Expect(ok).To(BeTrue(), "virtual_network should be a JSON object after backfill")
 		Expect(vnObj["id"]).To(Equal("vn-old-string"))
 	})
@@ -80,17 +80,17 @@ var _ = DescribeMigration("Update triggers for typed references", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		nodeSets := parsed["node_sets"].(map[string]interface{})
-		control := nodeSets["control"].(map[string]interface{})
-		controlHT := control["host_type"].(map[string]interface{})
+		nodeSets := parsed["node_sets"].(map[string]any)
+		control := nodeSets["control"].(map[string]any)
+		controlHT := control["host_type"].(map[string]any)
 		Expect(controlHT["id"]).To(Equal("ht-bare-metal"))
 
-		worker := nodeSets["worker"].(map[string]interface{})
-		workerHT := worker["host_type"].(map[string]interface{})
+		worker := nodeSets["worker"].(map[string]any)
+		workerHT := worker["host_type"].(map[string]any)
 		Expect(workerHT["id"]).To(Equal("ht-vm"))
 	})
 
@@ -118,12 +118,12 @@ var _ = DescribeMigration("Update triggers for typed references", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
-		vnObj := spec["virtual_network"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
+		vnObj := spec["virtual_network"].(map[string]any)
 		Expect(vnObj["id"]).To(Equal("vn-id"))
 		Expect(vnObj["name"]).To(Equal("vn-name"))
 	})

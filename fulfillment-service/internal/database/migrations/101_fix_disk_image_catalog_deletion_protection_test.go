@@ -105,19 +105,19 @@ var _ = DescribeMigration("Fix disk image catalog deletion protection", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		fieldDefs := parsed["field_definitions"].([]interface{})
+		fieldDefs := parsed["field_definitions"].([]any)
 		Expect(fieldDefs).To(HaveLen(2))
 
-		diskImageFd := fieldDefs[0].(map[string]interface{})
+		diskImageFd := fieldDefs[0].(map[string]any)
 		Expect(diskImageFd["path"]).To(Equal("disk_image"))
-		diskImageDefault := diskImageFd["default"].(map[string]interface{})
+		diskImageDefault := diskImageFd["default"].(map[string]any)
 		Expect(diskImageDefault["id"]).To(Equal("di-legacy"))
 		Expect(diskImageDefault["name"]).To(Equal("legacy-image"))
 
-		pullSecretFd := fieldDefs[1].(map[string]interface{})
+		pullSecretFd := fieldDefs[1].(map[string]any)
 		Expect(pullSecretFd["path"]).To(Equal("pull_secret"))
 		Expect(pullSecretFd["default"]).To(Equal("secret"))
 
@@ -291,9 +291,9 @@ var _ = DescribeMigration("Fix disk image catalog deletion protection", func() {
 			`select data from compute_instance_catalog_items where id = $1`, "cat-fedora",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		diskImageDefault := parsed["field_definitions"].([]interface{})[0].(map[string]interface{})["default"].(map[string]interface{})
+		diskImageDefault := parsed["field_definitions"].([]any)[0].(map[string]any)["default"].(map[string]any)
 		Expect(diskImageDefault["id"]).To(Equal("di-fedora-tenant"))
 		Expect(diskImageDefault["name"]).To(Equal("fedora"))
 
@@ -342,9 +342,9 @@ var _ = DescribeMigration("Fix disk image catalog deletion protection", func() {
 			`select data from compute_instance_catalog_items where id = $1`, "cat-ubuntu",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		diskImageDefault := parsed["field_definitions"].([]interface{})[0].(map[string]interface{})["default"].(map[string]interface{})
+		diskImageDefault := parsed["field_definitions"].([]any)[0].(map[string]any)["default"].(map[string]any)
 		Expect(diskImageDefault["id"]).To(Equal("di-ubuntu-shared"))
 		Expect(diskImageDefault["name"]).To(Equal("ubuntu"))
 	})
@@ -374,11 +374,11 @@ var _ = DescribeMigration("Fix disk image catalog deletion protection", func() {
 			`select data from compute_instance_catalog_items where id = $1`, "cat-ghost",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		diskImageFd := parsed["field_definitions"].([]interface{})[0].(map[string]interface{})
+		diskImageFd := parsed["field_definitions"].([]any)[0].(map[string]any)
 		Expect(diskImageFd["path"]).To(Equal("disk_image"))
-		diskImageDefault := diskImageFd["default"].(map[string]interface{})
+		diskImageDefault := diskImageFd["default"].(map[string]any)
 		Expect(diskImageDefault).ToNot(HaveKey("id"))
 		Expect(diskImageDefault["name"]).To(Equal("ghost-image"))
 	})

@@ -39,7 +39,6 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -551,10 +550,8 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 			t.secret = uuid.New()
 		}
 		secretObject = &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: secretKey.Namespace,
-				Name:      secretKey.Name,
-			},
+			Namespace: secretKey.Namespace,
+			Name:      secretKey.Name,
 			Data: map[string][]byte{
 				randomSecretKey: []byte(t.secret),
 			},
@@ -602,7 +599,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 	}
 	caBundleMap := &corev1.ConfigMap{}
 	var err error
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		err = t.kubeClient.Get(ctx, caBundleKey, caBundleMap)
 		if err == nil {
 			break
@@ -1295,9 +1292,7 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 	for user, group := range ServiceAccountTenants {
 		if !slices.Contains(tenantNamespaces, group) {
 			err := t.kubeClient.Create(ctx, &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: group,
-				},
+				Name: group,
 			})
 
 			if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1307,10 +1302,8 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 			tenantNamespaces = append(tenantNamespaces, group)
 		}
 		err := t.kubeClient.Create(ctx, &corev1.ServiceAccount{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      user,
-				Namespace: group,
-			},
+			Name:      user,
+			Namespace: group,
 		})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("failed to create service account '%s': %w", user, err)
@@ -1664,9 +1657,7 @@ func (t *Tool) waitForRestGatewayReady(ctx context.Context) error {
 func (t *Tool) createHubNamespace(ctx context.Context) error {
 	t.logger.DebugContext(ctx, "Creating hub namespace")
 	hubNamespaceObject := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: hubNamespace,
-		},
+		Name: hubNamespace,
 	}
 	err := t.kubeClient.Create(ctx, hubNamespaceObject)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1847,8 +1838,7 @@ func (t *Tool) runCLI(ctx context.Context, homeDir string, extraEnv []string, ar
 	err := cmd.Run()
 	exitCode = 0
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
 			exitCode = -1

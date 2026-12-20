@@ -23,7 +23,6 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -165,7 +164,7 @@ var _ = Describe("Describe Compute Instance", func() {
 var _ = Describe("Compute instance provisioning details", func() {
 	condition := func(kind publicv1.ComputeInstanceConditionType, status publicv1.ConditionStatus, reason string) *publicv1.ComputeInstanceCondition {
 		return &publicv1.ComputeInstanceCondition{
-			Type: kind, Status: status, Reason: proto.String(reason), Message: proto.String("retrying after a failure"),
+			Type: kind, Status: status, Reason: new(reason), Message: new("retrying after a failure"),
 		}
 	}
 	provisioned := publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED

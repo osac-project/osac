@@ -15,6 +15,7 @@ package pricing_test
 
 import (
 	"context"
+	"maps"
 	"strconv"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -213,9 +214,7 @@ var _ = Describe("Resolver", func() {
 				AttributeValues: []billing.AttributeValue{{Name: "region", Value: ""}},
 			}}}
 			component := baseComponent()
-			for name, value := range values {
-				component.Values[name] = value
-			}
+			maps.Copy(component.Values, values)
 			result := resolveOne(scenario, "USD", component)
 			Expect(result.State).To(Equal(pricing.StateGap))
 			Expect(result.Reason).To(Equal(pricing.ReasonCoverageGap))

@@ -19,7 +19,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -41,8 +40,8 @@ var _ = Describe("Rendering tests", func() {
 			Spec: publicv1.ClusterVersionSpec_builder{
 				Version:   "4.17.0",
 				State:     publicv1.ClusterVersionState_CLUSTER_VERSION_STATE_ACTIVE,
-				Enabled:   proto.Bool(true),
-				IsDefault: proto.Bool(false),
+				Enabled:   new(true),
+				IsDefault: new(false),
 			}.Build(),
 		}.Build()
 		output := formatClusterVersion(cv)

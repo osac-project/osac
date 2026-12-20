@@ -21,7 +21,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -72,8 +71,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	matched, err := lookup.FindScoped(ctx, ref, "external IP", func(filter string, limit int32) ([]*publicv1.ExternalIP, error) {
 		resp, err := client.List(ctx, publicv1.ExternalIPsListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe external IP: %w", err)

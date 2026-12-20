@@ -180,8 +180,8 @@ var _ = Describe("Table renderer", func() {
 				}
 			}
 		},
-		Entry("declared compatible", proto.Bool(true), "compatible", "incompatible"),
-		Entry("declared incompatible", proto.Bool(false), "incompatible", "not declared"),
+		Entry("declared compatible", new(true), "compatible", "incompatible"),
+		Entry("declared incompatible", new(false), "incompatible", "not declared"),
 		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
 	)
 
@@ -202,8 +202,8 @@ var _ = Describe("Table renderer", func() {
 			Expect(output).To(ContainSubstring("SECURE BOOT PROVISIONING REQUEST"))
 			Expect(output).To(MatchRegexp(`\s{2,}` + regexp.QuoteMeta(want) + `\s{2,}`))
 		},
-		Entry("requested", proto.Bool(true), "requested"),
-		Entry("not requested", proto.Bool(false), "not requested"),
+		Entry("requested", new(true), "requested"),
+		Entry("not requested", new(false), "not requested"),
 		Entry("not reported", nil, "not reported"),
 	)
 

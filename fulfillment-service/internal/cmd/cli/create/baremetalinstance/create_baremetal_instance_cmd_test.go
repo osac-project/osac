@@ -140,13 +140,13 @@ var _ = Describe("parseBareMetalNetworkAttachmentFlag", func() {
 		Entry("subnet with security-groups",
 			"subnet=b,security-groups=x", "b", nil, nil, []string{"x"}),
 		Entry("subnet with interface",
-			"subnet=s1,interface=data-0", "s1", strPtr("data-0"), nil, nil),
+			"subnet=s1,interface=data-0", "s1", new("data-0"), nil, nil),
 		Entry("subnet with interface and primary",
-			"subnet=s1,interface=data-0,primary", "s1", strPtr("data-0"), boolPtr(true), nil),
+			"subnet=s1,interface=data-0,primary", "s1", new("data-0"), new(true), nil),
 		Entry("all fields",
-			"subnet=s1,interface=eth0,primary,security-groups=sg1,sg2", "s1", strPtr("eth0"), boolPtr(true), []string{"sg1", "sg2"}),
+			"subnet=s1,interface=eth0,primary,security-groups=sg1,sg2", "s1", new("eth0"), new(true), []string{"sg1", "sg2"}),
 		Entry("order-independent keys",
-			"interface=data-1,subnet=s2,primary", "s2", strPtr("data-1"), boolPtr(true), nil),
+			"interface=data-1,subnet=s2,primary", "s2", new("data-1"), new(true), nil),
 		Entry("bare subnet with security-groups",
 			"sub-x,security-groups=g1,g2", "sub-x", nil, nil, []string{"g1", "g2"}),
 	)
@@ -385,10 +385,12 @@ var _ = Describe("buildSpec", func() {
 	})
 })
 
+//go:fix inline
 func strPtr(s string) *string {
-	return &s
+	return new(s)
 }
 
+//go:fix inline
 func boolPtr(b bool) *bool {
-	return &b
+	return new(b)
 }

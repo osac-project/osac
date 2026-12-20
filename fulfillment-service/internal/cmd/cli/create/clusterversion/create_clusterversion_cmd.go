@@ -124,10 +124,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		State:   parsedState,
 	}
 	if cmd.Flags().Changed("enabled") {
-		spec.Enabled = proto.Bool(c.enabled)
+		spec.Enabled = new(c.enabled)
 	}
 	if cmd.Flags().Changed("default") {
-		spec.IsDefault = proto.Bool(c.isDefault)
+		spec.IsDefault = new(c.isDefault)
 	}
 	if c.diskImage != "" {
 		spec.DiskImage = privatev1.DiskImageReference_builder{Id: c.diskImage}.Build()

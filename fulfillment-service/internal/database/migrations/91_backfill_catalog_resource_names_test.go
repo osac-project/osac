@@ -46,9 +46,9 @@ var _ = DescribeMigration("Backfill catalog resource names", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		metadata := parsed["metadata"].(map[string]interface{})
+		metadata := parsed["metadata"].(map[string]any)
 		Expect(metadata["name"]).To(Equal("ocp-small"))
 	})
 

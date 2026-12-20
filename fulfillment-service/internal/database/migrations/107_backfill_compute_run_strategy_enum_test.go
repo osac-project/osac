@@ -55,16 +55,16 @@ var _ = DescribeMigration("Backfill compute run_strategy to enum name", func() {
 			`select data from compute_instances where id = $1`, "ci-always",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		Expect(parsed["spec"].(map[string]interface{})["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS"))
+		Expect(parsed["spec"].(map[string]any)["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS"))
 
 		err = conn.QueryRow(ctx,
 			`select data from compute_instances where id = $1`, "ci-halted",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		Expect(parsed["spec"].(map[string]interface{})["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"))
+		Expect(parsed["spec"].(map[string]any)["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"))
 	})
 
 	It("Skips compute instances without run_strategy", func(ctx context.Context) {
@@ -84,9 +84,9 @@ var _ = DescribeMigration("Backfill compute run_strategy to enum name", func() {
 			`select data from compute_instances where id = $1`, "ci-no-rs",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		_, hasRunStrategy := parsed["spec"].(map[string]interface{})["run_strategy"]
+		_, hasRunStrategy := parsed["spec"].(map[string]any)["run_strategy"]
 		Expect(hasRunStrategy).To(BeFalse())
 	})
 
@@ -107,9 +107,9 @@ var _ = DescribeMigration("Backfill compute run_strategy to enum name", func() {
 			`select data from compute_instances where id = $1`, "ci-already-enum",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		Expect(parsed["spec"].(map[string]interface{})["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS"))
+		Expect(parsed["spec"].(map[string]any)["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS"))
 	})
 
 	It("Converts compute instance template spec_defaults.run_strategy", func(ctx context.Context) {
@@ -128,8 +128,8 @@ var _ = DescribeMigration("Backfill compute run_strategy to enum name", func() {
 			`select data from compute_instance_templates where id = $1`, "tmpl-halted",
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		Expect(parsed["spec_defaults"].(map[string]interface{})["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"))
+		Expect(parsed["spec_defaults"].(map[string]any)["run_strategy"]).To(Equal("COMPUTE_INSTANCE_RUN_STRATEGY_HALTED"))
 	})
 })

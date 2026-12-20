@@ -219,7 +219,7 @@ var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func(
 							privatev1.BareMetalAcceleratorSpec_builder{
 								Type:     "GPU",
 								Model:    "A100",
-								Vendor:   stringPtr("NVIDIA"),
+								Vendor:   new("NVIDIA"),
 								MemoryGb: int32Ptr(40),
 							}.Build(),
 						},
@@ -856,10 +856,13 @@ var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func(
 })
 
 // Helper functions for optional fields
+//
+//go:fix inline
 func stringPtr(s string) *string {
-	return &s
+	return new(s)
 }
 
+//go:fix inline
 func int32Ptr(i int32) *int32 {
-	return &i
+	return new(i)
 }

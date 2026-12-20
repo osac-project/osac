@@ -24,7 +24,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -198,15 +197,13 @@ func (t *task) update(ctx context.Context) error {
 
 	if existingObject == nil {
 		object := &osacv1alpha1.ExternalIPPool{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.ExternalIPPoolUuid: t.externalIPPool.GetId(),
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: t.externalIPPool.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.ExternalIPPoolUuid: t.externalIPPool.GetId(),
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: t.externalIPPool.GetMetadata().GetTenant(),
 			},
 			Spec: spec,
 		}

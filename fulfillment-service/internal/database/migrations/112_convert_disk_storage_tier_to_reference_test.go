@@ -50,12 +50,12 @@ var _ = DescribeMigration("Convert disk storage_tier to reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		spec := parsed["spec"].(map[string]interface{})
-		bootDisk := spec["boot_disk"].(map[string]interface{})
-		tierRef := bootDisk["storage_tier"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
+		bootDisk := spec["boot_disk"].(map[string]any)
+		tierRef := bootDisk["storage_tier"].(map[string]any)
 		Expect(tierRef["id"]).To(Equal("st-standard-id"))
 		Expect(tierRef["name"]).To(Equal("standard"))
 	})
@@ -87,24 +87,24 @@ var _ = DescribeMigration("Convert disk storage_tier to reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
-		disks := spec["additional_disks"].([]interface{})
+		spec := parsed["spec"].(map[string]any)
+		disks := spec["additional_disks"].([]any)
 		Expect(disks).To(HaveLen(2))
 
 		// Assert disk order is preserved and ids are resolved:
-		disk0 := disks[0].(map[string]interface{})
+		disk0 := disks[0].(map[string]any)
 		Expect(disk0["size_gib"]).To(BeNumerically("==", 100))
-		tier0 := disk0["storage_tier"].(map[string]interface{})
+		tier0 := disk0["storage_tier"].(map[string]any)
 		Expect(tier0["id"]).To(Equal("st-fast-id"))
 		Expect(tier0["name"]).To(Equal("fast"))
 
-		disk1 := disks[1].(map[string]interface{})
+		disk1 := disks[1].(map[string]any)
 		Expect(disk1["size_gib"]).To(BeNumerically("==", 50))
-		tier1 := disk1["storage_tier"].(map[string]interface{})
+		tier1 := disk1["storage_tier"].(map[string]any)
 		Expect(tier1["id"]).To(Equal("st-archive-id"))
 		Expect(tier1["name"]).To(Equal("archive"))
 	})
@@ -126,13 +126,13 @@ var _ = DescribeMigration("Convert disk storage_tier to reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
-		bootDisk := spec["boot_disk"].(map[string]interface{})
-		tierRef := bootDisk["storage_tier"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
+		bootDisk := spec["boot_disk"].(map[string]any)
+		tierRef := bootDisk["storage_tier"].(map[string]any)
 		Expect(tierRef["id"]).To(Equal("st-existing"))
 		Expect(tierRef["name"]).To(Equal("existing"))
 	})
@@ -154,13 +154,13 @@ var _ = DescribeMigration("Convert disk storage_tier to reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
-		bootDisk := spec["boot_disk"].(map[string]interface{})
-		tierRef := bootDisk["storage_tier"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
+		bootDisk := spec["boot_disk"].(map[string]any)
+		tierRef := bootDisk["storage_tier"].(map[string]any)
 		Expect(tierRef["name"]).To(Equal("deleted-tier"))
 		Expect(tierRef).ToNot(HaveKey("id"))
 	})
@@ -191,13 +191,13 @@ var _ = DescribeMigration("Convert disk storage_tier to reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		err = json.Unmarshal(data, &parsed)
 		Expect(err).ToNot(HaveOccurred())
 
-		spec := parsed["spec"].(map[string]interface{})
-		bootDisk := spec["boot_disk"].(map[string]interface{})
-		tierRef := bootDisk["storage_tier"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
+		bootDisk := spec["boot_disk"].(map[string]any)
+		tierRef := bootDisk["storage_tier"].(map[string]any)
 		Expect(tierRef["id"]).To(Equal("st-archive-id"))
 		Expect(tierRef["name"]).To(Equal("archive-tier"))
 	})

@@ -6,7 +6,7 @@ This guide is for tenant users who can update clusters. Install the `osac` CLI. 
 
 ## Before you begin
 
-- Select a cluster in a state that accepts an upgrade.
+- Select a cluster with a ready control plane, ready workers, and observed current versions.
 - Choose an available [ClusterVersion](../../fulfillment-service/docs/CAAS.md#manage-cluster-versions). The target must be a newer semantic version than the current cluster version and cannot be more than three minor versions newer. The catalog target must be an existing, enabled ClusterVersion with a disk image attached. OSAC rejects deleted, disabled, and obsolete targets. OSAC allows enabled deprecated targets.
 - Review workload disruption safeguards before large node-pool changes. For example, a PodDisruptionBudget can prevent safe pod eviction until enough replicas are healthy. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
 
@@ -26,13 +26,15 @@ You can select a new target after the current upgrade reaches `SUCCEEDED`. A `TI
 
 ## Request an upgrade with the CLI
 
-Set the cluster and target identifiers, then run:
+Run the commands from any directory where the `osac` executable is available. Set the cluster and target identifiers, then run:
 
 ```bash
 CLUSTER="<cluster-id-or-name>"
 TARGET="<catalog-version-name-or-semantic-version>"
 osac upgrade cluster "$CLUSTER" --version "$TARGET"
 ```
+
+OSAC accepts the request and returns immediately. Monitor the upgrade with `osac describe cluster`.
 
 `--version` accepts a ClusterVersion catalog name or an OpenShift semantic version. The CLI resolves both with the same rules that it uses during cluster creation. Selecting the currently stored target again leaves the current upgrade unchanged.
 
@@ -91,14 +93,7 @@ A direct gRPC `Clusters.Update` request without an `update_mask` replaces the fu
 5. Omit output-only status values.
 6. Enable `lock` and retain the current `metadata.version` so that OSAC rejects a concurrent update instead of overwriting it.
 
-## Request an upgrade from the console
-
-1. Open the cluster list and select the cluster to view its details.
-2. In the cluster version controls, choose **Upgrade cluster**.
-3. Select one target version for the whole cluster.
-4. Submit the request and monitor the same control-plane and node-set progress exposed by the CLI and API.
-
-The console sends the whole-cluster target through `Cluster.spec.version`.
+The OSAC console submits the same whole-cluster target through `Cluster.spec.version`.
 
 ## Monitor progress and history
 
@@ -135,13 +130,13 @@ Each history entry records:
 - `accepted_time`: when OSAC accepted the request.
 - `state_transition_time`: when the upgrade entered its current state.
 - `state`: the aggregate state.
-- `message`: the current explanation, including the first component that timed out.
+- `message`: a short status note for the current upgrade. It names the first component that timed out when the state is `TIMED_OUT`. It is empty after the upgrade reaches `SUCCEEDED`.
 
 | State | Meaning |
 |-------|---------|
 | `UNSPECIFIED` | No upgrade is in progress. |
 | `PENDING` | OSAC accepted the request and is preparing the upgrade. |
-| `PROGRESSING` | The control plane, one or more node pools, or both are upgrading. |
+| `PROGRESSING` | OSAC is upgrading the control plane, or the control plane is complete and OSAC is upgrading the node pools. |
 | `TIMED_OUT` | The upgrade is taking longer than expected. OSAC continues monitoring. |
 | `SUCCEEDED` | The control plane and all participating node pools reached the target. |
 

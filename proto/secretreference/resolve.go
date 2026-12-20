@@ -22,11 +22,20 @@ import (
 	"fmt"
 	"strconv"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// SecretsReader is the private API surface needed to resolve a Secret.
+// Keeping this read-only lets callers and tests provide narrow clients without
+// implementing unrelated Secret mutations.
+type SecretsReader interface {
+	List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error)
+	Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error)
+}
 
 // Resolve looks up the Secret selected by a full reference and verifies its
 // identity both before and after fetching its value. The caller supplies the
@@ -34,7 +43,7 @@ import (
 // to exactly that tenant, project, name, and ID.
 func Resolve(
 	ctx context.Context,
-	client privatev1.SecretsClient,
+	client SecretsReader,
 	reference *privatev1.SecretReference,
 ) (*privatev1.Secret, error) {
 	if reference == nil || reference.GetName() == "" || reference.GetTenant() == "" {

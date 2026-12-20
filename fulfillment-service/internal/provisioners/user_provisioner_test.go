@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -402,9 +403,9 @@ var _ = Describe("UserProvisioner", func() {
 				claims["groups"] = []any{"admins"}
 			}
 			ctx = auth.ContextWithToken(ctx, &jwt.Token{Claims: claims})
-			ctx = auth.ContextWithSubject(ctx, &auth.Subject{
+			ctx = auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
 				User: username, Tenant: auth.SystemTenant, Tenants: auth.AllTenants,
-			})
+			}), "jwt")
 			return provisioner.Provision(ctx, username, auth.SystemTenant, claims)
 		}
 
@@ -436,6 +437,35 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(userCount).To(Equal(users))
 			Expect(bindingCount).To(Equal(bindings))
 		}
+
+		It("creates the User and RoleBinding on the first admin RPC", func(ctx SpecContext) {
+			interceptor, err := auth.NewGrpcJitProvisioningInterceptor().
+				SetLogger(logger).
+				SetProvisioner(provisioner).
+				SetBootstrapAdminIssuer(broker).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			requestCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+				"preferred_username": username, "iss": broker, "sub": keycloakID,
+				"aud": auth.Audience, "groups": []any{"admins"},
+			}})
+			handlerCalled := false
+			handler := func(ctx context.Context, _ any) (any, error) {
+				handlerCalled = true
+				_, subjectPresent := auth.SubjectPresent(ctx)
+				Expect(subjectPresent).To(BeFalse())
+				Expect(auth.AuthenticationMethodFromContext(ctx)).To(BeEmpty())
+				return nil, nil
+			}
+			Expect(manager.Run(requestCtx, func(txCtx context.Context) error {
+				_, err := interceptor.BootstrapUnaryServer(txCtx, nil, &grpc.UnaryServerInfo{}, handler)
+				return err
+			})).To(Succeed())
+			Expect(handlerCalled).To(BeTrue())
+			assertCounts(ctx, 1, 1)
+			assertBinding(ctx)
+		})
 
 		It("commits one User and binding across concurrent provisioning calls and a repeat", func(ctx SpecContext) {
 			run := func() error { return manager.Run(ctx, provision, true) }

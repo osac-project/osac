@@ -124,6 +124,14 @@ type NetworkClassStatus struct {
 	// security_group_icmp. Unset while the managers are not resolved.
 	// +kubebuilder:validation:Optional
 	SecurityGroupICMP *bool `json:"securityGroupIcmp,omitempty"`
+
+	// SecurityGroupPhysicalNoop is true when the resolved Fabric Manager declares
+	// security_group_physical_noop, so physical worker traffic is unfiltered. It is
+	// false when the manager does not declare the capability, and unset while the
+	// managers are not resolved, while resolution failed, or when provider
+	// networking is disabled.
+	// +kubebuilder:validation:Optional
+	SecurityGroupPhysicalNoop *bool `json:"securityGroupPhysicalNoop,omitempty"`
 }
 
 // +kubebuilder:object:root=true

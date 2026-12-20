@@ -1852,6 +1852,39 @@ func setClusterEndpointCondition(instance *v1alpha1.ClusterOrder, status metav1.
 	instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionEndpointsReady), status, message, reason)
 }
 
+const (
+	workerSecurityGroupsUnfilteredReason  = "ProviderPhysicalSecurityGroupNoop"
+	workerSecurityGroupsUnfilteredMessage = "The provider does not filter worker-port SecurityGroups."
+)
+
+// syncWorkerSecurityGroupsUnfilteredCondition records the informational
+// WorkerSecurityGroupsUnfiltered condition. The Fabric Manager declares, through
+// the ready NetworkClass status, whether physical worker-port SecurityGroups are
+// a no-op. The condition is set True only when provider networking is enabled and
+// the capability is declared; it is removed otherwise and never gates readiness
+// or DEGRADED state.
+func (r *ClusterOrderReconciler) syncWorkerSecurityGroupsUnfilteredCondition(
+	ctx context.Context, instance *v1alpha1.ClusterOrder,
+) error {
+	conditionType := string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered)
+	if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
+		apimeta.RemoveStatusCondition(&instance.Status.Conditions, conditionType)
+		return nil
+	}
+	networkClass, err := readyNetworkClass(ctx, r.Client, r.NetworkingNamespace, true)
+	if err != nil {
+		return err
+	}
+	if networkClass == nil || networkClass.Status.SecurityGroupPhysicalNoop == nil ||
+		!*networkClass.Status.SecurityGroupPhysicalNoop {
+		apimeta.RemoveStatusCondition(&instance.Status.Conditions, conditionType)
+		return nil
+	}
+	instance.SetStatusCondition(conditionType, metav1.ConditionTrue,
+		workerSecurityGroupsUnfilteredMessage, workerSecurityGroupsUnfilteredReason)
+	return nil
+}
+
 // reconcileVIPEndpoints preserves endpoint values published by legacy CI and
 // NICo workflows. Standard CaaS discovers these values from the live services.
 func reconcileVIPEndpoints(instance *v1alpha1.ClusterOrder) {

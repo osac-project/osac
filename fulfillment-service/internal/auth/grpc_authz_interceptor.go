@@ -456,7 +456,11 @@ func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision)
 	result = &Subject{
 		User:                     decision.SubjectUser,
 		Tenant:                   decision.SubjectTenant,
+		PlatformScoped:           decision.PlatformScoped,
+		HomeTenant:               decision.SubjectHomeTenant,
 		ManagedServiceAccount:    decision.ManagedServiceAccount,
+		ServiceAccountName:       decision.ServiceAccountName,
+		ServiceAccountID:         decision.ServiceAccountID,
 		TenantAdminTenants:       decision.TenantAdminTenants,
 		RestrictSharedVisibility: decision.RestrictSharedVisibility,
 	}

@@ -268,7 +268,7 @@ func resolveSSHKeySecretMetadata(
 	reference *privatev1.SecretReference,
 	field string,
 	authorizeProtected func() error,
-	lookup func() (*privatev1.Secret, error),
+	lookup func(context.Context) (*privatev1.Secret, error),
 ) (*privatev1.Secret, error) {
 	if err := validateTenantScopedSSHKeyReference(reference, tenant); err != nil {
 		return nil, err
@@ -276,7 +276,11 @@ func resolveSSHKeySecretMetadata(
 	if err := authorizeProtected(); err != nil {
 		return nil, err
 	}
-	secret, err := lookup()
+	lookupCtx := ctx
+	if auth.IsInReservedSystemProjectScope(tenant, reference.GetProject()) {
+		lookupCtx = auth.ContextForAuthorizedSystemProjectReference(ctx, tenant, reference.GetProject())
+	}
+	secret, err := lookup(lookupCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -299,9 +303,9 @@ func resolveTenantScopedSSHKeyWithAuthorization(
 	authorizeProtected func() error,
 ) (*resolvedTenantSSHKey, error) {
 	secret, err := resolveSSHKeySecretMetadata(
-		ctx, tenant, reference, field, authorizeProtected, func() (*privatev1.Secret, error) {
+		ctx, tenant, reference, field, authorizeProtected, func(lookupCtx context.Context) (*privatev1.Secret, error) {
 			return resolveResourceInScope(
-				ctx, secretsDao, referenceScope{tenant: tenant, project: reference.GetProject()},
+				lookupCtx, secretsDao, referenceScope{tenant: tenant, project: reference.GetProject()},
 				reference.GetId(), reference.GetName(), "secret", "", grpccodes.NotFound,
 			)
 		},

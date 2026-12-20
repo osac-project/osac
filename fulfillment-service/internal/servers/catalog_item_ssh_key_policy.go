@@ -54,9 +54,9 @@ func validateCatalogItemSSHKeyPolicy(
 			func() error {
 				return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject())
 			},
-			func() (*privatev1.Secret, error) {
+			func(lookupCtx context.Context) (*privatev1.Secret, error) {
 				return resolveLockedResourceInScope(
-					ctx,
+					lookupCtx,
 					secretsDao,
 					referenceScope{tenant: scope.tenant, project: ref.GetProject()},
 					ref.GetId(),

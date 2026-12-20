@@ -22,6 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 )
 
 var _ = Describe("Subject inside context", func() {
@@ -123,6 +125,18 @@ var _ = Describe("Subject inside context", func() {
 			}}
 			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token), "a")).To(BeFalse())
 		})
+	})
+})
+
+var _ = Describe("Authorized system-project references", func() {
+	It("allows only the authorized system-project lookup to see protected projects", func() {
+		ctx := ContextWithSubject(context.Background(), &Subject{Tenants: collections.NewSet("tenant-a")})
+		Expect(HideSystemProjects(ctx)).To(BeTrue())
+
+		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "apps"))).
+			To(BeTrue())
+		Expect(HideSystemProjects(ContextForAuthorizedSystemProjectReference(ctx, "tenant-a", "system"))).
+			To(BeFalse())
 	})
 })
 

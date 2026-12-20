@@ -34,6 +34,7 @@ const (
 	roleMutationDecisionContextKey
 	mutationTargetContextKey
 	validatedReferenceContextKey
+	authorizedSystemProjectReferenceContextKey
 )
 
 const (
@@ -62,6 +63,16 @@ func ContextForMutationTarget(ctx context.Context) context.Context {
 // those still require an explicit grant in the shared tenant.
 func ContextForValidatedReference(ctx context.Context) context.Context {
 	return context.WithValue(ctx, validatedReferenceContextKey, true)
+}
+
+// ContextForAuthorizedSystemProjectReference grants system-project visibility
+// to a server-side lookup for a reference already authorized by its caller.
+// Keep this context on the scoped lookup only; request input must never set it.
+func ContextForAuthorizedSystemProjectReference(ctx context.Context, tenant, project string) context.Context {
+	if !IsInReservedSystemProjectScope(tenant, project) {
+		return ctx
+	}
+	return context.WithValue(ctx, authorizedSystemProjectReferenceContextKey, true)
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.

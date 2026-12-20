@@ -15,6 +15,7 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -48,6 +49,32 @@ func fullSecretReferencePolicyFromJSON(value string) (*privatev1.FullSecretRefer
 }
 
 var _ = Describe("CatalogItem SSH key policy", func() {
+	It("uses system-project visibility only after authorizing the protected reference", func() {
+		lookupCtx := auth.ContextWithSubject(ctx, &auth.Subject{Tenants: collections.NewSet(testTenant)})
+		secret := privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: "catalog-protected-key", Tenant: testTenant, Project: auth.SystemProjectName,
+			}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+		}.Build()
+		lookupCalled := false
+		resolved, err := resolveSSHKeySecretMetadata(
+			lookupCtx, testTenant,
+			privatev1.SecretReference_builder{Name: "catalog-protected-key", Project: auth.SystemProjectName}.Build(),
+			"fields.ssh_key",
+			func() error { return nil },
+			func(authorizedCtx context.Context) (*privatev1.Secret, error) {
+				lookupCalled = true
+				Expect(auth.HideSystemProjects(authorizedCtx)).To(BeFalse())
+				return secret, nil
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lookupCalled).To(BeTrue())
+		Expect(resolved).To(BeIdenticalTo(secret))
+		Expect(auth.HideSystemProjects(lookupCtx)).To(BeTrue())
+	})
+
 	It("rejects shared Secret references before accessing the Secret DAO", func() {
 		policy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"catalog-key","project":"apps","shared":true}}}`,

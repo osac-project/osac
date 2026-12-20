@@ -109,3 +109,29 @@ the public API, so verify new literals against the live tenant first.
 
 Pricing mappings (service, dimension, unit, currency) will be documented here
 as they land with catalog pricing (OSAC-6873).
+
+## Spend status (wallet) mapping
+
+`GetSpendStatus` reads the provider's billing Wallet collection (`GET /wallets`) and selects the
+wallet whose `AccountId` is the requested provider account. The documented list query searches title
+and customer id, never the account, so the adapter walks the bounded pages and matches exactly. No
+wallet is `NOT_FOUND`; several wallets of one account are `AMBIGUOUS`; a wallet still marked
+`Deleted` is skipped.
+
+**Unverified pending a live tenant.** The mapping below follows the vendor's public RevOS reference
+(read 2026-12-09) and is not confirmed against a live tenant yet. The gated contract test
+(`M360_TEST_API_URL` / `M360_TEST_API_KEY` / `M360_TEST_TENANT`) in `wallet_test.go` is the check
+that fixes it; change `wallet.go` when the real shape differs.
+
+| M360 field | Maps to `billing.SpendStatus` |
+|---|---|
+| `AvailableBalance` | `Balance.Amount`, or `Balance` when `AvailableBalance` is null |
+| `CurrencyId__r.Name` | `Balance.Currency`, only when it is a three-letter code; the documented value is a name such as `United States Dollar`, which is never abbreviated |
+| `Classification` | funding mode (`Prepaid`, `Postpaid`) and state (`Funded`, `Low`, `Depleted`) |
+| — | `FundingMode` defaults to `PREPAID_WALLET`: the endpoint holds money already settled |
+| — | `State` is `UNKNOWN` for every other classification literal, including null |
+| — | `Ceiling` and `RemainingPercentage` stay empty: the documented shape reports neither |
+| — | `RetrievedAt` is the time the provider answered |
+
+Unknown is never mapped to zero: a zero `Balance` is a provider answer, and only a `Depleted`
+classification makes it `DEPLETED`.

@@ -1,0 +1,78 @@
+{
+  "accounts": [
+    {
+      "id": "acc-funded",
+      "name": "Funded tenant",
+      "externalId": "corr-funded",
+      "state": "ACTIVE",
+      "rawStatus": "Active",
+      "approvalStatus": "Approved",
+      "wallet": {
+        "id": "wal-funded",
+        "fundingMode": "PREPAID_WALLET",
+        "balance": "1250.00",
+        "currency": "USD",
+        "state": "FUNDED"
+      }
+    },
+    {
+      "id": "acc-low",
+      "name": "Low tenant",
+      "externalId": "corr-low",
+      "state": "ACTIVE",
+      "rawStatus": "Active",
+      "approvalStatus": "Approved",
+      "wallet": {
+        "id": "wal-low",
+        "fundingMode": "PREPAID_WALLET",
+        "balance": "42.50",
+        "currency": "USD",
+        "state": "LOW"
+      }
+    },
+    {
+      "id": "acc-depleted",
+      "name": "Depleted tenant",
+      "externalId": "corr-depleted",
+      "state": "ACTIVE",
+      "rawStatus": "Active",
+      "approvalStatus": "Approved",
+      "wallet": {
+        "id": "wal-depleted",
+        "fundingMode": "PREPAID_WALLET",
+        "balance": "0",
+        "currency": "USD",
+        "state": "DEPLETED"
+      }
+    },
+    {
+      "id": "acc-unknown",
+      "name": "Unknown tenant",
+      "externalId": "corr-unknown",
+      "state": "ACTIVE",
+      "rawStatus": "Active",
+      "approvalStatus": "Approved",
+      "wallet": {
+        "id": "wal-unknown",
+        "fundingMode": "PREPAID_WALLET",
+        "balance": "700.00",
+        "currency": "USD",
+        "state": "UNKNOWN"
+      }
+    }
+  ],
+  "services": [
+    {
+      "id": "svc-gpu",
+      "name": "GPU Hours",
+      "attributes": [{ "id": "dim-gpu", "name": "gpu_hours" }],
+      "rates": {
+        "USD": {
+          "rows": [
+            { "dimensionId": "dim-gpu", "priceMethod": "QUANTITY", "unitRate": "0.25" }
+          ]
+        }
+      }
+    }
+  ]
+}

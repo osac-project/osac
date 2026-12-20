@@ -305,6 +305,62 @@ A provider that is named but cannot be used, from incomplete settings to an
 empty or unreadable credential file or a CA bundle with no certificate, stays
 configured and reports `UNAVAILABLE`, as does one whose health check fails.
 
+## Spend status
+
+The fulfillment service can report one tenant's remaining funds. It asks the
+configured billing provider, so a prepaid wallet and a postpaid budget use the
+same read; only the funding mode differs.
+
+A Tenant Admin reads their own tenant. A Cloud Provider Admin reads any tenant.
+Other tenant roles get no access. A caller who cannot see the tenant gets
+`NotFound`. The read exists on both APIs:
+
+- `GET /api/fulfillment/v1/spend_status/{tenant}` on the public API.
+- `GET /api/private/v1/spend_status/{tenant}` on the private API.
+
+The request carries a `scope` query parameter. Tenant scope is served. Project
+scope fails with `INVALID_ARGUMENT` and the reason
+`SPEND_STATUS_PROJECT_SCOPE_UNSUPPORTED`.
+
+From the command line:
+
+```bash
+osac get spendstatus [TENANT]
+```
+
+The tenant argument defaults to the selected tenant. The table shows the
+tenant, funding mode, balance, remaining percentage, status, eligibility,
+retrieval time and age. `-o json` and `-o yaml` print the same values.
+
+The status is `FUNDED`, `LOW`, `DEPLETED` or `UNKNOWN`. OSAC never derives
+`LOW` from an amount; threshold evaluation is a separate feature. An unknown
+status is never shown as zero or as funded. It carries one of these reasons:
+
+| Reason | Meaning |
+|---|---|
+| `NOT_CONFIGURED` | The deployment has no billing provider. |
+| `NO_ACTIVE_BILLING_ASSIGNMENT` | The tenant has no active billing assignment, so no account to read. |
+| `UNSUPPORTED` | The configured provider does not implement the spend-status capability. |
+| `PROVIDER_UNAVAILABLE` | The provider was asked and failed to answer. |
+| `PROVIDER_REPORTED` | The provider was asked and answered that it does not know. |
+
+A provider that does not implement wallet reads reports the capability absent,
+and the read returns `UNKNOWN` with reason `UNSUPPORTED`.
+`BillingProviderStatuses.Get` shows whether the configured provider supports
+the read.
+
+The read is read-through: every response comes from a provider read made during
+the request, and nothing is stored or cached. The maximum age of an answer is
+therefore the response time of that live read. The response states when the
+provider answered and how old the answer was at response time.
+
+The overdraft window is the latency from a unit of consumption to the balance
+reflecting it. Its OSAC-side read component can be measured with the
+deterministic billing fake. Its provider-side settlement component is measured
+only against a live M360 tenant, so it is not measured yet; M360 is the only
+provider, and its wallet shape is not confirmed against a live tenant. Until
+that measurement runs, treat the full window as open.
+
 ## Catalog pricing cache
 
 The fulfillment service keeps two catalog answers in memory for a short time, so

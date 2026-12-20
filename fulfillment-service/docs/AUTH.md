@@ -654,6 +654,13 @@ assignment. Platform administrators, platform service clients, and Kubernetes em
 receive reflection and private `Capabilities` access through their seeded administrator Roles.
 Public `Capabilities`, JWKS, and gRPC health checks are anonymous.
 
+Tenant administrators read their own tenant's spend status (`SpendStatuses/Get` for the tenant
+admin's own tenant only): the seeded `tenant-admin` Role carries the grant, and the
+managed-tenant-admin permission limit carries the same grant for managed tenant-admin service
+accounts. No other tenant-scoped Role gets it; cloud-provider readers and platform administrators
+reach it through their wildcard rules, and the private `SpendStatuses/Get` stays
+platform-administrator-only like every other billing method.
+
 ### Authorization Constraints
 
 The authorization system enforces several additional constraints beyond role-based access control:

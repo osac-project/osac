@@ -102,12 +102,12 @@ func (s *PrivateBillingProviderStatusesServer) Get(ctx context.Context,
 	if s.provider.Key() == billing.KeyM360 {
 		status.SetProviderKey(billing.KeyM360)
 	}
-	status.SetSupportedCapabilities([]privatev1.BillingProviderCapability{
-		privatev1.BillingProviderCapability_BILLING_PROVIDER_CAPABILITY_PRICING,
-	})
-	// This server reports the two states instead of failing, so it reads the provider directly.
+	// This server reports the two states instead of failing, so it reads the provider directly. Capabilities are
+	// the adapter's own declaration, so a provider without wallet reads reports SPEND_STATUS absent; an adapter
+	// that could not be built declares nothing.
 	adapter, probeErr := s.provider.Adapter()
-	if probeErr == nil {
+	if probeErr == nil && adapter != nil {
+		status.SetSupportedCapabilities(mapBillingCapabilities(adapter.Capabilities()))
 		probeErr = adapter.HealthCheck(ctx)
 	}
 	s.mu.Lock()
@@ -137,6 +137,23 @@ func probeReason(err error) billing.Reason {
 		return e.Reason
 	}
 	return billing.ReasonUnavailable
+}
+
+// mapBillingCapabilities maps the adapter's declared capabilities to the proto enum in a stable order. A capability
+// the proto cannot represent is dropped, and a provider that declares nothing advertises nothing.
+func mapBillingCapabilities(capabilities []billing.Capability) []privatev1.BillingProviderCapability {
+	declared := make(map[billing.Capability]bool, len(capabilities))
+	for _, capability := range capabilities {
+		declared[capability] = true
+	}
+	result := make([]privatev1.BillingProviderCapability, 0, 2)
+	if declared[billing.CapabilityPricing] {
+		result = append(result, privatev1.BillingProviderCapability_BILLING_PROVIDER_CAPABILITY_PRICING)
+	}
+	if declared[billing.CapabilitySpendStatus] {
+		result = append(result, privatev1.BillingProviderCapability_BILLING_PROVIDER_CAPABILITY_SPEND_STATUS)
+	}
+	return result
 }
 
 // probeMessage maps a failure reason to stable administrator-facing text; it never repeats provider output.

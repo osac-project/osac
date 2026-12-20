@@ -41,10 +41,11 @@ var _ = Describe("Shared networking capability rejection", func() {
 
 		suffix := uuid.NewString()[:8]
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("reject-vn-%s", suffix), "10.211.0.0/16")
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		By("attempting an east-west FabricDomain create against AgentlessNet")
 

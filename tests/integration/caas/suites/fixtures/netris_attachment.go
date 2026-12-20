@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
@@ -117,17 +118,17 @@ func SeedNetrisAttachmentFixtures(
 		return
 	}
 
+	DeferCleanup(func(cleanupCtx SpecContext) {
+		Eventually(func() error {
+			return removeNetrisAttachmentFixture(cleanupCtx, environment, fixture)
+		}).WithContext(cleanupCtx).WithPolling(time.Second).WithTimeout(time.Minute).Should(Succeed(),
+			"remove only this test's Netris host, port, and DHCP fixture data")
+	})
+
 	if err := seedNetrisAttachmentFixture(ctx, environment, fixture); err != nil {
-		cleanupErr := removeNetrisAttachmentFixture(ctx, environment, fixture)
-		Expect(cleanupErr).NotTo(HaveOccurred(), "remove partially seeded Netris fixture data")
 		Expect(err).NotTo(HaveOccurred(), "seed Netris BMaaS simulator fixture data")
 		return
 	}
-
-	DeferCleanup(func(cleanupCtx SpecContext) {
-		Expect(removeNetrisAttachmentFixture(cleanupCtx, environment, fixture)).To(Succeed(),
-			"remove only this test's Netris host, port, and DHCP fixture data")
-	})
 
 	AddReportEntry("Netris BMaaS simulator hosts", fixture.hosts)
 }

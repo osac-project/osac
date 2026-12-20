@@ -107,6 +107,7 @@ def test_contract_sitecustomize_patches_the_awx_module_call_site():
             (str(python_directory), str(collections_directory))
         ),
     }
+    environment.pop("OSAC_AGENTLESS_CAAS_DHCP_LEASE_SIMULATOR", None)
     check_call = """
 from ansible_collections.osac.templates.plugins.module_utils import agentless_net_subnet
 from ansible_collections.osac.templates.plugins.module_utils import agentless_net_state
@@ -126,6 +127,69 @@ assert agentless_net_state.agentless_net_nat_gateway.delete_nat_gateway({}, {}) 
         capture_output=True,
         text=True,
     )
+
+
+def test_caas_sitecustomize_seeds_reserved_attachment_lease(tmp_path):
+    fixture = prepare_fixture(tmp_path)
+    python_directory = (
+        Path(__file__).resolve().parents[1]
+        / "integration"
+        / "targets"
+        / "agentless_net_contract"
+        / "files"
+        / "python"
+    )
+    collections_directory = Path(__file__).resolve().parents[2] / "collections"
+    lease_file = fixture.workspace / "dhcp" / "dnsmasq.leases"
+    environment = {
+        **os.environ,
+        **fixture.job_environment,
+        "AGENTLESS_NET_STATE_FILE": str(fixture.workspace / "network.sqlite3"),
+        "OSAC_AGENTLESS_CAAS_DHCP_LEASE_SIMULATOR": "true",
+        "OSAC_AGENTLESS_DHCP_LEASE_FILE": str(lease_file),
+        "PYTHONPATH": os.pathsep.join(
+            (str(python_directory), str(collections_directory))
+        ),
+    }
+    check_call = f"""
+import os
+from ansible_collections.osac.templates.plugins.module_utils import agentless_net_state
+
+store = agentless_net_state.StateStore(os.environ["AGENTLESS_NET_STATE_FILE"])
+attachment_args = (
+    "00000000-0000-4000-8000-000000000010",
+    "tenant-a",
+    "{fixture_module.CONTRACT_VIRTUAL_NETWORK_ID}",
+    "{fixture_module.CONTRACT_SUBNET_ID}",
+    "bmi-01.example.test",
+    "eth0",
+    "02:00:00:00:00:10",
+    [{{
+        "switch_name": "leaf-1",
+        "port_name": "swp4",
+        "selected": True,
+        "fabric": True,
+    }}],
+    "systemd",
+)
+attachment, _, _ = store.prepare_network_attachment(*attachment_args)
+store.prepare_network_attachment(*attachment_args)
+store.mark_network_attachment_ready(attachment["uid"], "tenant-a")
+assert store.query_dhcp_lease(attachment["uid"], "tenant-a") == {{
+    "ip_address": attachment["address"],
+    "mac_address": attachment["mac_address"],
+}}
+"""
+
+    subprocess.run(
+        [sys.executable, "-c", check_call],
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    fixture_module.cleanup_agentless_net_awx_fixture(fixture)
+    assert not fixture.workspace.exists()
 
 
 def test_fake_ssh_mutates_only_the_selected_fixture_state(tmp_path):

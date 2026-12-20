@@ -127,7 +127,7 @@ func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubev
 		return "", nil
 	}
 
-	return hostAddress(cidr, 10)
+	return overlayHostAddress(cidr)
 }
 
 func (r *VirtualMachineReconciler) ensureVMI(
@@ -309,4 +309,32 @@ func hostAddress(cidr string, offset uint64) (string, error) {
 	}
 
 	return next.String(), nil
+}
+
+// overlayHostAddress keeps the preferred offset when it fits and falls back for small overlay ranges.
+func overlayHostAddress(cidr string) (string, error) {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return "", fmt.Errorf("parse overlay CIDR %q: %w", cidr, err)
+	}
+
+	if !prefix.Addr().Is4() {
+		return "", fmt.Errorf("overlay CIDR %q is not IPv4", cidr)
+	}
+
+	prefix = prefix.Masked()
+
+	address, preferredErr := hostAddress(prefix.String(), 10)
+	if preferredErr == nil {
+		return address, nil
+	}
+
+	offset := uint64(2)
+	if prefix.Bits() == 31 {
+		offset = 1
+	} else if prefix.Bits() == 32 {
+		return "", fmt.Errorf("overlay CIDR %q has no host address separate from its gateway", cidr)
+	}
+
+	return hostAddress(prefix.String(), offset)
 }

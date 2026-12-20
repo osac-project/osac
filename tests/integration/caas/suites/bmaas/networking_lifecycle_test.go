@@ -85,13 +85,22 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 		providerResources = append(providerResources, hubGroup)
+
 		By("checking provider network state before the BMI attachment moves its switch port")
+
 		if executions.ExpectedFabric == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
 		if executions.ExpectedFabric == "agentless_net" {
-			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
+			// Each process owns two adjacent worker ports, starting at swp4 for p1.
+			firstOwnedPort := 2*GinkgoParallelProcess() + 2
+			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(
+				ctx,
+				providerResources,
+				fmt.Sprintf("swp%d", firstOwnedPort),
+				fmt.Sprintf("swp%d", firstOwnedPort+1),
+			)
 		}
 
 		By("creating a standalone BareMetalInstance with fabric attachment and auto ExternalIP")

@@ -920,7 +920,12 @@ func cudnEvpnHasNoTask(resource osacv1.NetworkResourceObject) bool {
 }
 
 // ExpectAgentlessFixtureState verifies test-owned resources and returns their assigned Subnet VLAN.
-func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkResourceObject) int {
+// Optional access ports scope the switch baseline to those owned by a parallel test process.
+func ExpectAgentlessFixtureState(
+	ctx SpecContext,
+	resources []osacv1.NetworkResourceObject,
+	ownedAccessPorts ...string,
+) int {
 	GinkgoHelper()
 
 	providerIDs := agentlessResourceIDs(resources)
@@ -965,11 +970,28 @@ func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkReso
 	}
 
 	Expect(json.Unmarshal(body, &state)).To(Succeed())
+
 	expectedPorts := map[string][]int{"swp1": {30}, "swp2": {30}, "swp3": {200}}
-	for port := 4; port <= 11; port++ {
-		expectedPorts[fmt.Sprintf("swp%d", port)] = []int{30}
+
+	if len(ownedAccessPorts) == 0 {
+		for port := 4; port <= 11; port++ {
+			expectedPorts[fmt.Sprintf("swp%d", port)] = []int{30}
+		}
+	} else {
+		for _, port := range ownedAccessPorts {
+			expectedPorts[port] = []int{30}
+		}
 	}
-	Expect(state.Ports).To(Equal(expectedPorts), "default Subnet setup must preserve the seeded access-port VLANs")
+
+	if len(ownedAccessPorts) == 0 {
+		Expect(state.Ports).To(Equal(expectedPorts), "default Subnet setup must preserve the seeded access-port VLANs")
+	} else {
+		for port, vlans := range expectedPorts {
+			Expect(state.Ports[port]).To(Equal(vlans),
+				"default Subnet setup must preserve the seeded VLANs on %s", port)
+		}
+	}
+
 	Expect(state.VLANs).To(ContainElement(subnetVLAN), "default Subnet setup must create its allocated VLAN")
 	Expect(state.TrunkPorts).To(Equal([]string{"swp100"}), "default Subnet setup must configure the declared trunk")
 	Expect(state.TrunkVLANs["swp100"]).To(ContainElement(subnetVLAN),

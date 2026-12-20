@@ -171,6 +171,7 @@ def _record_owned_files(workspace: Path) -> None:
             "dhcp",
             "dhcp/.initialized",
             "dhcp/dnsmasq.leases",
+            "dhcp/.caas-dhcp.lock",
             "network.sqlite3.firewall.lock",
         }
     )

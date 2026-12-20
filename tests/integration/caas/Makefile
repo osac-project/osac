@@ -313,6 +313,7 @@ _simulator-image-load: _kubeconfig-check
 .PHONY: _agentless-fixture-prepare _netris-secret-values _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
 
 # Initialize the Kind-node provider workspace once and preserve it on reruns.
+# AgentlessNet's read-only lease query requires its fixture directory to be private.
 _agentless-fixture-prepare:
 	@set -euo pipefail; \
   node="$(KIND_CLUSTER_NAME)-control-plane"; \
@@ -343,7 +344,7 @@ _agentless-fixture-prepare:
     chmod 0700 "$$root/caas"; \
     chmod 0600 "$$root/caas/network.sqlite3"; \
     chmod 0640 "$$root/caas/switch.json"; \
-    chmod 2770 "$$root/caas/dhcp" \
+    chmod 0700 "$$root/caas/dhcp" \
   ' _ "$$node_path"
 
 # Keep one generated, private test credential per cluster across reruns.

@@ -126,7 +126,8 @@ var _ = Describe("Netris fixture admin access", func() {
 
 			Expect(r.URL.Path).To(Equal("/__admin/state"))
 
-			_, _ = w.Write([]byte(`{"ready":true}`))
+			_, writeErr := w.Write([]byte(`{"ready":true}`))
+			Expect(writeErr).NotTo(HaveOccurred())
 		}))
 		DeferCleanup(server.Close)
 
@@ -158,7 +159,8 @@ var _ = Describe("Netris fixture admin access", func() {
 			Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
 			Expect(body).To(HaveKeyWithValue("collection", "servers"))
 
-			_, _ = w.Write([]byte(`{"ok":true}`))
+			_, writeErr := w.Write([]byte(`{"ok":true}`))
+			Expect(writeErr).NotTo(HaveOccurred())
 		}))
 		DeferCleanup(server.Close)
 

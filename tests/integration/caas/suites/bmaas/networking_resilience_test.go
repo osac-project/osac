@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -83,11 +84,32 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
 		}, NodeTimeout(18*time.Minute))
 
-		By("waiting only until the NetworkAttachment exists, then deleting the BMI")
+		By("waiting for NetworkAttachment manager work to be in progress, then deleting the BMI")
 		Eventually(func(g Gomega) {
 			attachment, findErr := fixtures.FindNetworkAttachmentForBMI(ctx, environment, bmi.GetId())
 			g.Expect(findErr).NotTo(HaveOccurred())
+
+			if findErr != nil {
+				return
+			}
+
 			g.Expect(attachment).NotTo(BeNil())
+
+			if attachment == nil {
+				return
+			}
+
+			inProgress := false
+
+			for _, job := range attachment.Status.Jobs {
+				if job.State == osacv1.NetworkJobStateRunning || job.State == osacv1.NetworkJobStateRetrying {
+					inProgress = true
+					break
+				}
+			}
+
+			g.Expect(inProgress).To(BeTrue(),
+				"the NetworkAttachment must have a running or retrying manager job before BMI deletion")
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())

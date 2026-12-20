@@ -237,7 +237,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True"},
 			},
-			wantState: "DETACHING", wantMsg: "previous import failure",
+			wantState: "DETACHING",
 		},
 		{name: "detaching without conditions", deleting: true, wantState: "DETACHING"},
 		{name: "no conditions", wantState: "UNSPECIFIED"},

@@ -238,7 +238,7 @@ func managedClusterConditionTrue(conditions []managedClusterCondition, names ...
 
 func managedClusterLifecycleState(object *unstructured.Unstructured, conditions []managedClusterCondition) (string, string) {
 	if object.GetDeletionTimestamp() != nil {
-		return "DETACHING", managedClusterConditionMessage(conditions, "ManagedClusterImportSucceeded")
+		return "DETACHING", ""
 	}
 	if len(conditions) == 0 {
 		return "UNSPECIFIED", ""

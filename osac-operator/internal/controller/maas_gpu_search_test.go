@@ -231,6 +231,20 @@ func TestDiscoverMaaSSearchEndpointRejectsMoreSpecificConflictingRoute(t *testin
 	require.Empty(t, endpoint)
 }
 
+func TestDiscoverMaaSSearchEndpointRejectsPassthroughRouteOnSameHost(t *testing.T) {
+	search := maasSearchRoute(maasSearchServiceName, "search-api", "search.example")
+	require.NoError(t, unstructured.SetNestedField(search.Object, "/searchapi", "spec", "path"))
+	conflict := maasSearchRoute("other-service", "passthrough", "search.example")
+	unstructured.RemoveNestedField(conflict.Object, "spec", "path")
+	require.NoError(t, unstructured.SetNestedField(conflict.Object, "passthrough", "spec", "tls", "termination"))
+	remote := maasSearchRemote(search, conflict)
+
+	endpoint, err := discoverMaaSSearchEndpoint(context.Background(), remote)
+
+	require.ErrorContains(t, err, "ACM Search Route conflicts with a Route that can serve non-Search content")
+	require.Empty(t, endpoint)
+}
+
 func TestDiscoverMaaSSearchEndpointIgnoresHTTPOnlyConflictingRoute(t *testing.T) {
 	search := maasSearchRoute(maasSearchServiceName, "search-api", "search.example")
 	require.NoError(t, unstructured.SetNestedField(search.Object, "/searchapi", "spec", "path"))

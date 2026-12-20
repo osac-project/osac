@@ -328,7 +328,9 @@ func maasSearchRouteHasConflictingHostPath(routes []unstructured.Unstructured, s
 				break
 			}
 		}
-		if !sharedRouter || routePathSpecificity(routePath) < routePathSpecificity(selectedPath) {
+		termination, _ := tls["termination"].(string)
+		pathScoped := termination != "passthrough" && routePathSpecificity(routePath) < routePathSpecificity(selectedPath)
+		if !sharedRouter || pathScoped {
 			continue
 		}
 		searchOnly, err := maasSearchRouteHasOnlySearchBackends(route)

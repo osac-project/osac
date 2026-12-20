@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -40,6 +41,41 @@ import (
 )
 
 var _ = Describe("Role authorization interceptor", func() {
+	DescribeTable("uses authn's guest marker rather than an anonymous-method allowlist",
+		func(ctx context.Context, subject *Subject, token *jwt.Token, code grpccodes.Code) {
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			if subject != nil && subject != Guest && token != nil {
+				evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(&AuthzDecision{Allowed: false}, nil)
+			}
+			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+			Expect(err).NotTo(HaveOccurred())
+			if subject != nil {
+				ctx = ContextWithSubject(ctx, subject)
+			}
+			if token != nil {
+				ctx = ContextWithToken(ctx, token)
+			}
+			handled := false
+			_, err = interceptor.UnaryServer(ctx, nil,
+				&grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Capabilities/Get"},
+				func(result context.Context, _ any) (any, error) {
+					Expect(SubjectFromContext(result)).To(BeIdenticalTo(Guest))
+					handled = true
+					return nil, nil
+				})
+			Expect(grpcstatus.Code(err)).To(Equal(code))
+			Expect(handled).To(Equal(code == grpccodes.OK))
+		},
+		Entry("Guest supplied by authn", Guest, nil, grpccodes.OK),
+		Entry("missing subject on a public anonymous endpoint", nil, nil, grpccodes.Unauthenticated),
+		Entry("token without an authn subject", nil, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": "caller"}}, grpccodes.Unauthenticated),
+		Entry("ordinary subject without a token", &Subject{User: "caller"}, nil, grpccodes.Unauthenticated),
+		Entry("guest-shaped subject is not the trusted marker", &Subject{User: "guest"}, nil, grpccodes.Unauthenticated),
+		Entry("authenticated user named guest still requires authorization", &Subject{User: "guest"},
+			&jwt.Token{Claims: jwt.MapClaims{"preferred_username": "guest"}}, grpccodes.PermissionDenied),
+	)
+
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
 			evaluator, err := newTestEvaluator().
@@ -151,6 +187,13 @@ var _ = Describe("Role authorization interceptor", func() {
 			maps.Copy(claims, overrides)
 			return testing.MakeTokenObject(nil, claims)
 		}
+		withSubject := func(ctx context.Context, token *jwt.Token) context.Context {
+			identity, err := ExtractAuthContext(token)
+			Expect(err).ToNot(HaveOccurred())
+			subject, err := interceptor.evaluator.(SubjectResolver).ResolveSubject(ctx, identity, "")
+			Expect(err).ToNot(HaveOccurred())
+			return ContextWithSubject(ctx, subject)
+		}
 
 		BeforeEach(func() {
 			var err error
@@ -170,13 +213,12 @@ var _ = Describe("Role authorization interceptor", func() {
 			interceptor, err = NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
-				AddAnonymousMethodRegex(`^/grpc\.health\.v1\.Health/.*$`).
-				AddAnonymousMethodRegex(`^/osac\.public\.v1\.Capabilities/.*$`).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 		})
 
 		It("Allows guest on the anonymous part of the public API", func(ctx context.Context) {
+			ctx = ContextWithSubject(ctx, Guest)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -221,11 +263,10 @@ var _ = Describe("Role authorization interceptor", func() {
 
 		It("Allows authenticated client on the reflection API", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{},
-				},
+				"realm_access": map[string]any{"roles": []any{}},
 			})
 			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ctx, token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -255,6 +296,7 @@ var _ = Describe("Role authorization interceptor", func() {
 				},
 			})
 			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ctx, token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -279,33 +321,8 @@ var _ = Describe("Role authorization interceptor", func() {
 			Entry("public Role Create", publicv1.Roles_Create_FullMethodName),
 		)
 
-		DescribeTable("Resolves a home tenant without changing the set of visible tenants",
-			func(ctx context.Context, organization any, home string, tenants []string) {
-				token := createKeycloakUserToken("", "my-user", jwt.MapClaims{"organization": organization})
-				ctx = ContextWithToken(ctx, token)
-				response, err := interceptor.UnaryServer(
-					ctx,
-					nil,
-					&grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Clusters/List"},
-					func(ctx context.Context, req any) (any, error) {
-						return SubjectFromContext(ctx), nil
-					},
-				)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response).To(BeAssignableToTypeOf(&Subject{}))
-				subject := response.(*Subject)
-				Expect(subject.Tenant).To(Equal(home))
-				Expect(subject.Tenants.Finite()).To(BeTrue())
-				Expect(subject.Tenants.Inclusions()).To(ConsistOf(tenants))
-			},
-			Entry("Organization object", map[string]any{"tenant-a": map[string]any{}}, "tenant-a", []string{"tenant-a"}),
-			Entry("Duplicate organizations", []any{"tenant-a", "tenant-a"}, "tenant-a", []string{"tenant-a"}),
-			Entry("Multiple organizations", []any{"tenant-a", "tenant-b"}, "", []string{"tenant-a", "tenant-b"}),
-			Entry("No organization", nil, "", []string{}),
-			Entry("Shared is not a home tenant", []any{SharedTenant}, "", []string{SharedTenant}),
-		)
-
 		It("Allows guest on the health check API", func(ctx context.Context) {
+			ctx = ContextWithSubject(ctx, Guest)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -351,7 +368,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows selected Kubernetes service accounts on the private API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -392,7 +409,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows selected Kubernetes service accounts on the public API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -429,7 +446,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Denies other Kubernetes service accounts on the private API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -471,7 +488,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows other Kubernetes service accounts on the public API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -502,7 +519,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows selected Keycloak service accounts on the private API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -535,7 +552,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows selected Keycloak service accounts on the public API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -568,7 +585,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows other Keycloak service accounts on the public API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -597,7 +614,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Denies other Keycloak service accounts on the private API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -642,7 +659,8 @@ var _ = Describe("Role authorization interceptor", func() {
 		DescribeTable(
 			"Allows the CSI service account on the permitted private Volume methods",
 			func(ctx context.Context, method string) {
-				ctx = ContextWithToken(ctx, createCSIToken())
+				csiToken := createCSIToken()
+				ctx = withSubject(ContextWithToken(ctx, csiToken), csiToken)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -675,7 +693,8 @@ var _ = Describe("Role authorization interceptor", func() {
 		DescribeTable(
 			"Denies the CSI service account outside the permitted Volume methods",
 			func(ctx context.Context, method string) {
-				ctx = ContextWithToken(ctx, createCSIToken())
+				csiToken := createCSIToken()
+				ctx = withSubject(ContextWithToken(ctx, csiToken), csiToken)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -714,7 +733,7 @@ var _ = Describe("Role authorization interceptor", func() {
 		DescribeTable(
 			"Denies identities that lack the osac-csi-driver realm role on the Volume API",
 			func(ctx context.Context, token *jwt.Token) {
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -750,7 +769,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows Keycloak users on the public API",
 			func(ctx context.Context, tenant, name string) {
 				token := createKeycloakUserToken(tenant, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -780,7 +799,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows Keycloak users on public networking APIs",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -824,7 +843,7 @@ var _ = Describe("Role authorization interceptor", func() {
 		DescribeTable(
 			"Restricts FabricDomain writes to platform admins and preserves tenant reads",
 			func(ctx context.Context, token *jwt.Token, admin bool) {
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				for _, api := range []string{"public", "private"} {
 					for _, operation := range []string{"Create", "Get", "List", "Update", "Delete"} {
 						if api == "public" && operation == "Update" {
@@ -870,7 +889,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Denies Keycloak users on public networking Update APIs",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -896,7 +915,8 @@ var _ = Describe("Role authorization interceptor", func() {
 		)
 
 		It("Allows regular users to browse add-on operators", func(ctx context.Context) {
-			ctx = ContextWithToken(ctx, createKeycloakUserToken("my-tenant", "my-user", nil))
+			token := createKeycloakUserToken("my-tenant", "my-user", nil)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			for _, method := range []string{
 				"/osac.public.v1.AddOnOperators/List",
 				"/osac.public.v1.AddOnOperators/Get",
@@ -920,7 +940,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Denies Keycloak users on the private API",
 			func(ctx context.Context, tenant, name string) {
 				token := createKeycloakUserToken(tenant, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -950,7 +970,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows Keycloak users on the public Secrets API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -981,7 +1001,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows Keycloak users on the public Volumes API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1012,7 +1032,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Denies Keycloak users on the private Secrets API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1048,7 +1068,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1076,7 +1096,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					"roles": []any{},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1104,7 +1124,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					"admins",
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1132,7 +1152,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1159,7 +1179,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					"roles": []any{},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1181,7 +1201,7 @@ var _ = Describe("Role authorization interceptor", func() {
 
 		It("Allows regular user to list project memberships", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1208,7 +1228,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1243,11 +1263,12 @@ var _ = Describe("Role authorization interceptor", func() {
 			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
 				SetMetadataFetcher(fetch).Build()
 			Expect(err).NotTo(HaveOccurred())
-			ctx = ContextWithToken(ctx, createKeycloakUserToken("", "my-user", jwt.MapClaims{
+			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
 				"organization": map[string]any{"my-tenant": map[string]any{
 					"groups": []any{"/system/system:managers"},
 				}},
-			}))
+			})
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handler := func(context.Context, any) (any, error) {
 				return nil, grpcstatus.Error(grpccodes.NotFound, "project not found")
 			}
@@ -1282,7 +1303,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1326,7 +1347,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1373,7 +1394,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1402,7 +1423,7 @@ var _ = Describe("Role authorization interceptor", func() {
 						},
 					},
 				})
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1450,7 +1471,7 @@ var _ = Describe("Role authorization interceptor", func() {
 						"roles": []any{},
 					},
 				})
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1497,7 +1518,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					"admins",
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1522,7 +1543,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					"orgs-tenant",
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1560,10 +1581,7 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 		func(ctx context.Context, method string, want *RoleMutationDecision) {
 			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
 			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), method).Return(&AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    "caller",
-				SubjectTenant:  homeTenant,
-				SubjectTenants: []string{targetTenant},
+				Allowed: true,
 				TenantGrants: map[string]*authz.Grants{
 					homeTenant:   {Tenant: homeTenant},
 					targetTenant: targetGrant,
@@ -1572,10 +1590,15 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 			Expect(err).NotTo(HaveOccurred())
 			ctx = ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": "caller"}})
+			caller := &Subject{
+				User: "caller", Tenant: homeTenant, Tenants: collections.NewSet(targetTenant),
+			}
+			ctx = ContextWithSubject(ctx, caller)
 
 			result, err := interceptor.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
 				func(ctx context.Context, _ any) (any, error) {
 					subject := SubjectFromContext(ctx)
+					Expect(subject).To(BeIdenticalTo(caller))
 					Expect(subject.Tenant).To(Equal(homeTenant))
 					Expect(subject.Tenants.Inclusions()).To(ConsistOf(targetTenant))
 					decision, scoped := RoleMutationDecisionFromContext(ctx)

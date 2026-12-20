@@ -259,9 +259,10 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, La
 		jwtValidator, err := auth.NewJwtValidator().SetLogger(capture).SetJwksCache(keys).
 			SetExpirationLeeway(5 * time.Second).Build()
 		Expect(err).ToNot(HaveOccurred())
-		authenticate, err := auth.NewGrpcAuthnInterceptor().SetLogger(capture).SetJwtValidator(jwtValidator).Build()
-		Expect(err).ToNot(HaveOccurred())
 		evaluator, err := auth.NewEvaluator().Build()
+		Expect(err).ToNot(HaveOccurred())
+		authenticate, err := auth.NewGrpcAuthnInterceptor().SetLogger(capture).SetJwtValidator(jwtValidator).
+			SetSubjectResolver(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())
 		authorize, err := auth.NewGrpcAuthzInterceptor().SetLogger(capture).SetEvaluator(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())

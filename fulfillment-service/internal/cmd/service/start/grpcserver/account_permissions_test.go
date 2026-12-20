@@ -102,7 +102,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		memberships, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("project_memberships").Build()
 		Expect(err).ToNot(HaveOccurred())
 		authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
-			SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).SetStreamTxManager(manager).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
+			SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).SetStreamTxManager(manager).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		// Supply Keycloak-shaped claims through the real authentication interceptor.
@@ -120,7 +120,8 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 			tokens[token.Raw] = token
 			return metadata.NewOutgoingContext(ctx, metadata.Pairs(auth.Authorization, "Bearer "+token.Raw))
 		}
-		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
+		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).
+			SetSubjectResolver(evaluator).SetStreamTxManager(manager).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		server := itesting.NewServer(

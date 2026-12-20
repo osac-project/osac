@@ -17,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 
@@ -91,105 +90,57 @@ func (s *authorizationSubject) addReflectionRole(method string) {
 	}
 }
 
-func (s *authorizationSubject) usePlatformScope() {
-	s.decision.SubjectTenant = SystemTenant
-	s.decision.SubjectTenants = []string{"*"}
-}
-
-// assignRoles maps verified identity claims to canonical Role IDs and resource scopes.
-func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, method string) (authorizationSubject, error) {
+// assignRoles selects Roles for the complete authenticated subject.
+func (e *RoleEvaluator) assignRoles(ctx context.Context, subject *authorizationSubject, identity *AuthContext, method string) error {
 	switch {
 	case identity.AuthMethod == "jwt" &&
 		(identity.AuthorizedParty == aapSecretReaderClientID || identity.ClientID == aapSecretReaderClientID):
-		return e.assignAAPReaderRole(identity, method), nil
+		e.assignAAPReaderRole(subject, identity, method)
 	case identity.ManagedServiceAccountCandidate:
-		return e.assignManagedRoles(ctx, identity, method)
+		return e.assignManagedRoles(ctx, subject, identity, method)
 	case identity.AuthMethod == "serviceaccount":
-		return e.assignKubernetesServiceAccountRoles(identity.Username, method), nil
+		e.assignKubernetesServiceAccountRoles(subject, identity.Username, method)
 	case identity.AuthMethod == "jwt" && identity.Username != "":
-		return assignKeycloakRoles(identity, method), nil
-	default:
-		return authorizationSubject{}, nil
+		assignKeycloakRoles(subject, identity, method)
 	}
+	return nil
 }
 
-func (e *RoleEvaluator) assignAAPReaderRole(identity *AuthContext, method string) authorizationSubject {
-	var subject authorizationSubject
+func (e *RoleEvaluator) assignAAPReaderRole(subject *authorizationSubject, identity *AuthContext, method string) {
 	if method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity) {
-		subject.decision.SubjectUser = identity.Username
-		subject.usePlatformScope()
 		subject.addRole(aapSecretReaderRoleID, SystemTenant)
 	}
-	return subject
 }
 
-func (e *RoleEvaluator) assignKubernetesServiceAccountRoles(username, method string) authorizationSubject {
-	var subject authorizationSubject
-	namespace, name, ok := parseKubernetesServiceAccountUsername(username)
-	if !ok {
-		return subject
-	}
-	subject.decision.SubjectUser = name
-	subject.decision.SubjectTenant = namespace
-	subject.decision.SubjectTenants = []string{namespace}
-
+func (e *RoleEvaluator) assignKubernetesServiceAccountRoles(subject *authorizationSubject, username, method string) {
 	if slices.Contains(e.emergencyServiceAccounts, username) {
-		subject.usePlatformScope()
 		subject.addRole(emergencyRoleID, SystemTenant)
 	} else if !projectMembershipMethods.Contains(method) {
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 	}
-	return subject
 }
 
-func parseKubernetesServiceAccountUsername(username string) (namespace, name string, ok bool) {
-	account, ok := strings.CutPrefix(username, "system:serviceaccount:")
-	if !ok {
-		return "", "", false
-	}
-	namespace, name, ok = strings.Cut(account, ":")
-	if !ok || namespace == "" || name == "" || strings.Contains(name, ":") {
-		return "", "", false
-	}
-	return namespace, name, true
-}
-
-func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubject {
-	var subject authorizationSubject
-	subject.decision.SubjectUser = identity.Username
-	tenants, _ := OrganizationNames(identity.Organization)
-	tenants = slices.DeleteFunc(tenants, func(tenant string) bool { return tenant == "" || tenant == "*" })
-	slices.Sort(tenants)
-	subject.decision.SubjectTenants = slices.Compact(tenants)
-	if len(subject.decision.SubjectTenants) == 1 && subject.decision.SubjectTenants[0] != SharedTenant {
-		subject.decision.SubjectTenant = subject.decision.SubjectTenants[0]
-	}
-
+func assignKeycloakRoles(subject *authorizationSubject, identity *AuthContext, method string) {
 	if matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) {
-		subject.usePlatformScope()
 		subject.addRole(platformClientRoleID, SystemTenant)
-		return subject
+		return
 	}
 	if matchesClient(identity, "osac-ui-backend") {
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
-		return subject
+		return
 	}
 
 	realmRoles, _ := identity.RealmAccess["roles"].([]any)
 	switch {
 	case slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || slices.Contains(realmRoles, any(CloudProviderAdminRole)):
-		subject.usePlatformScope()
 		subject.addRole(humanRoleIDs[CloudProviderAdminRole], SharedTenant)
 	case slices.Contains(realmRoles, any("osac-csi-driver")):
-		// The shared platform CSI client manages volumes across tenants.
-		subject.usePlatformScope()
 		subject.addRole(csiRoleID, SystemTenant)
 		subject.addReflectionRole(method)
 	default:
 		subject.assignHumanRoles(identity, realmRoles, method)
 	}
-	return subject
 }
 
 // isAAPReader validates all claims required by the dedicated issuer-bound grant.
@@ -241,11 +192,13 @@ func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRole
 	case publicv1.Projects_Get_FullMethodName, publicv1.Projects_Update_FullMethodName, publicv1.Projects_Delete_FullMethodName:
 		project = identity.Name
 	case publicv1.ProjectMemberships_Create_FullMethodName:
-		if tenant == "" && len(s.decision.SubjectTenants) == 1 {
-			tenant = s.decision.SubjectTenants[0]
+		if tenant == "" && s.Tenants.Finite() {
+			if tenants := s.Tenants.Inclusions(); len(tenants) == 1 {
+				tenant = tenants[0]
+			}
 		}
 	}
-	if project == "" || !slices.Contains(s.decision.SubjectTenants, tenant) {
+	if project == "" || !s.Tenants.Contains(tenant) {
 		return
 	}
 
@@ -265,26 +218,19 @@ func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRole
 	}
 }
 
-func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, identity *AuthContext, method string) (authorizationSubject, error) {
-	var subject authorizationSubject
+func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, subject *authorizationSubject, identity *AuthContext, method string) error {
 	if identity.AuthMethod != "jwt" || !identity.ManagedServiceAccountClaimsValid || e.serviceAccountResolver == nil ||
 		method == publicv1.Events_Watch_FullMethodName || method == publicv1.ConsoleSessions_Create_FullMethodName {
-		return subject, nil
+		return nil
 	}
 	account, err := e.serviceAccountResolver(ctx, identity.ManagedServiceAccountClientID, identity.ManagedServiceAccountTenantClaim)
 	if err != nil {
-		return subject, fmt.Errorf("resolve managed service-account authorization: %w", err)
+		return fmt.Errorf("resolve managed service-account authorization: %w", err)
 	}
 	if account == nil || account.ClientID != identity.ManagedServiceAccountClientID ||
-		account.Tenant != identity.ManagedServiceAccountTenantClaim {
-		return subject, nil
-	}
-
-	subject.decision = AuthzDecision{
-		SubjectUser:           account.ClientID,
-		SubjectTenant:         account.Tenant,
-		SubjectTenants:        []string{account.Tenant},
-		ManagedServiceAccount: true,
+		account.Tenant != identity.ManagedServiceAccountTenantClaim ||
+		account.ClientID != subject.User || account.Tenant != subject.Tenant || !subject.ManagedServiceAccount {
+		return nil
 	}
 	for _, binding := range account.Roles {
 		key := authz.RoleKey{Tenant: SharedTenant, ID: humanRoleIDs[binding.Name]}
@@ -308,9 +254,6 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, identity *AuthCo
 			continue
 		}
 		subject.roles = append(subject.roles, roleAssignment{key: key, limit: limit})
-		if key.ID == csiRoleID {
-			subject.decision.SubjectTenants = []string{"*"}
-		}
 	}
-	return subject, nil
+	return nil
 }

@@ -69,8 +69,8 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
-// SubjectPresent extracts the subject from the context when present.
-func SubjectPresent(ctx context.Context) (*Subject, bool) {
+// SubjectFromContextOK extracts the subject from the context when present.
+func SubjectFromContextOK(ctx context.Context) (*Subject, bool) {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return subject, ok
 }

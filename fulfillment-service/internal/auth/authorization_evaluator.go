@@ -102,7 +102,8 @@ func NormalizeProjectNameForAuthorization(name string) string {
 	return strings.ReplaceAll(name, ".", "/")
 }
 
-// AuthorizationEvaluator evaluates both RPCs and self-subject access reviews.
+// AuthorizationEvaluator evaluates RPCs and self-subject access reviews using
+// the authenticated subject in context.
 type AuthorizationEvaluator interface {
 	Evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error)
 }
@@ -274,7 +275,7 @@ type roleAssignment struct {
 }
 
 type authorizationSubject struct {
-	decision         AuthzDecision
+	*Subject
 	roles            []roleAssignment
 	delegate         bool
 	globalTenantRole authz.RoleKey
@@ -284,26 +285,51 @@ type authorizationSubject struct {
 // against the stored object. Requests without an ID use the supplied tenant.
 func (s *authorizationSubject) allowsTargetTenant(identity *AuthContext) bool {
 	return identity.ID != "" || identity.Tenant == "" || identity.Tenant == SharedTenant ||
-		slices.Contains(s.decision.SubjectTenants, "*") || slices.Contains(s.decision.SubjectTenants, identity.Tenant)
+		s.Tenants.Contains(identity.Tenant)
 }
 
-// Evaluate reads and expands all applicable Roles in the caller's transaction.
+// allowsTenantScope revalidates a method-specific provider grant so a concurrent
+// revocation cannot leave a tenant Role with universal scope.
+func (s *authorizationSubject) allowsTenantScope(expanded map[authz.RoleKey][]string, method string) bool {
+	return !s.Tenants.Universal() || s.globalTenantRole.ID == "" ||
+		slices.Contains(expanded[s.globalTenantRole], method)
+}
+
+// Evaluate checks the authenticated subject against the current Role permissions.
+// It assigns Roles to the complete subject supplied by authn without modifying it.
 func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
 	if identity == nil || method == "" {
 		return nil, errors.New("authorization identity and method are mandatory")
 	}
-	subject, err := e.assignRoles(ctx, identity, method)
-	if err != nil {
+	caller, ok := SubjectFromContextOK(ctx)
+	if !ok || caller == nil {
+		return nil, errors.New("authenticated subject is mandatory")
+	}
+	subject := authorizationSubject{Subject: caller}
+	decision := &AuthzDecision{}
+	defer func() {
+		decision.SubjectUser = caller.User
+		decision.SubjectTenant = subject.Tenant
+		decision.ManagedServiceAccount = caller.ManagedServiceAccount
+		if subject.Tenants.Universal() {
+			decision.SubjectTenants = []string{"*"}
+		} else {
+			decision.SubjectTenants = subject.Tenants.Inclusions()
+			slices.Sort(decision.SubjectTenants)
+		}
+	}()
+	if caller.User == "" {
+		return decision, nil
+	}
+	if err := e.assignRoles(ctx, &subject, identity, method); err != nil {
 		return nil, err
 	}
-	decision := &subject.decision
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
 	scopedMutation := subject.delegate && roleMutationMethods.Contains(method)
-	canExpandTenantScope := !scopedMutation && subject.globalTenantRole.ID != ""
 	outsideTenant := !subject.allowsTargetTenant(identity)
-	if outsideTenant && !canExpandTenantScope {
+	if outsideTenant {
 		return decision, nil
 	}
 
@@ -326,13 +352,8 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 		}
 		expanded[key] = methods
 	}
-
 	target := strings.TrimPrefix(method, "/")
-	// Only the provider-wide Role can expand visibility for this RPC. Role and
-	// RoleBinding mutations still use the caller's tenant delegation grants.
-	if canExpandTenantScope && slices.Contains(expanded[subject.globalTenantRole], target) {
-		subject.usePlatformScope()
-	} else if outsideTenant {
+	if !subject.allowsTenantScope(expanded, target) {
 		return decision, nil
 	}
 
@@ -357,8 +378,9 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 			return decision, nil
 		}
 		methods := slices.Sorted(maps.Keys(delegatedMethods))
-		decision.TenantGrants = make(map[string]*authz.Grants, len(decision.SubjectTenants))
-		for _, tenant := range decision.SubjectTenants {
+		tenants := subject.Tenants.Inclusions()
+		decision.TenantGrants = make(map[string]*authz.Grants, len(tenants))
+		for _, tenant := range tenants {
 			decision.TenantGrants[tenant] = &authz.Grants{Tenant: tenant, Methods: methods, Bindings: delegationRules}
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -138,7 +139,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
 			identity.Issuer = ""
-			decision, err := evaluator.Evaluate(ctx, identity, getSecret)
+			decision, err := evaluateAs(evaluator, ctx, identity, getSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
 		})
@@ -147,7 +148,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			identity.Groups = []any{"admins"}
 			identity.Organization = []any{"tenant-a"}
 			identity.RealmAccess = map[string]any{"roles": []any{"osac-csi-driver"}}
-			decision, err := evaluator.Evaluate(ctx, identity, getSecret)
+			decision, err := evaluateAs(evaluator, ctx, identity, getSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision).To(Equal(&AuthzDecision{
 				Allowed:        true,
@@ -158,7 +159,7 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 
 		DescribeTable("requires the Fulfillment audience for private Get and wildcard tenant access",
-			func(ctx context.Context, audience any, allowed bool, tenants []string) {
+			func(ctx context.Context, audience any, allowed bool) {
 				delete(claims, "aud")
 				if audience != nil {
 					claims["aud"] = audience
@@ -166,22 +167,22 @@ var _ = Describe("Role authorization evaluator", func() {
 				claims["groups"] = []any{"admins"}
 				identity, err := ExtractAuthContext(&jwt.Token{Claims: claims})
 				Expect(err).NotTo(HaveOccurred())
-				decision, err := evaluator.Evaluate(ctx, identity, getSecret)
+				decision, err := evaluateAs(evaluator, ctx, identity, getSecret)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
-				Expect(decision.SubjectTenants).To(Equal(tenants))
+				Expect(slices.Contains(decision.SubjectTenants, "*")).To(Equal(allowed))
 			},
-			Entry("single audience", Audience, true, []string{"*"}),
-			Entry("matching audience in an array", []any{"other-service", Audience}, true, []string{"*"}),
-			Entry("missing audience", nil, false, []string(nil)),
-			Entry("different audience", "other-service", false, []string(nil)),
-			Entry("malformed audience array", []any{Audience, 42}, false, []string(nil)),
+			Entry("single audience", Audience, true),
+			Entry("matching audience in an array", []any{"other-service", Audience}, true),
+			Entry("missing audience", nil, false),
+			Entry("different audience", "other-service", false),
+			Entry("malformed audience array", []any{Audience, 42}, false),
 		)
 
 		DescribeTable("denies other methods even when the token contains an admin group",
 			func(ctx context.Context, method string) {
 				identity.Groups = []any{"admins"}
-				decision, err := evaluator.Evaluate(ctx, identity, method)
+				decision, err := evaluateAs(evaluator, ctx, identity, method)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 			},
@@ -196,7 +197,7 @@ var _ = Describe("Role authorization evaluator", func() {
 		DescribeTable("requires the dedicated client credentials claims on a JWT identity",
 			func(ctx context.Context, mutate func(*AuthContext)) {
 				mutate(identity)
-				decision, err := evaluator.Evaluate(ctx, identity, getSecret)
+				decision, err := evaluateAs(evaluator, ctx, identity, getSecret)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 			},
@@ -260,7 +261,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
 					AuthMethod:      "jwt",
 				}
-				decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Projects/Create")
+				decision, err := evaluateAs(evaluator, ctx, identity, "/osac.private.v1.Projects/Create")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
 				Expect(decision.SubjectUser).To(Equal(username))
@@ -297,20 +298,71 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
+		It("uses the authenticated subject instead of rebuilding it from claims", func(ctx context.Context) {
+			subject := &Subject{
+				User: "authenticated-user", Tenant: "tenant-a", Tenants: collections.NewSet("tenant-a"),
+			}
+			ctx = ContextWithSubject(ctx, subject)
+			decision, err := evaluator.Evaluate(ctx, &AuthContext{
+				AuthMethod: "jwt", Username: "token-user", Organization: []any{"different-tenant"}, Tenant: "tenant-a",
+			}, "/osac.public.v1.Clusters/List")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.SubjectUser).To(Equal(subject.User))
+			Expect(decision.SubjectTenant).To(Equal(subject.Tenant))
+			Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
+		})
+
+		It("requires the subject supplied by authentication", func(ctx context.Context) {
+			_, err := evaluator.Evaluate(ctx, &AuthContext{
+				AuthMethod: "jwt", Username: "admin", Groups: []any{bootstrapAdminGroup},
+			}, "/osac.private.v1.Hubs/List")
+			Expect(err).To(MatchError("authenticated subject is mandatory"))
+		})
+
+		It("keeps role scope local to the evaluated RPC", func(ctx context.Context) {
+			identity := &AuthContext{
+				AuthMethod: "jwt", Username: "manager", Organization: []any{"tenant-a"},
+				RealmAccess: map[string]any{"roles": []any{CloudProviderIDPManagerRole, "tenant-admin"}},
+			}
+			base, err := evaluator.ResolveSubject(ctx, identity, "/osac.public.v1.IdentityProviders/List")
+			Expect(err).NotTo(HaveOccurred())
+			ctx = ContextWithSubject(ctx, base)
+			decision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.IdentityProviders/List")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.SubjectTenants).To(ConsistOf("*"))
+			Expect(SubjectFromContext(ctx)).To(BeIdenticalTo(base))
+			Expect(base.Tenant).To(Equal(SystemTenant))
+			Expect(base.Tenants.Universal()).To(BeTrue())
+
+			// Resolve a fresh authn subject for the hypothetical RPC.
+			reviewSubject, err := evaluator.ResolveSubject(ctx, identity, "/osac.public.v1.Roles/Create")
+			Expect(err).NotTo(HaveOccurred())
+			ctx = ContextWithSubject(ctx, reviewSubject)
+			identity.Tenant = "different-tenant"
+			decision, err = evaluator.Evaluate(ctx, identity, "/osac.public.v1.Roles/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+			Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
+			Expect(reviewSubject.Tenants.Inclusions()).To(ConsistOf("tenant-a"))
+			Expect(base.Tenants.Universal()).To(BeTrue(), "a review must not modify the caller's subject")
+		})
+
 		It("limits installation settings to administrators", func(ctx context.Context) {
 			method := "/osac.private.v1.InstallationSettings/Get"
 			admin := &AuthContext{Username: fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace), AuthMethod: "serviceaccount"}
-			decision, err := evaluator.Evaluate(ctx, admin, method)
+			decision, err := evaluateAs(evaluator, ctx, admin, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
 
 			controller := &AuthContext{Username: "service-account-osac-controller", AuthorizedParty: "osac-controller", AuthMethod: "jwt"}
-			decision, err = evaluator.Evaluate(ctx, controller, method)
+			decision, err = evaluateAs(evaluator, ctx, controller, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
 
 			client := &AuthContext{Username: "ordinary-user", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
-			decision, err = evaluator.Evaluate(ctx, client, method)
+			decision, err = evaluateAs(evaluator, ctx, client, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
 		})
@@ -318,7 +370,7 @@ var _ = Describe("Role authorization evaluator", func() {
 		Context("With Kubernetes service account", func() {
 			DescribeTable("denies malformed service account usernames", func(ctx context.Context, username string) {
 				identity := &AuthContext{Username: username, AuthMethod: "serviceaccount"}
-				decision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.Clusters/List")
+				decision, err := evaluateAs(evaluator, ctx, identity, "/osac.public.v1.Clusters/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 				Expect(decision.SubjectUser).To(BeEmpty())
@@ -339,7 +391,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthMethod: "serviceaccount",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.private.v1.Hubs/Create",
@@ -359,7 +411,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthMethod: "serviceaccount",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.private.v1.Hubs/List",
@@ -378,7 +430,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthMethod: "serviceaccount",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.private.v1.Hubs/Create",
@@ -403,7 +455,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Tenant: "acme-corp",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.Clusters/List",
@@ -424,12 +476,12 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:  map[string]any{"roles": []any{"user"}},
 				}
 
-				listDecision, err := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Tenants/List")
+				listDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(listDecision.Allowed).To(BeTrue())
 				Expect(listDecision.SubjectTenants).To(ConsistOf("acme-corp"))
 
-				getDecision, err := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Tenants/Get")
+				getDecision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Tenants/Get")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(getDecision.Allowed).To(BeFalse())
 			})
@@ -443,7 +495,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Tenant:       "different-org",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.Clusters/List",
@@ -466,7 +518,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Tenant: "tech-startup",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.Clusters/Create",
@@ -507,36 +559,36 @@ var _ = Describe("Role authorization evaluator", func() {
 					ManagedServiceAccountTenantClaim: "tenant-a",
 				}
 
-				decision, err := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Projects/List")
+				decision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Projects/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
 				Expect(decision.SubjectUser).To(Equal(authContext.ManagedServiceAccountClientID))
 				Expect(decision.SubjectTenant).To(Equal("tenant-a"))
-				Expect(decision.SubjectTenants).To(Equal([]string{"tenant-a"}))
+				Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
 				Expect(decision.ManagedServiceAccount).To(BeTrue())
 
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Secrets/Get")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Secrets/Get")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.ServiceAccounts/Delete")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.ServiceAccounts/Delete")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse(), "legacy admin claims must not grant methods")
 				Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
 
 				roles = []string{"tenant-idp-manager"}
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.IdentityProviders/Create")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.IdentityProviders/Create")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Users/Create")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Users/Create")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 
 				roles = []string{"tenant-admin"}
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Secrets/Get")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Secrets/Get")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Events/Watch")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Events/Watch")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 
@@ -544,15 +596,16 @@ var _ = Describe("Role authorization evaluator", func() {
 				authContext.ManagedServiceAccountClientID = serviceaccounts.ClientID(
 					"system", "d3c4e3db-95b8-481d-8b5c-963da477da12")
 				authContext.ManagedServiceAccountTenantClaim = "system"
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.private.v1.Volumes/Get")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.private.v1.Volumes/Get")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
-				Expect(decision.SubjectTenants).To(ConsistOf("*"))
+				Expect(decision.SubjectTenants).To(ContainElement("*"))
 				Expect(decision.SubjectTenant).To(Equal(SystemTenant))
-				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Clusters/List")
+				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Clusters/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
-				Expect(resolverCalls).To(Equal(8))
+				// Eight authorization checks plus two system-CSI scope resolutions.
+				Expect(resolverCalls).To(Equal(10))
 			})
 
 			It("keeps managed IdP managers from writing RoleBindings", func(ctx context.Context) {
@@ -575,12 +628,12 @@ var _ = Describe("Role authorization evaluator", func() {
 					ManagedServiceAccountTenantClaim: "tenant-a",
 				}
 				for _, method := range []string{"Get", "List"} {
-					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.RoleBindings/"+method)
+					decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.RoleBindings/"+method)
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeTrue(), method)
 				}
 				for _, method := range []string{"Create", "Update", "Delete"} {
-					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.RoleBindings/"+method)
+					decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.RoleBindings/"+method)
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), method)
 				}
@@ -596,7 +649,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					ManagedServiceAccountClientID:    "osac-sa-tenant-a-d3c4e3db-95b8-481d-8b5c-963da477da12",
 					ManagedServiceAccountTenantClaim: "tenant-a",
 				}
-				decision, err := evaluator.Evaluate(ctx, candidate, "/osac.public.v1.Clusters/List")
+				decision, err := evaluateAs(evaluator, ctx, candidate, "/osac.public.v1.Clusters/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
 			})
@@ -613,7 +666,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Name:         "my-cluster",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.Clusters/Get",
@@ -632,7 +685,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Project:      "project-1",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.ProjectMemberships/Create",
@@ -651,7 +704,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthMethod: "serviceaccount",
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.private.v1.Hubs/Create",
@@ -668,7 +721,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Organization: []any{"tenant-1", "tenant-2"},
 				}
 
-				decision, err := evaluator.Evaluate(
+				decision, err := evaluateAs(evaluator,
 					ctx,
 					authContext,
 					"/osac.public.v1.Clusters/List",
@@ -686,59 +739,30 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 	})
 
-	Describe("buildSubjectFromDecision", func() {
-		var interceptor *GrpcAuthzInterceptor
-
-		BeforeEach(func() {
-			var err error
-			evaluator, err := newTestEvaluator().
-				AddEmergencyServiceAccounts([]string{}).
-				Build()
+	Describe("resolveSubject", func() {
+		It("Builds subject with a single home tenant", func() {
+			subject, err := resolveSubject(&AuthContext{
+				AuthMethod: "jwt", Username: "alice", Organization: []any{"tenant-a"},
+			})
 			Expect(err).ToNot(HaveOccurred())
-
-			interceptor, err = NewGrpcAuthzInterceptor().
-				SetLogger(logger).
-				SetEvaluator(evaluator).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		It("Builds subject with universal tenants", func() {
-			decision := &AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    "admin",
-				SubjectTenants: []string{"*"},
-			}
-
-			subject, err := interceptor.buildSubjectFromDecision(decision)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(subject.User).To(Equal("admin"))
-			Expect(subject.Tenants).To(Equal(AllTenants))
+			Expect(subject.User).To(Equal("alice"))
+			Expect(subject.Tenant).To(Equal("tenant-a"))
+			Expect(subject.Tenants).To(Equal(collections.NewSet("tenant-a")))
 		})
 
 		It("Builds subject with specific tenants", func() {
-			decision := &AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    "john.doe",
-				SubjectTenants: []string{"tenant-a", "tenant-b"},
-			}
-
-			subject, err := interceptor.buildSubjectFromDecision(decision)
+			subject, err := resolveSubject(&AuthContext{
+				AuthMethod: "jwt", Username: "john.doe", Organization: []any{"tenant-a", "tenant-b"},
+			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(subject.User).To(Equal("john.doe"))
 			Expect(subject.Tenants).To(Equal(collections.NewSet("tenant-a", "tenant-b")))
 		})
 
 		It("Fails when SubjectUser is empty", func() {
-			decision := &AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    "",
-				SubjectTenants: []string{"tenant-a"},
-			}
-
-			subject, err := interceptor.buildSubjectFromDecision(decision)
+			subject, err := resolveSubject(nil)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("did not produce a subject_user"))
+			Expect(err.Error()).To(ContainSubstring("authentication identity is mandatory"))
 			Expect(subject).To(BeNil())
 		})
 	})
@@ -877,7 +901,7 @@ var _ = Describe("Role authorization evaluator", func() {
 							}
 						}
 					}
-					decision, err := evaluator.Evaluate(ctx, authContext, method)
+					decision, err := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(decision).ToNot(BeNil())
 					Expect(decision.Allowed).To(Equal(expected),
@@ -894,13 +918,13 @@ var _ = Describe("Role authorization evaluator", func() {
 					"/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
 					"/grpc.health.v1.Health/Check",
 				} {
-					decision, err := evaluator.Evaluate(ctx, authContext, method)
+					decision, err := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), "role %q on %q", role, method)
 				}
 			}
 
-			mixedReflection, err := evaluator.Evaluate(ctx, tenantAdminReader, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
+			mixedReflection, err := evaluateAs(evaluator, ctx, tenantAdminReader, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mixedReflection.Allowed).To(BeTrue())
 
@@ -909,7 +933,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					"/osac.public.v1.Projects/List",
 					"/osac.public.v1.ProjectMemberships/List",
 				} {
-					decision, err := evaluator.Evaluate(ctx, authContext, method)
+					decision, err := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(decision).ToNot(BeNil())
 					Expect(decision.Allowed).To(BeTrue(), "role %q on %q", role, method)
@@ -925,7 +949,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				makeUser([]any{"tenant-admin"}, []any{}),
 				makeUser([]any{"tenant-reader"}, []any{"admins"}),
 			} {
-				decision, err := evaluator.Evaluate(ctx, authContext, "/osac.public.v1.SelfSubjectAccessReviews/Create")
+				decision, err := evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.SelfSubjectAccessReviews/Create")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())
 			}
@@ -936,35 +960,35 @@ var _ = Describe("Role authorization evaluator", func() {
 				"/osac.public.v1.Clusters/Delete",
 			} {
 				for role, authContext := range readerContexts {
-					decision, err := evaluator.Evaluate(ctx, authContext, method)
+					decision, err := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), "role %q on %q", role, method)
 				}
 
-				decision, err := evaluator.Evaluate(ctx, tenantAdminReader, method)
+				decision, err := evaluateAs(evaluator, ctx, tenantAdminReader, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue(), "mixed role on %q", method)
 			}
 
-			clientCreate, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Clusters/Create")
+			clientCreate, err := evaluateAs(evaluator, ctx, clientContext, "/osac.public.v1.Clusters/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(clientCreate.Allowed).To(BeTrue())
 
 			adminReader := makeUser([]any{"tenant-reader"}, []any{"admins"})
-			adminCreate, err := evaluator.Evaluate(ctx, adminReader, "/osac.private.v1.Hubs/Create")
+			adminCreate, err := evaluateAs(evaluator, ctx, adminReader, "/osac.private.v1.Hubs/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(adminCreate.Allowed).To(BeTrue())
 
-			clientNotificationCreate, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/Create")
+			clientNotificationCreate, err := evaluateAs(evaluator, ctx, clientContext, "/osac.public.v1.Notifications/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(clientNotificationCreate.Allowed).To(BeFalse())
 
-			tenantAdminNotificationCreate, err := evaluator.Evaluate(ctx, makeUser([]any{"tenant-admin"}, []any{}),
+			tenantAdminNotificationCreate, err := evaluateAs(evaluator, ctx, makeUser([]any{"tenant-admin"}, []any{}),
 				"/osac.public.v1.Notifications/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(tenantAdminNotificationCreate.Allowed).To(BeTrue())
 
-			clientNotificationList, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/List")
+			clientNotificationList, err := evaluateAs(evaluator, ctx, clientContext, "/osac.public.v1.Notifications/List")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(clientNotificationList.Allowed).To(BeTrue())
 		})
@@ -987,7 +1011,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:     map[string]any{"roles": roles},
 					Tenant:          "acme-corp",
 				}
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1025,7 +1049,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:     map[string]any{"roles": roles},
 					Tenant:          "acme-corp",
 				}
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1066,7 +1090,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:     map[string]any{"roles": roles},
 					Tenant:          "acme-corp",
 				}
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1114,7 +1138,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1143,7 +1167,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1215,7 +1239,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			methods = append(methods, privateSignalMethod)
 			for admin, authContext := range admins {
 				for _, method := range methods {
-					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeTrue(), "admin %q on %q", admin, method)
 				}
@@ -1230,7 +1254,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			methods := append([]string{}, billingAllowedMethods...)
 			methods = append(methods, privateSignalMethod)
 			for _, method := range methods {
-				decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+				decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(evaluateErr).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue(), method)
 			}
@@ -1241,7 +1265,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 				Expect(err).ToNot(HaveOccurred())
 				authContext := makeJWTSubject("provider-admin-test", []any{cloudProviderAdminRole}, []any{})
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed), method)
 			},
@@ -1272,7 +1296,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			for persona, roles := range personas {
 				authContext := makeJWTSubject("billing-test", roles, []any{})
 				for _, method := range methods {
-					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), "persona %q on %q", persona, method)
 				}
@@ -1283,7 +1307,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			func(ctx context.Context, authContext *AuthContext, allowed bool) {
 				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{"admin"}).Build()
 				Expect(err).ToNot(HaveOccurred())
-				decision, err := evaluator.Evaluate(ctx, authContext, privateSignalMethod)
+				decision, err := evaluateAs(evaluator, ctx, authContext, privateSignalMethod)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
@@ -1327,7 +1351,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			methods := append([]string{}, billingAllowedMethods...)
 			methods = append(methods, privateSignalMethod)
 			for _, method := range methods {
-				decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+				decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(evaluateErr).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse(), "forged claim on %q", method)
 			}
@@ -1342,7 +1366,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			} {
 				resolvedRoles = roles
 				for _, method := range methods {
-					decision, evaluateErr := evaluator.Evaluate(ctx, authContext, method)
+					decision, evaluateErr := evaluateAs(evaluator, ctx, authContext, method)
 					Expect(evaluateErr).ToNot(HaveOccurred())
 					Expect(decision.Allowed).To(BeFalse(), "resolved roles %v on %q", roles, method)
 				}

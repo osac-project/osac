@@ -414,7 +414,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
 				SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).Build()
 			Expect(err).ToNot(HaveOccurred())
-			authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(jwtValidator).Build()
+			authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(jwtValidator).
+				SetSubjectResolver(evaluator).Build()
 			Expect(err).ToNot(HaveOccurred())
 			refs, err := newReferenceValidator(logger, realTenancy, registry)
 			Expect(err).ToNot(HaveOccurred())

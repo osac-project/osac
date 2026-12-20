@@ -25,6 +25,8 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
 // GrpcAuthnInterceptorBuilder contains the data and logic needed to build an interceptor that validates JWT tokens
@@ -34,15 +36,19 @@ type GrpcAuthnInterceptorBuilder struct {
 	logger           *slog.Logger
 	jwtValidator     JwtValidator
 	anonymousMethods []string
+	subjectResolver  SubjectResolver
+	streamTxManager  database.TxManager
 }
 
 // GrpcAuthnInterceptor is a gRPC interceptor that validates JWT tokens. It extracts the bearer token from the
-// authorization header, validates it using the configured JwtValidator, and stores the validated token in the context
-// for downstream interceptors and handlers.
+// authorization header, validates it using the configured JwtValidator, and stores the validated token and subject
+// in the context. Method access is enforced by authorization.
 type GrpcAuthnInterceptor struct {
 	logger           *slog.Logger
 	jwtValidator     JwtValidator
 	anonymousMethods []*regexp.Regexp
+	subjectResolver  SubjectResolver
+	streamTxManager  database.TxManager
 }
 
 // NewGrpcAuthnInterceptor creates a builder that can then be used to configure and create a new authentication
@@ -60,6 +66,19 @@ func (b *GrpcAuthnInterceptorBuilder) SetLogger(value *slog.Logger) *GrpcAuthnIn
 // SetJwtValidator sets the JWT validator that will be used to validate bearer tokens. This is mandatory.
 func (b *GrpcAuthnInterceptorBuilder) SetJwtValidator(value JwtValidator) *GrpcAuthnInterceptorBuilder {
 	b.jwtValidator = value
+	return b
+}
+
+// SetSubjectResolver supplies the scope configuration used to determine the
+// complete subject, including emergency, platform, and method-specific tenant scope.
+func (b *GrpcAuthnInterceptorBuilder) SetSubjectResolver(value SubjectResolver) *GrpcAuthnInterceptorBuilder {
+	b.subjectResolver = value
+	return b
+}
+
+// SetStreamTxManager supplies a short transaction for streaming subject resolution.
+func (b *GrpcAuthnInterceptorBuilder) SetStreamTxManager(value database.TxManager) *GrpcAuthnInterceptorBuilder {
+	b.streamTxManager = value
 	return b
 }
 
@@ -102,6 +121,8 @@ func (b *GrpcAuthnInterceptorBuilder) Build() (result *GrpcAuthnInterceptor, err
 		logger:           b.logger,
 		jwtValidator:     b.jwtValidator,
 		anonymousMethods: anonymousMethods,
+		subjectResolver:  b.subjectResolver,
+		streamTxManager:  b.streamTxManager,
 	}
 	return
 }
@@ -166,8 +187,8 @@ func (s *grpcAuthnStream) SetTrailer(md metadata.MD) {
 // grpcurl) send non-JWT bearer tokens (such as JWE console tickets) on all requests, including anonymous methods
 // like health checks.
 func (i *GrpcAuthnInterceptor) authenticate(ctx context.Context, method string) (result context.Context, err error) {
-	if i.isAnonymous(method) {
-		result = ctx
+	if i.isAnonymousMethod(method) {
+		result = ContextWithSubject(ctx, Guest)
 		return
 	}
 	values := metadata.ValueFromIncomingContext(ctx, Authorization)
@@ -184,6 +205,35 @@ func (i *GrpcAuthnInterceptor) authenticate(ctx context.Context, method string) 
 			"expected at most one 'authorization' header, but received %d",
 			length,
 		)
+	}
+	if err == nil {
+		identity, extractErr := ExtractAuthContext(TokenFromContext(result))
+		if extractErr != nil {
+			i.logger.ErrorContext(result, "Failed to extract authentication context", slog.Any("error", extractErr))
+			return nil, grpcstatus.Error(grpccodes.Internal, "failed to process authentication")
+		}
+		result = ContextWithAuthenticationMethod(result, identity.AuthMethod)
+		var subject *Subject
+		var resolveErr error
+		if i.subjectResolver != nil {
+			resolve := func(ctx context.Context) (*Subject, error) {
+				return i.subjectResolver.ResolveSubject(ctx, identity, method)
+			}
+			if _, txErr := database.TxFromContext(result); txErr != nil && i.streamTxManager != nil {
+				subject, resolveErr = database.WithNewTx(
+					database.TxManagerIntoContext(result, i.streamTxManager), resolve,
+				)
+			} else {
+				subject, resolveErr = resolve(result)
+			}
+		} else {
+			subject, resolveErr = resolveSubject(identity)
+		}
+		if resolveErr != nil {
+			i.logger.ErrorContext(result, "Failed to resolve authenticated subject", slog.Any("error", resolveErr))
+			return nil, grpcstatus.Error(grpccodes.Internal, "failed to resolve authenticated subject")
+		}
+		result = ContextWithSubject(result, subject)
 	}
 	return
 }
@@ -225,9 +275,9 @@ func (i *GrpcAuthnInterceptor) extractBearer(auth string) (result string, err er
 	return
 }
 
-// isAnonymous checks if the given method is anonymous by matching it against the configured anonymous method
+// isAnonymousMethod checks if the given method is anonymous by matching it against the configured anonymous method
 // regular expressions.
-func (i *GrpcAuthnInterceptor) isAnonymous(method string) bool {
+func (i *GrpcAuthnInterceptor) isAnonymousMethod(method string) bool {
 	for _, anonymousMethod := range i.anonymousMethods {
 		if anonymousMethod.MatchString(method) {
 			return true

@@ -61,6 +61,14 @@
 - name: Render OSAC CSI driver Helm values
   ansible.builtin.include_tasks: _render_driver_values.yaml
 
+- name: Check the csi-driver chart version
+  ansible.builtin.assert:
+    that: osac_csi_driver_chart_version | default('', true) | trim | length > 0
+    fail_msg: >-
+      No csi-driver chart version: set aap.csiCharts.driver.version, which sets
+      OSAC_CSI_DRIVER_CHART_VERSION on the job.
+    quiet: true
+
 - name: Deploy OSAC CSI driver via Helm on guest cluster
   kubernetes.core.helm:
     kubeconfig: "{{ _remote_kubeconfig }}"

@@ -5,7 +5,10 @@ import {
   findComputeInstanceIdByName,
 } from '../../../../libs/osac-cli/src/compute_instance';
 import { logProgress } from '../../../../libs/test-utils/src/general/test_progress';
-import { deleteVmIfPresent, expectVmDetailsPage } from '../../../../libs/test-utils/src/vms.page';
+import {
+  deleteVmUnlessDeleting,
+  expectVmDetailsPage,
+} from '../../../../libs/test-utils/src/vms.page';
 import { createJsonRunStateStore } from '../shared/json_run_state';
 
 /**
@@ -121,9 +124,10 @@ export const deleteRecordedProvisioningVm = async (
     return 'unverified';
   }
 
-  await deleteVmIfPresent(page, vmName);
-  // The deletion is asynchronous, so confirm through the API before dropping the
-  // record; the UI list is paginated and cannot prove absence on its own.
+  // Skips the delete action when the instance already reports Deleting, and
+  // does not wait on the tenant list: a transient list error must not fail
+  // cleanup before the API confirms the deletion.
+  await deleteVmUnlessDeleting(page, vmName);
   await expectComputeInstanceDeleted(tenantName, vmName);
   removeProvisioningVmOwnership();
   return 'deleted';

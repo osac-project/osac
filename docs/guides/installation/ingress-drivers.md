@@ -198,6 +198,35 @@ defaults the checked name is
 `osac-gateway-<namespace>-openshift-default`, so the namespace can
 be at most 32 characters.
 
+### The private Gateway for the internal hostname (OSAC-8612)
+
+A `gatewayapi` install serves the internal hostname exclusively from a
+dedicated private Gateway, so the private API is unreachable from
+outside the provider network. The GatewayClass is the boundary:
+`INTERNAL_GATEWAY_CLASS_NAME` must name a class whose load balancer is
+reachable only from the provider network (a provider-side
+prerequisite, e.g. MetalLB announcing on an internal interface or a
+cloud load balancer on a private subnet). It must differ from the
+public `GATEWAY_CLASS_NAME`. The install fails closed — at make level,
+before Helm — when the class is missing, so the internal hostname is
+never silently served from the public Gateway:
+
+```bash
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
+  INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=<private-class>
+```
+
+`INTERNAL_GATEWAY_NAME` and `INTERNAL_GATEWAY_NAMESPACE` are optional
+and default to `osac-gateway-internal-<namespace>` and the shared
+gateway namespace in the chart; a different namespace gets its own copy
+of the frontend certificate and requires a `ClusterIssuer`.
+
+Single-network environments (labs, CI, offline harnesses) may set
+`INTERNAL_SHARED_INGRESS=true` instead, which serves the internal
+hostname from the shared public Gateway as before OSAC-8612. Never
+enable this in production: it defeats the provider-network boundary.
+Setting both variables is rejected.
+
 ### Verification status
 
 The driver is **experimental**. Live verification on an OpenShift 4.22

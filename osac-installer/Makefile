@@ -241,6 +241,15 @@ GATEWAY_NAMESPACE ?= openshift-ingress
 # longer than 32 chars need an explicit, shorter GATEWAY_NAME.
 GATEWAY_NAME ?= osac-gateway-$(NS)
 GATEWAY_CLASS_NAME ?= openshift-default
+# OSAC-8612: private Gateway for the internal hostname. The class is the
+# load balancer boundary and is REQUIRED for a production gatewayapi
+# install (the service chart fails rendering without it, unless
+# INTERNAL_SHARED_INGRESS=true is set explicitly for single-network
+# labs). Name/namespace are optional and default in the chart.
+INTERNAL_GATEWAY_CLASS_NAME ?=
+INTERNAL_GATEWAY_NAME ?=
+INTERNAL_GATEWAY_NAMESPACE ?=
+INTERNAL_SHARED_INGRESS ?=
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
 # overlay cannot silently select a different one than the installer acts on
@@ -249,7 +258,7 @@ GATEWAY_CLASS_NAME ?= openshift-default
 # once under service.ingress.gatewayapi (the fulfillment subchart) and once
 # under global.gatewayapi (the UI subchart, which cannot see the service
 # subchart's values).
-INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) $(if $(INTERNAL_GATEWAY_CLASS_NAME),--set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME)) $(if $(INTERNAL_GATEWAY_NAME),--set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)) $(if $(INTERNAL_GATEWAY_NAMESPACE),--set service.ingress.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE)) $(if $(INTERNAL_SHARED_INGRESS),--set service.ingress.gatewayapi.internalSharedIngress=$(INTERNAL_SHARED_INGRESS)))
 # Exact comparison, not filter: filter of an empty value returns an empty
 # string that compares equal to it, and a multiword value matches both
 # words, so both slipped through to --set service.ingress.driver=.
@@ -274,6 +283,23 @@ endif
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+# OSAC-8612 fail-closed, at make level so the message surfaces before helm:
+# a gatewayapi install must name the private GatewayClass for the internal
+# hostname, or explicitly opt into the shared-Gateway escape hatch.
+ifneq ($(INTERNAL_GATEWAY_CLASS_NAME),)
+ifneq ($(INTERNAL_SHARED_INGRESS),)
+$(error set either INTERNAL_GATEWAY_CLASS_NAME or INTERNAL_SHARED_INGRESS, not both)
+endif
+else
+ifneq ($(INTERNAL_SHARED_INGRESS),true)
+$(error INGRESS_DRIVER=gatewayapi requires INTERNAL_GATEWAY_CLASS_NAME (a private GatewayClass whose load balancer is unreachable from outside the provider network); single-network labs may set INTERNAL_SHARED_INGRESS=true instead)
+endif
+endif
+ifneq ($(INTERNAL_SHARED_INGRESS),)
+ifneq ($(INTERNAL_SHARED_INGRESS),true)
+$(error INTERNAL_SHARED_INGRESS must be true or empty)
+endif
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)

@@ -17,6 +17,8 @@ catch-all is PathPrefix "/" (all services, including the private API). Connect s
 Exact and all gRPC rules use request:0s (same rationale as the external route).
 */}}
 {{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- $mode := include "fulfillment-gatewayapi.internalMode" . }}
+{{- $shared := eq $mode "shared" }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -24,9 +26,19 @@ metadata:
   name: fulfillment-internal
 spec:
   parentRefs:
+  {{- if $shared }}
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: internal
+  {{- else }}
+  {{/* OSAC-8612: the internal hostname attaches to the private Gateway
+       only; the public Gateway has no matching listener, so it cannot
+       serve it. The Service-name hostnames below stay on the public
+       Gateway for the in-cluster bridge path. */}}
+  - name: {{ include "fulfillment-internal-gateway.name" . }}
+    namespace: {{ include "fulfillment-internal-gateway.namespace" . }}
+    sectionName: internal
+  {{- end }}
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: int-svc

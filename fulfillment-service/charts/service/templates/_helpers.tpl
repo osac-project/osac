@@ -187,3 +187,49 @@ also be unique per release).
 {{- define "fulfillment-api.gatewaySecretName" -}}
 {{- printf "fulfillment-api-tls-%s" .Release.Namespace -}}
 {{- end -}}
+
+{{/*
+OSAC-8612: exposure mode for the internal hostname in gatewayapi mode.
+
+Returns "shared" when ingress.gatewayapi.internalSharedIngress is true: the
+pre-OSAC-8612 behavior, the internal hostname stays on the public Gateway.
+Meant for single-network labs/CI only.
+
+Otherwise validates fail-closed and returns "split": the internal hostname
+is served only by the dedicated private Gateway, which requires
+ingress.gatewayapi.internalGateway.gatewayClassName — a class backed by a
+provider-network-only load balancer. Rendering fails without one instead of
+silently serving the internal hostname from the public Gateway.
+Invoked only from templates already gated on driver=gatewayapi.
+*/}}
+{{- define "fulfillment-gatewayapi.internalMode" -}}
+{{- if not .Values.ingress.gatewayapi.internalSharedIngress -}}
+{{- $class := required "ingress.gatewayapi.internalGateway.gatewayClassName is required when ingress.driver=gatewayapi: the internal hostname must be served by a private Gateway backed by a provider-network-only load balancer, never the public one (single-network labs may set ingress.gatewayapi.internalSharedIngress=true instead; see the README)" .Values.ingress.gatewayapi.internalGateway.gatewayClassName -}}
+{{- if eq $class .Values.ingress.gatewayapi.gatewayClassName -}}
+{{- fail "ingress.gatewayapi.internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName: a private Gateway on the public class would be reachable from outside the provider network" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.ingress.gatewayapi.internalSharedIngress -}}
+shared
+{{- else -}}
+split
+{{- end -}}
+{{- end -}}
+
+{{/*
+Identity of the dedicated private Gateway (split mode). Defaults keep the
+release namespace in the name so two gatewayapi releases cannot fight over
+the same object, mirroring fulfillment-api.gatewayName.
+*/}}
+{{- define "fulfillment-internal-gateway.name" -}}
+{{- .Values.ingress.gatewayapi.internalGateway.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- end -}}
+
+{{/*
+Namespace of the private Gateway. Defaults to the shared gatewayNamespace so
+both Gateways can reference the same frontend TLS Secret; any other value
+renders a second Certificate copy in that namespace.
+*/}}
+{{- define "fulfillment-internal-gateway.namespace" -}}
+{{- .Values.ingress.gatewayapi.internalGateway.namespace | default .Values.ingress.gatewayapi.gatewayNamespace -}}
+{{- end -}}

@@ -88,12 +88,23 @@ certificates must be generated with the correct host names.
 
 The recommended deployment uses two networks. The external network is intended for regular users and
 only gives access to the public API via `externalHostname`. The internal network gives access to
-both the public and private APIs via `internalHostname`. The internal network should be restricted
-so that only the administrators of the system can access it. In a typical environment this would be
-a network confined to the physical infrastructure of the cloud provider, while the external network
-would be publicly reachable. Restricting access to the internal network is not strictly required
-because the private API is protected by authentication and authorization, but it is good practice to
-add network-level isolation as an additional layer of defense.
+both the public and private APIs via `internalHostname` and should be confined to the physical
+infrastructure of the cloud provider. The private API is protected by authentication and
+authorization, but network-level isolation of `internalHostname` is an additional layer of defense
+the chart enforces in Gateway API mode (see below).
+
+**Note on internal API exposure (Gateway API driver):** with `ingress.driver: gatewayapi`, the
+internal hostname is served exclusively by a dedicated private Gateway attached to
+`ingress.gatewayapi.internalGateway.gatewayClassName` — a GatewayClass whose load balancer is
+reachable only from the provider network (a provider-side prerequisite, e.g. MetalLB announcing on
+an internal interface or a cloud load balancer on a private subnet). Rendering fails when this
+class is not set (or when it equals the public class), so the internal hostname is never silently
+served from the public Gateway. `internalGateway.name` defaults to
+`osac-gateway-internal-<release-namespace>` and `internalGateway.namespace` defaults to the shared
+gateway namespace; a different namespace gets its own copy of the frontend certificate and requires
+a `ClusterIssuer`. Single-network environments (labs, CI, `kind`) may set
+`ingress.gatewayapi.internalSharedIngress: true` to serve the internal hostname from the shared
+public Gateway as before; never enable this in production.
 
 ### Example custom values
 

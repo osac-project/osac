@@ -7,7 +7,7 @@ This guide is for tenant users who can update clusters. Install the `osac` CLI. 
 ## Before you begin
 
 - Select a cluster with a ready control plane, ready workers, and observed current versions.
-- Review workload disruption safeguards before large node-pool changes. For example, a PodDisruptionBudget can prevent safe pod eviction until enough replicas are healthy. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
+- Review workload disruption safeguards before large node-pool changes. In-place node upgrades evict and relocate pods. A PodDisruptionBudget can block progress if the cluster has too few nodes to keep workloads available. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
 
 ## Choose a target version
 
@@ -181,7 +181,7 @@ The following reasons are common, representative examples, not an exhaustive dia
 | Reason | Examples | Remediation |
 |--------|----------|-------------|
 | Slow progress | Large release-image download, slow network transfer, or gradual workload eviction | Continue monitoring. Verify network and registry health. Contact the platform owner if progress remains slow. |
-| Workload disruption safeguards | A PodDisruptionBudget blocks safe eviction, or an unhealthy workload cannot move | Restore workload health. Ensure enough healthy replicas. Ask the workload owner to adjust disruption safeguards temporarily to enable eviction and unblock the upgrade. |
+| Workload disruption safeguards | A PodDisruptionBudget blocks eviction, or the cluster has too few nodes to keep workloads available during in-place node drains | Restore workload health. Add node capacity, or ask the workload owner to adjust disruption safeguards temporarily so nodes can drain and the upgrade can continue. |
 | Image or registry availability | The release image is missing, unreachable, or uses wrong credentials. The registry is unhealthy. | Ask the registry or platform owner to restore access, correct credentials, and verify that the image can be pulled. |
 | Infrastructure and capacity | Nodes are unhealthy, capacity is insufficient, storage or network dependencies are unhealthy, or OpenShift operators are unstable | Ask the infrastructure owner or SRE to restore health and capacity. |
 | Platform error | OSAC or OpenShift reports an error without an obvious tenant-side cause | Collect the cluster ID, target version, aggregate history, and affected component. Contact support or SRE. |

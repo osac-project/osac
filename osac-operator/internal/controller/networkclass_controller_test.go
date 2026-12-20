@@ -54,6 +54,10 @@ var _ = Describe("NetworkClass resolution", func() {
 		cm.Data["capabilities"] = "security_group_icmp"
 		return cm
 	}
+	withPhysicalNoop := func(cm *corev1.ConfigMap) *corev1.ConfigMap {
+		cm.Data["capabilities"] = "security_group_icmp,security_group_physical_noop"
+		return cm
+	}
 	newClassWithDefaults := func(k8sManager string, mutate func(*v1alpha1.NetworkClassDefaults)) *v1alpha1.NetworkClass {
 		nc := &v1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace,
@@ -119,6 +123,7 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(nc.Status.NetworkManagers).To(BeNil())
 		Expect(nc.Status.NetworkType).To(BeEmpty())
 		Expect(nc.Status.SecurityGroupICMP).To(BeNil())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(BeNil())
 	})
 
 	It("records security_group_icmp true when every manager declares it", func() {
@@ -149,6 +154,27 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
 		Expect(nc.Status.SecurityGroupICMP).NotTo(BeNil())
 		Expect(*nc.Status.SecurityGroupICMP).To(BeFalse())
+	})
+
+	It("records security_group_physical_noop true when the Fabric Manager declares it", func() {
+		Expect(k8sClient.Create(ctx, withPhysicalNoop(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass(""))
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(Equal(ptr.To(true)))
+	})
+
+	It("records security_group_physical_noop false when the Fabric Manager does not declare it", func() {
+		Expect(k8sClient.Create(ctx, withICMP(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass(""))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).NotTo(BeNil())
+		Expect(*nc.Status.SecurityGroupPhysicalNoop).To(BeFalse())
+	})
+
+	It("leaves security_group_physical_noop unset when resolution fails", func() {
+		Expect(k8sClient.Create(ctx, withPhysicalNoop(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass("cudn_evpn"))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeFalse())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(BeNil())
 	})
 
 	It("fails a NetworkClass whose default rules use icmp without the capability", func() {
@@ -268,6 +294,20 @@ var _ = Describe("NetworkClass feedback", func() {
 		nc.Status.SecurityGroupICMP = nil
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		Expect(remote.GetStatus().HasSecurityGroupIcmp()).To(BeFalse())
+
+		nc.Status.SecurityGroupPhysicalNoop = ptr.To(true)
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeTrue())
+		Expect(remote.GetStatus().GetSecurityGroupPhysicalNoop()).To(BeTrue())
+
+		nc.Status.SecurityGroupPhysicalNoop = ptr.To(false)
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeTrue())
+		Expect(remote.GetStatus().GetSecurityGroupPhysicalNoop()).To(BeFalse())
+
+		nc.Status.SecurityGroupPhysicalNoop = nil
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeFalse())
 	})
 })
 

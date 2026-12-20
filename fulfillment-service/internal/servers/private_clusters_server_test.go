@@ -1615,7 +1615,7 @@ var _ = Describe("Private clusters server", func() {
 					defer GinkgoRecover()
 					callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
-					callCtx = auth.ContextWithSubject(callCtx, &auth.Subject{User: "test-user"})
+					callCtx = jwtSubjectContext(callCtx, &auth.Subject{User: "test-user"})
 					tx, txErr := tm.Begin(callCtx)
 					if txErr != nil {
 						results <- ingressCreateResult{err: txErr}
@@ -1714,7 +1714,7 @@ var _ = Describe("Private clusters server", func() {
 			// consumed.
 			callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			callCtx = auth.ContextWithSubject(callCtx, &auth.Subject{User: "test-user"})
+			callCtx = jwtSubjectContext(callCtx, &auth.Subject{User: "test-user"})
 
 			retryTx, err := tm.Begin(callCtx)
 			Expect(err).ToNot(HaveOccurred())

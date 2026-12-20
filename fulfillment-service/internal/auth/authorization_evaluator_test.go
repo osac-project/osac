@@ -31,7 +31,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
-	_ "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	_ "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -168,10 +168,13 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err := evaluateAs(evaluator, ctx, identity, getSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision).To(Equal(&AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    identity.Username,
-				SubjectTenant:  SystemTenant,
-				SubjectTenants: []string{"*"},
+				Allowed:            true,
+				SubjectUser:        identity.Username,
+				SubjectTenant:      SystemTenant,
+				PlatformScoped:     true,
+				SubjectHomeTenant:  "tenant-a",
+				SubjectTenants:     []string{"*"},
+				ServiceAccountName: identity.Username,
 			}))
 		})
 
@@ -378,11 +381,35 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err = evaluateAs(evaluator, ctx, controller, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.ServiceAccountName).To(Equal(controller.Username))
+			Expect(decision.PlatformScoped).To(BeTrue())
+			Expect(decision.SubjectHomeTenant).To(Equal(SystemTenant))
 
 			client := &AuthContext{Username: "ordinary-user", Issuer: testRoleIssuer, TokenSubject: "ordinary", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
 			decision, err = evaluateAs(evaluator, ctx, client, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
+		})
+
+		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			// The administrator group does not change the verified CSI client identity.
+			identity := &AuthContext{
+				Username:        "service-account-osac-csi-driver",
+				AuthorizedParty: "osac-csi-driver",
+				AuthMethod:      "jwt",
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+				RealmAccess:     map[string]any{"roles": []any{"osac-csi-driver"}},
+			}
+			decision, err := evaluateAs(evaluator, ctx, identity, "/osac.private.v1.Volumes/Get")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
+			Expect(decision.SubjectTenant).To(Equal(SystemTenant))
+			Expect(decision.SubjectHomeTenant).To(Equal("tenant-a"))
+			Expect(decision.SubjectTenants).To(ContainElement("*"))
 		})
 
 		Context("With Kubernetes service account", func() {
@@ -562,6 +589,8 @@ var _ = Describe("Role authorization evaluator", func() {
 					SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
 						resolverCalls++
 						return &serviceaccounts.AuthorizationIdentity{
+							ID:       "d3c4e3db-95b8-481d-8b5c-963da477da12",
+							Name:     "automation",
 							ClientID: clientID,
 							Tenant:   tenant,
 							Roles:    testBoundRoles(roles),
@@ -588,6 +617,8 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.SubjectTenant).To(Equal("tenant-a"))
 				Expect(decision.SubjectTenants).To(ConsistOf("tenant-a"))
 				Expect(decision.ManagedServiceAccount).To(BeTrue())
+				Expect(decision.ServiceAccountName).To(Equal("automation"))
+				Expect(decision.ServiceAccountID).To(Equal("d3c4e3db-95b8-481d-8b5c-963da477da12"))
 
 				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Secrets/Get")
 				Expect(err).ToNot(HaveOccurred())
@@ -626,8 +657,8 @@ var _ = Describe("Role authorization evaluator", func() {
 				decision, err = evaluateAs(evaluator, ctx, authContext, "/osac.public.v1.Clusters/List")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(BeFalse())
-				// Eight authorization checks plus two system-CSI scope resolutions.
-				Expect(resolverCalls).To(Equal(10))
+				// Nine authentication resolutions and eight live authorization checks.
+				Expect(resolverCalls).To(Equal(17))
 
 				roles = []string{"osac-csi-driver", "tenant-automation"}
 				method := "/osac.public.v1.Clusters/List"
@@ -793,6 +824,35 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(subject.User).To(Equal("john.doe"))
 			Expect(subject.Tenants).To(Equal(collections.NewSet("tenant-a", "tenant-b")))
 		})
+
+		DescribeTable("Builds a subject that keeps the managed account resource identity",
+			func(ctx context.Context, tenant string, universal bool) {
+				const accountID = "d3c4e3db-95b8-481d-8b5c-963da477da12"
+				clientID := serviceaccounts.ClientID(tenant, accountID)
+				evaluator, err := newTestEvaluator().
+					SetManagedServiceAccountResolver(func(context.Context, string, string) (*serviceaccounts.AuthorizationIdentity, error) {
+						return &serviceaccounts.AuthorizationIdentity{
+							ID: accountID, Name: "automation", ClientID: clientID, Tenant: tenant,
+							Roles: testBoundRoles([]string{csiClientID}),
+						}, nil
+					}).Build()
+				Expect(err).NotTo(HaveOccurred())
+				subject, err := evaluator.ResolveSubject(ctx, &AuthContext{
+					AuthMethod: "jwt", Username: "machine-user",
+					ManagedServiceAccountCandidate: true, ManagedServiceAccountClaimsValid: true,
+					ManagedServiceAccountClientID: clientID, ManagedServiceAccountTenantClaim: tenant,
+				}, privatev1.Volumes_Get_FullMethodName)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(subject.User).To(Equal(clientID))
+				Expect(subject.Tenant).To(Equal(tenant))
+				Expect(subject.Tenants.Universal()).To(Equal(universal))
+				Expect(subject.ManagedServiceAccount).To(BeTrue())
+				Expect(subject.ServiceAccountName).To(Equal("automation"))
+				Expect(subject.ServiceAccountID).To(Equal(accountID))
+			},
+			Entry("tenant account cannot acquire CSI platform scope", "tenant-a", false),
+			Entry("system CSI account", SystemTenant, true),
+		)
 
 		It("Fails when SubjectUser is empty", func() {
 			subject, err := resolveSubject(nil)

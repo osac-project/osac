@@ -30,8 +30,15 @@ type Subject struct {
 	// User is the name of the user.
 	User string
 
-	// Tenant is the subject's home tenant. It is empty when the home tenant is unknown.
+	// Tenant is the subject's tenant for authorization.
 	Tenant string
+
+	// PlatformScoped reports whether platform scope replaced Tenant with the system tenant.
+	PlatformScoped bool
+
+	// HomeTenant is the subject's home tenant when PlatformScoped is true.
+	// An empty value then means the home tenant is unknown.
+	HomeTenant string
 
 	// Tenants is the set of tenants visible to the subject, before tenancy logic adds shared.
 	// It may be the universal set if all tenants are visible.
@@ -45,6 +52,13 @@ type Subject struct {
 
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
+
+	// ServiceAccountName is the account name when authentication identifies a JWT service account.
+	ServiceAccountName string
+
+	// ServiceAccountID is the resource ID when the subject is a Fulfillment-managed service
+	// account. It is empty for service accounts that aren't Fulfillment resources.
+	ServiceAccountID string
 }
 
 // SubjectResolver constructs a complete subject for an authenticated identity and RPC.
@@ -65,16 +79,18 @@ func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContex
 		(identity.AuthorizedParty == aapSecretReaderClientID || identity.ClientID == aapSecretReaderClientID):
 		platform = method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity)
 	case identity.ManagedServiceAccountCandidate:
-		// Only the managed system CSI account can have wider scope than its tenant.
-		// Account existence and all other RoleBindings are checked by authz.
-		if subject.ManagedServiceAccount && subject.Tenant == SystemTenant && e.serviceAccountResolver != nil {
+		// Resolve the resource identity for attribution. Authz still checks the
+		// live account and RoleBindings before permitting the request.
+		if e.serviceAccountResolver != nil {
 			account, err := e.serviceAccountResolver(ctx, subject.User, subject.Tenant)
 			if err != nil {
 				return nil, fmt.Errorf("resolve managed service-account scope: %w", err)
 			}
 			if account != nil && account.ClientID == subject.User && account.Tenant == subject.Tenant {
+				subject.ServiceAccountName = account.Name
+				subject.ServiceAccountID = account.ID
 				for _, binding := range account.Roles {
-					if binding.Name == "osac-csi-driver" &&
+					if account.Tenant == SystemTenant && binding.Name == csiClientID &&
 						binding.Key == (authz.RoleKey{ID: csiRoleID, Tenant: SystemTenant}) {
 						subject.Tenants = AllTenants
 						break
@@ -87,9 +103,15 @@ func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContex
 	case identity.AuthMethod == "jwt":
 		roles, _ := identity.RealmAccess["roles"].([]any)
 		platform = matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) ||
-			(matchesClient(identity, "osac-csi-driver") && slices.Contains(roles, any("osac-csi-driver")))
+			(matchesClient(identity, csiClientID) && slices.Contains(roles, any(csiClientID)))
 	}
 	if platform {
+		subject.PlatformScoped = true
+		subject.HomeTenant = subject.Tenant
+		if subject.HomeTenant == "" && identity.AuthMethod == "jwt" {
+			// Only verified deployment clients have a default home.
+			subject.HomeTenant = SystemTenant
+		}
 		subject.Tenant = SystemTenant
 		subject.Tenants = AllTenants
 	}
@@ -136,6 +158,9 @@ func resolveSubject(identity *AuthContext) (*Subject, error) {
 			subject.Tenant = tenants[0]
 		}
 		subject.Tenants = collections.NewSet(tenants...)
+		if matchesClient(identity, identity.AuthorizedParty) {
+			subject.ServiceAccountName = identity.Username
+		}
 	default:
 		return nil, fmt.Errorf("unsupported authentication method %q", identity.AuthMethod)
 	}

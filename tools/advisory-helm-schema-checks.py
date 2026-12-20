@@ -160,10 +160,15 @@ class Report:
 
 
 def run_command(
-    command: list[str], cwd: Path | None = None, timeout: int = 900, *, merge_stderr: bool = True
+    command: list[str],
+    cwd: Path | None = None,
+    timeout: int = 900,
+    *,
+    merge_stderr: bool = True,
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        command, cwd=cwd, text=True, stdout=subprocess.PIPE,
+        command, cwd=cwd, input=stdin, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, timeout=timeout, check=False,
     )
 
@@ -236,13 +241,14 @@ def parse_json_output(output: str, tool_name: str) -> dict[str, Any]:
 
 def run_kubeconform(
     binary: Path,
-    manifests: Path,
+    manifests: Path | str,
     schema: str,
     version: str,
     cache: Path,
     handoff_gvks: tuple[str, ...] = (),
     fallback_schemas: tuple[str, ...] = (),
 ) -> tuple[int, dict[str, Any], str]:
+    """Validate rendered files from a path or fixture YAML from standard input."""
     cache.mkdir(parents=True, exist_ok=True)
     command = [
         str(binary),
@@ -263,8 +269,10 @@ def run_kubeconform(
     command.extend(["-cache", str(cache)])
     if handoff_gvks:
         command.extend(["-skip", ",".join(handoff_gvks)])
-    command.append(str(manifests))
-    process = run_command(command, timeout=900)
+    if isinstance(manifests, Path):
+        command.append(str(manifests))
+    stdin = manifests if isinstance(manifests, str) else None
+    process = run_command(command, timeout=900, stdin=stdin)
     return process.returncode, parse_json_output(process.stdout, "Kubeconform"), process.stdout
 
 
@@ -466,8 +474,6 @@ spec:
     replicas: 1
   redis:
     replicas: 1
-  database:
-    database_secret: example-db-settings
   controller:
     disabled: false
   eda:
@@ -488,7 +494,10 @@ BAD_AAP_API_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
 BAD_AAP_REDIS_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
     "  redis:\n    replicas: 1", '  redis:\n    replicas: "1"'
 )
-BAD_AAP_DATABASE_SECRET = ANSIBLE_AUTOMATION_PLATFORM.replace(
+AAP_DATABASE_REFERENCE = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "  controller:\n", "  database:\n    database_secret: example-db-settings\n  controller:\n"
+)
+BAD_AAP_DATABASE_REFERENCE = AAP_DATABASE_REFERENCE.replace(
     "database_secret: example-db-settings", "database_secret: {name: example-db-settings}"
 )
 PARTIAL_SCHEMA_AAP_RESOURCES = ANSIBLE_AUTOMATION_PLATFORM.replace(
@@ -499,7 +508,6 @@ PARTIAL_SCHEMA_AAP_RESOURCES = ANSIBLE_AUTOMATION_PLATFORM.replace(
 def check_schema_fixture(
     name: str,
     binary: Path,
-    fixture_root: Path,
     clean_content: str,
     bad_content: str,
     schema: str,
@@ -510,13 +518,12 @@ def check_schema_fixture(
 ) -> bool:
     started = time.monotonic()
     try:
-        clean = write_fixture(fixture_root / "clean", "manifest.yaml", "---\n# Empty document\n---\n" + clean_content)
-        bad = write_fixture(fixture_root / "bad", "manifest.yaml", bad_content)
+        clean_stream = "---\n# Empty document\n---\n" + clean_content
         clean_rc, clean_data, clean_output = run_kubeconform(
-            binary, clean.parent, schema, version, cache, fallback_schemas=fallback_schemas
+            binary, clean_stream, schema, version, cache, fallback_schemas=fallback_schemas
         )
         bad_rc, bad_data, bad_output = run_kubeconform(
-            binary, bad.parent, schema, version, cache, fallback_schemas=fallback_schemas
+            binary, bad_content, schema, version, cache, fallback_schemas=fallback_schemas
         )
         print_output(f"{name} clean fixture", clean_output)
         print_output(f"{name} known-bad fixture", bad_output)
@@ -790,7 +797,7 @@ def run_fixtures(
         ("AnsibleAutomationPlatform", ANSIBLE_AUTOMATION_PLATFORM, BAD_ANSIBLE_AUTOMATION_PLATFORM),
         ("AnsibleAutomationPlatform API replicas", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_API_REPLICAS),
         ("AnsibleAutomationPlatform Redis replicas", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_REDIS_REPLICAS),
-        ("AnsibleAutomationPlatform database secret", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_DATABASE_SECRET),
+        ("AnsibleAutomationPlatform database secret", AAP_DATABASE_REFERENCE, BAD_AAP_DATABASE_REFERENCE),
     )
     openshift_cases = (
         ("OpenShift", ROUTE, BAD_ROUTE),
@@ -810,7 +817,7 @@ def run_fixtures(
             label = f"Kubeconform {name}"
             if available:
                 statuses[name] = check_schema_fixture(
-                    label, kubeconform, fixture_root / name, clean, bad, KUBERNETES_SCHEMA, "1.30.0", cache, report,
+                    label, kubeconform, clean, bad, KUBERNETES_SCHEMA, "1.30.0", cache, report,
                 )
             else:
                 statuses[name] = False
@@ -826,7 +833,7 @@ def run_fixtures(
         label = f"Kubeconform {name}"
         if openshift_schema:
             statuses[name] = check_schema_fixture(
-                label, kubeconform, fixture_root / name, clean, bad,
+                label, kubeconform, clean, bad,
                 openshift_schema_template(openshift_schema), "4.17.0", cache, report,
                 fallback_schemas=(OPENSHIFT_KUBERNETES_FALLBACK_SCHEMA,),
             )

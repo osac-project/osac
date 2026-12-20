@@ -31,6 +31,13 @@
     # the hub (vmaas), a ClusterOrder is a guest cluster (caas). Any other kind is
     # rejected by the pre_tasks assert below; an unmapped kind also fails the lookup.
     _storage_provisioning_target: "{{ {'ClusterOrder': 'caas', 'Tenant': 'vmaas'}[osac_job_vars.resource.kind] }}"
+    # The tiers to provision. Narrowed when the VAST NFS install fails.
+    _storage_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+    _vast_nfs_tier_names: >-
+      {{ osac_job_vars.storage_tier_definitions
+         | selectattr('provider', 'defined') | selectattr('provider', 'equalto', 'vast')
+         | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'nfs')
+         | map(attribute='name') | list }}
   pre_tasks:
     - name: Show resource metadata
       tags: [always]
@@ -123,8 +130,8 @@
 
   tasks:
     # Tenant storage uses the selected VMaaS target resolved above. ClusterOrder
-    # storage is the CaaS guest-cluster path: it runs no CSI driver install here and
-    # gets its StorageClasses from the provider role the caas target resolves to.
+    # storage is the CaaS guest-cluster path: the CSI install job puts the OSAC CSI
+    # driver on the guest, and this job adds what its VAST NFS tiers need (below).
     - name: Ensure provider-native CSI drivers on the selected VMaaS cluster
       tags: [provider_csi_driver_install]
       when: osac_job_vars.resource.kind == 'Tenant'
@@ -177,18 +184,40 @@
           vars:
             csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
 
+    # A failure here must not stop the cluster's other tiers: they are provisioned
+    # below without the VAST NFS tiers, and the job fails at the end.
+    - name: Add the VAST NFS controller and node plugin for a guest cluster
+      when:
+        - osac_job_vars.resource.kind == 'ClusterOrder'
+        - _vast_nfs_tier_names | length > 0
+      block:
+        - name: Install the VAST NFS components
+          ansible.builtin.include_role:
+            name: osac.service.cluster_csi_install
+            tasks_from: vast_nfs.yaml
+          vars:
+            cluster_csi_install_guest_kubeconfig: "{{ _storage_target_kubeconfig }}"
+      rescue:
+        - name: Leave the VAST NFS tiers out after a failed install
+          ansible.builtin.set_fact:
+            _vast_nfs_install_error: "{{ ansible_failed_result.msg | default('unknown error', true) }}"
+            _storage_tiers: >-
+              {{ osac_job_vars.storage_tier_definitions
+                 | rejectattr('name', 'in', _vast_nfs_tier_names) | list }}
+
     # Keep the provider dispatch even when the CSI role created the LVMS class:
     # it provisions network classes and publishes the common class-name output.
     # The LVMS ensure task checks the tenant-managed class name and creates only
     # missing classes, so it leaves the CSI provisioner intact for an opted-in tier.
     - name: Provision StorageClasses for all configured tiers
+      when: _storage_tiers | length > 0
       block:
         - name: Create StorageClasses on target cluster
           ansible.builtin.include_role:
             name: osac.service.storage_provider
           vars:
             storage_provider_action: ensure_storage_class
-            storage_provider_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+            storage_provider_tiers: "{{ _storage_tiers }}"
             storage_provider_backend_connections: "{{ osac_job_vars.storage_backend_connections | default({}) }}"
             storage_provider_block_encryption_passphrase: "{{ osac_job_vars.resource.spec.blockEncryptionPassphrase | default('') }}"
             storage_provider_target_kubeconfig: "{{ _storage_target_kubeconfig | default(omit) }}"
@@ -206,9 +235,16 @@
             name: osac.service.storage_provider
           vars:
             storage_provider_action: ensure_storage_class
-            storage_provider_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
+            storage_provider_tiers: "{{ _storage_tiers }}"
             storage_provider_backend_connections: "{{ osac_job_vars.storage_backend_connections | default({}) }}"
             storage_provider_block_encryption_passphrase: "{{ osac_job_vars.resource.spec.blockEncryptionPassphrase | default('') }}"
             storage_provider_target_kubeconfig: "{{ _storage_target_kubeconfig | default(omit) }}"
             storage_provider_target_kubeconfig_insecure: "{{ _storage_target_kubeconfig_insecure | default(false) }}"
             storage_provider_provisioning_target: "{{ _storage_provisioning_target }}"
+
+    - name: Fail when the VAST NFS components were not installed
+      when: _vast_nfs_install_error is defined
+      ansible.builtin.fail:
+        msg: >-
+          The VAST NFS components could not be installed, so these tiers have no
+          StorageClass: {{ _vast_nfs_tier_names | join(', ') }}. {{ _vast_nfs_install_error }}

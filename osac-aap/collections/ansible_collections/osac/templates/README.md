@@ -247,7 +247,10 @@ template role with the filtered tier subset.
    - `tasks/ensure_storage_class.yaml` — K8s StorageClass provisioning per tier.
      Must set `storage_provider_storage_class_names` (list of SC entries, one per tier).
      Must apply `osac.openshift.io/tenant`, `osac.openshift.io/storage-tier`, and
-     `osac.openshift.io/storage-provider` labels.
+     `osac.openshift.io/storage-provider` labels. Exception: `osac_csi_storage`
+     StorageClasses on CaaS guest clusters carry only the
+     `osac.openshift.io/managed-by: osac-csi-driver` label and the `osac.tier`
+     parameter (see the OSAC CSI provider specifics below).
    - `tasks/teardown_cluster_storage.yaml` — remove cluster-side K8s resources
      (StorageClasses, VolumeSnapshotClasses, CSI Secrets/configs).
    - `tasks/teardown_backend.yaml` — remove or release backend resources and hub
@@ -508,8 +511,17 @@ tier:
 The `storage_provider` dispatcher fails once after every provider backend pair was handled.
 The message names the refused tiers, and `osac_storage_provider_failures` gets one entry per
 reason with its tiers and backend IDs.
-`teardown_cluster_storage` deletes only the tenant's StorageClasses. Installing the
-driver is a separate entry point, `tasks_from: install_driver`, with
+Each StorageClass carries only the label `osac.openshift.io/managed-by: osac-csi-driver`
+and only the parameter `osac.tier: <tier>`. The guest cluster belongs to one tenant,
+so the CSI controller serving it must be started with `--tenant` (the `hubController`
+mode that `osac.service.cluster_csi_install` installs). A controller without
+`--tenant` refuses to create volumes from these classes rather than guess a tenant.
+`ensure_storage_class` leaves an existing StorageClass of the same name untouched and
+logs that it skipped it, so classes created with the older label and parameter set
+keep working without a patch to their immutable parameters.
+`teardown_cluster_storage` deletes every StorageClass on the guest cluster labeled
+`osac.openshift.io/managed-by=osac-csi-driver` and leaves other StorageClasses alone.
+Installing the driver is a separate entry point, `tasks_from: install_driver`, with
 `uninstall_driver` as its counterpart; the StorageClass actions do not call either.
 Callers map `osac_job_vars.fulfillment_endpoint` and
 `osac_job_vars.fulfillment_issuer_url` to the top-level vars `fulfillment_endpoint`
@@ -525,8 +537,10 @@ role variables: `driverName` (`osac_csi_driver_name`), `namespace`
 `controller.fulfillment.tls.insecureSkipVerify`
 (`osac_csi_driver_fulfillment_tls_insecure`). Extra values that change one of them
 fail the render with a message naming the key path, not the value.
-Nothing calls `install_driver` yet; a separate per-cluster install job will, see
-[OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841). `uninstall_driver` has
+The per-cluster install job (`osac.service.cluster_csi_install`, enabled with the
+operator's `OSAC_CSI_INSTALL_ENABLED`) calls `install_driver` with `mode: guestNode`
+for the guest node release; it installs the controller on the hub in `hubController`
+mode with the tenant set. `uninstall_driver` has
 no caller, and none is needed today: fulfillment-service refuses to delete a tenant
 while it still has clusters (`rejectDeleteWhileResourcesExist` in
 `fulfillment-service/internal/servers/private_tenants_server.go`), and deleting a

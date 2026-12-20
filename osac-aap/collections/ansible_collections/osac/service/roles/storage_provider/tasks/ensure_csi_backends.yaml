@@ -100,7 +100,7 @@
             + (['trident'] if ('trident' in _this_tenant_vendors
                                or 'trident-csi-controller' in _existing_controller_names) else [])
             + (['pure'] if ('pure' in _this_tenant_vendors
-                            or 'pure-csi-controller' in _existing_controller_names) else [])
+                            or (_existing_controller_names | select('match', 'pure-csi-') | list | length > 0)) else [])
           }}
 
     # A caller with no protocol request is tenant onboarding: a VAST tenant brings
@@ -152,6 +152,10 @@
               'trident': {'enabled': 'trident' in _csi_backends_enabled_vendors},
               'pure': {'enabled': 'pure' in _csi_backends_enabled_vendors}} }}
 
+    # Pure is absent on purpose: the chart renders only its ClusterRole, and the
+    # tenant's own pure-csi-<hash> Deployment is created and waited for in
+    # pure_storage/tasks/setup.yaml. Listing a shared pure-csi-controller here
+    # would wait for a Deployment the release never creates.
     - name: List the controller Deployments the release runs
       ansible.builtin.set_fact:
         _csi_backends_controller_deployments: >-
@@ -161,7 +165,6 @@
             + (['vast-csi-controller-nfs']
                if ('vast' in _csi_backends_enabled_vendors and 'nfs' in _csi_backends_vast_protocols) else [])
             + (['trident-csi-controller'] if 'trident' in _csi_backends_enabled_vendors else [])
-            + (['pure-csi-controller'] if 'pure' in _csi_backends_enabled_vendors else [])
           }}
 
     - name: Ensure csi-backends namespace exists with privileged Pod Security labels

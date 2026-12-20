@@ -6,7 +6,7 @@
 # Contract under test: on a guest cluster the role only creates and deletes
 # per-tier StorageClasses. It requires the CSI driver to be registered already
 # (a CSIDriver object), it never creates the driver namespace or any Secret in it,
-# and teardown leaves the driver namespace, its contents and other tenants'
+# and teardown leaves the driver namespace, its contents and unmanaged
 # StorageClasses alone.
 #
 # The "guest" cluster is this same Kind cluster, reached through a kubeconfig path
@@ -105,7 +105,7 @@
         - osac-test-osac-csi-sc-nfssilver
         - osac-test-osac-csi-sc-blkgold
 
-    - name: Delete the other tenant's StorageClasses
+    - name: Delete the unmanaged StorageClasses
       kubernetes.core.k8s:
         kubeconfig: "{{ _remote_kubeconfig }}"
         state: absent
@@ -114,8 +114,8 @@
         name: "{{ item }}"
         wait: true
       loop:
-        - osac-test-other-tenant-gold
-        - osac-test-other-tenant-silver
+        - test-unmanaged-sc-gold
+        - test-unmanaged-sc-silver
 
 # ── Play 2: driver not registered ──
 - name: "OSAC CSI StorageClass - Driver not registered"
@@ -235,13 +235,13 @@
           New Secrets appeared: {{ _secret_names_unreg_after | difference(_secret_names_unreg_before) }}
         success_msg: "No tenant-labelled or tenant-namespace Secret was created"
 
-    - name: Read the tenant StorageClasses
+    - name: Read the OSAC CSI StorageClasses
       kubernetes.core.k8s_info:
         kubeconfig: "{{ _remote_kubeconfig }}"
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant={{ tenant_name }}"
+          - "osac.openshift.io/managed-by=osac-csi-driver"
       register: _sc_unregistered
 
     - name: Read the driver namespace
@@ -366,13 +366,13 @@
           New Secrets appeared: {{ _secret_names_reg_after | difference(_secret_names_reg_before) }}
         success_msg: "No tenant-labelled or tenant-namespace Secret was created"
 
-    - name: Read the tenant StorageClasses
+    - name: Read the OSAC CSI StorageClasses
       kubernetes.core.k8s_info:
         kubeconfig: "{{ _remote_kubeconfig }}"
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant={{ tenant_name }}"
+          - "osac.openshift.io/managed-by=osac-csi-driver"
       register: _sc_registered
 
     - name: Read the driver namespace
@@ -399,14 +399,11 @@
           - _sc_by_tier | length == 2
           - _sc_by_tier.keys() | sort | list == ['gold', 'silver']
           - _sc_by_tier[item].metadata.name == 'osac-test-osac-csi-sc-' ~ item
+          - "_sc_by_tier[item].metadata.labels == {'osac.openshift.io/managed-by': 'osac-csi-driver'}"
           - _sc_by_tier[item].provisioner == 'csi.sc-test.osac.openshift.io'
-          - _sc_by_tier[item].parameters.tier == item
-          - _sc_by_tier[item].parameters.tenant == 'test-osac-csi-sc'
+          - "_sc_by_tier[item].parameters == {'osac.tier': item}"
           - _sc_by_tier[item].allowVolumeExpansion is defined
           - _sc_by_tier[item].allowVolumeExpansion is sameas false
-          - >-
-            _sc_by_tier[item].parameters.keys()
-            | select('match', '^csi\.storage\.k8s\.io/') | list | length == 0
           - >-
             ('osac-test-osac-csi-sc-' ~ item) in
             (storage_provider_storage_class_names | map(attribute='name') | list)
@@ -417,7 +414,11 @@
         - silver
       vars:
         _sc_by_tier: >-
-          {{ dict(_sc_registered.resources | map(attribute='parameters.tier') | zip(_sc_registered.resources)) }}
+          {% set by_tier = {} -%}
+          {% for r in _sc_registered.resources -%}
+          {% set _ = by_tier.update({r.parameters['osac.tier']: r}) -%}
+          {% endfor -%}
+          {{ by_tier }}
 
     - name: Assert the accumulated StorageClass names cover both providers
       ansible.builtin.assert:
@@ -452,7 +453,7 @@
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant={{ tenant_name }}"
+          - "osac.openshift.io/managed-by=osac-csi-driver"
       register: _sc_before
 
     - name: Run ensure_storage_class a second time
@@ -472,7 +473,7 @@
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant={{ tenant_name }}"
+          - "osac.openshift.io/managed-by=osac-csi-driver"
       register: _sc_after
 
     - name: Assert neither StorageClass was recreated
@@ -498,8 +499,8 @@
           {% endfor -%}
           {{ ns.v }}
 
-# ── Play 5: teardown leaves the install and other tenants alone ──
-- name: "OSAC CSI StorageClass - Teardown leaves the install and other tenants alone"
+# ── Play 5: teardown leaves the install and unmanaged StorageClasses alone ──
+- name: "OSAC CSI StorageClass - Teardown leaves the install and unmanaged StorageClasses alone"
   hosts: localhost
   gather_facts: false
   vars: *csi_sc_vars
@@ -543,7 +544,7 @@
             fixture: placeholder
       no_log: true
 
-    - name: Create another tenant's StorageClasses for the same driver (one per tier)
+    - name: Create an unmanaged StorageClass for the same driver
       kubernetes.core.k8s:
         kubeconfig: "{{ _remote_kubeconfig }}"
         state: present
@@ -551,10 +552,9 @@
           apiVersion: storage.k8s.io/v1
           kind: StorageClass
           metadata:
-            name: "osac-test-other-tenant-{{ item }}"
+            name: "test-unmanaged-sc-{{ item }}"
             labels:
-              osac.openshift.io/managed-by: osac-csi-driver
-              osac.openshift.io/tenant: test-other-tenant
+              example.com/owner: user
           provisioner: csi.sc-test.osac.openshift.io
       loop:
         - gold
@@ -571,23 +571,23 @@
         storage_provider_target_kubeconfig: "{{ _remote_kubeconfig }}"
         storage_provider_target_kubeconfig_insecure: false
 
-    - name: Read the tenant StorageClasses
+    - name: Read the OSAC CSI StorageClasses
       kubernetes.core.k8s_info:
         kubeconfig: "{{ _remote_kubeconfig }}"
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant={{ tenant_name }}"
+          - "osac.openshift.io/managed-by=osac-csi-driver"
       register: _sc_torn_down
 
-    - name: Read the other tenant's StorageClasses
+    - name: Read the unmanaged StorageClasses
       kubernetes.core.k8s_info:
         kubeconfig: "{{ _remote_kubeconfig }}"
         api_version: storage.k8s.io/v1
         kind: StorageClass
         label_selectors:
-          - "osac.openshift.io/tenant=test-other-tenant"
-      register: _sc_other_tenant
+          - "example.com/owner=user"
+      register: _sc_unmanaged
 
     - name: Read the CSIDriver
       kubernetes.core.k8s_info:
@@ -624,17 +624,17 @@
       register: _secret_after_teardown
       no_log: true
 
-    - name: Assert teardown removed only this tenant's StorageClasses
+    - name: Assert teardown removed only OSAC-managed StorageClasses
       ansible.builtin.assert:
         that:
           - _sc_torn_down.resources | length == 0
           - >-
-            _sc_other_tenant.resources | map(attribute='metadata.name') | sort | list
-            == ['osac-test-other-tenant-gold', 'osac-test-other-tenant-silver']
+            _sc_unmanaged.resources | map(attribute='metadata.name') | sort | list
+            == ['test-unmanaged-sc-gold', 'test-unmanaged-sc-silver']
         fail_msg: >-
-          teardown_cluster_storage must delete this tenant's StorageClasses (gold and
-          silver) and leave other tenants' StorageClasses alone.
-        success_msg: "Only this tenant's StorageClasses were deleted"
+          teardown_cluster_storage must delete OSAC-managed StorageClasses (gold and
+          silver) and leave unmanaged StorageClasses alone.
+        success_msg: "Only OSAC-managed StorageClasses were deleted"
 
     - name: Assert teardown left the driver namespace and its contents alone
       ansible.builtin.assert:
@@ -843,7 +843,7 @@
         name: osac-csi-sc-test
         wait: true
 
-    - name: Delete the other tenant's StorageClasses
+    - name: Delete the unmanaged StorageClasses
       kubernetes.core.k8s:
         kubeconfig: "{{ _remote_kubeconfig }}"
         state: absent
@@ -852,8 +852,8 @@
         name: "{{ item }}"
         wait: true
       loop:
-        - osac-test-other-tenant-gold
-        - osac-test-other-tenant-silver
+        - test-unmanaged-sc-gold
+        - test-unmanaged-sc-silver
 
     - name: Delete any leftover tenant StorageClasses
       kubernetes.core.k8s:

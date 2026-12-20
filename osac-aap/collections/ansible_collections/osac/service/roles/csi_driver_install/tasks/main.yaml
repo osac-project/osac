@@ -58,7 +58,9 @@
     namespace: "{{ csi_driver_install_backends_namespace }}"
   when: csi_driver_install_enabled | default(false) | bool
   register: _csi_driver_install_vendor_service_info
-  loop: "{{ _csi_driver_install_dispatched_vendors }}"
+  # A vendor with no umbrella-owned controller Service has nothing to dial, so
+  # there is nothing to wait for; its fixed route is applied below.
+  loop: "{{ _csi_driver_install_dispatched_vendors | difference(csi_driver_install_vendors_without_shared_controller) }}"
   loop_control:
     label: "{{ item }}-csi-controller"
 
@@ -80,6 +82,20 @@
       {% set _map = {} -%}
       {% for _result in _csi_driver_install_vendor_service_info.results -%}
       {% set _ = _map.update({_result.item: _result.resources[0].spec.ports[0].port}) -%}
+      {% endfor -%}
+      {{ _map }}
+  when: csi_driver_install_enabled | default(false) | bool
+
+- name: Build this dispatch's expected controller routes (a fixed route wins over a live Service port)
+  ansible.builtin.set_fact:
+    _csi_driver_install_expected_controller_sockets: >-
+      {% set _map = {} -%}
+      {% for _provider in _csi_driver_install_dispatched_vendors -%}
+      {% set _fixed = csi_driver_install_vendor_controller_routes[_provider] | default('', true) -%}
+      {% set _ = _map.update({_provider: _fixed if (_fixed | length > 0) else
+          (csi_driver_install_provider_vendor_names[_provider] ~ '-csi-controller.' ~
+           csi_driver_install_backends_namespace ~ '.svc.cluster.local:' ~
+           (_csi_driver_install_vendor_service_ports[_provider] | string))}) -%}
       {% endfor -%}
       {{ _map }}
   when: csi_driver_install_enabled | default(false) | bool
@@ -157,8 +173,7 @@
           {% set _ns.ok = ((_s.get('chart') or '') == 'csi-driver-' ~ csi_driver_install_chart_version) -%}
           {% for _provider in _csi_driver_install_dispatched_vendors -%}
           {% set _vendor = csi_driver_install_provider_vendor_names[_provider] -%}
-          {% if _ctrl.get(_provider) != (_vendor ~ '-csi-controller.'
-             ~ csi_driver_install_backends_namespace ~ '.svc.cluster.local:' ~ (_csi_driver_install_vendor_service_ports[_provider] | string))
+          {% if _ctrl.get(_provider) != _csi_driver_install_expected_controller_sockets[_provider]
              or _node.get(_provider) != (csi_driver_install_vendor_node_socket_paths[_provider] ~ '/csi.sock')
              or not ((_vendors.get(_vendor) or {}).get('enabled', false)) -%}
           {% set _ns.ok = false -%}
@@ -314,8 +329,7 @@
         _csi_driver_install_controller_socket_map: >-
           {{
             _csi_driver_install_controller_socket_map | combine({
-              item: csi_driver_install_provider_vendor_names[item] ~ '-csi-controller.' ~ csi_driver_install_backends_namespace ~
-                '.svc.cluster.local:' ~ (_csi_driver_install_vendor_service_ports[item] | string)
+              item: _csi_driver_install_expected_controller_sockets[item]
             })
           }}
         _csi_driver_install_node_socket_map: >-

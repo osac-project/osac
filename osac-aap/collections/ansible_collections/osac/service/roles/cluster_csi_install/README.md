@@ -24,6 +24,17 @@ vendor node plugins to the `osac-csi-node` release from the tenant's tiers. A
 rerun of this job keeps the release's `vendors` values, so it does not remove
 those plugins.
 
+## VAST NFS (`tasks_from: vast_nfs.yaml`)
+
+The cluster storage job (`playbook_osac_create_tenant_cluster_storage.yml`)
+includes this for a ClusterOrder with a VAST NFS tier, before it creates
+StorageClasses. It enables the VAST NFS controller in the hub `osac-csi-backends`
+release, unless that controller already runs, and adds the VAST NFS node plugin
+to the guest's `osac-csi-node` release. Both use the chart version below. It does
+nothing when the guest has no `osac-csi-node` release. If it fails, the job
+provisions the cluster's other tiers, leaves the VAST NFS tiers without a
+StorageClass, and fails.
+
 ## Inputs
 
 - `osac_job_vars.resource`: the ClusterOrder. It needs the

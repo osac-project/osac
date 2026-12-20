@@ -136,28 +136,21 @@ support.
 
 ### Pure Storage
 
-Pure requires its CRDs (`PureVolume`, `PureSnapshot`, `StorageNodeInitiator`)
-and a JSON config secret with FlashArray endpoints and API tokens:
-
-```bash
-kubectl -n osac-csi-backends create secret generic px-pure-secret \
-  --from-literal=pure.json='{
-    "FlashArrays": [
-      {"MgmtEndPoint": "<fa-mgmt-ip>", "APIToken": "<api-token>"}
-    ],
-    "FlashBlades": []
-  }'
-```
+Pure runs **one controller per tenant**, so this chart deploys no Pure
+workload. During tenant onboarding, AAP's `pure_storage` role renders a
+`pure-csi-<tenant-hash>` Deployment and Service, a `px-pure-secret-<hash>`
+carrying that tenant's Realm credential, a Secret-scoped Role/RoleBinding and a
+per-tenant ClusterRoleBinding in `osac-csi-backends`, then records the
+controller endpoint in the tenant's hub Secret. This chart owns only the
+cluster-scoped `<release>-pure` ClusterRole those controllers bind to (the
+release name is `osac-csi-backends`, so the ClusterRole is
+`osac-csi-backends-pure`), and the tenant's own CRDs are installed separately.
 
 Values:
 
 ```yaml
 pure:
   enabled: true
-  config:
-    credentialsSecret: px-pure-secret
-    clusterUuid: "<unique-cluster-id>"
-    nodePluginNamespace: "<namespace-where-node-plugin-runs>"
 ```
 
 ## Provisioning volumes through a vendor controller

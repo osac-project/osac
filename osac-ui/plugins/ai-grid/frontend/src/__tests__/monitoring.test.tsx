@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import type { DashboardResource } from '@perses-dev/client';
+import type { QueryClient } from '@tanstack/react-query';
 import { vi } from 'vitest';
 import { RelayedError, ServiceError } from '../api/ConsoleService';
 import { HttpConsoleService } from '../api/HttpConsoleService';
@@ -9,26 +10,36 @@ import { MockConsoleService } from '../api/MockConsoleService';
 import { monitoringLinkFor, monitoringTabs } from '../api/monitoring';
 import { renderAt } from './render';
 // The routes load these pages lazily; loaded here, their import does not run inside a test's findBy.
-import '../pages/monitoring/MonitoringPage';
+import { MonitoringPage } from '../pages/monitoring/MonitoringPage';
 import { TestApp } from './TestApp';
 
 // Perses's charts don't render in jsdom; the page is tested up to the dashboard it hands over.
 // It also renders links as a dashboard's panels would.
 // Its button stands for a burst of relay 401s, from a dashboard whose panels all fail at once.
-vi.mock('../pages/monitoring/PersesDashboardView', async () => {
-  const { useConsoleSession } = await import('../context/useConsoleSession');
-  const RelayUnauthorized = () => {
-    const { checkSession } = useConsoleSession();
+vi.mock('../pages/monitoring/PersesDashboardView', () => {
+  const RelayUnauthorized = ({ queryClient }: { queryClient: QueryClient }) => {
     return (
-      <button type="button" onClick={() => [1, 2, 3].forEach(() => checkSession?.())}>
+      <button
+        type="button"
+        onClick={() =>
+          [1, 2, 3].forEach((panel) => {
+            void queryClient
+              .fetchQuery({
+                queryKey: ['panel', panel],
+                queryFn: () => Promise.reject(Object.assign(new Error('Unauthorized'), { status: 401 })),
+              })
+              .catch(() => undefined);
+          })
+        }
+      >
         panels answered 401
       </button>
     );
   };
   return {
-    default: ({ dashboard }: { dashboard: DashboardResource }) => (
+    default: ({ dashboard, queryClient }: { dashboard: DashboardResource; queryClient: QueryClient }) => (
       <div>
-        <RelayUnauthorized />
+        <RelayUnauthorized queryClient={queryClient} />
         <div data-testid="perses-dashboard">
           {dashboard.metadata.project}/{dashboard.metadata.name}
         </div>
@@ -61,6 +72,66 @@ const hub = [
   dashboard('ai-grid', 'acm-clusters-overview', 'ACM Clusters Overview'),
   dashboard('other', 'dashboard-1-fleet-admin', 'Someone else'),
 ];
+
+it('checks hub OAuth when the initial dashboard list has no hub token', async () => {
+  const service = withMonitoring('ai-grid', hub);
+  service.config.monitoring.hubOAuthEnabled = true;
+  service.listMonitoringDashboards = () => Promise.reject(new RelayedError(401, 'hub authentication is required'));
+  const checkHubAuth = vi.fn().mockResolvedValue(true);
+  render(
+    <MemoryRouter>
+      <MonitoringPage service={service} checkHubAuth={checkHubAuth} />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(checkHubAuth).toHaveBeenCalledTimes(1));
+});
+
+it('retries the dashboard list once when the hub grant is already available', async () => {
+  const service = withMonitoring('ai-grid', hub);
+  service.config.monitoring.hubOAuthEnabled = true;
+  const list = vi
+    .spyOn(service, 'listMonitoringDashboards')
+    .mockRejectedValueOnce(new RelayedError(401, 'hub authentication is required'));
+  const checkHubAuth = vi.fn().mockResolvedValue(false);
+  render(
+    <MemoryRouter>
+      <MonitoringPage service={service} checkHubAuth={checkHubAuth} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByTestId('perses-dashboard')).toHaveTextContent('ai-grid/dashboard-1-fleet-admin');
+  expect(checkHubAuth).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('shows the Perses error if the dashboard list still returns 401 after verifying the hub grant', async () => {
+  const service = withMonitoring('ai-grid', hub);
+  service.config.monitoring.hubOAuthEnabled = true;
+  const list = vi
+    .spyOn(service, 'listMonitoringDashboards')
+    .mockRejectedValue(new RelayedError(401, 'Perses refused the token'));
+  const checkHubAuth = vi.fn().mockResolvedValue(false);
+  render(
+    <MemoryRouter>
+      <MonitoringPage service={service} checkHubAuth={checkHubAuth} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Perses refused the token')).toBeVisible();
+  expect(checkHubAuth).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('shares one hub authentication check when several dashboard panels are rejected', async () => {
+  const service = withMonitoring('ai-grid', hub);
+  service.config.monitoring.hubOAuthEnabled = true;
+  const checkHubAuth = vi.fn(() => new Promise<boolean>(() => undefined));
+  render(
+    <MemoryRouter>
+      <MonitoringPage service={service} checkHubAuth={checkHubAuth} />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'panels answered 401' }));
+  await waitFor(() => expect(checkHubAuth).toHaveBeenCalledTimes(1));
+});
 
 it("shows the configured project's dashboard-*-admin dashboards as tabs, the first one open", async () => {
   renderAt('/monitoring', withMonitoring('ai-grid', hub));

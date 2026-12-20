@@ -17,8 +17,13 @@ For each tenant using an OSAC-managed backend, OSAC:
   `StorageBackendReady` signal).
 - Creates tenant-specific StorageClasses on the target cluster, labeled with
   the tenant's name (the `ClusterStorageReady` signal). See
-  [tenancy/dedicated.md](../tenancy/dedicated.md).
-- Tears down these resources when the tenant is deleted.
+  [tenancy/dedicated.md](../tenancy/dedicated.md). On a CaaS guest cluster,
+  classes for tiers served by the OSAC CSI driver carry
+  `osac.openshift.io/managed-by: osac-csi-driver` instead; see
+  [CaaS guest-cluster StorageClasses](../concepts/storageclass.md#caas-guest-cluster-storageclasses).
+- Tears down these resources when the tenant is deleted. On a CaaS guest
+  cluster, the StorageClasses are deleted when OSAC tears down that cluster's
+  storage.
 
 Provisioning runs through OSAC's automation provider integration; the
 operator dispatches the backend and tier definitions to provider roles.

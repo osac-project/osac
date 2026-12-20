@@ -1021,6 +1021,17 @@ func newVendorProvisionerRegistry(
 		registry["lvms"] = controller.NewLvmsVendorProvisioner(writer, reader)
 	}
 
+	if _, ok := endpoints["pure"]; ok {
+		// Pure FlashBlade uses per-tenant Portworx controllers.
+		// The configured endpoint value is only an enablement marker; actual
+		// endpoints are read from each tenant's hub Secret at provision time.
+		provisioner, err := controller.NewPureVendorProvisioner(reader, configNamespace)
+		if err != nil {
+			return registry, err
+		}
+		registry["pure"] = provisioner
+	}
+
 	vastEndpoints := vastVendorControllerEndpoints(endpoints)
 	if len(vastEndpoints) == 0 {
 		return registry, nil

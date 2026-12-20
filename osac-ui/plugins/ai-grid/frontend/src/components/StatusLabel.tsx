@@ -20,7 +20,7 @@ type Props = {
  * A status as PatternFly's status pattern shows it, the same on every page: a label in the status
  * colour with its icon, the word and colour from utilities/status. A status label is an outline label
  * with its reason in a tooltip, and opens nothing. It is clickable (filled, with onClick) where the
- * status interaction rules in frontend/AGENTS.md open a dialog, including cluster hub messages
+ * status interaction rules in frontend/docs/CONVENTIONS.md open a dialog, including cluster hub messages
  * and model rollout explanations.
  */
 export const StatusLabel: React.FC<Props> = ({

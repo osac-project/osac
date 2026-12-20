@@ -5,7 +5,9 @@ it shows as xpassed. An error in one of its fixtures (set-up or tear-down) is ig
 any phase of an xfail test into xfailed. The list is quarantine/quarantine.yml of osac-test-infra, fetched from its main
 branch when the tests start; its rules are described there. OSAC_QUARANTINE=off turns this off (flake detection uses it so
 it still sees the failures). The parsing is shared with the gate that does the same for the Go suites,
-.github/scripts/quarantine_gate.py.
+.github/scripts/quarantine_gate.py. A run that has only a copy of tests/ (the workflows of osac-test-infra overlay
+tests/ onto their own checkout) must bring that script along: without it nothing can be quarantined, and the warnings
+summary of pytest says so.
 """
 
 from __future__ import annotations
@@ -46,8 +48,16 @@ def apply(items: list[pytest.Item], source: str | os.PathLike[str] | None = None
 
     A list that cannot be fetched or does not validate quarantines nothing and says so in the warnings summary: the
     tests then block as they do without a list, and a broken list never stops the whole E2E run."""
-    if not enabled() or not GATE.exists():
-        # Off, or a copy of the tests without the CI files: nothing is quarantined.
+    if not enabled():
+        return []
+    if not GATE.exists():
+        # A copy of the tests without the CI files: nothing can be quarantined. Said, because a failure that the list
+        # excuses then fails the run, and without this line nothing in the log says why.
+        warnings.warn(
+            f"quarantine is on but {GATE.name} is missing: no test is quarantined (the copy of the "
+            "tests came without the CI files)",
+            stacklevel=2,
+        )
         return []
     gate = _gate()
     try:

@@ -111,7 +111,7 @@ func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrde
 		if err != nil {
 			return nil, fmt.Errorf("verifying recovered BMI %s: %w", name, err)
 		}
-		ref := v1alpha1.WorkerStatus{BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: name, ID: id}}
+		ref := v1alpha1.WorkerStatus{Instance: v1alpha1.WorkerInstanceReference{Name: name, ID: id}}
 		if err := checkRecordedWorkerBMI(co, tenant, ref, bmi); err != nil {
 			return nil, r.rejectWorkerIdentity(co, err.Error())
 		}
@@ -264,8 +264,8 @@ func checkBMIRecoveryCandidate(bmi *privatev1.BareMetalInstance) error {
 // an error, not the old independent best-effort existence probe's permission to
 // continue. Neither this lookup nor reconcileBMI persists status.
 func (r *Reconciler) verifyRecordedBMI(ctx context.Context, co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus, o *workerObservation) (bmiState, error) {
-	if w.BareMetalInstance.ID == "" {
-		bmi, err := o.exactOwnedName(co, tenant, w.BareMetalInstance.Name)
+	if w.Instance.ID == "" {
+		bmi, err := o.exactOwnedName(co, tenant, w.Instance.Name)
 		if err != nil {
 			return bmiState{}, r.rejectWorkerIdentity(co, err.Error())
 		}
@@ -276,12 +276,12 @@ func (r *Reconciler) verifyRecordedBMI(ctx context.Context, co *v1alpha1.Cluster
 		}
 		return bmiState{bmi: bmi}, nil
 	}
-	bmi, err := o.getBMI(ctx, r.fulfillment, w.BareMetalInstance.ID)
+	bmi, err := o.getBMI(ctx, r.fulfillment, w.Instance.ID)
 	if status.Code(err) == codes.NotFound {
 		return bmiState{absent: true}, nil
 	}
 	if err != nil {
-		return bmiState{}, fmt.Errorf("checking worker BMI %s: %w", w.BareMetalInstance.ID, err)
+		return bmiState{}, fmt.Errorf("checking worker BMI %s: %w", w.Instance.ID, err)
 	}
 	if err := checkRecordedWorkerBMI(co, tenant, w, bmi); err != nil {
 		return bmiState{}, r.rejectWorkerIdentity(co, err.Error())
@@ -296,20 +296,20 @@ func reconcileBMI(w v1alpha1.WorkerStatus, state bmiState) *v1alpha1.WorkerStatu
 		return nil
 	}
 	if eligibleForBMIRecovery(w) && state.bmi != nil {
-		w.BareMetalInstance.ID = state.bmi.GetId()
+		w.Instance.ID = state.bmi.GetId()
 		if w.Phase == workerPhaseProvisioning {
-			workerCreated(&w, w.BareMetalInstance.Name, state.bmi.GetId())
+			workerCreated(&w, w.Instance.Name, state.bmi.GetId())
 		}
 	}
 	return &w
 }
 
 func eligibleForBMIRecovery(w v1alpha1.WorkerStatus) bool {
-	return w.Kind == workerKindBMI && w.BareMetalInstance.ID == "" && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting && (w.Phase != workerPhaseFailed || w.NextRetryTime == nil)
+	return w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID == "" && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting && (w.Phase != workerPhaseFailed || w.NextRetryTime == nil)
 }
 
 func eligibleForBMIAbsence(w v1alpha1.WorkerStatus) bool {
-	return w.Kind == workerKindBMI && w.BareMetalInstance.ID != "" && w.Phase != workerPhaseFailed && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting
+	return w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID != "" && w.Phase != workerPhaseFailed && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting
 }
 
 func bmiDeleting(bmi *privatev1.BareMetalInstance) bool {
@@ -319,7 +319,7 @@ func bmiDeleting(bmi *privatev1.BareMetalInstance) bool {
 // Only a fresh Get NotFound proves recorded-incarnation absence. List omission,
 // deleting state, Delete success and lookup failures never release the identity.
 func (r *Reconciler) readCleanupBMI(ctx context.Context, co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus) (bmiState, error) {
-	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, w.BareMetalInstance.ID)
+	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, w.Instance.ID)
 	if status.Code(err) == codes.NotFound {
 		return bmiState{absent: true}, nil
 	}

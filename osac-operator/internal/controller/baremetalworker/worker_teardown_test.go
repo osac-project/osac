@@ -45,7 +45,7 @@ var _ = Describe("teardown uses one fresh owned read without inventing absence",
 			r.fulfillment = provider
 			w := co.Status.Workers[0]
 			w.Phase = workerPhaseDeleting
-			provider.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+			provider.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 			switch state {
 			case "absent":
 				provider.returned = nil
@@ -119,10 +119,10 @@ var _ = It("retains a failed worker slot during scale-down", func() {
 	r.fulfillment = fc
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseFailed
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	kept := r.handleScaleDown(context.Background(), co, nil, []v1alpha1.WorkerStatus{w})
 	Expect(kept).To(HaveLen(1), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
-	Expect(kept[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
+	Expect(kept[0].Instance).To(Equal(w.Instance), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 	Expect(kept[0].Phase).To(Equal(workerPhaseUnbinding), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 	Expect(fc.deletes).To(Equal(0), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 })
@@ -141,20 +141,20 @@ var _ = Describe("Worker retention when cleanup evidence is unknown", func() {
 			case "denied":
 				base.getErr = status.Error(codes.PermissionDenied, "denied")
 			case "foreign-tenant", "foreign-owner":
-				fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+				fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 				if scenario == "foreign-tenant" {
 					fc.returned.GetMetadata().SetTenant("foreign")
 				} else {
 					fc.returned.GetMetadata().SetAnnotations(map[string]string{ownerReferenceAnnotation: "ClusterOrder/foreign"})
 				}
 			case "idless":
-				w.BareMetalInstance.ID = ""
+				w.Instance.ID = ""
 			}
 			o := indexWorkerBMIs(nil)
 			o.agents = &unstructured.UnstructuredList{}
 			kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
 			Expect(kept).To(HaveLen(1), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
-			Expect(kept[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
+			Expect(kept[0].Instance).To(Equal(w.Instance), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
 			Expect(fc.deletes).To(Equal(0), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
 		})
 	}

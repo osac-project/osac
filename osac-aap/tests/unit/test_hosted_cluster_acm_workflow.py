@@ -15,8 +15,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from .common_labels import CLUSTER_ORDER_LABEL
-
 AAP = Path(__file__).resolve().parents[2]
 TENANT = "osac.openshift.io/tenant"
 OWNER = "osac.openshift.io/owner-reference"
@@ -77,7 +75,7 @@ def run_tasks(
     variables = {
         "hosted_cluster_name": "order-a",
         "hosted_cluster_namespace": "osac",
-        "cluster_order_label": CLUSTER_ORDER_LABEL,
+        "cluster_order_label": "osac.openshift.io/cluster-order",
         "hosted_cluster_enable_acm_registration": opt_in,
         "cluster_order": {"metadata": {"name": "order-a", "namespace": "osac", "annotations": {TENANT: tenant}}},
     }

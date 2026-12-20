@@ -14,8 +14,6 @@ import yaml
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
-from .common_labels import CLUSTER_ORDER_LABEL
-
 AAP_ROOT = Path(__file__).resolve().parents[2]
 COLLECTIONS = AAP_ROOT / "collections/ansible_collections/osac"
 ROLE_TASKS = COLLECTIONS / "service/roles/hosted_cluster/tasks"
@@ -27,6 +25,7 @@ AI_MAAS_DEFAULTS = COLLECTIONS / "templates/roles/ocp_4_20_ai_maas/defaults/main
 AI_MAAS_OSAC = COLLECTIONS / "templates/roles/ocp_4_20_ai_maas/meta/osac.yaml"
 
 CLUSTERSET_LABEL = "cluster.open-cluster-management.io/clusterset"
+CLUSTER_ORDER_LABEL = "osac.openshift.io/cluster-order"
 
 
 def _load(path: Path) -> list[dict] | dict:

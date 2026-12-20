@@ -6,8 +6,6 @@ import yaml
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
-from .common_labels import CLUSTER_ORDER_LABEL
-
 AAP_ROOT = Path(__file__).resolve().parents[2]
 COLLECTIONS = AAP_ROOT / "collections/ansible_collections/osac"
 CI_INSTALL = COLLECTIONS / "templates/roles/ocp_ci_small/tasks/install.yaml"
@@ -32,7 +30,7 @@ def _render(expression: str, context: dict) -> str:
 def test_caas_external_access_uses_control_plane_namespace() -> None:
     context = {
         "cluster_working_namespace": "osac-order-gqfhb-control-plane",
-        "cluster_order_label": CLUSTER_ORDER_LABEL,
+        "cluster_order_label": "osac.openshift.io/cluster-order",
         "cluster_order": {"metadata": {"name": "order-gqfhb", "namespace": "osac-order-gqfhb"}},
     }
     external_access_create_vars = _step_vars(CI_INSTALL, "Step - Configure external access")

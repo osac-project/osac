@@ -7,8 +7,33 @@ This guide is for tenant users who can update clusters. Install the `osac` CLI. 
 ## Before you begin
 
 - Select a cluster with a ready control plane, ready workers, and observed current versions.
-- Choose an available [ClusterVersion](../../fulfillment-service/docs/CAAS.md#manage-cluster-versions). The target must be a newer semantic version than the current cluster version and cannot be more than three minor versions newer. The catalog target must be an existing, enabled ClusterVersion with a disk image attached. OSAC rejects deleted, disabled, and obsolete targets. OSAC allows enabled deprecated targets.
 - Review workload disruption safeguards before large node-pool changes. For example, a PodDisruptionBudget can prevent safe pod eviction until enough replicas are healthy. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
+
+## Choose a target version
+
+OSAC accepts a target when:
+
+- It is a newer OpenShift semantic version than the current cluster version.
+- It is no more than three minor versions newer.
+- It resolves to an enabled [ClusterVersion](../../fulfillment-service/docs/CAAS.md#manage-cluster-versions) with a release image.
+- Its catalog state is ACTIVE or DEPRECATED.
+
+You can select a target by ClusterVersion catalog name or OpenShift semantic version. Selecting the currently stored target again leaves the current upgrade unchanged.
+
+OSAC rejects:
+
+- The same version or an older version.
+- A target more than three minor versions newer.
+- A missing, disabled, obsolete, or image-less ClusterVersion.
+
+## During an upgrade
+
+- You can monitor progress and history.
+- You can make other cluster changes that do not change the target version.
+- You cannot select a new target until the current upgrade reaches `SUCCEEDED`.
+- You cannot cancel a running upgrade.
+- A `TIMED_OUT` upgrade remains active.
+- The control plane upgrades first. OSAC schedules node pools after the control plane reaches the target.
 
 ## How a whole-cluster upgrade works
 
@@ -151,15 +176,15 @@ When an upgrade is `TIMED_OUT`:
 - A node set whose `observed_version` remains below the target is still upgrading.
 - The upgrade becomes `SUCCEEDED` only after every participating node pool and the control plane reach the target.
 
-The following categories are common, representative examples, not an exhaustive diagnostic procedure.
+The following reasons are common, representative examples, not an exhaustive diagnostic procedure.
 
-| Category | Typical examples | General remediation |
-|----------|------------------|---------------------|
-| Slow but progressing | Network transfers, release-image downloads, or workload eviction are slower than expected. | Keep monitoring, verify network and registry health, and wait while OpenShift reports continued progress. |
-| Workload disruption constraints | A PodDisruptionBudget blocks safe eviction, or an unhealthy workload cannot be relocated safely. | Restore workload health, ensure enough healthy replicas, or temporarily adjust disruption safeguards with the workload owner's approval. |
-| Image or registry availability | The release image was not published, is unreachable, credentials are wrong, or the registry is unhealthy. | Have the platform or registry owner restore access, correct credentials, and verify that the referenced image is pullable. |
-| Infrastructure and capacity | Nodes are unhealthy, capacity is insufficient, storage or networking dependencies are unhealthy, or OpenShift operators are unstable. | Restore the affected infrastructure and operator health before expecting upgrade progress. |
-| Unexplained platform errors | The history message or OpenShift diagnostics show an error without an obvious tenant-side cause. | Contact support with the cluster ID, target version, aggregate history, and affected component. |
+| Reason | Examples | Remediation |
+|--------|----------|-------------|
+| Slow progress | Large release-image download, slow network transfer, or gradual workload eviction | Continue monitoring. Verify network and registry health. Contact the platform owner if progress remains slow. |
+| Workload disruption safeguards | A PodDisruptionBudget blocks safe eviction, or an unhealthy workload cannot move | Restore workload health. Ensure enough healthy replicas. Ask the workload owner to adjust disruption safeguards temporarily to enable eviction and unblock the upgrade. |
+| Image or registry availability | The release image is missing, unreachable, or uses wrong credentials. The registry is unhealthy. | Ask the registry or platform owner to restore access, correct credentials, and verify that the image can be pulled. |
+| Infrastructure and capacity | Nodes are unhealthy, capacity is insufficient, storage or network dependencies are unhealthy, or OpenShift operators are unstable | Ask the infrastructure owner or SRE to restore health and capacity. |
+| Platform error | OSAC or OpenShift reports an error without an obvious tenant-side cause | Collect the cluster ID, target version, aggregate history, and affected component. Contact support or SRE. |
 
 After you, automatic recovery, or an SRE resolves the blocker, OSAC continues the same upgrade.
 

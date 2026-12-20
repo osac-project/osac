@@ -131,7 +131,7 @@ describe('QuotaRequestsTable', () => {
 
     renderTable(false, undefined, approved, [48n]);
 
-    expect(screen.getByText('48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Requested: 48 cores')).toBeInTheDocument();
     expect(screen.queryByText(/→/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Original request/)).not.toBeInTheDocument();
   });
@@ -151,7 +151,7 @@ describe('QuotaRequestsTable', () => {
 
     renderTable(false, undefined, legacy, [48n]);
 
-    expect(screen.getByText('48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Requested: 48 cores')).toBeInTheDocument();
     expect(screen.queryByText(/→/)).not.toBeInTheDocument();
   });
 
@@ -170,14 +170,22 @@ describe('QuotaRequestsTable', () => {
 
     renderTable(false, undefined, approved, [1n]);
 
-    expect(screen.getByText('1 core')).toBeInTheDocument();
+    expect(screen.getByText('Requested: 1 core')).toBeInTheDocument();
   });
 
-  it('shows the live change and the original request separately', () => {
+  it('hides the original request when the snapshot matches the live delta', () => {
     renderTable();
 
     expect(screen.getByText('32 cores → 48 cores')).toBeInTheDocument();
     expect(screen.getByText('Change: +16 cores')).toBeInTheDocument();
+    expect(screen.queryByText(/Original request/)).not.toBeInTheDocument();
+  });
+
+  it('shows the original request when it diverges from the live delta', () => {
+    renderTable(false, undefined, request, [64n]);
+
+    expect(screen.getByText('64 cores → 48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Change: -16 cores')).toBeInTheDocument();
     expect(screen.getByText('Original request: +16 cores')).toBeInTheDocument();
   });
 

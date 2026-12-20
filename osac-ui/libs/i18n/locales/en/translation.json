@@ -1167,6 +1167,7 @@
   "Request quota change": "Request quota change",
   "Request withdrawn": "Request withdrawn",
   "Requested change": "Requested change",
+  "Requested: {{value}}": "Requested: {{value}}",
   "Requests": "Requests",
   "Requests for this tenant. A Cloud Provider Admin approves or denies them.": "Requests for this tenant. A Cloud Provider Admin approves or denies them.",
   "Required by another selected operator": "Required by another selected operator",

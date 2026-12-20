@@ -216,6 +216,11 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                   delta: formatSignedQuotaValue(requestedValue - current, info.unit),
                 })
               : undefined;
+          const fieldHelperText = usageError
+            ? undefined
+            : usageLoading && values.dimension
+              ? t('Loading current limit…')
+              : helperText;
           return (
             <>
               <UsageValidationSync usage={usageReply} />
@@ -238,13 +243,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                         fieldId="quota-request-value"
                         isRequired
                         placeholder={current === undefined ? '0' : current.toString()}
-                        helperText={
-                          usageError
-                            ? undefined
-                            : usageLoading && values.dimension
-                              ? t('Loading current limit…')
-                              : helperText
-                        }
+                        helperText={fieldHelperText}
                       />
                     </OsacForm>
                   </StackItem>

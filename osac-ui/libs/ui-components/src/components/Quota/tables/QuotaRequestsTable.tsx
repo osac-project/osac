@@ -59,6 +59,13 @@ interface PendingReview {
   state: QuotaLimitRequestState.APPROVED | QuotaLimitRequestState.DENIED;
 }
 
+interface RequestChangeCellProps {
+  request: QuotaLimitRequest;
+  effectiveLimit: (tenantName: string, dimension: string) => bigint;
+  auxiliaryLoading: boolean;
+  auxiliaryError: unknown;
+}
+
 const PAGE_SIZE = 10;
 
 const stateLabel = (state: QuotaLimitRequestState | undefined, t: TFunction) => {
@@ -79,6 +86,74 @@ const statusKind: Record<QuotaLimitRequestState, StatusKind> = {
   [QuotaLimitRequestState.APPROVED]: 'ready',
   [QuotaLimitRequestState.DENIED]: 'failed',
   [QuotaLimitRequestState.UNSPECIFIED]: 'unspecified',
+};
+
+const RequestChangeCell = ({
+  request,
+  effectiveLimit,
+  auxiliaryLoading,
+  auxiliaryError,
+}: RequestChangeCellProps) => {
+  const { t } = useTranslation();
+  const info = describeQuotaDimension(request.spec?.dimension ?? '');
+  const state = request.status?.state;
+  const requested = request.spec?.requestedValue;
+
+  if (requested === undefined) {
+    return '—';
+  }
+  if (state !== QuotaLimitRequestState.PENDING) {
+    return t('Requested: {{value}}', { value: formatQuotaValue(requested, info.unit) });
+  }
+  if (auxiliaryLoading) {
+    return (
+      <Stack>
+        <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+        <StackItem>
+          <Spinner size="sm" aria-label={t('Loading current limit…')} />
+        </StackItem>
+      </Stack>
+    );
+  }
+  if (auxiliaryError) {
+    return (
+      <Stack>
+        <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
+        <StackItem>
+          <Content component="small">{t('Failed to load the current limit')}</Content>
+        </StackItem>
+      </Stack>
+    );
+  }
+  const current = effectiveLimit(request.metadata?.tenant ?? '', info.id);
+  const liveDelta = requested - current;
+  const originalDelta = storedRequestDelta(request);
+  return (
+    <Stack>
+      <StackItem>
+        {t('{{current}} → {{next}}', {
+          current: formatQuotaValue(current, info.unit),
+          next: formatQuotaValue(requested, info.unit),
+        })}
+      </StackItem>
+      <StackItem>
+        <Content component="small">
+          {t('Change: {{delta}}', {
+            delta: formatSignedQuotaValue(liveDelta, info.unit),
+          })}
+        </Content>
+      </StackItem>
+      {originalDelta !== undefined && originalDelta !== liveDelta ? (
+        <StackItem>
+          <Content component="small">
+            {t('Original request: {{delta}}', {
+              delta: formatSignedQuotaValue(originalDelta, info.unit),
+            })}
+          </Content>
+        </StackItem>
+      ) : null}
+    </Stack>
+  );
 };
 
 const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTableProps) => {
@@ -219,7 +294,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                 {requests.map((request) => {
                   const info = describeQuotaDimension(request.spec?.dimension ?? '');
                   const state = request.status?.state;
-                  const requested = request.spec?.requestedValue;
                   const actions: QuotaAction[] = [];
                   if (state === QuotaLimitRequestState.PENDING) {
                     if (canReview) {
@@ -264,59 +338,12 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       </Td>
                       <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
                       <Td dataLabel={t('Change')}>
-                        {requested === undefined ? (
-                          '—'
-                        ) : state !== QuotaLimitRequestState.PENDING ? (
-                          formatQuotaValue(requested, info.unit)
-                        ) : auxiliaryLoading ? (
-                          <Stack>
-                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
-                            <StackItem>
-                              <Spinner size="sm" aria-label={t('Loading current limit…')} />
-                            </StackItem>
-                          </Stack>
-                        ) : auxiliaryError ? (
-                          <Stack>
-                            <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
-                            <StackItem>
-                              <Content component="small">
-                                {t('Failed to load the current limit')}
-                              </Content>
-                            </StackItem>
-                          </Stack>
-                        ) : (
-                          (() => {
-                            const current = effectiveLimit(request.metadata?.tenant ?? '', info.id);
-                            const liveDelta = requested - current;
-                            const originalDelta = storedRequestDelta(request);
-                            return (
-                              <Stack>
-                                <StackItem>
-                                  {t('{{current}} → {{next}}', {
-                                    current: formatQuotaValue(current, info.unit),
-                                    next: formatQuotaValue(requested, info.unit),
-                                  })}
-                                </StackItem>
-                                <StackItem>
-                                  <Content component="small">
-                                    {t('Change: {{delta}}', {
-                                      delta: formatSignedQuotaValue(liveDelta, info.unit),
-                                    })}
-                                  </Content>
-                                </StackItem>
-                                {originalDelta !== undefined ? (
-                                  <StackItem>
-                                    <Content component="small">
-                                      {t('Original request: {{delta}}', {
-                                        delta: formatSignedQuotaValue(originalDelta, info.unit),
-                                      })}
-                                    </Content>
-                                  </StackItem>
-                                ) : null}
-                              </Stack>
-                            );
-                          })()
-                        )}
+                        <RequestChangeCell
+                          request={request}
+                          effectiveLimit={effectiveLimit}
+                          auxiliaryLoading={auxiliaryLoading}
+                          auxiliaryError={auxiliaryError}
+                        />
                       </Td>
                       <Td dataLabel={t('Status')}>
                         <ResourceStatusLabel

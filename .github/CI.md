@@ -204,7 +204,9 @@ request in osac-test-infra runs no E2E suite.
   plus up to about five minutes of GitHub's raw file cache. A job that already started keeps the list it read, and a rerun of
   an old commit uses today's list. If the file cannot be fetched or does not validate, nothing is quarantined: the Go gate
   keeps the failing exit code and the E2E tests block as they do without a list (a warning says why). `OSAC_QUARANTINE_LIST`
-  (a file or an https URL) replaces the source, for a trial.
+  (a file or an https URL) replaces the source, for a trial. The E2E hook also needs `.github/scripts/quarantine_gate.py`:
+  a run that has only a copy of `tests/` (the workflows of osac-test-infra overlay `tests/` onto their checkout) must bring
+  that script along, and without it a warning says that nothing is quarantined.
 
 - **A quarantined test still runs, but its failure does not fail the check.** A failed Go spec of the unit and integration
   suites is listed in the job summary (test, ticket, owner, age) and the job stays green. `.github/scripts/quarantine_gate.py`

@@ -102,7 +102,7 @@ def resolve_cluster_references(
         return [
             item
             for item in pools
-            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/cluster-order") == co_name
         ]
 
     try:

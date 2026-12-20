@@ -81,7 +81,7 @@ Do not disable host security controls to troubleshoot generation.
 - Review facts, relative links, heading anchors and code examples against their
   actual consumers. Distinguish documented commands from checks executed.
 - Markdown-only changes do not require live deployments, diagram regeneration
-  or unrelated dashboard tests.
+  or unrelated site-index/presentation checks.
 
 ### Publication inputs
 

@@ -15,6 +15,8 @@ concurrency:
   group: pr-dashboard-pages
   cancel-in-progress: false
 
+permissions: {}
+
 jobs:
   deploy-site:
     runs-on: ubuntu-latest
@@ -72,12 +74,12 @@ jobs:
           python3 tools/generate-site-index.py presentations _site/index.html --redirects-dir _site
           cp presentations/*.html _site/presentations/
           if [ -d presentations/assets ]; then
-            cp -r presentations/assets _site/presentations/
+            cp -R presentations/assets _site/presentations/
           fi
           if [ -d presentations/themes ]; then
-            cp -r presentations/themes _site/presentations/
+            cp -R presentations/themes _site/presentations/
           fi
-          cp -r fulfillment-service/pages/openapi _site/openapi
+          cp -R fulfillment-service/pages/openapi _site/openapi
           cp fulfillment-service/pages/index.html _site/openapi/index.html
           sed -i 's|openapi/v3/|v3/|g' _site/openapi/index.html
 

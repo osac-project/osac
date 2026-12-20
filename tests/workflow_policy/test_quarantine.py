@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -534,7 +535,14 @@ def test_a_copy_of_the_tests_without_the_gate_script_quarantines_nothing(tmp_pat
     module = _e2e_module()
     monkeypatch.setattr(module, "GATE", tmp_path / "no-such-script.py")
     monkeypatch.setenv("OSAC_QUARANTINE", "on")
-    assert module.apply([_Item("a")], listing) == []
+    # The overlay of osac-test-infra copies tests/ only. A list that excuses a test then does nothing, and without a
+    # line in the log nothing says why the run failed: the warning is that line.
+    with pytest.warns(UserWarning, match=r"no-such-script\.py is missing: no test is quarantined"):
+        assert module.apply([_Item("a")], listing) == []
+    monkeypatch.setenv("OSAC_QUARANTINE", "off")  # turned off on purpose (flake detection): nothing to say
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert module.apply([_Item("a")], listing) == []
 
 
 def test_an_xfail_test_also_hides_fixture_errors_which_the_docs_say(tmp_path: Path) -> None:

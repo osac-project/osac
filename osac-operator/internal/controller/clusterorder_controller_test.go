@@ -2885,17 +2885,17 @@ var _ = Describe("ClusterOrder Controller", func() {
 					client: &stubSSHKeyClient{},
 				},
 				{
-					name: "missing owner-scope name",
+					name:      "missing owner-scope name",
 					reference: privatev1.SecretReference_builder{Id: "key-id", Project: "system"}.Build(),
 					client:    &stubSSHKeyClient{},
 				},
 				{
-					name: "owner-scope list failure",
+					name:      "owner-scope list failure",
 					reference: validReference,
 					client:    &stubSSHKeyClient{listErr: stderrors.New("list failed")},
 				},
 				{
-					name: "owner-scope list cardinality mismatch",
+					name:      "owner-scope list cardinality mismatch",
 					reference: validReference,
 					client: &stubSSHKeyClient{listResponse: privatev1.SecretsListResponse_builder{
 						Size: 0, Total: 0,

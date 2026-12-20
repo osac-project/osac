@@ -91,30 +91,66 @@ keys `vast` and `vast/nfs`). Use
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.
 
+If your release used `vast.config.plugin`, prepare a complete values file that
+keeps your custom settings and removes that key. Enable the protocols the release
+uses. For NFS, set `vast.protocols.nfs.enabled: true` and configure the operator's
+`vast/nfs` route to the new TLS Service.
+
+On the first upgrade, pass `--reset-values -f migrated-values.yaml`. With
+`--reuse-values`, Helm keeps the stored `vast.config.plugin` even when the file
+omits it, and the chart rejects the upgrade.
+
+#### VAST NFS CSI TLS
+
+The NFS Service requires TLS 1.3 for gRPC on its configured port. HAProxy presents
+the Service certificate, advertises ALPN `h2`, and forwards gRPC to VAST CSI on
+pod loopback.
+On OpenShift the Service requests a certificate for
+`vast-csi-controller-nfs.<namespace>.svc` from the service CA.
+
+The NFS NetworkPolicy allows connections from operator pods configured with a
+`vast/nfs` route in the `osac` namespace. If the operator is installed in another
+namespace, set `vast.protocols.nfs.networkPolicy.operatorNamespace` in this chart
+to the operator's release namespace. When upgrading the charts separately,
+upgrade the operator first so its pods have the label required by the policy.
+
+On other clusters, create a Kubernetes TLS Secret in the chart namespace and
+set `vast.protocols.nfs.tls.existingSecret` to its name. Use a certificate whose
+DNS name matches the operator’s `vast/nfs` route. The operator needs the issuing
+CA in its own namespace. See the [operator vendor controller settings][operator].
+Update the serving Secret in place when renewing the certificate. HAProxy loads
+the replacement without restarting the pod. If the new pair is invalid, HAProxy
+keeps its previous certificate and logs the failed update. The operator still
+validates the certificate on each new connection. For a CA change, add the new
+root to the operator bundle before issuing the new leaf. Keep custom certificate
+and key PEMs within the 24 KiB rotation payload limit.
+
+The default image is a versioned Red Hat HAProxy build. For disconnected
+installs, mirror the image and set `vast.protocols.nfs.haproxy.image.repository`
+and `tag` to the mirrored reference. If you were testing the earlier Envoy chart,
+move custom image or resource settings from `vast.protocols.nfs.envoy` to the
+corresponding HAProxy values and use a HAProxy 3.0 image with Lua and OpenSSL
+support.
+
+[operator]: ../../../osac-operator/README.md
+
 ### Pure Storage
 
-Pure requires its CRDs (`PureVolume`, `PureSnapshot`, `StorageNodeInitiator`)
-and a JSON config secret with FlashArray endpoints and API tokens:
-
-```bash
-kubectl -n osac-csi-backends create secret generic px-pure-secret \
-  --from-literal=pure.json='{
-    "FlashArrays": [
-      {"MgmtEndPoint": "<fa-mgmt-ip>", "APIToken": "<api-token>"}
-    ],
-    "FlashBlades": []
-  }'
-```
+Pure runs **one controller per tenant**, so this chart deploys no Pure
+workload. During tenant onboarding, AAP's `pure_storage` role renders a
+`pure-csi-<tenant-hash>` Deployment and Service, a `px-pure-secret-<hash>`
+carrying that tenant's Realm credential, a Secret-scoped Role/RoleBinding and a
+per-tenant ClusterRoleBinding in `osac-csi-backends`, then records the
+controller endpoint in the tenant's hub Secret. This chart owns only the
+cluster-scoped `<release>-pure` ClusterRole those controllers bind to (the
+release name is `osac-csi-backends`, so the ClusterRole is
+`osac-csi-backends-pure`), and the tenant's own CRDs are installed separately.
 
 Values:
 
 ```yaml
 pure:
   enabled: true
-  config:
-    credentialsSecret: px-pure-secret
-    clusterUuid: "<unique-cluster-id>"
-    nodePluginNamespace: "<namespace-where-node-plugin-runs>"
 ```
 
 ## Provisioning volumes through a vendor controller

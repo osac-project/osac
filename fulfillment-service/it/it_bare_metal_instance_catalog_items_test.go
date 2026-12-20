@@ -660,7 +660,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 				Object:     publicv1.BareMetalInstanceCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.BareMetalInstanceCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())

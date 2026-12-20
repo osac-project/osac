@@ -27,7 +27,9 @@
           'ANSIBLE_SHOW_CUSTOM_STATS': 'true',
           'ANSIBLE_LOCALHOST_WARNING': 'False',
           'PATH': playbook_dir ~ '/../../../fixtures/agentless_switch:' ~ lookup('ansible.builtin.env', 'PATH'),
-          'OSAC_AGENTLESS_SWITCH_FAIL_ONCE': agentless_net_contract_fail_once | default('')
+          'OSAC_AGENTLESS_SWITCH_FAIL_ONCE': agentless_net_contract_fail_once | default(''),
+          'OSAC_AGENTLESS_MGMT_FAIL_ONCE': agentless_net_contract_mgmt_fail_once | default(''),
+          'OSAC_AGENTLESS_MGMT_FAIL_MARKER': agentless_net_contract_mgmt_fail_marker | default('')
         })
     }}
   register: _agentless_net_contract_raw

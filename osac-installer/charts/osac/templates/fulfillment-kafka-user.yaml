@@ -2,9 +2,11 @@
 {{/*
 Strimzi KafkaUser. Creates SCRAM-SHA-512 credentials and a Secret with the same
 name as the user in the Kafka cluster namespace. ACLs grant produce and consume
-access to event topics under global.eventTopicPrefix (default osac.events.) and osac.system.* consumer groups used by the
-fulfillment service. The publisher creates the event topics and verifies the
-retention of the topics it finds, which Kafka guards with DescribeConfigs.
+access to event topics under global.eventTopicPrefix (default osac.events.),
+produce access to notification topics under global.notificationTopicPrefix
+(default osac.notifications.), and osac.system.* consumer groups used by the
+fulfillment service. The publisher creates topics and verifies retention of the
+topics it finds, which Kafka guards with DescribeConfigs.
 */}}
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
@@ -28,6 +30,16 @@ spec:
           - Create
           - Write
           - Read
+          - Describe
+          - DescribeConfigs
+        host: "*"
+      - resource:
+          type: topic
+          name: {{ .Values.global.notificationTopicPrefix | default "osac.notifications." | quote }}
+          patternType: prefix
+        operations:
+          - Create
+          - Write
           - Describe
           - DescribeConfigs
         host: "*"

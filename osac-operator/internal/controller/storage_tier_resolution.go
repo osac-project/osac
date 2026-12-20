@@ -63,6 +63,13 @@ func joinStorageClassNames(items []storagev1.StorageClass) (joined string, names
 	return strings.Join(names, ", "), names
 }
 
+const (
+	osacManagedByLabel          = "osac.openshift.io/managed-by"
+	osacCSIDriverManagedByValue = "osac-csi-driver"
+	osacCSITierParameter        = "osac.tier"
+	legacyCSITierParameter      = "tier"
+)
+
 func groupByTier(scList []storagev1.StorageClass) map[string][]storagev1.StorageClass {
 	groups := make(map[string][]storagev1.StorageClass)
 	for _, sc := range scList {
@@ -79,20 +86,40 @@ func groupByTier(scList []storagev1.StorageClass) map[string][]storagev1.Storage
 	return groups
 }
 
-func resolveLabeledStorageClasses(
+func caasStorageClassTier(sc storagev1.StorageClass) (string, bool) {
+	raw := sc.Parameters[osacCSITierParameter]
+	if raw == "" {
+		raw = sc.Parameters[legacyCSITierParameter]
+	}
+	if raw == "" {
+		raw = sc.GetLabels()[osacStorageTierLabel]
+	}
+	tier := strings.ToLower(raw)
+	if tier == "" || !tierLabelPattern.MatchString(tier) {
+		return "", false
+	}
+	return tier, true
+}
+
+func groupCaaSByTier(scList []storagev1.StorageClass) map[string][]storagev1.StorageClass {
+	groups := make(map[string][]storagev1.StorageClass)
+	for _, sc := range scList {
+		tier, ok := caasStorageClassTier(sc)
+		if !ok {
+			continue
+		}
+		groups[tier] = append(groups[tier], sc)
+	}
+	return groups
+}
+
+func resolveTierGroups(
 	ctx context.Context,
-	targetClient client.Client,
+	byTier map[string][]storagev1.StorageClass,
 	tenantLabelValue, resolvedScope, duplicateScope string,
 	expectedTiers map[string]struct{},
-) (tierResolutionResult, error) {
+) tierResolutionResult {
 	log := ctrllog.FromContext(ctx)
-
-	scList := &storagev1.StorageClassList{}
-	if err := targetClient.List(ctx, scList, client.MatchingLabels{osacTenantKey: tenantLabelValue}); err != nil {
-		return tierResolutionResult{}, err
-	}
-
-	byTier := groupByTier(scList.Items)
 
 	sortedTiers := make([]string, 0, len(byTier))
 	for tier := range byTier {
@@ -124,6 +151,49 @@ func resolveLabeledStorageClasses(
 			result.duplicateMessages = append(result.duplicateMessages, msg)
 			result.ambiguousTiers = append(result.ambiguousTiers, tier)
 		}
+	}
+
+	return result
+}
+
+func resolveLabeledStorageClasses(
+	ctx context.Context,
+	targetClient client.Client,
+	tenantLabelValue, resolvedScope, duplicateScope string,
+	expectedTiers map[string]struct{},
+) (tierResolutionResult, error) {
+	scList := &storagev1.StorageClassList{}
+	if err := targetClient.List(ctx, scList, client.MatchingLabels{osacTenantKey: tenantLabelValue}); err != nil {
+		return tierResolutionResult{}, err
+	}
+
+	return resolveTierGroups(ctx, groupByTier(scList.Items), tenantLabelValue, resolvedScope, duplicateScope, expectedTiers), nil
+}
+
+// getCaaSStorageClasses discovers OSAC-managed StorageClasses on a single-tenant
+// CaaS guest cluster with a single List call. It matches classes labeled
+// osac.openshift.io/managed-by=osac-csi-driver as well as tenant-labeled
+// classes (LVMS, VAST and OSAC CSI classes from earlier releases), and reads
+// the tier from parameters["osac.tier"] (falling back to parameters["tier"]
+// and the osac.openshift.io/storage-tier label).
+func getCaaSStorageClasses(ctx context.Context, caasClient client.Client, tenantName string) (tierResolutionResult, error) {
+	scList := &storagev1.StorageClassList{}
+	if err := caasClient.List(ctx, scList); err != nil {
+		return tierResolutionResult{}, err
+	}
+
+	items := make([]storagev1.StorageClass, 0, len(scList.Items))
+	for _, sc := range scList.Items {
+		labels := sc.GetLabels()
+		if labels[osacManagedByLabel] == osacCSIDriverManagedByValue || (tenantName != "" && labels[osacTenantKey] == tenantName) {
+			items = append(items, sc)
+		}
+	}
+
+	result := resolveTierGroups(ctx, groupCaaSByTier(items), tenantName, "tenant-specific", "tenant", nil)
+	if len(result.resolved) == 0 && len(result.errorMessages) == 0 {
+		result.errorMessages = append(result.errorMessages,
+			fmt.Sprintf("no OSAC StorageClasses found on CaaS cluster for tenant %q", tenantName))
 	}
 
 	return result, nil

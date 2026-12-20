@@ -392,6 +392,60 @@ var _ = Describe("Default tenancy logic", Ordered, func() {
 				Expect(result.IsProjectVisible(SharedTenant, "alpha")).To(BeFalse())
 			})
 
+			It("Keeps the shared tenant visible for a restricted subject outside mutation target lookups", func(ctx context.Context) {
+				subject := &Subject{
+					User:                     "my_user",
+					Tenants:                  collections.NewSet("tenant-a"),
+					RestrictSharedVisibility: true,
+				}
+				ctx = ContextWithSubject(ctx, subject)
+				result, err := logic.DetermineVisibility(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result.IsTenantVisible(SharedTenant)).To(BeTrue())
+				Expect(result.IsTenantVisible("tenant-a")).To(BeTrue())
+			})
+
+			It("Hides the shared tenant for a restricted subject during a mutation target lookup", func(ctx context.Context) {
+				subject := &Subject{
+					User:                     "my_user",
+					Tenants:                  collections.NewSet("tenant-a"),
+					RestrictSharedVisibility: true,
+				}
+				ctx = ContextForMutationTarget(ContextWithSubject(ctx, subject))
+				result, err := logic.DetermineVisibility(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result.IsTenantVisible(SharedTenant)).To(BeFalse())
+				Expect(result.IsTenantVisible("tenant-a")).To(BeTrue())
+			})
+
+			It("Keeps the shared tenant visible for a validated reference operation", func(ctx context.Context) {
+				subject := &Subject{
+					User:                     "my_user",
+					Tenants:                  collections.NewSet("tenant-a"),
+					RestrictSharedVisibility: true,
+				}
+				ctx = ContextForValidatedReference(ContextWithSubject(ctx, subject))
+				result, err := logic.DetermineVisibility(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result.IsTenantVisible(SharedTenant)).To(BeTrue())
+				Expect(result.IsTenantVisible("tenant-a")).To(BeTrue())
+			})
+
+			It("Keeps the shared tenant visible for a validated reference tagged as a mutation target", func(ctx context.Context) {
+				// The data access layer wraps every write in ContextForMutationTarget; the validated-reference
+				// marker must survive that wrapping.
+				subject := &Subject{
+					User:                     "my_user",
+					Tenants:                  collections.NewSet("tenant-a"),
+					RestrictSharedVisibility: true,
+				}
+				ctx = ContextForMutationTarget(ContextForValidatedReference(ContextWithSubject(ctx, subject)))
+				result, err := logic.DetermineVisibility(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result.IsTenantVisible(SharedTenant)).To(BeTrue())
+				Expect(result.IsTenantVisible("tenant-a")).To(BeTrue())
+			})
+
 			It("Includes project memberships from the database", func(ctx context.Context) {
 				createTenant(ctx, "tenant-a")
 				createTenant(ctx, "tenant-b")

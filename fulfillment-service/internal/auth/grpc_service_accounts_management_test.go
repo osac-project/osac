@@ -40,7 +40,7 @@ var _ = Describe("Service account management authorization", func() {
 		Expect(err).ToNot(HaveOccurred())
 		token := testing.MakeTokenObject(nil, jwt.MapClaims{
 			"username": username, "azp": strings.TrimPrefix(username, "service-account-"), "organization": []any{"tenant-a"},
-			"realm_access": map[string]any{"roles": []any{role}},
+			"iss": testRoleIssuer, "sub": role,
 		})
 		ctx := ContextWithToken(context.Background(), token)
 		for _, api := range []string{"public", "private"} {

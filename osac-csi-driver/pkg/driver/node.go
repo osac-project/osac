@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,7 +107,8 @@ func (n *NodeServer) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolu
 		return nil, status.Error(codes.InvalidArgument, "volume capability is required")
 	}
 
-	socketPath, route, err := n.routeFromContext(req.GetVolumeId(), req.GetVolumeContext())
+	socketPath, route, err := n.routeFromContext(req.GetVolumeId(),
+		routeContext(req.GetVolumeContext(), req.GetPublishContext()))
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +127,7 @@ func (n *NodeServer) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolu
 
 	vendorReq := proto.Clone(req).(*csi.NodeStageVolumeRequest)
 	vendorReq.VolumeId = route.VendorVolumeID
+	vendorReq.PublishContext = withoutRouteKeys(req.GetPublishContext())
 	resp, err := vendorClient.NodeStageVolume(ctx, vendorReq)
 	if err != nil {
 		if !isUnimplemented(err) {
@@ -201,13 +204,15 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 		return nil, status.Error(codes.InvalidArgument, "volume capability is required")
 	}
 
-	socketPath, route, err := n.routeFromContext(req.GetVolumeId(), req.GetVolumeContext())
+	socketPath, route, err := n.routeFromContext(req.GetVolumeId(),
+		routeContext(req.GetVolumeContext(), req.GetPublishContext()))
 	if err != nil {
 		return nil, err
 	}
+	publishContext := withoutRouteKeys(req.GetPublishContext())
 	hook := n.publishHooks[route.Backend+"/"+route.Protocol]
 	if hook != nil {
-		if err := hook.PrePublish(ctx, req.GetVolumeId(), req.GetTargetPath(), req.GetVolumeContext(), req.GetPublishContext(), n.mounter); err != nil {
+		if err := hook.PrePublish(ctx, req.GetVolumeId(), req.GetTargetPath(), req.GetVolumeContext(), publishContext, n.mounter); err != nil {
 			return nil, err
 		}
 	}
@@ -225,6 +230,7 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 
 	vendorReq := proto.Clone(req).(*csi.NodePublishVolumeRequest)
 	vendorReq.VolumeId = route.VendorVolumeID
+	vendorReq.PublishContext = publishContext
 	resp, err := vendorClient.NodePublishVolume(ctx, vendorReq)
 	if err != nil {
 		klog.Errorf("Vendor NodePublishVolume failed: %v", err)
@@ -470,6 +476,49 @@ func (n *NodeServer) routeFromContext(volumeID string, volumeContext map[string]
 		Protocol:       strings.ToLower(volumeContext[protocolContextKey]),
 		VendorVolumeID: resolveVendorVolumeID(volumeID, volumeContext),
 	}, nil
+}
+
+// routeKeys are the volume context keys that route a volume to a vendor
+// plugin. ControllerPublishVolume returns in the publish context those whose
+// resolved value the volume context lacks or contradicts.
+var routeKeys = []string{backendContextKey, protocolContextKey, vendorVolumeIDContextKey}
+
+// routeContext returns the volume context with each route key the publish
+// context carries taken from there, even an empty one, so the node routes as
+// attach did. Other keys come from the volume context.
+func routeContext(volumeContext, publishContext map[string]string) map[string]string {
+	merged := maps.Clone(volumeContext)
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	for _, key := range routeKeys {
+		if value, ok := publishContext[key]; ok {
+			merged[key] = value
+		}
+	}
+	if value, ok := publishContext[vendorVolumeIDContextKey]; ok {
+		// resolveVendorVolumeID reads the topolvm alias first.
+		merged[topolvmVolumeIDContextKey] = value
+	}
+	return merged
+}
+
+// withoutRouteKeys returns the publish context without the route keys, for
+// the vendor plugin. The VAST NFS node plugin, for one, reads its mount
+// details from a non-empty publish context and looks them up itself only
+// when the publish context is empty.
+func withoutRouteKeys(publishContext map[string]string) map[string]string {
+	if publishContext == nil {
+		return nil
+	}
+	vendorContext := maps.Clone(publishContext)
+	for _, key := range routeKeys {
+		delete(vendorContext, key)
+	}
+	if len(vendorContext) == 0 {
+		return nil
+	}
+	return vendorContext
 }
 
 // recordedRoute loads the route recorded for a volume and resolves its

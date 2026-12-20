@@ -112,11 +112,7 @@ func grantComputeInstanceSSHKeyProjectAccess(ctx context.Context, tenant, projec
 			projectObject.GetStatus().GetMessage())
 	}, 2*time.Minute, time.Second).Should(Succeed())
 
-	Eventually(func(g Gomega) {
-		userResponse, getErr := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
-		g.Expect(getErr).NotTo(HaveOccurred())
-		g.Expect(userResponse.GetObject().GetStatus().GetKeycloakUserId()).NotTo(BeEmpty())
-	}, 2*time.Minute, time.Second).Should(Succeed())
+	waitForUserKeycloakID(ctx, users, userID, 2*time.Minute)
 
 	client := privatev1.NewProjectMembershipsClient(tool.InternalView().AdminConn())
 	response, err := client.Create(ctx, privatev1.ProjectMembershipsCreateRequest_builder{
@@ -180,17 +176,9 @@ func computeInstanceSSHKeyProjectAdminConn(ctx context.Context) *grpc.ClientConn
 	Expect(err).NotTo(HaveOccurred())
 	Expect(response.GetItems()).To(HaveLen(1))
 	userID := response.GetItems()[0].GetId()
-	var keycloakUserID string
-	Eventually(func(g Gomega) {
-		userResponse, getErr := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
-		g.Expect(getErr).NotTo(HaveOccurred())
-		keycloakUserID = userResponse.GetObject().GetStatus().GetKeycloakUserId()
-		g.Expect(keycloakUserID).NotTo(BeEmpty())
-	}, 2*time.Minute, time.Second).Should(Succeed())
-	role := getOrCreateKeycloakTenantAdminRole(ctx)
-	assignKeycloakRealmRole(ctx, keycloakUserID, role)
+	waitForUserKeycloakID(ctx, users, userID, 2*time.Minute)
+	createReaderRoleBinding(ctx, userID, usersGroup, "tenant-admin")
 
-	// Mint a fresh token after the realm role is assigned.
 	return computeInstanceSSHKeyProjectUserConn(ctx, sshKeyProjectOwnerUsername)
 }
 

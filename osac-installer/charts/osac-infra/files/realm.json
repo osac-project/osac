@@ -663,8 +663,7 @@
       "disableableCredentialTypes": [],
       "requiredActions": [],
       "realmRoles": [
-        "default-roles-my realm",
-        "tenant-admin"
+        "default-roles-my realm"
       ],
       "notBefore": 0,
       "groups": [
@@ -706,8 +705,7 @@
       "disableableCredentialTypes": [],
       "requiredActions": [],
       "realmRoles": [
-        "default-roles-my realm",
-        "tenant-admin"
+        "default-roles-my realm"
       ],
       "notBefore": 0,
       "groups": [

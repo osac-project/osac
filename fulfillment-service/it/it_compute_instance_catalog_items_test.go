@@ -17,13 +17,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -34,6 +37,188 @@ import (
 )
 
 var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:vmaas"), func() {
+	Context("Boot volume minimum", func() {
+		const undersizedBootVolume = "This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."
+		var launchConn *grpc.ClientConn
+		var tenant string
+		var project string
+		var network resourceNetworkFixture
+
+		setupDirectLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			launchConn = tool.ExternalView().AdminConn()
+			tenant = usersGroup
+			project = createCatalogItemProjectFixture(ctx, tenant)
+			network = createNetworkFixture(ctx, tenant, project)
+		}
+
+		setupTenantLaunch := func(ctx context.Context) {
+			GinkgoHelper()
+			tenant, _ = createCatalogItemTenantAdminFixture(ctx)
+			launchConn = createCatalogItemMemberFixture(ctx, tenant)
+			project = ""
+			network = createNetworkFixture(ctx, tenant, project)
+		}
+
+		createAndList := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec) ([]*publicv1.ComputeInstance, error) {
+			GinkgoHelper()
+			client := publicv1.NewComputeInstancesClient(launchConn)
+			name := resourceFixtureName()
+			spec.SetNetworkAttachments([]*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()})
+			created, createErr := client.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant, Project: project}.Build(),
+					Spec:     spec,
+				}.Build(),
+			}.Build())
+			if createErr == nil {
+				id := created.GetObject().GetId()
+				Expect(id).NotTo(BeEmpty())
+				deferComputeInstanceDeletion(id, launchConn)
+			}
+			filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.tenant == %q", name, tenant)
+			if project != "" {
+				filter += fmt.Sprintf(" && this.metadata.project == %q", project)
+			}
+			admin := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+			listed, err := admin.List(ctx, publicv1.ComputeInstancesListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return listed.GetItems(), createErr
+		}
+
+		expectAccepted := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, imageID string, sizeGiB int32) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items).To(HaveLen(1))
+			Expect(items[0].GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(items[0].GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+			client := publicv1.NewComputeInstancesClient(launchConn)
+			stored, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: items[0].GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(stored.GetObject().GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+		}
+
+		expectRejected := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, message string) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			expectCatalogItemStatusCode(err, codes.InvalidArgument)
+			Expect(status.Convert(err).Message()).To(Equal(message))
+			Expect(items).To(BeEmpty())
+		}
+
+		It("enforces the minimum for normal direct template launches", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
+			launch := func(sizeGiB int32) *publicv1.ComputeInstanceSpec {
+				return publicv1.ComputeInstanceSpec_builder{
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					BootDisk: publicv1.ComputeInstanceDisk_builder{SizeGib: &sizeGiB}.Build(),
+				}.Build()
+			}
+			expectRejected(ctx, launch(20), undersizedBootVolume)
+			expectAccepted(ctx, launch(30), image.GetId(), 30)
+			expectAccepted(ctx, launch(40), image.GetId(), 40)
+		})
+
+		It("launches from legacy and newly registered images that omit the minimum", func(ctx context.Context) {
+			setupDirectLaunch(ctx)
+			legacy := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			id, err := uuid.Parse(legacy.GetId())
+			Expect(err).NotTo(HaveOccurred())
+			query := fmt.Sprintf(`select data::text from disk_images where id='%s'`, id)
+			legacyJSON, err := tool.runCommand(ctx, kubectlCmd, "exec", "-n", "osac-infra", "deployment/postgres", "-c", "server", "--",
+				"psql", "-U", "postgres", "-d", "osac_service", "-Atqc", query)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bytes.TrimSpace(legacyJSON)).NotTo(BeEmpty())
+			Expect(string(legacyJSON)).NotTo(ContainSubstring(`"minimum_boot_volume_size_gib"`))
+			newImage := registerBootVolumeImageFixture(ctx, nil)
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, legacy.GetId(), 20, nil)
+
+			images := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+			for _, imageID := range []string{legacy.GetId(), newImage.GetId()} {
+				request := publicv1.DiskImagesGetRequest_builder{Id: imageID}.Build()
+				before, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(before.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				expectAccepted(ctx, publicv1.ComputeInstanceSpec_builder{
+					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Shared: true}.Build(),
+				}.Build(), imageID, 20)
+				after, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				Expect(after.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetObject().GetMetadata().GetVersion()))
+			}
+		})
+
+		It("checks the effective catalog defaults and permitted overrides", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			alternate := registerBootVolumeImageFixture(ctx, new(int32(50)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			imageRef := publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build()
+			alternateRef := publicv1.DiskImageReference_builder{Id: alternate.GetId(), Shared: true}.Build()
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Editable: publicv1.EditableDiskImageReferenceField_builder{DefaultValue: imageRef}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{
+							Editable: publicv1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			launch := func(imageRef *publicv1.DiskImageReference, sizeGiB *int32) *publicv1.ComputeInstanceSpec {
+				spec := publicv1.ComputeInstanceSpec_builder{
+					CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+					DiskImage:   imageRef,
+				}.Build()
+				if sizeGiB != nil {
+					spec.SetBootDisk(publicv1.ComputeInstanceDisk_builder{SizeGib: sizeGiB}.Build())
+				}
+				return spec
+			}
+			expectAccepted(ctx, launch(nil, nil), image.GetId(), 40)
+			expectRejected(ctx, launch(nil, new(int32(20))), undersizedBootVolume)
+			expectRejected(ctx, launch(alternateRef, nil),
+				"This disk image requires at least 50 GiB. The boot volume is set to 40 GiB.")
+			expectAccepted(ctx, launch(alternateRef, new(int32(50))), alternate.GetId(), 50)
+		})
+
+		It("rejects an undersized template default after the catalog item saves", func(ctx context.Context) {
+			setupTenantLaunch(ctx)
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{Editable: publicv1.EditableInt32Field_builder{}.Build()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(item.GetId()).NotTo(BeEmpty())
+			expectRejected(ctx, publicv1.ComputeInstanceSpec_builder{
+				CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+			}.Build(), undersizedBootVolume)
+		})
+	})
+
 	Context("Provisioning and field governance", func() {
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {
 			By("creating a tenant catalog item that fixes some VM settings and lets users choose others")
@@ -665,6 +850,176 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 	})
 
 	Context("Authoring and publication", func() {
+		Context("Boot-disk minimums", func() {
+			const (
+				tooSmallFor30 = "The catalog boot disk is set to 20 GiB. The image requires at least 30 GiB. Increase the size or choose a compatible image."
+				tooSmallFor50 = "The catalog boot disk is set to 40 GiB. The image requires at least 50 GiB. Increase the size or choose a compatible image."
+			)
+			imageReference := func(ctx context.Context, minimum *int32) *publicv1.DiskImageReference {
+				GinkgoHelper()
+				client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+				image := publicDiskImageFixtureObject(resourceFixtureName(), "shared")
+				if minimum != nil {
+					image.GetSpec().SetMinimumBootVolumeSizeGib(*minimum)
+				}
+				created, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{Object: image}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				id := created.GetObject().GetId()
+				deferPublicDiskImageDeletion(client, id)
+				return publicv1.DiskImageReference_builder{Id: id}.Build()
+			}
+			editableImage := func(ref *publicv1.DiskImageReference) *publicv1.DiskImageReferenceFieldPolicy {
+				return publicv1.DiskImageReferenceFieldPolicy_builder{
+					Editable: publicv1.EditableDiskImageReferenceField_builder{DefaultValue: ref}.Build(),
+				}.Build()
+			}
+			editableSize := func(size *int32) *publicv1.Int32FieldPolicy {
+				return publicv1.Int32FieldPolicy_builder{
+					Editable: publicv1.EditableInt32Field_builder{DefaultValue: size}.Build(),
+				}.Build()
+			}
+
+			It("checks locked values and editable defaults on Create", func(ctx context.Context) {
+				tenant, conn := createCatalogItemTenantAdminFixture(ctx)
+				client := publicv1.NewComputeInstanceCatalogItemsClient(conn)
+				template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+				tier := createCatalogItemStorageTierFixture(ctx)
+				network := createNetworkFixture(ctx, tenant, "")
+				image := imageReference(ctx, new(int32(30)))
+				imageWithoutMinimum := imageReference(ctx, nil)
+				lockedImage := publicv1.DiskImageReferenceFieldPolicy_builder{Locked: image}.Build()
+				locked20 := publicv1.Int32FieldPolicy_builder{Locked: new(int32(20))}.Build()
+
+				for _, tc := range []struct {
+					name       string
+					image      *publicv1.DiskImageReferenceFieldPolicy
+					size       *publicv1.Int32FieldPolicy
+					wantReject bool
+				}{
+					{"both locked below the minimum", lockedImage, locked20, true},
+					{"only image locked below the minimum", lockedImage, editableSize(new(int32(20))), true},
+					{"only size locked below the minimum", editableImage(image), locked20, true},
+					{"both editable below the minimum", editableImage(image), editableSize(new(int32(20))), true},
+					{"locked size equal to the minimum", lockedImage, publicv1.Int32FieldPolicy_builder{Locked: new(int32(30))}.Build(), false},
+					{"editable size above the minimum", editableImage(image), editableSize(new(int32(40))), false},
+					{"size without a default", lockedImage, editableSize(nil), false},
+					{"image without a default", editableImage(nil), locked20, false},
+					{"image without a minimum", publicv1.DiskImageReferenceFieldPolicy_builder{Locked: imageWithoutMinimum}.Build(), locked20, false},
+				} {
+					By(tc.name)
+					name := resourceFixtureName()
+					response, err := client.Create(ctx, publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{
+						Object: publicv1.ComputeInstanceCatalogItem_builder{
+							Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+							Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+								DiskImage: tc.image,
+								BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+									SizeGib: tc.size,
+									StorageTier: publicv1.StorageTierReferenceFieldPolicy_builder{
+										Locked: publicv1.StorageTierReference_builder{Id: tier}.Build(),
+									}.Build(),
+								}.Build(),
+								NetworkAttachments: publicv1.ComputeNetworkAttachmentListFieldPolicy_builder{
+									Locked: publicv1.ComputeNetworkAttachmentList_builder{
+										Items: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
+									}.Build(),
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build())
+					if tc.wantReject {
+						expectCatalogItemStatusCode(err, codes.InvalidArgument)
+						Expect(status.Convert(err).Message()).To(Equal(tooSmallFor30))
+					} else {
+						Expect(err).NotTo(HaveOccurred())
+						id := response.GetObject().GetId()
+						deferResourceFixtureDeletion(func(ctx context.Context) error {
+							_, err := client.Delete(ctx, publicv1.ComputeInstanceCatalogItemsDeleteRequest_builder{Id: id}.Build())
+							return err
+						}, nil)
+					}
+					list, err := client.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
+						Filter: new("this.metadata.name == '" + name + "'"),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					if tc.wantReject {
+						Expect(list.GetItems()).To(BeEmpty())
+						continue
+					}
+					Expect(list.GetItems()).To(HaveLen(1))
+					Expect(list.GetItems()[0].GetId()).To(Equal(response.GetObject().GetId()))
+					stored, err := client.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					fields := stored.GetObject().GetFields()
+					Expect(proto.Equal(fields.GetBootDisk().GetSizeGib(), tc.size)).To(BeTrue())
+					Expect(fields.GetDiskImage().HasLocked()).To(Equal(tc.image.HasLocked()))
+					Expect(fields.GetDiskImage().HasEditable()).To(Equal(tc.image.HasEditable()))
+					Expect(fields.GetDiskImage().GetLocked().GetId()).To(Equal(tc.image.GetLocked().GetId()))
+					Expect(fields.GetDiskImage().GetEditable().GetDefaultValue().GetId()).To(Equal(tc.image.GetEditable().GetDefaultValue().GetId()))
+				}
+			})
+
+			It("compares changed and retained policies before saving an Update", func(ctx context.Context) {
+				_, conn := createCatalogItemTenantAdminFixture(ctx)
+				client := publicv1.NewComputeInstanceCatalogItemsClient(conn)
+				template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+				image30 := imageReference(ctx, new(int32(30)))
+				image50 := imageReference(ctx, new(int32(50)))
+				item := createComputeInstanceCatalogItemFixture(ctx, conn, publicv1.ComputeInstanceCatalogItem_builder{
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+					Title:    "Original title",
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+						DiskImage: editableImage(image30),
+						BootDisk:  publicv1.ComputeInstanceBootDiskFieldPolicies_builder{SizeGib: editableSize(new(int32(40)))}.Build(),
+					}.Build(),
+				}.Build())
+				get := func() *publicv1.ComputeInstanceCatalogItem {
+					GinkgoHelper()
+					res, err := client.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					return res.GetObject()
+				}
+				before := get()
+				for _, tc := range []struct {
+					name  string
+					image *publicv1.DiskImageReferenceFieldPolicy
+					size  *publicv1.Int32FieldPolicy
+					error string
+				}{
+					{"size below the retained image minimum", nil, editableSize(new(int32(20))), tooSmallFor30},
+					{"image minimum above the retained size", editableImage(image50), nil, tooSmallFor50},
+					{"size equal to the retained image minimum", nil, editableSize(new(int32(30))), ""},
+					{"size editable without a default", nil, editableSize(nil), ""},
+				} {
+					By(tc.name)
+					fields := publicv1.ComputeInstanceCatalogItemFields_builder{DiskImage: tc.image}.Build()
+					changedPath := "fields.disk_image"
+					if tc.size != nil {
+						fields.SetBootDisk(publicv1.ComputeInstanceBootDiskFieldPolicies_builder{SizeGib: tc.size}.Build())
+						changedPath = "fields.boot_disk.size_gib"
+					}
+					_, err := client.Update(ctx, publicv1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+						Object:     publicv1.ComputeInstanceCatalogItem_builder{Id: item.GetId(), Title: tc.name, Fields: fields}.Build(),
+						UpdateMask: catalogItemUpdateMask("title", changedPath),
+					}.Build())
+					after := get()
+					if tc.error != "" {
+						expectCatalogItemStatusCode(err, codes.InvalidArgument)
+						Expect(status.Convert(err).Message()).To(Equal(tc.error))
+						Expect(proto.Equal(before, after)).To(BeTrue())
+						continue
+					}
+					Expect(err).NotTo(HaveOccurred())
+					Expect(after.GetTitle()).To(Equal(tc.name))
+					Expect(proto.Equal(after.GetFields().GetBootDisk().GetSizeGib(), tc.size)).To(BeTrue())
+					Expect(proto.Equal(after.GetFields().GetDiskImage(), before.GetFields().GetDiskImage())).To(BeTrue())
+					before = after
+				}
+			})
+		})
+
 		It("persists nested policy edits over REST without changing other fields", func(ctx context.Context) {
 			const path = "/api/fulfillment/v1/compute_instance_catalog_items"
 			request := func(method, target string, body map[string]any) map[string]any {
@@ -867,7 +1222,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 				Object:     publicv1.ComputeInstanceCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())

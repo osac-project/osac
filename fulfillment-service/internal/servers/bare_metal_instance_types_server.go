@@ -101,10 +101,7 @@ func (b *BareMetalInstanceTypesServerBuilder) Build() (result *BareMetalInstance
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.BareMetalInstanceType, *publicv1.BareMetalInstanceType]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.BareMetalInstanceType, *publicv1.BareMetalInstanceType](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -133,6 +130,7 @@ func (b *BareMetalInstanceTypesServerBuilder) Build() (result *BareMetalInstance
 
 func (s *BareMetalInstanceTypesServer) List(ctx context.Context,
 	request *publicv1.BareMetalInstanceTypesListRequest) (response *publicv1.BareMetalInstanceTypesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.BareMetalInstanceTypesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -150,6 +148,10 @@ func (s *BareMetalInstanceTypesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process bare metal instance types")
+	}
 	publicItems := make([]*publicv1.BareMetalInstanceType, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.BareMetalInstanceType{}

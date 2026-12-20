@@ -1,0 +1,14 @@
+.git
+.github
+.playwright-cli
+docs
+hack
+manifests
+**/node_modules
+frontend/dist
+bff/bin
+**/*.md
+frontend/.pnpm-store
+**/.env
+**/.env.*
+.cache

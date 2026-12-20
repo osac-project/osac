@@ -150,6 +150,28 @@ describe('getSecretValidationSchema', () => {
     ).resolves.toBe(true);
   });
 
+  it.each([
+    ['LF', '\n', true],
+    ['CRLF', '\r\n', true],
+    ['two line endings', '\n\n', false],
+    [
+      'a second key',
+      '\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGrRFhQBMYKR1oMYGEQ6oldeLBJiqrGGwBIsNpSfXiqu user@host',
+      false,
+    ],
+  ])('validates SSH public key with %s', async (_name, suffix, expected) => {
+    const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGrRFhQBMYKR1oMYGEQ6oldeLBJiqrGGwBIsNpSfXiqu';
+    for (const comment of ['', ' user@host']) {
+      await expect(
+        schema.isValid({
+          ...validValues,
+          type: SecretType.SSH_PUBLIC_KEY,
+          data: [{ key: 'public_key', value: new TextEncoder().encode(key + comment + suffix) }],
+        }),
+      ).resolves.toBe(expected);
+    }
+  });
+
   it('rejects an invalid SSH public key', async () => {
     await expect(
       schema.isValid({

@@ -17,6 +17,7 @@ package auth
 
 import (
 	"context"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -31,6 +32,8 @@ const (
 	tokenContextKey
 	authenticationMethodContextKey
 	roleMutationDecisionContextKey
+	mutationTargetContextKey
+	validatedReferenceContextKey
 )
 
 const (
@@ -41,6 +44,24 @@ const (
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
 	return context.WithValue(parent, subjectContextKey, subject)
+}
+
+// ContextForMutationTarget limits shared visibility during a mutation's
+// target lookup. Looking up shared catalog and configuration references
+// during the same request still uses the ordinary visibility.
+func ContextForMutationTarget(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mutationTargetContextKey, true)
+}
+
+// ContextForValidatedReference marks server-side operations on a reference
+// that the request already validated as permissible, such as ExternalIPPool
+// capacity bookkeeping during an allocation. The data access layer still tags
+// such writes as mutation targets; this marker keeps ordinary shared
+// visibility for them. It is set only by server code and never derived from
+// request input. It does not allow user-directed mutations of shared objects:
+// those still require an explicit grant in the shared tenant.
+func ContextForValidatedReference(ctx context.Context) context.Context {
+	return context.WithValue(ctx, validatedReferenceContextKey, true)
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.
@@ -129,26 +150,10 @@ func IsAAPSecretReader(ctx context.Context) bool {
 	return claims["azp"] == aapSecretReaderClientID
 }
 
-// IsTenantAdmin reports whether the authenticated JWT grants the tenant-admin realm role.
-func IsTenantAdmin(ctx context.Context) bool {
-	token := TokenFromContext(ctx)
-	if token == nil {
-		return false
-	}
-	authContext, err := ExtractAuthContext(token)
-	if err != nil || authContext.ManagedServiceAccountCandidate || authContext.RealmAccess == nil {
-		return false
-	}
-	roles, ok := authContext.RealmAccess["roles"].([]any)
-	if !ok {
-		return false
-	}
-	for _, role := range roles {
-		if role == "tenant-admin" {
-			return true
-		}
-	}
-	return false
+// IsTenantAdmin reports whether the caller holds the built-in Tenant Admin Role in tenant.
+func IsTenantAdmin(ctx context.Context, tenant string) bool {
+	subject, present := SubjectPresent(ctx)
+	return present && slices.Contains(subject.TenantAdminTenants, tenant)
 }
 
 // ContextWithToken creates a new context containing the given validated JWT token.

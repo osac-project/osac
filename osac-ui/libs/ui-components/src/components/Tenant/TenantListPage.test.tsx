@@ -196,6 +196,16 @@ describe('TenantListPage', () => {
   });
 
   describe('filters', () => {
+    it('always excludes tenants whose delete is still in progress', async () => {
+      renderPage();
+
+      await screen.findByText('acme');
+
+      await waitFor(() => {
+        expect(getTenantListFilter()).toBe('this.metadata.deletion_timestamp == null');
+      });
+    });
+
     it('sends a CEL filter when filtering tenants by status', async () => {
       const { user } = renderPage();
 
@@ -257,7 +267,7 @@ describe('TenantListPage', () => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('');
       });
       await waitFor(() => {
-        expect(getTenantListFilter()).toBeUndefined();
+        expect(getTenantListFilter()).toBe('this.metadata.deletion_timestamp == null');
       });
 
       expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();

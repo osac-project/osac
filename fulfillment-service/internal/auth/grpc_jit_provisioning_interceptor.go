@@ -34,15 +34,17 @@ type UserProvisioner interface {
 
 // GrpcJitProvisioningInterceptorBuilder builds a GrpcJitProvisioningInterceptor.
 type GrpcJitProvisioningInterceptorBuilder struct {
-	logger      *slog.Logger
-	provisioner UserProvisioner
+	logger               *slog.Logger
+	provisioner          UserProvisioner
+	bootstrapAdminIssuer string
 }
 
 // GrpcJitProvisioningInterceptor performs just-in-time user provisioning for authenticated requests.
 // It runs after authentication and authorization, provisioning users who have been granted access.
 type GrpcJitProvisioningInterceptor struct {
-	logger      *slog.Logger
-	provisioner UserProvisioner
+	logger               *slog.Logger
+	provisioner          UserProvisioner
+	bootstrapAdminIssuer string
 }
 
 // NewGrpcJitProvisioningInterceptor creates a new builder.
@@ -62,16 +64,38 @@ func (b *GrpcJitProvisioningInterceptorBuilder) SetProvisioner(value UserProvisi
 	return b
 }
 
+// SetBootstrapAdminIssuer pins one-time admin provisioning to the configured broker.
+func (b *GrpcJitProvisioningInterceptorBuilder) SetBootstrapAdminIssuer(issuer string) *GrpcJitProvisioningInterceptorBuilder {
+	b.bootstrapAdminIssuer = issuer
+	return b
+}
+
 // Build creates the interceptor.
 func (b *GrpcJitProvisioningInterceptorBuilder) Build() (result *GrpcJitProvisioningInterceptor, err error) {
 	if b.logger == nil {
 		return nil, fmt.Errorf("logger is mandatory")
 	}
 	result = &GrpcJitProvisioningInterceptor{
-		logger:      b.logger,
-		provisioner: b.provisioner,
+		logger:               b.logger,
+		provisioner:          b.provisioner,
+		bootstrapAdminIssuer: b.bootstrapAdminIssuer,
 	}
 	return result, nil
+}
+
+// BootstrapUnaryServer provisions the system binding before evaluating the first unary RPC.
+func (i *GrpcJitProvisioningInterceptor) BootstrapUnaryServer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if token := TokenFromContext(ctx); token != nil && i.bootstrapAdminIssuer != "" {
+		identity, err := ExtractAuthContext(token)
+		if err == nil && BootstrapAdminKeycloakID(ctx, i.bootstrapAdminIssuer, identity.Username) != "" {
+			// Only the provisioner receives this scope. The handler receives the evaluated subject.
+			bootstrapCtx := ContextWithSubject(ctx, &Subject{User: identity.Username, Tenant: SystemTenant, Tenants: AllTenants})
+			if err := i.provisionIfNeeded(bootstrapCtx); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return handler(ctx, req)
 }
 
 // UnaryServer is the unary server interceptor function.

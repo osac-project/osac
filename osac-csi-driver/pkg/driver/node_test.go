@@ -31,6 +31,8 @@ type fakeNodePlugin struct {
 	publishVolumeID   string
 	unpublishVolumeID string
 	statsVolumeID     string
+	stagePubContext   map[string]string
+	publishPubContext map[string]string
 	unstageCalls      int
 	publishCalls      int
 	unpublishCalls    int
@@ -46,6 +48,7 @@ type fakeNodePlugin struct {
 func (f *fakeNodePlugin) NodeStageVolume(_ context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
 	f.stageCalled = true
 	f.stageVolumeID = req.GetVolumeId()
+	f.stagePubContext = req.GetPublishContext()
 	if f.stageErr != nil {
 		return nil, f.stageErr
 	}
@@ -66,6 +69,7 @@ func (f *fakeNodePlugin) NodePublishVolume(_ context.Context, req *csi.NodePubli
 	f.publishCalled = true
 	f.publishCalls++
 	f.publishVolumeID = req.GetVolumeId()
+	f.publishPubContext = req.GetPublishContext()
 	if f.publishErr != nil {
 		return nil, f.publishErr
 	}

@@ -324,6 +324,15 @@ rejected if one is supplied.
 | `network_attachments` | Policy for the complete list of network attachments |
 | `auto_external_ip_attachment` | Whether to provision an external IP attachment automatically |
 
+When saving a ComputeInstanceCatalogItem, the configured `boot_disk.size_gib`
+must meet the configured `disk_image` minimum boot-volume size, if the image
+declares one. Both locked values and editable defaults count, including on
+partial updates that retain one or both policies. An editable field without a
+default leaves that value unconfigured. You can unpublish an item without
+changing its configuration even if its boot disk is undersized. Publishing it
+again checks the size. To correct an undersized configuration, increase the
+configured size or choose a compatible image.
+
 **BareMetalInstanceCatalogItem** policies:
 
 | Field | Description |

@@ -74,6 +74,16 @@ var _ = Describe("Bootstrap cloud provider admin identity", func() {
 })
 
 var _ = Describe("Auth context extraction", func() {
+	table.DescribeTable("rejects a malformed JWT identity claim",
+		func(claims jwt.MapClaims) {
+			result, err := ExtractAuthContext(&jwt.Token{Claims: claims})
+			Expect(err).To(MatchError(jwt.ErrInvalidType))
+			Expect(result).To(BeNil())
+		},
+		table.Entry("non-string issuer", jwt.MapClaims{"iss": true}),
+		table.Entry("non-string subject", jwt.MapClaims{"sub": true}),
+	)
+
 	It("maps tenant-scoped OAuth client credentials to a tenant subject", func() {
 		token := &jwt.Token{Claims: jwt.MapClaims{
 			"iss":         "https://keycloak.example/realms/osac",

@@ -1,0 +1,1234 @@
+{
+  "_comment": "Validation cases the frontend's zod schemas run (frontend/src/validation/cases.test.ts). Each case names a schema, an input, and the field errors expected (empty when valid): the last message per path, as the PoC keeps (Object.fromEntries over the zod issues). Messages are the schemas' own where they set one, and otherwise the console's wording for each zod issue (frontend/src/validation/zod.ts).",
+  "cases": [
+    {
+      "schema": "organization",
+      "name": "every identity provider field",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "organization",
+      "name": "name with capitals",
+      "input": {
+        "name": "Acme",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "name": "Use lowercase letters, numbers, and hyphens."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "empty name",
+      "input": {
+        "name": "",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "name": "Use lowercase letters, numbers, and hyphens."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "duplicate domain after trimming and lowercasing",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["a.example.com", "A.example.com "],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "domains": "Domains must be unique."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "one-label domain",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["localhost"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "domains.0": "Enter a valid domain, for example example.com."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "no domains",
+      "input": {
+        "name": "acme-robotics",
+        "domains": [],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "domains": "Add at least one domain."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "missing client ID",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "  ",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.clientId": "Client ID is required."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "ftp issuer",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "ftp://sso.example.com",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.issuer": "Use HTTP or HTTPS."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "issuer that is not a URL",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "sso.example.com",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.issuer": "Use HTTP or HTTPS."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "empty token URL",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.tokenUrl": "Use HTTP or HTTPS."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "invalid secret reference name",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "Acme_Secret"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.clientSecretSecret.name": "Enter a valid secret reference name."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "empty secret reference",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": ""
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.clientSecretSecret.name": "Enter a valid secret reference name."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "empty userInfoUrl is valid",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "organization",
+      "name": "empty JWKS URL with Validate signature on",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "jwksUrl": "",
+            "logoutUrl": "",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.jwksUrl": "Enter the JWKS URL, or turn off Validate signature."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "JWKS URL of spaces with Validate signature on",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "jwksUrl": "   ",
+            "logoutUrl": "",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.jwksUrl": "Enter the JWKS URL, or turn off Validate signature."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "JWKS URL of spaces with Validate signature off",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "jwksUrl": "   ",
+            "logoutUrl": "",
+            "validateSignature": false
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.jwksUrl": "Use HTTP or HTTPS."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "empty JWKS URL with Validate signature off is valid",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "jwksUrl": "",
+            "logoutUrl": "",
+            "validateSignature": false
+          }
+        }
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "organization",
+      "name": "no JWKS URL and Validate signature by default",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "",
+            "logoutUrl": ""
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config.jwksUrl": "Enter the JWKS URL, or turn off Validate signature."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "optional fields take their defaults",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "description": "Acme employees sign in here.",
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout"
+          }
+        }
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "organization",
+      "name": "disabled identity provider",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": false,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.enabled": "Only true is allowed."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "a client secret value is rejected",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"],
+        "identityProvider": {
+          "title": "Acme SSO",
+          "description": "Acme employees sign in here.",
+          "enabled": true,
+          "config": {
+            "clientId": "ai-grid",
+            "clientSecretSecret": {
+              "name": "acme-oidc-client"
+            },
+            "issuer": "https://sso.acme-robotics.example.com/realms/acme",
+            "authorizationUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/auth",
+            "tokenUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/token",
+            "defaultScopes": "openid profile email",
+            "userInfoUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/userinfo",
+            "jwksUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/certs",
+            "logoutUrl": "https://sso.acme-robotics.example.com/realms/acme/protocol/openid-connect/logout",
+            "validateSignature": true,
+            "clientSecret": "s3cr3t"
+          }
+        }
+      },
+      "fieldErrors": {
+        "identityProvider.config": "Remove the unknown field \"clientSecret\"."
+      }
+    },
+    {
+      "schema": "organization",
+      "name": "no identity provider",
+      "input": {
+        "name": "acme-robotics",
+        "domains": ["acme-robotics.example.com", "acme.example.org"]
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "model",
+      "name": "valid model",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "model",
+      "name": "bad URI scheme",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "ftp://models.example.com/granite",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "modelUri": "Enter a model URI using hf, oci, s3 or pvc."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "runtime image with a space",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm openai:v1",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "runtimeImage": "Enter a container image without spaces."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "CPU 0",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "0",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "cpu": "Enter positive CPU cores or millicores, for example 2 or 500m."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "CPU 500m",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "500m",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "model",
+      "name": "CPU 1.5",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "1.5",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "model",
+      "name": "memory 4G",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4G",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "memory": "Enter memory such as 4Gi or 512Mi."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "replicas 0",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 0,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "replicas": "Enter a number from 1 to 99."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "replicas 100",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 100,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "replicas": "Enter a number from 1 to 99."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "accelerators 65",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 65,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "acceleratorCount": "Enter a number from 0 to 64."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "no locations",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": []
+      },
+      "fieldErrors": {
+        "locations": "Select at least one cluster."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "location with a space",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["bad location"]
+      },
+      "fieldErrors": {
+        "locations.0": "Use a Kubernetes label value for the location."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "duplicate locations",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site1"]
+      },
+      "fieldErrors": {
+        "locations": "Locations must be unique."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "resource name with uppercase",
+      "input": {
+        "name": "Granite",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "name": "Use lowercase letters, numbers, and hyphens."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "replicas as a string",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": "1",
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "replicas": "Enter a number."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "namespace is not accepted",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"],
+        "namespace": "maas"
+      },
+      "fieldErrors": {
+        "": "Remove the unknown field \"namespace\"."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "blank display name",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "  ",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "displayName": "Required"
+      }
+    },
+    {
+      "schema": "model",
+      "name": "missing fields",
+      "input": {
+        "name": "widget"
+      },
+      "fieldErrors": {
+        "displayName": "Required",
+        "modelUri": "Required",
+        "runtimeImage": "Required",
+        "replicas": "Required",
+        "cpu": "Required",
+        "memory": "Required",
+        "acceleratorCount": "Required",
+        "runtimeArgs": "Required",
+        "locations": "Required"
+      }
+    },
+    {
+      "schema": "model",
+      "name": "empty runtime image on NVIDIA GPUs, for the cluster's default",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "accelerator": "nvidia.com/gpu",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {}
+    },
+    {
+      "schema": "model",
+      "name": "empty runtime image without NVIDIA GPUs",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "accelerator": "amd.com/gpu",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "runtimeImage": "Required"
+      }
+    },
+    {
+      "schema": "model",
+      "name": "empty runtime image on CPU",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 0,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "runtimeImage": "Required"
+      }
+    },
+    {
+      "schema": "model",
+      "name": "presets are not accepted",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"],
+        "baseRefs": ["v3-6-0-kserve-config-llm-template-cpu"]
+      },
+      "fieldErrors": {
+        "": "Remove the unknown field \"baseRefs\"."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "fractional replicas below the minimum",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 0.5,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "replicas": "Enter a whole number."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "invalid duplicate locations",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["bad location", "bad location"]
+      },
+      "fieldErrors": {
+        "locations.0": "Use a Kubernetes label value for the location.",
+        "locations.1": "Use a Kubernetes label value for the location.",
+        "locations": "Locations must be unique."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "a location that is not a string skips the list rules",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": [1, 1]
+      },
+      "fieldErrors": {
+        "locations.0": "Enter text.",
+        "locations.1": "Enter text."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "resource name over 63 characters",
+      "input": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": ["--max-model-len=8192"],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "name": "Enter at most 63 characters."
+      }
+    },
+    {
+      "schema": "model",
+      "name": "too many runtime arguments",
+      "input": {
+        "name": "granite-3-8b",
+        "displayName": "Granite 3.3 8B Instruct",
+        "description": "Enterprise language model",
+        "modelUri": "hf://example-org/granite-8b-instruct",
+        "runtimeImage": "registry.example.com/vllm/vllm-openai:v0.11.0",
+        "replicas": 1,
+        "cpu": "2",
+        "memory": "4Gi",
+        "acceleratorCount": 1,
+        "runtimeArgs": [
+          "--arg0",
+          "--arg1",
+          "--arg2",
+          "--arg3",
+          "--arg4",
+          "--arg5",
+          "--arg6",
+          "--arg7",
+          "--arg8",
+          "--arg9",
+          "--arg10",
+          "--arg11",
+          "--arg12",
+          "--arg13",
+          "--arg14",
+          "--arg15",
+          "--arg16",
+          "--arg17",
+          "--arg18",
+          "--arg19",
+          "--arg20",
+          "--arg21",
+          "--arg22",
+          "--arg23",
+          "--arg24",
+          "--arg25",
+          "--arg26",
+          "--arg27",
+          "--arg28",
+          "--arg29",
+          "--arg30",
+          "--arg31",
+          "--arg32",
+          "--arg33",
+          "--arg34",
+          "--arg35",
+          "--arg36",
+          "--arg37",
+          "--arg38",
+          "--arg39",
+          "--arg40",
+          "--arg41",
+          "--arg42",
+          "--arg43",
+          "--arg44",
+          "--arg45",
+          "--arg46",
+          "--arg47",
+          "--arg48",
+          "--arg49",
+          "--arg50",
+          "--arg51",
+          "--arg52",
+          "--arg53",
+          "--arg54",
+          "--arg55",
+          "--arg56",
+          "--arg57",
+          "--arg58",
+          "--arg59",
+          "--arg60",
+          "--arg61",
+          "--arg62",
+          "--arg63",
+          "--arg64"
+        ],
+        "locations": ["site1", "site2"]
+      },
+      "fieldErrors": {
+        "runtimeArgs": "Enter at most 64 items."
+      }
+    }
+  ]
+}

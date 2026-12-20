@@ -10,7 +10,7 @@ import (
 
 // jwtClaims decodes the payload of a JWT without signature verification.
 // Safe to call on tokens we issued ourselves (from our own session cookie).
-func jwtClaims(token string) (map[string]interface{}, error) {
+func jwtClaims(token string) (map[string]any, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("not a JWT: expected 3 parts, got %d", len(parts))
@@ -19,7 +19,7 @@ func jwtClaims(token string) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode JWT payload: %w", err)
 	}
-	var claims map[string]interface{}
+	var claims map[string]any
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return nil, fmt.Errorf("unmarshal JWT claims: %w", err)
 	}
@@ -51,7 +51,7 @@ func GroupsFromToken(token string) []string {
 	if err != nil {
 		return []string{}
 	}
-	rawGroups, ok := claims["groups"].([]interface{})
+	rawGroups, ok := claims["groups"].([]any)
 	if !ok {
 		return []string{}
 	}
@@ -72,7 +72,7 @@ func TenantIdFromToken(token string) string {
 	if err != nil {
 		return ""
 	}
-	orgMap, ok := claims["organization"].(map[string]interface{})
+	orgMap, ok := claims["organization"].(map[string]any)
 	if !ok || len(orgMap) == 0 {
 		return ""
 	}
@@ -92,11 +92,11 @@ func RolesFromToken(token string) []string {
 	if err != nil {
 		return nil
 	}
-	realmAccess, ok := claims["realm_access"].(map[string]interface{})
+	realmAccess, ok := claims["realm_access"].(map[string]any)
 	if !ok {
 		return nil
 	}
-	rawRoles, ok := realmAccess["roles"].([]interface{})
+	rawRoles, ok := realmAccess["roles"].([]any)
 	if !ok {
 		return nil
 	}

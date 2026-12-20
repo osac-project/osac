@@ -81,6 +81,25 @@ var _ = Describe("Public Secret reference validation errors", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lookupCalls).To(BeZero())
 	})
+
+	It("matches only configured Secret-reference paths and their descendants", func() {
+		for _, testCase := range []struct {
+			path       string
+			paths      []string
+			wantServer bool
+		}{
+			{path: "fields.ssh_key", paths: []string{"fields.ssh_key"}, wantServer: true},
+			{path: "fields.ssh_key.locked", paths: []string{"fields.ssh_key"}, wantServer: true},
+			{path: "fields.ssh_key_extra", paths: []string{"fields.ssh_key"}},
+			{path: "fields.other", paths: []string{"fields.ssh_key"}},
+			{path: "fields.ssh_key", paths: []string{"", "fields.ssh_key"}, wantServer: true},
+			{path: "", paths: []string{"fields.ssh_key"}},
+			{path: "fields.ssh_key", paths: nil},
+		} {
+			Expect(isServerValidatedPublicSecretReferencePath(testCase.path, testCase.paths)).
+				To(Equal(testCase.wantServer), "path %q with registered paths %v", testCase.path, testCase.paths)
+		}
+	})
 })
 
 var _ = Describe("Public Secret reference schema", func() {

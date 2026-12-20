@@ -320,7 +320,7 @@ helm-osac-installer:
 
 # Report-only UI, component and installer renders validated against pinned schemas.
 advisory-helm-schema:
-  - '{.github/workflows/advisory-helm-schema.yaml,tools/advisory-helm-schema-checks.py,tools/yaml_input_preflight.py,tools/fixtures/kubeconform-schemas/**,tools/fixtures/osac-ui-chart-ci-values.yaml,docs/testing/advisory-helm-schema.md}'
+  - '{.github/workflows/advisory-helm-schema.yaml,.github/actions/prepare-helm-infra/action.yaml,.github/actions/setup-python/action.yaml,tools/advisory-helm-schema-checks.py,tools/yaml_input_preflight.py,tools/fixtures/kubeconform-schemas/**,tools/fixtures/osac-ui-chart-ci-values.yaml,docs/testing/advisory-helm-schema.md}'
 
 # Gates check-generated-code.yaml.
 proto-check:

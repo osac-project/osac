@@ -392,7 +392,6 @@ UI_HOSTNAME     = osac-ui-$(NS).$(DOMAIN)
 # dev-full reuses the dev control-plane values, plus an overlay that disables
 # AAP-based networking provisioning and enables its local TopoLVM StorageClass.
 PROFILE_BASES := values/profile-bases.tsv
-PROFILE_BASE := $(shell awk -F '\t' -v profile='$(PROFILE)' '$$1 == profile { print $$2 }' $(PROFILE_BASES))
 INSTANCE_VALUES_EXTRA :=
 INSTANCE_HELM_ARGS :=
 INFRA_VALUES_EXTRA :=
@@ -409,6 +408,9 @@ INFRA_VALUES_EXTRA := -f values/dev/kind-infra-devfull.yaml
 INFRA_HELM_ARGS := --set topolvm.enabled=true --set lvms.enabled=false
 endif
 else ifdef PROFILE
+# Read the inventory without interpolating the selected profile into shell code.
+PROFILE_BASE_ENTRIES := $(shell awk -F '\t' '!/^#/ && NF == 2 { print $$1 "=" $$2 }' $(PROFILE_BASES))
+PROFILE_BASE := $(patsubst $(PROFILE)=%,%,$(filter $(PROFILE)=%,$(PROFILE_BASE_ENTRIES)))
 PROFILE_VALUES_BASE := $(or $(PROFILE_BASE),$(PROFILE))
 INFRA_VALUES    := values/$(PROFILE_VALUES_BASE)/infra.yaml
 INSTANCE_VALUES := values/$(PROFILE_VALUES_BASE)/instance.yaml

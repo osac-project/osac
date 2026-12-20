@@ -43,8 +43,16 @@
           "properties": {"replicas": {"type": "integer"}},
           "additionalProperties": true
         },
-        "redis": {"type": "object", "additionalProperties": true},
-        "database": {"type": "object", "additionalProperties": true},
+        "redis": {
+          "type": "object",
+          "properties": {"replicas": {"type": "integer"}},
+          "additionalProperties": true
+        },
+        "database": {
+          "type": "object",
+          "properties": {"database_secret": {"type": "string"}},
+          "additionalProperties": true
+        },
         "controller": {
           "type": "object",
           "properties": {"disabled": {"type": "boolean"}, "name": {"type": "string"}},

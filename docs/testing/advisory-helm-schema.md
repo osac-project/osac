@@ -44,18 +44,19 @@ has no validation errors.
 | Kubeconform | 0.8.0; release archive SHA-256 `9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883` |
 | Kubernetes schemas | `yannh/kubernetes-json-schema` commit `9680ca44334f09af1a899226a45d7ec49946998c` |
 | OpenShift schemas | 4.17.0 standalone strict; Route SHA-256 `0fc3a2b26268d6e9e9a9ef36823a15cb30b58f4cb9286232d20cb4c83b7d8f63`; SecurityContextConstraints SHA-256 `39b5b6babdd2294a7c5f5d657561b3c736e4d428c702fa75ca70dc9da3acc06b` |
-| Kubernetes CustomResourceDefinition partial overlay | `apiextensions.k8s.io/v1`; selected fields include `JSONSchemaProps.required` from Kubernetes `v1.30.0` (`types_jsonschema.go`); SHA-256 `a67241524c6f05eb9d7e2755d1cf4755119b9bb8f5b5fd25075c9bdc7c33eb71` |
-| AnsibleAutomationPlatform partial overlay | `aap.ansible.com/v1alpha1`; selected fields include `spec.api.replicas` from the versioned [AAP 2.6 API reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_); SHA-256 `93496ee478f0a27f1f47ee72c6388fcd389a4248b9ac0d2769fcd42f980acebe` |
+| Kubernetes CustomResourceDefinition partial overlay | `apiextensions.k8s.io/v1`; recursive schema and conversion fields from Kubernetes `v1.30.0`; SHA-256 `144de9d2165754442935587697cd7eb162f3e0104543c9cc5f1cd1a178b859db` |
+| AnsibleAutomationPlatform partial overlay | `aap.ansible.com/v1alpha1`; API and Redis replicas and the database Secret name from the versioned [AAP 2.6 API reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/reference-ansibleautomationplatform__aap_ansible_com_v1alpha1_); SHA-256 `3ca652153cd5ba8d648888f10bc0aac740fb69c42c5c75f5b41d99541f33d0bc` |
 | Other CRD schemas | `datreeio/CRDs-catalog` commit `d2e317b7e8745be8edec578f8fab731be1a4a345` |
 
 The Kubeconform release archive, OpenShift schema files, and local schema overlays are SHA-256 verified before use.
-Kubernetes and CRD schema URLs use immutable source commits; the CustomResourceDefinition nested field definition is
-based on the Kubernetes `v1.30.0` API type.
+Kubernetes and CRD schema URLs use immutable source commits. The CRD overlay derives its recursive schema and
+conversion definitions from the [Kubernetes v1.30.0 OpenAPI document](https://raw.githubusercontent.com/kubernetes/kubernetes/v1.30.0/api/openapi-spec/v3/apis__apiextensions.k8s.io__v1_openapi.json)
+and represents the schema-or-boolean and schema-or-array unions described by the v1 API.
 
 ## Local commands
 
-Use Helm 3.22.0 and Python with PyYAML 6.0.3. Prepare the same chart dependencies as CI, then run the complete advisory
-scan or only its clean/known-bad fixtures:
+Run on Linux amd64 with Helm 3.22.0 and Python with PyYAML 6.0.3. Prepare the same chart dependencies as CI,
+then run the complete advisory scan or only its clean/known-bad fixtures:
 
 ```bash
 make -C osac-installer helm-infra-deps
@@ -64,14 +65,14 @@ uv run --no-project --with PyYAML==6.0.3 python tools/advisory-helm-schema-check
 uv run --no-project --with PyYAML==6.0.3 python tools/advisory-helm-schema-checks.py --self-test-only
 ```
 
-The script downloads the digest-pinned Kubeconform and OpenShift schema assets into `${RUNNER_TEMP:-/tmp}`. Both
-commands exit successfully after reporting findings or incomplete setup; inspect the printed report and per-resource
-output for scan state.
+The script downloads the pinned Kubeconform and OpenShift schema assets into a private temporary directory. It keeps
+fixtures and rendered files in the same per-run workspace and removes the workspace on exit. Inspect the printed
+report and resource output for findings or incomplete checks.
 
 ## Initial baseline
 
 Baseline source: `origin/main` at `ebc43d422194aaec86cbfce6e69d2796dfa64163`, checked before this PR's changes. The
-chart sources and values are unchanged by this PR. Helm 3.22.0 rendered 10 component/UI files and 22 installer files,
+baseline predates the duplicate-key cleanup. Helm 3.22.0 rendered 10 component/UI files and 22 installer files,
 containing 2,756 Kubernetes objects. Direct UI lint passed. Kubeconform reported the following existing conditions on
 each schema pass; the wrapper reports both passes as `INCOMPLETE` because these resources could not all be validated.
 
@@ -113,9 +114,9 @@ Using the saved baseline render set above (no chart rerender was available in th
 accepted all 176 rendered `apiextensions.k8s.io/v1` CustomResourceDefinitions and all 10 rendered
 `aap.ansible.com/v1alpha1` resources with the local overlays: 186 valid, 0 invalid, and 0 schema errors in about
 17 seconds. This only demonstrates acceptance under selected overlay fields, not full API validation. The overlays
-still accept a non-object `openAPIV3Schema.properties` and a string `spec.redis.replicas`; a fixture now verifies that
-such an underlying clean result is reported as `INCOMPLETE`. The other overlay fixtures reject invalid scope, a boolean
-`openAPIV3Schema.required`, the wrong `no_log` type, and a string `spec.api.replicas`. The shared preflight fixtures
+still accept unrecognized schema type names and unvalidated AAP resource requirements. A fixture verifies that those
+gaps keep the result `INCOMPLETE`. Negative fixtures cover CRD scope, root and nested `required` fields, conversion
+strategy, AAP logging, API and Redis replica counts, and the database Secret name. The shared preflight fixtures
 reject raw and loader-resolved duplicate keys, repeated merge keys, and invalid calendar scalars; the scalar fixture
 also verifies later inputs are scanned and the production Kubeconform report remains `INCOMPLETE` without losing
 earlier rows.

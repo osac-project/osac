@@ -47,10 +47,10 @@ CRD_SCHEMA = (
     "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
 AAP_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/aap.ansible.com/ansibleautomationplatform_v1alpha1.json"
-AAP_SCHEMA_SHA256 = "93496ee478f0a27f1f47ee72c6388fcd389a4248b9ac0d2769fcd42f980acebe"
+AAP_SCHEMA_SHA256 = "3ca652153cd5ba8d648888f10bc0aac740fb69c42c5c75f5b41d99541f33d0bc"
 LOCAL_CRD_SCHEMA = str(ROOT / "tools/fixtures/kubeconform-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json")
 KUBERNETES_CRD_SCHEMA_PATH = ROOT / "tools/fixtures/kubeconform-schemas/apiextensions.k8s.io/customresourcedefinition_v1.json"
-KUBERNETES_CRD_SCHEMA_SHA256 = "a67241524c6f05eb9d7e2755d1cf4755119b9bb8f5b5fd25075c9bdc7c33eb71"
+KUBERNETES_CRD_SCHEMA_SHA256 = "144de9d2165754442935587697cd7eb162f3e0104543c9cc5f1cd1a178b859db"
 LOCAL_SCHEMA_COVERAGE_LIMITATION = (
     "the pinned CustomResourceDefinition and AnsibleAutomationPlatform schemas are partial field overlays; "
     "they do not establish complete API validation"
@@ -435,6 +435,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          properties:
+            displayName:
+              type: string
+            tags:
+              type: array
+              items:
+                type: string
+          additionalProperties: false
           required:
             - displayName
 """
@@ -442,9 +450,13 @@ BAD_CUSTOM_RESOURCE_DEFINITION = CUSTOM_RESOURCE_DEFINITION.replace("scope: Name
 BAD_CRD_REQUIRED_FIELD = CUSTOM_RESOURCE_DEFINITION.replace(
     "          required:\n            - displayName", "          required: true"
 )
-PARTIAL_SCHEMA_CRD_PROPERTIES = CUSTOM_RESOURCE_DEFINITION.replace(
-    "          required:\n            - displayName", "          properties: not-an-object\n          required:\n            - displayName"
+BAD_CRD_NESTED_SCHEMA = CUSTOM_RESOURCE_DEFINITION.replace(
+    "            displayName:\n              type: string",
+    "            displayName:\n              required: true",
 )
+BAD_CRD_CONVERSION = CUSTOM_RESOURCE_DEFINITION.replace("  versions:", "  conversion:\n    strategy: 42\n  versions:")
+# The API additionally validates schema type names, beyond the OpenAPI field type.
+PARTIAL_SCHEMA_CRD_TYPE = CUSTOM_RESOURCE_DEFINITION.replace("          type: object", "          type: unknown")
 ANSIBLE_AUTOMATION_PLATFORM = """apiVersion: aap.ansible.com/v1alpha1
 kind: AnsibleAutomationPlatform
 metadata:
@@ -452,6 +464,10 @@ metadata:
 spec:
   api:
     replicas: 1
+  redis:
+    replicas: 1
+  database:
+    database_secret: example-db-settings
   controller:
     disabled: false
   eda:
@@ -466,9 +482,17 @@ spec:
   route_tls_termination_mechanism: Edge
 """
 BAD_ANSIBLE_AUTOMATION_PLATFORM = ANSIBLE_AUTOMATION_PLATFORM.replace("no_log: true", 'no_log: "true"')
-BAD_AAP_API_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace("    replicas: 1", '    replicas: "1"')
-PARTIAL_SCHEMA_AAP_REDIS_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
-    "  controller:\n", '  redis:\n    replicas: "3"\n  controller:\n'
+BAD_AAP_API_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "  api:\n    replicas: 1", '  api:\n    replicas: "1"'
+)
+BAD_AAP_REDIS_REPLICAS = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "  redis:\n    replicas: 1", '  redis:\n    replicas: "1"'
+)
+BAD_AAP_DATABASE_SECRET = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "database_secret: example-db-settings", "database_secret: {name: example-db-settings}"
+)
+PARTIAL_SCHEMA_AAP_RESOURCES = ANSIBLE_AUTOMATION_PLATFORM.replace(
+    "  api:\n    replicas: 1", "  api:\n    replicas: 1\n    resource_requirements: not-an-object"
 )
 
 
@@ -643,7 +667,7 @@ def check_partial_schema_coverage_fixture(
             fixture = write_fixture(
                 manifests,
                 "partial-overlays.yaml",
-                PARTIAL_SCHEMA_CRD_PROPERTIES + "---\n" + PARTIAL_SCHEMA_AAP_REDIS_REPLICAS,
+                PARTIAL_SCHEMA_CRD_TYPE + "---\n" + PARTIAL_SCHEMA_AAP_RESOURCES,
             )
             fixture_report = Report(None)
             report_kubeconform(
@@ -761,8 +785,12 @@ def run_fixtures(
     local_cases = (
         ("Kubernetes CustomResourceDefinition", CUSTOM_RESOURCE_DEFINITION, BAD_CUSTOM_RESOURCE_DEFINITION),
         ("Kubernetes CRD required field", CUSTOM_RESOURCE_DEFINITION, BAD_CRD_REQUIRED_FIELD),
+        ("Kubernetes CRD nested schema", CUSTOM_RESOURCE_DEFINITION, BAD_CRD_NESTED_SCHEMA),
+        ("Kubernetes CRD conversion strategy", CUSTOM_RESOURCE_DEFINITION, BAD_CRD_CONVERSION),
         ("AnsibleAutomationPlatform", ANSIBLE_AUTOMATION_PLATFORM, BAD_ANSIBLE_AUTOMATION_PLATFORM),
         ("AnsibleAutomationPlatform API replicas", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_API_REPLICAS),
+        ("AnsibleAutomationPlatform Redis replicas", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_REDIS_REPLICAS),
+        ("AnsibleAutomationPlatform database secret", ANSIBLE_AUTOMATION_PLATFORM, BAD_AAP_DATABASE_SECRET),
     )
     openshift_cases = (
         ("OpenShift", ROUTE, BAD_ROUTE),
@@ -1009,21 +1037,25 @@ def check_ui_chart(helm: str, manifests: Path, report: Report) -> bool:
     started = time.monotonic()
     chart = ROOT / "osac-ui/charts/ui"
     values = ROOT / "tools/fixtures/osac-ui-chart-ci-values.yaml"
-    lint = run_command([helm, "lint", str(chart), "--values", str(values)], cwd=ROOT, timeout=300)
-    print_output("Direct osac-ui chart lint", lint.stdout)
-    if lint.returncode:
-        summary = re.search(r"\d+\s+chart\(s\) linted,\s*(\d+)\s+chart\(s\) failed", lint.stdout)
-        state = "findings" if summary and int(summary.group(1)) else "incomplete"
-        report.add(
-            "Direct osac-ui chart lint",
-            state,
-            f"helm lint reported {summary.group(1)} failed chart(s)"
-            if summary and int(summary.group(1))
-            else f"helm lint exited {lint.returncode} without a chart-finding summary",
-            time.monotonic() - started,
-        )
+    try:
+        lint = run_command([helm, "lint", str(chart), "--values", str(values)], cwd=ROOT, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        report.add("Direct osac-ui chart lint", "incomplete", str(error), time.monotonic() - started)
     else:
-        report.add("Direct osac-ui chart lint", "clean", "helm lint passed", time.monotonic() - started)
+        print_output("Direct osac-ui chart lint", lint.stdout)
+        if lint.returncode:
+            summary = re.search(r"\d+\s+chart\(s\) linted,\s*(\d+)\s+chart\(s\) failed", lint.stdout)
+            state = "findings" if summary and int(summary.group(1)) else "incomplete"
+            report.add(
+                "Direct osac-ui chart lint",
+                state,
+                f"helm lint reported {summary.group(1)} failed chart(s)"
+                if summary and int(summary.group(1))
+                else f"helm lint exited {lint.returncode} without a chart-finding summary",
+                time.monotonic() - started,
+            )
+        else:
+            report.add("Direct osac-ui chart lint", "clean", "helm lint passed", time.monotonic() - started)
     rendered = render_chart(helm, chart, "osac-ui", manifests / "osac-ui-ui.yaml", values)
     report.add(
         "Render osac-ui/charts/ui",
@@ -1090,7 +1122,9 @@ def render_and_validate(
     fixtures = all(fixture_status.values())
     common_fixtures = (
         "Kubernetes CustomResourceDefinition", "Kubernetes CRD required field",
+        "Kubernetes CRD nested schema", "Kubernetes CRD conversion strategy",
         "AnsibleAutomationPlatform", "AnsibleAutomationPlatform API replicas",
+        "AnsibleAutomationPlatform Redis replicas", "AnsibleAutomationPlatform database secret",
         "Partial custom-resource schema coverage", "duplicate YAML keys",
         "YAML scalar construction", "Helm stdout/stderr separation",
     )
@@ -1147,42 +1181,28 @@ def main() -> int:
         help="run known-good and known-bad Helm/schema fixtures without rendering repository charts",
     )
     args = parser.parse_args()
-    runner_temp = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
-    cache = runner_temp / "osac-advisory-helm-schema"
-    cache.mkdir(parents=True, exist_ok=True)
     summary = Path(os.environ["GITHUB_STEP_SUMMARY"]) if os.environ.get("GITHUB_STEP_SUMMARY") else None
     report = Report(summary)
-    helm = shutil.which("helm")
-    kubeconform = install_kubeconform(cache, report)
-    openshift_schema = prepare_openshift_schemas(cache, report)
-    schemas_ready = verify_schema_assets(report)
-    fixture_status = run_fixtures(
-        helm,
-        kubeconform,
-        openshift_schema,
-        cache / "tests",
-        cache / "schema-cache",
-        report,
-        schemas_ready,
-    )
-    if not args.self_test_only:
-        try:
-            with tempfile.TemporaryDirectory(dir=cache, prefix="render-") as scratch:
-                render_and_validate(helm, kubeconform, openshift_schema, Path(scratch), cache, report, fixture_status)
-        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, yaml.YAMLError) as error:
-            report.add("Advisory Helm/schema runner", "incomplete", str(error))
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="osac-advisory-helm-schema-", dir=os.environ.get("RUNNER_TEMP") or None
+        ) as workspace:
+            scratch = Path(workspace)
+            cache = scratch / "cache"
+            helm = shutil.which("helm")
+            kubeconform = install_kubeconform(cache, report)
+            openshift_schema = prepare_openshift_schemas(cache, report)
+            schemas_ready = verify_schema_assets(report)
+            fixture_status = run_fixtures(
+                helm, kubeconform, openshift_schema, scratch / "tests", cache / "schema-cache", report, schemas_ready
+            )
+            if not args.self_test_only:
+                render_and_validate(helm, kubeconform, openshift_schema, scratch, cache, report, fixture_status)
+    except Exception as error:
+        report.add("Advisory Helm/schema runner", "incomplete", f"unexpected runner failure: {error}")
     report.write_summary()
-    # The advisory workflow exposes results without changing the required CI conclusion.
     return 0
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Exception as error:
-        summary = Path(os.environ["GITHUB_STEP_SUMMARY"]) if os.environ.get("GITHUB_STEP_SUMMARY") else None
-        report = Report(summary)
-        report.add("Advisory Helm/schema runner", "incomplete", f"unexpected runner failure: {error}")
-        report.write_summary()
-        print(f"Advisory Helm/schema runner incomplete: {error}", file=sys.stderr)
-        sys.exit(0)
+    sys.exit(main())

@@ -44,33 +44,42 @@ jobs:
           repo: ${{ github.repository }}
           number: ${{ github.event.pull_request.number }}
           head-ref: ${{ github.event.merge_group.head_ref }}
+
   helm-schema:
     name: Advisory Helm and strict schema checks
     needs: plan
     if: needs.plan.outputs.selected == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Setup has a 27-minute combined budget. Leave room for the scan's
+    # 35-minute timeout, kill grace period, and the failure summary.
+    timeout-minutes: 70
     steps:
       - name: Checkout repository
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Helm
+        timeout-minutes: 4
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
         with:
           version: v3.22.0
 
       - name: Set up Python
+        timeout-minutes: 3
         uses: ./.github/actions/setup-python
 
       - name: Install pinned YAML parser
+        timeout-minutes: 3
         run: python3 -m pip install 'PyYAML==6.0.3'
 
       - name: Prepare infrastructure Helm charts
+        timeout-minutes: 8
         uses: ./.github/actions/prepare-helm-infra
 
       - name: Build installer chart dependencies
+        timeout-minutes: 6
         working-directory: osac-installer
         run: timeout --kill-after=10s 5m helm dependency build charts/osac/
 

@@ -19,6 +19,7 @@ package nico
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -37,12 +38,14 @@ func testConfig(serverURL string) Config {
 	}
 }
 
-func writeToken(w http.ResponseWriter) {
+func respondJSON(w http.ResponseWriter, statusCode int, payload string) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"access_token": "test-token",
-		"expires_in":   300,
-	})
+	w.WriteHeader(statusCode)
+	_, _ = w.Write([]byte(payload + "\n"))
+}
+
+func writeToken(w http.ResponseWriter) {
+	respondJSON(w, http.StatusOK, `{"access_token":"test-token","expires_in":300}`)
 }
 
 var _ = Describe("NICo client", func() {
@@ -370,6 +373,217 @@ var _ = Describe("NICo client", func() {
 				[]byte(`{"message":"labels: up to 10 key/value pairs can be specified in labels"}`))
 			Expect(IsMachineLabelCountExceeded(labelsErr)).To(BeTrue())
 			Expect(IsInstanceTypeNotFound(labelsErr)).To(BeFalse())
+		})
+	})
+
+	Describe("power operations", func() {
+		It("sends On with acknowledgeAttachedInstance to the provider org", func() {
+			var methods, paths, bodies []string
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/machine/m1/power":
+					body, _ := io.ReadAll(r.Body)
+					methods = append(methods, r.Method)
+					paths = append(paths, r.URL.Path)
+					bodies = append(bodies, string(body))
+					respondJSON(w, http.StatusAccepted, `{"message":"accepted"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			err = client.MachinePowerControl(GinkgoT().Context(), "infra", "m1", MachinePowerActionOn)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(methods).To(ContainElement("PATCH"))
+			Expect(paths).To(ContainElement("/v2/org/infra/nico/machine/m1/power"))
+			Expect(bodies[0]).To(ContainSubstring(`"action":"On"`))
+			Expect(bodies[0]).To(ContainSubstring(`"acknowledgeAttachedInstance":true`))
+		})
+
+		It("sends ForceOff to the provider org", func() {
+			var methods, bodies []string
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/machine/m1/power":
+					body, _ := io.ReadAll(r.Body)
+					methods = append(methods, r.Method)
+					bodies = append(bodies, string(body))
+					respondJSON(w, http.StatusAccepted, `{"message":"accepted"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			err = client.MachinePowerControl(GinkgoT().Context(), "infra", "m1", MachinePowerActionForceOff)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bodies[0]).To(ContainSubstring(`"action":"ForceOff"`))
+		})
+
+		It("classifies a 409 power conflict", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/machine/m1/power":
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"message":"conflict"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			err = client.MachinePowerControl(GinkgoT().Context(), "infra", "m1", MachinePowerActionOn)
+			Expect(IsConflict(err)).To(BeTrue())
+		})
+	})
+
+	Describe("tray power observation", func() {
+		It("reads the observed state with siteId", func() {
+			var query string
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/tray/ctrl-1":
+					query = r.URL.RawQuery
+					respondJSON(w, http.StatusOK, `{"id":"ctrl-1","powerState":"On","nvLinkDomainId":"","taskStats":{"pendingTaskCount":0,"activeTaskCount":0},"health":{"source":"probe","observedAt":"2026-12-13T00:00:00Z","successes":[],"alerts":[]}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			state, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state).To(Equal(TrayPowerStateOn))
+			Expect(query).To(ContainSubstring("siteId=site-1"))
+		})
+
+		It("returns an error when the tray reports no power state", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/tray/ctrl-1":
+					respondJSON(w, http.StatusOK, `{"id":"ctrl-1","nvLinkDomainId":"","taskStats":{"pendingTaskCount":0,"activeTaskCount":0},"health":{"source":"probe","observedAt":"2026-12-13T00:00:00Z","successes":[],"alerts":[]}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+			Expect(err).To(MatchError(ContainSubstring("no power state")))
+		})
+	})
+
+	Describe("instance operations", func() {
+		It("reboots the instance in the tenant org with triggerReboot", func() {
+			var methods, paths, bodies []string
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/test-org/nico/instance/inst-1":
+					body, _ := io.ReadAll(r.Body)
+					methods = append(methods, r.Method)
+					paths = append(paths, r.URL.Path)
+					bodies = append(bodies, string(body))
+					respondJSON(w, http.StatusOK, `{"id":"inst-1","status":"Ready"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			err = client.TriggerInstanceReboot(GinkgoT().Context(), "test-org", "inst-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(methods).To(ContainElement("PATCH"))
+			Expect(paths).To(ContainElement("/v2/org/test-org/nico/instance/inst-1"))
+			Expect(bodies[0]).To(ContainSubstring(`"triggerReboot":true`))
+		})
+
+		It("reads the instance status", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/test-org/nico/instance/inst-1":
+					respondJSON(w, http.StatusOK,
+						`{"id":"inst-1","status":"Ready","labels":{"osac.openshift.io/bmi-uid":"uid-1"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			instance, err := client.GetInstance(GinkgoT().Context(), "test-org", "inst-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(instance.Status).To(Equal(InstanceStatusReady))
+			Expect(instance.Labels["osac.openshift.io/bmi-uid"]).To(Equal("uid-1"))
+		})
+	})
+
+	Describe("infrastructure provider", func() {
+		It("resolves and caches the provider", func() {
+			var hitCount atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/test-org/nico/infrastructure-provider/current":
+					hitCount.Add(1)
+					respondJSON(w, http.StatusOK, `{"id":"provider-1","org":"infra"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			provider, err := client.CurrentInfrastructureProvider(GinkgoT().Context())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.Org).To(Equal("infra"))
+			Expect(provider.ID).To(Equal("provider-1"))
+
+			_, err = client.CurrentInfrastructureProvider(GinkgoT().Context())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hitCount.Load()).To(Equal(int32(1)), "provider must be cached after the first lookup")
 		})
 	})
 })

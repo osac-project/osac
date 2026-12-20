@@ -1,13 +1,13 @@
 # Upgrade a Cluster with Cluster-as-a-Service
 
-Use one request to select an OpenShift target version for a whole Cluster-as-a-Service (CaaS) cluster. OSAC upgrades the hosted control plane first. Then OSAC upgrades the participating node pools automatically.
+Use one request to select an OpenShift target version for a whole Cluster-as-a-Service (CaaS) cluster. OSAC upgrades the hosted control plane first. Then OSAC upgrades the participating node sets automatically.
 
 This guide is for tenant users who can update clusters. Install the `osac` CLI. Log in with `osac login`.
 
 ## Before you begin
 
 - Select a cluster with a ready control plane, ready workers, and observed current versions.
-- Review workload disruption safeguards before large node-pool changes. In-place node upgrades evict and relocate pods. A PodDisruptionBudget can block progress if the cluster has too few nodes to keep workloads available. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
+- Review workload disruption safeguards before large node-set changes. In-place node upgrades evict and relocate pods. A PodDisruptionBudget can block progress if the cluster has too few nodes to keep workloads available. See [Pod disruption budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-budgets).
 
 ## Choose a target version
 
@@ -18,7 +18,7 @@ OSAC accepts a target when:
 - It resolves to an enabled [ClusterVersion](../../fulfillment-service/docs/CAAS.md#manage-cluster-versions) with a release image.
 - Its catalog state is ACTIVE or DEPRECATED.
 
-You can select a target by ClusterVersion catalog name or OpenShift semantic version. Selecting the currently stored target again leaves the current upgrade unchanged.
+You can select a target by ClusterVersion catalog name or OpenShift semantic version. Selecting the currently stored target again creates no new upgrade.
 
 OSAC rejects:
 
@@ -31,25 +31,21 @@ OSAC rejects:
 - You can monitor progress and history.
 - You can make other cluster changes that do not change the target version.
 - You cannot select a new target until the current upgrade reaches `SUCCEEDED`.
-- You cannot cancel a running upgrade.
 - A `TIMED_OUT` upgrade remains active.
-- The control plane upgrades first. OSAC schedules node pools after the control plane reaches the target.
-- If you delete a participating node set during an upgrade, OSAC stops including it in the upgrade. The aggregate status reflects the remaining participants.
+- If you delete a participating node set during an upgrade, OSAC stops including it in the upgrade. The aggregate status reflects the remaining participants, and OSAC later clears its stale status entry.
 - If you add a node set during an upgrade, OSAC creates it with the target version. The new node set does not participate in the upgrade.
 
 ## How a whole-cluster upgrade works
 
-`Cluster.spec.version` sets the version for the control plane and every participating node set. OSAC applies the same target to the control plane and all participating node pools.
+`Cluster.spec.version` sets the version for the control plane and every participating node set. OSAC applies the same target to the control plane and all participating node sets.
 
 When OSAC accepts an upgrade request:
 
 1. It records one aggregate progress entry in `Cluster.status.upgrade_history`.
 2. It upgrades the hosted control plane first.
-3. After the control plane reaches the target, OSAC schedules the participating node pools.
-4. Each node pool reports its observed version independently.
-5. OSAC marks the upgrade as `SUCCEEDED` when the control plane and all participating node pools reach the target.
-
-You can select a new target after the current upgrade reaches `SUCCEEDED`. A `TIMED_OUT` upgrade remains active.
+3. After the control plane reaches the target, OSAC schedules the participating node sets.
+4. Each node set reports its observed version independently.
+5. OSAC marks the upgrade as `SUCCEEDED` when the control plane and all participating node sets reach the target.
 
 ## Request an upgrade with the CLI
 
@@ -63,7 +59,7 @@ osac upgrade cluster "$CLUSTER" --version "$TARGET"
 
 OSAC accepts the request and returns immediately. Monitor the upgrade with `osac describe cluster`.
 
-`--version` accepts a ClusterVersion catalog name or an OpenShift semantic version. The CLI resolves both with the same rules that it uses during cluster creation. Selecting the currently stored target again leaves the current upgrade unchanged.
+`--version` accepts a ClusterVersion catalog name or an OpenShift semantic version. The CLI resolves both with the same rules that it uses during cluster creation.
 
 ## Request an upgrade with the API
 
@@ -163,9 +159,9 @@ Each history entry records:
 |-------|---------|
 | `UNSPECIFIED` | No upgrade is in progress. |
 | `PENDING` | OSAC accepted the request and is preparing the upgrade. |
-| `PROGRESSING` | OSAC is upgrading the control plane, or the control plane is complete and OSAC is upgrading the node pools. |
+| `PROGRESSING` | OSAC is upgrading the control plane, or the control plane is complete and OSAC is upgrading the node sets. |
 | `TIMED_OUT` | The upgrade is taking longer than expected. OSAC continues monitoring. |
-| `SUCCEEDED` | The control plane and all participating node pools reached the target. |
+| `SUCCEEDED` | The control plane and all participating node sets reached the target. |
 
 ## Interpret timeouts and errors
 
@@ -176,7 +172,7 @@ When an upgrade is `TIMED_OUT`:
 - OSAC continues to monitor progress.
 - The history message names the first component that timed out.
 - A node set whose `observed_version` remains below the target is still upgrading.
-- The upgrade becomes `SUCCEEDED` only after every participating node pool and the control plane reach the target.
+- The upgrade becomes `SUCCEEDED` only after every participating node set and the control plane reach the target.
 
 The following reasons are common, representative examples, not an exhaustive diagnostic procedure.
 
@@ -194,10 +190,8 @@ For deeper OpenShift diagnostics, see [Performing a cluster update](https://docs
 
 ## Recovery and limitations
 
-- If the control plane does not finish its upgrade, the node pools stay at the current version.
-- Node pools progress independently after OSAC schedules them. An error on one node pool does not stop the other participating node pools.
+- If the control plane does not finish its upgrade, the node sets stay at the current version.
+- Node sets progress independently after OSAC schedules them. An error on one node set does not stop the other participating node sets.
 - You cannot cancel a running upgrade.
-- If you delete a participating node set during an upgrade, OSAC stops including it and later clears its stale status entry.
-- Each node pool uses the whole-cluster target.
 
 For the broader CaaS workflow, see the [Cluster-as-a-Service User Guide](../../fulfillment-service/docs/CAAS.md).

@@ -85,6 +85,14 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 		providerResources = append(providerResources, hubGroup)
+		By("checking provider network state before the BMI attachment moves its switch port")
+		if executions.ExpectedFabric == "netris" {
+			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
+		}
+
+		if executions.ExpectedFabric == "agentless_net" {
+			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
+		}
 
 		By("creating a standalone BareMetalInstance with fabric attachment and auto ExternalIP")
 
@@ -119,15 +127,6 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		ready := fixtures.WaitBareMetalInstanceNetworkReady(ctx, tool, bmi.GetId())
 		Expect(ready.GetStatus().GetNetworkAttachmentStatuses()[0].GetIpAddress()).
 			To(Equal(attachment.Status.DHCPLease.IPAddress))
-
-		if executions.ExpectedFabric == "netris" {
-			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
-		}
-
-		if executions.ExpectedFabric == "agentless_net" {
-			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
-		}
-
 		By("deleting the BMI and verifying NetworkAttachment teardown")
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
 

@@ -965,9 +965,11 @@ func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkReso
 	}
 
 	Expect(json.Unmarshal(body, &state)).To(Succeed())
-	Expect(state.Ports).To(Equal(map[string][]int{
-		"swp1": {30}, "swp2": {30}, "swp3": {200},
-	}), "default Subnet setup must preserve the seeded access-port VLANs")
+	expectedPorts := map[string][]int{"swp1": {30}, "swp2": {30}, "swp3": {200}}
+	for port := 4; port <= 11; port++ {
+		expectedPorts[fmt.Sprintf("swp%d", port)] = []int{30}
+	}
+	Expect(state.Ports).To(Equal(expectedPorts), "default Subnet setup must preserve the seeded access-port VLANs")
 	Expect(state.VLANs).To(ContainElement(subnetVLAN), "default Subnet setup must create its allocated VLAN")
 	Expect(state.TrunkPorts).To(Equal([]string{"swp100"}), "default Subnet setup must configure the declared trunk")
 	Expect(state.TrunkVLANs["swp100"]).To(ContainElement(subnetVLAN),

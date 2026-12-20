@@ -243,10 +243,13 @@ def prepare_agentless_net_awx_fixture(
         prepare_agentless_net_contract_state(
             fixture_workspace / "network.sqlite3", tenant
         )
+        # Keep access ports for the four-process CaaS BMaaS inventory in provisioning VLAN 30.
+        switch_ports = {"swp1": [30], "swp2": [30], "swp3": [200]}
+        switch_ports.update({f"swp{number}": [30] for number in range(4, 12)})
         (fixture_workspace / "switch.json").write_text(
             json.dumps(
                 {
-                    "ports": {"swp1": [30], "swp2": [30], "swp3": [200]},
+                    "ports": switch_ports,
                     "tombstones": [],
                 },
                 sort_keys=True,

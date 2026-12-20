@@ -13,7 +13,53 @@ aap:
     networkFulfillment:
       enabled: true
       config:
-        AGENTLESS_NET_VN_INVENTORY: '{"all":{"vars":{"agentless_net_provisioning_network":{"name":"provisioning","vlan_id":30},"agentless_net_host_ports":{"bmi-01.example.test":{"eno1":{"switch":"leaf-1","port":"swp1"},"eno2":{"switch":"leaf-1","port":"swp2"}}}},"children":{"net_nodes":{"hosts":{"localhost":{"ansible_host":"127.0.0.1","ansible_user":"contract-test","ansible_become":false}}},"switches":{"hosts":{"leaf-1":{"ansible_host":"127.0.0.1","ansible_user":"contract-test","ansible_network_os":"cumulus","trunk_ports":["swp100"]}}}}}}'
+        # Match the BMaaS suite's four default Ginkgo groups and their two synthetic hosts.
+        AGENTLESS_NET_VN_INVENTORY: |
+          {
+            "all": {
+              "vars": {
+                "agentless_net_provisioning_network": {
+                  "name": "provisioning",
+                  "vlan_id": 30
+                },
+                "agentless_net_host_ports": {
+                  "bmi-01.example.test": {
+                    "eno1": {"switch": "leaf-1", "port": "swp1"},
+                    "eno2": {"switch": "leaf-1", "port": "swp2"}
+                  },
+                  "bmi-p1-worker-01": {"eth0": {"switch": "leaf-1", "port": "swp4"}},
+                  "bmi-p1-worker-02": {"eth0": {"switch": "leaf-1", "port": "swp5"}},
+                  "bmi-p2-worker-01": {"eth0": {"switch": "leaf-1", "port": "swp6"}},
+                  "bmi-p2-worker-02": {"eth0": {"switch": "leaf-1", "port": "swp7"}},
+                  "bmi-p3-worker-01": {"eth0": {"switch": "leaf-1", "port": "swp8"}},
+                  "bmi-p3-worker-02": {"eth0": {"switch": "leaf-1", "port": "swp9"}},
+                  "bmi-p4-worker-01": {"eth0": {"switch": "leaf-1", "port": "swp10"}},
+                  "bmi-p4-worker-02": {"eth0": {"switch": "leaf-1", "port": "swp11"}}
+                }
+              },
+              "children": {
+                "net_nodes": {
+                  "hosts": {
+                    "localhost": {
+                      "ansible_host": "127.0.0.1",
+                      "ansible_user": "contract-test",
+                      "ansible_become": false
+                    }
+                  }
+                },
+                "switches": {
+                  "hosts": {
+                    "leaf-1": {
+                      "ansible_host": "127.0.0.1",
+                      "ansible_user": "contract-test",
+                      "ansible_network_os": "cumulus",
+                      "trunk_ports": ["swp100"]
+                    }
+                  }
+                }
+              }
+            }
+          }
         AGENTLESS_NET_STATE_FILE: /osac-agentless-fixture/caas/network.sqlite3
         AGENTLESS_NET_SSH_PRIVATE_KEY: ""
         ANSIBLE_SSH_EXECUTABLE: /runner/project/osac-aap/tests/integration/fixtures/agentless_switch/ssh

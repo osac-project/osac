@@ -82,10 +82,9 @@ def test_prepare_returns_job_paths_inventory_and_seeded_network_state(
     assert fixture.job_inventory != fixture.inventory
 
     state = json.loads((fixture.workspace / "switch.json").read_text())
-    assert state == {
-        "ports": {"swp1": [30], "swp2": [30], "swp3": [200]},
-        "tombstones": [],
-    }
+    expected_ports = {"swp1": [30], "swp2": [30], "swp3": [200]}
+    expected_ports.update({f"swp{number}": [30] for number in range(4, 12)})
+    assert state == {"ports": expected_ports, "tombstones": []}
 
 
 def test_contract_sitecustomize_patches_the_awx_module_call_site():
@@ -158,7 +157,9 @@ def test_fake_ssh_mutates_only_the_selected_fixture_state(tmp_path):
     first_state = json.loads((first.workspace / "switch.json").read_text())
     second_state = json.loads((second.workspace / "switch.json").read_text())
     assert first_state["ports"]["swp9"] == [100]
-    assert second_state["ports"] == {"swp1": [30], "swp2": [30], "swp3": [200]}
+    expected_ports = {"swp1": [30], "swp2": [30], "swp3": [200]}
+    expected_ports.update({f"swp{number}": [30] for number in range(4, 12)})
+    assert second_state["ports"] == expected_ports
 
 
 def test_prepare_prepends_stub_path_to_existing_pythonpath(tmp_path, monkeypatch):

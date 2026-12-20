@@ -458,8 +458,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 					Metadata: privatev1.Metadata_builder{
 						Name: secretName, Tenant: usersGroup, Project: auth.SystemProjectName,
 					}.Build(),
-					Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-					Data:     map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
+					Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data: map[string][]byte{"public_key": []byte(catalogItemFixtureSSHPublicKey)},
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())

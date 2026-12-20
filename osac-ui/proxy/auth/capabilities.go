@@ -31,7 +31,7 @@ func FetchIssuerURL(fulfillmentAPIURL string, httpClient *http.Client) (string, 
 	capabilitiesURL := strings.TrimSuffix(fulfillmentAPIURL, "/") + "/api/fulfillment/v1/capabilities"
 
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := range 2 {
 		issuer, err := fetchIssuerOnce(capabilitiesURL, httpClient)
 		if err == nil {
 			return issuer, nil
@@ -86,8 +86,7 @@ func isTransientConnError(err error) bool {
 	if errors.Is(err, io.EOF) {
 		return true
 	}
-	var netErr *net.OpError
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
 	}
 	msg := err.Error()

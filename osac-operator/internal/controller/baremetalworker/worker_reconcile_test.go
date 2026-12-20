@@ -171,7 +171,7 @@ var _ = It("returns after persisting the finalizer before observing resources", 
 
 var _ = It("returns after persisting identity repair before resolving prerequisites", func() {
 	r, fc, co := workerReadHarness()
-	co.Status.Workers[0].BareMetalInstance.ID = ""
+	co.Status.Workers[0].Instance.ID = ""
 	co.Status.Workers[0].Phase = workerPhaseProvisioning
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	fc.listed = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "created-id")}
@@ -179,7 +179,7 @@ var _ = It("returns after persisting identity repair before resolving prerequisi
 	Expect(err).NotTo(HaveOccurred(), "repair entered missing pull-secret gate: result=%+v err=%v", res, err)
 	Expect(res.IsZero()).To(BeFalse(), "repair entered missing pull-secret gate: result=%+v err=%v", res, err)
 	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal("created-id"), "repair not persisted before returning")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal("created-id"), "repair not persisted before returning")
 	Expect(fc.names).To(BeEmpty(), "repair not persisted before returning")
 })
 
@@ -239,7 +239,7 @@ var _ = It("BMI recovery rejects ambiguous names", func() {
 		Fail("adopted ambiguous name")
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(""), "persisted ambiguous identity")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(""), "persisted ambiguous identity")
 })
 var _ = Describe("Early Agent observation rejects concurrent worker state changes", func() {
 	for _, mutation := range []string{"appended", "failed", "history"} {
@@ -488,7 +488,7 @@ var _ = It("binds an Agent while another worker waits for its retry", func() {
 	if got := workerByName(co.Status.Workers, "binding-bmi"); got == nil || got.Phase != workerPhaseReady {
 		Fail(fmt.Sprintf("binding did not converge past the pending retry: %+v", co.Status.Workers))
 	}
-	if got := workerByName(co.Status.Workers, "failed-bmi"); got == nil || got.Phase != workerPhaseFailed || got.BareMetalInstance.ID != "failed-id" {
+	if got := workerByName(co.Status.Workers, "failed-bmi"); got == nil || got.Phase != workerPhaseFailed || got.Instance.ID != "failed-id" {
 		Fail(fmt.Sprintf("pending retry lost its recorded incarnation: %+v", co.Status.Workers))
 	}
 	Expect(fc.deletes).To(Equal([]string{"failed-id"}), "pending cleanup deletes=%v, want the failed incarnation only", fc.deletes)
@@ -553,7 +553,7 @@ var _ = It("makes independent progress across mixed worker states", func() {
 	delayed := workerByName(co.Status.Workers, "pending-bmi")
 	Expect(delayed).NotTo(BeNil(), "delayed worker lost its recorded incarnation: %+v", delayed)
 	Expect(delayed.Phase).To(Equal(workerPhaseFailed), "delayed worker lost its recorded incarnation: %+v", delayed)
-	Expect(delayed.BareMetalInstance.ID).To(Equal("pending-id"), "delayed worker lost its recorded incarnation: %+v", delayed)
+	Expect(delayed.Instance.ID).To(Equal("pending-id"), "delayed worker lost its recorded incarnation: %+v", delayed)
 	Expect(fc.deletes).ToNot(BeEmpty(), "pending cleanup was starved by unrelated progress")
 	if deadline := r.workerRecheckDeadline(co.Status.Workers, time.Now()); deadline.RequeueAfter <= 0 {
 		Fail(fmt.Sprintf("no bounded recheck for the delayed worker: %+v", deadline))
@@ -1044,7 +1044,7 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 		Expect(res).To(Equal(workerBoundaryRequeue()))
 		Expect(r.Get(ctx, request.NamespacedName, co)).To(Succeed())
 		Expect(co.Status.Workers).To(HaveLen(1))
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved))
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
 		Expect(apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)).To(BeTrue())
 
 		_, err = r.Reconcile(ctx, request)

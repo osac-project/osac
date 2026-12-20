@@ -75,7 +75,7 @@ func (f *nodeSetClient) CreateBareMetalInstance(ctx context.Context, bmi *privat
 	}
 	recorded := false
 	for _, w := range co.Status.Workers {
-		if w.BareMetalInstance.Name == name {
+		if w.Instance.Name == name {
 			recorded = true
 		}
 	}
@@ -231,8 +231,8 @@ var _ = Describe("New worker status uses the requested phase", func() {
 			Expect(w.NodeSet).To(Equal("compute"), "incorrect worker identity or creation timestamp: %+v", w)
 			Expect(w.InstanceType).To(Equal("standard"), "incorrect worker identity or creation timestamp: %+v", w)
 			Expect(w.Name).To(Equal("bmi-name"), "incorrect worker identity or creation timestamp: %+v", w)
-			Expect(w.Kind).To(Equal(workerKindBMI), "incorrect worker identity or creation timestamp: %+v", w)
-			Expect(w.BareMetalInstance).To(Equal((v1alpha1.BareMetalInstanceReference{Name: "bmi-name", ID: "bmi-id"})), "incorrect worker identity or creation timestamp: %+v", w)
+			Expect(w.Kind).To(Equal(v1alpha1.WorkerKindBareMetalInstance), "incorrect worker identity or creation timestamp: %+v", w)
+			Expect(w.Instance).To(Equal((v1alpha1.WorkerInstanceReference{Name: "bmi-name", ID: "bmi-id"})), "incorrect worker identity or creation timestamp: %+v", w)
 			Expect(w.CreationTimestamp.IsZero()).To(BeFalse(), "incorrect worker identity or creation timestamp: %+v", w)
 		})
 	}
@@ -248,12 +248,12 @@ var _ = It("persists bounded worker names before allocating NodeSet capacity", f
 	}
 	Expect(fc.reservationMissing).To(BeFalse(), "BMI created before its name was persisted in status")
 	for _, w := range co.Status.Workers {
-		Expect(w.BareMetalInstance.Name).To(Equal(w.Name), "missing explicit BMI identity: %+v", w)
-		Expect(w.BareMetalInstance.ID).NotTo(Equal(""), "missing explicit BMI identity: %+v", w)
+		Expect(w.Instance.Name).To(Equal(w.Name), "missing explicit BMI identity: %+v", w)
+		Expect(w.Instance.ID).NotTo(Equal(""), "missing explicit BMI identity: %+v", w)
 		raw, err := json.Marshal(w)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Contains(string(raw), "resourceID")).To(BeFalse(), "incorrect reference JSON: %s", raw)
-		Expect(strings.Contains(string(raw), "bareMetalInstance")).To(BeTrue(), "incorrect reference JSON: %s", raw)
+		Expect(strings.Contains(string(raw), `"instance"`)).To(BeTrue(), "incorrect reference JSON: %s", raw)
 	}
 	first := append([]string(nil), fc.names...)
 	reconcileNodeSetTest(r, co)
@@ -265,18 +265,18 @@ var _ = Describe("NodeSet validation rejects missing recorded BMI names", func()
 		It("id="+id, func() {
 			r, fc, co := nodeSetHarness("missing-reference", nodeRequest("standard", 2))
 			co.Status.Workers = []v1alpha1.WorkerStatus{{
-				Name: "worker-slot", Kind: workerKindBMI, NodeSet: "standard", InstanceType: "standard",
-				Phase: workerPhaseProvisioning, BareMetalInstance: v1alpha1.BareMetalInstanceReference{ID: id},
+				Name: "worker-slot", Kind: v1alpha1.WorkerKindBareMetalInstance, NodeSet: "standard", InstanceType: "standard",
+				Phase: workerPhaseProvisioning, Instance: v1alpha1.WorkerInstanceReference{ID: id},
 			}}
 			Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 			_, err := runWorkerCapacityStage(r, co)
 			Expect(err).To(HaveOccurred(), "expected a missing-reference error, got %v", err)
-			Expect(strings.Contains(err.Error(), "bareMetalInstance.name")).To(BeTrue(), "expected a missing-reference error, got %v", err)
+			Expect(strings.Contains(err.Error(), "instance.name")).To(BeTrue(), "expected a missing-reference error, got %v", err)
 			Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 			Expect(fc.names).To(BeEmpty(), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
 			Expect(co.Status.Workers).To(HaveLen(1), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
-			Expect(co.Status.Workers[0].BareMetalInstance.Name).To(Equal(""), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
-			Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(id), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
+			Expect(co.Status.Workers[0].Instance.Name).To(Equal(""), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
+			Expect(co.Status.Workers[0].Instance.ID).To(Equal(id), "incomplete reference was guessed or provisioning continued: creates=%v workers=%+v", fc.names, co.Status.Workers)
 		})
 	}
 })
@@ -284,7 +284,7 @@ var _ = Describe("NodeSet validation rejects missing recorded BMI names", func()
 var _ = It("rejects pending BMI recovery without a recorded name", func() {
 	r, fc, co := nodeSetHarness("missing-reference", nodeRequest("standard", 1))
 	co.Status.Workers = []v1alpha1.WorkerStatus{{
-		Name: "worker-slot", Kind: workerKindBMI, NodeSet: "standard", InstanceType: "standard",
+		Name: "worker-slot", Kind: v1alpha1.WorkerKindBareMetalInstance, NodeSet: "standard", InstanceType: "standard",
 		Phase: workerPhaseProvisioning,
 	}}
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
@@ -296,18 +296,18 @@ var _ = It("rejects pending BMI recovery without a recorded name", func() {
 			Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 		}.Build(),
 	}.Build()}
-	if err := runDeletionBMIStage(context.Background(), r, co); err == nil || !strings.Contains(err.Error(), "bareMetalInstance.name") {
+	if err := runDeletionBMIStage(context.Background(), r, co); err == nil || !strings.Contains(err.Error(), "instance.name") {
 		Fail(fmt.Sprintf("expected a missing-reference error, got %v", err))
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance).To(Equal((v1alpha1.BareMetalInstanceReference{})), "guessed a BMI reference from the slot name: %+v", co.Status.Workers[0])
+	Expect(co.Status.Workers[0].Instance).To(Equal((v1alpha1.WorkerInstanceReference{})), "guessed a BMI reference from the slot name: %+v", co.Status.Workers[0])
 })
 
 var _ = It("uses the recorded BMI name rather than the worker name for recovery", func() {
 	r, fc, co := nodeSetHarness("recorded-reference", nodeRequest("standard", 1))
 	co.Status.Workers = []v1alpha1.WorkerStatus{{
-		Name: "worker-slot", Kind: workerKindBMI, NodeSet: "standard", InstanceType: "standard",
-		Phase: workerPhaseProvisioning, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "actual-bmi"},
+		Name: "worker-slot", Kind: v1alpha1.WorkerKindBareMetalInstance, NodeSet: "standard", InstanceType: "standard",
+		Phase: workerPhaseProvisioning, Instance: v1alpha1.WorkerInstanceReference{Name: "actual-bmi"},
 	}}
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	fc.bmis = []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{
@@ -327,8 +327,8 @@ var _ = It("uses the recorded BMI name rather than the worker name for recovery"
 	w := co.Status.Workers[0]
 	Expect(co.Status.Workers).To(HaveLen(1), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
 	Expect(w.Name).To(Equal("worker-slot"), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
-	Expect(w.BareMetalInstance.Name).To(Equal("actual-bmi"), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
-	Expect(w.BareMetalInstance.ID).To(Equal("recorded-id"), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
+	Expect(w.Instance.Name).To(Equal("actual-bmi"), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
+	Expect(w.Instance.ID).To(Equal("recorded-id"), "did not preserve the recorded BMI identity: %+v", co.Status.Workers)
 })
 
 var _ = It("rejects a stale NodeSet snapshot rather than rebasing it", func() {
@@ -349,17 +349,17 @@ var _ = It("rejects a stale NodeSet snapshot rather than rebasing it", func() {
 var _ = Describe("Excess worker slot classification", func() {
 	tests := []struct {
 		name      string
-		kind      string
+		kind      v1alpha1.WorkerKind
 		phase     string
 		remaining int
 		want      bool
 	}{
-		{name: "ready worker", kind: workerKindBMI, phase: workerPhaseReady, remaining: 1},
-		{name: "pending reservation", kind: workerKindBMI, phase: workerPhaseProvisioning, remaining: 1},
-		{name: "failed slot awaiting retry", kind: workerKindBMI, phase: workerPhaseFailed, remaining: 1},
-		{name: "capacity satisfied", kind: workerKindBMI, phase: workerPhaseReady, want: true},
-		{name: "unbinding worker", kind: workerKindBMI, phase: workerPhaseUnbinding, remaining: 1, want: true},
-		{name: "deleting worker", kind: workerKindBMI, phase: workerPhaseDeleting, remaining: 1, want: true},
+		{name: "ready worker", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseReady, remaining: 1},
+		{name: "pending reservation", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseProvisioning, remaining: 1},
+		{name: "failed slot awaiting retry", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseFailed, remaining: 1},
+		{name: "capacity satisfied", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseReady, want: true},
+		{name: "unbinding worker", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseUnbinding, remaining: 1, want: true},
+		{name: "deleting worker", kind: v1alpha1.WorkerKindBareMetalInstance, phase: workerPhaseDeleting, remaining: 1, want: true},
 		{name: "other resource kind", kind: "Other", phase: workerPhaseReady, remaining: 1, want: true},
 	}
 	for _, tt := range tests {
@@ -381,9 +381,9 @@ var _ = It("plans worker slots independently for each NodeSet", func() {
 	newer := metav1.NewTime(time.Unix(200, 0))
 	worker := func(name, nodeSet, phase string, created metav1.Time) v1alpha1.WorkerStatus {
 		return v1alpha1.WorkerStatus{
-			Name: name, NodeSet: nodeSet, InstanceType: "standard", Kind: workerKindBMI,
+			Name: name, NodeSet: nodeSet, InstanceType: "standard", Kind: v1alpha1.WorkerKindBareMetalInstance,
 			Phase: phase, CreationTimestamp: created,
-			BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: name},
+			Instance: v1alpha1.WorkerInstanceReference{Name: name},
 		}
 	}
 	ready := worker("ready", "compute", workerPhaseReady, old)
@@ -515,7 +515,7 @@ var _ = It("allocates missing worker slots from the capacity plan", func() {
 	Expect(reserved.InstanceType).To(Equal("standard"), "incorrect scale-up reservation: %+v", reserved)
 	Expect(reserved.Phase).To(Equal(workerPhaseProvisioning), "incorrect scale-up reservation: %+v", reserved)
 	Expect(reserved.Name).NotTo(Equal(""), "incorrect scale-up reservation: %+v", reserved)
-	Expect(reserved.BareMetalInstance.Name).To(Equal(reserved.Name), "incorrect scale-up reservation: %+v", reserved)
+	Expect(reserved.Instance.Name).To(Equal(reserved.Name), "incorrect scale-up reservation: %+v", reserved)
 	plan := planWorkerSlots(co)
 	Expect(plan.missingByNodeSet["compute"]).To(Equal(0), "incorrect post-allocation plan: %+v", plan)
 	Expect(plan.missingByNodeSet["batch"]).To(Equal(0), "incorrect post-allocation plan: %+v", plan)
@@ -528,10 +528,10 @@ var _ = It("allocates missing worker slots from the capacity plan", func() {
 var _ = It("retains healthy older workers during NodeSet scale-down", func() {
 	old := metav1.NewTime(metav1.Now().Add(-time.Hour))
 	co := &v1alpha1.ClusterOrder{Spec: v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{nodeRequest("standard", 1)}}, Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{
-		{NodeSet: "standard", Name: "failed", Kind: workerKindBMI, InstanceType: "standard", Phase: workerPhaseFailed, CreationTimestamp: old},
-		{NodeSet: "standard", Name: "new-ready", Kind: workerKindBMI, InstanceType: "standard", Phase: workerPhaseReady, CreationTimestamp: metav1.Now()},
-		{NodeSet: "standard", Name: "old-ready", Kind: workerKindBMI, InstanceType: "standard", Phase: workerPhaseReady, CreationTimestamp: old},
-		{NodeSet: "standard", Name: "deleting", Kind: workerKindBMI, InstanceType: "standard", Phase: workerPhaseDeleting, CreationTimestamp: old},
+		{NodeSet: "standard", Name: "failed", Kind: v1alpha1.WorkerKindBareMetalInstance, InstanceType: "standard", Phase: workerPhaseFailed, CreationTimestamp: old},
+		{NodeSet: "standard", Name: "new-ready", Kind: v1alpha1.WorkerKindBareMetalInstance, InstanceType: "standard", Phase: workerPhaseReady, CreationTimestamp: metav1.Now()},
+		{NodeSet: "standard", Name: "old-ready", Kind: v1alpha1.WorkerKindBareMetalInstance, InstanceType: "standard", Phase: workerPhaseReady, CreationTimestamp: old},
+		{NodeSet: "standard", Name: "deleting", Kind: v1alpha1.WorkerKindBareMetalInstance, InstanceType: "standard", Phase: workerPhaseDeleting, CreationTimestamp: old},
 	}}}
 	plan := planWorkerSlots(co)
 	Expect(plan.selected).To(HaveLen(1), "incorrect scale-down selection: selected=%+v excess=%+v", plan.selected, plan.excess)
@@ -551,7 +551,7 @@ var _ = It("reuses the NodeSet reservation after an interrupted Create", func() 
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	Expect(co.Status.Workers).To(HaveLen(1), "lost pending worker reservation: %+v", co.Status.Workers)
-	reserved := co.Status.Workers[0].BareMetalInstance.Name
+	reserved := co.Status.Workers[0].Instance.Name
 	fc.failCreate = false
 	reconcileNodeSetTest(r, co)
 	Expect(fc.names).To(HaveLen(2), "create retries changed identity: %v", fc.names)
@@ -564,13 +564,13 @@ var _ = It("does not readopt a deleted BMI during NodeSet retry backoff", func()
 	reconcileNodeSetTest(r, co)
 	next := metav1.NewTime(time.Now().Add(time.Hour))
 	co.Status.Workers[0].Phase = workerPhaseFailed
-	co.Status.Workers[0].BareMetalInstance.ID = ""
+	co.Status.Workers[0].Instance.ID = ""
 	co.Status.Workers[0].NextRetryTime = &next
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	// A deletion can be asynchronous: the old BMI still appears in List. It must
 	// not be re-adopted into the failed slot while its retry backoff is pending.
 	reconcileNodeSetTest(r, co)
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(""), "re-adopted BMI during retry backoff")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(""), "re-adopted BMI during retry backoff")
 })
 
 var _ = It("scales NodeSets independently when they share an instance type", func() {

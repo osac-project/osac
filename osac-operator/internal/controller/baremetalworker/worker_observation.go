@@ -108,6 +108,8 @@ func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, na
 	return bmi, nil
 }
 
+// observeWorkerResources reads Fulfillment BareMetalInstances and Assisted
+// Installer Agents associated with the ClusterOrder.
 func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.ClusterOrder) (*workerObservation, ctrl.Result, error) {
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
 	bmis, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
@@ -170,11 +172,11 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	for i := 0; i < len(workers); i++ {
 		w := workers[i]
-		if w.Kind != workerKindBMI {
+		if w.Kind != v1alpha1.WorkerKindBareMetalInstance {
 			continue
 		}
 		var state bmiState
-		if w.BareMetalInstance.ID != "" || eligibleForBMIRecovery(w) {
+		if w.Instance.ID != "" || eligibleForBMIRecovery(w) {
 			var err error
 			state, err = r.verifyRecordedBMI(ctx, co, tenant, w, o)
 			if err != nil {
@@ -239,15 +241,15 @@ func (r *Reconciler) observeDeletionWorkers(ctx context.Context, co *v1alpha1.Cl
 	}
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	for i := range workers {
-		if workers[i].Kind != workerKindBMI {
+		if workers[i].Kind != v1alpha1.WorkerKindBareMetalInstance {
 			continue
 		}
 		state, err := r.verifyRecordedBMI(ctx, co, tenant, workers[i], o)
 		if err != nil {
 			return nil, err
 		}
-		if workers[i].BareMetalInstance.ID == "" && state.bmi != nil {
-			workers[i].BareMetalInstance.ID = state.bmi.GetId()
+		if workers[i].Instance.ID == "" && state.bmi != nil {
+			workers[i].Instance.ID = state.bmi.GetId()
 		}
 	}
 	return workers, nil

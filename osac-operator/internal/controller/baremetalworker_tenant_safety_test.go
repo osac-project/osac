@@ -138,7 +138,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		now := metav1.Now()
 		co.Status.Workers = []osacv1alpha1.WorkerStatus{{
 			Kind: "BareMetalInstance", Name: workerName, NodeSet: "bm-standard", Phase: phase,
-			BareMetalInstance: osacv1alpha1.BareMetalInstanceReference{Name: workerName, ID: bmiID}, CreationTimestamp: now,
+			Instance: osacv1alpha1.WorkerInstanceReference{Name: workerName, ID: bmiID}, CreationTimestamp: now,
 			AttemptStartedAt: &now,
 		}}
 		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
@@ -151,7 +151,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(stored.GetMetadata().GetTenant()).To(Equal("tenant2"))
 		co := getOrder(name)
 		Expect(co.Status.Workers).To(ContainElement(SatisfyAll(
-			HaveField("Name", workerName), HaveField("BareMetalInstance.ID", bmiID))),
+			HaveField("Name", workerName), HaveField("Instance.ID", bmiID))),
 			"foreign status ID must not be cleared, adopted or marked deleted")
 	}
 
@@ -201,7 +201,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stored.GetMetadata().GetTenant()).To(Equal("tenant2"))
 		for _, w := range getOrder(co.Name).Status.Workers {
-			Expect(w.BareMetalInstance.ID).ToNot(Equal(id), "must not adopt a foreign BMI from an unfiltered List")
+			Expect(w.Instance.ID).ToNot(Equal(id), "must not adopt a foreign BMI from an unfiltered List")
 		}
 	})
 
@@ -215,7 +215,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(fc.DeleteCalls()).To(BeEmpty(), "already absent BMI must not be deleted by stale ID")
 		workers := getOrder(co.Name).Status.Workers
 		Expect(workers).To(HaveLen(1))
-		Expect(workers[0].BareMetalInstance.ID).To(BeEmpty(), "stale ID must not block retry indefinitely")
+		Expect(workers[0].Instance.ID).To(BeEmpty(), "stale ID must not block retry indefinitely")
 		Expect(workers[0].AttemptCount).To(Equal(int32(1)))
 	})
 
@@ -263,7 +263,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(fc.DeleteCalls()).ToNot(ContainElement(bmi.GetId()))
 		_, err = fc.GetBareMetalInstance(ctx, bmi.GetId())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("BareMetalInstance.ID", bmi.GetId())))
+		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("Instance.ID", bmi.GetId())))
 	})
 
 	It("does not delete a same-tenant BMI owned by another order", func() {
@@ -287,7 +287,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(fc.DeleteCalls()).ToNot(ContainElement(bmi.GetId()))
 		_, err = fc.GetBareMetalInstance(ctx, bmi.GetId())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("BareMetalInstance.ID", bmi.GetId())))
+		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("Instance.ID", bmi.GetId())))
 	})
 
 	It("reuses an owned worker after listing while ignoring unrelated BMIs", func() {
@@ -306,7 +306,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		ready(co.Name)
 		_, err = run(co.Name)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("BareMetalInstance.ID", bmi.GetId())))
+		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("Instance.ID", bmi.GetId())))
 		Expect(fc.DeleteCalls()).To(BeEmpty())
 		Expect(fc.CreateCalls()).To(HaveLen(2), "re-list should reuse the owned BMI, not create a third")
 	})
@@ -331,7 +331,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(err).ToNot(HaveOccurred())
 		Expect(fc.ListCalls()).To(HaveLen(listsBefore+3), "create observation, AlreadyExists re-list, then fresh outer observation")
 		Expect(fc.CreateCalls()).To(HaveLen(2), "must exercise create-race recovery, not early adoption")
-		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("BareMetalInstance.ID", bmi.GetId())))
+		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("Instance.ID", bmi.GetId())))
 	})
 
 	It("does not adopt a foreign BMI during AlreadyExists re-list recovery", func() {
@@ -352,7 +352,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stored.GetMetadata().GetTenant()).To(Equal("tenant2"))
 		for _, w := range getOrder(co.Name).Status.Workers {
-			Expect(w.BareMetalInstance.ID).ToNot(Equal(id), "must not adopt another tenant's BMI after a create race")
+			Expect(w.Instance.ID).ToNot(Equal(id), "must not adopt another tenant's BMI after a create race")
 		}
 	})
 
@@ -369,7 +369,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 			Expect(workers[0].Phase).To(Equal("Failed"), "template rejection not checkpointed: %+v", workers[0])
 			Expect(workers[0].LastFailureReason).To(Equal("BMICreateRejected"), "template rejection not checkpointed: %+v", workers[0])
 			Expect(workers[0].LastFailureMessage).To(ContainSubstring("shared template "+reason), "template rejection reason lost: %+v", workers[0])
-			Expect(workers[0].BareMetalInstance.ID).To(BeEmpty())
+			Expect(workers[0].Instance.ID).To(BeEmpty())
 			Expect(fc.CreateCalls()).To(HaveLen(1))
 			Expect(fc.CreateCalls()[0].GetSpec().GetTemplate().GetTenant()).To(Equal("shared"))
 			Expect(fc.CreateCatalogItemCalls()).To(BeEmpty())
@@ -384,7 +384,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		_, err := run(co.Name)
 		Expect(err).To(HaveOccurred(), "foreign status ID must be rejected before rebuild or agent correlation")
 		Expect(fc.DeleteCalls()).ToNot(ContainElement(id))
-		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("BareMetalInstance.ID", id)),
+		Expect(getOrder(co.Name).Status.Workers).To(ContainElement(HaveField("Instance.ID", id)),
 			"foreign status must remain visible for safe manual recovery, not be rebound or dropped")
 	})
 

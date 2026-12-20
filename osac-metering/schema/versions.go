@@ -573,7 +573,6 @@ func currentEnvelope() []Field {
 func payloadShape(typ reflect.Type) ([]Field, error) {
 	fields := make([]Field, 0, typ.NumField())
 	for structField := range typ.Fields() {
-		structField := structField
 		tag := structField.Tag.Get("json")
 		name, options, _ := strings.Cut(tag, ",")
 		if name == "" || name == "-" {

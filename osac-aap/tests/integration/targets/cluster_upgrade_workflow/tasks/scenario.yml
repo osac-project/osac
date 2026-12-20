@@ -3,8 +3,6 @@
   hosts: localhost
   connection: local
   gather_facts: false
-  vars_files:
-    - ../../../../../group_vars/all/osac_common_labels.yaml
   vars:
     fixture_id: >-
       {{ lookup('env', 'POD_UID') | default('local', true)
@@ -32,7 +30,6 @@
         fixture_id: "{{ fixture_id }}"
         fixture_namespace: "{{ fixture_namespace }}"
         cluster_order_name: "{{ cluster_order_name }}"
-        cluster_order_label: "{{ cluster_order_label }}"
         initial_control_plane_image: "{{ initial_control_plane_image }}"
         pre_upgrade_node_image: "{{ pre_upgrade_node_image }}"
         pre_upgrade_batch_node_image: "{{ pre_upgrade_batch_node_image }}"
@@ -560,8 +557,6 @@
               - "ansible_python_interpreter={{ ansible_playbook_python }}"
               - -e
               - "@{{ playbook_dir }}/../../../common_vars.yml"
-              - -e
-              - "cluster_order_label={{ cluster_order_label }}"
               - -e
               - "@{{ malformed_run_vars_file }}"
               - "{{ playbook_dir }}/run_malformed_nodepool_hook.yml"

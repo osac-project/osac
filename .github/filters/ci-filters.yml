@@ -406,6 +406,7 @@ unit-tests-caas-integration:
 # the container allowlist decide what goes into the suite image, so they are included as well.
 unit-tests-conformance:
   - '{tests/conformance/**,tests/e2e/core/**,tests/e2e/networking/**,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - 'tests/e2e/caas/regression/cluster_upgrade.py'
 # The umbrella release publisher turns the packaged chart into release notes,
 # umbrella-dependencies.json, and the durable images.txt asset. Its tests mock
 # the GitHub CLI, so they need no release credentials or network.

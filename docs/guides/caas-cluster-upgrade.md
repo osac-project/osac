@@ -34,6 +34,8 @@ OSAC rejects:
 - You cannot cancel a running upgrade.
 - A `TIMED_OUT` upgrade remains active.
 - The control plane upgrades first. OSAC schedules node pools after the control plane reaches the target.
+- If you delete a participating node set during an upgrade, OSAC stops including it in the upgrade. The aggregate status reflects the remaining participants.
+- If you add a node set during an upgrade, OSAC creates it with the target version. The new node set does not participate in the upgrade.
 
 ## How a whole-cluster upgrade works
 

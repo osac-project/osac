@@ -176,6 +176,7 @@ func (b *PrivateBareMetalInstanceCatalogItemsServerBuilder) Build() (result *Pri
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("fields.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {

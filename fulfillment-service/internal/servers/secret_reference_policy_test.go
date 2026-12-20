@@ -60,6 +60,27 @@ var _ = Describe("Public Secret reference validation errors", func() {
 			Equal(publicSecretReferenceNotFoundMessage),
 		)
 	})
+
+	It("delegates configured SSH-key reference subtrees to server validation", func() {
+		candidate := publicv1.ComputeInstanceCatalogItem_builder{
+			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+				SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
+					Locked: publicv1.SecretReference_builder{Id: "protected-secret", Project: "system"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		lookupCalls := 0
+		lookup := func(context.Context, string, string, string, string) (*references.ResolvedRef, error) {
+			lookupCalls++
+			return nil, errSecretReferenceOutsideVisibility
+		}
+
+		_, err := reconcilePublicSecretReferences(
+			context.Background(), nil, candidate.ProtoReflect(), "tenant", "tenant", lookup, "fields.ssh_key",
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lookupCalls).To(BeZero())
+	})
 })
 
 var _ = Describe("Public Secret reference schema", func() {

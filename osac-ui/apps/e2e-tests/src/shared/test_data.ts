@@ -423,6 +423,7 @@ export const catalogOwnershipFilePath = (name: string): string =>
 
 export const vmTestName = indexedResourceName('vm-e2e');
 export const resizeVmTestName = indexedResourceName('vm-e2e-resize');
+export const provisioningVmTestName = indexedResourceName('vm-e2e-provisioning');
 
 export const instanceTypeTestData: InstanceTypeTestData = {
   name: instanceTypeTestName ?? '',

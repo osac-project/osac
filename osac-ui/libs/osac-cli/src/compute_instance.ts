@@ -35,6 +35,7 @@ interface InstanceTypeReference {
 }
 
 interface ComputeInstance {
+  id?: string;
   spec?: {
     catalog_item?: { id?: string };
     instance_type?: InstanceTypeReference;
@@ -76,11 +77,11 @@ const parseResource = <T>(stdout: string, description: string): T => {
   throw new Error(`The CLI returned an unexpected response while getting ${description}.`);
 };
 
-/** Wait until the CLI reports the expected power state. */
+/** Wait until the CLI reports the expected lifecycle state. */
 export const expectComputeInstanceState = async (
   tenantName: string,
   name: string,
-  state: 'RUNNING' | 'STOPPED',
+  state: 'RUNNING' | 'STOPPED' | 'STARTING',
   timeout = 180_000,
 ): Promise<void> => {
   await expect
@@ -119,6 +120,48 @@ export const expectComputeInstanceCatalogItem = async (
 ): Promise<void> => {
   const computeInstance = await getComputeInstance(tenantName, name);
   expect(computeInstance.spec?.catalog_item?.id).toBe(catalogItemId);
+};
+
+/**
+ * Return the ID of the tenant compute instance with this name, if it exists.
+ *
+ * The CLI answers a missing instance with a successful call whose JSON payload is
+ * an empty list, so absence is decided by the payload, never by the exit code.
+ * Any other failure is raised: a timeout or an authentication error must not be
+ * mistaken for a confirmed deletion.
+ */
+export const findComputeInstanceIdByName = async (
+  tenantName: string,
+  name: string,
+): Promise<string | undefined> => {
+  const result = await readComputeInstance(tenantName, name);
+  expectOsacCommandSucceeded(result, `Get compute instance '${name}'`);
+
+  const parsed: unknown = JSON.parse(result.stdout);
+  if (Array.isArray(parsed)) {
+    // The CLI prints an empty list when nothing matches.
+    return undefined;
+  }
+  const id = (parsed as { id?: unknown } | null)?.id;
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error(`The CLI returned an unexpected response while getting '${name}'.`);
+  }
+  return id;
+};
+
+/** Wait until no compute instance with this name remains in the tenant. */
+export const expectComputeInstanceAbsentByName = async (
+  tenantName: string,
+  name: string,
+  timeout = 180_000,
+): Promise<void> => {
+  await expect
+    .poll(() => findComputeInstanceIdByName(tenantName, name), {
+      message: `Wait for compute instance '${name}' to be deleted`,
+      timeout,
+      intervals: [1_000, 2_000, 5_000],
+    })
+    .toBeUndefined();
 };
 
 /** Confirm deletion through the API, independently of the VM list in the UI. */

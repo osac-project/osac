@@ -88,6 +88,7 @@ export const canDismiss = (notification: Notification, role: UserRole): boolean 
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
+  kinds?: NotificationKind[];
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
@@ -130,7 +131,11 @@ export const notificationsListFilter = (
 ): string | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
+    criteria.kind !== undefined ||
+    criteria.kinds?.length ||
+    criteria.severity?.length ||
+    criteria.state?.length ||
+    search,
   );
 
   if (!hasCriteria) {
@@ -142,6 +147,9 @@ export const notificationsListFilter = (
 
     if (criteria.kind !== undefined) {
       clauses.push(filter.field('spec.kind').equals(criteria.kind));
+    }
+    if (criteria.kinds?.length) {
+      clauses.push(filter.field('spec.kind').isIn(criteria.kinds));
     }
     if (criteria.severity?.length) {
       clauses.push(filter.field('spec.severity').isIn(criteria.severity));

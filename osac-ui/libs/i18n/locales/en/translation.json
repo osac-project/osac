@@ -1431,7 +1431,6 @@
   "This permanently deletes the bare metal instance. This action cannot be undone.": "This permanently deletes the bare metal instance. This action cannot be undone.",
   "This permanently deletes the catalog item. It does not affect resources that tenants have already provisioned from it.": "This permanently deletes the catalog item. It does not affect resources that tenants have already provisioned from it.",
   "This permanently deletes the cluster and all its resources. This action cannot be undone.": "This permanently deletes the cluster and all its resources. This action cannot be undone.",
-  "This permanently deletes the compute instance.": "This permanently deletes the compute instance.",
   "This permanently deletes the compute instance. This action cannot be undone.": "This permanently deletes the compute instance. This action cannot be undone.",
   "This permanently deletes the disk image. This action cannot be undone.": "This permanently deletes the disk image. This action cannot be undone.",
   "This permanently deletes the external IP pool. Pools with allocated IPs cannot be deleted. This action cannot be undone.": "This permanently deletes the external IP pool. Pools with allocated IPs cannot be deleted. This action cannot be undone.",

@@ -85,8 +85,9 @@ describe('VmDeleteConfirmModal', () => {
     renderModal(vmWithVolumes);
 
     const body = screen.getByRole('dialog').textContent ?? '';
-    expect(body).toContain('This permanently deletes the compute instance.');
     expect(body).toContain('This also permanently deletes 2 attached disks.');
+    expect(body).toContain('This action cannot be undone.');
+    expect(body).not.toContain('This permanently deletes the compute instance.');
     expect(body.match(/This action cannot be undone\./g)).toHaveLength(1);
   });
 

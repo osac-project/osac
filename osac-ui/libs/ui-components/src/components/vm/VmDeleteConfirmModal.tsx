@@ -19,7 +19,6 @@ const VmDeleteConfirmModal = ({ vm, onClose, onSuccess }: VmDeleteConfirmModalPr
   const label =
     volumeCount > 0 ? (
       <>
-        {t('This permanently deletes the compute instance.')}{' '}
         {t('This also permanently deletes {{count}} attached disk.', { count: volumeCount })}{' '}
         {t('This action cannot be undone.')}
       </>

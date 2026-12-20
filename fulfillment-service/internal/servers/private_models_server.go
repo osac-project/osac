@@ -211,6 +211,9 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {
 			return invalidModelIdentityError()
 		}
+		if main := candidate.GetSpec().GetMain(); main != nil {
+			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+		}
 		if err := validatePrivateModelResources(candidate); err != nil {
 			return err
 		}
@@ -305,11 +308,44 @@ func privateModelUpdateTouchesSpec(request *privatev1.ModelsUpdateRequest) bool 
 // validatePrivateModelResources applies the public request and limit rules to
 // the candidate a private caller is about to store.
 func validatePrivateModelResources(model *privatev1.Model) error {
+	if err := validatePrivateModelReplicaStrategy(model.GetSpec()); err != nil {
+		return err
+	}
 	main := model.GetSpec().GetMain()
 	if main == nil {
 		return nil
 	}
 	return validateModelResourceQuantities(main.GetRequests(), main.GetLimits())
+}
+
+func validatePrivateModelReplicaStrategy(spec *privatev1.ModelSpec) error {
+	if spec.HasReplicas() && spec.GetScaling() != nil {
+		return status.Error(codes.InvalidArgument, "spec.replicas and spec.scaling are mutually exclusive")
+	}
+	if !spec.HasReplicas() && spec.GetScaling() == nil {
+		return status.Error(codes.InvalidArgument, "spec.replicas or spec.scaling is required")
+	}
+	if spec.HasReplicas() && (spec.GetReplicas() < 0 || spec.GetReplicas() > 99) {
+		return status.Error(codes.InvalidArgument, "spec.replicas must be between 0 and 99")
+	}
+	scaling := spec.GetScaling()
+	if scaling == nil {
+		return nil
+	}
+	minReplicas := scaling.GetMinReplicas()
+	if minReplicas <= 0 {
+		minReplicas = 1
+	}
+	if scaling.GetMaxReplicas() < 1 {
+		return status.Error(codes.InvalidArgument, "spec.scaling.max_replicas is required and must be at least 1")
+	}
+	if minReplicas > scaling.GetMaxReplicas() {
+		return status.Error(codes.InvalidArgument, "spec.scaling.min_replicas cannot exceed max_replicas")
+	}
+	if !scaling.GetKeda() || len(scaling.GetTriggers()) == 0 {
+		return status.Error(codes.InvalidArgument, "spec.scaling requires KEDA and at least one trigger")
+	}
+	return nil
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {

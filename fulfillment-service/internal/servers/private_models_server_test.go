@@ -58,6 +58,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 				Id: "granite-3b", Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
 					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Replicas:  proto.Int32(1),
 					Placement: privatev1.ModelPlacement_builder{}.Build(),
 				}.Build(),
 			}.Build(),
@@ -115,6 +116,9 @@ var _ = ginkgo.Describe("Private models server", func() {
 		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{
 				Id: "labels-mask", Metadata: privatev1.Metadata_builder{Name: "labels-mask", Labels: map[string]string{"old": "value"}}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://labels-mask"}.Build(), Replicas: proto.Int32(1),
+				}.Build(),
 			}.Build(),
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -132,7 +136,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 			Object: privatev1.Model_builder{
 				Id: "stale-requests", Metadata: privatev1.Metadata_builder{Name: "stale-requests"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
-					Model: privatev1.ModelSource_builder{Uri: "hf://stale-requests"}.Build(),
+					Model: privatev1.ModelSource_builder{Uri: "hf://stale-requests"}.Build(), Replicas: proto.Int32(1),
 					Main: privatev1.ModelContainer_builder{
 						Requests: map[string]string{"cpu": "1", "nvidia.com/gpu": "1"},
 						Limits:   map[string]string{"cpu": "4", "nvidia.com/gpu": "1"},
@@ -165,7 +169,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 			Object: privatev1.Model_builder{
 				Id: "over-limit", Metadata: privatev1.Metadata_builder{Name: "over-limit"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
-					Model: privatev1.ModelSource_builder{Uri: "hf://over-limit"}.Build(),
+					Model: privatev1.ModelSource_builder{Uri: "hf://over-limit"}.Build(), Replicas: proto.Int32(1),
 					Main: privatev1.ModelContainer_builder{
 						Requests: map[string]string{"cpu": "2"},
 						Limits:   map[string]string{"cpu": "1"},
@@ -179,7 +183,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 			Object: privatev1.Model_builder{
 				Id: "limited", Metadata: privatev1.Metadata_builder{Name: "limited"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
-					Model: privatev1.ModelSource_builder{Uri: "hf://limited"}.Build(),
+					Model: privatev1.ModelSource_builder{Uri: "hf://limited"}.Build(), Replicas: proto.Int32(1),
 					Main: privatev1.ModelContainer_builder{
 						Requests: map[string]string{"cpu": "2"},
 						Limits:   map[string]string{"cpu": "4"},
@@ -210,12 +214,81 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	})
 
+	ginkgo.It("defaults matching limits for extended resources on private create", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "default-limits", Metadata: privatev1.Metadata_builder{Name: "default-limits"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model:    privatev1.ModelSource_builder{Uri: "hf://default-limits"}.Build(),
+					Replicas: proto.Int32(1),
+					Main: privatev1.ModelContainer_builder{Requests: map[string]string{
+						"nvidia.com/gpu": "1", "hugepages-2Mi": "1Gi",
+					}}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(created.GetObject().GetSpec().GetMain().GetLimits()).To(gomega.Equal(map[string]string{
+			"nvidia.com/gpu": "1", "hugepages-2Mi": "1Gi",
+		}))
+
+		_, err = server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "unequal-limit", Metadata: privatev1.Metadata_builder{Name: "unequal-limit"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model:    privatev1.ModelSource_builder{Uri: "hf://unequal-limit"}.Build(),
+					Replicas: proto.Int32(1),
+					Main: privatev1.ModelContainer_builder{
+						Requests: map[string]string{"nvidia.com/gpu": "1"},
+						Limits:   map[string]string{"nvidia.com/gpu": "2"},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+	})
+
+	ginkgo.It("rejects conflicting replica strategies on private create and unmasked update", func() {
+		bothStrategies := privatev1.Model_builder{
+			Id: "both-strategies", Metadata: privatev1.Metadata_builder{Name: "both-strategies"}.Build(),
+			Spec: privatev1.ModelSpec_builder{
+				Model:    privatev1.ModelSource_builder{Uri: "hf://both-strategies"}.Build(),
+				Replicas: proto.Int32(1),
+				Scaling: privatev1.ModelScaling_builder{
+					MaxReplicas: 4, Keda: true,
+					Triggers: []*privatev1.ModelKedaTrigger{privatev1.ModelKedaTrigger_builder{Type: "cpu"}.Build()},
+				}.Build(),
+			}.Build(),
+		}.Build()
+		_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{Object: bothStrategies}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "strategy-update", Metadata: privatev1.Metadata_builder{Name: "strategy-update"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://strategy-update"}.Build(), Replicas: proto.Int32(1),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		invalidUpdate := proto.Clone(created.GetObject()).(*privatev1.Model)
+		invalidUpdate.GetSpec().SetScaling(proto.Clone(bothStrategies.GetSpec().GetScaling()).(*privatev1.ModelScaling))
+		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{Object: invalidUpdate, Lock: true}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
+		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: "strategy-update"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetSpec().HasReplicas()).To(gomega.BeTrue())
+		gomega.Expect(stored.GetObject().GetSpec().GetScaling()).To(gomega.BeNil())
+	})
+
 	ginkgo.It("preserves explicit limits when requests and limits are updated together", func() {
 		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{
 				Id: "explicit-limits", Metadata: privatev1.Metadata_builder{Name: "explicit-limits"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
-					Model: privatev1.ModelSource_builder{Uri: "hf://explicit-limits"}.Build(),
+					Model: privatev1.ModelSource_builder{Uri: "hf://explicit-limits"}.Build(), Replicas: proto.Int32(1),
 					Main: privatev1.ModelContainer_builder{
 						Requests: map[string]string{"nvidia.com/gpu": "1"},
 						Limits:   map[string]string{"nvidia.com/gpu": "1"},
@@ -248,6 +321,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 			_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 				Object: privatev1.Model_builder{
 					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+					Spec: privatev1.ModelSpec_builder{Replicas: proto.Int32(1)}.Build(),
 				}.Build(),
 			}.Build())
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -268,6 +342,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 				Id: "granite-3b", Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
 					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Replicas:  proto.Int32(1),
 					Placement: privatev1.ModelPlacement_builder{}.Build(),
 				}.Build(),
 			}.Build(),
@@ -298,6 +373,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 				Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
 					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Replicas:  proto.Int32(1),
 					Placement: privatev1.ModelPlacement_builder{}.Build(),
 				}.Build(),
 			}.Build(),

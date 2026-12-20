@@ -43,12 +43,13 @@ func TestRenderList(t *testing.T) {
 			BaseRefs: []string{"vllm-cuda"},
 			Placement: publicv1.ModelPlacement_builder{
 				LabelSelector: publicv1.ModelLabelSelector_builder{MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
-					publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: "In", Values: []string{"site-a", "site-b"}}.Build(),
+					publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: "In", Values: []string{"site-a", "site-b", "site-a"}}.Build(),
 				}}.Build(),
 			}.Build(),
 		}.Build(),
 		Status: publicv1.ModelStatus_builder{
-			Phase: publicv1.ModelPhase_MODEL_PHASE_READY,
+			State: publicv1.ModelState_MODEL_STATE_READY,
+			Maas:  publicv1.ModelMaasState_MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION,
 		}.Build(),
 	}.Build()
 
@@ -58,8 +59,8 @@ func TestRenderList(t *testing.T) {
 	}
 	normalized := strings.Join(strings.Fields(output.String()), " ")
 	for _, value := range []string{
-		"ID NAME STATUS INFERENCE CLUSTERS SOURCE",
-		"granite-3b granite-3b MODEL_PHASE_READY site-a,site-b hf://ibm-granite/granite-3b",
+		"ID NAME STATUS AVAILABILITY INFERENCE CLUSTERS SOURCE",
+		"granite-3b granite-3b MODEL_STATE_READY MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION site-a,site-b hf://ibm-granite/granite-3b",
 	} {
 		if !strings.Contains(normalized, value) {
 			t.Errorf("renderList output %q does not contain %q", normalized, value)

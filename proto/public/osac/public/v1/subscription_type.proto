@@ -100,6 +100,12 @@ message SubscriptionOwner {
 
 // SubscriptionModelRef references a model and optional token rate limits.
 message SubscriptionModelRef {
+  option (buf.validate.message).cel = {
+    id: "subscription_model_ref.token_budget_choice"
+    message: "set token_rate_limits unless unlimited is true; unlimited and token_rate_limits are mutually exclusive"
+    expression: "(this.unlimited && size(this.token_rate_limits) == 0) || (!this.unlimited && size(this.token_rate_limits) > 0)"
+  };
+
   // Model name (DNS-1123 label).
   string name = 1 [(buf.validate.field).string = {
     min_len: 1

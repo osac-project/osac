@@ -17,15 +17,13 @@ limitations under the License.
 package servers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
-	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -86,7 +84,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 		return nil, status.Error(codes.InvalidArgument, "model and model.id are required")
 	}
 	if model.GetMetadata().GetDeletionTimestamp() != nil {
-		return nil, p.delete(ctx, model.GetId())
+		return nil, p.delete(ctx, model)
 	}
 
 	publicModel := &publicv1.Model{}
@@ -106,7 +104,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 		if convertErr != nil {
 			return nil, status.Errorf(codes.Internal, "convert stored Model update for Git projection: %v", convertErr)
 		}
-		if !sameModelProjection(current, updated) {
+		if !p.backend.sameModelProjection(current, updated) {
 			_, err = p.backend.update(ctx, backendModelsUpdateRequest{Object: updated})
 		}
 	}
@@ -132,44 +130,38 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 	return privateStatus, nil
 }
 
-func (p *ModelsGitProjector) delete(ctx context.Context, id string) error {
-	head, err := p.backend.writer.Head(ctx)
+func (p *ModelsGitProjector) delete(ctx context.Context, model *privatev1.Model) error {
+	publicModel := &publicv1.Model{}
+	if err := p.outMapper.Copy(ctx, model, publicModel); err != nil {
+		return status.Errorf(codes.Internal, "map deleting Model for Git cleanup: %v", err)
+	}
+	desired, err := backendModelFromOSAC(publicModel)
 	if err != nil {
-		return modelsGitError("delete", id, err)
+		return status.Errorf(codes.Internal, "convert deleting Model for Git cleanup: %v", err)
 	}
-	if _, err := head.Read(modelDeploymentPath(id)); errors.Is(err, gitops.ErrNotFound) {
-		head, err = p.backend.writer.FreshHead(ctx)
-		if err != nil {
-			return modelsGitError("delete", id, err)
-		}
-		if _, err := head.Read(modelDeploymentPath(id)); errors.Is(err, gitops.ErrNotFound) {
-			return nil
-		} else if err != nil {
-			return modelsGitError("delete", id, err)
-		}
-	} else if err != nil {
-		return modelsGitError("delete", id, err)
-	}
-	if err := p.backend.delete(ctx, backendModelsDeleteRequest{ID: id}); status.Code(err) == codes.NotFound {
-		return nil
-	} else {
-		return err
-	}
+	return p.backend.delete(ctx, backendModelsDeleteRequest{ID: model.GetId(), Clusters: backendModelSelectedClusters(desired)})
 }
 
-func sameModelProjection(current, desired backendModel) bool {
-	currentModel, currentErr := current.toOSAC()
-	desiredModel, desiredErr := desired.toOSAC()
-	if currentErr != nil || desiredErr != nil {
+func (b *gitModelsBackend) sameModelProjection(current, desired backendModel) bool {
+	// Compare what the renderer will write, so omitted and explicit defaults
+	// produce the same result and reserved system labels do not cause loops.
+	current.Metadata.Version = 1
+	desired.Metadata.Version = 1
+	currentDeployment, err := renderModelsDeployment(current, b.modelsNamespace, b.gridNamespace)
+	if err != nil {
 		return false
 	}
-	currentClusters := backendModelSelectedClusters(current)
-	desiredClusters := backendModelSelectedClusters(desired)
-	currentSpec := proto.Clone(currentModel.GetSpec()).(*publicv1.ModelSpec)
-	desiredSpec := proto.Clone(desiredModel.GetSpec()).(*publicv1.ModelSpec)
-	currentSpec.SetPlacement(nil)
-	desiredSpec.SetPlacement(nil)
-	return proto.Equal(currentSpec, desiredSpec) && slices.Equal(currentClusters, desiredClusters) &&
-		maps.Equal(current.Metadata.Labels, desired.Metadata.Labels) &&
-		maps.Equal(current.Metadata.Annotations, desired.Metadata.Annotations)
+	desiredDeployment, err := renderModelsDeployment(desired, b.modelsNamespace, b.gridNamespace)
+	if err != nil {
+		return false
+	}
+	currentCatalog, err := renderModelsCatalog(current, b.subscriptionNamespace)
+	if err != nil {
+		return false
+	}
+	desiredCatalog, err := renderModelsCatalog(desired, b.subscriptionNamespace)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(currentDeployment, desiredDeployment) && bytes.Equal(currentCatalog, desiredCatalog)
 }

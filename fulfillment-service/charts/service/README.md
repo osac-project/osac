@@ -78,10 +78,14 @@ uses the issuer's Keycloak token endpoint over the configured CA trust bundle.
 The Models API stores desired state in a GitOps catalog. Configure
 `aiGrid.git.url` and, for a private HTTPS repository, create a Secret in the
 release namespace and set `aiGrid.git.token.secretName` to its name. The
-Secret's configured key (default `token`) is mounted into the gRPC server;
-the token itself must not be placed in a Helm values file. OSAC needs read and
-write access to the catalog branch. The registered AI Grid Hub remains the
-source for workload-cluster placement and Argo CD rollout status.
+Secret's configured key (default `token`) is mounted into
+`fulfillment-controller`; the token itself must not be placed in a Helm values
+file. The Git writer reads the token when the controller starts. After rotating
+the Secret, roll out the controller and verify it can read and write the catalog
+before revoking the previous token. OSAC needs read and write access to the
+catalog branch. The registered AI Grid Hub remains the source for
+workload-cluster placement and Argo CD rollout status. The catalog reconcilers
+run only when the MaaS service is enabled through `global.services.maas.enabled`.
 
 **Note on hostnames:** Both `externalHostname` and `internalHostname` are required because TLS
 certificates must be generated with the correct host names.

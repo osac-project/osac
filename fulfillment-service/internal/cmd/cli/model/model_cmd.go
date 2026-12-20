@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -269,7 +270,7 @@ func writeJSON(w io.Writer, message proto.Message) error {
 
 func renderList(w io.Writer, models []*publicv1.Model) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTATUS\tINFERENCE CLUSTERS\tSOURCE"); err != nil {
+	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTATUS\tAVAILABILITY\tINFERENCE CLUSTERS\tSOURCE"); err != nil {
 		return err
 	}
 	for _, model := range models {
@@ -285,7 +286,9 @@ func renderList(w io.Writer, models []*publicv1.Model) error {
 				}
 			}
 		}
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", model.GetId(), model.GetMetadata().GetName(), model.GetStatus().GetPhase().String(), strings.Join(clusters, ","), model.GetSpec().GetModel().GetUri()); err != nil {
+		slices.Sort(clusters)
+		clusters = slices.Compact(clusters)
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n", model.GetId(), model.GetMetadata().GetName(), model.GetStatus().GetState().String(), model.GetStatus().GetMaas().String(), strings.Join(clusters, ","), model.GetSpec().GetModel().GetUri()); err != nil {
 			return err
 		}
 	}

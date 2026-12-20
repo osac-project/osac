@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 
@@ -117,12 +118,28 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	if order != "" && order != "id" && order != "-id" && order != "metadata.name" && order != "-metadata.name" {
 		return nil, status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, metadata.name, -metadata.name", order)
 	}
-	var response *privatev1.ModelsListResponse
-	allRequest := privatev1.ModelsListRequest_builder{Offset: proto.Int32(0), Filter: proto.String(request.GetFilter())}.Build()
-	if err := s.generic.List(ctx, allRequest, &response); err != nil {
-		return nil, err
+	const pageSize int32 = 100
+	var items []*privatev1.Model
+	var total int32
+	for offset := int32(0); ; offset += pageSize {
+		pageRequest := privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize), Filter: proto.String(request.GetFilter()),
+		}.Build()
+		var page *privatev1.ModelsListResponse
+		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
+			return nil, err
+		}
+		if offset == 0 {
+			total = page.GetTotal()
+		}
+		items = append(items, page.GetItems()...)
+		if len(page.GetItems()) < int(pageSize) || int64(len(items)) >= int64(total) {
+			break
+		}
+		if offset > math.MaxInt32-pageSize {
+			return nil, status.Error(codes.ResourceExhausted, "model collection is too large to paginate")
+		}
 	}
-	items := response.GetItems()
 	slices.SortFunc(items, func(a, b *privatev1.Model) int {
 		if a.GetId() < b.GetId() {
 			return -1
@@ -145,7 +162,7 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 		return nil, status.Error(codes.ResourceExhausted, "model page is too large for an int32 response")
 	}
 	return privatev1.ModelsListResponse_builder{
-		Size: size, Total: response.GetTotal(), Items: items[start:end],
+		Size: size, Total: total, Items: items[start:end],
 	}.Build(), nil
 }
 

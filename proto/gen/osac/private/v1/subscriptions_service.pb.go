@@ -355,8 +355,9 @@ func (b0 SubscriptionsGetRequest_builder) Build() *SubscriptionsGetRequest {
 type SubscriptionsGetResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
-	// AuthPolicies in the subscription namespace whose modelRefs intersect this
-	// subscription's models, including its managed policy when present.
+	// The managed AuthPolicy for this Subscription, when it has been observed.
+	// This does not enumerate other policies that reference the same models.
+	// An empty list means no managed policy observation is available yet.
 	AuthPolicies []*AuthPolicy `protobuf:"bytes,2,rep,name=auth_policies,json=authPolicies,proto3" json:"auth_policies,omitempty"`
 	// MaaSModelRef status for each referenced model that exists.
 	ModelRegistrations []*ModelRegistration `protobuf:"bytes,3,rep,name=model_registrations,json=modelRegistrations,proto3" json:"model_registrations,omitempty"`
@@ -437,8 +438,9 @@ type SubscriptionsGetResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// AuthPolicies in the subscription namespace whose modelRefs intersect this
-	// subscription's models, including its managed policy when present.
+	// The managed AuthPolicy for this Subscription, when it has been observed.
+	// This does not enumerate other policies that reference the same models.
+	// An empty list means no managed policy observation is available yet.
 	AuthPolicies []*AuthPolicy
 	// MaaSModelRef status for each referenced model that exists.
 	ModelRegistrations []*ModelRegistration
@@ -529,9 +531,9 @@ func (b0 SubscriptionsCreateRequest_builder) Build() *SubscriptionsCreateRequest
 type SubscriptionsCreateResponse struct {
 	state  protoimpl.MessageState `protogen:"hybrid.v1"`
 	Object *Subscription          `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
-	// Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
-	// desired policy before MaaS applies it. Its presence does not confirm that
-	// the entitlement is active.
+	// Managed MaaSAuthPolicy (<id>-policy), when available from the stored
+	// observation. The field is absent until a policy observation is available;
+	// its presence does not confirm that the entitlement is active.
 	AuthPolicy    *AuthPolicy `protobuf:"bytes,2,opt,name=auth_policy,json=authPolicy,proto3" json:"auth_policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -610,9 +612,9 @@ type SubscriptionsCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Object *Subscription
-	// Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
-	// desired policy before MaaS applies it. Its presence does not confirm that
-	// the entitlement is active.
+	// Managed MaaSAuthPolicy (<id>-policy), when available from the stored
+	// observation. The field is absent until a policy observation is available;
+	// its presence does not confirm that the entitlement is active.
 	AuthPolicy *AuthPolicy
 }
 

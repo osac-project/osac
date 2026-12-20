@@ -254,9 +254,13 @@ func subscriptionUpdatePaths(mask *fieldmaskpb.FieldMask, object *publicv1.Subsc
 		case p == "id":
 		case p == "metadata":
 			paths.labels, paths.annotations = true, true
-		case p == "metadata.labels" || strings.HasPrefix(p, "metadata.labels."):
+		case strings.HasPrefix(p, "metadata.labels."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use metadata.labels to replace the map", raw)
+		case p == "metadata.labels":
 			paths.labels = true
-		case p == "metadata.annotations" || strings.HasPrefix(p, "metadata.annotations."):
+		case strings.HasPrefix(p, "metadata.annotations."):
+			return paths, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported; use metadata.annotations to replace the map", raw)
+		case p == "metadata.annotations":
 			paths.annotations = true
 		case p == "spec":
 			paths.wholeSpec = true
@@ -473,7 +477,11 @@ func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namesp
 	// Do not set retain-api-keys-on-delete: pruning a removed subscription must
 	// revoke grants made only by it within the five-minute access-removal target.
 	subscription.SetAnnotations(annotations)
-	data, err := marshalSubscriptionYAML(subscription, authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID))
+	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := marshalSubscriptionYAML(subscription, policy)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", subscriptionID(object), err)
 	}
@@ -623,12 +631,7 @@ func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
 	return out
 }
 
-func authPolicyToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
-	organizationID := sub.GetSpec().GetOrganization().GetId()
-	return authPolicyToUnstructuredForOrganization(sub, namespace, organizationID)
-}
-
-func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) *unstructured.Unstructured {
+func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) (*unstructured.Unstructured, error) {
 	id := subscriptionID(sub)
 	labels := map[string]any{"app.kubernetes.io/managed-by": subscriptionManagedByValue, subscriptionLabelKey: id}
 	meta := map[string]any{"name": subscriptionPolicyName(id), "namespace": namespace, "labels": labels}
@@ -645,9 +648,12 @@ func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespa
 	for _, ref := range sub.GetSpec().GetModelRefs() {
 		modelRefs = append(modelRefs, map[string]any{"name": ref.GetName(), "namespace": ref.GetNamespace()})
 	}
-	groups, _ := qualifiedSubscriptionGroupsForOrganization(
+	groups, err := qualifiedSubscriptionGroupsForOrganization(
 		sub.GetSpec(), groupOrganizationID, sub.GetSpec().GetOrganization().GetId(),
 	)
+	if err != nil {
+		return nil, err
+	}
 	groupObjects := make([]any, 0, len(groups))
 	for _, group := range groups {
 		groupObjects = append(groupObjects, map[string]any{"name": group})
@@ -659,7 +665,7 @@ func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespa
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "maas.opendatahub.io/v1alpha1", "kind": maasAuthPolicyKind, "metadata": meta,
 		"spec": map[string]any{"modelRefs": modelRefs, "subjects": map[string]any{"groups": groupObjects, "users": users}},
-	}}
+	}}, nil
 }
 
 func guardrailsToMap(items []*publicv1.GuardrailAttachment) []any {

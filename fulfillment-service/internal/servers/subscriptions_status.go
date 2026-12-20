@@ -89,28 +89,33 @@ func subscriptionModelRegistrations(sub *publicv1.Subscription, namespace string
 		if refNamespace == "" {
 			refNamespace = namespace
 		}
-		ready, pending, failed, missing := []string(nil), []string(nil), []string(nil), []string(nil)
-		if refNamespace == namespace && len(reports) > 0 {
-			ready, pending, failed, missing = subscriptionObjectClusters(reports, ref.GetName())
+		if refNamespace != namespace || !subscriptionObjectObserved(reports, ref.GetName()) {
+			continue
 		}
+		ready, pending, failed, missing := subscriptionObjectClusters(reports, ref.GetName())
 		registration := &publicv1.ModelRegistration{Name: ref.GetName(), Namespace: refNamespace}
-		if len(ready)+len(pending)+len(failed)+len(missing) == 0 {
-			registration.Conditions = []*publicv1.SubscriptionCondition{{Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, Reason: proto.String("SavedToGit"), Message: proto.String("Saved to Git; no cluster has reported the model's status")}}
-		} else {
-			condition := subscriptionReadyCondition(failed, pending, ready, missing)
-			registration.Conditions = []*publicv1.SubscriptionCondition{condition}
-			switch {
-			case condition.GetStatus() == publicv1.ConditionStatus_CONDITION_STATUS_TRUE:
-				registration.Phase = "Ready"
-			case condition.GetReason() == "Failed":
-				registration.Phase = "Failed"
-			default:
-				registration.Phase = "Pending"
-			}
+		condition := subscriptionReadyCondition(failed, pending, ready, missing)
+		registration.Conditions = []*publicv1.SubscriptionCondition{condition}
+		switch {
+		case condition.GetStatus() == publicv1.ConditionStatus_CONDITION_STATUS_TRUE:
+			registration.Phase = "Ready"
+		case condition.GetReason() == "Failed":
+			registration.Phase = "Failed"
+		default:
+			registration.Phase = "Pending"
 		}
 		result = append(result, registration)
 	}
 	return result
+}
+
+func subscriptionObjectObserved(reports ObjectReports, name string) bool {
+	for _, objects := range reports {
+		if _, observed := objects[name]; observed {
+			return true
+		}
+	}
+	return false
 }
 
 func subscriptionReadyCondition(failed, pending, ready, missing []string) *publicv1.SubscriptionCondition {

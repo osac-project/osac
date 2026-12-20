@@ -19,6 +19,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"google.golang.org/grpc/codes"
@@ -32,20 +33,29 @@ import (
 // SubscriptionsStatusObserver reads catalog application observations from the
 // registered MAAS_HUB WorkloadCluster and converts them into Subscription status.
 type SubscriptionsStatusObserver struct {
-	workloadClusters   workloadClustersLister
-	logger             *slog.Logger
-	namespace          string
-	objectMapper       *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
-	statusMapper       *GenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]
-	policyMapper       *GenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]
-	registrationMapper *GenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]
+	workloadClusters        workloadClustersLister
+	logger                  *slog.Logger
+	namespace               string
+	objectMapper            *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
+	statusMapper            *GenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]
+	policyMapper            *GenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]
+	registrationMapper      *GenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]
+	organizationIDForTenant func(context.Context, string) (string, error)
 }
 
 // NewSubscriptionsStatusObserver builds an observer. A nil WorkloadClusters
 // client is allowed so reconciliation can still report that status is unavailable.
-func NewSubscriptionsStatusObserver(workloadClusters workloadClustersLister, logger *slog.Logger, namespace string) (*SubscriptionsStatusObserver, error) {
+func NewSubscriptionsStatusObserver(
+	workloadClusters workloadClustersLister,
+	logger *slog.Logger,
+	namespace string,
+	organizationIDForTenant func(context.Context, string) (string, error),
+) (*SubscriptionsStatusObserver, error) {
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
+	}
+	if organizationIDForTenant == nil {
+		return nil, errors.New("tenant organization ID resolver is mandatory")
 	}
 	if namespace == "" {
 		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
@@ -70,15 +80,19 @@ func NewSubscriptionsStatusObserver(workloadClusters workloadClustersLister, log
 		workloadClusters: workloadClusters, logger: logger, namespace: namespace,
 		objectMapper: objectMapper, statusMapper: statusMapper,
 		policyMapper: policyMapper, registrationMapper: registrationMapper,
+		organizationIDForTenant: organizationIDForTenant,
 	}, nil
 }
 
 // NewSubscriptionsStatusObserverWithClient builds an observer backed by the
 // Fulfillment WorkloadClusters client.
 func NewSubscriptionsStatusObserverWithClient(
-	client privatev1.WorkloadClustersClient, logger *slog.Logger, namespace string,
+	client privatev1.WorkloadClustersClient,
+	logger *slog.Logger,
+	namespace string,
+	organizationIDForTenant func(context.Context, string) (string, error),
 ) (*SubscriptionsStatusObserver, error) {
-	return NewSubscriptionsStatusObserver(workloadClustersClientLister{client: client}, logger, namespace)
+	return NewSubscriptionsStatusObserver(workloadClustersClientLister{client: client}, logger, namespace, organizationIDForTenant)
 }
 
 // Observe gathers the current Subscription, AuthPolicy and ModelRegistration
@@ -95,7 +109,17 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 	reports, reportErr := o.statusReports(ctx, maasHubID)
 	observed := proto.Clone(object).(*publicv1.Subscription)
 	observed = withSubscriptionStatus(observed, reports["subscriptions"])
-	policy := desiredSubscriptionAuthPolicy(object, o.namespace)
+	groupOrganizationID, err := o.organizationIDForTenant(ctx, object.GetSpec().GetOrganization().GetId())
+	if err != nil {
+		return nil, fmt.Errorf("resolve Keycloak organization for Subscription %q: %w", object.GetId(), err)
+	}
+	if groupOrganizationID == "" {
+		return nil, fmt.Errorf("resolve Keycloak organization for Subscription %q: organization ID is empty", object.GetId())
+	}
+	policy, err := desiredSubscriptionAuthPolicy(object, o.namespace, groupOrganizationID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "convert managed AuthPolicy for Subscription %q: %v", object.GetId(), err)
+	}
 	policy = withAuthPolicyStatus(policy, reports["policies"])
 	registrations := subscriptionModelRegistrations(object, o.namespace, reports["models"])
 	statusValue := observed.GetStatus()

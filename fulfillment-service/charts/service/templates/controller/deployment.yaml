@@ -28,6 +28,13 @@ specific language governing permissions and limitations under the License.
 {{- $vaultLifecycleRole := required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
+{{- $aiGridGitURL := .Values.aiGrid.git.url | default "" }}
+{{- $aiGridGitTokenSecretName := .Values.aiGrid.git.token.secretName | default "" }}
+{{- $maasEnabled := eq (include "fulfillment-service.serviceEnabled" (list . "maas")) "true" }}
+{{- $aiGridGitEnabled := and $maasEnabled $aiGridGitURL }}
+{{- if and $aiGridGitTokenSecretName (not $aiGridGitURL) }}
+{{- fail "aiGrid.git.url is required when aiGrid.git.token.secretName is configured" }}
+{{- end }}
 
 apiVersion: apps/v1
 kind: Deployment
@@ -53,12 +60,12 @@ spec:
       - name: tls
         secret:
           secretName: fulfillment-controller-tls
-      {{- if .Values.aiGrid.git.token.secretName }}
+      {{- if and $maasEnabled $aiGridGitTokenSecretName }}
       - name: ai-grid-git-token
         secret:
-          secretName: {{ .Values.aiGrid.git.token.secretName }}
+          secretName: {{ $aiGridGitTokenSecretName | quote }}
           items:
-          - key: {{ .Values.aiGrid.git.token.secretKey }}
+          - key: {{ .Values.aiGrid.git.token.secretKey | quote }}
             path: token
       {{- end }}
       - name: credentials
@@ -140,15 +147,15 @@ spec:
         image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         env:
-        {{- if .Values.aiGrid.git.url }}
+        {{- if $aiGridGitEnabled }}
         - name: AI_GRID_GIT_URL
-          value: {{ .Values.aiGrid.git.url | quote }}
+          value: {{ $aiGridGitURL | quote }}
         {{- end }}
         - name: AI_GRID_GIT_BRANCH
           value: {{ .Values.aiGrid.git.branch | quote }}
         - name: AI_GRID_GIT_READ_MAX_AGE
           value: {{ .Values.aiGrid.git.readMaxAge | quote }}
-        {{- if .Values.aiGrid.git.token.secretName }}
+        {{- if and $maasEnabled $aiGridGitTokenSecretName }}
         - name: AI_GRID_GIT_TOKEN_FILE
           value: /etc/fulfillment-controller/ai-grid-git/token
         {{- end }}
@@ -162,7 +169,7 @@ spec:
         {{- end }}
         - name: tls
           mountPath: /etc/fulfillment-controller/tls
-        {{- if .Values.aiGrid.git.token.secretName }}
+        {{- if and $maasEnabled $aiGridGitTokenSecretName }}
         - name: ai-grid-git-token
           mountPath: /etc/fulfillment-controller/ai-grid-git
           readOnly: true
@@ -192,6 +199,7 @@ spec:
         {{ end }}
         - start
         - controller
+        - --enable-maas={{ include "fulfillment-service.serviceEnabled" (list . "maas") }}
         - --sync={{ if and (hasKey (.Values.controller | default dict) "sync") (ne .Values.controller.sync nil) }}{{ .Values.controller.sync }}{{ else }}true{{ end }}
         - --log-level={{ .Values.log.level }}
         - --log-headers={{ .Values.log.headers }}

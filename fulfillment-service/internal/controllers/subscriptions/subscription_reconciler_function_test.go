@@ -76,7 +76,9 @@ func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
-	observer, err := servers.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service")
+	observer, err := servers.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service", func(_ context.Context, tenantID string) (string, error) {
+		return tenantID, nil
+	})
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}

@@ -218,8 +218,8 @@ func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
 	if created.GetObject().GetMetadata().GetVersion() != 1 {
 		t.Fatalf("created version = %d, want 1", created.GetObject().GetMetadata().GetVersion())
 	}
-	if created.GetAuthPolicy().GetId() != "tenant-a-access-policy" {
-		t.Fatalf("managed policy ID = %q", created.GetAuthPolicy().GetId())
+	if created.GetAuthPolicy() != nil {
+		t.Fatalf("Create returned an unobserved AuthPolicy: %v", created.GetAuthPolicy())
 	}
 	if got := delegate.objects["tenant-a-access"].GetMetadata().GetTenant(); got != auth.SharedTenant {
 		t.Fatalf("stored tenant = %q, want shared tenant", got)

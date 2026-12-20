@@ -29,6 +29,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+func testOrganizationIDForTenant(_ context.Context, tenantID string) (string, error) {
+	return tenantID, nil
+}
+
 func testPrivateSubscription() *privatev1.Subscription {
 	return privatev1.Subscription_builder{
 		Id: "tenant-a-access",
@@ -53,7 +57,7 @@ func TestSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t *
 	// permanent Pending HubUnavailable.
 	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
 		maasHubWorkloadClusterWithObservations("hub-id", nil),
-	}}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	}}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -74,7 +78,7 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing
 	// A real read failure (hub listing fails) must still surface
 	// Pending/HubUnavailable: SavedToGit is reserved for the soft
 	// no-hub/no-observations condition.
-	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -92,7 +96,7 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved
 	// The reconciler passes an empty hub ID whenever it cannot resolve the
 	// hub. A failure to list hubs must not be mistaken for "no hub
 	// registered" and reported as SavedToGit.
-	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -107,7 +111,7 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved
 
 func TestSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t *testing.T) {
 	ctx := context.Background()
-	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -129,7 +133,7 @@ func TestSubscriptionsStatusObserverDropsStaleModelRefStatuses(t *testing.T) {
 		"hub read fails": failingWorkloadClustersLister{err: context.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
-			observer, err := NewSubscriptionsStatusObserver(lister, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+			observer, err := NewSubscriptionsStatusObserver(lister, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 			if err != nil {
 				t.Fatalf("create status observer: %v", err)
 			}
@@ -159,7 +163,7 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
-	observer, err := NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
@@ -180,8 +184,8 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetId() != "tenant-a-access-policy" {
 		t.Fatalf("AuthPolicy status = %v", statusValue.GetAuthPolicies())
 	}
-	if len(statusValue.GetModelRegistrations()) != 1 || statusValue.GetModelRegistrations()[0].GetName() != "granite-3b" {
-		t.Fatalf("ModelRegistration status = %v", statusValue.GetModelRegistrations())
+	if len(statusValue.GetModelRegistrations()) != 0 {
+		t.Fatalf("ModelRegistration status = %v, want no registrations without hub observations", statusValue.GetModelRegistrations())
 	}
 
 	head, err := writer.Head(ctx)
@@ -290,7 +294,7 @@ func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 		}.Build(),
 	}.Build()
 	workloadClusters := &workloadClustersListTestServer{hub: hub}
-	observer, err := NewSubscriptionsStatusObserver(workloadClusters, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	observer, err := NewSubscriptionsStatusObserver(workloadClusters, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace, testOrganizationIDForTenant)
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}

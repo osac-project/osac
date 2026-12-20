@@ -8,22 +8,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 func TestValidateOSACModel(t *testing.T) {
-	valid := publicv1.Model_builder{
-		Id: "granite-3b", Metadata: publicv1.Metadata_builder{Name: "granite-3b"}.Build(),
-		Spec: publicv1.ModelSpec_builder{
-			Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
-			Replicas: proto.Int32(2),
-			Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
-				MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-					Key: "name", Operator: "In", Values: []string{"site-a"},
-				}.Build()},
-			}.Build()}.Build(),
-		}.Build(),
-	}.Build()
+	valid := validOSACModelForTest()
 	if err := validateOSACModel(valid); err != nil {
 		t.Fatalf("valid model rejected: %v", err)
 	}
@@ -42,6 +32,12 @@ func TestValidateOSACModel(t *testing.T) {
 			m.GetSpec().GetPlacement().GetLabelSelector().SetMatchExpressions(nil)
 			m.GetSpec().GetPlacement().GetLabelSelector().SetMatchLabels(map[string]string{"region": "west"})
 		}, want: "is not supported in git mode"},
+		{name: "empty cluster expression", mutate: func(m *publicv1.Model) {
+			m.GetSpec().GetPlacement().GetLabelSelector().GetMatchExpressions()[0].SetValues(nil)
+		}, want: "must name at least one cluster"},
+		{name: "reserved system label", mutate: func(m *publicv1.Model) {
+			m.GetMetadata().SetLabels(map[string]string{modelsGitLabel: "user-value"})
+		}, want: "is reserved for the AI Grid catalog"},
 		{name: "unsupported rollout", mutate: func(m *publicv1.Model) {
 			m.GetSpec().SetRollout(publicv1.ModelRollout_builder{Strategy: publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_PROGRESSIVE}.Build())
 		}, want: "supports only strategy All"},
@@ -55,6 +51,53 @@ func TestValidateOSACModel(t *testing.T) {
 				t.Fatalf("validateOSACModel() error = %v, want InvalidArgument containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func validOSACModelForTest() *publicv1.Model {
+	return publicv1.Model_builder{
+		Id: "granite-3b", Metadata: publicv1.Metadata_builder{Name: "granite-3b"}.Build(),
+		Spec: publicv1.ModelSpec_builder{
+			Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
+			Replicas: proto.Int32(2),
+			Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
+				MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
+					Key: "name", Operator: "In", Values: []string{"site-a"},
+				}.Build()},
+			}.Build()}.Build(),
+		}.Build(),
+	}.Build()
+}
+
+func TestValidateOSACModelUpdateAllowsUnchangedLegacySourceName(t *testing.T) {
+	current := validOSACModelForTest()
+	setLegacyModelSourceName(current.GetSpec().GetModel(), "legacy-model-name")
+	updated := proto.Clone(current).(*publicv1.Model)
+	if err := validateOSACModelUpdate(updated, current); err != nil {
+		t.Fatalf("unchanged legacy source name rejected: %v", err)
+	}
+	setLegacyModelSourceName(updated.GetSpec().GetModel(), "different-name")
+	if err := validateOSACModelUpdate(updated, current); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("changed legacy source name error = %v, want InvalidArgument", err)
+	}
+}
+
+func setLegacyModelSourceName(source *publicv1.ModelSource, name string) {
+	// Use reflection because the generated setter is deprecated along with the field.
+	nameField := source.ProtoReflect().Descriptor().Fields().ByName("name")
+	source.ProtoReflect().Set(nameField, protoreflect.ValueOfString(name))
+}
+
+func TestValidateOSACModelUpdateAllowsUnchangedReservedLegacyLabels(t *testing.T) {
+	current := validOSACModelForTest()
+	current.GetMetadata().SetLabels(map[string]string{modelsGitLabel: current.GetId()})
+	updated := proto.Clone(current).(*publicv1.Model)
+	if err := validateOSACModelUpdate(updated, current); err != nil {
+		t.Fatalf("unchanged legacy system label rejected: %v", err)
+	}
+	updated.GetMetadata().SetLabels(map[string]string{modelsGitLabel: "changed"})
+	if err := validateOSACModelUpdate(updated, current); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("changed system label error = %v, want InvalidArgument", err)
 	}
 }
 

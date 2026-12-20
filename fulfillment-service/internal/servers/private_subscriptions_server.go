@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -43,13 +44,18 @@ type PrivateSubscriptionsServerBuilder struct {
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	modelsServer      subscriptionModelsServer
+	namespace         string
 }
 
 var _ privatev1.SubscriptionsServer = (*PrivateSubscriptionsServer)(nil)
 
 type PrivateSubscriptionsServer struct {
 	privatev1.UnimplementedSubscriptionsServer
-	generic *GenericServer[*privatev1.Subscription]
+	generic      *GenericServer[*privatev1.Subscription]
+	modelsServer subscriptionModelsServer
+	publicMapper *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
+	namespace    string
 }
 
 func NewPrivateSubscriptionsServer() *PrivateSubscriptionsServerBuilder {
@@ -81,6 +87,16 @@ func (b *PrivateSubscriptionsServerBuilder) SetFilterDesc(value protoreflect.Mes
 	return b
 }
 
+func (b *PrivateSubscriptionsServerBuilder) SetModelsServer(value subscriptionModelsServer) *PrivateSubscriptionsServerBuilder {
+	b.modelsServer = value
+	return b
+}
+
+func (b *PrivateSubscriptionsServerBuilder) SetNamespace(value string) *PrivateSubscriptionsServerBuilder {
+	b.namespace = value
+	return b
+}
+
 func (b *PrivateSubscriptionsServerBuilder) Build() (*PrivateSubscriptionsServer, error) {
 	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
@@ -104,7 +120,20 @@ func (b *PrivateSubscriptionsServerBuilder) Build() (*PrivateSubscriptionsServer
 	if err != nil {
 		return nil, err
 	}
-	return &PrivateSubscriptionsServer{generic: generic}, nil
+	publicMapper, err := NewGenericMapper[*privatev1.Subscription, *publicv1.Subscription]().
+		SetLogger(b.logger).
+		SetStrict(false).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	namespace := b.namespace
+	if namespace == "" {
+		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
+	}
+	return &PrivateSubscriptionsServer{
+		generic: generic, modelsServer: b.modelsServer, publicMapper: publicMapper, namespace: namespace,
+	}, nil
 }
 
 func (s *PrivateSubscriptionsServer) List(ctx context.Context, request *privatev1.SubscriptionsListRequest) (*privatev1.SubscriptionsListResponse, error) {
@@ -133,9 +162,12 @@ func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privat
 		return nil, status.Error(codes.FailedPrecondition, "AI Grid subscription catalog is not configured; set AI_GRID_GIT_URL")
 	}
 	var response *privatev1.SubscriptionsCreateResponse
-	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, _, candidate *privatev1.Subscription) error {
+	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _, candidate *privatev1.Subscription) error {
 		if candidate.GetId() == "" || candidate.GetId() != candidate.GetMetadata().GetName() {
 			return status.Error(codes.InvalidArgument, "id must match metadata.name")
+		}
+		if err := s.validateDesiredSubscription(ctx, nil, candidate); err != nil {
+			return err
 		}
 		metadata := candidate.GetMetadata()
 		if !slices.Contains(metadata.GetFinalizers(), SubscriptionGitFinalizer) {
@@ -149,8 +181,71 @@ func (s *PrivateSubscriptionsServer) Create(ctx context.Context, request *privat
 
 func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privatev1.SubscriptionsUpdateRequest) (*privatev1.SubscriptionsUpdateResponse, error) {
 	var response *privatev1.SubscriptionsUpdateResponse
-	err := s.generic.Update(ctx, request, &response)
+	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.Subscription) error {
+		return s.validateDesiredSubscription(ctx, current, candidate)
+	})
 	return response, err
+}
+
+// validateDesiredSubscription validates only desired-spec writes. The generic
+// update callback sees the stored object and merged candidate under the row
+// lock, so status and finalizer updates remain available for older rows.
+func (s *PrivateSubscriptionsServer) validateDesiredSubscription(ctx context.Context, current, candidate *privatev1.Subscription) error {
+	if current != nil && proto.Equal(current.GetSpec(), candidate.GetSpec()) {
+		return nil
+	}
+	publicCandidate := &publicv1.Subscription{}
+	if err := s.publicMapper.Copy(ctx, candidate, publicCandidate); err != nil {
+		return status.Errorf(codes.Internal, "map Subscription for desired-spec validation: %v", err)
+	}
+	if err := validateSubscriptionSpec(publicCandidate.GetSpec()); err != nil {
+		return err
+	}
+	if _, err := qualifiedSubscriptionGroups(publicCandidate.GetSpec()); err != nil {
+		return err
+	}
+	if current != nil {
+		oldOrganization := current.GetSpec().GetOrganization().GetId()
+		newOrganization := candidate.GetSpec().GetOrganization().GetId()
+		if oldOrganization != "" && oldOrganization != newOrganization {
+			return status.Error(codes.InvalidArgument, "spec.organization.id is immutable")
+		}
+	}
+	return s.lockSubscriptionModelReferences(ctx, publicCandidate)
+}
+
+func (s *PrivateSubscriptionsServer) lockSubscriptionModelReferences(ctx context.Context, subscription *publicv1.Subscription) error {
+	modelIDs := make([]string, 0, len(subscription.GetSpec().GetModelRefs()))
+	for _, ref := range subscription.GetSpec().GetModelRefs() {
+		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
+			continue
+		}
+		modelIDs = append(modelIDs, ref.GetName())
+	}
+	slices.Sort(modelIDs)
+	modelIDs = slices.Compact(modelIDs)
+	if len(modelIDs) == 0 {
+		return nil
+	}
+	if s.modelsServer == nil {
+		return status.Error(codes.FailedPrecondition, "Model reference validation is not configured")
+	}
+	for _, id := range modelIDs {
+		model, err := s.modelsServer.getModelForSubscriptionReference(ctx, id)
+		if status.Code(err) == codes.NotFound {
+			return status.Errorf(codes.FailedPrecondition, "spec.model_refs: Model %q does not exist", id)
+		}
+		if err != nil {
+			return err
+		}
+		if model == nil {
+			return status.Errorf(codes.Internal, "Model lookup for %q returned no object", id)
+		}
+		if model.GetMetadata().GetDeletionTimestamp() != nil {
+			return status.Errorf(codes.FailedPrecondition, "spec.model_refs: Model %q is being deleted", id)
+		}
+	}
+	return nil
 }
 
 func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {

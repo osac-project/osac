@@ -34,7 +34,7 @@ func TestSubscriptionUpdateMaskAndMerge(t *testing.T) {
 
 	t.Run("mask selects independent fields and replaces maps", func(t *testing.T) {
 		paths, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{
-			"metadata.labels.team", "spec.owner", "spec.priority",
+			"metadata.labels", "spec.owner", "spec.priority",
 		}}, incoming)
 		if err != nil {
 			t.Fatalf("subscriptionUpdatePaths: %v", err)
@@ -81,6 +81,14 @@ func TestSubscriptionUpdateMaskAndMerge(t *testing.T) {
 		_, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{"spec.owner.users"}}, incoming)
 		if err == nil {
 			t.Fatal("subscriptionUpdatePaths accepted unsupported nested owner path")
+		}
+	})
+
+	t.Run("rejects dotted metadata map path", func(t *testing.T) {
+		for _, path := range []string{"metadata.labels.team", "metadata.annotations.team"} {
+			if _, err := subscriptionUpdatePaths(&fieldmaskpb.FieldMask{Paths: []string{path}}, incoming); err == nil {
+				t.Errorf("subscriptionUpdatePaths accepted %q", path)
+			}
 		}
 	})
 }

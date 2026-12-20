@@ -255,6 +255,14 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := applyModelUpdate(merged, request.GetObject(), paths); err != nil {
 		return nil, err
 	}
+	// Replicas and autoscaling are mutually exclusive. The public merge clears
+	// the opposing field when the new strategy is set, so persist that clear too.
+	if slices.Contains(paths, "spec.scaling") && merged.GetSpec().GetScaling() != nil {
+		paths = appendModelUpdatePath(paths, "spec.replicas")
+	}
+	if slices.Contains(paths, "spec.replicas") && merged.GetSpec().HasReplicas() {
+		paths = appendModelUpdatePath(paths, "spec.scaling")
+	}
 	newClusters, err := modelPlacementClusters(merged.GetSpec())
 	if err != nil {
 		return nil, err
@@ -274,7 +282,7 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 			return nil, err
 		}
 	}
-	if err := validateOSACModel(merged); err != nil {
+	if err := validateOSACModelUpdate(merged, current); err != nil {
 		return nil, err
 	}
 	privateObject := &privatev1.Model{}
@@ -292,6 +300,13 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
 	return publicv1.ModelsUpdateResponse_builder{Object: publicObject}.Build(), nil
+}
+
+func appendModelUpdatePath(paths []string, path string) []string {
+	if slices.Contains(paths, path) {
+		return paths
+	}
+	return append(paths, path)
 }
 
 func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDeleteRequest) (*publicv1.ModelsDeleteResponse, error) {
@@ -349,29 +364,71 @@ func (s *ModelsServer) validateEligibleClusters(ctx context.Context, names []str
 }
 
 func validateOSACModel(model *publicv1.Model) error {
+	return validateOSACModelWithLegacySourceName(model, "")
+}
+
+func validateOSACModelUpdate(model, current *publicv1.Model) error {
+	validated := proto.Clone(model).(*publicv1.Model)
+	for _, key := range []string{modelsGitLabel, modelsGitManagedByLabel} {
+		if value, present := validated.GetMetadata().GetLabels()[key]; present && value == current.GetMetadata().GetLabels()[key] {
+			delete(validated.GetMetadata().Labels, key)
+		}
+	}
+	return validateOSACModelWithLegacySourceName(validated, modelSourceName(current.GetSpec().GetModel()))
+}
+
+func validateOSACModelWithLegacySourceName(model *publicv1.Model, legacySourceName string) error {
 	if model == nil || model.GetMetadata() == nil || model.GetSpec() == nil {
 		return status.Error(codes.InvalidArgument, "object, metadata, and spec are required")
 	}
 	if model.GetId() == "" || model.GetId() != model.GetMetadata().GetName() {
 		return status.Error(codes.InvalidArgument, "id must match metadata.name")
 	}
+	for _, key := range []string{modelsGitLabel, modelsGitManagedByLabel} {
+		if _, present := model.GetMetadata().GetLabels()[key]; present {
+			return status.Errorf(codes.InvalidArgument, "metadata.labels[%q] is reserved for the AI Grid catalog", key)
+		}
+	}
 	spec := model.GetSpec()
 	source := spec.GetModel()
-	uri := source.GetUri()
+	if err := validateOSACModelURI(source.GetUri()); err != nil {
+		return err
+	}
+	if name := modelSourceName(source); name != "" && name != model.GetId() && name != legacySourceName {
+		return status.Error(codes.InvalidArgument, "spec.model.name must be empty or match id")
+	}
+	if err := validateOSACModelScaling(spec); err != nil {
+		return err
+	}
+	if main := spec.GetMain(); main != nil {
+		image := strings.TrimSpace(main.GetImage())
+		if image != main.GetImage() || strings.ContainsAny(image, " \t") {
+			return status.Error(codes.InvalidArgument, "spec.main.image must not contain whitespace")
+		}
+	}
+	if _, err := modelPlacementClusters(spec); err != nil {
+		return err
+	}
+	if !defaultOSACModelRollout(spec.GetRollout()) {
+		return status.Error(codes.InvalidArgument, "spec.rollout supports only strategy All in git mode")
+	}
+	return nil
+}
+
+func validateOSACModelURI(uri string) error {
 	if strings.TrimSpace(uri) == "" {
 		return status.Error(codes.InvalidArgument, "spec.model.uri is required")
 	}
 	lowerURI := strings.ToLower(uri)
-	allowedURI := false
 	for _, scheme := range []string{"hf://", "oci://", "s3://", "pvc://", "http://", "https://"} {
-		allowedURI = allowedURI || strings.HasPrefix(lowerURI, scheme)
+		if strings.HasPrefix(lowerURI, scheme) {
+			return nil
+		}
 	}
-	if !allowedURI {
-		return status.Errorf(codes.InvalidArgument, "spec.model.uri %q must use hf://, oci://, s3://, pvc://, http://, or https://", uri)
-	}
-	if name := modelSourceName(source); name != "" && name != model.GetId() {
-		return status.Error(codes.InvalidArgument, "spec.model.name must be empty or match id")
-	}
+	return status.Errorf(codes.InvalidArgument, "spec.model.uri %q must use hf://, oci://, s3://, pvc://, http://, or https://", uri)
+}
+
+func validateOSACModelScaling(spec *publicv1.ModelSpec) error {
 	if spec.HasReplicas() && spec.GetScaling() != nil {
 		return status.Error(codes.InvalidArgument, "spec.replicas and spec.scaling are mutually exclusive")
 	}
@@ -395,18 +452,6 @@ func validateOSACModel(model *publicv1.Model) error {
 		if !scaling.GetKeda() || len(scaling.GetTriggers()) == 0 {
 			return status.Error(codes.InvalidArgument, "spec.scaling requires KEDA and at least one trigger")
 		}
-	}
-	if main := spec.GetMain(); main != nil {
-		image := strings.TrimSpace(main.GetImage())
-		if image != main.GetImage() || strings.ContainsAny(image, " \t") {
-			return status.Error(codes.InvalidArgument, "spec.main.image must not contain whitespace")
-		}
-	}
-	if _, err := modelPlacementClusters(spec); err != nil {
-		return err
-	}
-	if !defaultOSACModelRollout(spec.GetRollout()) {
-		return status.Error(codes.InvalidArgument, "spec.rollout supports only strategy All in git mode")
 	}
 	return nil
 }
@@ -453,6 +498,9 @@ func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
 			return nil, status.Error(codes.InvalidArgument, "spec.placement supports only \"name\" In [...] in git mode")
 		}
 		clusters = append(clusters, requirement.GetValues()...)
+	}
+	if len(clusters) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster in git mode")
 	}
 	for _, cluster := range clusters {
 		if cluster == "" {
@@ -646,8 +694,9 @@ type backendModelsUpdateRequest struct {
 	Lock       bool         `json:"lock"`
 }
 type backendModelsDeleteRequest struct {
-	ID              string `json:"id"`
-	ResourceVersion int32  `json:"resourceVersion"`
+	ID              string   `json:"id"`
+	ResourceVersion int32    `json:"resourceVersion"`
+	Clusters        []string `json:"clusters,omitempty"`
 }
 type backendModel struct {
 	ID       string               `json:"id"`
@@ -795,7 +844,9 @@ type backendModelIngress struct {
 }
 
 func backendModelFromOSAC(model *publicv1.Model) (backendModel, error) {
-	data, err := protojson.Marshal(model)
+	desired := proto.Clone(model).(*publicv1.Model)
+	desired.SetStatus(nil)
+	data, err := protojson.Marshal(desired)
 	if err != nil {
 		return backendModel{}, err
 	}
@@ -803,8 +854,6 @@ func backendModelFromOSAC(model *publicv1.Model) (backendModel, error) {
 	if err := json.Unmarshal(data, &result); err != nil {
 		return backendModel{}, err
 	}
-	// Desired-state writes never accept caller-supplied observations.
-	result.Status = backendModelStatus{}
 	return result, nil
 }
 
@@ -816,11 +865,6 @@ func backendModelForUpdate(model *publicv1.Model, current backendModel) (backend
 	result.Metadata.Version = current.Metadata.Version
 	if result.Spec.Model.Name == "" {
 		result.Spec.Model.Name = current.Spec.Model.Name
-	}
-	if result.Spec.Router == nil && current.Spec.Router != nil {
-		router := *current.Spec.Router
-		router.GatewayRefs = slices.Clone(current.Spec.Router.GatewayRefs)
-		result.Spec.Router = &router
 	}
 	return result, nil
 }

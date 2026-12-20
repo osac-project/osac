@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,6 +74,76 @@ func TestModelsGitProjectorDeletesProjectionMissingFromCachedHead(t *testing.T) 
 	}
 }
 
+func TestModelsGitProjectorCompletesCleanupWhenDeploymentFileIsAlreadyMissing(t *testing.T) {
+	ctx := context.Background()
+	writer := gitops.NewMemoryWriter(nil)
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+	if _, err := backend.create(ctx, "", testBackendModel("granite-3b")); err != nil {
+		t.Fatalf("seed model projection: %v", err)
+	}
+	head, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read Git head: %v", err)
+	}
+	if _, err := writer.Commit(ctx, head.Revision(), gitops.Change{
+		Delete: []string{modelDeploymentPath("granite-3b")}, Message: "remove deployment file",
+	}); err != nil {
+		t.Fatalf("remove deployment file: %v", err)
+	}
+	projector, err := NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("create projector: %v", err)
+	}
+	publicModel, err := testBackendModel("granite-3b").toOSAC()
+	if err != nil {
+		t.Fatalf("convert desired model: %v", err)
+	}
+	mapper, err := NewGenericMapper[*publicv1.Model, *privatev1.Model]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
+	if err != nil {
+		t.Fatalf("create mapper: %v", err)
+	}
+	model := &privatev1.Model{}
+	if err := mapper.Copy(ctx, publicModel, model); err != nil {
+		t.Fatalf("map model: %v", err)
+	}
+	model.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
+	if _, err := projector.Reconcile(ctx, "", model); err != nil {
+		t.Fatalf("complete Git cleanup: %v", err)
+	}
+	head, err = writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read Git head after cleanup: %v", err)
+	}
+	for _, file := range []string{
+		modelDeploymentPath("granite-3b"), modelDeploymentKustomizationPath("granite-3b"),
+		modelCatalogPath("granite-3b"), modelCatalogKustomizationPath("granite-3b"),
+	} {
+		if _, err := head.Read(file); !errors.Is(err, gitops.ErrNotFound) {
+			t.Errorf("read %s error = %v, want ErrNotFound", file, err)
+		}
+	}
+	catalogModels, err := readModelCatalogIndex(head)
+	if err != nil {
+		t.Fatalf("read model catalog index: %v", err)
+	}
+	if slices.Contains(catalogModels, "granite-3b") {
+		t.Fatalf("catalog index still contains model: %v", catalogModels)
+	}
+	for _, index := range []string{modelsGitIngressIndex, modelClusterIndex("site-a")} {
+		resources, err := readModelsKustomization(head, index)
+		if err != nil {
+			t.Fatalf("read index %s: %v", index, err)
+		}
+		resource := modelIngressResource("granite-3b")
+		if index == modelClusterIndex("site-a") {
+			resource = modelClusterResource("granite-3b")
+		}
+		if slices.Contains(resources, resource) {
+			t.Errorf("index %s still contains resource %q", index, resource)
+		}
+	}
+}
+
 func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(nil)
@@ -116,7 +187,7 @@ func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.
 	if err != nil {
 		t.Fatalf("convert model for update: %v", err)
 	}
-	if !sameModelProjection(current, want) {
+	if !projector.backend.sameModelProjection(current, want) {
 		currentModel, currentErr := current.toOSAC()
 		wantModel, wantErr := want.toOSAC()
 		if currentErr != nil || wantErr != nil {
@@ -146,5 +217,20 @@ func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.
 	}
 	if _, err := head.Read(modelDeploymentPath(model.GetId())); !errors.Is(err, gitops.ErrNotFound) {
 		t.Fatalf("deployment read error = %v, want %v", err, gitops.ErrNotFound)
+	}
+}
+
+func TestSameModelProjectionComparesRenderedDefaultsAndReservedLabels(t *testing.T) {
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	current := testBackendModel("granite-3b")
+	desired := testBackendModel("granite-3b")
+	current.Spec.Scaling = &backendModelScaling{MinReplicas: 1, MaxReplicas: 4}
+	desired.Spec.Scaling = &backendModelScaling{MaxReplicas: 4}
+	desired.Spec.Rollout = &backendModelRollout{}
+	desired.Metadata.Labels = map[string]string{
+		modelsGitLabel: "user-value", modelsGitManagedByLabel: "user-value",
+	}
+	if !backend.sameModelProjection(current, desired) {
+		t.Fatal("same effective projection was treated as a change")
 	}
 }

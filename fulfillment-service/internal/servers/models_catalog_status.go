@@ -113,6 +113,9 @@ const (
 // ObjectReport is one cluster's report about one object.
 type ObjectReport struct {
 	State ObjectState
+	// ApplicationRevision is the Git revision Argo CD currently wants for the
+	// Application that reported this object.
+	ApplicationRevision string
 	// Message is Argo CD's health or sync message, when it has one.
 	Message string
 	// Retrying: pending because its sync failed and Argo CD is retrying it,
@@ -123,6 +126,9 @@ type ObjectReport struct {
 	// active MaaSSubscription and MaaSAuthPolicy pair covers yet. Its state
 	// is pending, because MaaS doesn't serve it to anyone yet.
 	NoSubscription bool
+	// AwaitingSubscriptionAndBackend marks a MaaSModelRef whose governance
+	// pairing and backend are both still pending.
+	AwaitingSubscriptionAndBackend bool
 	// Sync is whether Argo CD has applied the object as Git has it, apart
 	// from its health; SyncMessage is the sync operation's message while
 	// that sync failed or is being retried.
@@ -320,9 +326,11 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 			report.State = StateFailed
 			if synced == "Synced" || !syncFailed {
 				report.State, report.NoSubscription = degradedUnderWay(kind, message)
+				report.AwaitingSubscriptionAndBackend = kind == kindMaaSModelRef && message == maasAwaitingSubscriptionAndBackend
 				// Out of sync, the live object is the previous revision:
 				// pending, whatever it says.
 				report.NoSubscription = report.NoSubscription && synced == "Synced"
+				report.AwaitingSubscriptionAndBackend = report.AwaitingSubscriptionAndBackend && synced == "Synced"
 			}
 		case synced != "Synced" && syncFailed:
 			report = ObjectReport{State: StateFailed, Message: syncMessage}
@@ -332,6 +340,7 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 			report.State = StateReady
 		}
 		report.Sync, report.SyncMessage, report.Live, report.LiveMessage = split.Sync, split.SyncMessage, split.Live, split.LiveMessage
+		report.ApplicationRevision = wanted
 		if previous, seen := out[name]; seen && worse(previous.State, report.State) {
 			continue
 		}

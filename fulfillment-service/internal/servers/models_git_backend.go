@@ -179,7 +179,7 @@ func (b *gitModelsBackend) list(ctx context.Context, maasHubID string) ([]backen
 		}
 		items = append(items, model)
 	}
-	b.applyCatalogStatus(ctx, maasHubID, items)
+	b.applyCatalogStatus(ctx, maasHubID, items, head.Revision())
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items, nil
 }
@@ -236,7 +236,7 @@ func (b *gitModelsBackend) catalogReaderForMaaSHub(ctx context.Context, maasHubI
 	return catalogStatusReaderForMaaSHub(ctx, b.workloadClusters, maasHubID)
 }
 
-func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID string, models []backendModel) {
+func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID string, models []backendModel, expectedRevision string) {
 	if len(models) == 0 {
 		return
 	}
@@ -262,18 +262,21 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID str
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
+	markStaleCatalogReportsPending(inference, expectedRevision)
 	refs, err := reader.Read(statusCtx, IngressSet, kindMaaSModelRef)
 	if err != nil {
 		b.logger.WarnContext(ctx, "cannot read AI Grid model publication status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
+	markStaleCatalogReportsPending(refs, expectedRevision)
 	externals, err := reader.Read(statusCtx, IngressSet, kindExternalModel)
 	if err != nil {
 		b.logger.WarnContext(ctx, "cannot read AI Grid model gateway status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
+	markStaleCatalogReportsPending(externals, expectedRevision)
 	ingressClusters, err := listEligibleIngressClusters(statusCtx, b.workloadClusters, maasHubID)
 	if err != nil {
 		b.logger.WarnContext(ctx, "cannot list registered AI Grid ingress WorkloadClusters", "maas_hub_workload_cluster", maasHubID, "error", err)
@@ -285,9 +288,32 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID str
 	}
 }
 
+func markStaleCatalogReportsPending(reports ObjectReports, expectedRevision string) {
+	for _, objects := range reports {
+		for name, report := range objects {
+			if report.ApplicationRevision == expectedRevision {
+				continue
+			}
+			report.State = StatePending
+			report.Sync = SyncPending
+			report.SyncMessage = "Waiting for Argo CD to observe the latest catalog revision."
+			objects[name] = report
+		}
+	}
+}
+
 func (b *gitModelsBackend) withCatalogStatus(ctx context.Context, maasHubID string, model backendModel) backendModel {
+	head, err := b.writer.Head(ctx)
+	if err != nil {
+		setCatalogStatusUnavailable([]backendModel{model}, err)
+		return model
+	}
+	return b.withCatalogStatusAtRevision(ctx, maasHubID, model, head.Revision())
+}
+
+func (b *gitModelsBackend) withCatalogStatusAtRevision(ctx context.Context, maasHubID string, model backendModel, expectedRevision string) backendModel {
 	models := []backendModel{model}
-	b.applyCatalogStatus(ctx, maasHubID, models)
+	b.applyCatalogStatus(ctx, maasHubID, models, expectedRevision)
 	return models[0]
 }
 
@@ -326,11 +352,12 @@ type backendModelDeploymentSummary struct {
 }
 
 type backendModelIngressSummary struct {
-	ready                int
-	failed               bool
-	reported             bool
-	awaitingSubscription bool
-	messages             []string
+	ready                          int
+	failed                         bool
+	reported                       bool
+	awaitingSubscription           bool
+	awaitingSubscriptionAndBackend bool
+	messages                       []string
 }
 
 func applyBackendModelStatus(model *backendModel, inference, refs, externals ObjectReports, ingressClusters []string) {
@@ -355,9 +382,9 @@ func applyBackendModelStatus(model *backendModel, inference, refs, externals Obj
 	deployment := collectBackendModelDeployments(&statusValue, model.ID, placed, inference)
 	ingress := collectBackendModelIngress(&statusValue, model.ID, ingressClusters, refs, externals)
 	setBackendModelDeploymentStatus(&statusValue, len(placed), len(ingressClusters), deployment, ingress)
-	setBackendModelClusterState(&statusValue, len(placed), deployment)
+	setBackendModelClusterState(&statusValue, len(placed), deployment, ingress)
 	setBackendModelMaaSStatus(&statusValue, deployment, ingress, len(ingressClusters))
-	if deployment.clusterObserved {
+	if deployment.clusterObserved || ingress.reported {
 		statusValue.Message = strings.Join(append(deployment.messages, ingress.messages...), "; ")
 	}
 	model.Status = statusValue
@@ -454,20 +481,20 @@ func backendModelLiveDeploymentState(liveState LiveState) string {
 func backendModelReportedState(report ObjectReport, deployment string) (phase, state, reason string, failed bool) {
 	phase, state, reason = "MODEL_PHASE_PENDING", "MODEL_STATE_SYNCING", "NoReport"
 	switch {
-	case report.State == StateFailed:
+	case report.State == StateFailed || report.Sync == SyncFailed || deployment == "MODEL_DEPLOYMENT_STATE_FAILED":
 		phase, state, reason = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed"
 		failed = true
+	case report.Sync != SyncSynced:
+		state, reason = "MODEL_STATE_SYNCING", "Syncing"
 	case report.State == StateReady:
 		phase, state, reason = "MODEL_PHASE_READY", "MODEL_STATE_READY", "Ready"
 	case deployment == "MODEL_DEPLOYMENT_STATE_RUNNING":
 		state, reason = "MODEL_STATE_READY", "Ready"
 	case deployment == "MODEL_DEPLOYMENT_STATE_STOPPED":
-		state, reason = "MODEL_STATE_STOPPED", "Stopped"
-	case deployment == "MODEL_DEPLOYMENT_STATE_FAILED":
-		state, reason = "MODEL_STATE_FAILED", "Failed"
-		failed = true
+		state = "MODEL_STATE_STOPPED"
+		reason = "Stopped"
 	case report.Sync == SyncSynced:
-		state = "MODEL_STATE_SYNCED"
+		state, reason = "MODEL_STATE_SYNCED", "Synced"
 	}
 	if report.Sync == SyncFailed {
 		phase, state, reason, failed = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed", true
@@ -485,18 +512,25 @@ func collectBackendModelIngress(
 		phase := "MODEL_MAAS_STATE_CONFIGURING_ROUTING"
 		message := firstNonEmpty(ref.Message, external.Message)
 		summary.reported = summary.reported || refFound || externalFound
-		refReady := refFound && (ref.State == StateReady || ref.NoSubscription)
-		if refReady && externalFound && external.State == StateReady {
-			if ref.NoSubscription {
-				phase = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION"
-				summary.awaitingSubscription = true
-			} else {
-				phase = "MODEL_MAAS_STATE_AVAILABLE"
-			}
-			summary.ready++
-		} else if (refFound && ref.State == StateFailed) || (externalFound && external.State == StateFailed) {
+		switch {
+		case (refFound && ref.State == StateFailed) || (externalFound && external.State == StateFailed):
 			phase = "MODEL_MAAS_STATE_FAILED"
 			summary.failed = true
+		case refFound && ref.AwaitingSubscriptionAndBackend && ref.Sync == SyncSynced:
+			phase = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND"
+			summary.awaitingSubscriptionAndBackend = true
+		case refFound && ref.NoSubscription:
+			if externalFound && external.State == StateReady {
+				phase = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION"
+				summary.awaitingSubscription = true
+				summary.ready++
+			} else {
+				phase = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND"
+				summary.awaitingSubscriptionAndBackend = true
+			}
+		case refFound && ref.State == StateReady && externalFound && external.State == StateReady:
+			phase = "MODEL_MAAS_STATE_AVAILABLE"
+			summary.ready++
 		}
 		if message != "" {
 			summary.messages = append(summary.messages, cluster+": "+message)
@@ -514,45 +548,52 @@ func setBackendModelDeploymentStatus(
 	case deployment.ready == placedCount && ingressCount > 0 && ingress.ready == ingressCount:
 		statusValue.Phase = "MODEL_PHASE_READY"
 		statusValue.Reason = "Ready"
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_RUNNING"
 		statusValue.State = "MODEL_STATE_READY"
 	case deployment.ready > 0 && ingressCount > 0 && ingress.ready == ingressCount:
 		statusValue.Phase = "MODEL_PHASE_PARTIALLY_AVAILABLE"
 		statusValue.Reason = "PartiallyAvailable"
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_PARTIALLY_READY"
 	case deployment.failed || ingress.failed:
 		statusValue.Phase = "MODEL_PHASE_FAILED"
 		statusValue.Reason = "Failed"
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
 		statusValue.State = "MODEL_STATE_FAILED"
+	case deployment.reported && deployment.liveStopped == placedCount:
+		statusValue.Phase = "MODEL_PHASE_PENDING"
+		if countBackendModelState(deployment.states, "MODEL_STATE_STOPPED") == placedCount {
+			statusValue.Reason = "Stopped"
+			statusValue.State = "MODEL_STATE_STOPPED"
+		} else {
+			statusValue.Reason = "Syncing"
+			statusValue.State = "MODEL_STATE_SYNCING"
+		}
+	case countBackendModelState(deployment.states, "MODEL_STATE_SYNCING") > 0:
+		statusValue.Reason = "Syncing"
+		statusValue.State = "MODEL_STATE_SYNCING"
 	default:
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_STARTING"
 	}
 	if !deployment.reported {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_UNSPECIFIED"
-	}
-	if deployment.failed {
+	} else if deployment.failed {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
-		if statusValue.Phase != "MODEL_PHASE_PARTIALLY_AVAILABLE" {
-			statusValue.State = "MODEL_STATE_FAILED"
-		}
 	} else if deployment.reported && deployment.liveStopped == placedCount {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STOPPED"
-		statusValue.State = "MODEL_STATE_STOPPED"
 	} else if deployment.reported && deployment.liveRunning+deployment.liveStopped == placedCount && deployment.liveRunning > 0 {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_RUNNING"
+	} else {
+		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 	}
 }
 
 func setBackendModelClusterState(
-	statusValue *backendModelStatus, placedCount int, deployment backendModelDeploymentSummary,
+	statusValue *backendModelStatus, placedCount int, deployment backendModelDeploymentSummary, ingress backendModelIngressSummary,
 ) {
 	if !deployment.clusterObserved {
-		statusValue.State = "MODEL_STATE_SAVED_TO_GIT"
-		statusValue.Reason = "SavedToGit"
-		statusValue.Message = "The model is saved to Git; no cluster has reported its status."
+		if !ingress.reported {
+			statusValue.State = "MODEL_STATE_SAVED_TO_GIT"
+			statusValue.Reason = "SavedToGit"
+			statusValue.Message = "The model is saved to Git; no cluster has reported its status."
+		}
 		return
 	}
 	if deployment.failed {
@@ -600,19 +641,30 @@ func setBackendModelMaaSStatus(
 		statusValue.Maas = "MODEL_MAAS_STATE_FAILED"
 	} else if ingressCount > 0 && ingress.ready == ingressCount {
 		switch {
-		case deployment.ready == 0:
-			statusValue.Maas = "MODEL_MAAS_STATE_UNAVAILABLE"
-			statusValue.MaasMessage = "The model isn't running on any cluster it's placed on."
+		case deployment.liveRunning == 0:
+			setBackendModelMaaSUnavailable(statusValue)
 		case ingress.awaitingSubscription:
 			statusValue.Maas = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION"
 		default:
 			statusValue.Maas = "MODEL_MAAS_STATE_AVAILABLE"
 		}
 	} else if ingress.reported {
-		statusValue.Maas = "MODEL_MAAS_STATE_CONFIGURING_ROUTING"
+		switch {
+		case ingress.awaitingSubscriptionAndBackend:
+			statusValue.Maas = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND"
+		case deployment.liveRunning == 0:
+			setBackendModelMaaSUnavailable(statusValue)
+		default:
+			statusValue.Maas = "MODEL_MAAS_STATE_CONFIGURING_ROUTING"
+		}
 	} else {
 		statusValue.Maas = "MODEL_MAAS_STATE_UNSPECIFIED"
 	}
+}
+
+func setBackendModelMaaSUnavailable(statusValue *backendModelStatus) {
+	statusValue.Maas = "MODEL_MAAS_STATE_UNAVAILABLE"
+	statusValue.MaasMessage = "The model isn't running on any cluster it's placed on."
 }
 
 func modelClusterCount(count int) int32 {
@@ -635,7 +687,7 @@ func (b *gitModelsBackend) get(ctx context.Context, maasHubID, id string) (backe
 	if err != nil {
 		return backendModel{}, err
 	}
-	return b.withCatalogStatus(ctx, maasHubID, model), nil
+	return b.withCatalogStatusAtRevision(ctx, maasHubID, model, head.Revision()), nil
 }
 
 func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model backendModel) (backendModel, error) {
@@ -742,6 +794,9 @@ func (b *gitModelsBackend) update(ctx context.Context, request backendModelsUpda
 				return err
 			}
 		}
+		if current.Metadata.Version == math.MaxInt32 {
+			return status.Errorf(codes.ResourceExhausted, "model %q has exhausted its catalog version", id)
+		}
 		clusters := backendModelSelectedClusters(model)
 		oldClusters := backendModelSelectedClusters(current)
 		model.Metadata.Version = current.Metadata.Version + 1
@@ -795,15 +850,15 @@ func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDele
 		if err != nil {
 			return modelsGitError("delete", request.ID, err)
 		}
-		current, err := readGitBackendModel(head, request.ID)
-		if err != nil {
-			return err
-		}
-		if request.ResourceVersion != 0 && request.ResourceVersion != current.Metadata.Version {
-			return status.Errorf(codes.Aborted, "model %q has changed; fetch the latest version and retry", request.ID)
+		current, modelErr := readGitBackendModel(head, request.ID)
+		if modelErr != nil && status.Code(modelErr) != codes.NotFound && !errors.Is(modelErr, gitops.ErrNotFound) {
+			return modelErr
 		}
 		if err := ensureModelNotSubscribed(head, request.ID, b.subscriptionNamespace); err != nil {
 			return err
+		}
+		if modelErr == nil && request.ResourceVersion != 0 && request.ResourceVersion != current.Metadata.Version {
+			return status.Errorf(codes.Aborted, "model %q has changed; fetch the latest version and retry", request.ID)
 		}
 		modelPaths := []string{
 			modelDeploymentPath(request.ID),
@@ -834,10 +889,27 @@ func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDele
 		if err := putModelCatalogIndexEntry(head, &change, request.ID, false); err != nil {
 			return err
 		}
-		for _, cluster := range backendModelSelectedClusters(current) {
-			if err := putModelsIndexEntry(head, &change, modelClusterResource(request.ID), modelClusterIndex(cluster), false); err != nil {
+		clusterIndexes := map[string]struct{}{}
+		for _, cluster := range request.Clusters {
+			clusterIndexes[modelClusterIndex(cluster)] = struct{}{}
+		}
+		if modelErr == nil {
+			for _, cluster := range backendModelSelectedClusters(current) {
+				clusterIndexes[modelClusterIndex(cluster)] = struct{}{}
+			}
+		}
+		indexPaths := make([]string, 0, len(clusterIndexes))
+		for index := range clusterIndexes {
+			indexPaths = append(indexPaths, index)
+		}
+		sort.Strings(indexPaths)
+		for _, index := range indexPaths {
+			if err := putModelsIndexEntry(head, &change, modelClusterResource(request.ID), index, false); err != nil {
 				return err
 			}
+		}
+		if len(change.Delete) == 0 && len(change.Put) == 0 {
+			return nil
 		}
 		if _, err := b.writer.Commit(ctx, head.Revision(), change); err != nil {
 			return err
@@ -1099,6 +1171,9 @@ func renderModelsDeployment(model backendModel, namespace, gridNamespace string)
 	id := model.ID
 	labels := map[string]any{modelsGitLabel: id, modelsGitManagedByLabel: modelsGitManagedByValue}
 	for key, value := range model.Metadata.Labels {
+		if key == modelsGitLabel || key == modelsGitManagedByLabel {
+			continue
+		}
 		labels[key] = value
 	}
 	annotations := map[string]any{}

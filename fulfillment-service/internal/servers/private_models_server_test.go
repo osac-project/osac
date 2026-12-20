@@ -18,6 +18,7 @@ package servers
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -131,6 +132,26 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
 		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(ModelGitFinalizer))
+	})
+
+	ginkgo.It("loads every matching DAO page before applying Model pagination", func() {
+		for i := 0; i < 101; i++ {
+			id := fmt.Sprintf("model-%03d", i)
+			_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+				Object: privatev1.Model_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+				}.Build(),
+			}.Build())
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		}
+		listed, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(100), Limit: proto.Int32(10),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(listed.GetTotal()).To(gomega.Equal(int32(101)))
+		gomega.Expect(listed.GetSize()).To(gomega.Equal(int32(1)))
+		gomega.Expect(listed.GetItems()).To(gomega.HaveLen(1))
+		gomega.Expect(listed.GetItems()[0].GetId()).To(gomega.Equal("model-100"))
 	})
 
 	ginkgo.It("creates and lists Models through the public API backed by PostgreSQL", func() {

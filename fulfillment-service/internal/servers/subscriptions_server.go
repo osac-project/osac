@@ -150,6 +150,8 @@ func (b *SubscriptionsServerBuilder) Build() (*SubscriptionsServer, error) {
 			SetTenancyLogic(b.tenancyLogic).
 			SetMetricsRegisterer(b.metricsRegisterer).
 			SetFilterDesc(filterDesc).
+			SetModelsServer(b.modelsServer).
+			SetNamespace(b.namespace).
 			Build()
 		if err != nil {
 			return nil, err
@@ -272,6 +274,13 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 	if request.GetLimit() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "limit must be non-negative")
 	}
+	filter, err := compileSubscriptionFilter(request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+	if err := orderSubscriptions(nil, request.GetOrder()); err != nil {
+		return nil, err
+	}
 	privateItems, err := s.listAllSubscriptions(ctx)
 	if err != nil {
 		return nil, err
@@ -286,10 +295,6 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 			return nil, err
 		}
 		items = append(items, item)
-	}
-	filter, err := compileSubscriptionFilter(request.GetFilter())
-	if err != nil {
-		return nil, err
 	}
 	if filter != nil {
 		now := time.Now().UTC()
@@ -379,9 +384,6 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 		}
 		policies = append(policies, policy)
 	}
-	if len(policies) == 0 {
-		policies = []*publicv1.AuthPolicy{desiredSubscriptionAuthPolicy(object, s.namespace)}
-	}
 	registrations := make([]*publicv1.ModelRegistration, 0, len(privateResponse.GetModelRegistrations()))
 	for _, privateRegistration := range privateResponse.GetModelRegistrations() {
 		registration := &publicv1.ModelRegistration{}
@@ -389,9 +391,6 @@ func (s *SubscriptionsServer) Get(ctx context.Context, request *publicv1.Subscri
 			return nil, status.Errorf(codes.Internal, "failed to map ModelRegistration response: %v", err)
 		}
 		registrations = append(registrations, registration)
-	}
-	if len(registrations) == 0 {
-		registrations = subscriptionModelRegistrations(object, s.namespace, nil)
 	}
 	return publicv1.SubscriptionsGetResponse_builder{
 		Object: object, AuthPolicies: policies, ModelRegistrations: registrations,
@@ -442,13 +441,12 @@ func (s *SubscriptionsServer) Create(ctx context.Context, request *publicv1.Subs
 	if err := s.enrichSubscription(ctx, created); err != nil {
 		return nil, err
 	}
-	policy := &publicv1.AuthPolicy{}
+	var policy *publicv1.AuthPolicy
 	if privateResponse.GetAuthPolicy() != nil {
+		policy = &publicv1.AuthPolicy{}
 		if err := s.policyMapper.Copy(ctx, privateResponse.GetAuthPolicy(), policy); err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to map AuthPolicy response: %v", err)
 		}
-	} else {
-		policy = desiredSubscriptionAuthPolicy(created, s.namespace)
 	}
 	return publicv1.SubscriptionsCreateResponse_builder{Object: created, AuthPolicy: policy}.Build(), nil
 }
@@ -636,6 +634,9 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 	desc := strings.HasPrefix(key, "-")
 	if desc {
 		key = strings.TrimPrefix(key, "-")
+		if key == "" {
+			return status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, priority, -priority, metadata.name, -metadata.name", order)
+		}
 	}
 	switch key {
 	case "", "id", "metadata.name":
@@ -663,16 +664,16 @@ func orderSubscriptions(items []*publicv1.Subscription, order string) error {
 	return nil
 }
 
-func desiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace string) *publicv1.AuthPolicy {
+func desiredSubscriptionAuthPolicy(sub *publicv1.Subscription, namespace, groupOrganizationID string) (*publicv1.AuthPolicy, error) {
 	qualified := proto.Clone(sub).(*publicv1.Subscription)
-	groups, err := qualifiedSubscriptionGroups(qualified.GetSpec())
-	if err == nil {
-		qualified.GetSpec().GetOwner().Groups = groups
-	}
 	for _, ref := range qualified.GetSpec().GetModelRefs() {
 		if ref.GetNamespace() == "" {
 			ref.Namespace = namespace
 		}
 	}
-	return authPolicyFromUnstructured(authPolicyToUnstructured(qualified, namespace))
+	policy, err := authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	return authPolicyFromUnstructured(policy), nil
 }

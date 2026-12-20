@@ -60,10 +60,12 @@ message SubscriptionsGetRequest {
 // Response containing the subscription and related MaaS state.
 message SubscriptionsGetResponse {
   Subscription object = 1;
-  // AuthPolicies in the subscription namespace whose modelRefs intersect this
-  // subscription's models, including its managed policy when present.
+  // The managed AuthPolicy for this Subscription, when it has been observed.
+  // This does not enumerate other policies that reference the same models.
+  // An empty list means no managed policy observation is available yet.
   repeated AuthPolicy auth_policies = 2;
-  // MaaSModelRef status for each referenced model that exists.
+  // Observed MaaSModelRef registrations for referenced models. An empty list
+  // means no model registration observation is available yet.
   repeated ModelRegistration model_registrations = 3;
 }
 
@@ -73,12 +75,12 @@ message SubscriptionsCreateRequest {
   Subscription object = 1;
 }
 
-// Response containing the persisted subscription and its managed AuthPolicy.
+// Response containing the persisted subscription and its managed AuthPolicy, when observed.
 message SubscriptionsCreateResponse {
   Subscription object = 1;
-  // Managed MaaSAuthPolicy (<id>-policy). Public Create may synthesize this
-  // desired policy before MaaS applies it. Its presence does not confirm that
-  // the entitlement is active.
+  // Managed MaaSAuthPolicy (<id>-policy), when available from the stored
+  // observation. The field is absent until a policy observation is available;
+  // its presence does not confirm that the entitlement is active.
   AuthPolicy auth_policy = 2;
 }
 

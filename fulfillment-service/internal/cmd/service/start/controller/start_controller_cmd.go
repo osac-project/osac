@@ -102,6 +102,7 @@ func Cmd() *cobra.Command {
 		true,
 		syncFlagHelp,
 	)
+	flags.BoolVar(&runner.args.enableMaaS, "enable-maas", true, "Enable MaaS catalog reconcilers")
 	flags.StringArrayVar(
 		&runner.args.caFiles,
 		"ca-file",
@@ -208,6 +209,7 @@ type runnerContext struct {
 	flags  *pflag.FlagSet
 	args   struct {
 		sync                 bool
+		enableMaaS           bool
 		caFiles              []string
 		authIssuerUrl        string
 		authIssuerUrlFile    string
@@ -1380,7 +1382,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Models are persisted by the public/private API and projected to the AI
 	// Grid GitOps catalog by the fulfillment controller.
-	if servers.ModelsGitProjectionEnabled() {
+	if r.args.enableMaaS && servers.ModelsGitProjectionEnabled() {
 		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
 		gitWriter, err := servers.NewModelsGitWriterFromEnv()
 		if err != nil {
@@ -1448,7 +1450,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
 		}
-		subscriptionStatusObserver, err := servers.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
+		subscriptionStatusObserver, err := servers.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "", organizationIDForTenant)
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
 		}

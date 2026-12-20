@@ -165,7 +165,46 @@ func TestApplyBackendModelStatus(t *testing.T) {
 			wantReason:      "Failed",
 			wantState:       "MODEL_STATE_FAILED",
 			wantDeployment:  "MODEL_DEPLOYMENT_STATE_FAILED",
-			wantMaas:        "MODEL_MAAS_STATE_UNAVAILABLE",
+			wantMaas:        "MODEL_MAAS_STATE_AVAILABLE",
+		},
+		{
+			name:  "stopped workload after synced stop",
+			model: testBackendModel("granite-3b"),
+			inference: ObjectReports{"site-a": {"granite-3b": {
+				State: StatePending, Sync: SyncSynced, Live: LiveStopped,
+			}}},
+			wantPhase:      "MODEL_PHASE_PENDING",
+			wantReason:     "Stopped",
+			wantState:      "MODEL_STATE_STOPPED",
+			wantDeployment: "MODEL_DEPLOYMENT_STATE_STOPPED",
+			wantMaas:       "MODEL_MAAS_STATE_UNSPECIFIED",
+		},
+		{
+			name:  "stopped workload waiting for start edit sync",
+			model: testBackendModel("granite-3b"),
+			inference: ObjectReports{"site-a": {"granite-3b": {
+				State: StatePending, Sync: SyncPending, Live: LiveStopped,
+			}}},
+			wantPhase:      "MODEL_PHASE_PENDING",
+			wantReason:     "Syncing",
+			wantState:      "MODEL_STATE_SYNCING",
+			wantDeployment: "MODEL_DEPLOYMENT_STATE_STOPPED",
+			wantMaas:       "MODEL_MAAS_STATE_UNSPECIFIED",
+		},
+		{
+			name:  "old healthy workload remains serving while latest revision syncs",
+			model: testBackendModel("granite-3b"),
+			inference: ObjectReports{"site-a": {"granite-3b": {
+				State: StatePending, Sync: SyncPending, Live: LiveReady,
+			}}},
+			refs:            ObjectReports{"site-a": {"granite-3b": {State: StateReady}}},
+			externals:       ObjectReports{"site-a": {"granite-3b": {State: StateReady}}},
+			ingressClusters: []string{"site-a"},
+			wantPhase:       "MODEL_PHASE_PENDING",
+			wantReason:      "Syncing",
+			wantState:       "MODEL_STATE_SYNCING",
+			wantDeployment:  "MODEL_DEPLOYMENT_STATE_RUNNING",
+			wantMaas:        "MODEL_MAAS_STATE_AVAILABLE",
 		},
 	}
 
@@ -221,6 +260,65 @@ func TestApplyBackendModelStatusPartiallyAvailableWithFailedCluster(t *testing.T
 	}
 	if !strings.Contains(model.Status.Message, "site-b: failed to sync") {
 		t.Errorf("aggregate message = %q, want failed cluster detail", model.Status.Message)
+	}
+}
+
+func TestApplyBackendModelStatusPreservesIngressFailureWithoutInferenceReport(t *testing.T) {
+	model := testBackendModel("granite-3b")
+	refs := ObjectReports{"site-a": {"granite-3b": {State: StateFailed, Message: "route rejected"}}}
+	applyBackendModelStatus(&model, ObjectReports{}, refs, ObjectReports{}, []string{"site-a"})
+	if model.Status.Phase != "MODEL_PHASE_FAILED" || model.Status.Reason != "Failed" {
+		t.Fatalf("phase=%q reason=%q, want FAILED/Failed", model.Status.Phase, model.Status.Reason)
+	}
+	if model.Status.State != "MODEL_STATE_FAILED" || !strings.Contains(model.Status.Message, "route rejected") {
+		t.Fatalf("state=%q message=%q, want ingress failure diagnostic", model.Status.State, model.Status.Message)
+	}
+}
+
+func TestApplyBackendModelStatusSeparatesIngressFailureFromDeploymentHealth(t *testing.T) {
+	model := testBackendModel("granite-3b")
+	inference := ObjectReports{"site-a": {"granite-3b": {State: StatePending, Sync: SyncPending, Live: LiveStarting}}}
+	refs := ObjectReports{"site-a": {"granite-3b": {State: StateReady}}}
+	externals := ObjectReports{"site-a": {"granite-3b": {State: StateFailed, Message: "route failed"}}}
+	applyBackendModelStatus(&model, inference, refs, externals, []string{"site-a"})
+	if model.Status.Phase != "MODEL_PHASE_FAILED" {
+		t.Fatalf("phase = %q, want FAILED", model.Status.Phase)
+	}
+	if model.Status.Deployment != "MODEL_DEPLOYMENT_STATE_STARTING" {
+		t.Fatalf("deployment = %q, want STARTING", model.Status.Deployment)
+	}
+}
+
+func TestApplyBackendModelStatusPreservesCombinedSubscriptionAndBackendState(t *testing.T) {
+	model := testBackendModel("granite-3b")
+	inference := ObjectReports{"site-a": {"granite-3b": {State: StateReady, Sync: SyncSynced, Live: LiveReady}}}
+	refs := ObjectReports{"site-a": {"granite-3b": {
+		State: StatePending, Sync: SyncSynced, AwaitingSubscriptionAndBackend: true,
+		Message: maasAwaitingSubscriptionAndBackend,
+	}}}
+	applyBackendModelStatus(&model, inference, refs, ObjectReports{}, []string{"site-a"})
+	if got := model.Status.Ingress[0].State; got != "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND" {
+		t.Fatalf("ingress state = %q", got)
+	}
+	if got := model.Status.Maas; got != "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND" {
+		t.Fatalf("MaaS state = %q", got)
+	}
+}
+
+func TestStaleCatalogRevisionDoesNotReportOldRevisionAsReady(t *testing.T) {
+	reports := ObjectReports{"site-a": {"granite-3b": {
+		State: StateReady, Sync: SyncSynced, Live: LiveReady, ApplicationRevision: "old-revision",
+	}}}
+	markStaleCatalogReportsPending(reports, "new-revision")
+	report := reports["site-a"]["granite-3b"]
+	if report.State != StatePending || report.Sync != SyncPending || report.Live != LiveReady {
+		t.Fatalf("stale report = %#v, want pending sync and preserved live serving state", report)
+	}
+	model := testBackendModel("granite-3b")
+	applyBackendModelStatus(&model, reports, ObjectReports{}, ObjectReports{}, nil)
+	if model.Status.Phase != "MODEL_PHASE_PENDING" || model.Status.State != "MODEL_STATE_SYNCING" ||
+		model.Status.Deployment != "MODEL_DEPLOYMENT_STATE_RUNNING" {
+		t.Fatalf("status = %#v, want pending sync with previous revision still running", model.Status)
 	}
 }
 
@@ -497,6 +595,12 @@ func TestBackendModelUpdatePreservesFullModelSpec(t *testing.T) {
 			Model:    publicv1.ModelSource_builder{Uri: current.Spec.Model.URI}.Build(),
 			BaseRefs: current.Spec.BaseRefs,
 			Runtime:  current.Spec.Runtime,
+			Router: publicv1.ModelRouter_builder{
+				Scheduler: true,
+				GatewayRefs: []*publicv1.ModelGatewayRef{publicv1.ModelGatewayRef_builder{
+					Name: "custom-gateway", Namespace: "gateway-system", SectionName: "https",
+				}.Build()},
+			}.Build(),
 			Main: publicv1.ModelContainer_builder{
 				Image: current.Spec.Main.Image,
 				Env: []*publicv1.ModelEnvVar{publicv1.ModelEnvVar_builder{
@@ -529,8 +633,30 @@ func TestBackendModelUpdatePreservesFullModelSpec(t *testing.T) {
 	}
 }
 
+func TestBackendModelForUpdateDoesNotRestoreClearedRouter(t *testing.T) {
+	current := testBackendModel("granite-3b")
+	current.Spec.Router = &backendModelRouter{Scheduler: true}
+	desired := publicv1.Model_builder{
+		Id:       current.ID,
+		Metadata: publicv1.Metadata_builder{Name: current.ID}.Build(),
+		Spec: publicv1.ModelSpec_builder{
+			Model: publicv1.ModelSource_builder{Uri: current.Spec.Model.URI}.Build(),
+		}.Build(),
+	}.Build()
+	updated, err := backendModelForUpdate(desired, current)
+	if err != nil {
+		t.Fatalf("convert cleared-router update: %v", err)
+	}
+	if updated.Spec.Router != nil {
+		t.Fatalf("cleared router was restored: %#v", updated.Spec.Router)
+	}
+}
+
 func TestRenderModelsPreservesSourceRouterAndAnnotations(t *testing.T) {
 	model := testBackendModel("granite-3b")
+	model.Metadata.Labels = map[string]string{
+		modelsGitLabel: "user-value", modelsGitManagedByLabel: "user-value", "example.com/team": "platform",
+	}
 	model.Metadata.Annotations = map[string]string{"example.com/owner": "platform"}
 	model.Spec.Model.Name = "served-granite"
 	model.Spec.Main.Image = "quay.io/example/model:latest"
@@ -548,6 +674,11 @@ func TestRenderModelsPreservesSourceRouterAndAnnotations(t *testing.T) {
 	var llm map[string]any
 	if err := yaml.Unmarshal(deployment, &llm); err != nil {
 		t.Fatalf("parse deployment: %v", err)
+	}
+	metadata, _ := llm["metadata"].(map[string]any)
+	labels, _ := metadata["labels"].(map[string]any)
+	if labels[modelsGitLabel] != model.ID || labels[modelsGitManagedByLabel] != modelsGitManagedByValue || labels["example.com/team"] != "platform" {
+		t.Fatalf("rendered labels = %#v", labels)
 	}
 	spec, _ := llm["spec"].(map[string]any)
 	modelSource, _ := spec["model"].(map[string]any)
@@ -583,8 +714,8 @@ func TestRenderModelsPreservesSourceRouterAndAnnotations(t *testing.T) {
 	if provider["targetModel"] != "served-granite" {
 		t.Fatalf("ExternalModel targetModel = %v", provider["targetModel"])
 	}
-	metadata, _ := modelRef["metadata"].(map[string]any)
-	annotations, _ := metadata["annotations"].(map[string]any)
+	modelRefMetadata, _ := modelRef["metadata"].(map[string]any)
+	annotations, _ := modelRefMetadata["annotations"].(map[string]any)
 	if annotations["example.com/owner"] != "platform" {
 		t.Fatalf("MaaSModelRef annotations = %#v", annotations)
 	}

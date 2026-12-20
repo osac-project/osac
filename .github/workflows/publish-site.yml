@@ -1,15 +1,11 @@
 name: Publish site
 
 on:
-  schedule:
-    - cron: "*/30 6-19 * * 0-5"
   push:
     branches: [main]
     paths:
       - "presentations/**"
-      - "docs/pr-dashboard/**"
       - "tools/generate-site-index.py"
-      - "tools/pr-notify/**"
       - ".github/workflows/publish-site.yml"
       - "fulfillment-service/**"
       - "proto/**"
@@ -60,27 +56,6 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Generate all dashboards
-        working-directory: tools/pr-notify
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          template_dir="../../docs/pr-dashboard"
-          python3 generate_all.py --output-root ../..
-          for config in config*.example.toml; do
-            [ -f "$config" ] || continue
-            data_path=$(python3 generate.py --config "$config" --output /dev/null --print-data-path)
-            output="../../${data_path}"
-            outdir=$(dirname "$output")
-            mkdir -p "$outdir"
-            if [ "$(realpath "$outdir")" != "$(realpath "$template_dir")" ]; then
-              cp "$template_dir/index.html" "$outdir/"
-              cp "$template_dir/.nojekyll" "$outdir/" 2>/dev/null || true
-            fi
-            echo "::group::$config -> $data_path"
-            echo "::endgroup::"
-          done
-
       - name: Install presentation dependencies
         run: npm ci --prefix presentations
 
@@ -91,21 +66,10 @@ jobs:
             --input-dir presentations/ \
             --output presentations/
 
-      - name: Generate site index
-        run: python3 tools/generate-site-index.py presentations index.html
-
       - name: Assemble site
         run: |
           mkdir -p _site/presentations
-          cp index.html _site/
-          for dashboard_dir in docs/*/; do
-            [ -f "$dashboard_dir/data.json" ] || continue
-            cp -r "$dashboard_dir" "_site/$(basename "$dashboard_dir")"
-          done
-          (
-            cd tools/pr-notify
-            python3 generate_manifest.py --output ../../_site/dashboards.json
-          )
+          python3 tools/generate-site-index.py presentations _site/index.html --redirects-dir _site
           cp presentations/*.html _site/presentations/
           if [ -d presentations/assets ]; then
             cp -r presentations/assets _site/presentations/

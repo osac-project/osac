@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Generate index.html for the GitHub Pages site from presentation frontmatter."""
+"""Generate index.html and legacy dashboard redirects for the GitHub Pages site."""
 
+import argparse
 import glob
 import html
 import os
 import re
 import sys
+
+DASHBOARDS_BASE_URL = "https://osac-project.github.io/osac-dashboards"
+LEGACY_DASHBOARD_SLUGS = (
+    "pr-dashboard",
+    "storage-pr-dashboard",
+    "connectivity-pr-dashboard",
+)
 
 
 def parse_frontmatter(path):
@@ -49,9 +57,46 @@ def card_html(href, title, description):
     )
 
 
+def redirect_html(target_url):
+    escaped = html.escape(target_url, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        f'  <meta http-equiv="refresh" content="0; url={escaped}">\n'
+        f'  <link rel="canonical" href="{escaped}">\n'
+        "  <title>Moved to OSAC Dashboards</title>\n"
+        "</head>\n"
+        "<body>\n"
+        f'  <p>This dashboard has moved to <a href="{escaped}">{escaped}</a>.</p>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def write_dashboard_redirects(redirects_dir):
+    for slug in LEGACY_DASHBOARD_SLUGS:
+        target_dir = os.path.join(redirects_dir, slug)
+        os.makedirs(target_dir, exist_ok=True)
+        target_url = f"{DASHBOARDS_BASE_URL}/{slug}/"
+        with open(os.path.join(target_dir, "index.html"), "w") as f:
+            f.write(redirect_html(target_url))
+
+
 def main():
-    presentations_dir = sys.argv[1] if len(sys.argv) > 1 else "presentations"
-    output_path = sys.argv[2] if len(sys.argv) > 2 else "index.html"
+    parser = argparse.ArgumentParser(
+        description="Generate index.html and optional legacy dashboard redirects."
+    )
+    parser.add_argument("presentations_dir", nargs="?", default="presentations")
+    parser.add_argument("output_path", nargs="?", default="index.html")
+    parser.add_argument(
+        "--redirects-dir",
+        help="Write static HTML redirects for legacy dashboard URLs under this directory",
+    )
+    args = parser.parse_args()
+    presentations_dir = args.presentations_dir
+    output_path = args.output_path
 
     cards = []
     for md in sorted(glob.glob(os.path.join(presentations_dir, "*.md"))):
@@ -157,49 +202,22 @@ def main():
   </header>
 
   <div class="section-title">Tools</div>
-  <div class="cards" id="tools-cards"><p style="color:#6a6e73">Loading dashboards...</p></div>
+  <div class="cards" id="tools-cards">
+{card_html(f"{DASHBOARDS_BASE_URL}/", "OSAC Dashboards", "Pull request dashboards for OSAC working groups (hosted in osac-project/osac-dashboards).")}
+  </div>
 
   <div class="section-title">Presentations</div>
   <div class="cards">
 {"".join(chr(10) + c for c in cards)}
   </div>
-  <script>
-    fetch("dashboards.json")
-      .then(function(r) {{
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      }})
-      .then(function(dashboards) {{
-        var container = document.getElementById("tools-cards");
-        if (!dashboards.length) {{
-          container.innerHTML = '<p style="color:#6a6e73">No dashboards configured.</p>';
-          return;
-        }}
-        container.innerHTML = "";
-        dashboards.forEach(function(d) {{
-          var a = document.createElement("a");
-          a.className = "card";
-          a.href = d.slug + "/";
-          var h2 = document.createElement("h2");
-          h2.textContent = d.title;
-          var p = document.createElement("p");
-          p.textContent = d.description;
-          a.appendChild(h2);
-          a.appendChild(p);
-          container.appendChild(a);
-        }});
-      }})
-      .catch(function() {{
-        document.getElementById("tools-cards").innerHTML =
-          '<p style="color:#6a6e73">Could not load dashboards.</p>';
-      }});
-  </script>
 </body>
 </html>
 """
 
     with open(output_path, "w") as f:
         f.write(page)
+    if args.redirects_dir:
+        write_dashboard_redirects(args.redirects_dir)
     print(f"wrote {output_path} with {len(cards)} presentation(s)")
 
 

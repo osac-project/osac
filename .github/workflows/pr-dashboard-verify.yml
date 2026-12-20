@@ -3,14 +3,11 @@ name: Test PR dashboard
 on:
   pull_request:
     paths:
-      - "docs/pr-dashboard/**"
       - "presentations/**"
       - "tools/generate-site-index.py"
-      - "tools/pr-notify/**"
       - "tools/test_generate_site_index.py"
-      - "tools/test_pr_dashboard.js"
       - ".github/workflows/pr-dashboard-verify.yml"
-      - ".github/workflows/pr-dashboard.yml"
+      - ".github/workflows/publish-site.yml"
   merge_group:
 
 concurrency:
@@ -38,9 +35,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Test dashboard data provider
-        run: python3 -m unittest discover -s tools/pr-notify -p 'test_*.py'
-
       - name: Test site index generator
         run: python3 tools/test_generate_site_index.py
 
@@ -56,14 +50,4 @@ jobs:
 
       - name: Validate publication inputs
         run: |
-          python3 tools/generate-site-index.py presentations "$RUNNER_TEMP/index.html"
-          (
-            cd tools/pr-notify
-            for config in config*.example.toml; do
-              python3 generate.py --config "$config" --output /dev/null --print-data-path >/dev/null
-            done
-            python3 generate_manifest.py --output "$RUNNER_TEMP/dashboards.json"
-          )
-
-      - name: Test dashboard link safety
-        run: node tools/test_pr_dashboard.js
+          python3 tools/generate-site-index.py presentations "$RUNNER_TEMP/index.html" --redirects-dir "$RUNNER_TEMP/site"

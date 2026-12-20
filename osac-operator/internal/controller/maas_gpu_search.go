@@ -29,7 +29,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -48,8 +47,6 @@ const (
 	maasSearchServiceName        = "search-search-api"
 	maasSearchBackendKind        = "Service"
 	maasSearchGraphQLPath        = "/searchapi/graphql"
-	maasGPUCacheTTL              = time.Minute
-	maasGPUCacheMaxStale         = 5 * time.Minute
 	maasGPUQueryTimeout          = 10 * time.Second
 	maasGPUQueryMaxResponseBytes = 64 << 20
 	maasSearchKindProperty       = "kind"
@@ -74,12 +71,7 @@ var maasGPULabelKeys = []string{
 }
 
 type maasGPUSearch interface {
-	CachedGPUs(string, string) *privatev1.MaasGPUInventory
-	HasFreshResult(string, string) bool
-	FetchGPUs(context.Context, string, string) (bool, *privatev1.MaasGPUInventory, time.Time, error)
-	CacheGPUs(string, string, *privatev1.MaasGPUInventory, time.Time)
-	RefreshAfter(string, string) time.Duration
-	StaleAfter(string, string) (time.Duration, bool)
+	SearchGPUs(context.Context, string) (*privatev1.MaasGPUInventory, error)
 	SearchTrustID() [sha256.Size]byte
 }
 
@@ -108,26 +100,10 @@ func (e maaSSanitizedError) Error() string { return e.message }
 
 func (e maaSSanitizedError) Unwrap() error { return e.cause }
 
-type maasGPUCacheKey struct {
-	cluster  string
-	identity string
-}
-
 type maasSearchClient struct {
-	url      string
-	http     *http.Client
-	mu       sync.Mutex
-	querySem chan struct{}
-	cache    map[maasGPUCacheKey]maasGPUCacheEntry
-	now      func() time.Time
-	trustID  [sha256.Size]byte
-}
-
-type maasGPUCacheEntry struct {
-	fetched  time.Time
-	answered time.Time
-	value    *privatev1.MaasGPUInventory
-	err      error
+	url     string
+	http    *http.Client
+	trustID [sha256.Size]byte
 }
 
 func discoverMaaSSearchEndpoint(ctx context.Context, remote dynamic.Interface) (string, error) {
@@ -542,8 +518,7 @@ func newMaaSSearchClientWithCA(endpoint string, config *rest.Config, caFile stri
 		return errors.New("ACM Search redirect refused")
 	}
 	return &maasSearchClient{
-		url: endpoint, http: httpClient, querySem: make(chan struct{}, 1),
-		cache: make(map[maasGPUCacheKey]maasGPUCacheEntry), now: time.Now, trustID: trustID,
+		url: endpoint, http: httpClient, trustID: trustID,
 	}, nil
 }
 
@@ -612,142 +587,17 @@ func maaSSearchRootCertPool(hubCAFile, hubCAData, searchCAFile []byte) (*x509.Ce
 	return roots, nil
 }
 
-func (c *maasSearchClient) CachedGPUs(cluster, identity string) *privatev1.MaasGPUInventory {
+func (c *maasSearchClient) SearchGPUs(ctx context.Context, cluster string) (*privatev1.MaasGPUInventory, error) {
 	if c == nil || cluster == "" {
-		return nil
-	}
-	entry, ok := c.cachedEntry(maasGPUCacheKey{cluster: cluster, identity: identity})
-	if !ok {
-		return nil
-	}
-	now := c.now()
-	if entry.err == nil && now.Sub(entry.fetched) < maasGPUCacheTTL {
-		return cloneMaaSGPUs(entry.value)
-	}
-	if !entry.answered.IsZero() && now.Sub(entry.answered) < maasGPUCacheMaxStale {
-		return cloneMaaSGPUs(entry.value)
-	}
-	return nil
-}
-
-func (c *maasSearchClient) HasFreshResult(cluster, identity string) bool {
-	if c == nil || cluster == "" {
-		return false
-	}
-	entry, ok := c.cachedEntry(maasGPUCacheKey{cluster: cluster, identity: identity})
-	return ok && entry.err == nil && c.cacheFresh(entry, c.now())
-}
-
-// FetchGPUs performs Search work without publishing a successful result. The
-// caller verifies the ManagedCluster identity before putting it in the cache.
-func (c *maasSearchClient) FetchGPUs(ctx context.Context, cluster, identity string) (bool, *privatev1.MaasGPUInventory, time.Time, error) {
-	if c == nil || cluster == "" {
-		return false, nil, time.Time{}, nil
-	}
-	key := maasGPUCacheKey{cluster: cluster, identity: identity}
-	if entry, ok := c.cachedEntry(key); ok && c.cacheFresh(entry, c.now()) {
-		return false, nil, time.Time{}, entry.err
-	}
-	select {
-	case c.querySem <- struct{}{}:
-		defer func() { <-c.querySem }()
-	case <-ctx.Done():
-		return false, nil, time.Time{}, ctx.Err()
-	}
-	previous, cached := c.cachedEntry(key)
-	if cached && c.cacheFresh(previous, c.now()) {
-		return false, nil, time.Time{}, previous.err
+		return nil, nil
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, maasGPUQueryTimeout)
 	defer cancel()
 	nodes, err := c.queryNodes(queryCtx, cluster)
 	if err != nil {
-		if ctx.Err() != nil {
-			return true, nil, time.Time{}, err
-		}
-		failedAt := c.now()
-		entry := maasGPUCacheEntry{fetched: failedAt, answered: previous.answered, value: previous.value, err: err}
-		c.mu.Lock()
-		c.cache[key] = entry
-		c.pruneCacheLocked(failedAt)
-		c.mu.Unlock()
-		// The caller can still reconcile from the cached answer, but should log
-		// and retry the failed refresh. The cached answer may expire before the
-		// caller reads it.
-		return true, nil, time.Time{}, err
+		return nil, err
 	}
-	return true, maasGPUInventory(nodes), c.now(), nil
-}
-
-func (c *maasSearchClient) CacheGPUs(cluster, identity string, value *privatev1.MaasGPUInventory, answered time.Time) {
-	if c == nil || cluster == "" {
-		return
-	}
-	if value == nil {
-		answered = time.Time{}
-	} else if answered.IsZero() {
-		answered = c.now()
-	}
-	finished := c.now()
-	c.mu.Lock()
-	c.cache[maasGPUCacheKey{cluster: cluster, identity: identity}] = maasGPUCacheEntry{
-		fetched: finished, answered: answered, value: cloneMaaSGPUs(value),
-	}
-	c.pruneCacheLocked(finished)
-	c.mu.Unlock()
-}
-
-func (c *maasSearchClient) cachedEntry(key maasGPUCacheKey) (maasGPUCacheEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.pruneCacheLocked(c.now())
-	entry, ok := c.cache[key]
-	return entry, ok
-}
-
-func (c *maasSearchClient) cacheFresh(entry maasGPUCacheEntry, now time.Time) bool {
-	return now.Sub(entry.fetched) < maasGPUCacheTTL
-}
-
-func (c *maasSearchClient) RefreshAfter(cluster, identity string) time.Duration {
-	entry, ok := c.cachedEntry(maasGPUCacheKey{cluster: cluster, identity: identity})
-	if !ok {
-		return 0
-	}
-	remaining := maasGPUCacheTTL - c.now().Sub(entry.fetched)
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
-}
-
-func (c *maasSearchClient) StaleAfter(cluster, identity string) (time.Duration, bool) {
-	entry, ok := c.cachedEntry(maasGPUCacheKey{cluster: cluster, identity: identity})
-	if !ok || entry.value == nil || entry.answered.IsZero() {
-		return 0, false
-	}
-	remaining := maasGPUCacheMaxStale - c.now().Sub(entry.answered)
-	if remaining < 0 {
-		return 0, true
-	}
-	return remaining, true
-}
-
-func (c *maasSearchClient) pruneCacheLocked(now time.Time) {
-	for key, entry := range c.cache {
-		fetchExpired := now.Sub(entry.fetched) >= maasGPUCacheTTL
-		answerExpired := entry.answered.IsZero() || now.Sub(entry.answered) >= maasGPUCacheMaxStale
-		if fetchExpired && answerExpired {
-			delete(c.cache, key)
-		}
-	}
-}
-
-func cloneMaaSGPUs(value *privatev1.MaasGPUInventory) *privatev1.MaasGPUInventory {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*privatev1.MaasGPUInventory)
+	return maasGPUInventory(nodes), nil
 }
 
 type maasSearchRequest struct {
@@ -941,6 +791,10 @@ func maasGPUInventory(nodes []maasSearchNode) *privatev1.MaasGPUInventory {
 		count := parseMaaSInt32(labels["nvidia.com/gpu.count"])
 		memory := parseMaaSInt64(labels["nvidia.com/gpu.memory"])
 		sharing := maasGPUSharing(labels)
+		instanceType := labels["node.kubernetes.io/instance-type"]
+		if instanceType == "" {
+			instanceType = labels["nvidia.com/gpu.machine"]
+		}
 		gpuNode := privatev1.MaasGPUNode_builder{
 			Name: node.name, Vendor: "NVIDIA", Product: labels["nvidia.com/gpu.product"], Count: count,
 			MemoryMib: memory, Family: labels["nvidia.com/gpu.family"],
@@ -948,7 +802,7 @@ func maasGPUInventory(nodes []maasSearchNode) *privatev1.MaasGPUInventory {
 				Strategy: sharing.GetStrategy(), Replicas: sharing.GetReplicas(), MigStrategy: sharing.GetMigStrategy(),
 			}.Build(),
 			Ready:        node.ready,
-			InstanceType: labels["nvidia.com/gpu.machine"],
+			InstanceType: instanceType,
 		}.Build()
 		major, minor := labels["nvidia.com/gpu.compute.major"], labels["nvidia.com/gpu.compute.minor"]
 		if major != "" && minor != "" {
@@ -964,9 +818,6 @@ func maasGPUInventory(nodes []maasSearchNode) *privatev1.MaasGPUInventory {
 			runtimeVersion = joinMaaSVersion(labels["nvidia.com/cuda.runtime.major"], labels["nvidia.com/cuda.runtime.minor"])
 		}
 		gpuNode.SetCudaRuntimeVersion(runtimeVersion)
-		if gpuNode.GetInstanceType() == "" {
-			gpuNode.SetInstanceType(labels["node.kubernetes.io/instance-type"])
-		}
 		inventory.Nodes = append(inventory.Nodes, gpuNode)
 		inventory.Total = saturatingMaaSAdd(inventory.Total, count)
 		key := maasGPUConfigKey{

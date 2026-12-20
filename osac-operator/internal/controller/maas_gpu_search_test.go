@@ -35,7 +35,6 @@ import (
 	"testing"
 	"time"
 
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -43,21 +42,6 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
 )
-
-func maasSearchGPUs(ctx context.Context, client *maasSearchClient, cluster, identity string) (*privatev1.MaasGPUInventory, error) {
-	attempted, inventory, answered, err := client.FetchGPUs(ctx, cluster, identity)
-	if err != nil && ctx.Err() != nil {
-		return nil, err
-	}
-	if attempted && err == nil {
-		client.CacheGPUs(cluster, identity, inventory, answered)
-	}
-	cached := client.CachedGPUs(cluster, identity)
-	if err != nil && cached != nil {
-		return cached, nil
-	}
-	return cached, err
-}
 
 func writeMaaSSearchResponse(t *testing.T, writer http.ResponseWriter, request *http.Request, body []byte) {
 	t.Helper()
@@ -414,6 +398,23 @@ func TestMaaSGPUInventoryPreservesExplicitSharingStrategy(t *testing.T) {
 	require.Equal(t, []string{"mig", "single"}, configurationSharing["inferred"])
 }
 
+func TestMaaSGPUInventoryPrefersKubernetesInstanceType(t *testing.T) {
+	inventory := maasGPUInventory([]maasSearchNode{{
+		name: "worker-0", labels: map[string]string{
+			"nvidia.com/gpu.machine":           "unknown",
+			"node.kubernetes.io/instance-type": "g5.xlarge",
+		},
+	}})
+
+	require.Equal(t, "g5.xlarge", inventory.GetNodes()[0].GetInstanceType())
+
+	inventory = maasGPUInventory([]maasSearchNode{{
+		name: "worker-1", labels: map[string]string{"nvidia.com/gpu.machine": "bare-metal-model"},
+	}})
+	require.Equal(t, "bare-metal-model", inventory.GetNodes()[0].GetInstanceType(),
+		"the NVIDIA machine label remains the fallback for bare-metal nodes")
+}
+
 func TestMaaSGPUInventoryDoesNotSplitConfigurationsByUnrenderedMIGCapability(t *testing.T) {
 	base := map[string]string{
 		"nvidia.com/gpu.product":          "NVIDIA-L4",
@@ -504,7 +505,7 @@ func TestNewMaaSSearchClientVerifiesTLSForInsecureHubConfig(t *testing.T) {
 	require.NotSame(t, http.DefaultClient, client.http)
 	require.Equal(t, 15*time.Second, client.http.Timeout)
 	require.NotNil(t, client.http.CheckRedirect)
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
+	_, err = client.SearchGPUs(context.Background(), "hub-cluster")
 	require.NoError(t, err, "the Search service CA must permit verified access")
 }
 
@@ -529,7 +530,7 @@ func TestNewMaaSSearchClientCombinesSystemAndHubCAs(t *testing.T) {
 		Host: hubServer.URL, TLSClientConfig: rest.TLSClientConfig{CAData: hubCA},
 	}, "")
 	require.NoError(t, err)
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "cluster-identity")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.Error(t, err, "the Search server certificate is distinct from the Hub CA")
 	require.Zero(t, requests.Load(), "the Hub CA alone must not trust the Search endpoint")
 
@@ -542,7 +543,7 @@ func TestNewMaaSSearchClientCombinesSystemAndHubCAs(t *testing.T) {
 		Host: hubServer.URL, TLSClientConfig: rest.TLSClientConfig{CAData: hubCA},
 	}, "")
 	require.NoError(t, err)
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "cluster-identity")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err, "Search Route trust must include system roots as well as the Hub API CA")
 	require.EqualValues(t, 1, requests.Load())
 }
@@ -590,7 +591,7 @@ func TestNewMaaSSearchClientDoesNotSendHubTokenToUntrustedSearchTLS(t *testing.T
 	}, "")
 	require.NoError(t, err)
 	require.NotNil(t, client)
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
+	_, err = client.SearchGPUs(context.Background(), "hub-cluster")
 	require.Error(t, err)
 	require.Zero(t, requests.Load(), "TLS verification must fail before the Hub token reaches the endpoint")
 }
@@ -632,60 +633,6 @@ func TestMaaSSearchTrustIDChangesWhenServiceCABundleChanges(t *testing.T) {
 	require.Equal(t, second.SearchTrustID(), third.SearchTrustID(), "unchanged trust may reuse the existing client")
 }
 
-func TestMaaSGPUCachePrunesEntriesAfterTheyCanNoLongerBeUsed(t *testing.T) {
-	now := time.Now()
-	client := &maasSearchClient{
-		cache: make(map[maasGPUCacheKey]maasGPUCacheEntry),
-		now:   func() time.Time { return now },
-	}
-	client.cache[maasGPUCacheKey{cluster: "old-empty", identity: "id"}] = maasGPUCacheEntry{
-		fetched: now.Add(-maasGPUCacheTTL),
-	}
-	client.cache[maasGPUCacheKey{cluster: "old-inventory", identity: "id"}] = maasGPUCacheEntry{
-		fetched: now.Add(-maasGPUCacheTTL), answered: now.Add(-maasGPUCacheMaxStale),
-		value: privatev1.MaasGPUInventory_builder{Total: 1}.Build(),
-	}
-	client.cache[maasGPUCacheKey{cluster: "recent", identity: "id"}] = maasGPUCacheEntry{
-		fetched: now.Add(-time.Second), answered: now.Add(-time.Second),
-		value: privatev1.MaasGPUInventory_builder{Total: 2}.Build(),
-	}
-	client.cache[maasGPUCacheKey{cluster: "recent-failure", identity: "id"}] = maasGPUCacheEntry{
-		fetched: now.Add(-time.Second), answered: now.Add(-maasGPUCacheMaxStale - time.Second),
-		value: privatev1.MaasGPUInventory_builder{Total: 3}.Build(), err: errors.New("Search unavailable"),
-	}
-
-	client.CachedGPUs("recent", "id")
-	require.Len(t, client.cache, 2, "a recent failure entry must preserve its retry backoff after stale inventory expires")
-	require.Contains(t, client.cache, maasGPUCacheKey{cluster: "recent", identity: "id"})
-	require.Contains(t, client.cache, maasGPUCacheKey{cluster: "recent-failure", identity: "id"})
-}
-
-func TestMaaSGPUCacheRefreshAfterTracksCacheExpiry(t *testing.T) {
-	now := time.Now()
-	client := &maasSearchClient{
-		cache: make(map[maasGPUCacheKey]maasGPUCacheEntry),
-		now:   func() time.Time { return now },
-	}
-	key := maasGPUCacheKey{cluster: "spoke", identity: "identity"}
-	client.cache[key] = maasGPUCacheEntry{fetched: now.Add(-20 * time.Second), err: errors.New("Search unavailable")}
-	require.Equal(t, maasGPUCacheTTL-20*time.Second, client.RefreshAfter(key.cluster, key.identity))
-	client.cache[key] = maasGPUCacheEntry{
-		fetched: now.Add(-maasGPUCacheTTL), answered: now.Add(-time.Minute),
-		value: privatev1.MaasGPUInventory_builder{Total: 1}.Build(), err: errors.New("Search unavailable"),
-	}
-	staleAfter, hasStale := client.StaleAfter(key.cluster, key.identity)
-	require.True(t, hasStale)
-	require.Equal(t, maasGPUCacheMaxStale-time.Minute, staleAfter,
-		"the next reconciliation is scheduled for the original answer's expiry")
-
-	now = now.Add(maasGPUCacheTTL)
-	require.Zero(t, client.RefreshAfter(key.cluster, key.identity), "an expired failure can be queried immediately")
-
-	client.CacheGPUs("empty", "identity", nil, time.Time{})
-	require.Equal(t, maasGPUCacheTTL, client.RefreshAfter("empty", "identity"),
-		"a successful empty result also schedules a refresh at cache expiry")
-}
-
 func TestMaaSSearchClientRequestsGPUInventoryInOneBoundedQuery(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -722,26 +669,12 @@ func TestMaaSSearchClientRequestsGPUInventoryInOneBoundedQuery(t *testing.T) {
 	}, "")
 	require.NoError(t, err)
 
-	inventory, err := maasSearchGPUs(t.Context(), client, "hub-cluster", "identity")
+	inventory, err := client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, requests.Load())
 	require.Equal(t, int32(2), inventory.GetNodeCount())
 	require.Equal(t, "node-a", inventory.GetNodes()[0].GetName())
 	require.Equal(t, "node-b", inventory.GetNodes()[1].GetName())
-}
-
-func TestMaaSGPUCacheFreshResultRequiresRecentSuccess(t *testing.T) {
-	now := time.Now()
-	client := &maasSearchClient{cache: make(map[maasGPUCacheKey]maasGPUCacheEntry), now: func() time.Time { return now }}
-	require.False(t, client.HasFreshResult("missing", "identity"))
-	client.CacheGPUs("empty", "identity", nil, time.Time{})
-	require.True(t, client.HasFreshResult("empty", "identity"), "a successful empty result is still fresh")
-	client.cache[maasGPUCacheKey{cluster: "failed", identity: "identity"}] = maasGPUCacheEntry{
-		fetched: now, err: errors.New("Search unavailable"),
-	}
-	require.False(t, client.HasFreshResult("failed", "identity"), "a recent failed query is not a successful cache result")
-	client.cache[maasGPUCacheKey{cluster: "stale", identity: "identity"}] = maasGPUCacheEntry{fetched: now.Add(-maasGPUCacheTTL)}
-	require.False(t, client.HasFreshResult("stale", "identity"))
 }
 
 func TestMaaSSearchErrorsDoNotExposeEndpoint(t *testing.T) {
@@ -866,9 +799,7 @@ func TestMaaSSearchClientUsesHubCredentialsAndMapsGPUInventory(t *testing.T) {
 		TLSClientConfig: rest.TLSClientConfig{CAData: certificate},
 	}, "")
 	require.NoError(t, err)
-	client.now = func() time.Time { return time.Unix(0, 0) }
-
-	inventory, err := maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
+	inventory, err := client.SearchGPUs(context.Background(), "hub-cluster")
 	require.NoError(t, err)
 	require.Equal(t, int32(2), inventory.GetTotal())
 	require.Equal(t, int32(1), inventory.GetNodeCount())
@@ -886,84 +817,12 @@ func TestMaaSSearchClientUsesHubCredentialsAndMapsGPUInventory(t *testing.T) {
 	require.Len(t, inventory.GetConfigurations(), 1)
 	require.Equal(t, int32(1), inventory.GetConfigurations()[0].GetNodeCount())
 
-	// A fresh cached result is reused without making another request and is
-	// returned as a deep copy, not as a mutable view into the cache.
+	// A later scheduled refresh performs a new Search request.
 	node.SetName("mutated")
-	cached, err := maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
+	refreshed, err := client.SearchGPUs(context.Background(), "hub-cluster")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, requests.Load())
-	require.Equal(t, "node-a", cached.GetNodes()[0].GetName())
-}
-
-func TestMaaSSearchClientKeepsOnlyRecentlyAnsweredInventoryOnFailure(t *testing.T) {
-	var statusCode atomic.Int32
-	statusCode.Store(http.StatusOK)
-	var requests atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		requestStatus := int(statusCode.Load())
-		writer.WriteHeader(requestStatus)
-		if requestStatus == http.StatusOK {
-			writeMaaSSearchResponse(t, writer, request, []byte(`{"data":{"searchResult":[{"items":[{"cluster":"hub-cluster","name":"node-a","label":"nvidia.com/gpu.count=1","condition":"Ready=True"}]}]}}`))
-		}
-	}))
-	defer server.Close()
-	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	client, err := newMaaSSearchClientWithCA(server.URL, &rest.Config{Host: server.URL,
-		TLSClientConfig: rest.TLSClientConfig{CAData: certificate},
-	}, "")
-	require.NoError(t, err)
-	now := time.Now()
-	client.now = func() time.Time { return now }
-
-	attempted, first, answeredAt, err := client.FetchGPUs(context.Background(), "hub-cluster", "cluster-identity")
-	require.NoError(t, err)
-	require.True(t, attempted)
-	require.NotNil(t, first)
-	now = now.Add(25 * time.Second) // Simulate the post-query ownership check before caching the response.
-	client.CacheGPUs("hub-cluster", "cluster-identity", first, answeredAt)
-	statusCode.Store(http.StatusServiceUnavailable)
-	now = now.Add(maasGPUCacheTTL)
-	attempted, _, _, refreshErr := client.FetchGPUs(context.Background(), "hub-cluster", "cluster-identity")
-	require.True(t, attempted)
-	require.ErrorContains(t, refreshErr, http.StatusText(http.StatusServiceUnavailable),
-		"callers should observe a failed refresh even while the previous answer remains usable")
-	stale, err := maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
-	require.NoError(t, err)
-	require.Equal(t, first.GetTotal(), stale.GetTotal())
-
-	now = answeredAt.Add(maasGPUCacheMaxStale - time.Second)
-	require.NotNil(t, client.CachedGPUs("hub-cluster", "cluster-identity"),
-		"the Search answer remains usable just before its stale limit")
-	now = answeredAt.Add(maasGPUCacheMaxStale)
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
-	require.ErrorContains(t, err, http.StatusText(http.StatusServiceUnavailable))
-	requestsAfterExpiry := requests.Load()
-	now = now.Add(time.Second)
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
-	require.ErrorContains(t, err, http.StatusText(http.StatusServiceUnavailable))
-	require.Equal(t, requestsAfterExpiry, requests.Load(), "a failed query should be retried only after the cache backoff")
-}
-
-func TestMaaSSearchClientCachesInitialFailureAsFailure(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		writer.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	client, err := newMaaSSearchClientWithCA(server.URL, &rest.Config{
-		Host: server.URL, TLSClientConfig: rest.TLSClientConfig{CAData: certificate},
-	}, "")
-	require.NoError(t, err)
-	client.now = func() time.Time { return time.Unix(0, 0) }
-
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
-	require.ErrorContains(t, err, http.StatusText(http.StatusServiceUnavailable))
-	_, err = maasSearchGPUs(context.Background(), client, "hub-cluster", "cluster-identity")
-	require.ErrorContains(t, err, http.StatusText(http.StatusServiceUnavailable))
-	require.EqualValues(t, 1, requests.Load(), "the cached failure must remain an error without another query")
+	require.EqualValues(t, 2, requests.Load())
+	require.Equal(t, "node-a", refreshed.GetNodes()[0].GetName())
 }
 
 func TestMaaSSearchClientRequiresSearchResultButAcceptsEmptyResults(t *testing.T) {
@@ -988,7 +847,7 @@ func TestMaaSSearchClientRequiresSearchResultButAcceptsEmptyResults(t *testing.T
 			}, "")
 			require.NoError(t, err)
 
-			inventory, err := maasSearchGPUs(t.Context(), client, "hub-cluster", "identity")
+			inventory, err := client.SearchGPUs(t.Context(), "hub-cluster")
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, inventory)
@@ -1000,7 +859,7 @@ func TestMaaSSearchClientRequiresSearchResultButAcceptsEmptyResults(t *testing.T
 	}
 }
 
-func TestMaaSSearchClientCacheIsScopedToClusterIdentity(t *testing.T) {
+func TestMaaSSearchClientQueriesEveryCall(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
@@ -1012,18 +871,16 @@ func TestMaaSSearchClientCacheIsScopedToClusterIdentity(t *testing.T) {
 		Host: server.URL, TLSClientConfig: rest.TLSClientConfig{CAData: ca},
 	}, "")
 	require.NoError(t, err)
-	client.now = func() time.Time { return time.Unix(0, 0) }
-
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "identity-a")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err)
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "identity-b")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err)
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "identity-a")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err)
-	require.EqualValues(t, 2, requests.Load(), "a replacement identity must query Search instead of reusing the old cluster's inventory")
+	require.EqualValues(t, 3, requests.Load(), "each periodic query fetches a current result")
 }
 
-func TestMaaSSearchClientDoesNotCacheCallerCancellation(t *testing.T) {
+func TestMaaSSearchClientPropagatesCallerCancellation(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
@@ -1037,75 +894,9 @@ func TestMaaSSearchClientDoesNotCacheCallerCancellation(t *testing.T) {
 	require.NoError(t, err)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = maasSearchGPUs(canceled, client, "hub-cluster", "identity-a")
+	_, err = client.SearchGPUs(canceled, "hub-cluster")
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "identity-a")
+	_, err = client.SearchGPUs(t.Context(), "hub-cluster")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, requests.Load(), "the live retry must perform a new query")
-}
-
-func TestMaaSSearchClientDoesNotReturnInventoryExpiredDuringFailedRefresh(t *testing.T) {
-	var requests atomic.Int32
-	refreshStarted := make(chan struct{}, 1)
-	release := make(chan struct{})
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if requests.Add(1) == 1 {
-			writeMaaSSearchResponse(t, writer, request, []byte(`{"data":{"searchResult":[{"items":[{"cluster":"hub-cluster","name":"node-a","label":"nvidia.com/gpu.count=1","condition":"Ready=True"}]}]}}`))
-			return
-		}
-		refreshStarted <- struct{}{}
-		select {
-		case <-release:
-		case <-request.Context().Done():
-			return
-		}
-		writer.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
-	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	client, err := newMaaSSearchClientWithCA(server.URL, &rest.Config{
-		Host: server.URL, TLSClientConfig: rest.TLSClientConfig{CAData: certificate},
-	}, "")
-	require.NoError(t, err)
-	base := time.Now()
-	var fakeNow atomic.Int64
-	fakeNow.Store(base.UnixNano())
-	client.now = func() time.Time { return time.Unix(0, fakeNow.Load()) }
-
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "cluster-identity")
-	require.NoError(t, err)
-	fakeNow.Store(base.Add(maasGPUCacheTTL).UnixNano())
-	type queryResult struct {
-		inventory *privatev1.MaasGPUInventory
-		err       error
-	}
-	result := make(chan queryResult, 1)
-	go func() {
-		inventory, err := maasSearchGPUs(t.Context(), client, "hub-cluster", "cluster-identity")
-		result <- queryResult{inventory: inventory, err: err}
-	}()
-	select {
-	case <-refreshStarted:
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search refresh did not start")
-	}
-	fakeNow.Store(base.Add(maasGPUCacheMaxStale + time.Second).UnixNano())
-	close(release)
-	select {
-	case result := <-result:
-		require.ErrorContains(t, result.err, http.StatusText(http.StatusServiceUnavailable))
-		require.Nil(t, result.inventory, "expired GPU inventory must not be returned alongside the refresh error")
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search refresh did not finish")
-	}
-	_, err = maasSearchGPUs(t.Context(), client, "hub-cluster", "cluster-identity")
-	require.ErrorContains(t, err, http.StatusText(http.StatusServiceUnavailable))
-	require.EqualValues(t, 2, requests.Load(), "a recent failure entry must enforce the retry backoff")
 }

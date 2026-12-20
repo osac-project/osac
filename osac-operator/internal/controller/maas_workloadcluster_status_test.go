@@ -64,7 +64,8 @@ func TestSetManagedClusterObservationPersistsNormalizedUIFields(t *testing.T) {
 
 	status := privatev1.WorkloadClusterStatus_builder{}.Build()
 	gpus := privatev1.MaasGPUInventory_builder{Total: 4, NodeCount: 2}.Build()
-	require.NoError(t, setManagedClusterObservation(status, object, gpus, "Compliant"))
+	provisioning := "Compliant"
+	require.NoError(t, setManagedClusterObservation(status, object, gpus, &provisioning))
 	observed := status.GetMaasSpokeStatus().GetManagedCluster()
 
 	require.Equal(t, "identity-123", observed.GetIdentity())
@@ -142,7 +143,8 @@ func TestSetManagedClusterObservationRejectsMalformedKubernetesVersion(t *testin
 		Identity: "old-identity", KubernetesVersion: "v1.old",
 	}.Build()}.Build())
 
-	err := setManagedClusterObservation(status, object, nil, "")
+	emptyProvisioning := ""
+	err := setManagedClusterObservation(status, object, nil, &emptyProvisioning)
 
 	require.ErrorContains(t, err, "read ManagedCluster Kubernetes version")
 	require.Equal(t, "identity-123", status.GetMaasSpokeStatus().GetManagedCluster().GetIdentity())
@@ -154,7 +156,8 @@ func TestSetManagedClusterObservationAllowsMissingKubernetesVersion(t *testing.T
 	object := testIdentityManagedCluster("identity-123", nil)
 	status := privatev1.WorkloadClusterStatus_builder{}.Build()
 
-	require.NoError(t, setManagedClusterObservation(status, object, nil, ""))
+	emptyProvisioning := ""
+	require.NoError(t, setManagedClusterObservation(status, object, nil, &emptyProvisioning))
 	require.Empty(t, status.GetMaasSpokeStatus().GetManagedCluster().GetKubernetesVersion())
 }
 
@@ -218,12 +221,12 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 		{
 			name: "detaching takes precedence over all conditions", deleting: true,
 			conditions: []any{
-				map[string]any{"type": "ManagedClusterImportSucceeded", "message": "detaching"},
+				map[string]any{"type": "ManagedClusterImportSucceeded", "message": "previous import failure"},
 				map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"},
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True"},
 			},
-			wantState: "DETACHING", wantMsg: "detaching",
+			wantState: "DETACHING", wantMsg: "previous import failure",
 		},
 		{name: "detaching without conditions", deleting: true, wantState: "DETACHING"},
 		{name: "no conditions", wantState: "UNSPECIFIED"},
@@ -400,7 +403,7 @@ func TestReadMaaSProvisioningFromReadyPolicy(t *testing.T) {
 		maasPolicyGVR: "PolicyList",
 	}, policy)
 
-	got, _, err := readMaaSProvisioning(context.Background(), remote)
+	got, err := readMaaSProvisioning(context.Background(), remote)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
 		"ready": "Compliant", "pending": "Pending", "not-ready": "NonCompliant",
@@ -409,7 +412,7 @@ func TestReadMaaSProvisioningFromReadyPolicy(t *testing.T) {
 	missingPolicy := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		maasPolicyGVR: "PolicyList",
 	})
-	got, _, err = readMaaSProvisioning(context.Background(), missingPolicy)
+	got, err = readMaaSProvisioning(context.Background(), missingPolicy)
 	require.NoError(t, err)
 	require.Empty(t, got, "a missing optional ready Policy leaves provisioning unset")
 }

@@ -29,19 +29,20 @@ import (
 )
 
 const (
-	maasLatitudeAnnotation    = "ai-grid/latitude"
-	maasLongitudeAnnotation   = "ai-grid/longitude"
-	maasSiteNameAnnotation    = "ai-grid/site-name"
-	maasSiteLabel             = "ai-grid/site"
-	maasLocationLabel         = "location"
-	maasOpenShiftVersionLabel = "openshiftVersion"
-	claimRegion               = "region.open-cluster-management.io"
-	claimPlatform             = "platform.open-cluster-management.io"
-	claimProduct              = "product.open-cluster-management.io"
-	claimConsoleURL           = "consoleurl.cluster.open-cluster-management.io"
-	claimOpenShiftVersion     = "version.openshift.io"
-	claimAPIServerURL         = "apiserverurl.openshift.io"
-	maxMaaSGPUInventoryBytes  = 256 << 10
+	maasLatitudeAnnotation         = "ai-grid/latitude"
+	maasLongitudeAnnotation        = "ai-grid/longitude"
+	maasSiteNameAnnotation         = "ai-grid/site-name"
+	maasSiteLabel                  = "ai-grid/site"
+	maasLocationLabel              = "location"
+	maasOpenShiftVersionLabel      = "openshiftVersion"
+	claimRegion                    = "region.open-cluster-management.io"
+	claimPlatform                  = "platform.open-cluster-management.io"
+	claimProduct                   = "product.open-cluster-management.io"
+	claimConsoleURL                = "consoleurl.cluster.open-cluster-management.io"
+	claimOpenShiftVersion          = "version.openshift.io"
+	claimAPIServerURL              = "apiserverurl.openshift.io"
+	managedClusterNotAcceptedState = "NOT_ACCEPTED"
+	maxMaaSGPUInventoryBytes       = 256 << 10
 )
 
 var decimalCoordinatePattern = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
@@ -106,7 +107,7 @@ func setRegisteredManagedClusterIdentity(status *privatev1.WorkloadClusterStatus
 
 func setManagedClusterObservation(
 	status *privatev1.WorkloadClusterStatus, object *unstructured.Unstructured,
-	gpus *privatev1.MaasGPUInventory, provisioning string,
+	gpus *privatev1.MaasGPUInventory, provisioning *string,
 ) error {
 	if status == nil || object == nil {
 		return nil
@@ -117,10 +118,14 @@ func setManagedClusterObservation(
 		kubernetesVersion = ""
 	}
 	identity, _ := managedClusterIdentity(object)
+	provisioningValue := status.GetMaasSpokeStatus().GetManagedCluster().GetProvisioning()
+	if provisioning != nil {
+		provisioningValue = *provisioning
+	}
 	observed := privatev1.MaasManagedClusterStatus_builder{
 		Identity: identity, AiGridMember: object.GetLabels()[aiGridEnabledLabel] == labelValueTrue,
 		Role: object.GetLabels()[aiGridRoleLabel], Site: object.GetLabels()[maasSiteLabel],
-		LocationLabel: object.GetLabels()[maasLocationLabel], Provisioning: provisioning,
+		LocationLabel: object.GetLabels()[maasLocationLabel], Provisioning: provisioningValue,
 	}.Build()
 	if created := object.GetCreationTimestamp(); !created.IsZero() {
 		observed.SetCreationTimestamp(timestamppb.New(created.Time))
@@ -239,7 +244,7 @@ func managedClusterLifecycleState(object *unstructured.Unstructured, conditions 
 		return "UNSPECIFIED", ""
 	}
 	if !managedClusterConditionTrue(conditions, "HubAcceptedManagedCluster") {
-		return "NOT_ACCEPTED", managedClusterConditionMessage(conditions, "HubAcceptedManagedCluster")
+		return managedClusterNotAcceptedState, managedClusterConditionMessage(conditions, "HubAcceptedManagedCluster")
 	}
 	if !managedClusterConditionTrue(conditions, "ManagedClusterJoined", "Joined") {
 		for _, condition := range conditions {

@@ -11,7 +11,6 @@ You may obtain a copy of the License at
 package controller
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -30,12 +29,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/go-logr/zapr"
 	"github.com/google/cel-go/cel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -64,7 +60,6 @@ import (
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -255,92 +250,39 @@ func TestManagedClusterIdentityReadsIDClaim(t *testing.T) {
 }
 
 type maaSGPUSearchStub struct {
-	clusters     []string
-	identities   []string
-	inventory    *privatev1.MaasGPUInventory
-	result       *privatev1.MaasGPUInventory
-	err          error
-	onQuery      func(string)
-	onCache      func()
-	trustID      [sha256.Size]byte
-	fresh        bool
-	refreshAfter time.Duration
-	staleAfter   time.Duration
-	hasStale     bool
+	clusters []string
+	result   *privatev1.MaasGPUInventory
+	err      error
+	onQuery  func(string)
+	trustID  [sha256.Size]byte
 }
 
-func (s *maaSGPUSearchStub) CachedGPUs(string, string) *privatev1.MaasGPUInventory {
-	if s.onCache != nil {
-		s.onCache()
-	}
-	return s.inventory
-}
-
-func (s *maaSGPUSearchStub) HasFreshResult(string, string) bool {
-	return s.fresh || s.inventory != nil
-}
-
-func (s *maaSGPUSearchStub) FetchGPUs(_ context.Context, cluster, identity string) (bool, *privatev1.MaasGPUInventory, time.Time, error) {
+func (s *maaSGPUSearchStub) SearchGPUs(_ context.Context, cluster string) (*privatev1.MaasGPUInventory, error) {
 	s.clusters = append(s.clusters, cluster)
-	s.identities = append(s.identities, identity)
 	if s.onQuery != nil {
 		s.onQuery(cluster)
 	}
-	value := s.result
-	if value == nil {
-		value = s.inventory
-	}
-	return true, value, time.Time{}, s.err
-}
-
-func (s *maaSGPUSearchStub) CacheGPUs(_, _ string, value *privatev1.MaasGPUInventory, _ time.Time) {
-	s.inventory = value
-	s.fresh = true
-}
-
-func (s *maaSGPUSearchStub) RefreshAfter(string, string) time.Duration { return s.refreshAfter }
-
-func (s *maaSGPUSearchStub) StaleAfter(string, string) (time.Duration, bool) {
-	return s.staleAfter, s.hasStale
+	return s.result, s.err
 }
 
 func (s *maaSGPUSearchStub) SearchTrustID() [sha256.Size]byte { return s.trustID }
 
 type blockedMaaSGPUSearch struct {
-	mu         sync.Mutex
-	clusters   []string
-	identities []string
-	value      *privatev1.MaasGPUInventory
-	entered    chan struct{}
-	release    <-chan struct{}
-	inFlight   bool
-	completed  bool
-	once       sync.Once
+	mu       sync.Mutex
+	clusters []string
+	value    *privatev1.MaasGPUInventory
+	entered  chan struct{}
+	release  <-chan struct{}
+	inFlight bool
+	once     sync.Once
 }
 
-func (s *blockedMaaSGPUSearch) CachedGPUs(string, string) *privatev1.MaasGPUInventory {
+func (s *blockedMaaSGPUSearch) SearchGPUs(ctx context.Context, cluster string) (*privatev1.MaasGPUInventory, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.value
-}
-
-func (s *blockedMaaSGPUSearch) HasFreshResult(string, string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.completed
-}
-
-func (s *blockedMaaSGPUSearch) FetchGPUs(ctx context.Context, cluster, identity string) (bool, *privatev1.MaasGPUInventory, time.Time, error) {
-	s.mu.Lock()
-	if s.completed {
-		s.mu.Unlock()
-		return false, nil, time.Time{}, nil
-	}
 	s.clusters = append(s.clusters, cluster)
-	s.identities = append(s.identities, identity)
 	s.mu.Unlock()
 	if cluster != "slow-search" {
-		return false, nil, time.Time{}, nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	s.inFlight = true
@@ -354,13 +296,13 @@ func (s *blockedMaaSGPUSearch) FetchGPUs(ctx context.Context, cluster, identity 
 	select {
 	case <-s.release:
 	case <-ctx.Done():
-		return false, nil, time.Time{}, ctx.Err()
+		return nil, ctx.Err()
 	}
 	s.mu.Lock()
 	value := privatev1.MaasGPUInventory_builder{Total: 1}.Build()
-	s.completed = true
+	s.value = value
 	s.mu.Unlock()
-	return true, value, time.Time{}, nil
+	return value, nil
 }
 
 func (s *blockedMaaSGPUSearch) requestInFlight() bool {
@@ -369,128 +311,20 @@ func (s *blockedMaaSGPUSearch) requestInFlight() bool {
 	return s.inFlight
 }
 
-func (s *blockedMaaSGPUSearch) CacheGPUs(_, _ string, value *privatev1.MaasGPUInventory, _ time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.value = value
-}
-
-func (s *blockedMaaSGPUSearch) RefreshAfter(string, string) time.Duration { return 0 }
-
-func (*blockedMaaSGPUSearch) StaleAfter(string, string) (time.Duration, bool) { return 0, false }
-
 func (s *blockedMaaSGPUSearch) SearchTrustID() [sha256.Size]byte { return [sha256.Size]byte{} }
 
-func (s *blockedMaaSGPUSearch) lastQuery() (string, string) {
+func (s *blockedMaaSGPUSearch) lastQuery() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.clusters) - 1; i >= 0; i-- {
 		if s.clusters[i] == "slow-search" {
-			return s.clusters[i], s.identities[i]
+			return s.clusters[i]
 		}
 	}
-	return "", ""
+	return ""
 }
 
-type retryingMaaSGPUSearch struct {
-	mu            sync.Mutex
-	calls         int
-	secondAttempt chan struct{}
-	once          sync.Once
-}
-
-func (*retryingMaaSGPUSearch) CachedGPUs(string, string) *privatev1.MaasGPUInventory { return nil }
-
-func (*retryingMaaSGPUSearch) HasFreshResult(string, string) bool { return false }
-
-func (s *retryingMaaSGPUSearch) FetchGPUs(ctx context.Context, _, _ string) (bool, *privatev1.MaasGPUInventory, time.Time, error) {
-	s.mu.Lock()
-	s.calls++
-	call := s.calls
-	s.mu.Unlock()
-	if call == 1 {
-		return true, nil, time.Time{}, context.DeadlineExceeded
-	}
-	s.once.Do(func() { close(s.secondAttempt) })
-	<-ctx.Done()
-	return true, nil, time.Time{}, ctx.Err()
-}
-
-func (*retryingMaaSGPUSearch) CacheGPUs(string, string, *privatev1.MaasGPUInventory, time.Time) {}
-
-func (*retryingMaaSGPUSearch) RefreshAfter(string, string) time.Duration { return 0 }
-
-func (*retryingMaaSGPUSearch) StaleAfter(string, string) (time.Duration, bool) { return 0, false }
-
-func (*retryingMaaSGPUSearch) SearchTrustID() [sha256.Size]byte { return [sha256.Size]byte{} }
-
-func TestMaaSGPUSearchWorkerChecksRouteBeforeSendingCredentials(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "spoke", identity: "identity"}
-	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "spoke", "spoke")
-	remote := maasSearchRemote(managedCluster,
-		maasSearchRoute("other-service", "search-search-api", "search.example"),
-	)
-	search := &maaSGPUSearchStub{}
-	watchCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	fixedNow := time.Now()
-	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	t.Cleanup(searchQueue.ShutDown)
-	t.Cleanup(spokeQueue.ShutDown)
-	observedQueue := &observingMaaSSearchQueue{
-		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1),
-		after: make(chan time.Duration, 2), recordOnlyAfter: true,
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		(&MaaSWorkloadClusterReconciler{
-			Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac",
-			now: func() time.Time { return fixedNow },
-		}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue, spokeQueue,
-		)
-	}()
-	searchQueue.Add(key)
-	select {
-	case <-observedQueue.done:
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search worker did not finish the invalid Route check")
-	}
-	select {
-	case delay := <-observedQueue.after:
-		require.Equal(t, maasProvisioningRetryDelay, delay)
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("invalid Route did not schedule a delayed retry")
-	}
-	searchQueue.Add(key) // Simulate another spoke update before the retry deadline.
-	select {
-	case delay := <-observedQueue.after:
-		require.Equal(t, maasProvisioningRetryDelay, delay,
-			"the duplicate key must be deferred until the original retry deadline")
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("an early duplicate key was not deferred until the retry deadline")
-	}
-	routeLists := 0
-	for _, action := range remote.Actions() {
-		if action.GetVerb() == "list" && action.GetResource().Resource == maasSearchRouteGVR.Resource {
-			routeLists++
-		}
-	}
-	require.Equal(t, 1, routeLists, "a spoke update must not bypass the Route retry deadline")
-	require.Zero(t, searchQueue.NumRequeues(key))
-	cancel()
-	searchQueue.ShutDown()
-	select {
-	case <-done:
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search worker did not stop")
-	}
-	require.Empty(t, search.clusters)
-}
-
-func TestMaaSGPUSearchWorkerDoesNotCacheInventoryAfterIdentityChanges(t *testing.T) {
+func TestMaaSGPUSearchWorkerDoesNotPublishInventoryAfterIdentityChanges(t *testing.T) {
 	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "spoke", identity: "identity-a"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "spoke", "spoke")
 	remote := maasSearchRemote(managedCluster,
@@ -516,7 +350,6 @@ func TestMaaSGPUSearchWorkerDoesNotCacheInventoryAfterIdentityChanges(t *testing
 	}
 	watchCtx, cancel := context.WithCancel(t.Context())
 	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	observedQueue := &observingMaaSSearchQueue{
 		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 1),
 	}
@@ -524,7 +357,6 @@ func TestMaaSGPUSearchWorkerDoesNotCacheInventoryAfterIdentityChanges(t *testing
 	t.Cleanup(func() {
 		cancel()
 		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
 		select {
 		case <-workerDone:
 		case <-time.After(maasTestWatchdog(t)):
@@ -534,7 +366,7 @@ func TestMaaSGPUSearchWorkerDoesNotCacheInventoryAfterIdentityChanges(t *testing
 	go func() {
 		defer close(workerDone)
 		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue, spokeQueue,
+			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue,
 		)
 	}()
 	searchQueue.Add(key)
@@ -544,9 +376,55 @@ func TestMaaSGPUSearchWorkerDoesNotCacheInventoryAfterIdentityChanges(t *testing
 		t.Fatal("Search worker did not finish the replaced ManagedCluster request")
 	}
 	require.Equal(t, []string{"spoke"}, search.clusters)
-	require.Nil(t, search.inventory, "unverified inventory must not be published under the previous identity")
-	require.Zero(t, spokeQueue.Len(), "a stale Search result must not trigger status reconciliation")
+	require.Nil(t, getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.GPUs,
+		"unverified inventory must not be published under the previous identity")
 	assertNoMaaSSearchRetry(t, observedQueue)
+}
+
+func TestMaaSGPUSearchWorkerChecksRouteBeforeSendingCredentials(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "spoke", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "spoke", "spoke")
+	remote := maasSearchRemote(managedCluster,
+		maasSearchRoute("other-service", maasSearchServiceName, "search.example"),
+	)
+	search := &maaSGPUSearchStub{}
+	watchCtx, cancel := context.WithCancel(t.Context())
+	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	observedQueue := &observingMaaSSearchQueue{
+		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1),
+		after: make(chan time.Duration, 1), recordOnlyAfter: true,
+	}
+	workerDone := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		searchQueue.ShutDown()
+		select {
+		case <-workerDone:
+		case <-time.After(maasTestWatchdog(t)):
+			t.Error("Search worker did not stop")
+		}
+	})
+	go func() {
+		defer close(workerDone)
+		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
+			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue,
+		)
+	}()
+	searchQueue.Add(key)
+	select {
+	case delay := <-observedQueue.after:
+		require.Equal(t, maasGPURefreshInterval, delay)
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("invalid Route did not schedule the next periodic Search")
+	}
+	require.Empty(t, search.clusters, "credentials must not be sent when the discovered Route is invalid")
+	routeLists := 0
+	for _, action := range remote.Actions() {
+		if action.GetVerb() == "list" && action.GetResource().Resource == maasSearchRouteGVR.Resource {
+			routeLists++
+		}
+	}
+	require.Equal(t, 1, routeLists)
 }
 
 func TestMaaSSpokeObservationIncludesOptionalGPUInventory(t *testing.T) {
@@ -554,73 +432,110 @@ func TestMaaSSpokeObservationIncludesOptionalGPUInventory(t *testing.T) {
 	managedCluster := testIdentityManagedCluster("identity", map[string]any{"owner": "acm"})
 	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
 	kubeClient := projectedSpokeTestClientWithIdentity(t, registration.GetId(), "identity")
-	search := &maaSGPUSearchStub{inventory: privatev1.MaasGPUInventory_builder{
+	inventory := privatev1.MaasGPUInventory_builder{
 		Total: 2, NodeCount: 1,
 		Nodes: []*privatev1.MaasGPUNode{privatev1.MaasGPUNode_builder{Name: "gpu-node", Count: 2}.Build()},
-	}.Build()}
+	}.Build()
+	projected := getWorkloadClusterForTest(t, kubeClient, registration.GetId())
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = kubernetesMaaSGPUs(inventory)
+	require.NoError(t, kubeClient.Status().Update(t.Context(), projected))
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
 
-	require.NoError(t, reconciler.updateRegistrationObservationWithSearch(
-		t.Context(), testObservationHub(), registration, remote, managedCluster, "Compliant", search,
-	))
-	require.Empty(t, search.clusters, "core reconciliation reads only cached inventory")
+	_, _, err := reconciler.updateRegistrationObservationWithSearch(
+		t.Context(), testObservationHub(), registration, remote, managedCluster, ptr.To("Compliant"), &maaSGPUSearchStub{},
+	)
+	require.NoError(t, err)
 	stored := &v1alpha1.WorkloadCluster{}
 	require.NoError(t, kubeClient.Get(t.Context(), clnt.ObjectKey{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Equal(t, int32(2), stored.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total)
 	require.Equal(t, "gpu-node", stored.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Nodes[0].Name)
-	require.NoError(t, reconciler.updateRegistrationObservationWithSearch(
-		t.Context(), testObservationHub(), registration, remote, managedCluster, "", nil,
-	))
+	_, _, err = reconciler.updateRegistrationObservationWithSearch(
+		t.Context(), testObservationHub(), registration, remote, managedCluster, nil, nil,
+	)
+	require.NoError(t, err)
 	require.NoError(t, kubeClient.Get(t.Context(), clnt.ObjectKey{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Nil(t, stored.Status.MaaSSpokeStatus.ManagedCluster.GPUs,
-		"when the Search Route is unavailable, the observation must be unset")
+		"a ManagedCluster observation without Search must clear inventory from a disabled Search source")
 }
 
-func TestMaaSSpokeReconcileSchedulesSearchAtCacheExpiry(t *testing.T) {
-	for _, test := range []struct {
-		name      string
-		fresh     bool
-		want      int
-		wantDelay time.Duration
-	}{
-		{name: "cache miss", want: 1},
-		{name: "successful fresh empty result", fresh: true, want: 0, wantDelay: 17 * time.Second},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			key := maasGPUSearchKey{registrationID: "spoke-id", cluster: "site-a", identity: "identity"}
-			client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-			remote := maasSearchRemote(managedCluster)
-			hub := getWorkloadClusterForTest(t, client, "hub")
-			baseQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-			defer baseQueue.ShutDown()
-			searchQueue := &observingMaaSSearchQueue{
-				TypedRateLimitingInterface: baseQueue, after: make(chan time.Duration, 1), recordOnlyAfter: true,
+func TestAcceptedSpokeSchedulesPeriodicSearchAfterObservation(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	remote := maasSearchRemote(managedCluster)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = ""
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	baseQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	defer baseQueue.ShutDown()
+	statusWrittenBeforeSchedule := false
+	searchQueue := &observingMaaSSearchQueue{
+		TypedRateLimitingInterface: baseQueue, after: make(chan time.Duration, 1), recordOnlyAfter: true,
+		onAddAfter: func(maasGPUSearchKey, time.Duration) {
+			stored := &v1alpha1.WorkloadCluster{}
+			if err := client.Get(t.Context(), clnt.ObjectKey{Namespace: "osac", Name: key.registrationID}, stored); err != nil {
+				t.Errorf("read projection from Search scheduling callback: %v", err)
+				return
 			}
-			reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-			search := &maaSGPUSearchStub{fresh: test.fresh, refreshAfter: test.wantDelay}
+			statusWrittenBeforeSchedule = stored.Status.MaaSSpokeStatus != nil &&
+				stored.Status.MaaSSpokeStatus.ManagedCluster != nil && stored.Status.MaaSSpokeStatus.ManagedCluster.State != ""
+		},
+	}
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	search := &maaSGPUSearchStub{}
 
-			_, _, err := reconciler.reconcileSpokeWithSearch(
-				t.Context(), hub, remote, key.cluster, map[string]string{"site-a": "Compliant"},
-				"policy-rv-1",
-				map[string]maasProvisioningIdentity{"site-a": {identity: key.identity}}, search, searchQueue,
-			)
+	_, _, _, err := reconciler.reconcileSpokeWithSearch(
+		t.Context(), hub, remote, key.cluster, nil, search, searchQueue,
+	)
+	require.NoError(t, err)
+	require.Empty(t, baseQueue.Len(), "ManagedCluster events schedule Search at the polling interval")
+	projected = getWorkloadClusterForTest(t, client, key.registrationID)
+	require.NotEmpty(t, projected.Status.Conditions,
+		"the Search refresh is scheduled only after the spoke observation has been written")
+	require.True(t, statusWrittenBeforeSchedule,
+		"the AddAfter callback must observe the persisted spoke status")
+	select {
+	case delay := <-searchQueue.after:
+		require.Equal(t, maasGPURefreshInterval, delay)
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("accepted spoke did not schedule its periodic Search")
+	}
+	require.Empty(t, search.clusters, "the reconciler queues Search; its worker performs the request")
+}
 
-			require.NoError(t, err)
-			require.Equal(t, test.want, baseQueue.Len())
-			if test.want > 0 {
-				queued, shutdown := baseQueue.Get()
-				require.False(t, shutdown)
-				require.Equal(t, key, queued)
-				baseQueue.Done(queued)
-			} else {
-				select {
-				case delay := <-searchQueue.after:
-					require.Equal(t, test.wantDelay, delay)
-				case <-time.After(time.Second):
-					t.Fatal("fresh Search result was not scheduled for refresh at cache expiry")
-				}
-			}
-		})
+func TestAcceptedSpokeDoesNotScheduleSearchWhenStatusWriteFails(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	remote := maasSearchRemote(managedCluster)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	failingClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub, projected).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourcePatch: func(context.Context, clnt.Client, string, clnt.Object, clnt.Patch, ...clnt.SubResourcePatchOption) error {
+				return errors.New("injected status write failure")
+			},
+		}).Build()
+	baseQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	defer baseQueue.ShutDown()
+	searchQueue := &observingMaaSSearchQueue{
+		TypedRateLimitingInterface: baseQueue, after: make(chan time.Duration, 1), recordOnlyAfter: true,
+	}
+	reconciler := &MaaSWorkloadClusterReconciler{
+		Client: failingClient, WorkloadClustersClient: workloadClusters, namespace: "osac",
+	}
+
+	_, _, _, err := reconciler.reconcileSpokeWithSearch(
+		t.Context(), hub, remote, key.cluster, nil, &maaSGPUSearchStub{}, searchQueue,
+	)
+	require.ErrorContains(t, err, "injected status write failure")
+	require.Empty(t, baseQueue.Len())
+	select {
+	case delay := <-searchQueue.after:
+		t.Fatalf("failed status write scheduled Search after %s", delay)
+	default:
 	}
 }
 
@@ -722,29 +637,6 @@ func (c staleWorkloadClusterGetClient) Get(
 		return nil
 	}
 	return c.Client.Get(ctx, key, object, options...)
-}
-
-func TestUpdateRegistrationObservationReadsGPUInventoryAfterManagedClusterPatch(t *testing.T) {
-	registration := testMaaSSpokeRegistration("spoke-id", "pinned-identity")
-	managedCluster := testIdentityManagedCluster("pinned-identity", map[string]any{"owner": "acm"})
-	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
-	var readCacheAfterPatch bool
-	search := &maaSGPUSearchStub{inventory: privatev1.MaasGPUInventory_builder{Total: 1}.Build()}
-	search.onCache = func() {
-		readCacheAfterPatch = len(remote.Actions()) > 0 && remote.Actions()[len(remote.Actions())-1].GetVerb() == "patch"
-		if readCacheAfterPatch {
-			search.inventory = privatev1.MaasGPUInventory_builder{Total: 2}.Build()
-		}
-	}
-	kubeClient := projectedSpokeTestClientWithIdentity(t, registration.GetId(), "pinned-identity")
-	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
-
-	require.NoError(t, reconciler.updateRegistrationObservationWithSearch(
-		t.Context(), testObservationHub(), registration, remote, managedCluster, "", search,
-	))
-	require.True(t, readCacheAfterPatch, "GPU cache must be read after the potentially slow ManagedCluster patch")
-	require.Equal(t, int32(2), getWorkloadClusterForTest(t, kubeClient, registration.GetId()).
-		Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total, "status must use inventory refreshed by the patch")
 }
 
 func TestDiscoveryLeavesAnnotationsUnmanagedWhenCoordinatesAreInvalid(t *testing.T) {
@@ -868,6 +760,31 @@ func TestSpokeRetriesWhenProjectionHasNewerDesiredLabels(t *testing.T) {
 	require.Empty(t, remote.Actions())
 	require.NoError(t, kube.Get(t.Context(), clnt.ObjectKeyFromObject(cr), cr))
 	require.Empty(t, cr.Status.Conditions)
+}
+
+func TestAcceptedSpokeWithoutManagedClusterConfigLeavesLabelsUnmanaged(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "identity")
+	registration.GetSpec().GetMaasSpokeConfig().SetManagedCluster(nil)
+	managedCluster := testIdentityManagedCluster("identity", map[string]any{
+		"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
+	})
+	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
+	kubeClient := projectedSpokeTestClientForRegistration(t, registration, "identity")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(
+		t.Context(), testObservationHub(), registration, remote, managedCluster,
+	))
+
+	require.Empty(t, remote.Actions(), "without a desired managed_cluster configuration, the operator must not patch ACM labels")
+	require.Equal(t, map[string]string{
+		"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
+	}, managedCluster.GetLabels())
+	for _, conditionType := range []string{labelsReconciledCondition, managedClusterReconciledCondition} {
+		condition := projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), conditionType)
+		require.Equal(t, metav1.ConditionUnknown, condition.Status)
+		require.Equal(t, "ManagedClusterConfigurationUnmanaged", condition.Reason)
+	}
 }
 
 func TestUnmanagedHubPreventsPatchingRegisteredSpoke(t *testing.T) {
@@ -1188,7 +1105,7 @@ func TestFirstAcceptedManagedClusterIdentityPinClearsPriorObservation(t *testing
 
 	identity, verified, err := reconciler.prepareManagedClusterIdentity(
 		t.Context(), testObservationHub(), registration, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		managedCluster, "", types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, projected, true,
+		managedCluster, nil, types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, projected, true,
 	)
 
 	require.NoError(t, err)
@@ -1240,10 +1157,36 @@ func TestUnacceptedUnboundSpokeDoesNotPinManagedClusterIdentity(t *testing.T) {
 		getWorkloadClusterForTest(t, kubeClient, registration.GetId()).Status))
 }
 
+func TestUnacceptedSpokeWithoutManagedClusterConfigReportsUnmanaged(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("unaccepted-identity", map[string]any{"owner": "acm"})
+	registration.GetMetadata().SetName(managedCluster.GetName())
+	registration.GetSpec().GetMaasSpokeConfig().SetManagedCluster(nil)
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
+		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "Pending"},
+		map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined"},
+	}, "status", "conditions"))
+	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
+	kubeClient := projectedSpokeTestClientForRegistration(t, registration, "")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(t.Context(), testObservationHub(), registration, remote, managedCluster))
+	require.Equal(t, metav1.ConditionFalse,
+		projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), availableCondition).Status,
+		"Hub acceptance remains unavailable while pending")
+	for _, conditionType := range []string{labelsReconciledCondition, managedClusterReconciledCondition} {
+		condition := projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), conditionType)
+		require.Equal(t, metav1.ConditionUnknown, condition.Status)
+		require.Equal(t, "ManagedClusterConfigurationUnmanaged", condition.Reason)
+	}
+}
+
 func TestUnacceptedManagedClusterPatchFailureStillUpdatesStatus(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "pinned-identity")
 	registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster().SetHubAcceptsClient(true)
-	managedCluster := testIdentityManagedCluster("pinned-identity", map[string]any{"owner": "acm"})
+	managedCluster := testIdentityManagedCluster("pinned-identity", map[string]any{
+		"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
+	})
 	require.NoError(t, unstructured.SetNestedField(managedCluster.Object, false, "spec", "hubAcceptsClient"))
 	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
 		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "HubClusterAdminDenied"},
@@ -1265,6 +1208,10 @@ func TestUnacceptedManagedClusterPatchFailureStillUpdatesStatus(t *testing.T) {
 	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status)
 	require.Equal(t, "HubClusterAdminDenied", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
 	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "ManagedClusterReconciled").Status)
+	labelsCondition := projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "LabelsReconciled")
+	require.Equal(t, metav1.ConditionUnknown, labelsCondition.Status,
+		"a failed acceptance patch without a returned object cannot confirm labels from the fallback snapshot")
+	require.Equal(t, "ManagedClusterConfigurationFailed", labelsCondition.Reason)
 	stored := &v1alpha1.WorkloadCluster{}
 	require.NoError(t, kubeClient.Get(t.Context(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Equal(t, "pinned-identity", observedManagedClusterIdentity(stored.Status))
@@ -2168,24 +2115,30 @@ func TestCredentialRotationRetriesStatusWithoutBlockingNewWatcher(t *testing.T) 
 					return c.SubResource(sub).Patch(ctx, obj, patch, opts...)
 				},
 			}).Build()
-		remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-			map[schema.GroupVersionResource]string{managedClusterGVR: "ManagedClusterList"})
+		remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			managedClusterGVR: "ManagedClusterList", maasPolicyGVR: "PolicyList",
+		})
 		release := make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
 		entered := make(chan struct{})
 		signalEntered := sync.OnceFunc(func() { close(entered) })
+		gatedRemote := &gatedMaaSManagedClusterWatchClient{
+			Interface: remote, release: release, signalEntered: signalEntered,
+		}
 		remote.PrependWatchReactor("managedclusters", func(k8stesting.Action) (bool, watch.Interface, error) {
-			signalEntered()
-			<-release
-			return true, watch.NewRaceFreeFake(), nil
+			stream := watch.NewRaceFreeFake()
+			stream.Action(watch.Bookmark, &unstructured.Unstructured{Object: map[string]any{
+				"metadata": map[string]any{"annotations": map[string]any{metav1.InitialEventsAnnotationKey: "true"}},
+			}})
+			return true, stream, nil
 		})
 		old, stopOld := context.WithCancel(t.Context())
 		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: hub.Namespace,
 			WorkloadClustersClient: &maasTestWorkloadClustersClient{}, watchContext: t.Context(),
 			watchers: map[string]maasHubWatcher{hub.Name: {cancel: stopOld, secretVersion: 1}}}
 		defer r.stopWatcher(hub.Name)
-		require.NoError(t, r.ensureInformer(hub, 2, [sha256.Size]byte{}, remote))
+		require.NoError(t, r.ensureInformer(hub, 2, [sha256.Size]byte{}, gatedRemote))
 		synctest.Wait()
 		require.ErrorIs(t, old.Err(), context.Canceled)
 		require.EqualValues(t, 2, r.watchers[hub.Name].secretVersion)
@@ -2204,12 +2157,141 @@ func TestCredentialRotationRetriesStatusWithoutBlockingNewWatcher(t *testing.T) 
 	})
 }
 
+type gatedMaaSManagedClusterWatchClient struct {
+	dynamic.Interface
+	release       <-chan struct{}
+	signalEntered func()
+}
+
+type maasPolicyRoutingDynamicClient struct {
+	dynamic.Interface
+	policy dynamic.Interface
+}
+
+func (c *maasPolicyRoutingDynamicClient) Resource(resource schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	if resource == maasPolicyGVR {
+		return c.policy.Resource(resource)
+	}
+	return c.Interface.Resource(resource)
+}
+
+func maaSActionsForResource(actions []k8stesting.Action, resource schema.GroupVersionResource) []k8stesting.Action {
+	var matching []k8stesting.Action
+	for _, action := range actions {
+		if action.GetResource() == resource {
+			matching = append(matching, action)
+		}
+	}
+	return matching
+}
+
+func (c *gatedMaaSManagedClusterWatchClient) Resource(resource schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	base := c.Interface.Resource(resource)
+	if resource != managedClusterGVR {
+		return base
+	}
+	return &gatedMaaSManagedClusterResource{NamespaceableResourceInterface: base, client: c}
+}
+
+type gatedMaaSManagedClusterResource struct {
+	dynamic.NamespaceableResourceInterface
+	client *gatedMaaSManagedClusterWatchClient
+}
+
+func (r *gatedMaaSManagedClusterResource) Watch(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+	r.client.signalEntered()
+	select {
+	case <-r.client.release:
+		return r.NamespaceableResourceInterface.Watch(ctx, options)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func TestMaaSSearchRouteLookupFailureRetainsEndpointOnlyForCurrentCredentials(t *testing.T) {
 	watcher := maasHubWatcher{searchEnabled: true, searchEndpoint: "https://search.example/searchapi/graphql"}
 	require.Equal(t, watcher.searchEndpoint, maasSearchEndpointForRouteLookupFailure(watcher, true))
 	require.Empty(t, maasSearchEndpointForRouteLookupFailure(watcher, false))
 	watcher.searchEnabled = false
 	require.Empty(t, maasSearchEndpointForRouteLookupFailure(watcher, true))
+}
+
+func TestCredentialRotationStopsSearchWorkerBeforeReplacingCoreWatcher(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		coreCtx, cancelCore := context.WithCancel(context.Background())
+		defer cancelCore()
+		searchCtx, cancelSearch := context.WithCancel(coreCtx)
+		workerCanceled := make(chan struct{})
+		releaseWorker := make(chan struct{})
+		released := false
+		release := func() {
+			if !released {
+				close(releaseWorker)
+				released = true
+			}
+		}
+		defer release()
+		searchDone := make(chan struct{})
+		go func() {
+			<-searchCtx.Done()
+			close(workerCanceled)
+			<-releaseWorker
+			close(searchDone)
+		}()
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+		defer queue.ShutDown()
+		searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+		defer searchQueue.ShutDown()
+		digest := sha256.Sum256([]byte("old credentials"))
+		r := &MaaSWorkloadClusterReconciler{watchers: map[string]maasHubWatcher{
+			"hub": {
+				hubUID: "hub-uid", cancel: cancelCore, searchCancel: cancelSearch,
+				secretVersion: 4, kubeconfigDigest: digest, searchEnabled: true,
+				searchEndpoint: "https://search.example/graphql",
+				searchTrustID:  sha256.Sum256([]byte("search CA")), searchDone: searchDone,
+				queue: queue, searchQueue: searchQueue,
+			},
+		}}
+
+		r.stopSearchWorkerOnCredentialRotation("hub", "hub-uid", 4, digest)
+		require.NoError(t, searchCtx.Err(), "unchanged credentials preserve Search work")
+		require.False(t, searchQueue.ShuttingDown())
+
+		rotatedDigest := sha256.Sum256([]byte("new credentials"))
+		rotationDone := make(chan struct{})
+		go func() {
+			r.stopSearchWorkerOnCredentialRotation("hub", "hub-uid", 5, rotatedDigest)
+			close(rotationDone)
+		}()
+		synctest.Wait()
+		select {
+		case <-workerCanceled:
+		default:
+			t.Fatal("credential rotation did not cancel the Search worker")
+		}
+		select {
+		case <-rotationDone:
+			t.Fatal("credential rotation returned before the Search worker exited")
+		default:
+		}
+		release()
+		synctest.Wait()
+		select {
+		case <-rotationDone:
+		default:
+			t.Fatal("credential rotation did not finish after the Search worker exited")
+		}
+
+		require.ErrorIs(t, searchCtx.Err(), context.Canceled)
+		require.True(t, searchQueue.ShuttingDown(), "queued old-credential Search requests are discarded")
+		require.False(t, queue.ShuttingDown(), "the healthy core ManagedCluster watcher remains active")
+		current := r.watchers["hub"]
+		require.False(t, current.searchEnabled)
+		require.Nil(t, current.searchQueue)
+		require.Nil(t, current.searchCancel)
+		require.Equal(t, "https://search.example/graphql", current.searchEndpoint,
+			"the stopped worker must retain its last inventory source for replacement comparison")
+	})
 }
 
 func TestEnsureInformerReplacesWatcherWhenKubeconfigOrSearchEndpointChanges(t *testing.T) {
@@ -2221,7 +2303,7 @@ func TestEnsureInformerReplacesWatcherWhenKubeconfigOrSearchEndpointChanges(t *t
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
+		managedClusterGVR: "ManagedClusterList", maasPolicyGVR: "PolicyList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
@@ -2264,286 +2346,661 @@ func TestEnsureInformerReplacesWatcherWhenKubeconfigOrSearchEndpointChanges(t *t
 	reconciler.stopWatcher(hub.Name)
 }
 
-func TestMaaSPeriodicRefreshCoversProvisioningAndGPUInventory(t *testing.T) {
-	require.Equal(t, maasProvisioningRefreshInterval, maasManagedClusterRefreshInterval(nil),
-		"provisioning comes from a Policy and needs periodic refresh even without Search")
-	require.Equal(t, min(maasProvisioningRefreshInterval, maasGPUCacheTTL), maasManagedClusterRefreshInterval(&maaSGPUSearchStub{}))
-}
-
-func TestMaaSProvisioningSnapshotQueuesRefreshAfterInvalidation(t *testing.T) {
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	defer queue.ShutDown()
-	snapshot := &maasProvisioningSnapshot{lifetime: t.Context(), invalidationRevision: 4}
-	require.True(t, maasProvisioningSnapshotCurrent(snapshot, t.Context(), 4, queue))
-	require.Zero(t, queue.Len(), "a current snapshot applies without scheduling another read")
-
-	require.False(t, maasProvisioningSnapshotCurrent(snapshot, t.Context(), 5, queue),
-		"a snapshot that predates an invalidation must be discarded")
-	require.Equal(t, 1, queue.Len(), "discarding a stale snapshot schedules a fresh Policy read")
-	key, shutdown := queue.Get()
+func TestMaaSReadyPolicyInformerQueuesInitialAndUpdatedPolicy(t *testing.T) {
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		maasPolicyGVR: "PolicyList",
+	})
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[bool]())
+	t.Cleanup(queue.ShutDown)
+	watchRegistered := make(chan struct{})
+	var watchRegisteredOnce sync.Once
+	remote.PrependWatchReactor("policies", func(k8stesting.Action) (bool, watch.Interface, error) {
+		policyWatch, err := remote.Tracker().Watch(maasPolicyGVR, maasReadyPolicyNamespace)
+		if err == nil {
+			watchRegisteredOnce.Do(func() { close(watchRegistered) })
+		}
+		return true, policyWatch, err
+	})
+	informer, err := newMaaSReadyPolicyInformer(remote, queue)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	runMaaSReadyPolicyInformer(ctx, informer, queue)
+	require.Eventually(t, informer.HasSynced, maasTestWatchdog(t), time.Millisecond,
+		"the ready Policy informer should complete its initial list")
+	require.Eventually(t, func() bool { return queue.Len() > 0 }, maasTestWatchdog(t), time.Millisecond,
+		"an empty initial Policy snapshot should still enqueue provisioning refresh")
+	initial, shutdown := queue.Get()
 	require.False(t, shutdown)
-	require.Equal(t, maasQueueKey{policyRefresh: true}, key)
-	queue.Done(key)
+	queue.Forget(initial)
+	queue.Done(initial)
+	select {
+	case <-watchRegistered:
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("the ready Policy watch was not registered")
+	}
 
-	failedSnapshot := &maasProvisioningSnapshot{lifetime: t.Context(), invalidationRevision: 4, retry: true}
-	require.True(t, maasProvisioningSnapshotCurrent(failedSnapshot, t.Context(), 5, queue),
-		"a failed read preserves the live map and keeps its existing retry schedule")
-	require.Zero(t, queue.Len())
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+		"metadata": map[string]any{
+			"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace, "resourceVersion": "1",
+		},
+	}}
+	_, err = remote.Resource(maasPolicyGVR).Namespace(maasReadyPolicyNamespace).Create(ctx, policy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	assertMaaSPolicyRefreshQueued(t, queue)
+
+	updatedPolicy := policy.DeepCopy()
+	updatedPolicy.SetResourceVersion("2")
+	_, err = remote.Resource(maasPolicyGVR).Namespace(maasReadyPolicyNamespace).Update(ctx, updatedPolicy, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	assertMaaSPolicyRefreshQueued(t, queue)
 }
 
-func TestMaaSPolicyRefreshFailureStillQueuesRegisteredSpokes(t *testing.T) {
-	hub := testObservationHub()
-	registration := testMaaSSpokeRegistration("spoke-id", "identity")
-	registration.GetMetadata().SetName("site-a")
-	registration.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: "source-hub"}.Build())
-	registration.GetSpec().SetClusterTypes([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE})
-	registration.GetSpec().GetMaasSpokeConfig().SetMaasHub(
-		privatev1.WorkloadClusterLocalReference_builder{Id: hub.Name}.Build(),
-	)
+func TestMaaSPolicyWatchBoundsStalledHandshake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parentCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		watcher := boundedMaaSWatch(func(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}, 10*time.Millisecond)
+
+		_, err := watcher(parentCtx, metav1.ListOptions{})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, parentCtx.Err(), "the independent test deadline must remain available")
+	})
+}
+
+func TestMaaSPolicyRefreshReadsCurrentPolicyAndUpdatesSpoke(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	registration := workloadClusters.registrations[key.registrationID]
+	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetProvisioning("Compliant")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	status := privateWorkloadClusterStatus(projected.Status)
+	projected.Generation = 8
+	projected.Status.ObservedGeneration = 7
+	setCondition(status, labelsReconciledCondition, workloadClusterStatusTrue, "LabelsApplied", "previous generation")
+	setCondition(status, "Available", workloadClusterStatusFalse, maasHubWatchUnavailableReason, "watch unavailable")
+	setCondition(status, "Unreachable", workloadClusterStatusTrue, maasHubWatchUnavailableReason, "watch unavailable")
+	projected.Status = kubernetesWorkloadClusterStatus(status)
+	projected.Status.ObservedGeneration = 7
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
+		"status": map[string]any{"status": []any{
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
+		}},
+	}}
+	remote := maasSearchRemote(managedCluster, policy)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, remote))
+	projected = getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Equal(t, "NonCompliant", projected.Status.MaaSSpokeStatus.ManagedCluster.Provisioning)
+	require.Equal(t, int64(7), projected.Status.ObservedGeneration,
+		"Policy-only writes must not advance the label feedback generation")
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, client, "osac", key.registrationID, labelsReconciledCondition).Status,
+		"Policy-only writes must preserve the previous label condition without claiming it belongs to generation 8")
+	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, client, "osac", key.registrationID, "Available").Status,
+		"a Policy-only update must preserve a watch outage")
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, client, "osac", key.registrationID, "Unreachable").Status)
+
+	require.NoError(t, reconciler.reconcileManagedCluster(t.Context(), hub, remote, managedCluster, false))
+	require.Equal(t, "NonCompliant", getWorkloadClusterForTest(t, client, key.registrationID).
+		Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"an ordinary observation must preserve the projected Policy value while Fulfillment feedback catches up")
+}
+
+func TestSpokePolicyRefreshUsesProjectionObservedForStatusWrite(t *testing.T) {
+	registration, _ := testProjectedMaaSSpokeRegistration(t, "spoke-id", "registered-spoke", "identity")
+	projected := testProjectedSpokeForRegistration(t, registration, "identity")
+	projected.Generation = 2
+	projected.Status.ObservedGeneration = 1
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "READY"
+	oldProjection := projected.DeepCopy()
+	oldProjection.Generation = 1
+	require.False(t, spokeNeedsMaaSPolicyRefresh(oldProjection, nil),
+		"the old generation should have no other reason to refresh Policy")
+	require.True(t, spokeNeedsMaaSPolicyRefresh(projected, nil),
+		"only the generation mismatch should request a Policy refresh")
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	baseClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(projected).
+		WithObjects(projected, testObservationHub()).Build()
+	reads := 0
+	projectionReader := interceptor.NewClient(baseClient, interceptor.Funcs{
+		Get: func(ctx context.Context, c clnt.WithWatch, key clnt.ObjectKey, obj clnt.Object, opts ...clnt.GetOption) error {
+			if key.Name == registration.GetId() && reads == 0 {
+				reads++
+				oldProjection.DeepCopyInto(obj.(*v1alpha1.WorkloadCluster))
+				return nil
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
 	workloadClusters := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{
 		registration.GetId(): registration,
 	}}
-	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("Policy API unavailable")
-	})
-	reconciler := &MaaSWorkloadClusterReconciler{WorkloadClustersClient: workloadClusters}
-	snapshot, err := reconciler.refreshMaaSProvisioningSnapshot(
-		t.Context(), hub, remote, nil, "", false,
+	reconciler := &MaaSWorkloadClusterReconciler{
+		Client: baseClient, projectionReader: projectionReader, WorkloadClustersClient: workloadClusters, namespace: "osac",
+	}
+	managedCluster := testIdentityManagedCluster("identity", nil)
+	managedCluster.SetName("registered-spoke")
+	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
+
+	needsPolicyRefresh, matched, observationEstablished, err := reconciler.reconcileManagedClusterWithProvisioning(
+		t.Context(), testObservationHub(), remote, managedCluster, false, nil, nil,
 	)
 
 	require.NoError(t, err)
-	require.True(t, snapshot.retry)
-	require.Equal(t, []string{"site-a"}, snapshot.activeSpokes)
-	require.Equal(t, []string{"site-a"}, snapshot.spokes,
-		"a normal refresh still schedules registered spokes when the optional Policy read fails")
+	require.True(t, matched)
+	require.True(t, observationEstablished)
+	require.True(t, needsPolicyRefresh,
+		"the newer projected generation used for the status write still needs its Policy snapshot")
+	stored := getWorkloadClusterForTest(t, baseClient, registration.GetId())
+	require.Equal(t, int64(2), stored.Status.ObservedGeneration)
 }
 
-func TestMaaSPolicyRetryQueuesOnlySpokesWhoseProvisioningChanged(t *testing.T) {
-	hub := testObservationHub()
-	registrations := make(map[string]*privatev1.WorkloadCluster)
-	for _, name := range []string{"site-a", "site-b", "site-c"} {
-		registration := testMaaSSpokeRegistration(name+"-id", "identity-"+name)
-		registration.GetMetadata().SetName(name)
-		registration.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: "source-hub"}.Build())
-		registration.GetSpec().SetClusterTypes([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE})
-		registration.GetSpec().GetMaasSpokeConfig().SetMaasHub(
-			privatev1.WorkloadClusterLocalReference_builder{Id: hub.Name}.Build(),
-		)
-		registrations[registration.GetId()] = registration
-	}
-	workloadClusters := &maasTestWorkloadClustersClient{registrations: registrations}
+func TestEnqueueRegisteredSpokeSkipsSuspendedWatcher(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "identity")
+	registration.GetSpec().GetMaasSpokeConfig().SetMaasHub(
+		privatev1.WorkloadClusterLocalReference_builder{Id: "hub-id"}.Build(),
+	)
+	reconciler := &MaaSWorkloadClusterReconciler{watchers: map[string]maasHubWatcher{
+		"hub-id": {searchEndpoint: "https://search.example/graphql"},
+	}}
+
+	require.NotPanics(t, func() { reconciler.enqueueRegisteredSpoke(registration) },
+		"a suspended watcher has no queue; the next recovery snapshot will include this spoke")
+}
+
+func TestSpokeNeedsMaaSPolicyRefreshForNewAndRecoveredObservation(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke", "pinned-identity")
+	projected := testProjectedSpokeForRegistration(t, registration, "pinned-identity")
+
+	// A pinned identity can be present before the first successful observation.
+	require.True(t, spokeNeedsMaaSPolicyRefresh(projected, nil))
+
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "READY"
+	require.False(t, spokeNeedsMaaSPolicyRefresh(projected, nil))
+	projected.Generation = 2
+	projected.Status.ObservedGeneration = 1
+	require.True(t, spokeNeedsMaaSPolicyRefresh(projected, nil),
+		"a newly projected spec generation needs a fresh Policy observation")
+	projected.Status.ObservedGeneration = projected.Generation
+
+	projected.Status.Conditions = append(projected.Status.Conditions,
+		v1alpha1.WorkloadClusterCondition{Type: availableCondition, Reason: managedClusterNotFoundReason})
+	require.True(t, spokeNeedsMaaSPolicyRefresh(projected, nil),
+		"a recovered ManagedCluster needs a fresh Policy observation even when its identity was already pinned")
+}
+
+func TestSpokeNeedsMaaSPolicyRefreshWhenPinnedIdentityReturns(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke", "pinned-identity")
+	projected := testProjectedSpokeForRegistration(t, registration, "pinned-identity")
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "NOT_ACCEPTED"
+	managedCluster := testIdentityManagedCluster("pinned-identity", nil)
+	managedCluster.SetName("site-a")
+
+	require.True(t, spokeNeedsMaaSPolicyRefresh(projected, managedCluster),
+		"an accepted ManagedCluster returning with its pinned identity needs the current Policy value")
+
+	replacement := testIdentityManagedCluster("replacement-identity", nil)
+	replacement.SetName("site-a")
+	require.False(t, spokeNeedsMaaSPolicyRefresh(projected, replacement),
+		"a replacement identity must not inherit the pinned spoke's Policy state")
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
+		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False"},
+	}, "status", "conditions"))
+	require.False(t, spokeNeedsMaaSPolicyRefresh(projected, managedCluster),
+		"a still-unaccepted ManagedCluster does not trigger the recovered-identity refresh")
+}
+
+func TestMaaSPolicyRefreshSkipsUnmanagedProjection(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Annotations = map[string]string{osacManagementStateAnnotation: ManagementStateUnmanaged}
+	require.NoError(t, client.Update(t.Context(), projected))
+	before := getWorkloadClusterForTest(t, client, key.registrationID).Status.DeepCopy()
 	policy := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
-		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace, "resourceVersion": "policy-rv-2"},
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
 		"status": map[string]any{"status": []any{
-			map[string]any{"clustername": "site-a", "compliant": "Compliant"},
-			map[string]any{"clustername": "site-b", "compliant": "NonCompliant"},
-			map[string]any{"clustername": "site-c", "compliant": "Compliant"},
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
 		}},
 	}}
-	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, policy, nil
-	})
-	reconciler := &MaaSWorkloadClusterReconciler{WorkloadClustersClient: workloadClusters}
-	provisioning := map[string]string{"site-a": "Compliant", "site-b": "Compliant", "site-c": "Compliant"}
-	snapshot, err := reconciler.refreshMaaSProvisioningSnapshot(
-		t.Context(), hub, remote, provisioning, "policy-rv-1", true,
-	)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
 
-	require.NoError(t, err)
-	require.Equal(t, map[string]string{"site-a": "Compliant", "site-b": "NonCompliant", "site-c": "Compliant"}, snapshot.provisioning)
-	require.Equal(t, "policy-rv-2", snapshot.resourceID)
-	require.ElementsMatch(t, []string{"site-a", "site-b", "site-c"}, snapshot.activeSpokes)
-	require.Equal(t, []string{"site-b"}, snapshot.spokes,
-		"a recovered Policy read queues only spokes whose name-keyed result changed")
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, maasSearchRemote(managedCluster, policy)),
+		"an unmanaged projection should not keep the Policy queue retrying")
+	after := getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Equal(t, before, &after.Status, "an unmanaged projection must not receive Policy status updates")
 }
 
-func TestSpokeEventPolicyRefreshQueuesOtherChangedSpokes(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "site-a-id", cluster: "site-a", identity: "identity-site-a"}
+func TestMaaSPolicyNotFoundDoesNotOverwriteNewerObservation(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	registration := workloadClusters.registrations[key.registrationID]
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	remote := maasSearchRemote()
+	remote.PrependReactor("get", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+		// A core observation completes after the Policy worker's initial projection
+		// read, but before its delayed ManagedCluster NotFound is returned.
+		latest := getWorkloadClusterForTest(t, client, key.registrationID)
+		latest.Status.MaaSSpokeStatus.ManagedCluster.State = "READY"
+		latest.Status.MaaSSpokeStatus.ManagedCluster.Provisioning = "Compliant"
+		latest.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2}
+		latest.Status.Conditions = append(latest.Status.Conditions, v1alpha1.WorkloadClusterCondition{
+			Type: availableCondition, Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
+		})
+		require.NoError(t, client.Status().Update(t.Context(), latest))
+		return true, nil, apierrors.NewNotFound(managedClusterGVR.GroupResource(), key.cluster)
+	})
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	err := reconciler.updateSpokeProvisioning(t.Context(), hub, remote, registration, key.identity, "NonCompliant")
+	require.Error(t, err)
+	require.True(t, apierrors.IsConflict(err), "the stale Policy absence must conflict with the newer projection")
+
+	latest := getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Equal(t, "READY", latest.Status.MaaSSpokeStatus.ManagedCluster.State)
+	require.Equal(t, "Compliant", latest.Status.MaaSSpokeStatus.ManagedCluster.Provisioning)
+	require.Equal(t, int32(2), latest.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total)
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, client, "osac", key.registrationID, availableCondition).Status)
+}
+
+func TestPolicyRefreshQueuedAfterObservationDespiteLabelPatchFailure(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	registrationB := testMaaSSpokeRegistration("site-b-id", "identity-site-b")
+	remote := maasSearchRemote(managedCluster)
+	remote.PrependReactor("patch", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(managedClusterGVR.GroupResource(), key.cluster, errors.New("patch denied"))
+	})
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	policyQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[bool]())
+	defer policyQueue.ShutDown()
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	err := reconciler.processMaaSSpokeQueueKey(t.Context(), hub, remote, key.cluster, nil, nil, policyQueue)
+	require.ErrorContains(t, err, "patch denied")
+	require.Equal(t, 1, policyQueue.Len(),
+		"an identified observation should enqueue Policy refresh even when the label patch needs retry")
+}
+
+func TestPolicyRefreshQueuedAfterPinnedUnacceptedObservation(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
+		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "HubClusterAdminDenied"},
+	}, "status", "conditions"))
+	remote := maasSearchRemote(managedCluster)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	policyQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[bool]())
+	defer policyQueue.ShutDown()
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	require.NoError(t, reconciler.processMaaSSpokeQueueKey(t.Context(), hub, remote, key.cluster, nil, nil, policyQueue))
+	require.Equal(t, 1, policyQueue.Len(),
+		"a successfully recorded unaccepted observation for a pinned identity needs the current Policy value")
+}
+
+func TestMaaSGPUSearchStatusWritePreservesObservedGeneration(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Generation = 8
+	projected.Status.ObservedGeneration = 7
+	projected.Status.Conditions = []v1alpha1.WorkloadClusterCondition{{
+		Type: labelsReconciledCondition, Status: metav1.ConditionTrue, Reason: "LabelsApplied",
+	}}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	inventory := privatev1.MaasGPUInventory_builder{Total: 4}.Build()
+
+	require.NoError(t, reconciler.publishMaaSGPUInventory(t.Context(), maasSearchRemote(managedCluster), key, inventory,
+		getWorkloadClusterForTest(t, client, key.registrationID)))
+	updated := getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Equal(t, int64(7), updated.Status.ObservedGeneration)
+	require.Equal(t, int32(4), updated.Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total)
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, client, "osac", key.registrationID, labelsReconciledCondition).Status)
+}
+
+func TestMaaSGPUSearchFailurePreservesLastSuccessfulInventory(t *testing.T) {
+	watchCtx, cancel := context.WithCancel(t.Context())
+	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	remote := maasSearchRemote(managedCluster,
+		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
+	)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	search := &maaSGPUSearchStub{err: errors.New("Search unavailable")}
+	observedQueue := &observingMaaSSearchQueue{
+		TypedRateLimitingInterface: searchQueue,
+		done:                       make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 1), recordOnlyAfter: true,
+	}
+	workerDone := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		searchQueue.ShutDown()
+		select {
+		case <-workerDone:
+		case <-time.After(maasTestWatchdog(t)):
+			t.Error("Search worker did not stop during test cleanup")
+		}
+	})
+	go func() {
+		defer close(workerDone)
+		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
+			watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue,
+		)
+	}()
+	searchQueue.Add(key)
+	select {
+	case <-observedQueue.after:
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("Search failure did not complete and schedule its next refresh")
+	}
+	require.Equal(t, int32(2), getWorkloadClusterForTest(t, client, key.registrationID).
+		Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total,
+		"a failed refresh retains the last successful inventory")
+}
+
+func TestMaaSGPUSearchOwnershipReadFailurePreservesInventory(t *testing.T) {
+	watchCtx, cancel := context.WithCancel(t.Context())
+	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.GPUs = &v1alpha1.MaaSGPUInventory{Total: 2}
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	remote := maasSearchRemote(managedCluster,
+		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
+	)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	search := &maaSGPUSearchStub{}
+	observedQueue := &observingMaaSSearchQueue{
+		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1),
+		after: make(chan time.Duration, 1), recordOnlyAfter: true,
+	}
+	workerDone := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		searchQueue.ShutDown()
+		select {
+		case <-workerDone:
+		case <-time.After(maasTestWatchdog(t)):
+			t.Error("Search worker did not stop during test cleanup")
+		}
+	})
+	go func() {
+		defer close(workerDone)
+		(&MaaSWorkloadClusterReconciler{
+			Client: client, WorkloadClustersClient: &failFirstWorkloadClusterGet{WorkloadClustersClient: workloadClusters}, namespace: "osac",
+		}).runMaaSGPUSearchQueue(
+			watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue,
+		)
+	}()
+	searchQueue.Add(key)
+	select {
+	case <-observedQueue.after:
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("Search worker did not schedule its next refresh")
+	}
+	select {
+	case <-observedQueue.done:
+	case <-time.After(maasTestWatchdog(t)):
+		t.Fatal("Search worker did not finish the ownership read failure")
+	}
+	require.Empty(t, search.clusters, "Search must not run when the ownership check failed")
+	require.Equal(t, int32(2), getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.GPUs.Total,
+		"an ownership read failure does not establish that the Search source failed")
+}
+
+type failFirstWorkloadClusterGet struct {
+	privatev1.WorkloadClustersClient
+	calls atomic.Int32
+}
+
+func (c *failFirstWorkloadClusterGet) Get(
+	ctx context.Context, request *privatev1.WorkloadClustersGetRequest, options ...grpc.CallOption,
+) (*privatev1.WorkloadClustersGetResponse, error) {
+	if c.calls.Add(1) == 1 {
+		return nil, grpcstatus.Error(codes.Unavailable, "temporary registration read failure")
+	}
+	return c.WorkloadClustersClient.Get(ctx, request, options...)
+}
+
+func TestMaaSGPUSearchDoesNotPublishForObservedDeacceptance(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "NOT_ACCEPTED"
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	inventory := privatev1.MaasGPUInventory_builder{Total: 4}.Build()
+
+	require.NoError(t, reconciler.publishMaaSGPUInventory(t.Context(), maasSearchRemote(managedCluster), key, inventory,
+		getWorkloadClusterForTest(t, client, key.registrationID)))
+	require.Nil(t, getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.GPUs,
+		"an in-flight result must not repopulate inventory after deacceptance was observed")
+}
+
+func TestMaaSGPUSearchDoesNotPublishInventoryAfterLiveIdentityChanges(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
+	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	replacement := testIdentityManagedCluster("identity-b", nil)
+	replacement.SetName(key.cluster)
+	remote := maasSearchRemote(replacement)
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	inventory := privatev1.MaasGPUInventory_builder{Total: 4}.Build()
+
+	require.NoError(t, reconciler.publishMaaSGPUInventory(t.Context(), remote, key, inventory,
+		getWorkloadClusterForTest(t, client, key.registrationID)))
+	require.Nil(t, getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.GPUs,
+		"Search results for a previous ManagedCluster identity must not be published")
+}
+
+func TestMaaSGPUSearchDoesNotPublishInventoryAfterLiveDeacceptance(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	managedCluster := testIdentityManagedCluster(key.identity, nil)
+	managedCluster.SetName(key.cluster)
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
+		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "HubClusterAdminDenied"},
+	}, "status", "conditions"))
+	remote := maasSearchRemote(managedCluster)
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+	inventory := privatev1.MaasGPUInventory_builder{Total: 4}.Build()
+
+	require.NoError(t, reconciler.publishMaaSGPUInventory(t.Context(), remote, key, inventory,
+		getWorkloadClusterForTest(t, client, key.registrationID)))
+	require.Nil(t, getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.GPUs,
+		"the final remote read must reject inventory after ACM revokes acceptance")
+}
+
+func TestMaaSPolicyRefreshContinuesAfterOneSpokeFails(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "a-spoke", cluster: "site-a", identity: "identity-a"}
+	client, workloadClusters, managedClusterA := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	registrationB := testMaaSSpokeRegistration("b-spoke", "identity-b")
 	registrationB.GetMetadata().SetName("site-b")
 	registrationB.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: "source-hub"}.Build())
 	registrationB.GetSpec().SetClusterTypes([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE})
 	registrationB.GetSpec().GetMaasSpokeConfig().SetMaasHub(
 		privatev1.WorkloadClusterLocalReference_builder{Id: "hub"}.Build(),
 	)
+	registrationB.GetSpec().GetMaasSpokeConfig().GetManagedCluster().SetName("site-b")
 	workloadClusters.registrations[registrationB.GetId()] = registrationB
-
+	require.NoError(t, client.Create(t.Context(), testProjectedSpokeForRegistration(t, registrationB, "identity-b")))
+	managedClusterB := testIdentityManagedCluster("identity-b", nil)
+	managedClusterB.SetName("site-b")
 	policy := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
-		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace, "resourceVersion": "policy-rv"},
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
 		"status": map[string]any{"status": []any{
-			map[string]any{"clustername": "site-a", "compliant": "Compliant"},
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
 			map[string]any{"clustername": "site-b", "compliant": "NonCompliant"},
 		}},
 	}}
-	remote := maasSearchRemote(managedCluster)
-	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, policy, nil
-	})
+	remote := maasSearchRemote(managedClusterA, managedClusterB, policy)
 	hub := getWorkloadClusterForTest(t, client, "hub")
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	defer queue.ShutDown()
-	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-	provisioning := map[string]string{"site-a": "Compliant", "site-b": "Compliant"}
-	policyResourceID := ""
-	expiresAt := time.Time{}
-	identities := map[string]maasProvisioningIdentity{
-		"site-a": {identity: "identity-site-a"}, "site-b": {identity: "identity-site-b"},
-	}
-
-	err := reconciler.processMaaSSpokeQueueKey(
-		t.Context(), hub, remote, key.cluster, &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue, nil,
-	)
-
-	require.NoError(t, err)
-	require.Equal(t, "Compliant", provisioning["site-b"], "the spoke path does not synchronously wait for the Policy read")
-	require.Equal(t, 1, queue.Len(), "the spoke event schedules the independent Policy refresh")
-	queued, shutdown := queue.Get()
-	require.False(t, shutdown)
-	require.Equal(t, maasQueueKey{policyRefresh: true}, queued)
-	queue.Forget(queued)
-	queue.Done(queued)
-
-	snapshot, err := reconciler.refreshMaaSProvisioningSnapshot(
-		t.Context(), hub, remote, provisioning, policyResourceID, true,
-	)
-	require.NoError(t, err)
-	require.Equal(t, "policy-rv", snapshot.resourceID)
-	require.Equal(t, "NonCompliant", snapshot.provisioning["site-b"])
-	require.Equal(t, []string{"site-b"}, snapshot.spokes,
-		"the asynchronous refresh returns the other spoke whose Policy status changed")
-}
-
-func TestMaaSPolicyRefreshRunsOutsideTheCoreSpokeQueue(t *testing.T) {
-	watchCtx, cancel := context.WithCancel(t.Context())
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	key := maasGPUSearchKey{registrationID: "a-registration", cluster: "site-a", identity: "identity-a"}
-	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	otherManagedCluster := testIdentityManagedCluster("identity-b", map[string]any{
-		"ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
-	})
-	otherManagedCluster.SetName("site-b")
-	baseRemote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
-	}, managedCluster)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	requestCompleted := make(chan struct{})
-	remote := &blockingMaaSPolicyDynamicClient{
-		Interface: baseRemote, entered: entered, release: release, requestCompleted: requestCompleted,
-	}
-	coreWorkerDone := make(chan struct{})
-	policyRequestBlockedAtStatusWrite := atomic.Bool{}
 	reconciler := &MaaSWorkloadClusterReconciler{
-		Client: observeMaaSStatusWriteDuring(client, "b-registration", func() bool {
-			select {
-			case <-requestCompleted:
-				return false
-			default:
-				return true
-			}
-		}, func(obj clnt.Object) bool {
-			return maaSTestHasCondition(obj, managedClusterReconciledCondition, metav1.ConditionTrue)
-		}, &policyRequestBlockedAtStatusWrite),
+		Client:                 failProjectedWorkloadClusterGet{Client: client, name: key.registrationID},
 		WorkloadClustersClient: workloadClusters, namespace: "osac",
 	}
+
+	err := reconciler.refreshMaaSProvisioning(t.Context(), hub, remote)
+	require.ErrorContains(t, err, "injected projection read failure")
+	require.Empty(t, getWorkloadClusterForTest(t, client, key.registrationID).Status.MaaSSpokeStatus.ManagedCluster.Provisioning)
+	require.Equal(t, "NonCompliant", getWorkloadClusterForTest(t, client, registrationB.GetId()).
+		Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"one failed spoke must not prevent later Policy updates")
+}
+
+func TestMaaSPolicyRefreshMarksMissingManagedClusterForReturn(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "READY"
+	projected.Status.MaaSSpokeStatus.ManagedCluster.Provisioning = "Compliant"
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
+		"status": map[string]any{"status": []any{
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
+		}},
+	}}
 	hub := getWorkloadClusterForTest(t, client, "hub")
-	t.Cleanup(func() {
-		cancel()
-		close(release)
-		queue.ShutDown()
-		select {
-		case <-coreWorkerDone:
-		case <-time.After(maasTestWatchdog(t)):
-			t.Error("core worker did not stop during test cleanup")
-		}
-	})
-	go func() {
-		defer close(coreWorkerDone)
-		reconciler.runManagedClusterQueueWithSearch(hub, remote, nil, queue)
-	}()
-	queue.Add(maasQueueKey{
-		health: watchCtx, recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)},
-	})
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		if projectedMaaSTestConditionStatus(t, client, "osac", "hub", "Available") != "True" {
-			collect.Errorf("core worker has not recovered the Hub watch yet")
-		}
-	}, maasTestWatchdog(t), time.Millisecond, "core worker should recover the Hub before reconciling spokes")
-	select {
-	case <-entered:
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("background refresh did not start the blocked Policy request")
+	reconciler := &MaaSWorkloadClusterReconciler{
+		Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac",
 	}
 
-	_, err := baseRemote.Resource(managedClusterGVR).Create(t.Context(), otherManagedCluster, metav1.CreateOptions{})
+	remote := maasSearchRemote(policy)
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, remote),
+		"an absent ManagedCluster must not make unrelated Hub Policy work retry")
+	missing := getWorkloadClusterForTest(t, client, key.registrationID)
+	require.Empty(t, missing.Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"the absent ManagedCluster clears stale projected provisioning state")
+	require.Equal(t, managedClusterNotFoundReason,
+		projectedMaaSTestCondition(t, client, "osac", key.registrationID, availableCondition).Reason,
+		"the missing read leaves a condition that requests a Policy refresh when the spoke returns")
+
+	managedCluster := testIdentityManagedCluster(key.identity, nil)
+	managedCluster.SetName(key.cluster)
+	_, err := remote.Resource(managedClusterGVR).Create(t.Context(), managedCluster, metav1.CreateOptions{})
 	require.NoError(t, err)
-	otherRegistration := testMaaSSpokeRegistration("b-registration", "identity-b")
-	otherRegistration.GetMetadata().SetName("site-b")
-	otherRegistration.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: "source-hub"}.Build())
-	otherRegistration.GetSpec().SetClusterTypes([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE})
-	otherRegistration.GetSpec().GetMaasSpokeConfig().SetMaasHub(
+	policyQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[bool]())
+	defer policyQueue.ShutDown()
+	require.NoError(t, reconciler.processMaaSSpokeQueueKey(t.Context(), hub, remote, key.cluster, nil, nil, policyQueue))
+	require.Equal(t, 1, policyQueue.Len(),
+		"the core observation queues Policy refresh when the accepted pinned identity returns")
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, remote))
+	require.Equal(t, "NonCompliant", getWorkloadClusterForTest(t, client, key.registrationID).
+		Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"the returning spoke receives the latest Policy value")
+}
+
+func TestMaaSPolicyRefreshSkipsReplacedManagedClusterIdentity(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
+	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	registration := workloadClusters.registrations[key.registrationID]
+	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetProvisioning("Compliant")
+	projected := getWorkloadClusterForTest(t, client, key.registrationID)
+	projected.Status.MaaSSpokeStatus.ManagedCluster.Provisioning = "Compliant"
+	require.NoError(t, client.Status().Update(t.Context(), projected))
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, []any{
+		map[string]any{"name": managedClusterIdentityClaim, "value": "identity-b"},
+	}, "status", "clusterClaims"))
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
+		"status": map[string]any{"status": []any{
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
+		}},
+	}}
+	remote := maasSearchRemote(managedCluster, policy)
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, remote))
+	require.Equal(t, "Compliant", getWorkloadClusterForTest(t, client, key.registrationID).
+		Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"name-keyed Policy data must not be attached to a replacement identity")
+}
+
+func TestMaaSPolicyRefreshDoesNotApplySnapshotToNewRegistration(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "a-spoke", cluster: "site-a", identity: "identity-a"}
+	client, workloadClusters, managedClusterA := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
+	registrationB := testMaaSSpokeRegistration("b-spoke", "identity-b")
+	registrationB.GetMetadata().SetName("site-b")
+	registrationB.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: "source-hub"}.Build())
+	registrationB.GetSpec().SetClusterTypes([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE})
+	registrationB.GetSpec().GetMaasSpokeConfig().SetMaasHub(
 		privatev1.WorkloadClusterLocalReference_builder{Id: "hub"}.Build(),
 	)
-	otherRegistration.GetSpec().GetMaasSpokeConfig().GetManagedCluster().SetName("site-b")
-	require.NoError(t, client.Create(t.Context(), testProjectedSpokeForRegistration(t, otherRegistration, "identity-b")))
-	workloadClusters.mu.Lock()
-	workloadClusters.registrations[otherRegistration.GetId()] = otherRegistration
-	workloadClusters.mu.Unlock()
-	queue.Add(maasQueueKey{spoke: "site-b"})
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		if projectedMaaSTestConditionStatus(t, client, "osac", otherRegistration.GetId(), managedClusterReconciledCondition) != "True" {
-			collect.Errorf("the second spoke has not reconciled while the Policy request remains blocked")
-		}
-	}, maasTestWatchdog(t), time.Millisecond, "the core worker should reconcile spokes independently of the Policy API")
-	require.True(t, policyRequestBlockedAtStatusWrite.Load(),
-		"the Policy request should still be blocked when the second spoke status is written")
+	registrationB.GetSpec().GetMaasSpokeConfig().GetManagedCluster().SetName("site-b")
+	projectedB := testProjectedSpokeForRegistration(t, registrationB, "identity-b")
+	managedClusterB := testIdentityManagedCluster("identity-b", nil)
+	managedClusterB.SetName("site-b")
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace},
+		"status": map[string]any{"status": []any{
+			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
+			map[string]any{"clustername": "site-b", "compliant": "NonCompliant"},
+		}},
+	}}
+	remote := maasSearchRemote(managedClusterA, managedClusterB, policy)
+	var projectionErr error
+	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
+		workloadClusters.mu.Lock()
+		workloadClusters.registrations[registrationB.GetId()] = proto.Clone(registrationB).(*privatev1.WorkloadCluster)
+		workloadClusters.mu.Unlock()
+		projectionErr = client.Create(t.Context(), projectedB)
+		return false, nil, nil
+	})
+	hub := getWorkloadClusterForTest(t, client, "hub")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	require.NoError(t, reconciler.refreshMaaSProvisioning(t.Context(), hub, remote))
+	require.NoError(t, projectionErr)
+	require.Empty(t, getWorkloadClusterForTest(t, client, registrationB.GetId()).Status.MaaSSpokeStatus.ManagedCluster.Provisioning,
+		"a registration created after the refresh snapshot must wait for the next Policy observation")
 }
 
-type blockingMaaSPolicyDynamicClient struct {
-	dynamic.Interface
-	entered          chan struct{}
-	release          chan struct{}
-	requestCompleted chan struct{}
-	enteredOnce      sync.Once
-	completedOnce    sync.Once
+type failProjectedWorkloadClusterGet struct {
+	clnt.Client
+	name string
 }
 
-func (c *blockingMaaSPolicyDynamicClient) Resource(resource schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
-	base := c.Interface.Resource(resource)
-	if resource != maasPolicyGVR {
-		return base
+func (c failProjectedWorkloadClusterGet) Get(
+	ctx context.Context, key clnt.ObjectKey, object clnt.Object, options ...clnt.GetOption,
+) error {
+	if key.Name == c.name {
+		return errors.New("injected projection read failure")
 	}
-	return &blockingMaaSPolicyNamespaceable{NamespaceableResourceInterface: base, client: c}
+	return c.Client.Get(ctx, key, object, options...)
 }
 
-type blockingMaaSPolicyNamespaceable struct {
-	dynamic.NamespaceableResourceInterface
-	client *blockingMaaSPolicyDynamicClient
-}
-
-func (r *blockingMaaSPolicyNamespaceable) Namespace(namespace string) dynamic.ResourceInterface {
-	return &blockingMaaSPolicyResource{ResourceInterface: r.NamespaceableResourceInterface.Namespace(namespace), client: r.client}
-}
-
-type blockingMaaSPolicyResource struct {
-	dynamic.ResourceInterface
-	client *blockingMaaSPolicyDynamicClient
-}
-
-func (r *blockingMaaSPolicyResource) Get(ctx context.Context, name string, options metav1.GetOptions, subresources ...string) (*unstructured.Unstructured, error) {
-	r.client.enteredOnce.Do(func() { close(r.client.entered) })
-	defer r.client.completedOnce.Do(func() { close(r.client.requestCompleted) })
-	select {
-	case <-r.client.release:
-		return nil, apierrors.NewServiceUnavailable("test Policy read released")
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+func assertMaaSPolicyRefreshQueued(t *testing.T, queue workqueue.TypedRateLimitingInterface[bool]) {
+	t.Helper()
+	require.Eventually(t, func() bool { return queue.Len() > 0 }, maasTestWatchdog(t), time.Millisecond,
+		"a Policy add or update should enqueue a provisioning refresh")
+	key, shutdown := queue.Get()
+	require.False(t, shutdown)
+	require.True(t, key)
+	queue.Forget(key)
+	queue.Done(key)
 }
 
 func observeMaaSStatusWriteDuring(
@@ -2596,19 +3053,6 @@ func (w observingMaaSStatusWriter) Update(
 	return w.SubResourceWriter.Update(ctx, obj, options...)
 }
 
-func maaSTestHasCondition(obj clnt.Object, conditionType string, wantStatus metav1.ConditionStatus) bool {
-	workloadCluster, ok := obj.(*v1alpha1.WorkloadCluster)
-	if !ok {
-		return false
-	}
-	for _, condition := range workloadCluster.Status.Conditions {
-		if condition.Type == conditionType && condition.Status == wantStatus {
-			return true
-		}
-	}
-	return false
-}
-
 func maaSTestWorkloadClusterOffline(obj clnt.Object) bool {
 	workloadCluster, ok := obj.(*v1alpha1.WorkloadCluster)
 	return ok && workloadCluster.Status.MaaSSpokeStatus != nil &&
@@ -2616,245 +3060,13 @@ func maaSTestWorkloadClusterOffline(obj clnt.Object) bool {
 		workloadCluster.Status.MaaSSpokeStatus.ManagedCluster.State == "OFFLINE"
 }
 
-func TestMaaSProvisioningSnapshotCannotCrossWatchAndPreservesDeletionInvalidation(t *testing.T) {
-	oldWatch, cancelOldWatch := context.WithCancel(t.Context())
-	defer cancelOldWatch()
-	newWatch, cancelNewWatch := context.WithCancel(t.Context())
-	defer cancelNewWatch()
+func TestSafeMaaSErrorForLogPreservesOnlyKnownKubernetesReasons(t *testing.T) {
+	known := &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden}}
+	unknown := &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReason("https://hub-api.internal:6443")}}
 
-	snapshot := &maasProvisioningSnapshot{
-		lifetime: oldWatch, provisioning: map[string]string{"site-a": "Compliant"},
-		resourceID: "policy-rv-1", expiresAt: time.Now().Add(time.Minute), retry: true,
-	}
-	require.False(t, snapshot.currentFor(newWatch), "a refresh started by an old watch cannot be applied after recovery")
-	require.True(t, snapshot.currentFor(oldWatch))
-	cancelOldWatch()
-	require.False(t, snapshot.currentFor(oldWatch), "a canceled watch cannot publish a late snapshot")
-
-	current := map[string]string{"site-a": "Compliant", "site-b": "NonCompliant"}
-	delete(current, "site-a") // a confirmed NotFound while the failed refresh was running
-	updated, resourceID, expiresAt := applyMaaSProvisioningSnapshot(snapshot, current, "policy-rv-0")
-	require.NotContains(t, updated, "site-a", "the failed refresh must not restore a deleted cluster's cached status")
-	require.Equal(t, "NonCompliant", updated["site-b"], "a failed read preserves other live cache entries")
-	require.Equal(t, "policy-rv-0", resourceID)
-	require.Equal(t, snapshot.expiresAt, expiresAt)
-}
-
-func TestPolicySnapshotKeepsVersionWhenRegistrationListFails(t *testing.T) {
-	listErr := errors.New("registration list unavailable")
-	workloadClusters := &maasTestWorkloadClustersClient{
-		registrations: map[string]*privatev1.WorkloadCluster{}, listErr: listErr,
-	}
-	policy := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
-		"metadata": map[string]any{"name": maasReadyPolicyName, "namespace": maasReadyPolicyNamespace, "resourceVersion": "new-policy-rv"},
-		"status": map[string]any{"status": []any{
-			map[string]any{"clustername": "site-a", "compliant": "NonCompliant"},
-		}},
-	}}
-	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), policy)
-	reconciler := &MaaSWorkloadClusterReconciler{WorkloadClustersClient: workloadClusters}
-	previous := map[string]string{"site-a": "Compliant"}
-
-	snapshot, err := reconciler.refreshMaaSProvisioningSnapshot(
-		t.Context(), testObservationHub(), remote, previous, "old-policy-rv", false,
-	)
-
-	require.ErrorIs(t, err, listErr)
-	require.Nil(t, snapshot, "a partial Policy and registration snapshot must not reach the core worker")
-	require.Equal(t, map[string]string{"site-a": "Compliant"}, previous,
-		"a failed registration scan must leave the core worker's current Policy data untouched")
-}
-
-func TestRefreshMaaSProvisioningTimeoutKeepsSnapshotAndRequestsRetry(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		remote, err := dynamic.NewForConfigAndClient(&rest.Config{Host: "https://maas.test"},
-			restfake.CreateHTTPClient(func(request *http.Request) (*http.Response, error) {
-				<-request.Context().Done()
-				return nil, request.Context().Err()
-			}))
-		require.NoError(t, err)
-		snapshot := map[string]string{"site-a": "Compliant"}
-		reconciler := &MaaSWorkloadClusterReconciler{}
-
-		updated, _, expiresAt, retry := reconciler.refreshMaaSProvisioning(
-			t.Context(), &v1alpha1.WorkloadCluster{}, remote, snapshot, "policy-rv-1", time.Time{},
-		)
-
-		require.True(t, retry)
-		require.Equal(t, snapshot, updated, "a failed optional read must retain the last provisioning values")
-		require.InDelta(t, maasProvisioningRetryDelay, time.Until(expiresAt), float64(time.Millisecond))
-	})
-}
-
-func TestMaaSProvisioningLogDoesNotExposeHubAPIHost(t *testing.T) {
-	var logs bytes.Buffer
-	previousLogger := logf.Log
-	logger := zap.New(zapcore.NewCore(
-		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&logs), zapcore.ErrorLevel,
-	))
-	logf.SetLogger(zapr.NewLogger(logger))
-	t.Cleanup(func() {
-		logf.SetLogger(previousLogger)
-		_ = logger.Sync()
-	})
-
-	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	remote.PrependReactor("get", "policies", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, fmt.Errorf("Get https://hub-api.internal:6443/apis/policy.open-cluster-management.io/v1: connection refused")
-	})
-	reconciler := &MaaSWorkloadClusterReconciler{}
-
-	_, _, _, retry := reconciler.refreshMaaSProvisioning(
-		t.Context(), &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub"}}, remote, nil, "", time.Time{},
-	)
-
-	require.True(t, retry)
-	require.NotContains(t, logs.String(), "hub-api.internal")
-	require.Contains(t, logs.String(), "remote request failed")
-}
-
-func TestManagedClusterProvisioningUsesNameKeyedPolicyAcrossIdentityChange(t *testing.T) {
-	provisioning := map[string]string{"site-a": "Compliant"}
-	identities := map[string]maasProvisioningIdentity{"site-a": {identity: "identity-a"}}
-
-	status, changed := managedClusterProvisioningForIdentity("site-a", "identity-b", provisioning, identities, "policy-rv-1")
-
-	require.True(t, changed)
-	require.Empty(t, status, "a replacement identity must not inherit the previous Policy result")
-	require.NotContains(t, provisioning, "site-a")
-	require.Equal(t, "identity-b", identities["site-a"].identity)
-
-	provisioning["site-a"] = "Compliant" // A fresh Policy read still maps by ManagedCluster name.
-	status, changed = managedClusterProvisioningForIdentity("site-a", "identity-b", provisioning, identities, "policy-rv-1")
-	require.False(t, changed)
-	require.Equal(t, "Compliant", status, "a fresh Policy row is still exposed by name")
-
-	status, changed = managedClusterProvisioningForIdentity("site-a", "identity-a", provisioning, identities, "policy-rv-2")
-	require.True(t, changed)
-	require.Empty(t, status, "a second identity replacement must invalidate the refreshed Policy result")
-	require.NotContains(t, provisioning, "site-a")
-}
-
-func TestMaaSManagedClusterNotFoundClearsProvisioningCache(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
-	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	hub := getWorkloadClusterForTest(t, client, "hub")
-	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
-	})
-	provisioning := map[string]string{"site-a": "Compliant"}
-	identities := map[string]maasProvisioningIdentity{"site-a": {identity: "identity-a"}}
-	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	defer queue.ShutDown()
-	var invalidationRevision atomic.Uint64
-	policyResourceID := ""
-	expiresAt := time.Now().Add(time.Hour)
-
-	err := reconciler.processMaaSSpokeQueueKey(
-		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
-		&invalidationRevision,
-	)
-	require.NoError(t, err)
-	require.NotContains(t, provisioning, "site-a")
-	require.EqualValues(t, 1, invalidationRevision.Load(), "a confirmed NotFound invalidates an existing Policy row")
-	snapshot := &maasProvisioningSnapshot{invalidationRevision: 0}
-	require.True(t, snapshot.currentForInvalidations(0))
-	require.False(t, snapshot.currentForInvalidations(invalidationRevision.Load()),
-		"a snapshot started before the invalidation cannot be applied")
-	require.NoError(t, reconciler.processMaaSSpokeQueueKey(
-		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
-		&invalidationRevision,
-	))
-	require.EqualValues(t, 2, invalidationRevision.Load(), "each confirmed NotFound invalidates snapshots that may be in flight")
-	require.Equal(t, maasProvisioningIdentity{identity: "identity-a"}, identities["site-a"])
-}
-
-func TestMaaSManagedClusterNotFoundInvalidatesSnapshotWithoutCachedPolicyRow(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
-	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	hub := getWorkloadClusterForTest(t, client, "hub")
-	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
-	})
-	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	defer queue.ShutDown()
-	provisioning := map[string]string{}
-	identities := map[string]maasProvisioningIdentity{}
-	policyResourceID := ""
-	expiresAt := time.Now().Add(time.Hour)
-	var invalidationRevision atomic.Uint64
-
-	err := reconciler.processMaaSSpokeQueueKey(
-		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
-		&invalidationRevision,
-	)
-
-	require.NoError(t, err)
-	require.Empty(t, provisioning)
-	require.EqualValues(t, 1, invalidationRevision.Load(),
-		"a confirmed absence invalidates an older Policy snapshot even when no row was cached")
-}
-
-func TestMaaSIdentityChangeInvalidatesInFlightPolicySnapshot(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-b"}
-	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	hub := getWorkloadClusterForTest(t, client, "hub")
-	remote := maasSearchRemote(managedCluster)
-	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	defer queue.ShutDown()
-	provisioning := map[string]string{"site-a": "Compliant"}
-	identities := map[string]maasProvisioningIdentity{"site-a": {identity: "identity-a"}}
-	policyResourceID := "policy-rv-1"
-	expiresAt := time.Now().Add(time.Hour)
-	var invalidationRevision atomic.Uint64
-	staleSnapshot := &maasProvisioningSnapshot{invalidationRevision: invalidationRevision.Load()}
-
-	err := reconciler.processMaaSSpokeQueueKey(
-		t.Context(), hub, remote, "site-a", &provisioning, &policyResourceID, &expiresAt, identities, nil, nil, queue,
-		&invalidationRevision,
-	)
-
-	require.NoError(t, err)
-	require.EqualValues(t, 1, invalidationRevision.Load(), "observing a replacement identity invalidates older Policy snapshots")
-	require.False(t, staleSnapshot.currentForInvalidations(invalidationRevision.Load()),
-		"a Policy snapshot started before the identity replacement must not be applied afterward")
-	require.NotContains(t, provisioning, "site-a", "the replacement must not inherit the previous identity's Policy result")
-}
-
-func TestMaaSManagedClusterNotFoundClearsObservationAndKeepsIdentity(t *testing.T) {
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity-a"}
-	client, workloadClusters, _ := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	spoke := getWorkloadClusterForTest(t, client, key.registrationID)
-	spoke.Generation = 2
-	spoke.Status = v1alpha1.WorkloadClusterStatus{
-		MaaSSpokeStatus: &v1alpha1.MaaSSpokeStatus{ManagedCluster: &v1alpha1.MaaSManagedClusterStatus{
-			Identity: "identity-a", State: "READY", Capacity: map[string]string{"cpu": "8"},
-			GPUs: &v1alpha1.MaaSGPUInventory{Total: 4},
-		}},
-	}
-	require.NoError(t, client.Update(t.Context(), spoke))
-	require.NoError(t, client.Status().Update(t.Context(), spoke))
-	hub := getWorkloadClusterForTest(t, client, "hub")
-	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
-	})
-	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
-
-	_, _, err := reconciler.reconcileSpokeWithSearch(t.Context(), hub, remote, "site-a", nil, "",
-		map[string]maasProvisioningIdentity{"site-a": {identity: "identity-a"}}, nil)
-	require.NoError(t, err)
-
-	stored := getWorkloadClusterForTest(t, client, key.registrationID)
-	observed := stored.Status.MaaSSpokeStatus.ManagedCluster
-	require.Equal(t, "identity-a", observed.Identity, "the identity pin survives confirmed absence")
-	require.Empty(t, observed.State)
-	require.Nil(t, observed.Capacity)
-	require.Nil(t, observed.GPUs)
-	require.Equal(t, int64(2), stored.Status.ObservedGeneration)
+	require.Equal(t, "Forbidden", safeMaaSErrorForLog(known).Error())
+	require.Equal(t, "remote request failed", safeMaaSErrorForLog(unknown).Error())
+	require.NotContains(t, safeMaaSErrorForLog(unknown).Error(), "hub-api.internal")
 }
 
 func TestMaaSGPUSearchWorkerDoesNotBlockSpokeQueueAndRequeuesAfterRefresh(t *testing.T) {
@@ -2893,6 +3105,7 @@ func TestMaaSGPUSearchWorkerDoesNotBlockSpokeQueueAndRequeuesAfterRefresh(t *tes
 		entered: entered,
 		release: release,
 	}
+	searchQueue.Add(searchKey)
 	coreWorkerDone := make(chan struct{})
 	searchWorkerDone := make(chan struct{})
 	searchBlockedAtStatusWrite := atomic.Bool{}
@@ -2924,10 +3137,10 @@ func TestMaaSGPUSearchWorkerDoesNotBlockSpokeQueueAndRequeuesAfterRefresh(t *tes
 		}
 		go func() {
 			defer close(searchWorkerDone)
-			reconciler.runMaaSGPUSearchQueue(watchCtx, "hub", hub.UID, remote, searchEndpoint, search, searchQueue, spokeQueue)
+			reconciler.runMaaSGPUSearchQueue(watchCtx, "hub", hub.UID, remote, searchEndpoint, search, searchQueue)
 		}()
 		reconciler.runManagedClusterQueueWithSearch(
-			hub, remote, search, spokeQueue, searchQueue,
+			hub, remote, search, spokeQueue, searchQueue, nil,
 		)
 	}()
 	spokeQueue.Add(maasQueueKey{
@@ -3014,103 +3227,28 @@ func TestMaaSGPUSearchWorkerDoesNotBlockSpokeQueueAndRequeuesAfterRefresh(t *tes
 			collect.Errorf("refreshed GPU inventory has not been published yet")
 		}
 	}, maasTestWatchdog(t), time.Millisecond, "refreshed inventory must trigger a core reconciliation")
-	cluster, identity := search.lastQuery()
+	cluster := search.lastQuery()
 	require.Equal(t, "slow-search", cluster)
-	require.Equal(t, "identity", identity)
 }
 
-func TestMaaSGPUSearchFailureDoesNotBypassBackoffWithSpokeReconcile(t *testing.T) {
+func TestMaaSGPUSearchFailureSchedulesNextPeriodicRefresh(t *testing.T) {
 	watchCtx, cancel := context.WithCancel(t.Context())
 	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
 	remote := maasSearchRemote(managedCluster,
 		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
 	)
 	hub := getWorkloadClusterForTest(t, client, "hub")
-	search := &retryingMaaSGPUSearch{secondAttempt: make(chan struct{})}
-	var fakeNow atomic.Int64
-	start := time.Now()
-	fakeNow.Store(start.UnixNano())
+	search := &maaSGPUSearchStub{err: errors.New("Search unavailable")}
 	observedQueue := &observingMaaSSearchQueue{
 		TypedRateLimitingInterface: searchQueue,
-		done:                       make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 4), recordOnlyAfter: true,
+		done:                       make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 1), recordOnlyAfter: true,
 	}
 	workerDone := make(chan struct{})
 	t.Cleanup(func() {
 		cancel()
 		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
-		select {
-		case <-workerDone:
-		case <-time.After(maasTestWatchdog(t)):
-			t.Error("Search worker did not stop during test cleanup")
-		}
-	})
-	go func() {
-		defer close(workerDone)
-		(&MaaSWorkloadClusterReconciler{
-			Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac",
-			now: func() time.Time { return time.Unix(0, fakeNow.Load()) },
-		}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue, spokeQueue,
-		)
-	}()
-	searchQueue.Add(key)
-	select {
-	case delay := <-observedQueue.after:
-		searchQueue.Add(key)
-		select {
-		case duplicateDelay := <-observedQueue.after:
-			require.Equal(t, delay, duplicateDelay, "duplicate work must preserve the original retry deadline")
-		case <-time.After(maasTestWatchdog(t)):
-			t.Fatal("duplicate Search key was not deferred during the retry backoff")
-		}
-		select {
-		case <-search.secondAttempt:
-			t.Fatal("Search retry started before the backoff deadline")
-		default:
-		}
-		require.Zero(t, spokeQueue.Len(), "a failed Search request must not queue a spoke reconcile before backoff")
-		fakeNow.Store(start.Add(delay).UnixNano())
-		searchQueue.Add(key)
-		select {
-		case <-search.secondAttempt:
-		case <-time.After(maasTestWatchdog(t)):
-			t.Fatal("Search retry did not start after the backoff deadline")
-		}
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("first Search failure did not schedule a retry delay")
-	}
-	require.Zero(t, spokeQueue.Len(), "a failed Search request must not queue a spoke reconcile before backoff")
-}
-
-func TestMaaSGPUSearchFailureReconcilesSpokeWhenInventoryExpires(t *testing.T) {
-	watchCtx, cancel := context.WithCancel(t.Context())
-	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
-	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	remote := maasSearchRemote(managedCluster,
-		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
-	)
-	hub := getWorkloadClusterForTest(t, client, "hub")
-	search := &maaSGPUSearchStub{
-		err: errors.New("Search unavailable"), staleAfter: 30 * time.Minute, hasStale: true,
-	}
-	observedQueue := &observingMaaSSearchQueue{
-		TypedRateLimitingInterface: searchQueue,
-		done:                       make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 2), recordOnlyAfter: true,
-	}
-	observedSpokeQueue := &observingMaaSSpokeQueue{
-		TypedRateLimitingInterface: spokeQueue, after: make(chan scheduledMaaSSpoke, 1), recordOnlyAfter: true,
-	}
-	workerDone := make(chan struct{})
-	t.Cleanup(func() {
-		cancel()
-		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
 		select {
 		case <-workerDone:
 		case <-time.After(maasTestWatchdog(t)):
@@ -3120,34 +3258,22 @@ func TestMaaSGPUSearchFailureReconcilesSpokeWhenInventoryExpires(t *testing.T) {
 	go func() {
 		defer close(workerDone)
 		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue, observedSpokeQueue,
+			watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue,
 		)
 	}()
 	searchQueue.Add(key)
 	select {
-	case <-observedQueue.done:
+	case delay := <-observedQueue.after:
+		require.Equal(t, maasGPURefreshInterval, delay)
 	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search worker did not finish the failed refresh")
+		t.Fatal("Search failure did not schedule the next periodic refresh")
 	}
-	select {
-	case scheduled := <-observedSpokeQueue.after:
-		require.Equal(t, maasQueueKey{spoke: "site-a"}, scheduled.key)
-		require.Equal(t, search.staleAfter, scheduled.delay, "reconciliation is scheduled at the old answer's stale deadline")
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("failed Search refresh did not schedule reconciliation at inventory expiry")
-	}
-	require.Zero(t, spokeQueue.Len(), "the delayed reconcile is not ready before its deadline")
-	spokeQueue.Add(maasQueueKey{spoke: "site-a"}) // Release the recorded deadline deterministically.
-	queued, shutdown := spokeQueue.Get()
-	require.False(t, shutdown)
-	require.Equal(t, maasQueueKey{spoke: "site-a"}, queued)
-	spokeQueue.Done(queued)
+	require.Equal(t, []string{"site-a"}, search.clusters)
 }
 
 func TestMaaSGPUSearchWorkerUsesRegistrationNameWhenManagedClusterNameIsUnset(t *testing.T) {
 	watchCtx, cancel := context.WithCancel(t.Context())
 	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	key := maasGPUSearchKey{registrationID: "spoke-id", cluster: "site-a", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "")
 	remote := maasSearchRemote(managedCluster,
@@ -3159,7 +3285,6 @@ func TestMaaSGPUSearchWorkerUsesRegistrationNameWhenManagedClusterNameIsUnset(t 
 	t.Cleanup(func() {
 		cancel()
 		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
 		select {
 		case <-workerDone:
 		case <-time.After(maasTestWatchdog(t)):
@@ -3171,7 +3296,7 @@ func TestMaaSGPUSearchWorkerUsesRegistrationNameWhenManagedClusterNameIsUnset(t 
 		(&MaaSWorkloadClusterReconciler{
 			Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac",
 		}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, searchQueue, spokeQueue,
+			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, searchQueue,
 		)
 	}()
 	searchQueue.Add(key)
@@ -3187,31 +3312,15 @@ type observingMaaSSearchQueue struct {
 	workqueue.TypedRateLimitingInterface[maasGPUSearchKey]
 	done            chan maasGPUSearchKey
 	after           chan time.Duration
+	onAddAfter      func(maasGPUSearchKey, time.Duration)
 	recordOnlyAfter bool
 	doneOnce        sync.Once
 }
 
-type observingMaaSSpokeQueue struct {
-	workqueue.TypedRateLimitingInterface[maasQueueKey]
-	after           chan scheduledMaaSSpoke
-	recordOnlyAfter bool
-}
-
-type scheduledMaaSSpoke struct {
-	key   maasQueueKey
-	delay time.Duration
-}
-
-func (q *observingMaaSSpokeQueue) AddAfter(key maasQueueKey, delay time.Duration) {
-	if q.after != nil {
-		q.after <- scheduledMaaSSpoke{key: key, delay: delay}
-	}
-	if !q.recordOnlyAfter {
-		q.TypedRateLimitingInterface.AddAfter(key, delay)
-	}
-}
-
 func (q *observingMaaSSearchQueue) AddAfter(key maasGPUSearchKey, delay time.Duration) {
+	if q.onAddAfter != nil {
+		q.onAddAfter(key, delay)
+	}
 	if q.after != nil {
 		q.after <- delay
 	}
@@ -3228,7 +3337,6 @@ func (q *observingMaaSSearchQueue) Done(key maasGPUSearchKey) {
 func TestMaaSGPUSearchWorkerDropsRetryAfterSpokeProjectionIsRemoved(t *testing.T) {
 	watchCtx, cancel := context.WithCancel(t.Context())
 	searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	key := maasGPUSearchKey{registrationID: "search-registration", cluster: "slow-search", identity: "identity"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "slow-search", "slow-search")
 	remote := maasSearchRemote(managedCluster,
@@ -3248,7 +3356,6 @@ func TestMaaSGPUSearchWorkerDropsRetryAfterSpokeProjectionIsRemoved(t *testing.T
 	t.Cleanup(func() {
 		cancel()
 		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
 		select {
 		case <-workerDone:
 		case <-time.After(maasTestWatchdog(t)):
@@ -3258,7 +3365,7 @@ func TestMaaSGPUSearchWorkerDropsRetryAfterSpokeProjectionIsRemoved(t *testing.T
 	go func() {
 		defer close(workerDone)
 		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue, spokeQueue,
+			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search, observedQueue,
 		)
 	}()
 	searchQueue.Add(key)
@@ -3273,71 +3380,25 @@ func TestMaaSGPUSearchWorkerDropsRetryAfterSpokeProjectionIsRemoved(t *testing.T
 	assertNoMaaSSearchRetry(t, observedQueue)
 }
 
-type failSecondWorkloadClusterGet struct {
-	privatev1.WorkloadClustersClient
-	calls atomic.Int32
-}
-
-func (c *failSecondWorkloadClusterGet) Get(
-	ctx context.Context, request *privatev1.WorkloadClustersGetRequest, options ...grpc.CallOption,
-) (*privatev1.WorkloadClustersGetResponse, error) {
-	if c.calls.Add(1) == 2 {
-		return nil, grpcstatus.Error(codes.Unavailable, "temporary Fulfillment failure")
-	}
-	return c.WorkloadClustersClient.Get(ctx, request, options...)
-}
-
-func TestMaaSGPUSearchOwnershipCheckFailureUsesBackoff(t *testing.T) {
-	watchCtx, cancel := context.WithCancel(t.Context())
-	searchQueue := workqueue.NewTypedRateLimitingQueue(
-		workqueue.NewTypedItemExponentialFailureRateLimiter[maasGPUSearchKey](time.Hour, time.Hour),
-	)
-	spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
-	key := maasGPUSearchKey{registrationID: "spoke-registration", cluster: "site-a", identity: "identity"}
+func TestMaaSGPUSearchRequiresCurrentHubAcceptance(t *testing.T) {
+	key := maasGPUSearchKey{registrationID: "registration", cluster: "site-a", identity: "identity-a"}
 	client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "site-a", "site-a")
-	remote := maasSearchRemote(managedCluster,
-		maasSearchRoute(maasSearchServiceName, maasSearchServiceName, "search.example"),
-	)
-	search := &maaSGPUSearchStub{result: privatev1.MaasGPUInventory_builder{Total: 1}.Build()}
-	observedQueue := &observingMaaSSearchQueue{
-		TypedRateLimitingInterface: searchQueue, done: make(chan maasGPUSearchKey, 1), after: make(chan time.Duration, 1),
-		recordOnlyAfter: true,
-	}
-	workerDone := make(chan struct{})
-	t.Cleanup(func() {
-		cancel()
-		searchQueue.ShutDown()
-		spokeQueue.ShutDown()
-		select {
-		case <-workerDone:
-		case <-time.After(maasTestWatchdog(t)):
-			t.Error("Search worker did not stop during test cleanup")
-		}
-	})
-	go func() {
-		defer close(workerDone)
-		(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: &failSecondWorkloadClusterGet{
-			WorkloadClustersClient: workloadClusters,
-		}, namespace: "osac"}).runMaaSGPUSearchQueue(
-			watchCtx, "hub", types.UID("hub-uid"), remote, "https://search.example/searchapi/graphql", search,
-			observedQueue, spokeQueue,
-		)
-	}()
-	searchQueue.Add(key)
-	select {
-	case <-observedQueue.done:
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("Search worker did not finish the failed ownership check")
-	}
-	select {
-	case delay := <-observedQueue.after:
-		require.Equal(t, maasProvisioningRetryDelay, delay, "a failed ownership check uses the configured retry delay")
-	case <-time.After(maasTestWatchdog(t)):
-		t.Fatal("a failed ownership check did not schedule its delayed retry")
-	}
-	require.Zero(t, searchQueue.NumRequeues(key), "AddAfter does not increment the rate-limiter retry count")
-	require.Zero(t, spokeQueue.Len(), "a failed ownership check must not immediately restart spoke reconciliation")
-	require.Nil(t, search.inventory, "an unverified Search result must not enter the cache")
+	remote := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), managedCluster)
+	reconciler := &MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}
+
+	current, err := reconciler.maasGPUSearchKeyCurrent(t.Context(), "hub", "hub-uid", remote, key)
+	require.NoError(t, err)
+	require.True(t, current, "an accepted spoke with the pinned identity may refresh Search")
+
+	require.NoError(t, unstructured.SetNestedField(managedCluster.Object, []any{
+		map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "HubClusterAdminDenied"},
+	}, "status", "conditions"))
+	updated, err := remote.Resource(managedClusterGVR).Update(t.Context(), managedCluster, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	current, err = reconciler.maasGPUSearchKeyCurrent(t.Context(), "hub", "hub-uid", remote, key)
+	require.NoError(t, err)
+	require.False(t, current, "a deaccepted spoke must not run, publish, or retry queued Search work")
+	require.NotNil(t, updated)
 }
 
 func TestMaaSGPUSearchWorkerSkipsSearchWithoutTheWatchedHub(t *testing.T) {
@@ -3351,7 +3412,6 @@ func TestMaaSGPUSearchWorkerSkipsSearchWithoutTheWatchedHub(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			watchCtx, cancel := context.WithCancel(t.Context())
 			searchQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasGPUSearchKey]())
-			spokeQueue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 			key := maasGPUSearchKey{registrationID: "search-registration", cluster: "slow-search", identity: "identity"}
 			client, workloadClusters, managedCluster := maaSSearchWorkerProjection(t, key, "hub", "slow-search", "slow-search")
 			hubKey := types.NamespacedName{Namespace: "osac", Name: "hub"}
@@ -3378,7 +3438,6 @@ func TestMaaSGPUSearchWorkerSkipsSearchWithoutTheWatchedHub(t *testing.T) {
 			t.Cleanup(func() {
 				cancel()
 				searchQueue.ShutDown()
-				spokeQueue.ShutDown()
 				select {
 				case <-workerDone:
 				case <-time.After(maasTestWatchdog(t)):
@@ -3388,7 +3447,7 @@ func TestMaaSGPUSearchWorkerSkipsSearchWithoutTheWatchedHub(t *testing.T) {
 			go func() {
 				defer close(workerDone)
 				(&MaaSWorkloadClusterReconciler{Client: client, WorkloadClustersClient: workloadClusters, namespace: "osac"}).runMaaSGPUSearchQueue(
-					watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue, spokeQueue,
+					watchCtx, "hub", hub.UID, remote, "https://search.example/searchapi/graphql", search, observedQueue,
 				)
 			}()
 			searchQueue.Add(key)
@@ -3463,7 +3522,7 @@ func TestEnsureInformerReplacesWatcherWhenSearchSetupRecovers(t *testing.T) {
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
+		managedClusterGVR: "ManagedClusterList", maasPolicyGVR: "PolicyList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
@@ -3521,7 +3580,7 @@ func TestWatcherContextCancellationShutsDownItsQueue(t *testing.T) {
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
+		managedClusterGVR: "ManagedClusterList", maasPolicyGVR: "PolicyList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
@@ -3773,8 +3832,9 @@ func TestWatchListWaitsForInitialEventsEnd(t *testing.T) {
 		end := &unstructured.Unstructured{}
 		end.SetAnnotations(map[string]string{metav1.InitialEventsAnnotationKey: "true"})
 		forward(watch.Bookmark, end)
-		require.Len(t, remote.Actions(), 1)
-		require.Equal(t, "list", remote.Actions()[0].GetVerb())
+		managedActions := maaSActionsForResource(remote.Actions(), managedClusterGVR)
+		require.Len(t, managedActions, 1)
+		require.Equal(t, "list", managedActions[0].GetVerb())
 		time.Sleep(maasReconciliationTimeout)
 		forward(watch.Modified, testIdentityManagedCluster("id", nil))
 		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available"))
@@ -3914,7 +3974,7 @@ func TestFailedWatchOutageWriteIsRetriedBeforeRecoveryList(t *testing.T) {
 		require.False(t, found, "the retry has not run yet")
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.Len(t, remote.Actions(), 1)
+		require.Len(t, maaSActionsForResource(remote.Actions(), managedClusterGVR), 1)
 		require.Equal(t, []metav1.ConditionStatus{metav1.ConditionFalse, metav1.ConditionTrue}, published)
 		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available"))
 	})
@@ -5088,6 +5148,10 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	})
+	policyRemote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		maasPolicyGVR: "PolicyList",
+	})
+	routedRemote := &maasPolicyRoutingDynamicClient{Interface: remote, policy: policyRemote}
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
 
 	synctest.Test(t, func(t *testing.T) {
@@ -5108,7 +5172,7 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 		})
 		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 		defer queue.ShutDown()
-		go reconciler.runManagedClusterQueue(hub, remote, queue)
+		go reconciler.runManagedClusterQueue(hub, routedRemote, queue)
 		watchCtx, cancelWatch := context.WithCancel(t.Context())
 		defer cancelWatch()
 		queue.Add(maasQueueKey{health: watchCtx, recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)}})
@@ -5504,7 +5568,8 @@ func TestDeletedManagedClusterKeepsRegistrationsAndMarksThemUnavailable(t *testi
 	hub.Annotations = map[string]string{osacManagementStateAnnotation: ManagementStateUnmanaged}
 	require.NoError(t, kubeClient.Create(t.Context(), hub))
 	report := func() error {
-		return reconciler.reportSpokeReadFailure(t.Context(), hub, "manual-cluster", time.Now(), "ManagedClusterNotFound", "ACM ManagedCluster was not found")
+		_, err := reconciler.reportSpokeReadFailure(t.Context(), hub, "manual-cluster", time.Now(), "ManagedClusterNotFound", "ACM ManagedCluster was not found")
+		return err
 	}
 	require.NoError(t, report())
 	_, found := projectedMaaSTestConditionIfExists(t, kubeClient, hub.Namespace, registration.GetId(), "Available")

@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc"
@@ -662,7 +663,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 					Published: true,
 					Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 						SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
-							Locked: publicv1.SecretReference_builder{Id: sshKeySecret}.Build(),
+							Locked: publicv1.SecretReference_builder{Id: sshKeySecret, Project: auth.SystemProjectName}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),

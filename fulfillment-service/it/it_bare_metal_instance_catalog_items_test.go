@@ -478,7 +478,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 					}.Build(),
 					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
-						Locked: publicv1.SecretReference_builder{Name: secretName}.Build(),
+						Locked: publicv1.SecretReference_builder{Name: secretName, Project: auth.SystemProjectName}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

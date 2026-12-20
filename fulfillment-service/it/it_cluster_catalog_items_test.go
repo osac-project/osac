@@ -19,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -53,7 +54,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 				}.Build(),
 				SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
 					Editable: publicv1.EditableFullSecretReferenceField_builder{
-						DefaultValue: publicv1.SecretReference_builder{Id: sshKeySecret}.Build(),
+						DefaultValue: publicv1.SecretReference_builder{Id: sshKeySecret, Project: auth.SystemProjectName}.Build(),
 					}.Build(),
 				}.Build(),
 				PullSecretSecret: publicv1.SecretReferenceFieldPolicy_builder{
@@ -312,7 +313,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			sshKeySecret := createCatalogItemSystemSSHKeySecretFixture(ctx, usersGroup)
 			template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
 				Version: privatev1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
-				SshKey:  privatev1.SecretReference_builder{Id: sshKeySecret}.Build(),
+				SshKey:  privatev1.SecretReference_builder{Id: sshKeySecret, Project: auth.SystemProjectName}.Build(),
 			}.Build(), nil, usersGroup)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),

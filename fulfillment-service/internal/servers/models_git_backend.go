@@ -415,7 +415,7 @@ func collectBackendModelDeployments(
 			summary.ready++
 		}
 		summary.failed = summary.failed || projection.failed
-		if report.Live == LiveReady {
+		if report.Live == LiveReady && report.Sync != SyncFailed {
 			summary.liveRunning++
 		}
 		if report.Live == LiveStopped {
@@ -488,11 +488,15 @@ func backendModelReportedState(report ObjectReport, deployment string) (phase, s
 	switch {
 	case report.Sync == SyncFailed:
 		phase, state, reason, failed = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed", true
-	case report.Sync != SyncSynced:
-		state, reason = "MODEL_STATE_SYNCING", "NotReady"
 	case report.State == StateFailed:
 		phase, state, reason = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed"
 		failed = true
+	case deployment == "MODEL_DEPLOYMENT_STATE_RUNNING" && report.Sync != SyncSynced:
+		// The live deployment still serves a healthy previous revision while
+		// the newly projected desired revision is being applied.
+		state, reason = "MODEL_STATE_READY", "Ready"
+	case report.Sync != SyncSynced:
+		state, reason = "MODEL_STATE_SYNCING", "NotReady"
 	case report.State == StateReady:
 		phase, state, reason = "MODEL_PHASE_READY", "MODEL_STATE_READY", "Ready"
 	case deployment == "MODEL_DEPLOYMENT_STATE_RUNNING":
@@ -521,7 +525,10 @@ func collectBackendModelIngress(
 		message := firstNonEmpty(ref.Message, external.Message)
 		summary.reported = summary.reported || refFound || externalFound
 		refReady := refFound && (ref.State == StateReady || ref.NoSubscription)
-		if refFound && ref.AwaitingSubscriptionAndBackend {
+		if (refFound && ref.State == StateFailed) || (externalFound && external.State == StateFailed) {
+			phase = "MODEL_MAAS_STATE_FAILED"
+			summary.failed = true
+		} else if refFound && ref.AwaitingSubscriptionAndBackend {
 			phase = "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND"
 			summary.awaitingSubscriptionAndBackend = true
 		} else if refReady && externalFound && external.State == StateReady {
@@ -532,9 +539,6 @@ func collectBackendModelIngress(
 				phase = "MODEL_MAAS_STATE_AVAILABLE"
 			}
 			summary.ready++
-		} else if (refFound && ref.State == StateFailed) || (externalFound && external.State == StateFailed) {
-			phase = "MODEL_MAAS_STATE_FAILED"
-			summary.failed = true
 		}
 		if message != "" {
 			summary.messages = append(summary.messages, cluster+": "+message)

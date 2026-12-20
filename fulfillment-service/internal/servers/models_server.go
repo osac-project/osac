@@ -20,7 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -244,7 +244,7 @@ func markModelCatalogStatusUnavailable(model *publicv1.Model) {
 	statusValue.SetDeployment(publicv1.ModelDeploymentState_MODEL_DEPLOYMENT_STATE_UNSPECIFIED)
 	statusValue.SetMaas(publicv1.ModelMaasState_MODEL_MAAS_STATE_UNSPECIFIED)
 	statusValue.SetIngress(nil)
-	statusValue.SetState(publicv1.ModelState_MODEL_STATE_SAVED_TO_GIT)
+	statusValue.SetState(publicv1.ModelState_MODEL_STATE_UNSPECIFIED)
 	statusValue.SetMaasMessage("")
 	model.SetStatus(statusValue)
 }
@@ -331,19 +331,8 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := s.inMapper.Copy(ctx, merged, privateObject); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "failed to map Model request: %v", err)
 	}
-	privatePaths := slices.Clone(paths)
-	if slices.Contains(paths, "spec.replicas") && !slices.Contains(privatePaths, "spec.scaling") {
-		privatePaths = append(privatePaths, "spec.scaling")
-	}
-	if slices.Contains(paths, "spec.scaling") && !slices.Contains(privatePaths, "spec.replicas") {
-		privatePaths = append(privatePaths, "spec.replicas")
-	}
-	if !maps.Equal(current.GetSpec().GetMain().GetLimits(), merged.GetSpec().GetMain().GetLimits()) &&
-		!slices.Contains(privatePaths, "spec.main.limits") {
-		privatePaths = append(privatePaths, "spec.main.limits")
-	}
 	privateResponse, err := s.delegate.Update(withPublicAPIView(ctx), &privatev1.ModelsUpdateRequest{
-		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: privatePaths}, Lock: request.GetLock(),
+		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths}, Lock: request.GetLock(),
 	})
 	if err != nil {
 		return nil, err
@@ -536,15 +525,38 @@ func defaultModelResourceLimits(model *publicv1.Model) {
 		return
 	}
 	container := model.GetSpec().GetMain()
-	limits := cloneStringMap(container.GetLimits())
-	for name, value := range container.GetRequests() {
+	container.SetLimits(defaultMatchingModelResourceLimits(container.GetRequests(), container.GetLimits()))
+}
+
+func defaultMatchingModelResourceLimits(requests, currentLimits map[string]string) map[string]string {
+	limits := cloneStringMap(currentLimits)
+	for name, value := range requests {
 		if modelResourceRequiresMatchingLimit(name) {
 			if _, exists := limits[name]; !exists {
 				limits[name] = value
 			}
 		}
 	}
-	container.SetLimits(limits)
+	return limits
+}
+
+func updateMatchingModelResourceLimits(
+	previousRequests, previousLimits, nextRequests, nextLimits map[string]string,
+) map[string]string {
+	limits := cloneStringMap(nextLimits)
+	for name, previousRequest := range previousRequests {
+		previousLimit, hasPreviousLimit := previousLimits[name]
+		if !modelResourceRequiresMatchingLimit(name) || !hasPreviousLimit ||
+			!modelResourceQuantitiesEqual(previousLimit, previousRequest) {
+			continue
+		}
+		if nextRequest, exists := nextRequests[name]; exists {
+			limits[name] = nextRequest
+		} else {
+			delete(limits, name)
+		}
+	}
+	return limits
 }
 
 func modelResourceRequiresMatchingLimit(name string) bool {
@@ -565,7 +577,7 @@ func validateModelResourceRequirements(container *publicv1.ModelContainer) error
 				return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a non-negative Kubernetes quantity", field, name)
 			}
 			if modelResourceRequiresMatchingLimit(name) {
-				if _, integral := quantity.AsInt64(); !integral {
+				if !modelResourceQuantityIsIntegral(quantity) {
 					return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a whole number", field, name)
 				}
 			}
@@ -678,6 +690,7 @@ func supportedModelUpdatePath(path string) bool {
 }
 
 func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
+	adjustMatchingLimits := !slices.Contains(paths, "spec.main") && !slices.Contains(paths, "spec.main.limits")
 	for _, path := range paths {
 		switch path {
 		case "metadata.labels":
@@ -707,16 +720,10 @@ func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
 			ensureModelMain(dst).SetEnv(slices.Clone(src.GetSpec().GetMain().GetEnv()))
 		case "spec.main.requests":
 			container := ensureModelMain(dst)
-			limits := cloneStringMap(container.GetLimits())
 			newRequests := src.GetSpec().GetMain().GetRequests()
-			for name, previousRequest := range container.GetRequests() {
-				if modelResourceRequiresMatchingLimit(name) && limits[name] == previousRequest {
-					if nextRequest, exists := newRequests[name]; exists {
-						limits[name] = nextRequest
-					} else {
-						delete(limits, name)
-					}
-				}
+			limits := container.GetLimits()
+			if adjustMatchingLimits {
+				limits = updateMatchingModelResourceLimits(container.GetRequests(), limits, newRequests, limits)
 			}
 			container.SetRequests(cloneStringMap(newRequests))
 			container.SetLimits(limits)
@@ -736,6 +743,23 @@ func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
 		}
 	}
 	return nil
+}
+
+func modelResourceQuantityIsIntegral(quantity resource.Quantity) bool {
+	decimal := quantity.AsDec()
+	scale := int64(decimal.Scale())
+	if scale <= 0 {
+		return true
+	}
+	divisor := new(big.Int).Exp(big.NewInt(10), big.NewInt(scale), nil)
+	remainder := new(big.Int).Rem(new(big.Int).Set(decimal.UnscaledBig()), divisor)
+	return remainder.Sign() == 0
+}
+
+func modelResourceQuantitiesEqual(left, right string) bool {
+	leftQuantity, leftErr := resource.ParseQuantity(left)
+	rightQuantity, rightErr := resource.ParseQuantity(right)
+	return leftErr == nil && rightErr == nil && leftQuantity.Cmp(rightQuantity) == 0
 }
 
 func ensureModelMain(model *publicv1.Model) *publicv1.ModelContainer {

@@ -18,6 +18,7 @@ package servers
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -75,6 +76,140 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(updated.GetObject().GetStatus().GetReason()).To(gomega.Equal("SavedToGit"))
+	})
+
+	ginkgo.It("clears the opposing replica strategy for private single-path updates", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "mask-transition", Metadata: privatev1.Metadata_builder{Name: "mask-transition"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://mask-transition"}.Build(), Replicas: proto.Int32(1),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		toScaling := proto.Clone(created.GetObject()).(*privatev1.Model)
+		toScaling.GetSpec().SetScaling(privatev1.ModelScaling_builder{
+			MaxReplicas: 4, Keda: true,
+			Triggers: []*privatev1.ModelKedaTrigger{privatev1.ModelKedaTrigger_builder{Type: "cpu"}.Build()},
+		}.Build())
+		scaled, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: toScaling, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"object.spec.scaling"}}, Lock: true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(scaled.GetObject().GetSpec().HasReplicas()).To(gomega.BeFalse())
+		gomega.Expect(scaled.GetObject().GetSpec().GetScaling()).ToNot(gomega.BeNil())
+
+		toReplicas := proto.Clone(scaled.GetObject()).(*privatev1.Model)
+		toReplicas.GetSpec().SetReplicas(3)
+		replicated, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: toReplicas, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.replicas"}}, Lock: true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(replicated.GetObject().GetSpec().HasReplicas()).To(gomega.BeTrue())
+		gomega.Expect(replicated.GetObject().GetSpec().GetScaling()).To(gomega.BeNil())
+	})
+
+	ginkgo.It("replaces the full labels map for a nested private update mask", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "labels-mask", Metadata: privatev1.Metadata_builder{Name: "labels-mask", Labels: map[string]string{"old": "value"}}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		updated := proto.Clone(created.GetObject()).(*privatev1.Model)
+		updated.GetMetadata().SetLabels(map[string]string{"team": "inference"})
+		response, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: updated, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels.team"}}, Lock: true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(response.GetObject().GetMetadata().GetLabels()).To(gomega.Equal(map[string]string{"team": "inference"}))
+	})
+
+	ginkgo.It("preserves unrelated resource limits when applying a stale requests update", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "stale-requests", Metadata: privatev1.Metadata_builder{Name: "stale-requests"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://stale-requests"}.Build(),
+					Main: privatev1.ModelContainer_builder{
+						Requests: map[string]string{"cpu": "1", "nvidia.com/gpu": "1"},
+						Limits:   map[string]string{"cpu": "4", "nvidia.com/gpu": "1"},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		customLimitUpdate := proto.Clone(created.GetObject()).(*privatev1.Model)
+		customLimitUpdate.GetSpec().GetMain().SetLimits(map[string]string{"cpu": "8", "nvidia.com/gpu": "1"})
+		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: customLimitUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.main.limits"}}, Lock: true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		staleRequestsUpdate := proto.Clone(created.GetObject()).(*privatev1.Model)
+		staleRequestsUpdate.GetSpec().GetMain().SetRequests(map[string]string{"cpu": "1", "nvidia.com/gpu": "2"})
+		updated, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: staleRequestsUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.main.requests"}},
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(updated.GetObject().GetSpec().GetMain().GetLimits()).To(gomega.Equal(map[string]string{
+			"cpu": "8", "nvidia.com/gpu": "2",
+		}))
+	})
+
+	ginkgo.It("preserves explicit limits when requests and limits are updated together", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "explicit-limits", Metadata: privatev1.Metadata_builder{Name: "explicit-limits"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model: privatev1.ModelSource_builder{Uri: "hf://explicit-limits"}.Build(),
+					Main: privatev1.ModelContainer_builder{
+						Requests: map[string]string{"nvidia.com/gpu": "1"},
+						Limits:   map[string]string{"nvidia.com/gpu": "1"},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		updated := proto.Clone(created.GetObject()).(*privatev1.Model)
+		updated.GetSpec().GetMain().SetRequests(map[string]string{})
+		updated.GetSpec().GetMain().SetLimits(map[string]string{"nvidia.com/gpu": "1"})
+		response, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
+			Object: updated,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+				"spec.main.limits", "spec.main.requests",
+			}},
+			Lock: true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(response.GetObject().GetSpec().GetMain().GetLimits()).To(gomega.Equal(map[string]string{
+			"nvidia.com/gpu": "1",
+		}))
+	})
+
+	ginkgo.It("lists Models across keyset pages without repeating IDs", func() {
+		const modelCount = privateModelsListPageSize + 1
+		for i := 0; i < modelCount; i++ {
+			id := fmt.Sprintf("page-model-%04d", i)
+			_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+				Object: privatev1.Model_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+				}.Build(),
+			}.Build())
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		}
+		response, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(privateModelsListPageSize - 1), Limit: proto.Int32(2),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(response.GetTotal()).To(gomega.Equal(int32(modelCount)))
+		gomega.Expect(response.GetSize()).To(gomega.Equal(int32(2)))
+		gomega.Expect(response.GetItems()[0].GetId()).To(gomega.Equal("page-model-0999"))
+		gomega.Expect(response.GetItems()[1].GetId()).To(gomega.Equal("page-model-1000"))
 	})
 
 	ginkgo.It("rejects new models without Git projection while preserving deletion cleanup", func() {
@@ -167,6 +302,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(listed.GetTotal()).To(gomega.Equal(int32(1)))
 		gomega.Expect(listed.GetItems()).To(gomega.HaveLen(1))
 		gomega.Expect(listed.GetItems()[0].GetId()).To(gomega.Equal("granite-3b"))
+		gomega.Expect(listed.GetItems()[0].GetStatus().GetState()).To(gomega.Equal(publicv1.ModelState_MODEL_STATE_UNSPECIFIED))
 
 		filteredRequest := publicv1.ModelsListRequest_builder{}.Build()
 		filteredRequest.SetFilter("this.metadata.name == 'granite-3b'")

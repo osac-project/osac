@@ -197,6 +197,46 @@ func TestApplyBackendModelStatus(t *testing.T) {
 	}
 }
 
+func TestBackendModelReportedStateKeepsHealthyPreviousRevisionReady(t *testing.T) {
+	phase, state, reason, failed := backendModelReportedState(
+		ObjectReport{Sync: SyncPending, Live: LiveReady}, "MODEL_DEPLOYMENT_STATE_RUNNING",
+	)
+	if phase != "MODEL_PHASE_PENDING" || state != "MODEL_STATE_READY" || reason != "Ready" || failed {
+		t.Fatalf("reported state = (%q, %q, %q, %t), want pending phase with ready live state", phase, state, reason, failed)
+	}
+}
+
+func TestCollectBackendModelIngressPrioritizesFailures(t *testing.T) {
+	statusValue := &backendModelStatus{}
+	refs := ObjectReports{"site-a": {"granite-3b": {
+		State: StatePending, AwaitingSubscriptionAndBackend: true,
+	}}}
+	externals := ObjectReports{"site-a": {"granite-3b": {State: StateFailed}}}
+	summary := collectBackendModelIngress(statusValue, "granite-3b", []string{"site-a"}, refs, externals)
+	if len(statusValue.Ingress) != 1 || statusValue.Ingress[0].State != "MODEL_MAAS_STATE_FAILED" {
+		t.Fatalf("ingress state = %#v, want FAILED", statusValue.Ingress)
+	}
+	if !summary.failed || summary.awaitingSubscriptionAndBackend {
+		t.Fatalf("ingress summary = %#v, want failed without awaiting state", summary)
+	}
+}
+
+func TestCollectBackendModelIngressReportsCombinedWaitingState(t *testing.T) {
+	statusValue := &backendModelStatus{}
+	refs := ObjectReports{"site-a": {"granite-3b": {
+		State: StatePending, AwaitingSubscriptionAndBackend: true,
+	}}}
+	externals := ObjectReports{"site-a": {"granite-3b": {State: StatePending}}}
+	summary := collectBackendModelIngress(statusValue, "granite-3b", []string{"site-a"}, refs, externals)
+	if len(statusValue.Ingress) != 1 || statusValue.Ingress[0].State != "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND" {
+		t.Fatalf("ingress state = %#v, want awaiting subscription and backend", statusValue.Ingress)
+	}
+	setBackendModelMaaSStatus(statusValue, backendModelDeploymentSummary{}, summary, 1)
+	if statusValue.Maas != "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND" {
+		t.Fatalf("MaaS summary = %q, want awaiting subscription and backend", statusValue.Maas)
+	}
+}
+
 func TestApplyBackendModelStatusPartiallyAvailableWithFailedCluster(t *testing.T) {
 	model := testBackendModel("granite-3b")
 	model.Status.Placement = &backendPlacementStatus{SelectedClusters: []string{"site-a", "site-b"}}
@@ -674,7 +714,8 @@ func TestGitModelsBackendCreateFailsWhenWorkloadClusterListFails(t *testing.T) {
 }
 
 func TestGitModelsBackendCreateRejectsObjectsOwnedOutsideCatalog(t *testing.T) {
-	inference := "ai-grid-internal-models"
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	inference := backend.modelsNamespace
 	observation := privatev1.CatalogApplicationsObservation_builder{
 		ObservedAt: timestamppb.Now(),
 		Applications: []*privatev1.CatalogApplicationObservation{privatev1.CatalogApplicationObservation_builder{
@@ -684,7 +725,6 @@ func TestGitModelsBackendCreateRejectsObjectsOwnedOutsideCatalog(t *testing.T) {
 			}.Build()},
 		}.Build()},
 	}.Build()
-	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
 	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
 		maasHubWorkloadClusterWithObservations("hub-id", observation),
 	}}

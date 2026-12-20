@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -118,27 +119,40 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	}
 	var items []*privatev1.Model
 	var total int32
-	for offset := int32(0); ; {
+	cursor := ""
+	firstPage := true
+	for {
 		pageRequest := privatev1.ModelsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(privateModelsListPageSize), Filter: proto.String(request.GetFilter()),
+			Limit:  proto.Int32(privateModelsListPageSize),
+			Filter: proto.String(modelListCursorFilter(request.GetFilter(), cursor)),
 		}.Build()
 		var page *privatev1.ModelsListResponse
 		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
 			return nil, err
 		}
-		if offset == 0 {
+		if firstPage {
 			total = page.GetTotal()
-		} else if page.GetTotal() != total {
-			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+			firstPage = false
+		} else {
+			countRequest := privatev1.ModelsListRequest_builder{
+				Limit: proto.Int32(0), Filter: proto.String(request.GetFilter()),
+			}.Build()
+			var count *privatev1.ModelsListResponse
+			if err := s.generic.List(ctx, countRequest, &count); err != nil {
+				return nil, err
+			}
+			if count.GetTotal() != total {
+				return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
+			}
 		}
 		items = append(items, page.GetItems()...)
 		if int64(len(items)) >= int64(total) {
 			break
 		}
-		if page.GetSize() == 0 {
+		if page.GetSize() == 0 || len(page.GetItems()) == 0 {
 			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
 		}
-		offset += page.GetSize()
+		cursor = page.GetItems()[len(page.GetItems())-1].GetId()
 	}
 	slices.SortFunc(items, func(a, b *privatev1.Model) int {
 		if a.GetId() < b.GetId() {
@@ -164,6 +178,17 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	return privatev1.ModelsListResponse_builder{
 		Size: size, Total: total, Items: items[start:end],
 	}.Build(), nil
+}
+
+func modelListCursorFilter(filter, cursor string) string {
+	if cursor == "" {
+		return filter
+	}
+	afterCursor := "this.id > " + strconv.Quote(cursor)
+	if strings.TrimSpace(filter) == "" {
+		return afterCursor
+	}
+	return "(" + filter + ") && (" + afterCursor + ")"
 }
 
 func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {
@@ -203,7 +228,42 @@ func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.Mod
 		request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
 	}
 	var response *privatev1.ModelsUpdateResponse
-	err := s.generic.Update(ctx, request, &response)
+	err := s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
+		func(_ context.Context, current, candidate *privatev1.Model) error {
+			if !request.HasUpdateMask() {
+				if main := candidate.GetSpec().GetMain(); main != nil {
+					main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+				}
+				return nil
+			}
+			paths := request.GetUpdateMask().GetPaths()
+			if slices.Contains(paths, "spec.replicas") && candidate.GetSpec().HasReplicas() {
+				candidate.GetSpec().SetScaling(nil)
+			}
+			if slices.Contains(paths, "spec.scaling") && candidate.GetSpec().GetScaling() != nil {
+				candidate.GetSpec().ClearReplicas()
+			}
+			if slices.Contains(paths, "spec.main") {
+				if main := candidate.GetSpec().GetMain(); main != nil {
+					main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+				}
+			}
+			if slices.Contains(paths, "spec.main.requests") &&
+				!slices.Contains(paths, "spec.main") && !slices.Contains(paths, "spec.main.limits") {
+				currentMain := current.GetSpec().GetMain()
+				candidateMain := candidate.GetSpec().GetMain()
+				if candidateMain == nil {
+					candidateMain = &privatev1.ModelContainer{}
+					candidate.GetSpec().SetMain(candidateMain)
+				}
+				candidateMain.SetLimits(updateMatchingModelResourceLimits(
+					currentMain.GetRequests(), currentMain.GetLimits(),
+					candidateMain.GetRequests(), candidateMain.GetLimits(),
+				))
+				candidateMain.SetLimits(defaultMatchingModelResourceLimits(candidateMain.GetRequests(), candidateMain.GetLimits()))
+			}
+			return nil
+		})
 	return response, err
 }
 

@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -197,20 +195,7 @@ func (r *CatalogStatusReader) Read(ctx context.Context, set CatalogSet, kind str
 		if app.GetApplicationSet() != appSet || app.GetCluster() == "" {
 			continue
 		}
-		application := catalogApplicationUnstructured(app)
-		if r.desiredRevision != "" && app.GetDesiredRevision() != r.desiredRevision {
-			// The catalog has advanced past this observation. Its live health may
-			// still describe a running previous deployment, but it cannot attest
-			// that the newly projected object is applied.
-			unstructured.SetNestedField(application.Object, r.desiredRevision, "status", "sync", "revision")
-			resources, _, _ := unstructured.NestedSlice(application.Object, "status", "resources")
-			for _, raw := range resources {
-				resource, _ := raw.(map[string]any)
-				resource["status"] = "OutOfSync"
-			}
-			unstructured.SetNestedSlice(application.Object, resources, "status", "resources")
-		}
-		out[app.GetCluster()] = applicationReports(application, kind)
+		out[app.GetCluster()] = applicationReports(app, kind, r.desiredRevision)
 	}
 	return out, nil
 }
@@ -269,34 +254,6 @@ func (r *CatalogStatusReader) isCatalogApp(app *privatev1.CatalogApplicationObse
 		app.GetApplicationSet() == r.apps.Subscriptions
 }
 
-func catalogApplicationUnstructured(app *privatev1.CatalogApplicationObservation) unstructured.Unstructured {
-	resources := make([]any, 0, len(app.GetResources()))
-	for _, resource := range app.GetResources() {
-		resources = append(resources, map[string]any{
-			"kind": resource.GetKind(), "namespace": resource.GetNamespace(), "name": resource.GetName(),
-			"status": resource.GetSyncStatus(), "requiresPruning": resource.GetRequiresPruning(),
-			"health": map[string]any{"status": resource.GetHealthStatus(), "message": resource.GetHealthMessage()},
-		})
-	}
-	operationState := map[string]any{
-		"phase": app.GetOperationPhase(), "message": app.GetOperationMessage(), "retryCount": app.GetRetryCount(),
-	}
-	if app.GetOperationRevision() != "" {
-		operationState["syncResult"] = map[string]any{"revision": app.GetOperationRevision()}
-	}
-	statusObject := map[string]any{
-		"resources":      resources,
-		"sync":           map[string]any{"revision": app.GetDesiredRevision()},
-		"operationState": operationState,
-	}
-	return unstructured.Unstructured{Object: map[string]any{
-		"metadata": map[string]any{
-			"name": app.GetName(), "ownerReferences": []any{map[string]any{"kind": "ApplicationSet", "name": app.GetApplicationSet()}},
-		},
-		"status": statusObject,
-	}}
-}
-
 // applicationReports reads the objects of kind in an Application's
 // status.resources. A resource is ready when it is Synced and Healthy;
 // failed when Degraded, or out of sync or missing after a failed sync; and
@@ -311,35 +268,26 @@ func catalogApplicationUnstructured(app *privatev1.CatalogApplicationObservation
 // Healthy. Once the retries run out the phase is Failed. Resources Argo CD is pruning (requiresPruning) are
 // left out, and when a name repeats (the same object in two namespaces while
 // the models namespace moves) the worse report wins.
-func applicationReports(app unstructured.Unstructured, kind string) map[string]ObjectReport {
-	syncFailed, retrying := false, false
-	phase, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "phase")
-	syncMessage, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "message")
-	retries, _, _ := unstructured.NestedInt64(app.Object, "status", "operationState", "retryCount")
-	tried, hasTried, _ := unstructured.NestedString(app.Object, "status", "operationState", "syncResult", "revision")
-	wanted, _, _ := unstructured.NestedString(app.Object, "status", "sync", "revision")
-	revisionMatches := hasTried && tried != "" && wanted != "" && tried == wanted
-	revisionUnknown := !hasTried || tried == ""
-	switch {
-	case (phase == "Failed" || phase == "Error") && revisionMatches:
-		syncFailed = true
-	case phase == "Running" && retries > 0 && (revisionUnknown || revisionMatches):
-		retrying = true
-	}
+func applicationReports(app *privatev1.CatalogApplicationObservation, kind, desiredRevision string) map[string]ObjectReport {
+	syncFailed, retrying, syncMessage := catalogOperationStatus(app, desiredRevision)
 	out := map[string]ObjectReport{}
-	resources, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
-	for _, raw := range resources {
-		res, _ := raw.(map[string]interface{})
-		if k, _ := res["kind"].(string); k != kind {
+	for _, res := range app.GetResources() {
+		if res.GetKind() != kind {
 			continue
 		}
-		name, _ := res["name"].(string)
-		if pruning, _ := res["requiresPruning"].(bool); name == "" || pruning {
+		name := res.GetName()
+		if name == "" || res.GetRequiresPruning() {
 			continue
 		}
-		synced, _ := res["status"].(string)
-		health, _, _ := unstructured.NestedString(res, "health", "status")
-		message, _, _ := unstructured.NestedString(res, "health", "message")
+		synced := res.GetSyncStatus()
+		if desiredRevision != "" && app.GetDesiredRevision() != desiredRevision {
+			// The catalog has advanced past this observation. Its live health may
+			// still describe a running previous deployment, but cannot attest that
+			// the newly projected object is applied.
+			synced = "OutOfSync"
+		}
+		health := res.GetHealthStatus()
+		message := res.GetHealthMessage()
 		report := ObjectReport{State: StatePending, Message: message}
 		split := splitReport(kind, synced, health, message, syncFailed, retrying, syncMessage)
 		switch {
@@ -367,6 +315,25 @@ func applicationReports(app unstructured.Unstructured, kind string) map[string]O
 		out[name] = report
 	}
 	return out
+}
+
+func catalogOperationStatus(app *privatev1.CatalogApplicationObservation, desiredRevision string) (failed, retrying bool, message string) {
+	message = app.GetOperationMessage()
+	tried := app.GetOperationRevision()
+	wanted := app.GetDesiredRevision()
+	if desiredRevision != "" {
+		wanted = desiredRevision
+	}
+	revisionMatches := tried != "" && wanted != "" && tried == wanted
+	revisionUnknown := tried == ""
+	phase := app.GetOperationPhase()
+	switch {
+	case (phase == "Failed" || phase == "Error") && revisionMatches:
+		failed = true
+	case phase == "Running" && app.GetRetryCount() > 0 && (revisionUnknown || revisionMatches):
+		retrying = true
+	}
+	return failed, retrying, message
 }
 
 // splitReport reads a resource's sync and its live state apart, for the

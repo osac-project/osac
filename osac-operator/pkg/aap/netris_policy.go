@@ -92,7 +92,7 @@ func protectedPathText(path []string) string {
 	var result strings.Builder
 	result.WriteString("$")
 	for _, component := range path {
-		result.WriteString(fmt.Sprintf("[%q]", component))
+		fmt.Fprintf(&result, "[%q]", component)
 	}
 	return result.String()
 }

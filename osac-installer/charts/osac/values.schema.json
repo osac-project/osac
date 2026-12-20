@@ -988,6 +988,29 @@
                 "backendCaSecret": {
                   "type": "string",
                   "description": "ClusterIssuer CA Secret sourced by the trust-manager Bundle; defaults to certs.issuerRef.name"
+                },
+                "internalGateway": {
+                  "additionalProperties": false,
+                  "description": "OSAC-8612: dedicated private Gateway serving the internal hostname from the provider network only",
+                  "properties": {
+                    "gatewayClassName": {
+                      "description": "GatewayClass of the private Gateway; required for gatewayapi installs, must differ from the public class",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "internalSharedIngress": {
+                  "description": "Single-network labs only: serve the internal hostname from the shared public Gateway; never in production",
+                  "type": "boolean"
                 }
               }
             }

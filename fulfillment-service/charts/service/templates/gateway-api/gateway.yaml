@@ -12,6 +12,15 @@ specific language governing permissions and limitations under the License.
 */}}
 
 {{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- $mode := include "fulfillment-gatewayapi.internalMode" . }}
+{{- $shared := eq $mode "shared" }}
+{{/*
+Public Gateway. Carries the public API hostname, the Service hostnames that
+in-cluster callers use (the bridged Services and the Gateway's own Service —
+reachable in-cluster by design), and — in shared mode only (OSAC-8612) — the
+internal hostname. In split mode the internal hostname is served exclusively
+by the private Gateway below, so no listener here carries it.
+*/}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -20,7 +29,7 @@ metadata:
 spec:
   gatewayClassName: {{ .Values.ingress.gatewayapi.gatewayClassName }}
   listeners:
-  {{- range $l := list (dict "name" "external" "hostname" (include "fulfillment-api.hostname" $)) (dict "name" "internal" "hostname" (include "fulfillment-internal-api.hostname" $)) (dict "name" "ext-svc" "hostname" "fulfillment-api") (dict "name" "int-svc" "hostname" "fulfillment-internal-api") (dict "name" "ext-svc-fqdn" "hostname" (printf "fulfillment-api.%s.svc.cluster.local" $.Release.Namespace)) (dict "name" "int-svc-fqdn" "hostname" (printf "fulfillment-internal-api.%s.svc.cluster.local" $.Release.Namespace)) (dict "name" "ext-gw-svc" "hostname" (include "fulfillment-api.gatewayServiceHost" $)) }}
+  {{- range $l := list (dict "name" "external" "hostname" (include "fulfillment-api.hostname" $)) (dict "name" "ext-svc" "hostname" "fulfillment-api") (dict "name" "ext-svc-fqdn" "hostname" (printf "fulfillment-api.%s.svc.cluster.local" $.Release.Namespace)) (dict "name" "int-svc" "hostname" "fulfillment-internal-api") (dict "name" "int-svc-fqdn" "hostname" (printf "fulfillment-internal-api.%s.svc.cluster.local" $.Release.Namespace)) (dict "name" "ext-gw-svc" "hostname" (include "fulfillment-api.gatewayServiceHost" $)) }}
   - name: {{ $l.name }}
     hostname: {{ $l.hostname | quote }}
     port: 443
@@ -36,4 +45,53 @@ spec:
           matchLabels:
             kubernetes.io/metadata.name: {{ $.Release.Namespace }}
   {{- end }}
+  {{- if $shared }}
+  - name: internal
+    hostname: {{ include "fulfillment-internal-api.hostname" . | quote }}
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: {{ include "fulfillment-api.gatewaySecretName" . }}
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: {{ .Release.Namespace }}
+  {{- end }}
+{{- if not $shared }}
+---
+{{/*
+Private Gateway (OSAC-8612, split mode). Serves the internal hostname from
+the provider network only: its GatewayClass must be backed by a load
+balancer unreachable from outside the provider network (a provider-side
+prerequisite). The in-cluster Service-name listeners (int-svc,
+int-svc-fqdn) stay on the public Gateway: the bridge EndpointSlices and
+the internal callers' dial paths target that Gateway's Pods.
+*/}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  namespace: {{ include "fulfillment-internal-gateway.namespace" . }}
+  name: {{ include "fulfillment-internal-gateway.name" . }}
+spec:
+  gatewayClassName: {{ .Values.ingress.gatewayapi.internalGateway.gatewayClassName }}
+  listeners:
+  - name: internal
+    hostname: {{ include "fulfillment-internal-api.hostname" . | quote }}
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: {{ include "fulfillment-api.gatewaySecretName" . }}
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: {{ .Release.Namespace }}
+{{- end }}
 {{- end }}

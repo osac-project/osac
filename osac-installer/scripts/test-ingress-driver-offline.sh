@@ -22,6 +22,10 @@
 #  8  gatewayapi uninstll -> fails loudly without oc, with manual steps
 #  9  gatewayapi uninstll -> removes the bridge slices when oc exists
 # 10  envoy install       -> no bridge, no GatewayClass preflight
+# 15  gatewayapi w/o private Gateway class (OSAC-8612)
+#                         -> fails closed at make level, helm never runs
+# 15b private Gateway class
+#                         -> passed through to the service chart values
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -189,7 +193,10 @@ NO_OC_PATH="$WORK/bin-nooc:$WORK/essentials"
 # charts/osac/charts) so the test cannot disturb the working tree's built
 # dependencies.
 REF="stub-chart@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-COMMON=(PLATFORM=openshift PROFILE=vmaas-ci NS=gwtest OSAC_CHART_OCI_REF="$REF")
+# OSAC-8612: this stubbed, single-network harness exercises the wiring, not
+# the provider-network boundary, so every gatewayapi scenario opts into the
+# shared-Gateway escape hatch. The fail-closed gate itself is scenario 15.
+COMMON=(PLATFORM=openshift PROFILE=vmaas-ci NS=gwtest OSAC_CHART_OCI_REF="$REF" INTERNAL_SHARED_INGRESS=true)
 LICENSE="$WORK/license.zip"; echo stub-license > "$LICENSE"
 # A values overlay that tries to select gatewayapi behind the installer's back
 printf 'service:\n  ingress:\n    driver: gatewayapi\n' > "$WORK/gatewayapi-overlay.yaml"
@@ -768,6 +775,25 @@ rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VA
 if ok "$rc"; then
   pass "14b empty values-file gatewayAddress allowed"
 else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi
+
+# ------------------------------------------------------- 16 (OSAC-8612)
+# gatewayapi without the private Gateway class and without the
+# shared-ingress escape hatch fails closed at make level, before helm.
+# INTERNAL_SHARED_INGRESS= rides the make command line (after COMMON) so
+# the last assignment wins and overrides the COMMON default to empty.
+rc=$(run_make "$WORK/s16" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_SHARED_INGRESS=)
+if ! ok "$rc" && log_has "$WORK/s16" "requires INTERNAL_GATEWAY_CLASS_NAME" \
+   && { [ ! -f "$WORK/s16/logs/helm.log" ] || helm_not "$WORK/s16" "upgrade --install"; }; then
+  pass "16 gatewayapi without a private Gateway class fails closed"
+else fail "16 gatewayapi without a private Gateway class fails closed (rc=$rc)"; fi
+
+# The same install passes when the class is provided, and the class
+# reaches the service chart's values.
+rc=$(run_make "$WORK/s16b" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=stub-private-class INTERNAL_SHARED_INGRESS=)
+if ok "$rc" && helm_has "$WORK/s16b" "internalGateway.gatewayClassName=stub-private-class" \
+   && helm_not "$WORK/s16b" "internalSharedIngress"; then
+  pass "16b private Gateway class passed through, shared flag not set"
+else fail "16b private Gateway class passed through, shared flag not set (rc=$rc)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then

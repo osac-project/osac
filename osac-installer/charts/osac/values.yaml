@@ -320,6 +320,22 @@ service:
       # trust-manager Bundle source: the ClusterIssuer CA Secret. Defaults to
       # service.certs.issuerRef.name when empty.
       backendCaSecret: ""
+      # OSAC-8612: dedicated private Gateway serving the internal hostname
+      # from the provider network only. gatewayClassName is REQUIRED for
+      # gatewayapi installs (the service chart fails rendering without it):
+      # it must be a GatewayClass whose load balancer is unreachable from
+      # outside the provider network, and must differ from the public class.
+      # Empty name defaults to osac-gateway-internal-<release-namespace>;
+      # empty namespace defaults to gatewayNamespace above (a different
+      # namespace gets its own frontend Certificate copy and requires a
+      # ClusterIssuer).
+      internalGateway:
+        gatewayClassName: ""
+        name: ""
+        namespace: ""
+      # Single-network environments only (labs, CI): serve the internal
+      # hostname from the shared public Gateway. Never enable in production.
+      internalSharedIngress: false
   mcp:
     enabled: false
     externalHostname: ""

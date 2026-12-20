@@ -131,6 +131,58 @@ jobs:
           helm template test "charts/${{ matrix.chart }}/"
         fi
 
+    # OSAC-8612: fail-closed and attachment-boundary checks for the
+    # fulfillment-service gatewayapi driver. Runs on every lint of the chart,
+    # driver-independent, because the guards live in the chart templates.
+    - name: Verify internal API Gateway split (OSAC-8612)
+      if: matrix.component == 'fulfillment-service'
+      working-directory: ${{ matrix.component }}
+      run: |
+        set -euo pipefail
+        chart="charts/${{ matrix.chart }}/"
+        cv="charts/${{ matrix.chart }}/${{ matrix.values-file }}"
+        gw="--set ingress.driver=gatewayapi"
+        internal_host="fulfillment-internal-api.ci.example.com"
+        # Fail closed: without a private Gateway class, rendering must fail
+        # rather than serve the internal hostname from the public Gateway.
+        if helm template test "$chart" -f "$cv" $gw > /dev/null 2>&1; then
+          echo "ERROR: gatewayapi render must fail without ingress.gatewayapi.internalGateway.gatewayClassName" >&2
+          exit 1
+        fi
+        # Split mode: public Gateway carries no internal-hostname listener;
+        # the internal route attaches to the private Gateway only.
+        helm template test "$chart" -f "$cv" $gw \
+          --set ingress.gatewayapi.internalGateway.gatewayClassName=ci-private-lb \
+          > /tmp/osac-8612-render.yaml
+        OSAC_8612_INTERNAL_HOST="$internal_host" python3 - <<'EOF'
+        import os
+        import sys
+        import yaml
+
+        internal_host = os.environ["OSAC_8612_INTERNAL_HOST"]
+        docs = [d for d in yaml.safe_load_all(open("/tmp/osac-8612-render.yaml")) if d]
+        gws = [d for d in docs if d.get("kind") == "Gateway"]
+        if len(gws) != 2:
+            sys.exit(f"expected 2 Gateways (public + private), got {len(gws)}")
+        pub = next(g for g in gws if g["metadata"]["name"] == "osac-gateway-default")
+        prv = next(g for g in gws if g["metadata"]["name"] == "osac-gateway-internal-default")
+        pub_hosts = [l["hostname"] for l in pub["spec"]["listeners"]]
+        if internal_host in pub_hosts:
+            sys.exit(f"public Gateway must not serve {internal_host}: {pub_hosts}")
+        prv_hosts = [l["hostname"] for l in prv["spec"]["listeners"]]
+        if prv_hosts != [internal_host]:
+            sys.exit(f"private Gateway must serve only {internal_host}: {prv_hosts}")
+        route = next(d for d in docs
+                     if d.get("kind") == "HTTPRoute"
+                     and d["metadata"]["name"] == "fulfillment-internal")
+        parents = [(p["name"], p.get("sectionName")) for p in route["spec"]["parentRefs"]]
+        if ("osac-gateway-internal-default", "internal") not in parents:
+            sys.exit(f"internal route must attach to the private Gateway: {parents}")
+        if ("osac-gateway-default", "internal") in parents:
+            sys.exit(f"internal route must not attach to the public Gateway: {parents}")
+        print("OSAC-8612 gateway split render checks passed")
+        EOF
+
   # osac-installer's own umbrella chart (charts/osac/) composes every other
   # component's chart as a file:// dependency, plus osac-ui as an OCI
   # dependency -- a different thing from linting any one component's chart in

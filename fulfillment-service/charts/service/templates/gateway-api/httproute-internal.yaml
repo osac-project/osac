@@ -23,16 +23,19 @@ metadata:
   namespace: {{ .Release.Namespace }}
   name: fulfillment-internal
 spec:
+  {{- /* Same rule as the external route: the `internal` listener exists on
+       kind only when internalHostname differs from the service FQDN form. */}}
+  {{- $intFqdn := printf "fulfillment-internal-api.%s.svc.cluster.local" .Release.Namespace }}
+  {{- $sections := list "int-svc" "int-svc-fqdn" }}
+  {{- if or (eq .Values.variant "openshift") (ne (include "fulfillment-internal-api.hostname" .) $intFqdn) }}
+  {{- $sections = prepend $sections "internal" }}
+  {{- end }}
   parentRefs:
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: internal
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: int-svc
-  - name: {{ include "fulfillment-api.gatewayName" . }}
-    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
-    sectionName: int-svc-fqdn
+  {{- range $s := $sections }}
+  - name: {{ include "fulfillment-api.gatewayName" $ }}
+    namespace: {{ $.Values.ingress.gatewayapi.gatewayNamespace }}
+    sectionName: {{ $s }}
+  {{- end }}
   hostnames:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   - fulfillment-internal-api

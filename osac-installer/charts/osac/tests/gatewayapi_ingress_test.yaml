@@ -1,6 +1,7 @@
 suite: "gatewayapi ingress driver: chart rendering"
 templates:
   - charts/service/templates/gateway-api/gateway.yaml
+  - charts/service/templates/gateway-api/gateway-service.yaml
   - charts/service/templates/gateway-api/certificate.yaml
   - charts/service/templates/gateway-api/httproute-external.yaml
   - charts/service/templates/gateway-api/httproute-internal.yaml
@@ -341,3 +342,181 @@ tests:
       - notContains:
           path: spec.hostnames
           content: osac-gateway-osac-openshift-default.openshift-ingress.svc
+
+
+  # --- Kind variant: TLS terminates at the Envoy Gateway (OSAC-9197 PR 2).
+  # The Gateway itself belongs to the infra chart's envoy-gateway resources;
+  # the platform chart attaches routes, issues the certificate, and renders
+  # the stable-named Gateway Service the callers dial (Envoy Gateway's own
+  # Service carries a generated name).
+
+  - it: renders no Gateway of its own on kind
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the stable-named Gateway Service on kind
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/gateway-api/gateway-service.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: kind
+          value: Service
+      - equal:
+          path: metadata.namespace
+          value: envoy-gateway
+      - equal:
+          path: metadata.name
+          value: default-default
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: envoy
+            gateway.envoyproxy.io/owning-gateway-name: default
+            gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway
+      - equal:
+          path: spec.ports[0].port
+          value: 443
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 10443
+
+  - it: renders no stable-named Gateway Service on OpenShift
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway-service.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: issues the certificate into the Envoy Gateway namespace on kind with the Gateway Service SANs
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.externalHostname: fulfillment-api.osac.svc.cluster.local
+      service.internalHostname: fulfillment-internal-api.osac.svc.cluster.local
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+      service.certs.issuerRef.name: test-ca
+      service.certs.issuerRef.kind: ClusterIssuer
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: envoy-gateway
+      # 7 service-name SANs + the two Gateway Service hostname forms; the
+      # configured kind hostnames equal the service FQDN forms and are
+      # deduplicated (a repeated cert domain fails Envoy Gateway's listener
+      # validation), so they contribute no SANs.
+      - lengthEqual:
+          path: spec.dnsNames
+          count: 9
+      - contains:
+          path: spec.dnsNames
+          content: default-default.envoy-gateway.svc
+      - contains:
+          path: spec.dnsNames
+          content: default-default.envoy-gateway.svc.cluster.local
+
+  - it: keeps the hostname SANs when they differ from the service forms on kind
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+      service.externalHostname: fulfillment-api.osac.localhost
+      service.internalHostname: fulfillment-internal-api.osac.svc.cluster.local
+      service.certs.issuerRef.name: test-ca
+      service.certs.issuerRef.kind: ClusterIssuer
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.dnsNames
+          count: 10
+      - contains:
+          path: spec.dnsNames
+          content: fulfillment-api.osac.localhost
+
+  - it: parents the external route to the kind listeners only when the hostname matches a service form
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.externalHostname: fulfillment-api.osac.svc.cluster.local
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.parentRefs
+          count: 2
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: ext-svc
+      - equal:
+          path: spec.parentRefs[1].sectionName
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway
+
+  - it: parents the external route to the external listener on kind when the hostname is custom
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.externalHostname: fulfillment-api.custom.example.com
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.parentRefs
+          count: 3
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: external
+
+  - it: renders the gateway-service route on kind for the stable Service hostname
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/gateway-api/httproute-gateway-service.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.parentRefs[0].name
+          value: default
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway
+      - equal:
+          path: spec.hostnames[0]
+          value: default-default.envoy-gateway.svc

@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 specific language governing permissions and limitations under the License.
 */}}
 
-{{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- if and (eq .Values.ingress.driver "gatewayapi") (eq .Values.variant "openshift") }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:

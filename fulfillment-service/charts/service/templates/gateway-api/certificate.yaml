@@ -40,8 +40,19 @@ spec:
   - fulfillment-internal-api
   - fulfillment-internal-api.{{ .Release.Namespace }}
   - fulfillment-internal-api.{{ .Release.Namespace }}.svc.cluster.local
+  {{- /* The configured hostnames are added only when they differ from the
+       service FQDN forms above. On kind they are exactly those forms, and a
+       certificate that lists one domain twice fails the gateway controller's
+       listener validation (Envoy Gateway: "certificate domain ... has a
+       conflicting algorithm"), leaving the listeners unProgrammed. */}}
+  {{- if ne (include "fulfillment-api.hostname" .) (printf "fulfillment-api.%s.svc.cluster.local" .Release.Namespace) }}
   - {{ include "fulfillment-api.hostname" . | quote }}
+  {{- end }}
+  {{- if ne (include "fulfillment-internal-api.hostname" .) (printf "fulfillment-internal-api.%s.svc.cluster.local" .Release.Namespace) }}
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
+  {{- end }}
+  {{- /* The Gateway's own Service hostname: created by the CIO on OpenShift
+       and by the gateway-service template on kind. */}}
   - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
   - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
   secretName: {{ include "fulfillment-api.gatewaySecretName" . }}

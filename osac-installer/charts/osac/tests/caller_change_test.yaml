@@ -136,3 +136,74 @@ tests:
       - equal:
           path: data.FULFILLMENT_API_URL
           value: https://my-proxy.example.com:8443
+
+
+  # --- Kind variant (OSAC-9197 PR 2): callers dial the stable-named
+  # Gateway Service in gatewayapi mode on every platform; on kind the chart
+  # renders that Service selecting the Envoy Gateway proxy Pods, so the CIO's
+  # stable Service naming derivation applies unchanged.
+
+  - it: dials the Gateway Service on kind in gatewayapi mode (controller)
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      service.ingress.gatewayapi.gatewayName: default
+      service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
+      service.ingress.gatewayapi.gatewayClassName: default
+    templates:
+      - charts/service/templates/controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[15]
+          value: "--grpc-server-address=default-default.envoy-gateway.svc:443"
+
+  - it: dials the fulfillment Service on kind in envoy mode (controller)
+    set:
+      service.ingress.driver: envoy
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+    templates:
+      - charts/service/templates/controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[15]
+          value: "--grpc-server-address=fulfillment-internal-api:8001"
+
+  - it: renders the kind TLSRoutes in envoy mode
+    set:
+      service.ingress.driver: envoy
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+    templates:
+      - charts/service/templates/route.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: renders no kind TLSRoutes in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+    templates:
+      - charts/service/templates/route.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: dials the Gateway Service from the UI proxy on kind in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.mcp.externalHostname: mcp.osac.localhost
+      global.ingressDriver: gatewayapi
+      global.gatewayapi.gatewayName: default
+      global.gatewayapi.gatewayClassName: default
+      global.gatewayapi.gatewayNamespace: envoy-gateway
+    templates:
+      - charts/ui/templates/configmap.yaml
+    asserts:
+      - equal:
+          path: data.FULFILLMENT_API_URL
+          value: "https://default-default.envoy-gateway.svc:443"

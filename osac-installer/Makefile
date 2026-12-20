@@ -241,6 +241,16 @@ GATEWAY_NAMESPACE ?= openshift-ingress
 # longer than 32 chars need an explicit, shorter GATEWAY_NAME.
 GATEWAY_NAME ?= osac-gateway-$(NS)
 GATEWAY_CLASS_NAME ?= openshift-default
+# On Kind the gatewayapi driver attaches to the Envoy Gateway the infra
+# chart installs (envoy-gateway namespace, Gateway/GatewayClass `default`);
+# the CIO-managed identity above does not exist there. The Envoy Gateway
+# serves TLS termination for the fulfillment APIs on the same Gateway that
+# serves Keycloak passthrough (OSAC-9197 PR 2).
+ifeq ($(PLATFORM),kind)
+GATEWAY_NAMESPACE = envoy-gateway
+GATEWAY_NAME = default
+GATEWAY_CLASS_NAME = default
+endif
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
 # overlay cannot silently select a different one than the installer acts on
@@ -269,7 +279,9 @@ endif
 ifeq ($(INGRESS_DRIVER),gatewayapi)
 ifneq ($(PLATFORM),)
 ifneq ($(PLATFORM),openshift)
-$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API))
+ifneq ($(PLATFORM),kind)
+$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API) or PLATFORM=kind (Envoy Gateway TLS termination))
+endif
 endif
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
@@ -419,6 +431,20 @@ INSTANCE_HELM_ARGS := --set-string operator.aap.url=http://awx-service.$(NS).svc
 INFRA_VALUES_EXTRA := -f values/dev/kind-infra-devfull.yaml
 # Keep the OpenShift LVMS operator off on Kind and enable its TopoLVM CSI path.
 INFRA_HELM_ARGS := --set topolvm.enabled=true --set lvms.enabled=false
+endif
+# OSAC-9197 PR 2: on Kind with the gatewayapi driver, the Envoy Gateway
+# gets the TLS-termination listeners for the fulfillment APIs (the same
+# termination+BackendTLSPolicy shape as the CIO path). The platform chart
+# issues the frontend certificate into envoy-gateway as
+# fulfillment-api-tls-<release-namespace> and renders the stable-named
+# Gateway Service the callers dial; the listeners reference the
+# certificate by that name and serve the Service hostname, so the
+# release namespace must match the install-osac NS.
+ifeq ($(PLATFORM)$(INGRESS_DRIVER),kindgatewayapi)
+INFRA_HELM_ARGS += --set envoygateway.fulfillmentListeners.enabled=true \
+	--set envoygateway.fulfillmentListeners.namespace=$(NS) \
+	--set envoygateway.fulfillmentListeners.certificateName=fulfillment-api-tls-$(NS) \
+	--set envoygateway.fulfillmentListeners.gatewayServiceHost=$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME).$(GATEWAY_NAMESPACE).svc
 endif
 else ifeq ($(PROFILE),bmaas-netbox-ci)
 INFRA_VALUES         := values/bmaas-ci/infra.yaml

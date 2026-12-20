@@ -269,7 +269,7 @@ var _ = Describe("Early Agent observation rejects concurrent worker state change
 			labels[clusterOrderLabel] = co.Name
 			agentFixture.SetLabels(labels)
 			agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agentFixture}}
-			observed := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
+			observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
 			observed.agents = agents
 			workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
 			Expect(err).NotTo(HaveOccurred())
@@ -336,8 +336,6 @@ var _ = It("stops on a conflict while persisting the final worker status", func(
 var _ = It("projects worker phases once per invocation", func() {
 	r, fc, co := workerReadHarness()
 	fc.listed = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "recorded-id")}
-	calls := 0
-	r.SetMACResolver(func(context.Context, string) []string { calls++; return nil })
 	observed, res, err := r.observeWorkerResources(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred(), "observation: %+v %v", res, err)
 	Expect(res.IsZero()).To(BeTrue(), "observation: %+v %v", res, err)
@@ -349,19 +347,21 @@ var _ = It("projects worker phases once per invocation", func() {
 		}
 		Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	}
-	_, _, err = r.reconcileObservedAgents(context.Background(), co, co.Status.Workers, observed)
+	projected := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
+	observed.agents.Items = []unstructured.Unstructured{*agentPhaseFixture(projected[0].Name, true)}
+	converged, _, err := r.reconcileObservedAgents(context.Background(), co, co.Status.Workers, observed)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(calls).To(Equal(1), "phase MAC resolutions=%d, want exactly one projection", calls)
+	Expect(converged).To(Equal(projected), "the action stage re-derived worker phases")
 })
 
-var _ = It("isolates invocation-local MAC resolvers and honors configured overrides", func() {
+var _ = It("isolates invocation-local MAC observations", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
 	bmi := func(mac string) *privatev1.BareMetalInstance {
 		return privatev1.BareMetalInstance_builder{Id: "same-id", Status: privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()}}.Build()}.Build()}.Build()
 	}
-	first := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi("first")})
-	second := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi("second")})
+	first := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("first")})
+	second := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("second")})
 	var wg sync.WaitGroup
 	for _, tt := range []struct {
 		o    *workerObservation
@@ -372,33 +372,26 @@ var _ = It("isolates invocation-local MAC resolvers and honors configured overri
 			defer GinkgoRecover()
 
 			defer wg.Done()
-			resolve := r.workerMACResolver(tt.o)
+			workers := []v1alpha1.WorkerStatus{newWorkerStatus("standard", "standard", "slot", "same-id", workerPhaseWaitingForAgent)}
 			for range 100 {
-				if got := resolve(ctx, "same-id"); !reflect.DeepEqual(got, []string{tt.want}) {
+				if got := r.observeWorkerMACs(ctx, workers, tt.o)["slot"]; !reflect.DeepEqual(got, []string{tt.want}) {
 					Fail(fmt.Sprintf("cross-invocation MACs=%v want=%s", got, tt.want))
 				}
 			}
 		}()
 	}
 	wg.Wait()
-	Expect(r.macResolver).To(BeNil(), "observation mutated shared resolver")
-	r.SetMACResolver(func(context.Context, string) []string { return []string{"override"} })
-	if got := r.workerMACResolver(first)(ctx, "same-id"); !reflect.DeepEqual(got, []string{"override"}) {
-		Fail(fmt.Sprintf("override ignored: %v", got))
-	}
 })
 var _ = It("caches unknown evidence from the fallback BMI Get", func() {
 	r, fc, co := bmiStageHarness(workerPhaseWaitingForAgent, "missing")
 	fc.getErr = status.Error(codes.Internal, "unknown ownership")
-	o := indexWorkerBMIs(nil)
+	o := indexWorkerBMIs(r, nil)
 	o.agents = &unstructured.UnstructuredList{}
 	if _, err := r.observeExistingWorkers(context.Background(), co, "tenant", o); err == nil {
 		Fail("unknown ownership permitted convergence")
 	}
-	r.macResolver = nil
-	resolve := r.workerMACResolver(o)
 	for range 3 {
-		if got := resolve(context.Background(), "missing"); len(got) != 0 {
+		if got := r.observeWorkerMACs(context.Background(), co.Status.Workers, o)["slot"]; len(got) != 0 {
 			Fail("unknown evidence produced MACs")
 		}
 	}

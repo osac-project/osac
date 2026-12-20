@@ -207,7 +207,7 @@ var _ = It("ends the invocation after a teardown mutation", func() {
 	agent.SetUID("old")
 	agent.SetLabels(map[string]string{workerNameLabel: w.Name})
 	Expect(r.Create(context.Background(), agent)).To(Succeed())
-	o := indexWorkerBMIs(nil)
+	o := indexWorkerBMIs(r, nil)
 	o.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 	stop, err := r.reconcileWorkerTeardown(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred(), "Agent mutation must end the invocation: stop=%v err=%v deletes=%d", stop, err, fc.deletes)
@@ -295,6 +295,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 		conflicting.SetNamespace(co.Namespace)
 		conflicting.SetName("different-agent")
 		conflicting.SetUID("different-agent-uid")
+		conflicting.SetLabels(map[string]string{workerNameLabel: blocked.Name})
 		Expect(unstructured.SetNestedSlice(conflicting.Object, []any{
 			map[string]any{"macAddress": mac},
 		}, "status", "inventory", "interfaces")).To(Succeed())
@@ -361,7 +362,7 @@ var _ = Describe("Agent cleanup before BMI deletion", func() {
 				other.SetUID("other-uid")
 				Expect(r.Create(context.Background(), other)).To(Succeed())
 			}
-			o := indexWorkerBMIs(nil)
+			o := indexWorkerBMIs(r, nil)
 			o.agents = &unstructured.UnstructuredList{} // Deliberate cached omission.
 			for range 2 {
 				kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
@@ -486,3 +487,91 @@ func replacementAgentFixture(namespace, name, uid, mac string) *unstructured.Uns
 	agent.SetUID(types.UID(uid))
 	return agent
 }
+
+var _ = Describe("ComputeInstance cleanup", func() {
+	It("keeps Agent-first VM cleanup working after interface MACs disappear", func() {
+		ctx := context.Background()
+		r, fc, co, _ := computeStageHarness()
+		co.Spec.SupportsAutomaticCaaSEndpoints = true
+		Expect(r.Update(ctx, co)).To(Succeed())
+		w := &co.Status.Workers[0]
+		w.Instance.ID = "compute-1"
+		w.Phase = workerPhaseUnbinding
+		w.CreateState = v1alpha1.WorkerCreateStateAttempted
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		instance := ownedComputeFixture(co, w.Instance.Name, w.Instance.ID)
+		instance.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
+			privatev1.ComputeInstanceInterfaceStatus_builder{MacAddress: "02:00:00:00:00:01"}.Build(),
+		})
+		fc.instances = []*privatev1.ComputeInstance{instance}
+		agent := replacementAgentFixture(co.Namespace, "unlabelled-agent", "agent-uid", "02:00:00:00:00:01")
+		Expect(r.Create(ctx, agent)).To(Succeed())
+		other := &unstructured.Unstructured{}
+		other.SetGroupVersionKind(agentGVK)
+		other.SetNamespace(co.Namespace)
+		other.SetName("another-order-agent")
+		other.SetUID("another-order-agent-uid")
+		other.SetLabels(map[string]string{clusterOrderLabel: "another-order"})
+		Expect(r.Create(ctx, other)).To(Succeed())
+		current := co.Status.Workers[0]
+		gone, err := r.cleanupWorker(ctx, co, &current)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeFalse())
+		Expect(current.Agent).To(Equal(&v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: string(agent.GetUID())}))
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(agent), agent)).To(Succeed())
+		Expect(fc.deletes).To(BeZero())
+		co.Status.Workers[0] = current
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		instance.GetStatus().SetInterfaces(nil)
+		gone, err = r.cleanupWorker(ctx, co, &current)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeFalse())
+		Expect(fc.deletes).To(BeZero())
+		deleted := &unstructured.Unstructured{}
+		deleted.SetGroupVersionKind(agentGVK)
+		Expect(apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(agent), deleted))).To(BeTrue())
+		gone, err = r.cleanupWorker(ctx, co, &current)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeFalse())
+		Expect(fc.deletes).To(Equal(1))
+		Expect(current.Instance.ID).To(Equal(instance.GetId()))
+		co.Status.Workers[0] = current
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		gone, err = r.cleanupWorker(ctx, co, &current)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeFalse(), "deleting state is not absence")
+		Expect(fc.deletes).To(Equal(1))
+		fc.instances = nil
+		gone, err = r.cleanupWorker(ctx, co, &current)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gone).To(BeTrue(), "the recorded ID must return NotFound before release")
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(other), other)).To(Succeed())
+		Expect(string(other.GetUID())).To(Equal("another-order-agent-uid"))
+	})
+
+	DescribeTable("keeps cleanup pending when VM MACs and Agent association are unavailable",
+		func(ctx SpecContext, recordedAgent bool) {
+			r, fc, co, _ := computeStageHarness()
+			w := &co.Status.Workers[0]
+			w.Phase = workerPhaseDeleting
+			w.Instance.ID = "compute-1"
+			if recordedAgent {
+				w.Agent = &v1alpha1.WorkerAgentReference{Name: "agent", UID: "old-uid"}
+			}
+			Expect(r.Status().Update(ctx, co)).To(Succeed())
+			instance := ownedComputeFixture(co, w.Instance.Name, w.Instance.ID)
+			instance.GetStatus().SetState(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING)
+			fc.instances = []*privatev1.ComputeInstance{instance}
+			agent := replacementAgentFixture(co.Namespace, "agent", "agent-uid", "02:00:00:00:00:01")
+			Expect(r.Create(ctx, agent)).To(Succeed())
+			gone, err := r.cleanupWorker(ctx, co, w)
+			Expect(errors.Is(err, errWorkerRecoveryPending)).To(BeTrue(), "%v", err)
+			Expect(gone).To(BeFalse())
+			Expect(fc.deletes).To(BeZero())
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(agent), agent)).To(Succeed())
+			Expect(string(agent.GetUID())).To(Equal("agent-uid"))
+		},
+		Entry("unlabelled Agent with a different UID", true),
+		Entry("unlabelled Agent without a saved reference", false),
+	)
+})

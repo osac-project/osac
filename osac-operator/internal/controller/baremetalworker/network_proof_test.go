@@ -14,10 +14,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -87,8 +89,9 @@ func workerNetworkProofFixture(now time.Time) (*Reconciler, *v1alpha1.ClusterOrd
 			Status: metav1.ConditionTrue,
 		}}},
 	}
-	observation := indexWorkerBMIs([]*privatev1.BareMetalInstance{privateBMI})
-	observation.networkAttachments[proofBMIID] = attachment
+	r := &Reconciler{NetworkingProvisioningEnabled: true}
+	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privateBMI})
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[proofBMIID] = []*v1alpha1.NetworkAttachment{attachment}
 	co := &v1alpha1.ClusterOrder{
 		Spec: v1alpha1.ClusterOrderSpec{
 			NetworkAttachment: &v1alpha1.ClusterNetworkAttachment{SubnetRef: proofSubnetID},
@@ -100,30 +103,32 @@ func workerNetworkProofFixture(now time.Time) (*Reconciler, *v1alpha1.ClusterOrd
 		Phase:    workerPhaseWaitingForAgent,
 		Instance: v1alpha1.WorkerInstanceReference{ID: proofBMIID},
 	}
-	return &Reconciler{NetworkingProvisioningEnabled: true}, co, worker, observation
+	return r, co, worker, observation
 }
 
 var _ = It("requires handoff and an accepted lease before worker binding", func() {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
-	r, co, worker, observation := workerNetworkProofFixture(now)
+	_, _, _, observation := workerNetworkProofFixture(now)
+	bmi := observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[proofBMIID].(bareMetalInstance).BareMetalInstance
+	attachments := observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[proofBMIID]
 
-	proof, ready, err := r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bmiReady).To(BeTrue())
-	Expect(proof.bindingReady).To(BeTrue())
-	Expect(proof.mac).To(Equal(proofMAC))
-	Expect(proof.leaseAddress).To(Equal(proofLease))
-	Expect(agentMatchesWorkerLease(workerProofAgent(proofMAC, proofLease), proof.mac, proof.leaseAddress)).To(BeTrue(),
+	proof := bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeTrue())
+	Expect(proof.lease).NotTo(BeNil())
+	Expect(proof.lease.macAddress).To(Equal(proofMAC))
+	Expect(proof.lease.ipAddress).To(Equal(proofLease))
+	Expect(agentMatchesWorkerLease(workerProofAgent(proofMAC, proofLease), proof.lease.macAddress, proof.lease.ipAddress)).To(BeTrue(),
 		"Agent inventory with the accepted selected-port lease did not match")
-	Expect(agentMatchesWorkerLease(workerProofAgent("00:11:22:33:44:55", proofLease), proof.mac, proof.leaseAddress)).To(BeFalse(),
+	Expect(agentMatchesWorkerLease(workerProofAgent("00:11:22:33:44:55", proofLease), proof.lease.macAddress, proof.lease.ipAddress)).To(BeFalse(),
 		"Agent inventory on a different interface MAC matched the worker lease")
+	Expect(agentMatchesWorkerLease(workerProofAgent(proofMAC, "192.0.2.99"), proof.lease.macAddress, proof.lease.ipAddress)).To(BeFalse(),
+		"Agent inventory with a different IP address matched the worker lease")
 
-	bmi := observation.byID[proofBMIID]
 	bmi.GetStatus().ClearNetworkHandoffCompleteAt()
-	_, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeFalse(), "missing handoff completion proof remained available")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true).IsZero()).To(BeTrue(), "missing handoff completion proof remained available")
+	Expect(proof.prerequisitesReady).To(BeFalse(), "missing handoff completion permitted binding")
 
 	bmi.GetStatus().SetNetworkHandoffCompleteAt(timestamppb.New(now))
 	bmi.GetStatus().SetConditions([]*privatev1.BareMetalInstanceCondition{
@@ -132,10 +137,9 @@ var _ = It("requires handoff and an accepted lease before worker binding", func(
 			Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		}.Build(),
 	})
-	proof, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bmiReady).To(BeFalse(), "non-Ready BMI unexpectedly became bindable")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeFalse(), "non-Ready BMI unexpectedly became bindable")
 	bmi.GetStatus().SetConditions([]*privatev1.BareMetalInstanceCondition{
 		privatev1.BareMetalInstanceCondition_builder{
 			Type:   privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
@@ -143,30 +147,35 @@ var _ = It("requires handoff and an accepted lease before worker binding", func(
 		}.Build(),
 	})
 	bmi.GetStatus().ClearIpDiscoveryCompleteAt()
-	proof, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bindingReady).To(BeFalse(), "unaccepted lease unexpectedly became bindable")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeFalse(), "unaccepted lease unexpectedly became bindable")
 	bmi.GetStatus().SetIpDiscoveryCompleteAt(timestamppb.New(now))
-	attachment := observation.networkAttachments[proofBMIID]
+	attachment := observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[proofBMIID][0]
 	attachment.Status.Conditions[0].Status = metav1.ConditionFalse
-	proof, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bindingReady).To(BeFalse(), "unready NetworkAttachment unexpectedly became bindable")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeFalse(), "unready NetworkAttachment unexpectedly became bindable")
 	attachment.Status.Conditions[0].Status = metav1.ConditionTrue
 	attachment.Generation = 1
 	attachment.Status.Conditions[0].ObservedGeneration = 0
-	proof, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bindingReady).To(BeFalse(), "stale zero ObservedGeneration unexpectedly became bindable")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeFalse(), "stale zero ObservedGeneration unexpectedly became bindable")
 	attachment.Status.Conditions[0].ObservedGeneration = attachment.Generation
 	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetMacAddress("00:11:22:33:44:55")
-	proof, ready, err = r.workerNetworkProof(context.Background(), co, worker, observation)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bindingReady).To(BeFalse(), "mismatched accepted lease MAC unexpectedly became bindable")
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(bareMetalRegistrationReadyAt(bmi, true)).To(Equal(now))
+	Expect(proof.prerequisitesReady).To(BeFalse(), "mismatched accepted lease MAC unexpectedly became bindable")
+
+	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetMacAddress(proofMAC)
+	attachment.Spec.Interface.Name = "other-interface"
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(proof.prerequisitesReady).To(BeFalse(), "a different interface authorized binding")
+	attachment.Spec.Interface.Name = proofInterface
+	attachment.Spec.Subnet = "other-subnet"
+	proof = bareMetalInstanceBindingStatus(bmi, attachments, proofSubnetID, true)
+	Expect(proof.prerequisitesReady).To(BeFalse(), "a different subnet authorized binding")
 })
 
 var _ = It("uses the latest publication evidence for the registration deadline", func() {
@@ -174,19 +183,266 @@ var _ = It("uses the latest publication evidence for the registration deadline",
 	managementReady := networkReady.Add(5 * time.Minute)
 	apiPublished := networkReady.Add(10 * time.Minute)
 	worker := v1alpha1.WorkerStatus{}
-	evidence := workerNetworkProof{networkReadyAt: networkReady, provisionReady: networkReady}
-	deadline := registrationDeadline(worker, evidence, managementReady, &apiPublished, true)
+	deadline := registrationDeadline(worker, networkReady, managementReady, &apiPublished, true)
 	want := metav1.NewTime(apiPublished.Add(agentRegistrationTimeout))
 	Expect(deadline).NotTo(BeNil())
 	Expect(deadline.Equal(&want)).To(BeTrue())
 
 	// The provider-networking-disabled path uses provision completion and
 	// management publication; it does not require API DNS publication.
-	disabledDeadline := registrationDeadline(worker, evidence, managementReady, nil, false)
+	disabledDeadline := registrationDeadline(worker, networkReady, managementReady, nil, false)
 	disabledWant := metav1.NewTime(managementReady.Add(agentRegistrationTimeout))
 	Expect(disabledDeadline).NotTo(BeNil())
 	Expect(disabledDeadline.Equal(&disabledWant)).To(BeTrue())
+
+	worker.RegistrationDeadline = deadline
+	for _, providerNetworking := range []bool{false, true} {
+		retained := registrationDeadline(worker, time.Time{}, managementReady, &apiPublished, providerNetworking)
+		Expect(retained.Equal(deadline)).To(BeTrue(), "missing prerequisites cleared the saved deadline")
+		retained = registrationDeadline(worker, networkReady, networkReady, &networkReady, providerNetworking)
+		Expect(retained.Equal(deadline)).To(BeTrue(), "an earlier observation shortened the saved deadline")
+	}
 })
+
+var _ = It("separates configuration completion from binding without provider networking", func() {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	_, _, _, observation := workerNetworkProofFixture(now)
+	bmi := observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[proofBMIID].(bareMetalInstance).BareMetalInstance
+	Expect(bareMetalInstanceBindingStatus(bmi, nil, "", false)).To(BeZero())
+	Expect(bareMetalRegistrationReadyAt(bmi, false).IsZero()).To(BeTrue())
+
+	configured := privatev1.BareMetalInstanceCondition_builder{
+		Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+		Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		LastTransitionTime: timestamppb.New(now),
+	}.Build()
+	bmi.GetStatus().SetConditions([]*privatev1.BareMetalInstanceCondition{configured})
+	provisioning := bareMetalInstanceBindingStatus(bmi, nil, "", false)
+	Expect(bareMetalRegistrationReadyAt(bmi, false)).To(Equal(now))
+	Expect(provisioning.prerequisitesReady).To(BeFalse())
+	Expect(provisioning.lease).To(BeNil())
+
+	bmi.GetStatus().SetConditions(append(bmi.GetStatus().GetConditions(),
+		privatev1.BareMetalInstanceCondition_builder{
+			Type:   privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+			Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		}.Build()))
+	provisioning = bareMetalInstanceBindingStatus(bmi, nil, "", false)
+	Expect(bareMetalRegistrationReadyAt(bmi, false)).To(Equal(now))
+	Expect(provisioning.prerequisitesReady).To(BeTrue())
+	Expect(provisioning.lease).To(BeNil())
+
+	configured.ClearLastTransitionTime()
+	Expect(bareMetalInstanceBindingStatus(bmi, nil, "", false)).To(BeZero())
+	Expect(bareMetalRegistrationReadyAt(bmi, false).IsZero()).To(BeTrue())
+	configured.SetLastTransitionTime(&timestamppb.Timestamp{Seconds: 253402300800})
+	Expect(bareMetalInstanceBindingStatus(bmi, nil, "", false)).To(BeZero())
+	Expect(bareMetalRegistrationReadyAt(bmi, false).IsZero()).To(BeTrue())
+	configured.SetLastTransitionTime(timestamppb.New(now))
+	configured.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
+	Expect(bareMetalInstanceBindingStatus(bmi, nil, "", false)).To(BeZero())
+	Expect(bareMetalRegistrationReadyAt(bmi, false).IsZero()).To(BeTrue())
+})
+
+var _ = It("keeps unsupported VM networking separate from a BMI with the same ID", func() {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	r, co, worker, observation := workerNetworkProofFixture(now)
+	worker.Kind = v1alpha1.WorkerKindComputeInstance
+	r.WorkerNetworkConfigGate = true
+	observation.instances[worker.Kind] = indexWorkerInstances(computeWorkerClient{}, []workerInstance{
+		computeInstance{privatev1.ComputeInstance_builder{Id: worker.Instance.ID}.Build()},
+	})
+
+	readyAt, err := r.observeWorkerRegistration(context.Background(), worker, observation)
+	Expect(err).To(MatchError(ContainSubstring("networking for worker kind \"ComputeInstance\" is not implemented")))
+	Expect(readyAt.IsZero()).To(BeTrue())
+	provisioning, err := r.observeWorkerBinding(context.Background(), co, worker, workerProofAgent(proofMAC, proofLease), observation)
+	Expect(err).To(MatchError(ContainSubstring("networking for worker kind \"ComputeInstance\" is not implemented")))
+	Expect(provisioning).To(BeZero())
+})
+
+func bareMetalNetworkConfigFixture(co *v1alpha1.ClusterOrder, agent *unstructured.Unstructured) *unstructured.Unstructured {
+	config := &unstructured.Unstructured{}
+	config.SetGroupVersionKind(nmStateConfigListGVK.GroupVersion().WithKind("NMStateConfig"))
+	config.SetName(co.Name + "-" + agent.GetName() + "-network")
+	config.SetNamespace(co.Namespace)
+	config.SetLabels(map[string]string{clusterOrderLabel: co.Name})
+	config.SetAnnotations(map[string]string{agentUIDAnnotation: string(agent.GetUID())})
+	return config
+}
+
+var _ = DescribeTable("observes Agent-dependent bare-metal binding prerequisites",
+	func(change string, wantReady, wantError bool) {
+		ctx := context.Background()
+		now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+		r, co, worker, observation := workerNetworkProofFixture(now)
+		co.Name, co.Namespace = "caas-order", "osac"
+		r.WorkerNetworkConfigGate = change != "disabled"
+		agent := workerProofAgent(proofMAC, proofLease)
+		agent.SetName("worker-agent")
+		agent.SetUID("worker-agent-uid")
+		config := bareMetalNetworkConfigFixture(co, agent)
+		objects := []client.Object{config}
+		switch change {
+		case "missing":
+			objects = nil
+		case "wrong-name":
+			config.SetName("other-network")
+		case "wrong-namespace":
+			config.SetNamespace("other-namespace")
+		case "wrong-agent":
+			config.SetAnnotations(map[string]string{agentUIDAnnotation: "other-agent-uid"})
+		case "missing-agent-uid":
+			agent.SetUID("")
+		case "deleting":
+			deleted := metav1.NewTime(now)
+			config.SetDeletionTimestamp(&deleted)
+			config.SetFinalizers([]string{"test"})
+		}
+		scheme := runtime.NewScheme()
+		scheme.AddKnownTypeWithName(nmStateConfigListGVK, &unstructured.UnstructuredList{})
+		reads := 0
+		readFailure := errors.New("network configuration read failed")
+		kube := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				reads++
+				if change == "read-error" || change == "disabled" {
+					return readFailure
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}).Build()
+		r.Client, r.apiReader = kube, kube
+
+		readyAt, err := r.observeWorkerRegistration(ctx, worker, observation)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readyAt).To(Equal(now))
+		Expect(reads).To(BeZero(), "registration waited for Agent-dependent configuration")
+		binding, err := r.observeWorkerBinding(ctx, co, worker, agent, observation)
+		if wantError {
+			Expect(err).To(MatchError(readFailure))
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(binding.prerequisitesReady).To(Equal(wantReady))
+		if change == "disabled" {
+			Expect(reads).To(BeZero())
+		} else {
+			Expect(reads).To(Equal(1))
+		}
+	},
+	Entry("accepts configuration for the matched Agent", "ready", true, false),
+	Entry("waits for missing configuration", "missing", false, false),
+	Entry("rejects a different configuration name", "wrong-name", false, false),
+	Entry("rejects another namespace", "wrong-namespace", false, false),
+	Entry("rejects another Agent UID", "wrong-agent", false, false),
+	Entry("requires the matched Agent UID", "missing-agent-uid", false, false),
+	Entry("rejects terminating configuration", "deleting", false, false),
+	Entry("returns configuration read errors", "read-error", false, true),
+	Entry("skips the disabled BM requirement", "disabled", true, false),
+)
+
+var _ = DescribeTable("rechecks provisioning before Agent approval", func(change string, providerNetworking, wantApproved bool) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	r, co, worker, observation := workerNetworkProofFixture(now)
+	co.Name = "caas-order"
+	co.Namespace = "osac"
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	r.networkingNamespace = "networking"
+	r.NetworkingProvisioningEnabled = providerNetworking
+	r.WorkerNetworkConfigGate = change == "configuration"
+	agent := workerProofAgent(proofMAC, proofLease)
+	agent.SetGroupVersionKind(agentGVK)
+	agent.SetName("worker-agent")
+	agent.SetNamespace(co.Namespace)
+	agent.SetUID("worker-agent-uid")
+	worker.Agent = &v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: string(agent.GetUID())}
+
+	cachedBMI := observation.instances[worker.Kind].byID[worker.Instance.ID].(bareMetalInstance).BareMetalInstance
+	if !providerNetworking {
+		cachedBMI.GetStatus().SetConditions(append(cachedBMI.GetStatus().GetConditions(),
+			privatev1.BareMetalInstanceCondition_builder{
+				Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+				Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				LastTransitionTime: timestamppb.New(now),
+			}.Build()))
+	}
+	bmi := proto.Clone(cachedBMI).(*privatev1.BareMetalInstance)
+	attachment := observation.instances[worker.Kind].networkAttachmentsByID[worker.Instance.ID][0].DeepCopy()
+	attachment.Name = "worker-attachment"
+	attachment.Namespace = r.networkingNamespace
+	switch change {
+	case "lease":
+		bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetIpAddress("192.0.2.99")
+	case "attachment":
+		attachment.Status.Conditions[0].Status = metav1.ConditionFalse
+	case "instance":
+		bmi.GetStatus().GetConditions()[0].SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
+	}
+	scheme := runtime.NewScheme()
+	Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
+	scheme.AddKnownTypeWithName(nmStateConfigListGVK, &unstructured.UnstructuredList{})
+	config := bareMetalNetworkConfigFixture(co, agent)
+	objects := []client.Object{agent, config}
+	if providerNetworking {
+		objects = append(objects, attachment)
+	}
+	attachmentReads, configReads := 0, 0
+	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*v1alpha1.NetworkAttachmentList); ok {
+				attachmentReads++
+			}
+			if list.GetObjectKind().GroupVersionKind() == nmStateConfigListGVK {
+				configReads++
+			}
+			return c.List(ctx, list, opts...)
+		},
+	}).Build()
+	r.Client, r.apiReader = kube, kube
+	fc := &bmiObservationClient{nodeSetClient: &nodeSetClient{bmis: []*privatev1.BareMetalInstance{bmi}}}
+	r.fulfillment = fc
+
+	cached, err := r.observeWorkerBinding(ctx, co, worker, agent, observation)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(cached.readyForAgent(agent)).To(BeTrue())
+	Expect(fc.gets).To(BeZero())
+	if change == "configuration" {
+		Expect(kube.Get(ctx, client.ObjectKeyFromObject(config), config)).To(Succeed())
+		config.SetGroupVersionKind(nmStateConfigListGVK.GroupVersion().WithKind("NMStateConfig"))
+		config.SetAnnotations(map[string]string{agentUIDAnnotation: "replacement-agent-uid"})
+		Expect(kube.Update(ctx, config)).To(Succeed())
+	}
+	err = r.bindAgent(ctx, co, agent, &worker, observation)
+	if wantApproved {
+		Expect(err).NotTo(HaveOccurred())
+	} else {
+		Expect(err).To(MatchError(errAgentLeaseChanged))
+	}
+	Expect(fc.gets).To(Equal(1), "approval reused the cached instance")
+	if providerNetworking {
+		Expect(attachmentReads).To(Equal(1))
+	} else {
+		Expect(attachmentReads).To(BeZero())
+	}
+	if change == "configuration" {
+		Expect(configReads).To(Equal(2), "approval reused the Agent-dependent configuration")
+	}
+	stored := &unstructured.Unstructured{}
+	stored.SetGroupVersionKind(agentGVK)
+	Expect(kube.Get(ctx, client.ObjectKeyFromObject(agent), stored)).To(Succeed())
+	Expect(unstructuredNestedBool(stored, "spec", "approved")).To(Equal(wantApproved))
+},
+	Entry("approves unchanged provisioning", "unchanged", true, true),
+	Entry("rejects a changed lease", "lease", true, false),
+	Entry("rejects an unready attachment", "attachment", true, false),
+	Entry("rejects an unready instance", "instance", true, false),
+	Entry("rejects changed Agent-dependent configuration", "configuration", true, false),
+	Entry("approves with provider networking disabled", "unchanged", false, true),
+	Entry("rejects an unready instance with provider networking disabled", "instance", false, false),
+	Entry("rejects changed configuration with provider networking disabled", "configuration", false, false),
+)
 
 var _ = It("requires successful API DNS publication evidence before binding", func() {
 	published := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
@@ -226,12 +482,11 @@ var _ = It("persists CaaS Agent identity before approval", func() {
 	r.Client = kube
 	r.apiReader = kube
 	r.recorder = events.NewFakeRecorder(10)
-	r.macResolver = func(context.Context, string) []string { return []string{proofMAC} }
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 	observation.agents = agents
 	workers := []v1alpha1.WorkerStatus{worker}
 
-	bound, err := r.matchAndBindAgents(context.Background(), co, agents, workers, r.macResolver, observation)
+	bound, err := r.matchAndBindAgents(context.Background(), co, agents, workers, map[string][]string{worker.Name: {proofMAC}}, observation)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(bound).To(Equal(0))
 	Expect(workers[0].Agent).To(BeNil(), "binding occurred without ManagementPublicationReady")
@@ -240,7 +495,7 @@ var _ = It("persists CaaS Agent identity before approval", func() {
 		Status:             metav1.ConditionTrue,
 		LastTransitionTime: metav1.NewTime(now),
 	}}
-	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, r.macResolver, observation)
+	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, map[string][]string{worker.Name: {proofMAC}}, observation)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(bound).To(Equal(0))
 	Expect(workers[0].Agent).To(BeNil(), "binding occurred without API DNS publication")
@@ -251,7 +506,7 @@ var _ = It("persists CaaS Agent identity before approval", func() {
 		Manager: v1alpha1.NetworkJobManagerNone,
 		State:   v1alpha1.NetworkJobStateSucceeded,
 	}}
-	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, r.macResolver, observation)
+	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, map[string][]string{worker.Name: {proofMAC}}, observation)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(bound).To(Equal(0))
 	Expect(workers[0].Agent).NotTo(BeNil())
@@ -263,7 +518,7 @@ var _ = It("persists CaaS Agent identity before approval", func() {
 	Expect(unstructuredNestedBool(stored, "spec", "approved")).To(BeFalse(),
 		"Agent was approved before its identity was persisted")
 
-	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, r.macResolver, observation)
+	bound, err = r.matchAndBindAgents(context.Background(), co, agents, workers, map[string][]string{worker.Name: {proofMAC}}, observation)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(bound).To(Equal(1))
 	Expect(workers[0].Phase).To(Equal(workerPhaseBinding))
@@ -305,15 +560,15 @@ var _ = It("keeps recording other workers when an Agent read fails", func() {
 	workerB.Instance.Name = "worker-b"
 	workerB.Instance.ID = bmiB
 
-	bmi := proto.Clone(observation.byID[proofBMIID]).(*privatev1.BareMetalInstance)
+	bmi := proto.Clone(observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[proofBMIID].(bareMetalInstance).BareMetalInstance).(*privatev1.BareMetalInstance)
 	bmi.SetId(bmiB)
 	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetIpAddress(leaseB)
 	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetMacAddress(macB)
-	attachment := observation.networkAttachments[proofBMIID].DeepCopy()
+	attachment := observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[proofBMIID][0].DeepCopy()
 	attachment.Spec.Target.ID = bmiB
 	attachment.Spec.Interface.MACAddress = macB
-	observation.byID[bmiB] = bmi
-	observation.networkAttachments[bmiB] = attachment
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[bmiB] = bareMetalInstance{bmi}
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[bmiB] = []*v1alpha1.NetworkAttachment{attachment}
 
 	deadline := metav1.NewTime(time.Now().Add(time.Hour))
 	workerA.RegistrationDeadline = &deadline
@@ -337,12 +592,6 @@ var _ = It("keeps recording other workers when an Agent read fails", func() {
 	r.Client = &agentGetFailClient{Client: kube, failName: "agent-a"}
 	r.apiReader = r.Client
 	r.recorder = events.NewFakeRecorder(10)
-	r.macResolver = func(_ context.Context, id string) []string {
-		if id == bmiB {
-			return []string{macB}
-		}
-		return []string{proofMAC}
-	}
 
 	got, res, err := r.reconcileObservedAgents(context.Background(),
 		co, []v1alpha1.WorkerStatus{workerA, workerB}, observation)
@@ -387,12 +636,12 @@ var _ = It("binds a worker whose order references the subnet by name", func() {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	r, co, worker, observation := workerNetworkProofFixture(now)
 	co.Spec.NetworkAttachment.SubnetRef = "subnet-proof-name"
-	proof, ready, err := r.workerNetworkProof(context.Background(), co, worker, observation)
+	proof, err := r.observeWorkerBinding(context.Background(), co, worker, workerProofAgent(proofMAC, proofLease), observation)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(ready).To(BeTrue())
-	Expect(proof.bindingReady).To(BeTrue(), "a name-based subnet reference blocked binding")
-	Expect(proof.mac).To(Equal(proofMAC))
-	Expect(proof.leaseAddress).To(Equal(proofLease))
+	Expect(proof.prerequisitesReady).To(BeTrue(), "a name-based subnet reference blocked binding")
+	Expect(proof.lease).NotTo(BeNil())
+	Expect(proof.lease.macAddress).To(Equal(proofMAC))
+	Expect(proof.lease.ipAddress).To(Equal(proofLease))
 })
 
 // A proof read failure for one worker must not stop a healthy worker from
@@ -431,17 +680,17 @@ var _ = It("binds a healthy worker while another worker's network proof read fai
 	workerB.Instance.Name = "worker-b"
 	workerB.Instance.ID = bmiB
 
-	bmi := proto.Clone(observation.byID[proofBMIID]).(*privatev1.BareMetalInstance)
+	bmi := proto.Clone(observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[proofBMIID].(bareMetalInstance).BareMetalInstance).(*privatev1.BareMetalInstance)
 	bmi.SetId(bmiB)
 	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetIpAddress(leaseB)
 	bmi.GetStatus().GetNetworkAttachmentStatuses()[0].SetMacAddress(macB)
-	attachment := observation.networkAttachments[proofBMIID].DeepCopy()
+	attachment := observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[proofBMIID][0].DeepCopy()
 	attachment.Spec.Target.ID = bmiB
 	attachment.Spec.Interface.MACAddress = macB
-	observation.byID[bmiB] = bmi
-	observation.networkAttachments[bmiB] = attachment
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].byID[bmiB] = bareMetalInstance{bmi}
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID[bmiB] = []*v1alpha1.NetworkAttachment{attachment}
 	proofFailure := status.Error(codes.Unavailable, "proof read failed")
-	observation.gets[bmiA] = bmiGetResult{err: proofFailure}
+	observation.instances[v1alpha1.WorkerKindBareMetalInstance].gets[bmiA] = instanceGetResult{err: proofFailure}
 
 	deadline := metav1.NewTime(time.Now().Add(time.Hour))
 	workerA.RegistrationDeadline = &deadline
@@ -459,12 +708,6 @@ var _ = It("binds a healthy worker while another worker's network proof read fai
 	r.Client = kube
 	r.apiReader = kube
 	r.recorder = events.NewFakeRecorder(10)
-	r.macResolver = func(_ context.Context, id string) []string {
-		if id == bmiB {
-			return []string{macB}
-		}
-		return []string{proofMAC}
-	}
 
 	workers := []v1alpha1.WorkerStatus{workerA, workerB}
 	got, res, err := r.reconcileObservedAgents(context.Background(), co, workers, observation)

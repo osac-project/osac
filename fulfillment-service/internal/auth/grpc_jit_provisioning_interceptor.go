@@ -90,6 +90,7 @@ func (i *GrpcJitProvisioningInterceptor) BootstrapUnaryServer(ctx context.Contex
 		if err == nil && BootstrapAdminKeycloakID(ctx, i.bootstrapAdminIssuer, identity.Username) != "" {
 			// Only the provisioner receives this scope. The handler receives the evaluated subject.
 			bootstrapCtx := ContextWithSubject(ctx, &Subject{User: identity.Username, Tenant: SystemTenant, Tenants: AllTenants})
+			bootstrapCtx = ContextWithAuthenticationMethod(bootstrapCtx, identity.AuthMethod)
 			if err := i.provisionIfNeeded(bootstrapCtx); err != nil {
 				return nil, err
 			}

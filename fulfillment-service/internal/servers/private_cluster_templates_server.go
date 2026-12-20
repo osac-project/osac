@@ -125,6 +125,7 @@ func (b *PrivateClusterTemplatesServerBuilder) Build() (result *PrivateClusterTe
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("spec_defaults.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {

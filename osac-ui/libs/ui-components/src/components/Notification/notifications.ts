@@ -5,7 +5,6 @@ import {
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
-  Notifications,
 } from '@osac/types';
 
 import { type CelFilter, celRequired } from '../../api/cel';
@@ -73,8 +72,8 @@ export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notifica
   ),
 );
 
-export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(
+  (filter) => filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
 );
 
 /** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */

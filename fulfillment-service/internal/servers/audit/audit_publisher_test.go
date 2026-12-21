@@ -129,6 +129,17 @@ func TestPublisherEnqueueIsBoundedAndDrains(t *testing.T) {
 	require.Equal(t, []string{testAuditTopicPrefix + "tenant-a"}, admin.topics)
 }
 
+func TestPublisherEnsureTopicReturnsContextError(t *testing.T) {
+	admin := &fakeAuditAdmin{}
+	publisher := buildTestPublisher(t, &fakeAuditProducer{}, admin, 1, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := publisher.ensureTopic(ctx, testAuditTopicPrefix+"tenant-canceled")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Empty(t, admin.topics)
+	require.NoError(t, publisher.Close())
+}
+
 func TestPublisherRetriesFailedSend(t *testing.T) {
 	producer := &fakeAuditProducer{sendErrs: []error{errors.New("transient"), nil}}
 	admin := &fakeAuditAdmin{}

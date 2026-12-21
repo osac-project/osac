@@ -112,7 +112,9 @@ func (b *PublisherBuilder) Build() (*AsyncPublisher, error) {
 	if b.drainTimeout <= 0 {
 		return nil, errors.New("publisher drain timeout must be greater than zero")
 	}
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), b.drainTimeout)
+	// The worker must remain usable for the service's entire lifetime. Close
+	// starts the drain deadline and cancels this context when that deadline ends.
+	closeCtx, closeCancel := context.WithCancel(context.Background())
 	publisher := &AsyncPublisher{
 		logger:       b.logger,
 		retryCount:   b.retryCount,
@@ -272,6 +274,10 @@ func (p *AsyncPublisher) ensureTopic(ctx context.Context, topic string) error {
 	}, false)
 	if err != nil && !errors.Is(err, sarama.ErrTopicAlreadyExists) {
 		return err
+	}
+	// Do not send after the shutdown drain deadline has expired.
+	if err := ctx.Err(); err != nil {
+		return ctx.Err()
 	}
 	p.topics[topic] = struct{}{}
 	return nil

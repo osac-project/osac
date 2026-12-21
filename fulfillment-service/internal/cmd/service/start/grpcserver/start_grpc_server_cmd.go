@@ -113,6 +113,18 @@ func Cmd() *cobra.Command {
 	network.AddListenerFlags(flags, network.MetricsListenerName, network.DefaultMetricsAddress)
 	database.AddFlags(flags)
 	kafka.AddFlags(flags)
+	flags.BoolVar(
+		&runner.args.auditProducerEnabled,
+		"audit-producer-enabled",
+		true,
+		"Enable API audit capture and Kafka publication.",
+	)
+	flags.StringVar(
+		&runner.args.auditKafkaPropertiesFile,
+		"audit-kafka-properties-file",
+		"",
+		"File or directory containing Kafka brokers, user and password for the dedicated audit publisher identity.",
+	)
 	flags.StringVar(
 		&runner.args.authType,
 		"grpc-authn-type",
@@ -263,6 +275,8 @@ type runnerContext struct {
 	args   struct {
 		caFiles                  []string
 		kafkaTopicPrefix         string
+		auditKafkaPropertiesFile string
+		auditProducerEnabled     bool
 		authType                 string
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
@@ -289,6 +303,9 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.args.services.EnableAllIfNoneSet(cmd.Flags())
 	if err := c.args.services.Validate(); err != nil {
 		return fmt.Errorf("invalid service flags: %w", err)
+	}
+	if c.args.auditProducerEnabled && c.args.auditKafkaPropertiesFile == "" {
+		return errors.New("--audit-kafka-properties-file is required for the dedicated audit publisher identity")
 	}
 	aapSecretReaderIssuer, err := auth.ResolveAAPSecretReaderIssuer(
 		c.args.trustedTokenIssuers, c.args.aapSecretReaderIssuer,
@@ -442,6 +459,17 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	kafkaConfig := kafkaTool.Config()
 	kafkaBrokers := kafkaTool.Brokers()
+	var auditKafkaTool kafka.Tool
+	if c.args.auditProducerEnabled {
+		auditKafkaTool, err = kafka.NewTool().
+			SetLogger(c.logger).
+			SetPropertiesFile(c.args.auditKafkaPropertiesFile).
+			SetCAPool(caPool).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create audit Kafka configuration: %w", err)
+		}
+	}
 
 	// Wait till the database is available:
 	dbTool, err := database.NewTool().
@@ -743,46 +771,83 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create disabled-service handler: %w", err)
 	}
 
-	auditKafkaConfig := *kafkaConfig
-	auditKafkaConfig.Admin.Timeout = 10 * time.Second
-	auditKafkaConfig.Producer.Return.Successes = true
-	auditSyncProducer, err := sarama.NewSyncProducer(kafkaBrokers, &auditKafkaConfig)
-	if err != nil {
-		return fmt.Errorf("failed to create audit Kafka producer: %w", err)
+	unaryInterceptors := []grpc.UnaryServerInterceptor{
+		panicInterceptor.UnaryServer,
+		metricsInterceptor.UnaryServer,
+		loggingInterceptor.UnaryServer,
+		validationInterceptor.UnaryServer,
+		txInterceptor.UnaryServer,
+		authnInterceptor.UnaryServer,
 	}
-	auditProducer, ok := auditSyncProducer.(sarama.SyncProducerContext)
-	if !ok {
-		_ = auditSyncProducer.Close()
-		return errors.New("audit Kafka producer does not support context-bounded sends")
+	streamInterceptors := []grpc.StreamServerInterceptor{
+		panicInterceptor.StreamServer,
+		metricsInterceptor.StreamServer,
+		loggingInterceptor.StreamServer,
+		validationInterceptor.StreamServer,
+		authnInterceptor.StreamServer,
 	}
-	auditAdmin, err := sarama.NewClusterAdmin(kafkaBrokers, &auditKafkaConfig)
-	if err != nil {
-		_ = auditSyncProducer.Close()
-		return fmt.Errorf("failed to create audit Kafka admin: %w", err)
+	if c.args.auditProducerEnabled {
+		auditKafkaConfig := *auditKafkaTool.Config()
+		auditKafkaConfig.Admin.Timeout = 10 * time.Second
+		auditKafkaConfig.Producer.Return.Successes = true
+		auditSyncProducer, err := sarama.NewSyncProducer(auditKafkaTool.Brokers(), &auditKafkaConfig)
+		if err != nil {
+			return fmt.Errorf("failed to create audit Kafka producer: %w", err)
+		}
+		auditProducer, ok := auditSyncProducer.(sarama.SyncProducerContext)
+		if !ok {
+			_ = auditSyncProducer.Close()
+			return errors.New("audit Kafka producer does not support context-bounded sends")
+		}
+		auditAdmin, err := sarama.NewClusterAdmin(auditKafkaTool.Brokers(), &auditKafkaConfig)
+		if err != nil {
+			_ = auditSyncProducer.Close()
+			return fmt.Errorf("failed to create audit Kafka admin: %w", err)
+		}
+		auditPublisher, err := audit.NewPublisher().
+			SetLogger(c.logger).
+			SetProducer(auditProducer).
+			SetAdmin(auditAdmin).
+			SetTopicPrefix(auditTopicPrefix).
+			SetQueueCapacity(1024).
+			SetRetryCount(3).
+			SetRetryDelay(100 * time.Millisecond).
+			SetRetryCap(time.Second).
+			SetDrainTimeout(10 * time.Second).
+			Build()
+		if err != nil {
+			_ = auditAdmin.Close()
+			_ = auditSyncProducer.Close()
+			return fmt.Errorf("failed to create audit publisher: %w", err)
+		}
+		auditInterceptor, err := audit.NewInterceptor().SetPublisher(auditPublisher).Build()
+		if err != nil {
+			_ = auditPublisher.Close()
+			_ = auditSyncProducer.Close()
+			_ = auditAdmin.Close()
+			return fmt.Errorf("failed to create audit interceptors: %w", err)
+		}
+		unaryInterceptors = append(unaryInterceptors, auditInterceptor.UnaryServer)
+		streamInterceptors = append(streamInterceptors, auditInterceptor.StreamServer)
+		shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
+			return stderrors.Join(auditSyncProducer.Close(), auditAdmin.Close())
+		})
+		shutdown.AddFunction("audit publisher", 0, func(context.Context) error {
+			return auditPublisher.Close()
+		})
 	}
-	auditPublisher, err := audit.NewPublisher().
-		SetLogger(c.logger).
-		SetProducer(auditProducer).
-		SetAdmin(auditAdmin).
-		SetTopicPrefix(auditTopicPrefix).
-		SetQueueCapacity(1024).
-		SetRetryCount(3).
-		SetRetryDelay(100 * time.Millisecond).
-		SetRetryCap(time.Second).
-		SetDrainTimeout(10 * time.Second).
-		Build()
-	if err != nil {
-		_ = auditAdmin.Close()
-		_ = auditSyncProducer.Close()
-		return fmt.Errorf("failed to create audit publisher: %w", err)
-	}
-	auditInterceptor, err := audit.NewInterceptor().SetPublisher(auditPublisher).Build()
-	if err != nil {
-		_ = auditPublisher.Close()
-		_ = auditSyncProducer.Close()
-		_ = auditAdmin.Close()
-		return fmt.Errorf("failed to create audit interceptors: %w", err)
-	}
+	unaryInterceptors = append(unaryInterceptors,
+		jitProvisioningInterceptor.BootstrapUnaryServer,
+		authzInterceptor.UnaryServer,
+		jitProvisioningInterceptor.UnaryServer,
+		billingAvailabilityInterceptor,
+		referenceValidator.UnaryServer,
+	)
+	streamInterceptors = append(streamInterceptors,
+		authzInterceptor.StreamServer,
+		jitProvisioningInterceptor.StreamServer,
+		referenceValidator.StreamServer,
+	)
 
 	// Create the gRPC server:
 	c.logger.InfoContext(ctx, "Creating gRPC server")
@@ -796,39 +861,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			PermitWithoutStream: true,
 		}),
 		grpc.InTapHandle(disabledServiceHandler),
-		grpc.ChainUnaryInterceptor(
-			panicInterceptor.UnaryServer,
-			metricsInterceptor.UnaryServer,
-			loggingInterceptor.UnaryServer,
-			validationInterceptor.UnaryServer,
-			txInterceptor.UnaryServer,
-			authnInterceptor.UnaryServer,
-			auditInterceptor.UnaryServer,
-			jitProvisioningInterceptor.BootstrapUnaryServer,
-			authzInterceptor.UnaryServer,
-			jitProvisioningInterceptor.UnaryServer,
-			billingAvailabilityInterceptor,
-			referenceValidator.UnaryServer,
-		),
-		grpc.ChainStreamInterceptor(
-			panicInterceptor.StreamServer,
-			metricsInterceptor.StreamServer,
-			loggingInterceptor.StreamServer,
-			validationInterceptor.StreamServer,
-			authnInterceptor.StreamServer,
-			auditInterceptor.StreamServer,
-			authzInterceptor.StreamServer,
-			jitProvisioningInterceptor.StreamServer,
-			referenceValidator.StreamServer,
-		),
+		grpc.ChainUnaryInterceptor(unaryInterceptors...),
+		grpc.ChainStreamInterceptor(streamInterceptors...),
 	)
 	shutdown.AddGrpcServer(network.GrpcListenerName, 0, grpcServer)
-	shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
-		return stderrors.Join(auditSyncProducer.Close(), auditAdmin.Close())
-	})
-	shutdown.AddFunction("audit publisher", 0, func(context.Context) error {
-		return auditPublisher.Close()
-	})
 
 	// Register the reflection server:
 	c.logger.InfoContext(ctx, "Registering gRPC reflection server")

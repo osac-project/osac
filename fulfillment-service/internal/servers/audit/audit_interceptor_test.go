@@ -553,6 +553,24 @@ func TestStreamInterceptorReadsSubjectFromIncomingContext(t *testing.T) {
 	}
 }
 
+func TestAuditAttributionPreservesPlatformAdministratorHomeTenant(t *testing.T) {
+	subject := &auth.Subject{
+		User:           "admin",
+		Tenant:         auth.SystemTenant,
+		PlatformScoped: true,
+		HomeTenant:     "admin-home",
+	}
+
+	tenant, actor := auditAttribution(subject)
+
+	require.Equal(t, "admin-home", tenant)
+	require.Equal(t, "admin-home", actor.GetUser().GetTenant())
+	require.Equal(t, auth.SystemTenant, auditTenant(&auth.Subject{
+		Tenant: auth.SystemTenant, PlatformScoped: true,
+	}))
+	require.Equal(t, systemTenant, auditTenant(&auth.Subject{PlatformScoped: true}))
+}
+
 func TestAuditPublisherPublishesToTenantTopic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -112,7 +112,7 @@ func (i *Interceptor) beginRequest(ctx context.Context, method string) func(
 	subject, ok := auth.SubjectFromContextOK(ctx)
 	requestPublished := false
 	if ok && captureMethod {
-		tenant, actor := auditTenant(subject), auditActor(subject)
+		tenant, actor := auditAttribution(subject)
 		i.enqueue(buildRecordWithAttribution(requestID, method, requestOutcomePending, received, tenant, actor))
 		requestPublished = true
 	}
@@ -125,10 +125,11 @@ func (i *Interceptor) beginRequest(ctx context.Context, method string) func(
 			return
 		}
 		if !requestPublished {
+			tenant, actor := auditAttribution(subject)
 			i.enqueue(buildRecordWithAttribution(requestID, method, requestOutcomePending, received,
-				auditTenant(subject), auditActor(subject)))
+				tenant, actor))
 		}
-		tenant, actor := auditTenant(subject), auditActor(subject)
+		tenant, actor := auditAttribution(subject)
 		record := buildRecordWithAttribution(requestID, method, code.String(), time.Now(), tenant, actor)
 		if augmentResponse != nil {
 			augmentResponse(record)
@@ -218,8 +219,9 @@ func buildRecord(ctx context.Context, method, outcome string, eventTime *timesta
 	if requestEvent {
 		outcome = requestOutcomePending
 	}
+	tenant, actor := auditAttribution(subject)
 	return buildRecordWithAttribution(uuid.New(), method, outcome, eventTime.AsTime(),
-		auditTenant(subject), auditActor(subject))
+		tenant, actor)
 }
 
 func buildRecordWithAttribution(requestID, method, outcome string, eventTime time.Time, owner string,
@@ -240,27 +242,38 @@ func buildRecordWithAttribution(requestID, method, outcome string, eventTime tim
 }
 
 func auditTenant(subject *auth.Subject) string {
+	if subject != nil && subject.PlatformScoped && subject.HomeTenant != "" {
+		return subject.HomeTenant
+	}
 	if subject != nil && subject.Tenant != "" {
 		return subject.Tenant
 	}
 	return systemTenant
 }
 
+func auditAttribution(subject *auth.Subject) (string, *privatev1.AuditActor) {
+	return auditTenant(subject), auditActor(subject)
+}
+
 func auditActor(subject *auth.Subject) *privatev1.AuditActor {
 	if subject == nil || subject.User == "" {
 		return nil
+	}
+	tenant := subject.Tenant
+	if subject.PlatformScoped && subject.HomeTenant != "" {
+		tenant = subject.HomeTenant
 	}
 	if subject.ManagedServiceAccount {
 		return &privatev1.AuditActor{Subject: &privatev1.AuditActor_ServiceAccount{
 			ServiceAccount: &privatev1.ServiceAccountReference{
 				Id:     subject.User,
 				Name:   subject.User,
-				Tenant: subject.Tenant,
+				Tenant: tenant,
 			},
 		}}
 	}
 	return &privatev1.AuditActor{Subject: &privatev1.AuditActor_User{
-		User: &privatev1.UserReference{Name: subject.User, Tenant: subject.Tenant},
+		User: &privatev1.UserReference{Name: subject.User, Tenant: tenant},
 	}}
 }
 

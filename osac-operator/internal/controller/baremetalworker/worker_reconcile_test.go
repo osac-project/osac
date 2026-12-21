@@ -989,6 +989,68 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 		Expect(ignition.calls).To(BeZero())
 	})
 
+	It("clears the stale pending condition once the discovery ignition URL is published", func() {
+		ctx := context.Background()
+		r, fc, co := workerCreationHarness()
+		co.Spec.SupportsAutomaticCaaSEndpoints = true
+		Expect(r.Update(ctx, co)).To(Succeed())
+		r.NetworkingProvisioningEnabled = true
+		co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionFalse,
+			reasonIgnitionPendingMessage, reasonIgnitionPending)
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		infra := workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test")
+		createWorkerInfraEnv(r, infra)
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
+		Expect(cond.Reason).To(Equal(reasonIgnitionPending))
+		Expect(cond.Message).To(Equal(reasonIgnitionPublishedMessage))
+		Expect(fc.names).To(BeEmpty(), "management publication gate should still block BMI creation")
+
+		// If the URL disappears again, the current pending evidence is restored.
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(infra), infra)).To(Succeed())
+		unstructured.RemoveNestedField(infra.Object, "status", "bootArtifacts", "discoveryIgnitionURL")
+		Expect(r.Update(ctx, infra)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		cond = apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(reasonIgnitionPending))
+		Expect(cond.Message).To(Equal(reasonIgnitionPendingMessage))
+	})
+
+	DescribeTable("preserves other InfraEnv conditions when the discovery ignition URL is published",
+		func(status metav1.ConditionStatus, reason, message string) {
+			ctx := context.Background()
+			r, fc, co := workerCreationHarness()
+			co.Spec.SupportsAutomaticCaaSEndpoints = true
+			Expect(r.Update(ctx, co)).To(Succeed())
+			r.NetworkingProvisioningEnabled = true
+			co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, status, message, reason)
+			Expect(r.Status().Update(ctx, co)).To(Succeed())
+			createWorkerInfraEnv(r, workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test"))
+
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+			cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(status))
+			Expect(cond.Reason).To(Equal(reason))
+			Expect(cond.Message).To(Equal(message))
+			Expect(fc.names).To(BeEmpty())
+		},
+		Entry("validated Ready", metav1.ConditionTrue, reasonInfraEnvReady, "discovery ignition fetched"),
+		Entry("invalid ignition", metav1.ConditionFalse, reasonIgnitionInvalid, "discovery ignition is not valid JSON"),
+		Entry("unrelated pending evidence", metav1.ConditionFalse, reasonIgnitionPending, "other pending evidence"),
+	)
+
 	DescribeTable("returns fetch errors without creating a BMI", func(fetchErr error) {
 		ctx := context.Background()
 		r, fc, co := workerCreationHarness()

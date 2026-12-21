@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -36,7 +36,7 @@ const renderTable = (overrides: MockTransportOverrides, tenant?: string) => {
 };
 
 describe('QuotaRequestsTable API failures', () => {
-  it('keeps provider denial available when auxiliary limit queries fail', async () => {
+  it('keeps provider denial available when additional limit queries fail', async () => {
     const user = userEvent.setup();
     renderTable({
       onQuotaLimitRequestsList: () => ({
@@ -50,14 +50,15 @@ describe('QuotaRequestsTable API failures', () => {
       onQuotaLimitsList: () => ({ items: [], size: 0, total: 0 }),
     });
 
-    const actions = await screen.findByRole('button', {
-      name: 'Actions for vCPUs request from tenant1',
-    });
+    const deny = await screen.findByRole('button', { name: 'Deny' });
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
     expect(await screen.findByText('Failed to load the current limit')).toBeInTheDocument();
     expect(screen.getByText('48 cores')).toBeInTheDocument();
-    await user.click(actions);
+    await user.click(deny);
 
-    expect(await screen.findByRole('menuitem', { name: 'Deny' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
   });
 
   it('keeps tenant withdrawal available when the usage query fails', async () => {

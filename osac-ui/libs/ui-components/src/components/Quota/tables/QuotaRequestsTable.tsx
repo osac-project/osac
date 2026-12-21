@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Button,
   Content,
   EmptyState,
   EmptyStateBody,
+  Flex,
   Pagination,
   Spinner,
   Stack,
@@ -56,14 +58,14 @@ interface QuotaRequestsTableProps {
 
 interface PendingReview {
   request: QuotaLimitRequest;
-  state: QuotaLimitRequestState.APPROVED | QuotaLimitRequestState.DENIED;
+  emphasis?: 'deny';
 }
 
 interface RequestChangeCellProps {
   request: QuotaLimitRequest;
   effectiveLimit: (tenantName: string, dimension: string) => bigint;
-  auxiliaryLoading: boolean;
-  auxiliaryError: unknown;
+  additionalLoading: boolean;
+  additionalError: unknown;
 }
 
 const PAGE_SIZE = 10;
@@ -91,8 +93,8 @@ const statusKind: Record<QuotaLimitRequestState, StatusKind> = {
 const RequestChangeCell = ({
   request,
   effectiveLimit,
-  auxiliaryLoading,
-  auxiliaryError,
+  additionalLoading,
+  additionalError,
 }: RequestChangeCellProps) => {
   const { t } = useTranslation();
   const info = describeQuotaDimension(request.spec?.dimension ?? '');
@@ -105,7 +107,7 @@ const RequestChangeCell = ({
   if (state !== QuotaLimitRequestState.PENDING) {
     return t('Requested: {{value}}', { value: formatQuotaValue(requested, info.unit) });
   }
-  if (auxiliaryLoading) {
+  if (additionalLoading) {
     return (
       <Stack>
         <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
@@ -115,7 +117,7 @@ const RequestChangeCell = ({
       </Stack>
     );
   }
-  if (auxiliaryError) {
+  if (additionalError) {
     return (
       <Stack>
         <StackItem>{formatQuotaValue(requested, info.unit)}</StackItem>
@@ -175,11 +177,12 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     (request) => request.status?.state === QuotaLimitRequestState.PENDING,
   );
 
-  // Pending rows show from -> to, so they need the tenant's effective
-  // tenant-scope limit. Tenant admins can read the tenant's usage report (its
-  // per-dimension limit IS the effective limit); they cannot list
-  // QuotaDefaultLimits. The provider view spans tenants, so it merges the
-  // platform defaults with tenant-scope overrides itself, filtered server-side.
+  // Pending rows show current -> requested, so each row needs the tenant's
+  // effective limit (platform default overridden by the tenant override). The
+  // tenant usage report carries that limit per dimension, and tenant admins
+  // may read it; they may not list QuotaDefaultLimits or QuotaLimits. The
+  // provider view spans tenants, so it merges platform defaults with
+  // tenant-scope overrides itself, filtered server-side.
   const providerMode = tenant === undefined || tenant === '';
   const {
     data: defaultsData,
@@ -244,8 +247,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
       0n
     );
   };
-  const auxiliaryLoading = providerMode ? defaultsLoading || limitsLoading : usageLoading;
-  const auxiliaryError = providerMode ? (defaultsError ?? limitsError) : usageError;
+  const additionalLoading = providerMode ? defaultsLoading || limitsLoading : usageLoading;
+  const additionalError = providerMode ? (defaultsError ?? limitsError) : usageError;
 
   const total = data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -295,40 +298,16 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                   const info = describeQuotaDimension(request.spec?.dimension ?? '');
                   const state = request.status?.state;
                   const actions: QuotaAction[] = [];
-                  if (state === QuotaLimitRequestState.PENDING) {
-                    if (canReview) {
-                      actions.push({
-                        label: t('Approve'),
-                        isDisabled: deleteRequest.isPending,
-                        onClick: () => {
-                          setPendingReview({
-                            request,
-                            state: QuotaLimitRequestState.APPROVED,
-                          });
-                        },
-                      });
-                      actions.push({
-                        label: t('Deny'),
-                        isDanger: true,
-                        isDisabled: deleteRequest.isPending,
-                        onClick: () => {
-                          setPendingReview({
-                            request,
-                            state: QuotaLimitRequestState.DENIED,
-                          });
-                        },
-                      });
-                    }
-                    if (canWithdraw) {
-                      actions.push({
-                        label: t('Withdraw'),
-                        isDanger: true,
-                        isDisabled: deleteRequest.isPending,
-                        onClick: () => {
-                          setWithdrawing(request);
-                        },
-                      });
-                    }
+                  const showReviewButtons = state === QuotaLimitRequestState.PENDING && canReview;
+                  if (state === QuotaLimitRequestState.PENDING && canWithdraw) {
+                    actions.push({
+                      label: t('Withdraw'),
+                      isDanger: true,
+                      isDisabled: deleteRequest.isPending,
+                      onClick: () => {
+                        setWithdrawing(request);
+                      },
+                    });
                   }
                   return (
                     <Tr key={request.id}>
@@ -341,8 +320,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         <RequestChangeCell
                           request={request}
                           effectiveLimit={effectiveLimit}
-                          auxiliaryLoading={auxiliaryLoading}
-                          auxiliaryError={auxiliaryError}
+                          additionalLoading={additionalLoading}
+                          additionalError={additionalError}
                         />
                       </Td>
                       <Td dataLabel={t('Status')}>
@@ -352,13 +331,35 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         />
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
-                          ariaLabel={t('Actions for {{label}} request from {{tenant}}', {
-                            label: info.label,
-                            tenant: request.metadata?.tenant ?? '',
-                          })}
-                          actions={actions}
-                        />
+                        {showReviewButtons ? (
+                          <Flex
+                            spaceItems={{ default: 'spaceItemsSm' }}
+                            justifyContent={{ default: 'justifyContentFlexEnd' }}
+                          >
+                            <Button
+                              variant="secondary"
+                              isDisabled={deleteRequest.isPending}
+                              onClick={() => setPendingReview({ request })}
+                            >
+                              {t('Review')}
+                            </Button>
+                            <Button
+                              variant="danger"
+                              isDisabled={deleteRequest.isPending}
+                              onClick={() => setPendingReview({ request, emphasis: 'deny' })}
+                            >
+                              {t('Deny')}
+                            </Button>
+                          </Flex>
+                        ) : (
+                          <QuotaActionsMenu
+                            ariaLabel={t('Actions for {{label}} request from {{tenant}}', {
+                              label: info.label,
+                              tenant: request.metadata?.tenant ?? '',
+                            })}
+                            actions={actions}
+                          />
+                        )}
                       </Td>
                     </Tr>
                   );
@@ -382,7 +383,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
       {pendingReview ? (
         <QuotaRequestReviewDialog
           request={pendingReview.request}
-          state={pendingReview.state}
+          emphasis={pendingReview.emphasis}
           onClose={() => setPendingReview(undefined)}
         />
       ) : null}

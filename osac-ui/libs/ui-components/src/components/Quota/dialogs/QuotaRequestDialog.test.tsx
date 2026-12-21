@@ -166,9 +166,9 @@ describe('QuotaRequestDialog', () => {
 
     await selectVcpus(user);
     const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
-    await user.clear(input);
-    await user.type(input, '10');
-
+    expect(input).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Increase value' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Decrease value' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Submit request/ })).toBeDisabled();
     expect(screen.getByText('Loading current limit…')).toBeInTheDocument();
 
@@ -177,12 +177,14 @@ describe('QuotaRequestDialog', () => {
       await pendingUsage;
     });
 
+    await waitFor(() => expect(input).toBeEnabled());
+    await user.type(input, '10');
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /Submit request/ })).toBeEnabled(),
     );
   });
 
-  it('revalidates an entered limit when the usage report arrives', async () => {
+  it('revalidates an entered limit against the loaded usage report', async () => {
     const user = userEvent.setup();
     let resolveUsage: ((value: { report: QuotaUsageReport }) => void) | undefined;
     const pendingUsage = new Promise<{ report: QuotaUsageReport }>((resolve) => {
@@ -192,14 +194,16 @@ describe('QuotaRequestDialog', () => {
 
     await selectVcpus(user);
     const input = screen.getByRole('textbox', { name: 'New limit (cores)' });
-    await user.clear(input);
-    await user.type(input, '100');
-    await user.tab();
+    expect(input).toBeDisabled();
 
     await act(async () => {
       resolveUsage?.({ report: usageReport(100n) });
       await pendingUsage;
     });
+
+    await waitFor(() => expect(input).toBeEnabled());
+    await user.type(input, '100');
+    await user.tab();
 
     expect(await screen.findByText('The new limit matches the current limit.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit request' })).toBeDisabled();

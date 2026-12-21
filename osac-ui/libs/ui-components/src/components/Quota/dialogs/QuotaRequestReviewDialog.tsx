@@ -39,11 +39,15 @@ const CONFIRM_TITLE_ID = 'quota-request-confirm-title';
 
 interface QuotaRequestReviewDialogProps {
   request: QuotaLimitRequest;
-  state: QuotaLimitRequestState.APPROVED | QuotaLimitRequestState.DENIED;
+  emphasis?: 'deny';
   onClose: () => void;
 }
 
-const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestReviewDialogProps) => {
+const QuotaRequestReviewDialog = ({
+  request,
+  emphasis,
+  onClose,
+}: QuotaRequestReviewDialogProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const updateRequest = useUpdateResource(QuotaLimitRequests, {
@@ -69,7 +73,7 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
   const originalDelta = storedRequestDelta(request);
   const usageUnavailable = !usageReady;
 
-  const review = async () => {
+  const review = async (state: QuotaLimitRequestState.APPROVED | QuotaLimitRequestState.DENIED) => {
     try {
       await updateRequest.mutateAsync({
         object: {
@@ -97,7 +101,7 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
     >
       <ModalHeader
         title={t('Review quota change')}
-        titleIconVariant={state === QuotaLimitRequestState.DENIED ? 'warning' : undefined}
+        titleIconVariant={emphasis === 'deny' ? 'warning' : undefined}
         labelId={CONFIRM_TITLE_ID}
       />
       <ModalBody>
@@ -171,9 +175,10 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
                 </DescriptionList>
               </StackItem>
               <StackItem>
-                {state === QuotaLimitRequestState.APPROVED
-                  ? t('Approving sets this as the tenant override.')
-                  : t('Denying changes no limit. The request becomes final.')}
+                <Content component="p">
+                  {t('Approving sets this as the tenant override.')}{' '}
+                  {t('Denying changes no limit. The request becomes final.')}
+                </Content>
               </StackItem>
             </>
           ) : null}
@@ -188,16 +193,20 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
       </ModalBody>
       <ModalFooter>
         <Button
-          variant={state === QuotaLimitRequestState.DENIED ? 'danger' : 'primary'}
-          isDisabled={
-            updateRequest.isPending ||
-            (state === QuotaLimitRequestState.APPROVED &&
-              (usageUnavailable || requested === undefined))
-          }
+          variant="primary"
+          isDisabled={updateRequest.isPending || usageUnavailable || requested === undefined}
           isLoading={updateRequest.isPending}
-          onClick={() => void review()}
+          onClick={() => void review(QuotaLimitRequestState.APPROVED)}
         >
-          {state === QuotaLimitRequestState.APPROVED ? t('Approve') : t('Deny')}
+          {t('Approve')}
+        </Button>
+        <Button
+          variant="danger"
+          isDisabled={updateRequest.isPending}
+          isLoading={updateRequest.isPending}
+          onClick={() => void review(QuotaLimitRequestState.DENIED)}
+        >
+          {t('Deny')}
         </Button>
         <Button variant="link" onClick={onClose} isDisabled={updateRequest.isPending}>
           {t('Cancel')}

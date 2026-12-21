@@ -189,6 +189,28 @@ describe('QuotaRequestsTable', () => {
     expect(screen.getByText('Original request: +16 cores')).toBeInTheDocument();
   });
 
+  it('shows no actions for non-pending rows', () => {
+    const approved = create(QuotaLimitRequestSchema, {
+      id: 'request-vcpus-approved-actions',
+      metadata: {
+        name: 'compute-vcpus-approved-actions',
+        tenant: 'tenant1',
+        project: '',
+        version: 2,
+      },
+      spec: { dimension: 'compute.vcpus', requestedValue: 48n },
+      status: { state: QuotaLimitRequestState.APPROVED },
+    });
+
+    renderTable(false, undefined, approved, [48n]);
+
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Actions for vCPUs request from tenant1' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('reads the effective limit from the tenant usage report in the tenant view', () => {
     renderTable(true, 'tenant1');
 
@@ -202,16 +224,17 @@ describe('QuotaRequestsTable', () => {
     updateRequest.mutateAsync.mockResolvedValue({});
     renderTable();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Actions for vCPUs request from tenant1' }),
-    );
-    await user.click(await screen.findByRole('menuitem', { name: 'Approve' }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
 
     expect(screen.getByRole('heading', { name: 'Review quota change' })).toBeInTheDocument();
     expect(updateRequest.mutateAsync).not.toHaveBeenCalled();
 
-    const buttons = screen.getAllByRole('button', { name: 'Approve' });
-    await user.click(buttons[buttons.length - 1]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/100 cores → 48 cores/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
 
     expect(updateRequest.mutateAsync).toHaveBeenCalledWith({
       object: {
@@ -226,14 +249,14 @@ describe('QuotaRequestsTable', () => {
     updateRequest.mutateAsync.mockResolvedValue({});
     renderTable();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Actions for vCPUs request from tenant1' }),
-    );
-    await user.click(await screen.findByRole('menuitem', { name: 'Deny' }));
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
 
     expect(await screen.findByRole('heading', { name: /Review quota change/ })).toBeInTheDocument();
-    const buttons = screen.getAllByRole('button', { name: 'Deny' });
-    await user.click(buttons[buttons.length - 1]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Deny' }));
 
     expect(updateRequest.mutateAsync).toHaveBeenCalledWith({
       object: {
@@ -245,12 +268,16 @@ describe('QuotaRequestsTable', () => {
 
   it('confirms a withdrawal before deleting the request', async () => {
     const user = userEvent.setup();
-    renderTable(true);
+    renderTable(true, 'tenant1');
 
     await user.click(
       screen.getByRole('button', { name: 'Actions for vCPUs request from tenant1' }),
     );
-    await user.click(screen.getByRole('menuitem', { name: 'Withdraw' }));
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Withdraw' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Review' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Deny' })).not.toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Withdraw' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Withdraw vCPUs request?')).toBeInTheDocument();

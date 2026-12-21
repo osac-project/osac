@@ -45,16 +45,11 @@ const usageReport = (limit: bigint): QuotaUsageReport =>
     projects: [],
   });
 
-const renderDialog = (
-  overrides: MockTransportOverrides = {},
-  state:
-    | QuotaLimitRequestState.APPROVED
-    | QuotaLimitRequestState.DENIED = QuotaLimitRequestState.APPROVED,
-) => {
+const renderDialog = (overrides: MockTransportOverrides = {}) => {
   const transport = createMockConnectTransport({ enabledServices: [ServiceTier.VMAAS] }, overrides);
   render(
     <TestProviders transport={transport} apiFixtures={{ enabledServices: [ServiceTier.VMAAS] }}>
-      <QuotaRequestReviewDialog request={request} state={state} onClose={vi.fn()} />
+      <QuotaRequestReviewDialog request={request} onClose={vi.fn()} />
     </TestProviders>,
   );
 };
@@ -66,6 +61,14 @@ describe('QuotaRequestReviewDialog', () => {
     expect(await screen.findByText('100 cores → 48 cores (-52 cores)')).toBeInTheDocument();
     expect(screen.getByText('-52 cores')).toBeInTheDocument();
     expect(screen.getByText('+16 cores')).toBeInTheDocument();
+    expect(
+      screen.getByText('Approving sets this as the tenant override.', { exact: false }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Denying changes no limit. The request becomes final.', { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
   });
 
   it('does not treat a loading usage report as a zero limit', async () => {
@@ -101,14 +104,11 @@ describe('QuotaRequestReviewDialog', () => {
   });
 
   it('keeps denial available when usage fails', async () => {
-    renderDialog(
-      {
-        onQuotaUsageGet: () => {
-          throw new ConnectError('usage unavailable', Code.Unavailable);
-        },
+    renderDialog({
+      onQuotaUsageGet: () => {
+        throw new ConnectError('usage unavailable', Code.Unavailable);
       },
-      QuotaLimitRequestState.DENIED,
-    );
+    });
 
     expect(await screen.findByText('Failed to load the current limit')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();

@@ -398,14 +398,6 @@ export const quotaResourceName = (dimension: string, suffix = ''): string => {
 /** Largest value an int64 quota field accepts. */
 export const isQuotaValue = (value: string): boolean =>
   /^\d+$/.test(value) && BigInt(value) <= INT64_MAX;
-/** Formats a signed bigint delta with an explicit sign, e.g. +3 / -2. Zero carries no sign. */
-export const signedQuotaDelta = (delta: bigint): string => {
-  if (delta === 0n) {
-    return '0';
-  }
-  return delta > 0n ? `+${delta.toString()}` : delta.toString();
-};
-
 /** Returns the singular unit for a value of one, otherwise the supplied unit. */
 export const quotaUnitForValue = (value: bigint, unit: string): string => {
   const absolute = value < 0n ? -value : value;
@@ -416,6 +408,8 @@ export const quotaUnitForValue = (value: bigint, unit: string): string => {
 export const formatQuotaValue = (value: bigint, unit: string): string =>
   `${value.toString()} ${quotaUnitForValue(value, unit)}`;
 
-/** Formats a signed quota delta with an explicit sign and an agreeing unit. */
-export const formatSignedQuotaValue = (delta: bigint, unit: string): string =>
-  `${signedQuotaDelta(delta)} ${quotaUnitForValue(delta, unit)}`;
+/** Formats a signed quota delta with an explicit sign and an agreeing unit. Zero carries no sign. */
+export const formatSignedQuotaValue = (delta: bigint, unit: string): string => {
+  const signed = delta === 0n ? '0' : delta > 0n ? `+${delta.toString()}` : delta.toString();
+  return `${signed} ${quotaUnitForValue(delta, unit)}`;
+};

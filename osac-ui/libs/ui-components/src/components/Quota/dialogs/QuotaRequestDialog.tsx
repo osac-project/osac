@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import {
   Alert,
   Button,
@@ -10,7 +10,7 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import { Formik, useFormikContext } from 'formik';
+import { Formik } from 'formik';
 import * as Yup from 'yup';
 
 import { QuotaLimitRequests, QuotaUsage } from '@osac/types';
@@ -19,7 +19,7 @@ import {
   useGetResource,
   useListResource,
 } from '@osac/ui-components/api/use-resource';
-import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
+import BigIntStepperField from '@osac/ui-components/components/Form/base/BigIntStepperField';
 import TypeaheadField from '@osac/ui-components/components/Form/base/TypeaheadField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
@@ -51,21 +51,6 @@ interface QuotaRequestValues {
   /** Absolute target for the limit; a lower target is a decrease request. */
   requestedValue?: bigint;
 }
-
-const UsageValidationSync = ({ usage }: { usage: unknown }) => {
-  const { validateForm } = useFormikContext();
-  const validateRef = useRef(validateForm);
-
-  useEffect(() => {
-    validateRef.current = validateForm;
-  }, [validateForm]);
-
-  useEffect(() => {
-    void validateRef.current();
-  }, [usage]);
-
-  return null;
-};
 
 const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
   const { t } = useTranslation();
@@ -223,7 +208,6 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
               : helperText;
           return (
             <>
-              <UsageValidationSync usage={usageReply} />
               <ModalHeader title={t('Request quota change')} labelId="quota-request-dialog-title" />
               <ModalBody>
                 <Stack hasGutter>
@@ -235,13 +219,14 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                         fieldId="quota-request-dimension"
                         options={dimensionOptions}
                       />
-                      <BigIntField
+                      <BigIntStepperField
                         name="requestedValue"
                         label={
                           info ? t('New limit ({{unit}})', { unit: info.unit }) : t('New limit')
                         }
                         fieldId="quota-request-value"
                         isRequired
+                        isDisabled={!usageReady}
                         placeholder={current === undefined ? '0' : current.toString()}
                         helperText={fieldHelperText}
                       />

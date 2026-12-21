@@ -3156,6 +3156,54 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(ownerRefs[0].Kind).To(Equal("ComputeInstance"))
 	})
 
+	It("keeps explicit opt-out free of user-data Secrets and references across reconciliations", func() {
+		const hubID = "user-data-hub"
+		ctrl := gomock.NewController(GinkgoT())
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		hubClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil).Times(2)
+		instanceTypes := NewMockInstanceTypesClient(ctrl)
+		instanceTypes.EXPECT().Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.InstanceTypesGetResponse_builder{
+				Object: privatev1.InstanceType_builder{
+					Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 2, MemoryGib: 4}.Build(),
+				}.Build(),
+			}.Build(), nil).Times(2)
+		t := &task{
+			r: &function{logger: logger, hubCache: hubCache, instanceTypesClient: instanceTypes, secretsClient: NewMockSecretsClient(ctrl)},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Id: ciID,
+				Metadata: privatev1.Metadata_builder{
+					Tenant:     "tenant-a",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "osac.templates.ocp_virt_vm"}.Build(),
+					InstanceType:   &privatev1.InstanceTypeReference{Name: "standard-2-4"},
+					UserDataSource: privatev1.UserDataSource_builder{}.Build(),
+				}.Build(),
+				Status: privatev1.ComputeInstanceStatus_builder{Hub: hubID}.Build(),
+			}.Build(),
+		}
+		By("checking initial and repeated reconciliation without user data")
+		for range 2 {
+			Expect(t.update(ctx)).To(Succeed())
+			instances := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hubClient.List(ctx, instances, clnt.InNamespace(hubNamespace))).To(Succeed())
+			Expect(instances.Items).To(HaveLen(1))
+			Expect(instances.Items[0].Spec.UserDataSecretRef).To(BeNil())
+			Expect(instances.Items[0].Spec.UserDataFulfillmentSecretRef).To(BeNil())
+			secrets := &corev1.SecretList{}
+			Expect(hubClient.List(ctx, secrets, clnt.InNamespace(hubNamespace))).To(Succeed())
+			Expect(secrets.Items).To(BeEmpty())
+			Expect(t.computeInstance.GetSpec().HasUserDataSource()).To(BeTrue())
+		}
+	})
+
 	It("migrates the projected inline reference to Fulfillment without retrieving or staging its payload", func() {
 		const hubID = "user-data-hub"
 		ctrl := gomock.NewController(GinkgoT())

@@ -131,10 +131,17 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		func() (networktask.Request, bool) {
 			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerFabric, input)
 			req.BeforeLaunch = store
-			return req, true
+			// A standalone NetworkClass runs only the Kubernetes create.
+			return req, hasFabric(sg)
 		},
 		func() (networktask.Request, bool) {
-			return taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, input), hasKubernetes(sg)
+			req := taskRequest(sg, kindSecurityGroup, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes, input)
+			// The Fabric create stores the input before the first status write.
+			// A standalone NetworkClass runs no Fabric create, so this one does.
+			if !hasFabric(sg) {
+				req.BeforeLaunch = store
+			}
+			return req, hasKubernetes(sg)
 		},
 	)
 	if err != nil {
@@ -145,8 +152,12 @@ func (r *SecurityGroupReconciler) create(ctx context.Context, sg *v1alpha1.Secur
 		networktask.SetSucceeded(sg)
 		return ctrl.Result{}, nil
 	case out.Failed():
-		// A final failure of the Fabric run means no Kubernetes run of this input.
-		networktask.Cancel(sg, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes)
+		// A final failure of the Fabric run means no Kubernetes run of this
+		// input. A standalone NetworkClass records no Fabric Manager, so its
+		// Kubernetes run is the one that failed.
+		if hasFabric(sg) {
+			networktask.Cancel(sg, networktask.CreateSecurityGroup, v1alpha1.NetworkJobManagerKubernetes)
+		}
 		networktask.SetFailed(sg, out.Entry.Message)
 		return ctrl.Result{}, nil
 	case updating:

@@ -14,6 +14,8 @@ specific language governing permissions and limitations under the License.
 package controller
 
 import (
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -233,6 +235,121 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
 			To(Equal("ConfigMap " + namespace + "/fabric must set immutable: true"))
 	})
+
+	Describe("standalone Kubernetes Manager (OSAC-7848)", func() {
+		standaloneRegistration := func(data map[string]string) *corev1.ConfigMap {
+			base := map[string]string{
+				"name": "k8s_only", "ansible_role": "osac.templates.k8s_only",
+				"fabric_manager_required": "false", "egress_guard_required": "true",
+			}
+			for k, v := range data {
+				base[k] = v
+			}
+			for k, v := range base {
+				if v == "<delete>" {
+					delete(base, k)
+				}
+			}
+			return registration("k8s-only", networkmanager.LabelK8sManager, base)
+		}
+		newStandaloneClass := func() *v1alpha1.NetworkClass {
+			nc := &v1alpha1.NetworkClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "standalone", Namespace: namespace,
+					Labels:      map[string]string{osacNetworkClassIDLabel: "nc-1"},
+					Annotations: map[string]string{vmClusterAnnotation: "hub"}},
+				Spec: v1alpha1.NetworkClassSpec{
+					K8sManager:  "k8s_only",
+					Defaults:    v1alpha1.NetworkClassDefaults{VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24"},
+					AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 16, Fabric: 0, LBVIP: 0},
+					ExternalIPProtocolPorts: []v1alpha1.NetworkClassExternalIPProtocolPort{
+						{Protocol: "TCP", Port: 22},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+			return nc
+		}
+
+		It("records only the Kubernetes Manager and its hub, and omits the network type", func() {
+			Expect(k8sClient.Create(ctx, standaloneRegistration(nil))).To(Succeed())
+			nc := resolve(newStandaloneClass())
+			Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+			Expect(nc.Status.NetworkManagers.Fabric).To(BeNil())
+			Expect(nc.Status.NetworkManagers.Kubernetes).To(Equal(&v1alpha1.NetworkManagerRef{
+				Name: "k8s_only", AnsibleRole: "osac.templates.k8s_only", Cluster: "hub"}))
+			Expect(nc.Status.NetworkType).To(BeEmpty())
+			Expect(nc.Status.EgressGuardRequired).To(Equal(ptr.To(true)))
+
+			// The zero-value network type is omitted from the serialized status, so a
+			// client never sees an empty value it could mistake for a resolution.
+			data, err := json.Marshal(nc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).NotTo(ContainSubstring(`"networkType"`))
+			Expect(string(data)).To(ContainSubstring(`"egressGuardRequired":true`))
+		})
+
+		It("fails a standalone class without its hub annotation and resolves once it is set", func() {
+			Expect(k8sClient.Create(ctx, standaloneRegistration(nil))).To(Succeed())
+			nc := newStandaloneClass()
+			nc.Annotations = nil
+			Expect(k8sClient.Update(ctx, nc)).To(Succeed())
+			nc = resolve(nc)
+			ready := meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady)
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(v1alpha1.ReasonFailed))
+			Expect(ready.Message).To(ContainSubstring(vmClusterAnnotation))
+			Expect(nc.Status.NetworkManagers).To(BeNil())
+			Expect(nc.Status.EgressGuardRequired).To(BeNil())
+
+			// The hub reaches the resource as an annotation only, so supplying it
+			// resolves the same class without touching its spec.
+			nc.Annotations = map[string]string{vmClusterAnnotation: "hub"}
+			Expect(k8sClient.Update(ctx, nc)).To(Succeed())
+			nc = resolve(nc)
+			Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+			Expect(nc.Status.NetworkManagers.Kubernetes.Cluster).To(Equal("hub"))
+		})
+
+		It("defaults the guard requirement to false", func() {
+			Expect(k8sClient.Create(ctx, standaloneRegistration(map[string]string{"egress_guard_required": "<delete>"}))).To(Succeed())
+			nc := resolve(newStandaloneClass())
+			Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+			Expect(nc.Status.EgressGuardRequired).To(Equal(ptr.To(false)))
+		})
+
+		It("fails a registration that does not permit standalone operation", func() {
+			Expect(k8sClient.Create(ctx, standaloneRegistration(map[string]string{"fabric_manager_required": "<delete>"}))).To(Succeed())
+			nc := resolve(newStandaloneClass())
+			ready := meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady)
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(v1alpha1.ReasonFailed))
+			Expect(ready.Message).To(ContainSubstring("fabric_manager_required: false"))
+			Expect(nc.Status.NetworkManagers).To(BeNil())
+			Expect(nc.Status.EgressGuardRequired).To(BeNil())
+		})
+
+		It("rejects a standalone class without an ExternalIP protocol and port pair", func() {
+			Expect(k8sClient.Create(ctx, standaloneRegistration(nil))).To(Succeed())
+			nc := &v1alpha1.NetworkClass{
+				ObjectMeta: metav1.ObjectMeta{Name: "no-pairs", Namespace: namespace,
+					Labels: map[string]string{osacNetworkClassIDLabel: "nc-1"}},
+				Spec: v1alpha1.NetworkClassSpec{
+					K8sManager:  "k8s_only",
+					Defaults:    v1alpha1.NetworkClassDefaults{VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24"},
+					AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 16, Fabric: 0, LBVIP: 0},
+				},
+			}
+			err := k8sClient.Create(ctx, nc)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("externalIPProtocolPorts is required when fabricManager is empty"))
+		})
+
+		It("fails when the Kubernetes Manager registration is missing", func() {
+			nc := resolve(newStandaloneClass())
+			ready := meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady)
+			Expect(ready.Message).To(ContainSubstring(`kubernetes manager "k8s_only" matches no ConfigMap`))
+		})
+	})
 })
 
 var _ = Describe("NetworkClass registration events", func() {
@@ -308,6 +425,27 @@ var _ = Describe("NetworkClass feedback", func() {
 		nc.Status.SecurityGroupPhysicalNoop = nil
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeFalse())
+	})
+
+	It("maps a standalone resolution without a Fabric Manager", func() {
+		nc := &v1alpha1.NetworkClass{}
+		remote := privatev1.NetworkClass_builder{Status: &privatev1.NetworkClassStatus{}}.Build()
+		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Succeeded"})
+		nc.Status.NetworkManagers = &v1alpha1.NetworkManagers{
+			Kubernetes: &v1alpha1.NetworkManagerRef{
+				Name: "k8s_only", AnsibleRole: "osac.templates.k8s_only", Cluster: "hub"},
+		}
+		nc.Status.EgressGuardRequired = ptr.To(true)
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().GetState()).To(Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY))
+		Expect(remote.GetStatus().GetNetworkManagers().HasFabric()).To(BeFalse())
+		Expect(remote.GetStatus().GetNetworkManagers().GetKubernetes().GetCluster()).To(Equal("hub"))
+		Expect(remote.GetStatus().GetNetworkType()).To(BeEmpty())
+		Expect(remote.GetStatus().GetEgressGuardRequired()).To(BeTrue())
+
+		nc.Status.EgressGuardRequired = nil
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasEgressGuardRequired()).To(BeFalse())
 	})
 })
 

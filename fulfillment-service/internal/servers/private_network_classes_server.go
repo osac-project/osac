@@ -179,7 +179,13 @@ func (s *PrivateNetworkClassesServer) Create(ctx context.Context,
 		if nc.GetMetadata() == nil {
 			nc.SetMetadata(&privatev1.Metadata{})
 		}
-		nc.GetMetadata().SetName(toDNSLabel(nc.GetFabricManager()))
+		// A Kubernetes-only deployment has no Fabric Manager, so the record takes
+		// its name from the selected Kubernetes Manager instead.
+		managerName := nc.GetFabricManager()
+		if managerName == "" {
+			managerName = nc.GetK8SManager()
+		}
+		nc.GetMetadata().SetName(toDNSLabel(managerName))
 	}
 	err = s.generic.Create(ctx, request, &response)
 	return
@@ -252,8 +258,12 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 	if nc.GetTitle() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'title' is required")
 	}
-	if nc.GetFabricManager() == "" {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'fabric_manager' is required")
+	// A Kubernetes-only deployment has no physical fabric: it selects a k8s_manager whose
+	// registration permits standalone operation, which the operator verifies. Fulfillment only
+	// checks the structural pair; it never reads manager registrations.
+	if nc.GetFabricManager() == "" && nc.GetK8SManager() == "" {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'fabric_manager' is required unless a 'k8s_manager' is selected")
 	}
 	if nc.HasK8SManager() && nc.GetK8SManager() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'k8s_manager' must not be empty when set")
@@ -262,7 +272,7 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 	if defaults == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.defaults' is required")
 	}
-	if err := validateExternalIPProtocolPorts(nc.GetSpec().GetExternalIpProtocolPorts()); err != nil {
+	if err := validateExternalIPProtocolPorts(nc.GetSpec().GetExternalIpProtocolPorts(), nc.GetFabricManager() == ""); err != nil {
 		return err
 	}
 	if err := validateNetworkDefaults(defaults); err != nil {
@@ -272,10 +282,14 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 }
 
 // validateExternalIPProtocolPorts checks the inbound pairs when a record carries them: at most 64 pairs, TCP or UDP
-// only, ports 1..65535, and no duplicated protocol and port combination. The list is optional: a Fabric-backed
-// NetworkClass carries none, and a record written before the field existed must stay writable. The one-pair minimum
-// belongs to a Kubernetes-only class, whose empty fabric_manager is accepted only from OSAC-7848 onward.
-func validateExternalIPProtocolPorts(ports []*privatev1.ExternalIPProtocolPort) error {
+// only, ports 1..65535, and no duplicated protocol and port combination. The list is optional: a record written before
+// the field existed must stay writable. A Kubernetes-only class, whose fabric_manager is empty, needs at least one
+// pair because its ExternalIP path offers only the configured protocol and port surface.
+func validateExternalIPProtocolPorts(ports []*privatev1.ExternalIPProtocolPort, standalone bool) error {
+	if standalone && len(ports) == 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.external_ip_protocol_ports' must contain at least one pair when 'fabric_manager' is empty")
+	}
 	if len(ports) > maxExternalIPProtocolPorts {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.external_ip_protocol_ports' must contain at most %d pairs (got %d)",

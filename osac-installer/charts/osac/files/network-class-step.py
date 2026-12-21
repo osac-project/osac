@@ -185,8 +185,9 @@ def _pairs(pairs: list | None) -> list:
 
     The list is empty unless the installation is Kubernetes-only: a Netris
     ExternalIP is an address mapping, not a port surface, so the chart leaves
-    the section out. A list that is present is checked here because the chart
-    renders it from a section the chart itself rejects today.
+    the section out. The chart checks the length, protocol, port and duplicate
+    rules; this re-check covers the values a rollout reuses from a stored
+    NetworkClass.
     """
     projected = []
     seen = {}

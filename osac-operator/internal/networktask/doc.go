@@ -28,7 +28,9 @@ Engine, created in cmd/main.go with New, is shared by every controller.
     osac-<task>-<manager>-<API ID>-<attempt> in the AAP organization, launches
     the job template <prefix>-<task with dashes> with
     {osac_job_vars: Vars + {task, manager: {name, type, ansible_role}}} and
-    writes the jobID. A task outside the manager type's fixed set (FabricTasks,
+    writes the jobID. A Kubernetes Manager task whose reference records a
+    cluster also carries {cluster: {id}}, which selects that cluster's
+    credential. A task outside the manager type's fixed set (FabricTasks,
     KubernetesTasks) is rejected before any launch.
   - Tracking: Run reads the job and maps its end (contract §4.6, §4.7):
     successful runs the Request's AcceptFunc and marks the entry Succeeded in

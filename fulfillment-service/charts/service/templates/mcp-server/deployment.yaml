@@ -69,7 +69,7 @@ spec:
         secret:
           secretName: {{ $exchangeSecretName }}
           items:
-          - key: {{ $exchangeSecretKey }}
+          - key: {{ $exchangeSecretKey | quote }}
             path: client-secret
       containers:
       - name: mcp-server

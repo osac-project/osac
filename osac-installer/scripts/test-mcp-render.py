@@ -339,12 +339,35 @@ def check_openshift_public_url_port() -> None:
         ]
     )
     deployment_doc = document(docs, DEPLOYMENT_SOURCE, "MCP Deployment with explicit port")
-    assert "--oauth-resource-url=https://mcp.example.com:443/" in deployment_doc
-    assert "--oauth-exchange-client-id=https://mcp.example.com:443/" in deployment_doc
-    assert "--http-cors-allowed-origins=https://mcp.example.com" in deployment_doc
+    deployment = yaml.safe_load(deployment_doc.split("\n", 1)[1])
+    container = next(
+        item
+        for item in deployment["spec"]["template"]["spec"]["containers"]
+        if item["name"] == "mcp-server"
+    )
+    for part in (
+        "--oauth-resource-url=https://mcp.example.com:443/",
+        "--oauth-exchange-client-id=https://mcp.example.com:443/",
+        "--http-cors-allowed-origins=https://mcp.example.com",
+    ):
+        assert part in container["command"], part
     route_doc = document(docs, ROUTE_SOURCE, "MCP Route with explicit port")
     route = yaml.safe_load(route_doc.split("\n", 1)[1])
     assert route["spec"]["host"] == "mcp.example.com"
+
+
+def check_numeric_secret_key() -> None:
+    docs = render(
+        [
+            "--set-string",
+            "global.mcp.exchangeClientSecret.key=123",
+        ]
+    )
+    deployment_doc = document(docs, DEPLOYMENT_SOURCE, "MCP Deployment with numeric Secret key")
+    deployment = yaml.safe_load(deployment_doc.split("\n", 1)[1])
+    pod = deployment["spec"]["template"]["spec"]
+    volume = next(item for item in pod["volumes"] if item["name"] == "exchange-credentials")
+    assert volume["secret"]["items"] == [{"key": "123", "path": "client-secret"}]
 
 
 def check_rejected(values: list[str], reason: str) -> None:
@@ -386,6 +409,10 @@ def check_schema() -> None:
     check_rejected(
         ["--set-string", "global.mcp.exchangeClientID=https://wrong.example.com/"],
         "global.mcp.exchangeClientID must equal global.mcp.publicURL when global.mcp.enabled=true",
+    )
+    check_rejected(
+        ["--set-string", "global.mcp.audience=custom-api"],
+        "global/mcp/audience",
     )
     check_rejected(
         [
@@ -445,6 +472,7 @@ if __name__ == "__main__":
     check_migrated_legacy_configuration()
     check_single_replica_direct_chart()
     check_openshift_public_url_port()
+    check_numeric_secret_key()
     check_runtime_limit_override()
     check_schema()
     print("MCP installer render checks passed.")

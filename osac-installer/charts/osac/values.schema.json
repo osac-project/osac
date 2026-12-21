@@ -205,7 +205,8 @@
             },
             "audience": {
               "type": "string",
-              "description": "OAuth audience required in tokens exchanged for Fulfillment API calls",
+              "description": "Fixed OAuth audience issued by the supported Keycloak contract",
+              "const": "osac-api",
               "default": "osac-api",
               "minLength": 1,
               "maxLength": 256

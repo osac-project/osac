@@ -75,7 +75,14 @@ func main() {
 	}()
 
 	slog.Info("listening", "address", listen, "upstream", upstream.String())
-	if err := http.ListenAndServe(listen, handler); err != nil {
+	// Prometheus's remote-write entry keeps its TLS config pointed at the
+	// service CA, so the stamper serves the same kind of certificate Receive
+	// did: a service-serving cert signed for the stamper's Service name. A
+	// missing certificate is fatal rather than degraded to plain HTTP, which
+	// would make every Prometheus write fail on the TLS handshake.
+	certFile := valueOr("STAMPER_TLS_CERT", "/etc/stamper/tls/tls.crt")
+	keyFile := valueOr("STAMPER_TLS_KEY", "/etc/stamper/tls/tls.key")
+	if err := http.ListenAndServeTLS(listen, certFile, keyFile, handler); err != nil {
 		slog.Error("serving", "error", err)
 		os.Exit(1)
 	}

@@ -18,6 +18,10 @@ metadata:
   namespace: {{ $ns }}
   labels:
     {{- include "osac-observability.labels" . | nindent 4 }}
+  annotations:
+    # Prometheus keeps the service-CA TLS config from the remote-write entry,
+    # so the stamper serves a service-serving certificate just as Receive did.
+    service.beta.openshift.io/serving-cert-secret-name: metrics-stamper-tls
 spec:
   type: ClusterIP
   selector:
@@ -90,12 +94,15 @@ spec:
             - name: receive-ca
               mountPath: /etc/stamper/receive-ca
               readOnly: true
+            - name: serving-cert
+              mountPath: /etc/stamper/tls
+              readOnly: true
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
+              cpu: 100m
+              memory: 128Mi
             limits:
-              memory: 256Mi
+              memory: 1Gi
       volumes:
         - name: receive-ca
           configMap:
@@ -103,4 +110,7 @@ spec:
             # the remote-write hook, the same bundle the platform Prometheus
             # writes with.
             name: osac-observability-uwm-ca
+        - name: serving-cert
+          secret:
+            secretName: metrics-stamper-tls
 {{- end }}

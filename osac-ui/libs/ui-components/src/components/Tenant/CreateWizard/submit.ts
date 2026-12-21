@@ -74,12 +74,10 @@ export interface TenantBillingFlowDeps {
   resetUpdateError: () => void;
 }
 
-/** Where the wizard goes afterwards, and the warning the details page must render. */
-export type TenantBillingSubmitOutcome = {
-  kind: 'navigate';
-  to: string;
-  warning?: TenantBillingCreationWarningData;
-};
+/** Whether the wizard navigates after saving or stays open with a retryable link error. */
+export type TenantBillingSubmitOutcome =
+  | { kind: 'navigate'; to: string; warning?: TenantBillingCreationWarningData }
+  | { kind: 'link-error'; warning: TenantBillingCreationWarningData };
 
 /** The warning the tenant details page shows for an assignment the API accepted. */
 const assignmentWarning = (
@@ -94,22 +92,20 @@ const assignmentWarning = (
       state: 'pending',
       message: t(
         hasPendingRemediation(assignment)
-          ? 'The assignment needs provider-side verification. Follow the pending remediation on the Billing page.'
-          : 'The billing assignment is pending. An administrator can review it from the Billing page.',
+          ? 'The provider reported that this assignment needs verification.'
+          : 'The provider has not connected this assignment yet.',
       ),
     };
   }
   return {
     state: 'failed',
-    message: t(
-      'The billing assignment failed. An administrator can review it from the Billing page.',
-    ),
+    message: t('The billing provider reported that this assignment failed.'),
   };
 };
 
 const providerUnavailableWarning = (t: TFunction): TenantBillingCreationWarningData => ({
   state: 'failed',
-  message: t('The billing provider is unavailable. Try again later.'),
+  message: t('The billing provider is unavailable.'),
 });
 
 const isBillingAvailable = (context: TenantBillingSubmitContext): boolean =>
@@ -217,8 +213,7 @@ const restoreManualBillingId = async (
 const navigateWithWarning = (
   to: string,
   warning: TenantBillingCreationWarningData,
-  operation: TenantBillingCreationWarningData['operation'],
-): TenantBillingSubmitOutcome => ({ kind: 'navigate', to, warning: { ...warning, operation } });
+): TenantBillingSubmitOutcome => ({ kind: 'navigate', to, warning });
 
 const assignmentNameForTenant = (tenantId: string) => {
   const tenantName =
@@ -409,7 +404,7 @@ const submitEdit = async (
         )
       : providerUnavailableWarning(deps.t);
     return warning
-      ? navigateWithWarning(tenantDetailsPath(tenantId), warning, 'reassigned')
+      ? navigateWithWarning(tenantDetailsPath(tenantId), warning)
       : { kind: 'navigate', to: TENANTS_LIST_PATH };
   }
 
@@ -426,17 +421,16 @@ const submitEdit = async (
       const unrestoredBillingId = state.unrestoredBillingId;
       const restore = await restoreManualBillingId(deps, tenantId, unrestoredBillingId);
       if (!restore.ok) {
-        // The tenant is saved but its routing label is gone, so the same banner as the
-        // other billing failures must say the ID was not put back.
-        return navigateWithWarning(
-          tenantDetailsPath(tenantId),
-          {
+        return {
+          kind: 'link-error',
+          warning: {
             state: 'failed',
-            message: getErrorMessage(restore.error),
+            message: [link.warning?.message, getErrorMessage(restore.error)]
+              .filter(Boolean)
+              .join(' '),
             unrestoredExternalBillingId: unrestoredBillingId,
           },
-          'updated',
-        );
+        };
       }
       state.persistedBillingId = restore.restoredBillingId ?? state.persistedBillingId;
       state.unrestoredBillingId = undefined;
@@ -454,11 +448,7 @@ const submitEdit = async (
     );
   }
   if (warning) {
-    return navigateWithWarning(
-      tenantDetailsPath(tenantId),
-      warning,
-      currentAssignment ? 'reassigned' : 'updated',
-    );
+    return navigateWithWarning(tenantDetailsPath(tenantId), warning);
   }
   return { kind: 'navigate', to: TENANTS_LIST_PATH };
 };
@@ -483,7 +473,7 @@ const submitCreate = async (
       ? await createAssignmentForTenant(deps, tenantId, values.billingAccountId)
       : { writeSucceeded: false, warning: providerUnavailableWarning(deps.t) };
     if (link.warning) {
-      return navigateWithWarning(tenantDetailsPath(tenantId), link.warning, 'registered');
+      return navigateWithWarning(tenantDetailsPath(tenantId), link.warning);
     }
   }
   return { kind: 'navigate', to: tenantDetailsPath(tenantId) };

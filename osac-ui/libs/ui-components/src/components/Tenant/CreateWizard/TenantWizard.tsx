@@ -127,19 +127,20 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     ? billingProviderDisplayName(providerStatus.providerKey)
     : '';
 
-  const { submit, createError, updateError, handleErrorReset } = useTenantSubmit({
-    context: {
-      tenant,
-      currentAssignment,
-      stepMode: billingStepMode,
-      billingStatusFailed: billingStatus.isError,
-      providerState: providerStatus?.state,
-      originalValues,
-    },
-    refetchAccounts: billingAccounts.refetch,
-    refetchAssignments: billingAssignments.refetch,
-    getBillingState: billingState,
-  });
+  const { submit, billingLinkWarning, createError, updateError, handleErrorReset } =
+    useTenantSubmit({
+      context: {
+        tenant,
+        currentAssignment,
+        stepMode: billingStepMode,
+        billingStatusFailed: billingStatus.isError,
+        providerState: providerStatus?.state,
+        originalValues,
+      },
+      refetchAccounts: billingAccounts.refetch,
+      refetchAssignments: billingAssignments.refetch,
+      getBillingState: billingState,
+    });
 
   const performSubmit = async (
     values: TenantValues,
@@ -258,6 +259,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
               providerName={providerName}
               currentAssignment={currentAssignment}
               billingChoiceUnavailable={billingStepMode === 'assignment-error'}
+              billingLinkWarning={billingLinkWarning}
             />
           )}
         </WizardStep>

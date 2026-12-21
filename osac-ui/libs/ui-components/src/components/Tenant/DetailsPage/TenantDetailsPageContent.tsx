@@ -89,7 +89,10 @@ const TenantDetailsPageContent = ({
                 </StackItem>
                 {billingCreationWarning && (
                   <StackItem>
-                    <TenantBillingCreationWarning warning={billingCreationWarning} />
+                    <TenantBillingCreationWarning
+                      warning={billingCreationWarning}
+                      tenantId={tenant.id}
+                    />
                   </StackItem>
                 )}
                 <StackItem>

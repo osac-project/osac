@@ -5,102 +5,89 @@ import TenantBillingCreationWarning from './TenantBillingCreationWarning';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('TenantBillingCreationWarning', () => {
-  it('keeps tenant-created success, explains pending billing, and links to Billing', () => {
+  it('explains a pending assignment and links to Administration > Billing', () => {
     renderWithProviders(
       <TenantBillingCreationWarning
         warning={{
           state: 'pending',
-          message:
-            'The assignment needs provider-side verification. Follow the pending remediation on the Billing page.',
+          message: 'The provider reported that this assignment needs verification.',
         }}
+        tenantId="tenant-1"
       />,
     );
 
-    expect(screen.getByText('Tenant registered, but billing needs attention')).toBeInTheDocument();
     expect(
-      screen.getByText('The tenant was created successfully and was not removed.'),
+      screen.getByText('Tenant saved, but the billing assignment is pending'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Billing pending')).toBeInTheDocument();
+    expect(
+      screen.getByText('The provider reported that this assignment needs verification.'),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'An administrator can finish or re-submit this assignment from the Billing page.',
+        'Open Administration > Billing to review or complete the pending assignment.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Billing page' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Administration > Billing' })).toHaveAttribute(
       'href',
       '/admin/billing',
     );
-    expect(screen.queryByText(/external id/i)).not.toBeInTheDocument();
   });
 
-  it('states that a refused reassignment left the billing account unchanged and shows its message', () => {
+  it('says what failed and where to review a failed assignment', () => {
     renderWithProviders(
       <TenantBillingCreationWarning
         warning={{
           state: 'failed',
-          operation: 'reassigned',
-          message: 'The reassignment was rejected by the billing service.',
+          message: 'The billing provider reported that this assignment failed.',
         }}
+        tenantId="tenant-1"
       />,
     );
 
+    expect(screen.getByText('Tenant saved, but the billing assignment failed')).toBeInTheDocument();
     expect(
-      screen.getByText('Tenant saved, but billing account was not reassigned'),
+      screen.getByText('The billing provider reported that this assignment failed.'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('The tenant changes were saved. The billing account was not reassigned.'),
+      screen.getByText('Open Administration > Billing to review the failed assignment.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Billing account not reassigned')).toBeInTheDocument();
-    expect(
-      screen.getByText('The reassignment was rejected by the billing service.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Billing account not linked')).not.toBeInTheDocument();
   });
 
-  it('shows a backend error message as returned', () => {
+  it('shows the lost billing ID and links to the tenant billing step and Billing', () => {
     renderWithProviders(
       <TenantBillingCreationWarning
         warning={{
           state: 'failed',
-          message: 'Backend returned this billing error.',
-        }}
-      />,
-    );
-
-    expect(screen.getByText('Billing account not linked')).toBeInTheDocument();
-    expect(screen.getByText('Backend returned this billing error.')).toBeInTheDocument();
-  });
-
-  it('states that an unrestored billing ID was lost and how to put it back', () => {
-    renderWithProviders(
-      <TenantBillingCreationWarning
-        warning={{
-          state: 'failed',
-          operation: 'updated',
-          message: 'The restore was refused.',
+          message: 'The provider refused the link. The restore was refused.',
           unrestoredExternalBillingId: 'A00078421',
         }}
+        tenantId="tenant-1"
       />,
     );
 
     expect(
-      screen.getByText('Tenant saved, but the stored external billing ID was not restored'),
+      screen.getByText('Tenant saved, but its external billing ID was not restored'),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'The billing account could not be linked or verified, and the stored external billing ID A00078421 was not put back.',
+        'The billing account could not be linked, and external billing ID A00078421 was not restored.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('The restore was refused.')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Restore the ID through the Fulfillment API before this tenant is billed, then check the assignment on the Billing page.',
+        'Edit the tenant and enter the external billing ID again in the Billing step.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Billing page' })).toHaveAttribute(
+    expect(
+      screen.getByText('The provider refused the link. The restore was refused.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit tenant billing' })).toHaveAttribute(
+      'href',
+      '/admin/tenants/tenant-1/edit?step=billing',
+    );
+    expect(screen.getByRole('link', { name: 'Administration > Billing' })).toHaveAttribute(
       'href',
       '/admin/billing',
     );
-    expect(screen.queryByText('Billing account not linked')).not.toBeInTheDocument();
   });
 });

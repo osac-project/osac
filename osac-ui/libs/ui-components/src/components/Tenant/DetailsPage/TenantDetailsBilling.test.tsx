@@ -522,7 +522,6 @@ describe('TenantDetailsPage billing', () => {
       locationState: {
         billingCreationWarning: {
           state: 'failed',
-          operation: 'updated',
           message: 'restore refused',
           unrestoredExternalBillingId: UNLINKED_ID,
         },
@@ -531,14 +530,15 @@ describe('TenantDetailsPage billing', () => {
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
     expect(
-      within(overview).getByText(
-        'Tenant saved, but the stored external billing ID was not restored',
-      ),
+      within(overview).getByText('Tenant saved, but its external billing ID was not restored'),
     ).toBeInTheDocument();
     expect(within(overview).getByText(/restore refused/)).toBeInTheDocument();
-    expect(within(overview).getByRole('link', { name: 'Billing page' })).toHaveAttribute(
+    expect(within(overview).getByRole('link', { name: 'Edit tenant billing' })).toHaveAttribute(
       'href',
-      '/admin/billing',
+      '/admin/tenants/tenant-none/edit?step=billing',
     );
+    expect(
+      within(overview).getByRole('link', { name: 'Administration > Billing' }),
+    ).toHaveAttribute('href', '/admin/billing');
   });
 });

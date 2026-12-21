@@ -291,6 +291,12 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, subject *authori
 		})) {
 		return nil
 	}
+	subject.addManagedRoles(account)
+	return nil
+}
+
+// Apply the same role IDs and limits to authenticated and delegated accounts.
+func (subject *authorizationSubject) addManagedRoles(account *serviceaccounts.AuthorizationIdentity) {
 	for _, binding := range account.Roles {
 		key := authz.RoleKey{Tenant: SharedTenant, ID: humanRoleIDs[binding.Name]}
 		var limit authz.RoleKey
@@ -316,5 +322,4 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, subject *authori
 		}
 		subject.roles = append(subject.roles, roleAssignment{key: key, limit: limit})
 	}
-	return nil
 }

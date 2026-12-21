@@ -18,9 +18,86 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
+
+type delegatedProjectScopeKey struct{}
+
+type delegatedProjectScope struct {
+	table      string
+	tenant     string
+	projectIDs []string
+}
+
+// WithVMProjectScope confines VM DAO reads to the specified immutable project IDs.
+func WithVMProjectScope(ctx context.Context, tenant string, projectIDs []string) context.Context {
+	return withDelegatedProjectScope(ctx, "compute_instances", tenant, projectIDs)
+}
+
+// Keep table selection inside the DAO. Only resources with exact project scoping can opt in.
+func withDelegatedProjectScope(ctx context.Context, table, tenant string, projectIDs []string) context.Context {
+	return context.WithValue(ctx, delegatedProjectScopeKey{}, delegatedProjectScope{
+		table: table, tenant: tenant, projectIDs: slices.Clone(projectIDs),
+	})
+}
+
+type AccountProjects struct {
+	AccountID  string
+	Designated bool
+	ProjectIDs []string
+}
+
+// AccountUseProjects returns distinct referenced accounts, including those whose
+// last project disappeared. A missing project cannot disambiguate two accounts.
+func (GrantStore) AccountUseProjects(ctx context.Context, tenant, issuer, subject string) ([]AccountProjects, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+		select b.data #>> '{spec,account_use,service_account,id}',
+			coalesce(m.account_id = b.data #>> '{spec,account_use,service_account,id}', false),
+			coalesce(array_agg(distinct p.id) filter (where p.id is not null), '{}')
+		from role_bindings b
+		join tenants t on t.name = b.tenant and t.deletion_timestamp = 'epoch'
+		left join tenant_support_accounts m on m.tenant = b.tenant
+		left join lateral jsonb_array_elements(b.data #> '{spec,account_use,projects}') ids(ref) on true
+		left join projects p on p.id = ids.ref->>'id' and p.tenant = b.tenant
+			and p.name <> '' and not (p.name <@ 'system'::ltree) and p.deletion_timestamp = 'epoch'
+		where b.tenant = $1 and b.deletion_timestamp = 'epoch' and b.data->'spec' ? 'account_use'
+			and b.data #>> '{spec,account_use,issuer}' = $2 and b.data #>> '{spec,account_use,subject}' = $3
+		group by 1, 2`, tenant, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[AccountProjects])
+}
+
+// HasImpersonate checks a live, subject-pinned system User assignment. Method
+// wildcards and assignments made in the selected tenant never grant capabilities.
+func (GrantStore) HasImpersonate(ctx context.Context, username, subject string) (bool, error) {
+	bindings, err := database.LoadUserRoleBindings(ctx, []string{auth.SystemTenant}, username, subject)
+	if err != nil {
+		return false, err
+	}
+	var ids []string
+	for _, role := range bindings[auth.SystemTenant] {
+		ids = append(ids, role.ID)
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	var allowed bool
+	err = tx.QueryRow(ctx, "select exists(select from role_capabilities where role_id=any($1) and capability='impersonate')", ids).Scan(&allowed)
+	return allowed, err
+}
 
 // GrantScope requires both ordinary binding management and current project
 // management. Tenant-wide administrators can still revoke stale grants.

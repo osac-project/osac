@@ -26,6 +26,7 @@ const (
 	contextSettingsKey contextKey = iota
 	contextTenantKey
 	contextProjectKey
+	contextDelegatedTenantKey
 )
 
 // SettingsFromContext returns the settings from the context. It panics if the given context doesn't contain settings.
@@ -61,6 +62,9 @@ func SettingsIntoContext(ctx context.Context, settings *Settings) context.Contex
 
 // TenantFromContext returns the resolved tenant from the context. Returns an empty string if no tenant is set.
 func TenantFromContext(ctx context.Context) string {
+	if target := DelegatedTenantFromContext(ctx); target != "" {
+		return target
+	}
 	v, _ := ctx.Value(contextTenantKey).(string)
 	return v
 }
@@ -79,4 +83,15 @@ func ProjectFromContext(ctx context.Context) string {
 // ProjectIntoContext creates a new context that contains the given project.
 func ProjectIntoContext(ctx context.Context, project string) context.Context {
 	return context.WithValue(ctx, contextProjectKey, project)
+}
+
+// DelegatedTenantIntoContext selects the delegated read endpoint for this invocation, not a saved tenant.
+func DelegatedTenantIntoContext(ctx context.Context, target string) context.Context {
+	return context.WithValue(ctx, contextDelegatedTenantKey, target)
+}
+
+// DelegatedTenantFromContext returns the explicit read selector, never the saved tenant.
+func DelegatedTenantFromContext(ctx context.Context) string {
+	target, _ := ctx.Value(contextDelegatedTenantKey).(string)
+	return target
 }

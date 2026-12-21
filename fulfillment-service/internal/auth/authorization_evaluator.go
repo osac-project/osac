@@ -16,6 +16,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -350,6 +351,23 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	if err := e.assignRoles(ctx, &subject, identity, method); err != nil {
 		return nil, err
 	}
+	return e.evaluateAssignments(ctx, identity, method, &subject)
+}
+
+// AllowsManagedAccount evaluates live, tenant-scoped account roles without
+// replacing the authenticated human or issuing a service account credential.
+func (e *RoleEvaluator) AllowsManagedAccount(ctx context.Context, account *serviceaccounts.AuthorizationIdentity, method string) (bool, error) {
+	if account == nil || account.Tenant == "" || account.ID == "" {
+		return false, nil
+	}
+	subject := &authorizationSubject{Subject: &Subject{Tenant: account.Tenant, Tenants: collections.NewSet(account.Tenant)}}
+	subject.addManagedRoles(account)
+	decision, err := e.evaluateAssignments(ctx, &AuthContext{Tenant: account.Tenant}, method, subject)
+	return err == nil && decision.Allowed, err
+}
+
+func (e *RoleEvaluator) evaluateAssignments(ctx context.Context, identity *AuthContext, method string, subject *authorizationSubject) (*AuthzDecision, error) {
+	decision := &subject.decision
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}

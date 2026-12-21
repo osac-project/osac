@@ -27,7 +27,11 @@ fail TLS validation of every backend at request time, so reject it here. */}}
 {{- /* Same resolved name as backend-ca-bundle.yaml: the trust-manager Bundle
 names its target ConfigMap after itself. */}}
 {{- $caName := .Values.ingress.gatewayapi.backendCaConfigMap | default (printf "osac-backend-ca-%s" .Release.Namespace) }}
-{{- range $svc := list "grpc-server" "rest-gateway" "console-proxy" }}
+{{- $services := list "grpc-server" "rest-gateway" "console-proxy" }}
+{{- if include "fulfillment-service.delegationEnabled" . }}
+{{- $services = append $services "delegated-api" }}
+{{- end }}
+{{- range $svc := $services }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: BackendTLSPolicy

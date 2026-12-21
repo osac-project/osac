@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
@@ -499,8 +501,37 @@ func (c *Settings) TokenSource(ctx context.Context) (result auth.TokenSource, er
 	return
 }
 
-// Conect creates a gRPC connection from the configuration.
+// Connect creates an ordinary gRPC connection from the configuration.
 func (c *Settings) Connect(ctx context.Context, flags *pflag.FlagSet) (result *grpc.ClientConn, err error) {
+	if DelegatedTenantFromContext(ctx) != "" {
+		return nil, errors.New("ordinary connection unavailable with a delegated tenant")
+	}
+	return c.connectAuthenticated(ctx)
+}
+
+// ReadConnection is the single connection used for all lookups during a get or can-i command.
+type ReadConnection interface {
+	grpc.ClientConnInterface
+	io.Closer
+}
+
+// ConnectForReads uses the same address for both modes, but never retries a delegated RPC on an ordinary route.
+func (c *Settings) ConnectForReads(ctx context.Context, flags *pflag.FlagSet) (ReadConnection, error) {
+	target := DelegatedTenantFromContext(ctx)
+	if target == "" {
+		return c.Connect(ctx, flags)
+	}
+	if c.general.Plaintext || c.general.Insecure {
+		return nil, errors.New("delegated reads require verified TLS")
+	}
+	conn, err := c.connectAuthenticated(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &delegation.Client{Conn: conn, TargetTenant: target}, nil
+}
+
+func (c *Settings) connectAuthenticated(ctx context.Context) (result *grpc.ClientConn, err error) {
 	// Try to create a token source. This will be nil if no token source can be created, which means that the
 	// connection will be anonymous.
 	tokenSource, err := c.TokenSource(ctx)
@@ -509,18 +540,21 @@ func (c *Settings) Connect(ctx context.Context, flags *pflag.FlagSet) (result *g
 		return
 	}
 
-	return c.connect(ctx, flags, tokenSource)
+	return c.connect(ctx, tokenSource)
 }
 
 // ConnectPlain creates a gRPC connection without channel-level token credentials.
 // Use this for services that handle their own auth via per-call credentials
 // (e.g., console proxy with ticket-based PerRPCCredentials).
 func (c *Settings) ConnectPlain(ctx context.Context, flags *pflag.FlagSet) (*grpc.ClientConn, error) {
-	return c.connect(ctx, flags, nil)
+	if DelegatedTenantFromContext(ctx) != "" {
+		return nil, errors.New("ordinary connection unavailable with a delegated tenant")
+	}
+	return c.connect(ctx, nil)
 }
 
 // connect builds a gRPC connection, optionally with token-based auth.
-func (c *Settings) connect(ctx context.Context, flags *pflag.FlagSet, tokenSource auth.TokenSource) (result *grpc.ClientConn, err error) {
+func (c *Settings) connect(ctx context.Context, tokenSource auth.TokenSource) (result *grpc.ClientConn, err error) {
 	// Create the version interceptor:
 	versionInterceptor, err := version.NewInterceptor().
 		SetLogger(c.logger).
@@ -574,6 +608,14 @@ func (c *Settings) Packages() map[string]int {
 		}
 	}
 	return result
+}
+
+// PackagesForReads never selects a private descriptor on a delegated connection.
+func (c *Settings) PackagesForReads(ctx context.Context) map[string]int {
+	if DelegatedTenantFromContext(ctx) != "" {
+		return map[string]int{packages.PublicV1: 1}
+	}
+	return c.Packages()
 }
 
 // PackageNames returns the active package names as a flat slice.

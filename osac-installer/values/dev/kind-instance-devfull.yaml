@@ -41,6 +41,9 @@ lvms:
 # back to the in-cluster Services for controller traffic.
 service:
   externalHostname: fulfillment-api.osac.localhost
+  delegation:
+    # The bundled realm maps the bootstrap group to a bare group name.
+    providerGroup: admins
   internalHostname: fulfillment-internal-api.osac.localhost
   images:
     service:

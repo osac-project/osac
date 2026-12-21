@@ -178,12 +178,29 @@ replaces that baseline, including when its Role grants no methods. Removing the 
 restores the baseline on the next request with the same token. For example, removing a user's
 only `tenant-reader` binding restores ordinary tenant writes.
 
-#### Tenant support account grants
+#### Delegated VM reads
 
-Use the ordinary management API to prepare access for a Cloud Provider Admin.
-Never distribute a service account credential or create a human User in the target tenant.
-The account-use binding and the account's VM role are independent. Neither enables
-delegated reads by itself, and the delegated endpoint is not yet available.
+**Rollout:** With VMaaS enabled, setting `service.delegation.providerGroup` in the installer
+activates delegation by default. Leave it empty or set `service.delegation.enabled: false`
+to omit the listener and routes. For the standalone chart omit the `service.` prefix.
+**Delegated audit delivery and tenant/provider history are not available yet.** Enabling
+access now accepts an unaudited period; it does not meet the design's audit rollout criterion.
+
+Use only a group reserved for human provider staff by the trusted User RoleBinding issuer
+(`auth.issuerUrl`), with the exact group claim value. Set `delegation.clientId` to a trusted
+interactive client without service accounts (default `osac-cli`). Delegated reads use the
+public API hostname. No additional DNS entry is needed. The dev-full Kind profile uses
+the `admins` group and `https://fulfillment-api.osac.localhost:8443`.
+
+A Cloud Provider Admin uses their own login. Never distribute a service account credential or
+create a human User in the target tenant for this purpose. Each request needs all three grants:
+
+1. A human identity from the configured provider issuer, group and interactive client, with
+   `impersonate` from a live RoleBinding in `system`. Initially only the seeded
+   `cloud-provider-admin` Role has this capability. An RPC wildcard is not sufficient.
+2. An account-use RoleBinding for the exact issuer and subject, the tenant's designated support
+   account ID and the selected project IDs. Project scope is exact, not inherited by descendants.
+3. An ordinary RoleBinding granting the account the requested VM method.
 
 **Set up access on the ordinary API.** The grantor needs ordinary ServiceAccount Create/Get and
 RoleBinding management permissions. To grant use, they must manage every selected project and
@@ -240,6 +257,40 @@ everyone. Equivalent CLI alternatives:
 osac delete rolebinding "$USE_BINDING_ID" --tenant tenant-a
 osac delete rolebinding "$ROLE_BINDING_ID" --tenant tenant-a
 ```
+
+The next request is denied once the last sufficient binding is gone. Removing the last provider
+`impersonate` binding instead affects that person in every tenant.
+
+**Select a tenant for one request.** Log in to the usual API address using verified TLS.
+The CLI selects a separate route when you pass `--as-tenant`.
+
+```sh
+osac login "$API" --ca-file "$CA_FILE" --flow device
+osac can-i list computeinstances --as-tenant tenant-a
+osac get computeinstances --as-tenant tenant-a -o json
+osac can-i get computeinstances --as-tenant tenant-b
+osac get computeinstances --as-tenant tenant-b -o json
+```
+
+The target is printed on stderr and never saved. Ordinary `--tenant` scopes the ordinary login;
+it does not delegate. A negative preview prints `no` and exits 1. A positive preview is not a
+grant for a later call. The viewer grants List and Get. Each request checks the current
+permissions and project scope.
+
+**API clients.** Use the same login and supply exactly one `x-osac-target-tenant` value.
+For REST, send `X-OSAC-Target-Tenant: tenant-a` on
+`GET /delegated/api/fulfillment/v1/compute_instances` or append `/{id}` for Get.
+For gRPC, use the public request and response types with these method paths:
+
+- `/osac.delegated.v1.ComputeInstances/List`
+- `/osac.delegated.v1.ComputeInstances/Get`
+- `/osac.delegated.v1.SelfSubjectAccessReviews/Create` (VM List/Get only)
+
+The ingress routes delegated gRPC calls to a dedicated internal listener. The REST gateway
+uses that same listener. Permissions retain the public RPC names.
+The route selects delegation, not the header: a missing or conflicting selector is invalid
+(HTTP 400), and missing grants deny the read (403). If delegation is disabled or the
+server lacks these routes, the CLI fails rather than retrying as an ordinary read.
 
 ### Token Audience (`aud` Claim)
 

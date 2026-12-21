@@ -19,9 +19,28 @@ package grpcserver
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/services"
 )
 
 var _ = Describe("gRPC server command", func() {
+	It("requires TLS, provider trust and VMaaS only when the delegated listener is configured", func() {
+		c := runnerContext{flags: Cmd().Flags()}
+		c.args.services = &services.Flags{VMaaS: true}
+		Expect(c.validateDelegation("")).To(Succeed())
+		Expect(c.flags.Set("delegated-listener-address", ":8003")).To(Succeed())
+		const issuer = "https://provider.example"
+		for _, flag := range []string{"delegated-listener-tls-crt", "delegated-listener-tls-key", "delegated-provider-group", "delegated-client-id"} {
+			Expect(c.validateDelegation(issuer)).To(MatchError(ContainSubstring(flag)))
+			Expect(c.flags.Set(flag, "configured")).To(Succeed())
+		}
+		Expect(c.validateDelegation("")).To(HaveOccurred())
+		Expect(c.validateDelegation("http://provider.example")).To(HaveOccurred())
+		Expect(c.validateDelegation(issuer)).To(Succeed())
+		c.args.services.VMaaS = false
+		Expect(c.validateDelegation(issuer)).To(HaveOccurred())
+	})
+
 	It("does not expose IDP management credentials", func() {
 		command := Cmd()
 		for _, name := range []string{

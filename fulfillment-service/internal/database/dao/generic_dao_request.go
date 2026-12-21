@@ -287,6 +287,18 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 		return
 	}
 
+	// Never fall back to the human's visibility, even for nested queries on a different table.
+	// Resolve the immutable project IDs in the data query itself.
+	if scope, ok := ctx.Value(delegatedProjectScopeKey{}).(delegatedProjectScope); ok {
+		if r.dao.table != scope.table || scope.tenant == "" || len(scope.projectIDs) == 0 {
+			return false, nil
+		}
+		r.sql.filter.WriteString(`(tenant = $1 and project in (select name from projects where tenant = $1
+			and id = any($2) and name <> '' and not (name <@ 'system'::ltree) and deletion_timestamp = 'epoch'))`)
+		r.sql.params = append(r.sql.params, scope.tenant, scope.projectIDs)
+		return true, nil
+	}
+
 	ok, err := r.addTenantVisibility(ctx)
 	if err != nil || !ok {
 		return ok, err

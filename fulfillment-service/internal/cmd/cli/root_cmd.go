@@ -43,6 +43,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/version"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/whoami"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 )
@@ -110,7 +111,10 @@ func Root() (result *cobra.Command, err error) {
 
 	// Add commands:
 	result.AddCommand(annotate.Cmd())
-	result.AddCommand(cani.Cmd())
+	// Keep the selector local: typed get subcommands and all other verbs must reject it.
+	canCmd := cani.Cmd()
+	canCmd.Flags().StringArray(asTenantFlag, nil, asTenantFlagHelp)
+	result.AddCommand(canCmd)
 	result.AddCommand(console.Cmd())
 	createCmd := create.Cmd()
 	createCmd.AddCommand(model.CreateCmd())
@@ -123,6 +127,7 @@ func Root() (result *cobra.Command, err error) {
 	editCmd.AddCommand(model.EditCmd())
 	result.AddCommand(editCmd)
 	getCmd := get.Cmd()
+	getCmd.Flags().StringArray(asTenantFlag, nil, asTenantFlagHelp)
 	getCmd.AddCommand(
 		model.ListCmd(),
 		model.GetCmd(),
@@ -235,7 +240,9 @@ func (c *runnerContext) persistentPreRun(cmd *cobra.Command, args []string) erro
 	// Apply the command's color preference to Console's standard output.
 	console, err := terminal.NewConsole().
 		SetLogger(logger).
-		SetColorEnabled(color.Enabled(cmd, os.Stdout)).
+		SetStdout(cmd.OutOrStdout()).
+		SetStderr(cmd.ErrOrStderr()).
+		SetColorEnabled(color.Enabled(cmd, cmd.OutOrStdout())).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create console: %w", err)
@@ -256,6 +263,23 @@ func (c *runnerContext) persistentPreRun(cmd *cobra.Command, args []string) erro
 	// Replace the default context with one that contains the logger, the settings, the console,
 	// the resolved tenant, and the resolved project:
 	ctx := cmd.Context()
+	if flags.Changed(asTenantFlag) {
+		values, err := flags.GetStringArray(asTenantFlag)
+		if err != nil {
+			return err
+		}
+		target, err := delegation.Target(values)
+		if err != nil {
+			return err
+		}
+		if flags.Changed(tenantFlag) && tenant != target {
+			return errors.New("--tenant conflicts with --as-tenant")
+		}
+		ctx = config.DelegatedTenantIntoContext(ctx, target)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Delegated tenant: %s\n", target); err != nil {
+			return err
+		}
+	}
 	ctx = logging.LoggerIntoContext(ctx, logger)
 	ctx = config.SettingsIntoContext(ctx, settings)
 	ctx = terminal.ConsoleIntoContext(ctx, console)
@@ -272,10 +296,11 @@ func (c *runnerContext) persistentPreRun(cmd *cobra.Command, args []string) erro
 
 // Names of command line flags:
 const (
-	configFlag  = "config"
-	cacheFlag   = "cache"
-	tenantFlag  = "tenant"
-	projectFlag = "project"
+	configFlag   = "config"
+	cacheFlag    = "cache"
+	tenantFlag   = "tenant"
+	asTenantFlag = "as-tenant"
+	projectFlag  = "project"
 )
 
 // Names of the environment variables:
@@ -304,6 +329,11 @@ const tenantFlagHelp = `
 _NAME_ - Scope operations to the specified tenant. When set, list operations automatically filter by tenant,
 and create operations populate {{ bt }}metadata.tenant{{ bt }} on new objects. If a current tenant has been
 saved with {{ bt }}{{ binary }} tenant <name>{{ bt }}, the flag takes precedence.
+`
+
+const asTenantFlagHelp = `
+_NAME_ - Request a VM read or a VM read permission check in this tenant through the delegated route.
+Applies only to this invocation. Uses the current login with verified TLS; never falls back to an ordinary request.
 `
 
 const projectFlagHelp = `

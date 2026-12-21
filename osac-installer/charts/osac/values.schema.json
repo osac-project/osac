@@ -911,6 +911,16 @@
           "description": "Deploy the fulfillment service",
           "default": true
         },
+        "delegation": {
+          "type": "object",
+          "description": "Delegated public VM reads. Requires a trusted provider group. Audit delivery is not yet available.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true, "description": "Allow delegation when configured and VMaaS is enabled." },
+            "providerGroup": { "type": "string", "default": "", "description": "Exact group reserved for human provider staff by the configured issuer. Empty disables delegation." },
+            "clientId": { "type": "string", "minLength": 1, "default": "osac-cli", "description": "Interactive OAuth client without service account credentials." }
+          }
+        },
         "controller": {
           "type": "object",
           "description": "Fulfillment controller configuration",

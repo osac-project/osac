@@ -43,6 +43,8 @@ const CloudProviderAdminRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 
 const bootstrapAdminGroup = "admins"
 
+const csiClientID = "osac-csi-driver"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the additional scope of a built-in Role.
 var humanRoleIDs = map[string]string{
@@ -102,7 +104,15 @@ func (s *authorizationSubject) addReflectionRole(method string) {
 	}
 }
 
-func (s *authorizationSubject) usePlatformScope() {
+func (s *authorizationSubject) usePlatformScope(defaultHomeTenant string) {
+	// Preserve the original home. Only verified deployment clients have a default home.
+	if !s.decision.PlatformScoped {
+		s.decision.SubjectHomeTenant = s.decision.SubjectTenant
+		if s.decision.SubjectHomeTenant == "" {
+			s.decision.SubjectHomeTenant = defaultHomeTenant
+		}
+	}
+	s.decision.PlatformScoped = true
 	s.decision.SubjectTenant = SystemTenant
 	s.decision.SubjectTenants = []string{"*"}
 }
@@ -144,9 +154,9 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, subject *authorizationSub
 	case matchesClient(identity, "osac-ui-backend"):
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
-	case matchesClient(identity, "osac-csi-driver"):
+	case matchesClient(identity, csiClientID):
 		realmRoles, _ := identity.RealmAccess["roles"].([]any)
-		if slices.Contains(realmRoles, any("osac-csi-driver")) {
+		if slices.Contains(realmRoles, any(csiClientID)) {
 			subject.addRole(csiRoleID, SystemTenant)
 			subject.addReflectionRole(method)
 		}
@@ -172,10 +182,11 @@ func (e *RoleEvaluator) isAAPReader(identity *AuthContext) bool {
 		matchesClient(identity, aapSecretReaderClientID) && slices.Contains(identity.Audiences, Audience)
 }
 
-// matchesClient ties a reserved service-account username to the authorized Keycloak client.
+// matchesClient ties a service-account username to the authorized Keycloak client.
 // Keycloak also includes client_id when the client has the corresponding protocol mapper.
 func matchesClient(identity *AuthContext, client string) bool {
-	return identity.AuthMethod == "jwt" && identity.AuthorizedParty == client && identity.Username == "service-account-"+client &&
+	return client != "" && identity.AuthMethod == "jwt" && identity.AuthorizedParty == client &&
+		identity.Username == "service-account-"+client &&
 		(identity.ClientID == "" || identity.ClientID == client)
 }
 

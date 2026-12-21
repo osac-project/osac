@@ -117,6 +117,38 @@ message ClustersSignalResponse {
   option (cleanapi.message).private = true;
 }
 
+message ClustersReserveOrderNameRequest {
+  option (cleanapi.message).private = true;
+  string cluster_id = 1;
+}
+
+message ClustersReserveOrderNameResponse {
+  option (cleanapi.message).private = true;
+  string name = 1;
+}
+
+message ClustersSyncOrderNameActivityRequest {
+  option (cleanapi.message).private = true;
+  string cluster_id = 1;
+  // The observed order name. Empty means that no order was found.
+  string active_name = 2;
+}
+
+message ClustersSyncOrderNameActivityResponse {
+  option (cleanapi.message).private = true;
+}
+
+message ClustersOrderNameInventoryRequest {
+  option (cleanapi.message).private = true;
+  // Set only after every live order name has been durably reserved.
+  bool mark_complete = 1;
+}
+
+message ClustersOrderNameInventoryResponse {
+  option (cleanapi.message).private = true;
+  bool complete = 1;
+}
+
 service Clusters {
   // Retrieves the list of clusters.
   rpc List(ClustersListRequest) returns (ClustersListResponse) {
@@ -179,6 +211,21 @@ service Clusters {
 
   // Indicates that something changed in the object or the system that may require reconciling the object.
   rpc Signal(ClustersSignalRequest) returns (ClustersSignalResponse) {
+    option (cleanapi.method).private = true;
+  }
+
+  // Permanently reserves a new ClusterOrder name for one create attempt.
+  rpc ReserveOrderName(ClustersReserveOrderNameRequest) returns (ClustersReserveOrderNameResponse) {
+    option (cleanapi.method).private = true;
+  }
+
+  // Records which reserved order name, if any, was observed in Kubernetes.
+  rpc SyncOrderNameActivity(ClustersSyncOrderNameActivityRequest) returns (ClustersSyncOrderNameActivityResponse) {
+    option (cleanapi.method).private = true;
+  }
+
+  // Reads or completes the one-time ClusterOrder name inventory for this installation.
+  rpc OrderNameInventory(ClustersOrderNameInventoryRequest) returns (ClustersOrderNameInventoryResponse) {
     option (cleanapi.method).private = true;
   }
 }

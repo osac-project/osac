@@ -243,6 +243,8 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	// current RoleBindings without changing the authenticated subject.
 	subject := *SubjectFromContext(ctx)
 	subject.Tenant = decision.SubjectTenant
+	subject.PlatformScoped = decision.PlatformScoped
+	subject.HomeTenant = decision.SubjectHomeTenant
 	subject.Tenants = collections.NewSet(decision.SubjectTenants...)
 	if slices.Contains(decision.SubjectTenants, "*") {
 		subject.Tenants = AllTenants

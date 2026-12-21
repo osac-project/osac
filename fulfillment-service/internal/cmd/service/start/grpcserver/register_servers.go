@@ -427,12 +427,17 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 
 	// Create the private hubs server:
 	deps.Logger.InfoContext(ctx, "Creating private hubs server")
-	privateHubsServer, err := servers.NewPrivateHubsServer().
+	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
+	hubsBuilder := servers.NewPrivateHubsServer().
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
-		Build()
+		SetSecretStore(deps.SecretStore)
+	if deps.Services.CaaS {
+		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
+	}
+	privateHubsServer, err := hubsBuilder.Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hubs server: %w", err)
 	}
@@ -462,7 +467,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 
 	hubLookup := servers.NewHubLookupWithDAO(privateHubsServer, secretsDAO)
-	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
 	hubClientProvider, err := servers.NewHubClientProvider().
 		SetHubLookup(hubLookup).
 		SetHubClientFactory(hubClientFactory).

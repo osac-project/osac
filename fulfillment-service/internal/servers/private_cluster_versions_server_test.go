@@ -299,10 +299,11 @@ var _ = Describe("Private cluster versions server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
 				Id: cv.GetId(),
 			}.Build())
 			Expect(err).To(HaveOccurred())
+			Expect(deleteResponse).To(BeNil())
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))

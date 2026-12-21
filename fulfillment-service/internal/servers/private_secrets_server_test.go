@@ -200,7 +200,7 @@ var _ = Describe("Protected Secret writes during tenant deletion", func() {
 		secretID = created.GetObject().GetId()
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		requestCtx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm), provider)
+		requestCtx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm), provider)
 	})
 
 	DescribeTable("rejects protected writes once tenant deletion is accepted", func(updatePath string) {

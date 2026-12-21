@@ -90,8 +90,7 @@ func TestSanity(t *testing.T) {
 		t.Fatalf("secrets file not found: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var contexts []*sanity.TestContext
 	for i, route := range sanityRoutes {

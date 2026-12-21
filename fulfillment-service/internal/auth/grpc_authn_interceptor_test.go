@@ -314,6 +314,8 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 					Expect(subject.Tenants.Universal()).To(Equal(platformClient))
 					if platformClient {
 						Expect(subject.Tenant).To(Equal(SystemTenant))
+						Expect(subject.PlatformScoped).To(BeTrue())
+						Expect(subject.HomeTenant).To(Equal("tenant-a"))
 					} else {
 						Expect(subject.Tenant).To(Equal("tenant-a"))
 						Expect(subject.Tenants.Inclusions()).To(ConsistOf("tenant-a"))
@@ -324,7 +326,13 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 							scoped := SubjectFromContext(authorized)
 							Expect(scoped.User).To(Equal(subject.User))
 							Expect(scoped.ManagedServiceAccount).To(Equal(subject.ManagedServiceAccount))
+							Expect(scoped.ServiceAccountName).To(Equal(subject.ServiceAccountName))
+							Expect(scoped.ServiceAccountID).To(Equal(subject.ServiceAccountID))
 							Expect(scoped.Tenants.Universal()).To(Equal(universal))
+							Expect(scoped.PlatformScoped).To(Equal(universal))
+							if universal {
+								Expect(scoped.HomeTenant).To(Equal("tenant-a"))
+							}
 							if !universal {
 								Expect(scoped.Tenants.Inclusions()).To(ConsistOf("tenant-a"))
 							}

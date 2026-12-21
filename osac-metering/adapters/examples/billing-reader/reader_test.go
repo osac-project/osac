@@ -134,10 +134,10 @@ var _ = Describe("Totals", func() {
 			repeat cloudevents.Event
 		}
 		batches := make([]work, workers)
-		for worker := 0; worker < workers; worker++ {
+		for worker := range workers {
 			tenant := fmt.Sprintf("tenant-%d", worker)
 			batch := work{repeat: heartbeatForTenant(fmt.Sprintf("worker-%d-repeat", worker), tenant, "5.000000", smallDimensions)}
-			for i := 0; i < perWorker; i++ {
+			for i := range perWorker {
 				batch.events = append(batch.events, heartbeatForTenant(fmt.Sprintf("worker-%d-%d", worker, i), tenant, "1.000000", smallDimensions))
 			}
 			batches[worker] = batch
@@ -146,7 +146,7 @@ var _ = Describe("Totals", func() {
 		totals := NewTotals()
 		errs := make(chan error, workers)
 		var wg sync.WaitGroup
-		for worker := 0; worker < workers; worker++ {
+		for worker := range workers {
 			wg.Add(1)
 			go func(batch work) {
 				defer wg.Done()
@@ -158,7 +158,7 @@ var _ = Describe("Totals", func() {
 				}
 				// Every worker adds the same repeat three times: one accepted
 				// event and two drops.
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					if _, err := totals.Add(batch.repeat); err != nil {
 						errs <- err
 						return

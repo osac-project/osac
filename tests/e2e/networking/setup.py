@@ -144,10 +144,12 @@ def netris_evpn_install_problems(*, fabric_cm: dict[str, Any] | None, k8s_cm: di
             problems.append(
                 f"{FABRIC_MANAGER_CONFIGMAP}: data.network_types {data.get('network_types')!r} must contain 'evpn'"
             )
-        if (data.get("capabilities") or "") != "eastWestEthernet,security_group_icmp":
+        capabilities = {part.strip() for part in str(data.get("capabilities") or "").split(",") if part.strip()}
+        expected_capabilities = {"eastWestEthernet", "security_group_icmp", "security_group_physical_noop"}
+        if capabilities != expected_capabilities:
             problems.append(
                 f"{FABRIC_MANAGER_CONFIGMAP}: data.capabilities is {data.get('capabilities')!r}, "
-                "expected 'eastWestEthernet,security_group_icmp'"
+                f"expected {sorted(expected_capabilities)!r}"
             )
     problems += _manager_configmap_problems(
         k8s_cm, name=K8S_MANAGER_CONFIGMAP, label="osac.openshift.io/network-k8s-manager", manager="cudn_evpn"

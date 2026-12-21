@@ -27,7 +27,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -244,12 +243,10 @@ func (b *bmhBuilder) Build() *metal3api.BareMetalHost {
 		labels = map[string]string{}
 	}
 	bmh := &metal3api.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        b.name,
-			Namespace:   testNamespace,
-			Labels:      labels,
-			Annotations: b.annotations,
-		},
+		Name:        b.name,
+		Namespace:   testNamespace,
+		Labels:      labels,
+		Annotations: b.annotations,
 		Spec: metal3api.BareMetalHostSpec{
 			ConsumerRef:    b.consumerRef,
 			InspectionMode: b.inspectionMode,
@@ -281,10 +278,8 @@ func (b *bmhBuilder) BuildObjects() []client.Object {
 
 func hardwareDataFor(name string, nics []metal3api.NIC) *metal3api.HardwareData {
 	return &metal3api.HardwareData{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: testNamespace,
-		},
+		Name:      name,
+		Namespace: testNamespace,
 		Spec: metal3api.HardwareDataSpec{
 			HardwareDetails: &metal3api.HardwareDetails{NIC: nics},
 		},

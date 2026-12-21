@@ -43,7 +43,7 @@ var _ = Describe("Service account creation", func() {
 	BeforeEach(func() {
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		caller = auth.ContextWithSubject(context.Background(), &auth.Subject{User: "admin", Tenants: collections.NewSet(testTenant)})
+		caller = jwtSubjectContext(context.Background(), &auth.Subject{User: "admin", Tenants: collections.NewSet(testTenant)})
 		tenancyLogic, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 		Expect(err).ToNot(HaveOccurred())
 		public, err = NewServiceAccountsServer().SetLogger(logger).SetAttributionLogic(attribution).
@@ -89,7 +89,7 @@ var _ = Describe("Service account creation", func() {
 		Expect(count).To(BeNumerically(">", 0))
 	})
 	It("allows cloud administrators to create a service account in the system tenant", func() {
-		systemCaller := auth.ContextWithSubject(context.Background(), &auth.Subject{User: "admin", Tenants: auth.AllTenants})
+		systemCaller := jwtSubjectContext(context.Background(), &auth.Subject{User: "admin", Tenants: auth.AllTenants})
 		request.GetObject().GetMetadata().SetTenant(auth.SystemTenant)
 		response, err := create(systemCaller, request)
 		Expect(err).ToNot(HaveOccurred())

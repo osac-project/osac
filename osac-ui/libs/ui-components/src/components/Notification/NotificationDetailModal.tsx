@@ -150,10 +150,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                   </DescriptionListDescription>
                 </DescriptionListGroup>
                 <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Type')}</DescriptionListTerm>
-                  <DescriptionListDescription>{spec?.type || '—'}</DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
                   <DescriptionListTerm>{t('Source')}</DescriptionListTerm>
                   <DescriptionListDescription>
                     {spec?.source || (isAnnouncement ? t('Announcement') : '—')}
@@ -231,7 +227,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
       </Modal>
       {confirmDismiss ? (
         <DeleteResourceModal
-          resourceName={spec?.title ?? notification.id}
+          resourceName={spec?.title ?? t('Notification')}
           label={
             isAnnouncement
               ? t(

@@ -78,8 +78,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
         initialValues={initialValues}
         validationSchema={validationSchema}
         onSubmit={async (values) => {
-          // channel.type is required by the update mapper even though the mask
-          // only covers spec.channel.target and spec.filter.
+          // channel.type must travel with the update object; the server validates it.
           try {
             await updateSubscription.mutateAsync({
               object: {
@@ -94,7 +93,6 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                   filter: values.filter,
                 },
               },
-              updateMask: { paths: ['spec.channel.target', 'spec.filter'] },
             });
             addToast({ title: t('Notification rule updated'), variant: 'success' });
             onClose();

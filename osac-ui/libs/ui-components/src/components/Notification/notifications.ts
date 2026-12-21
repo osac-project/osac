@@ -57,13 +57,24 @@ type NotificationsListFilterCriteria = {
   search?: string;
 };
 
+/** Inbox list filter: only kinds that appear in a user's inbox (announcements are banners). */
+export const inboxListFilter = (
+  criteria: NotificationsListFilterCriteria,
+): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(
+      filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
+      notificationsListFilter(criteria),
+    ),
+  );
+
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
  * undefined when no criteria are given (the server default filter applies).
  */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
-): string | undefined => {
+): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
     criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,

@@ -7,7 +7,6 @@ import {
   EmptyStateBody,
   EmptyStateFooter,
   Flex,
-  Label,
   Pagination,
   Stack,
   StackItem,
@@ -37,8 +36,8 @@ import {
 import {
   NEWEST_FIRST_ORDER,
   canDismiss,
+  inboxListFilter,
   isInboxKind,
-  notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -62,9 +61,10 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import { MarkAllAsReadDialog } from './MarkAllAsReadDialog';
 import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
-import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
+import { useMarkAllAsRead } from './useMarkAllAsRead';
 
 const PAGE_SIZE = 10;
 
@@ -108,7 +108,7 @@ const InboxTable = () => {
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
   const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
-  const filter = notificationsListFilter({
+  const filter = inboxListFilter({
     severity: severityFilter,
     state: stateFilter,
     search: search || undefined,
@@ -300,9 +300,7 @@ const InboxTable = () => {
                   const spec = notification.spec;
                   const isInbox = isInboxKind(spec?.kind);
                   const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
-                  const source =
-                    spec?.source ||
-                    (spec?.kind === NotificationKind.ANNOUNCEMENT ? t('Announcement') : undefined);
+                  const source = spec?.source || undefined;
                   const actions: ResourceAction[] = [];
                   if (isInbox && spec?.state === NotificationState.UNREAD) {
                     actions.push({
@@ -348,14 +346,9 @@ const InboxTable = () => {
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              (spec?.title ?? '—')
+                              (spec?.title ?? t('Notification'))
                             )}
                           </Button>
-                          {spec?.kind === NotificationKind.ANNOUNCEMENT ? (
-                            <Label color="purple" isCompact>
-                              {t('Announcement')}
-                            </Label>
-                          ) : null}
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Source')}>
@@ -366,8 +359,8 @@ const InboxTable = () => {
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <ResourceActionsMenu
-                          ariaLabel={t('Actions for {{title}}', {
-                            title: spec?.title ?? t('Notification'),
+                          ariaLabel={t('Actions for {{name}}', {
+                            name: spec?.title ?? t('Notification'),
                           })}
                           actions={actions}
                         />

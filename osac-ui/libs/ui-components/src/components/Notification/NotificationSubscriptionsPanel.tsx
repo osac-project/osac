@@ -141,8 +141,8 @@ const NotificationSubscriptionsPanel = () => {
                 <Tr>
                   <Th>{t('Name')}</Th>
                   <Th>{t('Status')}</Th>
-                  <Th>{t('Target')}</Th>
-                  <Th>{t('Match')}</Th>
+                  <Th>{t('Webhook URL')}</Th>
+                  <Th>{t('Filter (CEL)')}</Th>
                   <Th>{t('Last delivery')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -183,10 +183,10 @@ const NotificationSubscriptionsPanel = () => {
                       <Td dataLabel={t('Status')}>
                         <SubscriptionStatusLabel subscription={subscription} />
                       </Td>
-                      <Td dataLabel={t('Target')} modifier="truncate">
+                      <Td dataLabel={t('Webhook URL')} modifier="truncate">
                         <TruncatedText content={target} maxCharsDisplayed={40} />
                       </Td>
-                      <Td dataLabel={t('Match')} modifier="truncate">
+                      <Td dataLabel={t('Filter (CEL)')} modifier="truncate">
                         <code>
                           <TruncatedText content={filter} maxCharsDisplayed={40} />
                         </code>
@@ -235,9 +235,6 @@ const NotificationSubscriptionsPanel = () => {
           resourceName={deleting.metadata?.name ?? t('Notification rule')}
           label={t('Webhook deliveries stop immediately. This cannot be undone.')}
           errorLabel={t('Failed to delete the notification rule')}
-          title={t('Delete notification rule {{name}}?', {
-            name: deleting.metadata?.name ?? t('Notification rule'),
-          })}
           confirmLabel={t('Delete')}
           mutation={deleteSubscription}
           variables={{ id: deleting.id }}

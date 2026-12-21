@@ -65,9 +65,9 @@ message ModelSpec {
   ModelScaling scaling = 7;
 
   // Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
-  // match label or a single `name In [...]` requirement. Each named cluster must be one of the clusters returned by
-  // the `ListPlacementClusters` method, otherwise the request is rejected with an `InvalidArgument` error that names
-  // the cluster.
+  // match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be one of
+  // the clusters returned by the `ListPlacementClusters` method, otherwise the request is rejected with an
+  // `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can be kept.
   ModelPlacement placement = 8;
 
   // Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
@@ -265,8 +265,8 @@ message ModelStatus {
   // Clusters selected by the placement.
   ModelPlacementStatus placement = 6;
 
-  // State of the model on each cluster of its placement, sorted by cluster name. Empty while no cluster has reported
-  // the model.
+  // State of the model on each cluster of its placement, sorted by cluster name. A cluster that hasn't reported the
+  // model yet has the reason `NoReport`.
   repeated ModelClusterStatus clusters = 9;
 
   // Deployment state of the model, summarized over the clusters of its placement:
@@ -289,7 +289,7 @@ message ModelStatus {
   ModelMaasState maas = 11 [(buf.validate.field).enum.defined_only = true];
 
   // State of the model in MaaS on each ingress cluster, sorted by cluster name. A `combined` cluster appears both
-  // here and in `clusters`. Empty while no cluster has reported the model.
+  // here and in `clusters`.
   repeated ModelIngressStatus ingress = 12;
 
   // Rollout state of the model, summarized over the clusters of its placement. Unlike `phase` it doesn't consider
@@ -433,8 +433,8 @@ message ModelIngressStatus {
 
 // Overall phase of a model, including its publication in MaaS.
 //
-// While no cluster has reported the model the phase is `MODEL_PHASE_UNSPECIFIED`. Once a cluster has, the phase is,
-// in this order of precedence:
+// While no cluster has reported the model the phase is `MODEL_PHASE_PENDING`, with the reason `SavedToGit`. Once a
+// cluster has, the phase is, in this order of precedence:
 //
 // - `MODEL_PHASE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its placement.
 // - `MODEL_PHASE_PARTIALLY_AVAILABLE`: every ingress cluster publishes the model and it is ready on some clusters of
@@ -446,10 +446,10 @@ message ModelIngressStatus {
 // A model that only waits for a subscription counts as published: `maas` tells the difference. At least one ingress
 // cluster must publish the model for it to be ready or partially available.
 enum ModelPhase {
-  // No cluster has reported the model yet.
+  // Not specified.
   MODEL_PHASE_UNSPECIFIED = 0;
 
-  // The model isn't ready yet, or is stopped.
+  // No cluster has reported the model yet, or it isn't ready yet, or it is stopped.
   MODEL_PHASE_PENDING = 1;
 
   // The model is ready on all the clusters of its placement.

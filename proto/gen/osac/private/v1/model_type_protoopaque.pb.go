@@ -439,8 +439,8 @@ func (x ModelViewTarget) Number() protoreflect.EnumNumber {
 
 // Overall phase of a model, including its publication in MaaS.
 //
-// While no cluster has reported the model the phase is `MODEL_PHASE_UNSPECIFIED`. Once a cluster has, the phase is,
-// in this order of precedence:
+// While no cluster has reported the model the phase is `MODEL_PHASE_PENDING`, with the reason `SavedToGit`. Once a
+// cluster has, the phase is, in this order of precedence:
 //
 //   - `MODEL_PHASE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its placement.
 //   - `MODEL_PHASE_PARTIALLY_AVAILABLE`: every ingress cluster publishes the model and it is ready on some clusters of
@@ -454,9 +454,9 @@ func (x ModelViewTarget) Number() protoreflect.EnumNumber {
 type ModelPhase int32
 
 const (
-	// No cluster has reported the model yet.
+	// Not specified.
 	ModelPhase_MODEL_PHASE_UNSPECIFIED ModelPhase = 0
-	// The model isn't ready yet, or is stopped.
+	// No cluster has reported the model yet, or it isn't ready yet, or it is stopped.
 	ModelPhase_MODEL_PHASE_PENDING ModelPhase = 1
 	// The model is ready on all the clusters of its placement.
 	ModelPhase_MODEL_PHASE_READY ModelPhase = 2
@@ -882,9 +882,9 @@ type ModelSpec_builder struct {
 	// Autoscaling configuration. Can't be used together with `replicas`.
 	Scaling *ModelScaling
 	// Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
-	// match label or a single `name In [...]` requirement. Each named cluster must be one of the clusters returned by
-	// the `ListPlacementClusters` method, otherwise the request is rejected with an `InvalidArgument` error that names
-	// the cluster.
+	// match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be one of
+	// the clusters returned by the `ListPlacementClusters` method, otherwise the request is rejected with an
+	// `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can be kept.
 	Placement *ModelPlacement
 	// Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
 	Rollout *ModelRollout
@@ -2040,8 +2040,8 @@ type ModelStatus_builder struct {
 	Message string
 	// Clusters selected by the placement.
 	Placement *ModelPlacementStatus
-	// State of the model on each cluster of its placement, sorted by cluster name. Empty while no cluster has reported
-	// the model.
+	// State of the model on each cluster of its placement, sorted by cluster name. A cluster that hasn't reported the
+	// model yet has the reason `NoReport`.
 	Clusters []*ModelClusterStatus
 	// Deployment state of the model, summarized over the clusters of its placement:
 	//
@@ -2061,7 +2061,7 @@ type ModelStatus_builder struct {
 	// reported.
 	Maas ModelMaasState
 	// State of the model in MaaS on each ingress cluster, sorted by cluster name. A `combined` cluster appears both
-	// here and in `clusters`. Empty while no cluster has reported the model.
+	// here and in `clusters`.
 	Ingress []*ModelIngressStatus
 	// Rollout state of the model, summarized over the clusters of its placement. Unlike `phase` it doesn't consider
 	// MaaS:

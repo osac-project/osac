@@ -606,7 +606,9 @@ func setBackendModelDeploymentStatus(
 	case deployment.failed || ingress.failed:
 		statusValue.Phase = "MODEL_PHASE_FAILED"
 		statusValue.Reason = "Failed"
-		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
+		// The deployment summary leaves MaaS out: an ingress failure alone
+		// fails the phase, not the deployment.
+		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_FAILED"
 	default:
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
@@ -639,22 +641,21 @@ func setBackendModelClusterState(
 		statusValue.Message = "The model is saved to Git; no cluster has reported its status."
 		return
 	}
-	if deployment.failed {
-		return
-	}
 	ready := countBackendModelState(deployment.states, "MODEL_STATE_READY")
 	failed := countBackendModelState(deployment.states, "MODEL_STATE_FAILED")
 	stopped := countBackendModelState(deployment.states, "MODEL_STATE_STOPPED")
 	starting := countBackendModelState(deployment.states, "MODEL_STATE_STARTING")
 	syncing := countBackendModelState(deployment.states, "MODEL_STATE_SYNCING")
 	synced := countBackendModelState(deployment.states, "MODEL_STATE_SYNCED")
+	// The rollout state leaves MaaS out, and readiness on some placed
+	// clusters takes precedence over a failure on others.
 	switch {
-	case failed > 0:
-		statusValue.State = "MODEL_STATE_FAILED"
-	case ready == placedCount:
+	case ready == placedCount && !deployment.failed:
 		statusValue.State = "MODEL_STATE_READY"
 	case ready > 0:
 		statusValue.State = "MODEL_STATE_PARTIALLY_READY"
+	case failed > 0 || deployment.failed:
+		statusValue.State = "MODEL_STATE_FAILED"
 	case stopped == placedCount:
 		statusValue.State = "MODEL_STATE_STOPPED"
 	case starting > 0:
@@ -877,9 +878,8 @@ func mergeBackendModelUpdate(current, requested backendModel, paths []string) (b
 	if err != nil {
 		return backendModel{}, status.Errorf(codes.Internal, "convert merged model update: %v", err)
 	}
-	if !slices.Contains(paths, "spec.model") {
-		result.Spec.Model.Name = current.Spec.Model.Name
-	}
+	// The API can't change the name the catalog serves the model as.
+	result.Spec.Model.Name = current.Spec.Model.Name
 	return result, nil
 }
 

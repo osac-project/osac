@@ -169,6 +169,23 @@ func TestApplyBackendModelStatus(t *testing.T) {
 			wantDeployment:  "MODEL_DEPLOYMENT_STATE_FAILED",
 			wantMaas:        "MODEL_MAAS_STATE_AVAILABLE",
 		},
+		{
+			// MaaS failures fail the phase but leave the deployment and
+			// rollout states, which exclude MaaS, alone.
+			name:  "ingress failure keeps the starting deployment",
+			model: testBackendModel("granite-3b"),
+			inference: ObjectReports{"site-a": {"granite-3b": {
+				State: StatePending, Sync: SyncSynced, Live: LiveStarting,
+			}}},
+			refs:            ObjectReports{"site-a": {"granite-3b": {State: StateFailed}}},
+			externals:       ObjectReports{"site-a": {"granite-3b": {State: StateFailed}}},
+			ingressClusters: []string{"site-a"},
+			wantPhase:       "MODEL_PHASE_FAILED",
+			wantReason:      "Failed",
+			wantState:       "MODEL_STATE_STARTING",
+			wantDeployment:  "MODEL_DEPLOYMENT_STATE_STARTING",
+			wantMaas:        "MODEL_MAAS_STATE_FAILED",
+		},
 	}
 
 	for _, test := range tests {
@@ -236,6 +253,42 @@ func TestCollectBackendModelIngressReportsCombinedWaitingState(t *testing.T) {
 	setBackendModelMaaSStatus(statusValue, backendModelDeploymentSummary{}, summary, 1)
 	if statusValue.Maas != "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND" {
 		t.Fatalf("MaaS summary = %q, want awaiting subscription and backend", statusValue.Maas)
+	}
+}
+
+func TestApplyBackendModelStatusPartiallyReadyBeforeIngressPublishes(t *testing.T) {
+	model := testBackendModel("granite-3b")
+	model.Status.Placement = &backendPlacementStatus{SelectedClusters: []string{"site-a", "site-b"}}
+	inference := ObjectReports{
+		"site-a": {"granite-3b": {State: StateReady, Sync: SyncSynced, Live: LiveReady}},
+		"site-b": {"granite-3b": {State: StateFailed, Sync: SyncFailed, Live: LiveFailed}},
+	}
+	refs := ObjectReports{"site-a": {"granite-3b": {State: StatePending}}}
+	externals := ObjectReports{"site-a": {"granite-3b": {State: StatePending}}}
+
+	applyBackendModelStatus(&model, inference, refs, externals, []string{"site-a"})
+
+	if model.Status.Phase != "MODEL_PHASE_FAILED" || model.Status.Deployment != "MODEL_DEPLOYMENT_STATE_FAILED" {
+		t.Errorf("phase=%q deployment=%q, want FAILED/FAILED", model.Status.Phase, model.Status.Deployment)
+	}
+	if model.Status.State != "MODEL_STATE_PARTIALLY_READY" {
+		t.Errorf("state=%q, want PARTIALLY_READY while MaaS is pending", model.Status.State)
+	}
+}
+
+func TestMergeBackendModelUpdateKeepsServedName(t *testing.T) {
+	current := testBackendModel("granite-3b")
+	current.Metadata.Version = 1
+	current.Spec.Model.Name = "served-granite"
+	requested := testBackendModel("granite-3b")
+	requested.Spec.Model.URI = "hf://ibm-granite/granite-3b-v2"
+
+	merged, err := mergeBackendModelUpdate(current, requested, []string{"spec.model"})
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if merged.Spec.Model.URI != requested.Spec.Model.URI || merged.Spec.Model.Name != "served-granite" {
+		t.Fatalf("model source = %#v, want new URI with the served name kept", merged.Spec.Model)
 	}
 }
 

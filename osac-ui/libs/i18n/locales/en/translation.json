@@ -260,6 +260,7 @@
   "Changes": "Changes",
   "Changes apply after the virtual machine is restarted.": "Changes apply after the virtual machine is restarted.",
   "Changes apply immediately": "Changes apply immediately",
+  "Check the filter syntax. It must be a valid CEL expression.": "Check the filter syntax. It must be a valid CEL expression.",
   "Check upgrade path and risks": "Check upgrade path and risks",
   "Checking billing setup": "Checking billing setup",
   "Checking billing setup…": "Checking billing setup…",

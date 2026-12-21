@@ -22,3 +22,81 @@ export const isValidWebhookUrl = (value: string): boolean => {
     return false;
   }
 };
+
+/**
+ * Structural sanity check for an advanced CEL filter: balanced brackets and
+ * closed string literals outside comments. This gates the rule form against
+ * truncated or garbled input — it is not a substitute for the server's CEL
+ * compiler, which still rejects semantically invalid expressions at submit
+ * time. Returns true when the input is structurally broken.
+ */
+export const filterSyntaxError = (filter: string): boolean => {
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let inString: '"' | "'" | null = null;
+  let index = 0;
+  while (index < filter.length) {
+    const char = filter[index];
+    const next = filter[index + 1];
+    if (inString === '"') {
+      if (char === '\\') {
+        index += 2;
+        continue;
+      }
+      if (char === '"') {
+        inString = null;
+      }
+      index += 1;
+      continue;
+    }
+    if (inString === "'") {
+      // Single-quoted CEL strings escape a quote by doubling it.
+      if (char === "'") {
+        if (next === "'") {
+          index += 2;
+          continue;
+        }
+        inString = null;
+      }
+      index += 1;
+      continue;
+    }
+    if (char === '/' && next === '/') {
+      const endOfLine = filter.indexOf('\n', index);
+      index = endOfLine === -1 ? filter.length : endOfLine + 1;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      const endOfComment = filter.indexOf('*/', index + 2);
+      if (endOfComment === -1) {
+        return true;
+      }
+      index = endOfComment + 2;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      inString = char;
+      index += 1;
+      continue;
+    }
+    if (char === '(') {
+      paren += 1;
+    } else if (char === ')') {
+      paren -= 1;
+    } else if (char === '[') {
+      bracket += 1;
+    } else if (char === ']') {
+      bracket -= 1;
+    } else if (char === '{') {
+      brace += 1;
+    } else if (char === '}') {
+      brace -= 1;
+    }
+    if (paren < 0 || bracket < 0 || brace < 0) {
+      return true;
+    }
+    index += 1;
+  }
+  return inString !== null || paren !== 0 || bracket !== 0 || brace !== 0;
+};

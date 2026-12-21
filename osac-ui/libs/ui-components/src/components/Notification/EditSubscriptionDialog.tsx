@@ -26,7 +26,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { isValidWebhookUrl } from './webhookUrl';
+import { filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 /** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
 const MAX_FILTER_LENGTH = 2048;
@@ -52,6 +52,11 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
           .required(t('Filter is required'))
           .max(MAX_FILTER_LENGTH, ({ max }) =>
             t('Filter must be at most {{max}} characters.', { max }),
+          )
+          .test(
+            'cel-syntax',
+            t('Check the filter syntax. It must be a valid CEL expression.'),
+            (value) => !value || !filterSyntaxError(value),
           ),
       }),
     [t],

@@ -40,7 +40,7 @@ func BootstrapAdminKeycloakID(ctx context.Context, issuer, username string) stri
 	identity, err := ExtractAuthContext(token)
 	if err != nil || identity.AuthMethod != "jwt" || identity.ManagedServiceAccountCandidate ||
 		identity.ClientID != "" || identity.Username != username ||
-		!slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || !slices.Contains(identity.Audiences, Audience) {
+		!isBootstrapAdminGroup(identity.Groups) || !slices.Contains(identity.Audiences, Audience) {
 		return ""
 	}
 	tokenIssuer, err := normalizeIssuerURL(identity.Issuer)
@@ -52,6 +52,13 @@ func BootstrapAdminKeycloakID(ctx context.Context, issuer, username string) stri
 		return ""
 	}
 	return subject
+}
+
+func isBootstrapAdminGroup(groups []any) bool {
+	return slices.ContainsFunc(groups, func(group any) bool {
+		name, ok := group.(string)
+		return ok && (name == bootstrapAdminGroup || name == "/"+bootstrapAdminGroup)
+	})
 }
 
 // ExtractAuthContext extracts an AuthContext from the validated JWT token.

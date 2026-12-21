@@ -57,7 +57,11 @@ var _ = Describe("Bootstrap cloud provider admin identity", func() {
 			Expect(BootstrapAdminKeycloakID(ctx, broker, username)).To(Equal(wantID))
 		},
 		table.Entry("accepts the verified bootstrap group", nil, "alice", "keycloak-alice"),
+		table.Entry("accepts the Keycloak root group path", jwt.MapClaims{
+			"groups": []any{"/admins"},
+		}, "alice", "keycloak-alice"),
 		table.Entry("rejects an ordinary tenant group", jwt.MapClaims{"groups": []any{"tenant-admins"}}, "alice", ""),
+		table.Entry("rejects a nested admins group", jwt.MapClaims{"groups": []any{"/tenant/admins"}}, "alice", ""),
 		table.Entry("rejects a realm role alone", jwt.MapClaims{
 			"groups": nil, "realm_access": map[string]any{"roles": []any{CloudProviderAdminRole}},
 		}, "alice", ""),

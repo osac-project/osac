@@ -386,10 +386,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 			if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 				return controllers.RequeueAfter(err, time.Second)
 			}
-			t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-			t.updateCondition(
-				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+			t.setDeleting()
 			if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 				return err
 			}
@@ -407,10 +404,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 		if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 			return controllers.RequeueAfter(err, time.Second)
 		}
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setDeleting()
 		t.r.logger.DebugContext(
 			ctx,
 			"Bare metal instance doesn't exist",
@@ -432,10 +426,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err = t.rejectDeleteIfFabricDomainReferencesHost(ctx, object); err != nil {
 		return controllers.RequeueAfter(err, time.Second)
 	}
-	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-	t.updateCondition(
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+	t.setDeleting()
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
 	}
@@ -626,6 +617,30 @@ func (t *task) removeFinalizer() {
 			return item == finalizers.Controller
 		})
 		t.bareMetalInstance.GetMetadata().SetFinalizers(list)
+	}
+}
+
+func (t *task) setDeleting() {
+	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+
+	// Provisioning progress is no longer active after deletion is accepted.
+	// Preserve successful and terminal outcomes, but do not present an in-flight
+	// provisioning stage while deprovisioning keeps the record in DELETING.
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() != privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED ||
+			condition.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE {
+			continue
+		}
+		switch condition.GetReason() {
+		case string(bmfov1alpha1.StageHostAllocation),
+			string(bmfov1alpha1.StageProvisioning),
+			string(bmfov1alpha1.StageNetworkSetup):
+			t.updateCondition(condition.GetType(), condition.GetStatus(), "", "")
+		}
+		return
 	}
 }
 

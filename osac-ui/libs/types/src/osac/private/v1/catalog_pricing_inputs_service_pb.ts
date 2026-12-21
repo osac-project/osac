@@ -29,7 +29,7 @@ export const file_osac_private_v1_catalog_pricing_inputs_service: GenFile = /*@_
   fileDesc("CjRvc2FjL3ByaXZhdGUvdjEvY2F0YWxvZ19wcmljaW5nX2lucHV0c19zZXJ2aWNlLnByb3RvEg9vc2FjLnByaXZhdGUudjEiXAoeQ2F0YWxvZ1ByaWNpbmdJbnB1dENhdGFsb2dJdGVtEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFdGl0bGUYAyABKAkSEQoJcHVibGlzaGVkGAQgASgIIr0BChNDYXRhbG9nUHJpY2luZ0lucHV0EhgKB3NlcnZpY2UYASABKAlCB7pIBHICEAESGgoJZGltZW5zaW9uGAIgASgJQge6SARyAhABEg0KBXZhbHVlGAMgASgJEhkKEWFjY2VwdHNfYW55X3ZhbHVlGAQgASgIEkYKDWNhdGFsb2dfaXRlbXMYBSADKAsyLy5vc2FjLnByaXZhdGUudjEuQ2F0YWxvZ1ByaWNpbmdJbnB1dENhdGFsb2dJdGVtIqYBCh9DYXRhbG9nUHJpY2luZ0lucHV0c0xpc3RSZXF1ZXN0EhMKBm9mZnNldBgBIAEoBUgAiAEBEhsKBWxpbWl0GAIgASgFQge6SAQaAigASAGIAQESEwoGZmlsdGVyGAMgASgJSAKIAQESEgoFb3JkZXIYBCABKAlIA4gBAUIJCgdfb2Zmc2V0QggKBl9saW1pdEIJCgdfZmlsdGVyQggKBl9vcmRlciJ0CiBDYXRhbG9nUHJpY2luZ0lucHV0c0xpc3RSZXNwb25zZRIMCgRzaXplGAEgASgFEg0KBXRvdGFsGAIgASgFEjMKBWl0ZW1zGAMgAygLMiQub3NhYy5wcml2YXRlLnYxLkNhdGFsb2dQcmljaW5nSW5wdXQyvAEKFENhdGFsb2dQcmljaW5nSW5wdXRzEqMBCgRMaXN0EjAub3NhYy5wcml2YXRlLnYxLkNhdGFsb2dQcmljaW5nSW5wdXRzTGlzdFJlcXVlc3QaMS5vc2FjLnByaXZhdGUudjEuQ2F0YWxvZ1ByaWNpbmdJbnB1dHNMaXN0UmVzcG9uc2UiNoLT5JMCMBIuL2FwaS9wcml2YXRlL3YxL2JpbGxpbmcvY2F0YWxvZ19wcmljaW5nX2lucHV0c0IrirUYJwgBEg5vc2FjLnB1YmxpYy52MSITcHJpdmF0ZTpmdWxmaWxsbWVudGIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_annotations]);
 
 /**
- * One row of an item id/name/title/published tuple for a catalog item that uses or offers a pricing input value.
+ * A catalog item that uses or offers a pricing input value, with its id, name, title and published state.
  *
  * @generated from message osac.private.v1.CatalogPricingInputCatalogItem
  */
@@ -63,7 +63,7 @@ export const CatalogPricingInputCatalogItemSchema: GenMessage<CatalogPricingInpu
   messageDesc(file_osac_private_v1_catalog_pricing_inputs_service, 0);
 
 /**
- * One distinct (service, dimension, value) tuple in the metered catalog inventory.
+ * One distinct combination of service, dimension and value in the metered catalog inventory.
  *
  * @generated from message osac.private.v1.CatalogPricingInput
  */
@@ -128,7 +128,7 @@ export type CatalogPricingInputsListRequest = Message<"osac.private.v1.CatalogPr
   limit?: number | undefined;
 
   /**
-   * CEL expression evaluated against each candidate (service, dimension, value) row. See docs/FILTER.md.
+   * CEL expression evaluated against each candidate (service, dimension, value) combination. See docs/FILTER.md.
    *
    * @generated from field: optional string filter = 3;
    */
@@ -151,8 +151,8 @@ export const CatalogPricingInputsListRequestSchema: GenMessage<CatalogPricingInp
 
 /**
  * The REST gateway omits zero-valued fields, including size, total, value, published=false and
- * accepts_any_value=false. The design openapi marks these fields required: this is known contract drift,
- * so clients must not rely on their presence in REST responses.
+ * accepts_any_value=false, although the design's OpenAPI marks these fields as required. Clients must not rely on their
+ * presence in REST responses.
  *
  * @generated from message osac.private.v1.CatalogPricingInputsListResponse
  */

@@ -747,9 +747,6 @@ The full URL for the public collection is `/api/fulfillment/v1/bare_metal_instan
 objects are identified by appending the `id`:
 `/api/fulfillment/v1/bare_metal_instances/{id}`.
 
-During the migration, both API prefixes also accept the previous `baremetal_` paths for instances,
-instance catalog items, and instance templates.
-
 ### Flat URL space
 
 The URL space must never be deeper than a collection and its members. For example, if a `Subnet`

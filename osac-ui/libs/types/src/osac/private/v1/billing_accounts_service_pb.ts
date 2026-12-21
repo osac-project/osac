@@ -286,7 +286,7 @@ export const BillingAccounts: GenService<{
     output: typeof BillingAccountsListResponseSchema;
   },
   /**
-   * Descriptor-only scaffold: not implemented.
+   * Not implemented yet.
    *
    * @generated from rpc osac.private.v1.BillingAccounts.Get
    */
@@ -296,7 +296,7 @@ export const BillingAccounts: GenService<{
     output: typeof BillingAccountsGetResponseSchema;
   },
   /**
-   * Descriptor-only scaffold: not implemented. Does not create a local or provider account.
+   * Not implemented yet. Does not create a local or provider account.
    *
    * @generated from rpc osac.private.v1.BillingAccounts.Create
    */
@@ -306,7 +306,7 @@ export const BillingAccounts: GenService<{
     output: typeof BillingAccountsCreateResponseSchema;
   },
   /**
-   * Descriptor-only scaffold: not implemented.
+   * Not implemented yet.
    *
    * @generated from rpc osac.private.v1.BillingAccounts.Update
    */
@@ -316,7 +316,7 @@ export const BillingAccounts: GenService<{
     output: typeof BillingAccountsUpdateResponseSchema;
   },
   /**
-   * Descriptor-only scaffold: not implemented. Does not delete a local or provider account.
+   * Not implemented yet. Does not delete a local or provider account.
    *
    * @generated from rpc osac.private.v1.BillingAccounts.Delete
    */

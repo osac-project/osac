@@ -19,6 +19,10 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
+import type { Timestamp } from "../../../google/protobuf/timestamp_pb";
+import { file_google_protobuf_timestamp } from "../../../google/protobuf/timestamp_pb";
+import type { ConditionStatus } from "./condition_status_type_pb";
+import { file_osac_private_v1_condition_status_type } from "./condition_status_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import type { SecurityRule } from "./security_rule_type_pb";
@@ -31,7 +35,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/security_group_type.proto.
  */
 export const file_osac_private_v1_security_group_type: GenFile = /*@__PURE__*/
-  fileDesc("Cilvc2FjL3ByaXZhdGUvdjEvc2VjdXJpdHlfZ3JvdXBfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIrYBCg1TZWN1cml0eUdyb3VwEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEjAKBHNwZWMYAyABKAsyIi5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlHcm91cFNwZWMSOgoGc3RhdHVzGAQgASgLMiQub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5R3JvdXBTdGF0dXNCBOJBAQMiwQEKEVNlY3VyaXR5R3JvdXBTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRIuCgdpbmdyZXNzGAIgAygLMh0ub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5UnVsZRItCgZlZ3Jlc3MYAyADKAsyHS5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlSdWxlIoQBChNTZWN1cml0eUdyb3VwU3RhdHVzEjIKBXN0YXRlGAEgASgOMiMub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5R3JvdXBTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESFwoDaHViGAMgASgJQgriQQEDirUYAggBQgoKCF9tZXNzYWdlIjcKG1NlY3VyaXR5R3JvdXBMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKuoBChJTZWN1cml0eUdyb3VwU3RhdGUSJAogU0VDVVJJVFlfR1JPVVBfU1RBVEVfVU5TUEVDSUZJRUQQABIgChxTRUNVUklUWV9HUk9VUF9TVEFURV9QRU5ESU5HEAESHgoaU0VDVVJJVFlfR1JPVVBfU1RBVEVfUkVBRFkQAhIfChtTRUNVUklUWV9HUk9VUF9TVEFURV9GQUlMRUQQAxIhCh1TRUNVUklUWV9HUk9VUF9TVEFURV9ERUxFVElORxAEIgQIBRAFKiJTRUNVUklUWV9HUk9VUF9TVEFURV9ERUxFVEVfRkFJTEVEQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_security_rule_type, file_osac_private_v1_virtual_network_type]);
+  fileDesc("Cilvc2FjL3ByaXZhdGUvdjEvc2VjdXJpdHlfZ3JvdXBfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIrYBCg1TZWN1cml0eUdyb3VwEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEjAKBHNwZWMYAyABKAsyIi5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlHcm91cFNwZWMSOgoGc3RhdHVzGAQgASgLMiQub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5R3JvdXBTdGF0dXNCBOJBAQMiwQEKEVNlY3VyaXR5R3JvdXBTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRIuCgdpbmdyZXNzGAIgAygLMh0ub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5UnVsZRItCgZlZ3Jlc3MYAyADKAsyHS5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlSdWxlIsEBChNTZWN1cml0eUdyb3VwU3RhdHVzEjIKBXN0YXRlGAEgASgOMiMub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5R3JvdXBTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESFwoDaHViGAMgASgJQgriQQEDirUYAggBEjsKCmNvbmRpdGlvbnMYBCADKAsyJy5vc2FjLnByaXZhdGUudjEuU2VjdXJpdHlHcm91cENvbmRpdGlvbkIKCghfbWVzc2FnZSKBAgoWU2VjdXJpdHlHcm91cENvbmRpdGlvbhI5CgR0eXBlGAEgASgOMisub3NhYy5wcml2YXRlLnYxLlNlY3VyaXR5R3JvdXBDb25kaXRpb25UeXBlEjAKBnN0YXR1cxgCIAEoDjIgLm9zYWMucHJpdmF0ZS52MS5Db25kaXRpb25TdGF0dXMSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKBnJlYXNvbhgEIAEoCUgAiAEBEhQKB21lc3NhZ2UYBSABKAlIAYgBAUIJCgdfcmVhc29uQgoKCF9tZXNzYWdlIjcKG1NlY3VyaXR5R3JvdXBMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKnQKGlNlY3VyaXR5R3JvdXBDb25kaXRpb25UeXBlEi0KKVNFQ1VSSVRZX0dST1VQX0NPTkRJVElPTl9UWVBFX1VOU1BFQ0lGSUVEEAASJwojU0VDVVJJVFlfR1JPVVBfQ09ORElUSU9OX1RZUEVfUkVBRFkQASrqAQoSU2VjdXJpdHlHcm91cFN0YXRlEiQKIFNFQ1VSSVRZX0dST1VQX1NUQVRFX1VOU1BFQ0lGSUVEEAASIAocU0VDVVJJVFlfR1JPVVBfU1RBVEVfUEVORElORxABEh4KGlNFQ1VSSVRZX0dST1VQX1NUQVRFX1JFQURZEAISHwobU0VDVVJJVFlfR1JPVVBfU1RBVEVfRkFJTEVEEAMSIQodU0VDVVJJVFlfR1JPVVBfU1RBVEVfREVMRVRJTkcQBCIECAUQBSoiU0VDVVJJVFlfR1JPVVBfU1RBVEVfREVMRVRFX0ZBSUxFREIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_condition_status_type, file_osac_private_v1_metadata_type, file_osac_private_v1_security_rule_type, file_osac_private_v1_virtual_network_type]);
 
 /**
  * Represents a virtual firewall controlling network traffic for compute instances.
@@ -192,6 +196,18 @@ export type SecurityGroupStatus = Message<"osac.private.v1.SecurityGroupStatus">
    * @generated from field: string hub = 3;
    */
   hub: string;
+
+  /**
+   * Conditions describing the current state of the security group.
+   *
+   * The READY condition mirrors the Ready condition of the security group's Kubernetes object. Its
+   * reason distinguishes an idle READY group (`Succeeded`) from one whose rules are being updated
+   * (`Updating`). The condition is absent while a rule update is pending and the operator has not
+   * reported the new state yet.
+   *
+   * @generated from field: repeated osac.private.v1.SecurityGroupCondition conditions = 4;
+   */
+  conditions: SecurityGroupCondition[];
 };
 
 /**
@@ -200,6 +216,60 @@ export type SecurityGroupStatus = Message<"osac.private.v1.SecurityGroupStatus">
  */
 export const SecurityGroupStatusSchema: GenMessage<SecurityGroupStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_security_group_type, 2);
+
+/**
+ * Represents a condition of a SecurityGroup.
+ *
+ * @generated from message osac.private.v1.SecurityGroupCondition
+ */
+export type SecurityGroupCondition = Message<"osac.private.v1.SecurityGroupCondition"> & {
+  /**
+   * Indicates the type of condition.
+   *
+   * @generated from field: osac.private.v1.SecurityGroupConditionType type = 1;
+   */
+  type: SecurityGroupConditionType;
+
+  /**
+   * Indicates the status of the condition.
+   *
+   * @generated from field: osac.private.v1.ConditionStatus status = 2;
+   */
+  status: ConditionStatus;
+
+  /**
+   * This time is the last time that the condition status changed.
+   *
+   * @generated from field: google.protobuf.Timestamp last_transition_time = 3;
+   */
+  lastTransitionTime?: Timestamp | undefined;
+
+  /**
+   * Contains the reason of the condition in a format suitable for use by programs.
+   *
+   * The possible values will be documented in the object that contains the condition.
+   *
+   * @generated from field: optional string reason = 4;
+   */
+  reason?: string | undefined;
+
+  /**
+   * Contains a text giving more details of the condition.
+   *
+   * This will usually be progress reports, or error messages, and are intended for use by humans, to
+   * debug problems.
+   *
+   * @generated from field: optional string message = 5;
+   */
+  message?: string | undefined;
+};
+
+/**
+ * Describes the message osac.private.v1.SecurityGroupCondition.
+ * Use `create(SecurityGroupConditionSchema)` to create a new message.
+ */
+export const SecurityGroupConditionSchema: GenMessage<SecurityGroupCondition> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_security_group_type, 3);
 
 /**
  * Local reference to a SecurityGroup resource.
@@ -223,7 +293,44 @@ export type SecurityGroupLocalReference = Message<"osac.private.v1.SecurityGroup
  * Use `create(SecurityGroupLocalReferenceSchema)` to create a new message.
  */
 export const SecurityGroupLocalReferenceSchema: GenMessage<SecurityGroupLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_security_group_type, 3);
+  messageDesc(file_osac_private_v1_security_group_type, 4);
+
+/**
+ * Types of conditions used to describe the state of a SecurityGroup.
+ *
+ * @generated from enum osac.private.v1.SecurityGroupConditionType
+ */
+export enum SecurityGroupConditionType {
+  /**
+   * Unspecified indicates that the condition is unknown.
+   *
+   * This will never appear in the `status.conditions` field of a security group.
+   *
+   * @generated from enum value: SECURITY_GROUP_CONDITION_TYPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Indicates the readiness of the security group.
+   *
+   * When `status` is `TRUE`, the group is usable. Possible `reason` values:
+   * - `Succeeded`: Every job configured for the group finished, including documented no-ops. This
+   *   does not guarantee that every layer enforces the rules.
+   * - `Updating`: A rule update is running on a READY group; the state stays READY.
+   * - `ProvisioningDisabled`: Provider networking is disabled and no task ran.
+   *
+   * When `status` is `FALSE`, the group is being created (`Progressing`) or failed (`Failed`).
+   *
+   * @generated from enum value: SECURITY_GROUP_CONDITION_TYPE_READY = 1;
+   */
+  READY = 1,
+}
+
+/**
+ * Describes the enum osac.private.v1.SecurityGroupConditionType.
+ */
+export const SecurityGroupConditionTypeSchema: GenEnum<SecurityGroupConditionType> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_security_group_type, 0);
 
 /**
  * Lifecycle states for SecurityGroup resources.
@@ -306,5 +413,5 @@ export enum SecurityGroupState {
  * Describes the enum osac.private.v1.SecurityGroupState.
  */
 export const SecurityGroupStateSchema: GenEnum<SecurityGroupState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_security_group_type, 0);
+  enumDesc(file_osac_private_v1_security_group_type, 1);
 

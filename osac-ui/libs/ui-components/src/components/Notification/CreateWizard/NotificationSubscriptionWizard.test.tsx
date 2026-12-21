@@ -142,7 +142,7 @@ describe('NotificationSubscriptionWizard', () => {
     expect(await screen.findByDisplayValue(SIGNING_SECRET)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'I saved it' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/notifications');
+    expect(mockNavigate).toHaveBeenCalledWith('/notifications?tab=rules');
   });
 
   it('trims user-entered values through the shared fields', async () => {

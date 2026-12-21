@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Content, Flex, FlexItem, WizardStep } from '@patternfly/react-core';
+import { Alert, Button, Content, Flex, FlexItem, WizardStep } from '@patternfly/react-core';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 
 import { NotificationSubscriptionChannelType, NotificationSubscriptions } from '@osac/types';
@@ -22,6 +22,7 @@ const NotificationSubscriptionWizard = () => {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState<string>('general');
   const [signingSecret, setSigningSecret] = useState<string>();
+  const [secretError, setSecretError] = useState<string>();
   const [isCreated, setIsCreated] = useState(false);
 
   const {
@@ -33,25 +34,33 @@ const NotificationSubscriptionWizard = () => {
   const validationSchema = useMemo(() => getSubscriptionWizardSchema(t), [t]);
 
   const onSubmit = async (values: SubscriptionWizardValues) => {
-    const created = await createSubscription({
-      object: {
-        metadata: { name: values.name },
-        spec: {
-          channel: {
-            type: NotificationSubscriptionChannelType.WEBHOOK,
-            target: values.target,
+    try {
+      const created = await createSubscription({
+        object: {
+          metadata: { name: values.name },
+          spec: {
+            channel: {
+              type: NotificationSubscriptionChannelType.WEBHOOK,
+              target: values.target,
+            },
+            filter: composeSubscriptionFilter(values),
+            paused: false,
           },
-          filter: composeSubscriptionFilter(values),
-          paused: false,
         },
-      },
-    });
-    if (!created.signingSecret) {
-      // A successful create without a secret cannot be signed into; fail loudly.
-      throw new Error(t('The server did not return a signing secret for this rule.'));
+      });
+      if (!created.signingSecret) {
+        // A successful create without a secret cannot be signed into; say so on the
+        // results screen instead of leaving the user with an unhandled rejection.
+        setSecretError(t('The server did not return a signing secret for this rule.'));
+        setIsCreated(true);
+        return;
+      }
+      setSigningSecret(created.signingSecret);
+      setIsCreated(true);
+    } catch {
+      // useCreateResource exposes the failure through createError, which the
+      // wizard footer announces; Formik must not reject on top of that.
     }
-    setSigningSecret(created.signingSecret);
-    setIsCreated(true);
   };
 
   if (isCreated) {
@@ -69,6 +78,11 @@ const NotificationSubscriptionWizard = () => {
           <FlexItem>
             <Content component="h1">{t('Notification rule created')}</Content>
           </FlexItem>
+          {secretError ? (
+            <FlexItem style={{ width: '100%' }}>
+              <Alert variant="danger" isInline title={secretError} />
+            </FlexItem>
+          ) : null}
           <FlexItem>
             <Content component="p">
               {t(

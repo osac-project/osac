@@ -34,7 +34,9 @@ message NotificationsListRequest {
   // CEL expression selecting which notifications to return.
   optional string filter = 3;
 
-  // Ordering of results.
+  // Ordering of results. Supported fields are `id` and
+  // `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+  // The default is `metadata.creation_timestamp desc`.
   optional string order = 4;
 }
 

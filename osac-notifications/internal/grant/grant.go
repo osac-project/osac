@@ -16,8 +16,10 @@ package grant
 import "fmt"
 
 // DefaultMap is the producer source → allowed CloudEvent kind grant map.
+// The kinds are the v1 producer kinds; announcement is API-only and is not
+// accepted on Kafka ingest.
 var DefaultMap = Map{
-	"osac-fulfillment": {"event": {}},
+	"osac-fulfillment": {"event": {}, "quota": {}, "meter": {}, "billing": {}},
 }
 
 // Map authorizes producer sources to publish specific notification kinds.

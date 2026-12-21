@@ -28,14 +28,30 @@ const (
 	// DefaultNotificationTopicPrefix is prepended to the tenant id for notification ingest topics.
 	DefaultNotificationTopicPrefix = "osac.notifications."
 
-	// notificationSource is the CloudEvent source grant-mapped to kind=event.
+	// notificationSource is the CloudEvent source grant-mapped to the v1 producer kinds.
 	notificationSource = "osac-fulfillment"
 
 	// CloudEvent severity attribute values (info | warning | critical).
 	notificationSeverityInfo     = "info"
 	notificationSeverityWarning  = "warning"
 	notificationSeverityCritical = "critical"
+
+	// CloudEvent kind attribute values. The kind is the <kind> segment of
+	// osac.notification.<kind>.<name>.
+	notificationKindEvent   = "event"
+	notificationKindQuota   = "quota"
+	notificationKindMeter   = "meter"
+	notificationKindBilling = "billing"
 )
+
+// notificationProducerKinds are the kinds fulfillment may publish to Kafka
+// ingest. Announcements are API-only and are not part of this set.
+var notificationProducerKinds = map[string]struct{}{
+	notificationKindEvent:   {},
+	notificationKindQuota:   {},
+	notificationKindMeter:   {},
+	notificationKindBilling: {},
+}
 
 // notificationSender is the Kafka produce surface used by NotificationPublisher.
 type notificationSender interface {
@@ -125,7 +141,8 @@ func (b *NotificationPublisherBuilder) Build() (*NotificationPublisher, error) {
 type NotificationEvent struct {
 	ID                 string
 	Tenant             string
-	TypeName           string // <name> in osac.notification.event.<name>
+	Kind               string // event | quota | meter | billing; empty defaults to event
+	TypeName           string // <name> in osac.notification.<kind>.<name>
 	Severity           string // info | warning | critical
 	Time               time.Time
 	MatchSubscriptions bool
@@ -195,6 +212,13 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 	if event.TypeName == "" {
 		return fmt.Errorf("type name is required")
 	}
+	kind := event.Kind
+	if kind == "" {
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return fmt.Errorf("unsupported notification kind %q", kind)
+	}
 	severity := event.Severity
 	if severity == "" {
 		severity = notificationSeverityInfo
@@ -209,15 +233,16 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 		when = time.Now().UTC()
 	}
 
+	eventType := fmt.Sprintf("osac.notification.%s.%s", kind, event.TypeName)
 	body := notificationCloudEvent{
 		SpecVersion:        "1.0",
 		ID:                 event.ID,
 		Source:             notificationSource,
-		Type:               "osac.notification.event." + event.TypeName,
+		Type:               eventType,
 		Time:               when.UTC().Format(time.RFC3339Nano),
 		DataContentType:    "application/json",
 		OsacTenant:         event.Tenant,
-		Kind:               "event",
+		Kind:               kind,
 		Severity:           severity,
 		MatchSubscriptions: event.MatchSubscriptions,
 		Data: notificationEventData{
@@ -248,7 +273,7 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 	p.logger.InfoContext(ctx, "Published notification CloudEvent",
 		slog.String("topic", topic),
 		slog.String("id", event.ID),
-		slog.String("type", "osac.notification.event."+event.TypeName),
+		slog.String("type", eventType),
 	)
 	return nil
 }

@@ -27,18 +27,17 @@ import (
 )
 
 var _ = Describe("notification outbox CloudEvent mapping", func() {
-	It("maps a lifecycle outbox row to a notification event", func() {
+	It("maps a kind-aware outbox row to a notification event", func() {
 		id := uuid.MustParse("019a0000-0000-7000-8000-000000000002")
 		data, err := json.Marshal(notificationOutboxPayload{
-			TypeName:           lifecycleTypeName(lifecycleLabelReady),
-			Severity:           notificationSeverityInfo,
-			Title:              "Compute instance vm-1 is ready",
-			Description:        "Compute instance vm-1 transitioned to ready.",
-			Recipient:          "alice",
+			Kind:               notificationKindQuota,
+			TypeName:           "warning",
+			Severity:           notificationSeverityWarning,
+			Title:              "Quota warning",
+			Description:        "Crossed threshold",
 			MatchSubscriptions: true,
 			Details: map[string]string{
-				"lifecycle": lifecycleLabelReady,
-				"name":      "vm-1",
+				"dimension": "storage.slow.gib",
 			},
 			Resource: &NotificationResource{
 				ComputeInstance: &NotificationLocalRef{ID: "ci-1"},
@@ -55,12 +54,50 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(event.ID).To(Equal(id.String()))
 		Expect(event.Tenant).To(Equal("acme"))
-		Expect(event.TypeName).To(Equal(lifecycleTypeName(lifecycleLabelReady)))
-		Expect(event.Severity).To(Equal(notificationSeverityInfo))
+		Expect(event.Kind).To(Equal(notificationKindQuota))
+		Expect(event.TypeName).To(Equal("warning"))
+		Expect(event.Severity).To(Equal(notificationSeverityWarning))
 		Expect(event.MatchSubscriptions).To(BeTrue())
-		Expect(event.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
-		Expect(event.Details["lifecycle"]).To(Equal(lifecycleLabelReady))
+		Expect(event.Recipients).To(BeEmpty())
+		Expect(event.Details["dimension"]).To(Equal("storage.slow.gib"))
 		Expect(event.Resource.ComputeInstance.ID).To(Equal("ci-1"))
+	})
+
+	It("defaults legacy rows without a kind to event", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000003")
+		data, err := json.Marshal(notificationOutboxPayload{
+			TypeName: "resource_ready",
+			Severity: notificationSeverityInfo,
+			Title:    "Compute instance vm-1 is ready",
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		event, err := notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(event.Kind).To(Equal(notificationKindEvent))
+	})
+
+	It("rejects a row with an unsupported kind", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000004")
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:     "announcement",
+			TypeName: "maintenance",
+			Title:    "Maintenance",
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
 	})
 })
 
@@ -150,6 +187,48 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		Expect(countOutbox()).To(BeZero())
 		Expect(sender.messages).To(HaveLen(1))
 		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(id.String()))
+	})
+
+	It("publishes the kind stored in the outbox payload", func() {
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:               notificationKindQuota,
+			TypeName:           "warning",
+			Severity:           notificationSeverityWarning,
+			Title:              "Quota warning",
+			MatchSubscriptions: true,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data) values ($1, $2)
+		`, tenant, data)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
+		Expect(sender.messages).To(HaveLen(1))
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
+		Expect(body.Kind).To(Equal("quota"))
+		Expect(body.Type).To(Equal("osac.notification.quota.warning"))
+	})
+
+	It("publishes legacy rows without a kind as event", func() {
+		data, err := json.Marshal(notificationOutboxPayload{
+			TypeName: "resource_ready",
+			Severity: notificationSeverityInfo,
+			Title:    "Compute instance vm-1 is ready",
+		})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data) values ($1, $2)
+		`, tenant, data)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
+		Expect(sender.messages).To(HaveLen(1))
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
+		Expect(body.Kind).To(Equal("event"))
+		Expect(body.Type).To(Equal("osac.notification.event.resource_ready"))
 	})
 
 	It("retains the row when Kafka publish fails so a later drain can retry", func() {

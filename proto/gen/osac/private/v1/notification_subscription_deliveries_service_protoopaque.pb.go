@@ -184,7 +184,10 @@ type NotificationSubscriptionDeliveriesListRequest_builder struct {
 	Offset *int32
 	Limit  *int32
 	Filter *string
-	Order  *string
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `id asc`.
+	Order *string
 }
 
 func (b0 NotificationSubscriptionDeliveriesListRequest_builder) Build() *NotificationSubscriptionDeliveriesListRequest {

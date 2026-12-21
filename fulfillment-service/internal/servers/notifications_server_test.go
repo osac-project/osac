@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -97,6 +98,20 @@ var _ = Describe("Notifications server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
+		tenantAdminContext := func() context.Context {
+			return auth.ContextWithSubject(ctx, &auth.Subject{
+				User:               callerUser,
+				Tenants:            collections.NewSet(testTenant),
+				TenantAdminTenants: []string{testTenant},
+			})
+		}
+		platformAdminContext := func() context.Context {
+			return auth.ContextWithSubject(ctx, &auth.Subject{
+				User:    "platform-admin",
+				Tenants: auth.AllTenants,
+			})
+		}
+
 		inboxObject := func(recipient, eventID string) *privatev1.Notification {
 			return privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{Name: "inbox-" + recipient + "-" + eventID}.Build(),
@@ -112,7 +127,7 @@ var _ = Describe("Notifications server", func() {
 		}
 
 		It("Creates a tenant announcement", func() {
-			response, err := server.Create(ctx, publicv1.NotificationsCreateRequest_builder{
+			response, err := server.Create(tenantAdminContext(), publicv1.NotificationsCreateRequest_builder{
 				Object: publicv1.Notification_builder{
 					Metadata: publicv1.Metadata_builder{Name: "maint"}.Build(),
 					Spec: publicv1.NotificationSpec_builder{
@@ -132,6 +147,56 @@ var _ = Describe("Notifications server", func() {
 			Expect(created.GetSpec().GetScope()).To(Equal(
 				publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT))
 			Expect(created.GetMetadata().GetTenant()).To(Equal(testTenant))
+		})
+
+		It("Rejects tenant announcement Create for non-tenant-admins", func() {
+			_, err := server.Create(ctx, publicv1.NotificationsCreateRequest_builder{
+				Object: publicv1.Notification_builder{
+					Metadata: publicv1.Metadata_builder{Name: "maint-user"}.Build(),
+					Spec: publicv1.NotificationSpec_builder{
+						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "Maintenance",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		})
+
+		It("Rejects tenant announcement Create for platform admins", func() {
+			_, err := server.Create(platformAdminContext(), publicv1.NotificationsCreateRequest_builder{
+				Object: publicv1.Notification_builder{
+					Metadata: publicv1.Metadata_builder{Name: "maint-cpa"}.Build(),
+					Spec: publicv1.NotificationSpec_builder{
+						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "Maintenance",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		})
+
+		It("Allows platform admins to create platform announcements", func() {
+			response, err := server.Create(platformAdminContext(), publicv1.NotificationsCreateRequest_builder{
+				Object: publicv1.Notification_builder{
+					Metadata: publicv1.Metadata_builder{Name: "platform-maint"}.Build(),
+					Spec: publicv1.NotificationSpec_builder{
+						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
+						Title:    "Platform maintenance",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetScope()).To(Equal(
+				publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM))
 		})
 
 		It("Rejects non-announcement public Create", func() {
@@ -209,10 +274,11 @@ var _ = Describe("Notifications server", func() {
 			}
 			base := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
 			for i, id := range createdIDs {
-				_, err := testPool.Exec(ctx,
+				tag, err := suiteTx.Exec(ctx,
 					`update notifications set creation_timestamp = $1 where id = $2`,
 					base.Add(time.Duration(i)*time.Minute), id)
 				Expect(err).ToNot(HaveOccurred())
+				Expect(tag.RowsAffected()).To(Equal(int64(1)))
 			}
 
 			firstPage, err := server.List(ctx, publicv1.NotificationsListRequest_builder{
@@ -324,15 +390,22 @@ var _ = Describe("Notifications server", func() {
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		})
 
+		It("Rejects an invalid List order", func() {
+			_, err := server.List(ctx, publicv1.NotificationsListRequest_builder{
+				Order: new("metadata.creation_timestamp sideways"),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		})
+
 		It("Rejects announcement Delete for tenant users", func() {
-			created, err := server.Create(ctx, publicv1.NotificationsCreateRequest_builder{
-				Object: publicv1.Notification_builder{
-					Metadata: publicv1.Metadata_builder{Name: "no-user-del"}.Build(),
-					Spec: publicv1.NotificationSpec_builder{
-						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{Name: "no-user-del"}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
 						Type:     "osac.notification.announcement.maintenance",
-						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
 						Title:    "Admin only delete",
 					}.Build(),
 				}.Build(),
@@ -345,7 +418,49 @@ var _ = Describe("Notifications server", func() {
 			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		})
 
-		It("Allows platform admin announcement Delete", func() {
+		It("Allows tenant admins to delete tenant announcements", func() {
+			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{Name: "ann-tenant-admin-del"}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "tenant admin delete",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Delete(tenantAdminContext(), publicv1.NotificationsDeleteRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("Rejects platform admin Delete of tenant announcements", func() {
+			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{Name: "ann-cpa-tenant-del"}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "platform admin tenant delete",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Delete(platformAdminContext(), publicv1.NotificationsDeleteRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		})
+
+		It("Allows platform admin Delete of platform announcements", func() {
 			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 				Object: privatev1.Notification_builder{
 					Metadata: privatev1.Metadata_builder{Name: "ann-admin-del"}.Build(),
@@ -353,18 +468,14 @@ var _ = Describe("Notifications server", func() {
 						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
 						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
 						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
 						Title:    "admin delete",
 					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			adminCtx := auth.ContextWithSubject(ctx, &auth.Subject{
-				User:    "platform-admin",
-				Tenants: auth.AllTenants,
-			})
-			_, err = server.Delete(adminCtx, publicv1.NotificationsDeleteRequest_builder{
+			_, err = server.Delete(platformAdminContext(), publicv1.NotificationsDeleteRequest_builder{
 				Id: created.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())

@@ -33,6 +33,9 @@ const defaultNotificationOutboxBatch = 50
 
 // notificationOutboxPayload is stored in notification_outbox.data.
 type notificationOutboxPayload struct {
+	// Kind is the CloudEvent kind. Empty means event, preserving rows written
+	// before the field existed.
+	Kind               string                `json:"kind,omitempty"`
 	TypeName           string                `json:"type_name"`
 	Severity           string                `json:"severity"`
 	Title              string                `json:"title"`
@@ -274,9 +277,18 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 	if body.TypeName == "" || body.Title == "" {
 		return NotificationEvent{}, fmt.Errorf("type_name and title are required")
 	}
+	kind := body.Kind
+	if kind == "" {
+		// Rows written before the kind field existed are lifecycle events.
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return NotificationEvent{}, fmt.Errorf("unsupported notification kind %q", kind)
+	}
 	event := NotificationEvent{
 		ID:                 row.id.String(),
 		Tenant:             row.tenant,
+		Kind:               kind,
 		TypeName:           body.TypeName,
 		Severity:           body.Severity,
 		Time:               row.createdAt,

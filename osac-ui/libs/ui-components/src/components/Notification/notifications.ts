@@ -12,7 +12,6 @@ import {
   type NotificationsGetResponse,
   NotificationsListRequestSchema,
   type NotificationsListResponse,
-  NotificationsUpdateRequestSchema,
 } from '@osac/types';
 
 import { type CelFilter, cel } from '../../api/cel';
@@ -23,8 +22,6 @@ import {
   useListResource,
   useUpdateResource,
 } from '../../api/use-resource';
-import { EXTERNAL_IPS_LIST_PATH } from '../ExternalIp/CreatePage/values';
-import { SUBNETS_LIST_PATH, virtualNetworkDetailsPath } from '../networking/subnet-list-utils';
 
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 
@@ -56,20 +53,6 @@ type NotificationOptions = Omit<
   'queryFn' | 'queryKey' | 'select' | 'placeholderData'
 >;
 
-export type NotificationStateUpdate = {
-  id: string;
-  state: NotificationState;
-};
-
-/** Builds a state-only update. The server rejects changes to other spec fields. */
-export const notificationStateUpdate = ({
-  id,
-  state,
-}: NotificationStateUpdate): MessageInitShape<typeof NotificationsUpdateRequestSchema> => ({
-  object: { id, spec: { state } },
-  updateMask: { paths: ['spec.state'] },
-});
-
 /**
  * Lists notifications with server-side newest-first ordering. Callers can
  * override the order, filter, or page through the request.
@@ -87,20 +70,6 @@ export const useCreateNotification = () => useCreateResource(Notifications);
 export const useUpdateNotification = () => useUpdateResource(Notifications);
 
 export const useDeleteNotification = () => useDeleteResource(Notifications);
-
-/** Updates only `spec.state`, which is the sole mutable inbox field. */
-export const useUpdateNotificationState = () => {
-  const mutation = useUpdateResource(Notifications);
-  return {
-    ...mutation,
-    mutate: (update: NotificationStateUpdate, options?: Parameters<typeof mutation.mutate>[1]) =>
-      mutation.mutate(notificationStateUpdate(update), options),
-    mutateAsync: (
-      update: NotificationStateUpdate,
-      options?: Parameters<typeof mutation.mutateAsync>[1],
-    ) => mutation.mutateAsync(notificationStateUpdate(update), options),
-  };
-};
 
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
@@ -139,7 +108,7 @@ export const notificationsListFilter = (
 };
 
 // By construction the predicate below is always defined, so the cast is safe.
-export const UNREAD_INBOX_FILTER: string = cel<Notification>((filter) =>
+export const UNREAD_INBOX_FILTER: CelFilter<Notification> = cel<Notification>((filter) =>
   filter.and(
     filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
     filter.field('spec.state').equals(NotificationState.UNREAD),
@@ -147,18 +116,22 @@ export const UNREAD_INBOX_FILTER: string = cel<Notification>((filter) =>
 ) as CelFilter<Notification>;
 
 // By construction the predicate below is always defined, so the cast is safe.
-export const ANNOUNCEMENT_LIST_FILTER: string = cel<Notification>((filter) =>
+export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = cel<Notification>((filter) =>
   filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
 ) as CelFilter<Notification>;
 
 /** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */
-export const subscriptionDeliveriesFilter = (subscriptionId: string): string =>
+export const subscriptionDeliveriesFilter = (
+  subscriptionId: string,
+): CelFilter<NotificationSubscriptionDelivery> =>
   cel<NotificationSubscriptionDelivery>((filter) =>
     filter.field('spec.subscription.id').equals(subscriptionId),
   ) as CelFilter<NotificationSubscriptionDelivery>;
 
 /** Matches notifications whose severity is one of the given values (used by the subscription wizard). */
-export const severityInFilter = (severities: readonly NotificationSeverity[]): string =>
+export const severityInFilter = (
+  severities: readonly NotificationSeverity[],
+): CelFilter<Notification> =>
   cel<Notification>((filter) =>
     filter.field('spec.severity').isIn(severities),
   ) as CelFilter<Notification>;
@@ -177,12 +150,15 @@ export const notificationResourcePath = (
       return object.value.id ? `/bare-metal/${encodeURIComponent(object.value.id)}` : undefined;
     case 'subnet':
       return object.value.id
-        ? `${SUBNETS_LIST_PATH}/${encodeURIComponent(object.value.id)}`
+        ? `/networking/subnets/${encodeURIComponent(object.value.id)}`
         : undefined;
     case 'virtualNetwork':
-      return object.value.id ? virtualNetworkDetailsPath(object.value.id) : undefined;
+      return object.value.id
+        ? `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`
+        : undefined;
+    // No external-IP details route exists yet; the list page is the only navigable destination, so the id is unused.
     case 'externalIp':
-      return EXTERNAL_IPS_LIST_PATH;
+      return '/networking/external-ips';
     default:
       return undefined;
   }

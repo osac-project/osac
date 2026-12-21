@@ -21,11 +21,21 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/grant"
 )
 
-func TestDefaultMapAllowsFulfillmentProducerKinds(t *testing.T) {
+func TestDefaultMapAllowsV1ProducerKinds(t *testing.T) {
 	g := NewWithT(t)
-	for _, kind := range []string{"event", "quota", "meter", "billing"} {
-		g.Expect(grant.DefaultMap.Check("osac-fulfillment", kind)).To(Succeed())
+	allowed := map[string][]string{
+		"osac-fulfillment": {"event", "quota"},
+		"osac-metering":    {"meter"},
+		"osac-billing":     {"billing"},
 	}
+	for source, kinds := range allowed {
+		for _, kind := range kinds {
+			g.Expect(grant.DefaultMap.Check(source, kind)).To(Succeed())
+		}
+	}
+	g.Expect(grant.DefaultMap.Check("osac-fulfillment", "meter")).To(HaveOccurred())
+	g.Expect(grant.DefaultMap.Check("osac-fulfillment", "billing")).To(HaveOccurred())
 	g.Expect(grant.DefaultMap.Check("osac-fulfillment", "announcement")).To(HaveOccurred())
 	g.Expect(grant.DefaultMap.Check("osac-metering", "event")).To(HaveOccurred())
+	g.Expect(grant.DefaultMap.Check("osac-billing", "quota")).To(HaveOccurred())
 }

@@ -26,10 +26,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
-
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
-const MAX_FILTER_LENGTH = 2048;
+import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;

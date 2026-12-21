@@ -22,7 +22,6 @@ export const isValidWebhookUrl = (value: string): boolean => {
     return false;
   }
 };
-
 /**
  * Structural sanity check for an advanced CEL filter: balanced brackets and
  * closed string literals outside comments. This gates the rule form against
@@ -100,3 +99,6 @@ export const filterSyntaxError = (filter: string): boolean => {
   }
   return inString !== null || paren !== 0 || bracket !== 0 || brace !== 0;
 };
+
+/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
+export const MAX_FILTER_LENGTH = 2048;

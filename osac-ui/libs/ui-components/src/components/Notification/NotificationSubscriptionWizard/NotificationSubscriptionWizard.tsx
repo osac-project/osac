@@ -36,6 +36,15 @@ const NotificationSubscriptionWizard = () => {
   }
 
   const onSubmit = async (values: SubscriptionWizardValues) => {
+    let filter: string;
+    try {
+      filter = composeSubscriptionFilter(values);
+    } catch {
+      setSubmitError(
+        new Error(t('The rule could not be created from these values. Review the Match step.')),
+      );
+      return;
+    }
     try {
       const created = await createSubscription({
         object: {
@@ -45,22 +54,18 @@ const NotificationSubscriptionWizard = () => {
               type: NotificationSubscriptionChannelType.WEBHOOK,
               target: values.target,
             },
-            filter: composeSubscriptionFilter(values),
+            filter,
             paused: false,
           },
         },
       });
       if (!created.signingSecret) {
-        setSubmitError(new Error('The server did not return a signing secret for this rule.'));
+        setSubmitError(new Error(t('The server did not return a signing secret for this rule.')));
         return;
       }
       setSigningSecret(created.signingSecret);
-    } catch (mutationError) {
-      setSubmitError(
-        mutationError instanceof Error
-          ? mutationError
-          : new Error('The subscription could not be created.'),
-      );
+    } catch {
+      // Surfaced via createError in the footer.
     }
   };
 

@@ -1,16 +1,8 @@
-import {
-  Card,
-  CardBody,
-  Content,
-  Flex,
-  FormGroup,
-  Label,
-  Stack,
-  StackItem,
-} from '@patternfly/react-core';
+import { Card, CardBody, Content, Flex, Stack, StackItem } from '@patternfly/react-core';
 import BoltIcon from '@patternfly/react-icons/dist/esm/icons/bolt-icon';
 
 import TextField from '@osac/ui-components/components/Form/base/TextField';
+import NameField from '@osac/ui-components/components/Form/NameField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -23,32 +15,21 @@ const DetailsStep = () => {
         <Content component="p">{t('Enter a name and a webhook destination for the rule.')}</Content>
       </StackItem>
       <StackItem>
-        <FormGroup label={t('Channel')} fieldId="subscription-channel-webhook" isRequired>
-          <Card id="subscription-channel-webhook" isCompact isSelected isDisabled>
-            <CardBody>
-              <Flex direction={{ default: 'column' }} gap={{ default: 'gapSm' }}>
-                <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
-                  <BoltIcon aria-hidden />
-                  <strong>{t('Webhook')}</strong>
-                  <Label color="grey" isCompact>
-                    {t('Selected')}
-                  </Label>
-                </Flex>
-                <Content component="small">{t('POST JSON to your endpoint.')}</Content>
+        <Card id="subscription-channel-webhook" isCompact>
+          <CardBody>
+            <Flex direction={{ default: 'column' }} gap={{ default: 'gapSm' }}>
+              <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
+                <BoltIcon aria-hidden />
+                <strong>{t('Webhook')}</strong>
               </Flex>
-            </CardBody>
-          </Card>
-        </FormGroup>
+              <Content component="small">{t('POST JSON to your endpoint.')}</Content>
+            </Flex>
+          </CardBody>
+        </Card>
       </StackItem>
       <StackItem>
         <OsacForm>
-          <TextField
-            name="name"
-            label={t('Name')}
-            fieldId="subscription-name"
-            isRequired
-            helperText={t('Name must be a valid DNS label (RFC 1035).')}
-          />
+          <NameField name="name" fieldId="subscription-name" />
           <TextField
             name="target"
             label={t('Webhook URL')}

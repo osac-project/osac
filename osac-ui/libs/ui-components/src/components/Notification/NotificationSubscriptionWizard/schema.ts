@@ -4,11 +4,12 @@ import * as Yup from 'yup';
 
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
-import { isValidWebhookUrl } from '../webhookUrl';
-import { MAX_FILTER_LENGTH, type SubscriptionWizardValues } from './types';
+import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from '../webhookUrl';
+import type { SubscriptionWizardValues } from './types';
 
-export const getSubscriptionWizardSchema = (t: TFunction) =>
-  Yup.object({
+export const getSubscriptionWizardSchema = (t: TFunction) => {
+  const matchRequirement = t('Select at least one severity or provide an advanced filter.');
+  return Yup.object({
     name: resourceNameSchema(t),
     target: Yup.string()
       .required(t('Webhook URL is required'))
@@ -18,24 +19,23 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
     severityCritical: Yup.boolean().required(),
     advancedFilter: Yup.string()
       .default('')
-      .max(MAX_FILTER_LENGTH, ({ max }) =>
-        t('Filter must be at most {{max}} characters.', { max }),
+      .max(MAX_FILTER_LENGTH, ({ max }) => t('Filter must be at most {{max}} characters.', { max }))
+      .test(
+        'cel-syntax',
+        t('Check the filter syntax. It must be a valid CEL expression.'),
+        (value) => !value || !filterSyntaxError(value),
       ),
-  }).test(
-    'match-requirement',
-    t('Select at least one severity or provide an advanced filter.'),
-    function (values) {
-      const anySeverity =
-        values?.severityInfo || values?.severityWarning || values?.severityCritical;
-      if (anySeverity || values?.advancedFilter) {
-        return true;
-      }
-      return this.createError({
-        path: 'match',
-        message: t('Select at least one severity or provide an advanced filter.'),
-      });
-    },
-  );
+  }).test('match-requirement', matchRequirement, function (values) {
+    const anySeverity = values?.severityInfo || values?.severityWarning || values?.severityCritical;
+    if (anySeverity || values?.advancedFilter) {
+      return true;
+    }
+    return this.createError({
+      path: 'match',
+      message: matchRequirement,
+    });
+  });
+};
 
 export const subscriptionStepHasErrors = (
   stepId: string,

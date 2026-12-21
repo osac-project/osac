@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { type FocusEvent, useEffect, useState } from 'react';
 import {
   Alert,
   Button,
-  ClipboardCopy,
   Content,
+  Flex,
   Label,
   Modal,
   ModalBody,
@@ -11,7 +11,10 @@ import {
   ModalHeader,
   Stack,
   StackItem,
+  TextInput,
+  Tooltip,
 } from '@patternfly/react-core';
+import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';
 
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
@@ -63,18 +66,22 @@ const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
             </Content>
           </StackItem>
           <StackItem>
-            <ClipboardCopy
-              isReadOnly
-              hoverTip={t('Copy')}
-              clickTip={t('Copied')}
-              copyAriaLabel={copied ? t('Copied') : t('Copy')}
-              textAriaLabel={t('Signing secret')}
-              onCopy={() => {
-                void handleCopy();
-              }}
-            >
-              {secret}
-            </ClipboardCopy>
+            <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
+              <TextInput
+                readOnly
+                value={secret}
+                aria-label={t('Signing secret')}
+                onFocus={(event: FocusEvent<HTMLInputElement>) => event.target.select()}
+              />
+              <Tooltip content={copied ? t('Copied') : t('Copy')}>
+                <Button
+                  variant="plain"
+                  aria-label={copied ? t('Copied') : t('Copy')}
+                  icon={<CopyIcon aria-hidden />}
+                  onClick={() => void handleCopy()}
+                />
+              </Tooltip>
+            </Flex>
           </StackItem>
           {!!copyError && (
             <StackItem>

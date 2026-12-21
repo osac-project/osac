@@ -51,6 +51,15 @@ func enqueueNotificationOutbox(ctx context.Context, tenant string, payload notif
 	if tenant == "" {
 		return fmt.Errorf("tenant is required")
 	}
+	kind := payload.Kind
+	if kind == "" {
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	// Persist the kind on every new row so the publisher never has to guess.
+	payload.Kind = kind
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return err
@@ -172,6 +181,18 @@ type notificationOutboxRow struct {
 	createdAt time.Time
 }
 
+// notificationOutboxKind extracts the kind for diagnostics. It returns an
+// empty string when the payload is not valid JSON.
+func notificationOutboxKind(data []byte) string {
+	var header struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return ""
+	}
+	return header.Kind
+}
+
 // Drain publishes up to batchSize outbox rows. Publish failures leave the row
 // for retry and continue so other tenants in the batch still commit.
 func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
@@ -229,8 +250,13 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 		}
 		event, convErr := notificationEventFromOutbox(row)
 		if convErr != nil {
+			// Invalid rows are poison. Enqueue-time validation prevents new
+			// ones, but a bad row left by an older writer must not block the
+			// queue: drop it and continue with the rest of the batch.
 			p.logger.ErrorContext(ctx, "Invalid notification outbox row; dropping",
 				slog.String("id", row.id.String()),
+				slog.String("tenant", row.tenant),
+				slog.String("kind", notificationOutboxKind(row.data)),
 				slog.Any("error", convErr),
 			)
 			if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {

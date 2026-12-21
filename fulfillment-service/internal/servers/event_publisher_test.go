@@ -2510,6 +2510,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 					"table" text not null,
 					op text not null,
 					data jsonb not null,
+					actor jsonb,
 					"timestamp" timestamptz not null default now()
 				)
 			`)

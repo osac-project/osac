@@ -5,22 +5,8 @@ import TenantSetupFilter from './TenantSetupFilter';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 describe('TenantSetupFilter', () => {
-  it('summarises an empty selection as all setup states', () => {
-    renderWithProviders(
-      <TenantSetupFilter
-        setupFilters={[]}
-        onToggle={vi.fn()}
-        onClear={vi.fn()}
-        showBillingOption
-        isBillingOptionDisabled={false}
-      />,
-    );
-
-    expect(screen.getByRole('button', { name: 'All setup states' })).toBeInTheDocument();
-  });
-
-  it('lists the selected setup states in the toggle label', () => {
-    renderWithProviders(
+  it('renders the setup filter and shows selected values', async () => {
+    const { user } = renderWithProviders(
       <TenantSetupFilter
         setupFilters={['ready', 'needs-billing']}
         onToggle={vi.fn()}
@@ -30,9 +16,11 @@ describe('TenantSetupFilter', () => {
       />,
     );
 
-    expect(
-      screen.getByRole('button', { name: 'Ready for provisioning, Needs billing setup' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Setup 2' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Setup 2' }));
+
+    expect(screen.getByRole('checkbox', { name: 'Ready for provisioning' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Needs billing setup' })).toBeChecked();
   });
 
   it('reports the selected setup state to its caller', async () => {
@@ -47,8 +35,8 @@ describe('TenantSetupFilter', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'All setup states' }));
-    await user.click(screen.getByRole('checkbox', { name: /Needs billing setup/ }));
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Needs billing setup' }));
 
     expect(onToggle).toHaveBeenCalledWith('needs-billing');
   });
@@ -64,10 +52,10 @@ describe('TenantSetupFilter', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'All setup states' }));
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
 
-    expect(screen.getByRole('checkbox', { name: /Ready for provisioning/ })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: /Needs billing setup/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Ready for provisioning' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Needs billing setup' })).not.toBeInTheDocument();
   });
 
   it('disables the billing option while billing setup is still loading', async () => {
@@ -81,8 +69,8 @@ describe('TenantSetupFilter', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'All setup states' }));
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
 
-    expect(screen.getByRole('checkbox', { name: /Needs billing setup/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Needs billing setup' })).toBeDisabled();
   });
 });

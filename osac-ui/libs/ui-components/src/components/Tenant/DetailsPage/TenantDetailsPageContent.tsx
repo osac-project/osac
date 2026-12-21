@@ -82,14 +82,7 @@ const TenantDetailsPageContent = ({
                 <ResourceDetailHeader
                   parents={[{ to: TENANTS_LIST_PATH, label: t('Tenants') }]}
                   resourceName={tenant.metadata?.name ?? tenant.id}
-                  titleAddon={
-                    <TenantStatusLabel
-                      tenantId={tenant.id}
-                      state={tenant.status?.state}
-                      billing={billing}
-                      deleting={Boolean(tenant.metadata?.deletionTimestamp)}
-                    />
-                  }
+                  titleAddon={<TenantStatusLabel tenant={tenant} />}
                 />
               </FlexItem>
               <FlexItem>
@@ -129,12 +122,7 @@ const TenantDetailsPageContent = ({
                     <DescriptionListGroup>
                       <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                       <DescriptionListDescription>
-                        <TenantStatusLabel
-                          tenantId={tenant.id}
-                          state={tenant.status?.state}
-                          billing={billing}
-                          deleting={Boolean(tenant.metadata?.deletionTimestamp)}
-                        />
+                        <TenantStatusLabel tenant={tenant} />
                       </DescriptionListDescription>
                     </DescriptionListGroup>
                     <DescriptionListGroup>

@@ -22,7 +22,7 @@ const deletedTenant = create(TenantSchema, {
 });
 
 const hidesDeletedTenants = (filter?: string) =>
-  (filter ?? '').includes('!has(this.metadata.deletion_timestamp)');
+  (filter ?? '').includes('this.metadata.deletion_timestamp == null');
 
 const rowFor = (name: string) => screen.queryByRole('row', { name: new RegExp(name) });
 

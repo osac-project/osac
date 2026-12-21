@@ -36,14 +36,15 @@ import TenantTable from './TenantTable';
 import { useTenantBilling } from './useTenantBilling';
 import {
   SETUP_FILTER_PARAM,
-  STATUS_FILTER_PARAM,
+  STATE_FILTER_PARAM,
+  TENANT_STATE_FILTER_TO_ENUM,
   type TenantSetupFilterValue,
-  type TenantStatusFilterValue,
+  type TenantStateFilterValue,
   buildTenantListFilter,
   getTenantSetupLabels,
-  getTenantStatusLabels,
+  getTenantStateLabels,
   isTenantSetupFilterValue,
-  isTenantStatusFilterValue,
+  isTenantStateFilterValue,
 } from './utils';
 import BillingProviderUnavailableAlert from '../Billing/BillingProviderUnavailableAlert';
 
@@ -53,23 +54,23 @@ const TenantListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [statusFilters, toggleStatusFilter, clearStatusFilter] =
-    useArrayPageFilter<TenantStatusFilterValue>(STATUS_FILTER_PARAM, isTenantStatusFilterValue);
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<TenantStateFilterValue>(STATE_FILTER_PARAM, isTenantStateFilterValue);
   const [setupFilters, toggleSetupFilter, clearSetupFilter] =
     useArrayPageFilter<TenantSetupFilterValue>(SETUP_FILTER_PARAM, isTenantSetupFilterValue);
   const [viewType] = useViewType(TENANTS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const billing = useTenantBilling();
-  const statusLabels = getTenantStatusLabels(t);
+  const stateLabels = getTenantStateLabels(t);
   const setupLabels = getTenantSetupLabels(t);
   const activeFilterLabels = [
-    ...statusFilters.map((value) => statusLabels[value]),
+    ...stateFilters.map((value) => stateLabels[TENANT_STATE_FILTER_TO_ENUM[value]]),
     ...setupFilters.map((value) => setupLabels[value]),
     ...(search.trim() ? [`${t('Search tenants')}: ${search.trim()}`] : []),
   ];
 
   const filter = buildTenantListFilter({
-    statusFilters,
+    stateFilters,
     setupFilters,
     nameSearch: search.trim(),
     billing,
@@ -83,16 +84,17 @@ const TenantListPage = () => {
   } = useListResource(Tenants, { filter });
 
   const items = data?.items ?? [];
-  const hasBillingDependentFilters =
-    statusFilters.length > 0 ||
-    setupFilters.some((value) => value === 'ready' || value === 'needs-billing');
+  const hasBillingDependentFilters = setupFilters.some(
+    (value) => value === 'ready' || value === 'needs-billing',
+  );
   const isBillingLoading = billing.isLoading || billing.providerStatusIsLoading;
   const isLoading =
     dataLoading || isPlaceholderData || (hasBillingDependentFilters && isBillingLoading);
+  const pageError = error ?? (hasBillingDependentFilters ? billing.listError : undefined);
 
-  const isFiltered = Boolean(search || statusFilters.length || setupFilters.length);
+  const isFiltered = Boolean(search || stateFilters.length || setupFilters.length);
 
-  const showEmptyState = !isLoading && !error && items.length === 0;
+  const showEmptyState = !isLoading && !pageError && items.length === 0;
 
   const clearAllFilters = () => {
     setSearchResetKey((key) => key + 1);
@@ -101,7 +103,7 @@ const TenantListPage = () => {
         (prev) => {
           const next = new URLSearchParams(prev);
           next.delete(SEARCH_PARAM);
-          next.delete(STATUS_FILTER_PARAM);
+          next.delete(STATE_FILTER_PARAM);
           next.delete(SETUP_FILTER_PARAM);
           return next;
         },
@@ -129,7 +131,7 @@ const TenantListPage = () => {
     <ListPage
       title={t('Tenants')}
       description={t('Manage tenants for this cloud platform.')}
-      error={error}
+      error={pageError}
       actions={
         <CreateButton service={Tenants} to="/admin/tenants/create">
           {t('Register tenant')}
@@ -142,9 +144,9 @@ const TenantListPage = () => {
             <ToolbarContent>
               <ToolbarGroup>
                 <TenantStateFilter
-                  statusFilters={statusFilters}
-                  onToggle={toggleStatusFilter}
-                  onClear={clearStatusFilter}
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
                 />
                 <TenantSetupFilter
                   setupFilters={setupFilters}
@@ -181,7 +183,7 @@ const TenantListPage = () => {
           </StackItem>
         )}
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPageBody isLoading={isLoading} error={pageError}>
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (

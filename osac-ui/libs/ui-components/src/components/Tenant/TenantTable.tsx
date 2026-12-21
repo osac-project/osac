@@ -60,12 +60,7 @@ const TenantTable = ({ tenants, billing }: TenantTableProps) => {
             <Td dataLabel={columnLabels.status}>
               <Stack>
                 <StackItem>
-                  <TenantStatusLabel
-                    tenantId={tenant.id}
-                    state={tenant.status?.state}
-                    billing={billing}
-                    deleting={Boolean(tenant.metadata?.deletionTimestamp)}
-                  />
+                  <TenantStatusLabel tenant={tenant} />
                 </StackItem>
                 {showsTenantBillingSetupLink(tenant.id, billing) ? (
                   <StackItem>

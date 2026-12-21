@@ -152,15 +152,16 @@ describe('TenantListPage', () => {
     expect(screen.getByText('globex')).toBeInTheDocument();
   });
 
-  it('renders status labels for each tenant', async () => {
+  it('renders lifecycle labels for each tenant', async () => {
     localStorage.setItem(getViewTypePrefKey('tenants'), 'list');
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText('Active')).toBeInTheDocument();
+      expect(screen.getByText('Synced')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Pending activation')).toHaveLength(2);
+    expect(screen.getByText('Pending')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('Unspecified')).toBeInTheDocument();
   });
 
   it('shows a deleting tenant as in progress in the card view', async () => {
@@ -185,29 +186,29 @@ describe('TenantListPage', () => {
     });
     expect(screen.queryByText('Synced')).not.toBeInTheDocument();
   });
-  it('uses the presentation status labels in tenant cards', async () => {
+  it('keeps lifecycle labels independent of billing state', async () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText('Active')).toBeInTheDocument();
+      expect(screen.getByText('Synced')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Pending activation')).toHaveLength(2);
+    expect(screen.getByText('Pending')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
   it.each([
-    ['cards', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Active'],
-    ['list', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Active'],
-    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [], 'Billing setup needed'],
-    ['list', BillingProviderState.AVAILABLE, [activeAccount], [], 'Billing setup needed'],
-    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
-    ['list', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
-    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Billing setup needed'],
-    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Billing setup needed'],
-    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
-    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
+    ['cards', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Synced'],
+    ['list', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Synced'],
+    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [], 'Synced'],
+    ['list', BillingProviderState.AVAILABLE, [activeAccount], [], 'Synced'],
+    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Synced'],
+    ['list', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Synced'],
+    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Synced'],
+    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Synced'],
+    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Synced'],
+    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Synced'],
   ])(
-    'shows %s as %s for billing provider %s',
+    'shows lifecycle state %s without applying billing status for provider %s',
     async (view, providerState, accounts, assignments, expected) => {
       localStorage.setItem(getViewTypePrefKey('tenants'), view === 'list' ? 'list' : 'cards');
       mockListResource([makeTenant('t-1', 'acme', TenantState.SYNCED)]);
@@ -255,7 +256,7 @@ describe('TenantListPage', () => {
       mockListResource([], 0);
       vi.mocked(useTenantBilling).mockReturnValue(makeBilling({ [loadingFlag]: true }));
 
-      const { rerender } = renderPage(['/?state=active']);
+      const { rerender } = renderPage(['/?setup=ready']);
 
       expect(
         screen.queryByRole('heading', { name: 'No tenants match your filters', level: 2 }),
@@ -297,15 +298,16 @@ describe('TenantListPage', () => {
   it('renders mock status and setup filter labels and options', async () => {
     const { user } = renderPage();
 
-    expect(await screen.findByRole('button', { name: 'All statuses' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'All setup states' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'State' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Setup' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'All statuses' }));
-    expect(await screen.findByRole('checkbox', { name: 'Active' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Pending activation' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'State' }));
+    expect(await screen.findByRole('checkbox', { name: 'Synced' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Pending' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
 
-    await user.click(screen.getByRole('button', { name: 'All setup states' }));
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
     expect(
       await screen.findByRole('checkbox', { name: 'Ready for provisioning' }),
     ).toBeInTheDocument();
@@ -324,7 +326,7 @@ describe('TenantListPage', () => {
     );
     const { user } = renderPage();
 
-    await user.click(await screen.findByRole('button', { name: 'All setup states' }));
+    await user.click(await screen.findByRole('button', { name: 'Setup' }));
 
     expect(
       await screen.findByRole('checkbox', { name: 'Needs billing setup' }),
@@ -347,20 +349,20 @@ describe('TenantListPage', () => {
       await screen.findByText('acme');
 
       await waitFor(() => {
-        expect(getTenantListFilter()).toBe('!has(this.metadata.deletion_timestamp)');
+        expect(getTenantListFilter()).toBe('this.metadata.deletion_timestamp == null');
       });
     });
 
-    it('sends a CEL filter when filtering tenants by status', async () => {
+    it('sends a CEL filter when filtering tenants by lifecycle state', async () => {
       const { user } = renderPage();
 
       await screen.findByText('acme');
 
-      await user.click(screen.getByRole('button', { name: 'All statuses' }));
-      await user.click(screen.getByRole('checkbox', { name: 'Pending activation' }));
+      await user.click(screen.getByRole('button', { name: 'State' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Pending' }));
 
       const expected = buildTenantListFilter({
-        statusFilters: ['pending'],
+        stateFilters: ['pending'],
         setupFilters: [],
         nameSearch: '',
         billing: makeBilling(),
@@ -379,7 +381,7 @@ describe('TenantListPage', () => {
       await user.type(screen.getByRole('textbox', { name: 'Search tenants' }), 'acme');
 
       const expected = buildTenantListFilter({
-        statusFilters: [],
+        stateFilters: [],
         setupFilters: [],
         nameSearch: 'acme',
         billing: makeBilling(),
@@ -395,12 +397,12 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('acme');
-        expect(screen.getByRole('button', { name: 'Pending activation' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Needs identity provider' })).toBeInTheDocument();
+        expect(screen.getAllByText('Pending')).toHaveLength(2);
+        expect(screen.getByText('Needs identity provider')).toBeInTheDocument();
       });
 
       const expected = buildTenantListFilter({
-        statusFilters: ['pending'],
+        stateFilters: ['pending'],
         setupFilters: ['needs-identity-provider'],
         nameSearch: 'acme',
         billing: makeBilling(),
@@ -416,8 +418,8 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('no-such');
-        expect(screen.getByRole('button', { name: 'Pending activation' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Needs identity provider' })).toBeInTheDocument();
+        expect(screen.getAllByText('Pending')).toHaveLength(2);
+        expect(screen.getByText('Needs identity provider')).toBeInTheDocument();
       });
 
       const clearFiltersButtons = await screen.findAllByRole('button', {
@@ -431,7 +433,7 @@ describe('TenantListPage', () => {
       await waitFor(() => {
         expect(getTenantListFilter()).toBe(
           buildTenantListFilter({
-            statusFilters: [],
+            stateFilters: [],
             setupFilters: [],
             nameSearch: '',
             billing: makeBilling(),
@@ -439,8 +441,8 @@ describe('TenantListPage', () => {
         );
       });
 
-      expect(screen.getByRole('button', { name: 'All statuses' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'All setup states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Setup' })).toBeInTheDocument();
     });
   });
 });

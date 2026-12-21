@@ -213,11 +213,10 @@ describe('TenantDetailsPage billing', () => {
     const overview = await screen.findByRole('region', { name: 'Overview' });
 
     expect(within(overview).getByText('Status')).toBeInTheDocument();
-    expect(within(overview).getByText('Active')).toBeInTheDocument();
+    expect(within(overview).getByText('Synced')).toBeInTheDocument();
     expect(within(overview).getByText('Setup status')).toBeInTheDocument();
     expect(within(overview).getByText('Ready for provisioning')).toBeInTheDocument();
-    expect(screen.getAllByText('Active')).toHaveLength(2);
-    expect(within(overview).queryByText('Synced')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Synced')).toHaveLength(2);
     expect(within(overview).getByText('Domains')).toBeInTheDocument();
     expect(within(overview).getByText('connected.example.com')).toBeInTheDocument();
     expect(within(overview).getByText('Registered')).toBeInTheDocument();
@@ -341,13 +340,13 @@ describe('TenantDetailsPage billing', () => {
     expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
   });
 
-  it('shows Billing setup needed consistently in the details header and Overview without an assignment', async () => {
+  it('keeps lifecycle status separate from billing setup without an assignment', async () => {
     renderDetails('tenant-unlinked-synced');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Billing setup needed')).toBeInTheDocument();
+    expect(within(overview).getByText('Synced')).toBeInTheDocument();
     expect(within(overview).getByText('Needs billing setup')).toBeInTheDocument();
-    expect(screen.getAllByText('Billing setup needed')).toHaveLength(2);
+    expect(screen.getAllByText('Synced')).toHaveLength(2);
     const setup = screen.getByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
     expect(
@@ -355,15 +354,12 @@ describe('TenantDetailsPage billing', () => {
     ).toBeInTheDocument();
   });
 
-  it('uses Pending activation for an unspecified IDP state, not the billing-loading label', async () => {
+  it('uses the enum label for an unspecified IDP state, not the billing-loading label', async () => {
     renderDetails('tenant-unspecified');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Pending activation')).toBeInTheDocument();
-    expect(screen.getAllByText('Pending activation')).toHaveLength(2);
-    expect(
-      screen.queryByText('Unspecified', { selector: '.pf-v6-c-label__text' }),
-    ).not.toBeInTheDocument();
+    expect(within(overview).getByText('Unspecified')).toBeInTheDocument();
+    expect(screen.getAllByText('Unspecified')).toHaveLength(3);
     expect(screen.getByText('Needs identity provider')).toBeInTheDocument();
   });
 
@@ -377,9 +373,7 @@ describe('TenantDetailsPage billing', () => {
     });
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(
-      within(overview).getByText('Billing unavailable', { selector: '.pf-v6-c-label__text' }),
-    ).toBeInTheDocument();
+    expect(within(overview).getByText('Synced')).toBeInTheDocument();
     expect(within(overview).getByText('Billing status unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Checking setup status…')).not.toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'Tenant setup' });

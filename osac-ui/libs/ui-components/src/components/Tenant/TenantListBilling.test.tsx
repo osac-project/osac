@@ -188,16 +188,16 @@ describe('TenantListPage with billing off', () => {
     expect(billingRpcMethods(rpcSpy, [BillingAccounts, TenantBillingAssignments])).toEqual([]);
   });
 
-  it('sends the pending activation filter in the Tenants.List request', async () => {
+  it('sends the pending lifecycle filter in the Tenants.List request', async () => {
     const { tenantListFilters, user } = renderTenantList(BillingProviderState.NOT_CONFIGURED);
 
     expect(await screen.findByText('connected-tenant')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'All statuses' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Pending activation' }));
+    await user.click(screen.getByRole('button', { name: 'State' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Pending' }));
 
     await waitFor(() => {
       expect(tenantListFilters.at(-1)).toBe(
-        `!has(this.metadata.deletion_timestamp) && (this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+        `this.metadata.deletion_timestamp == null && this.status.state in [${TenantState.PENDING}]`,
       );
     });
   });

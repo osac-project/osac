@@ -1,17 +1,11 @@
-import { useMemo, useState } from 'react';
-import {
-  MenuToggle,
-  Select,
-  SelectList,
-  SelectOption,
-  ToolbarFilter,
-} from '@patternfly/react-core';
+import { useMemo } from 'react';
+
+import MultiSelectFilter from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 
 import {
   TENANT_SETUP_FILTER_VALUES,
   type TenantSetupFilterValue,
   getTenantSetupLabels,
-  isTenantSetupFilterValue,
 } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -31,67 +25,24 @@ const TenantSetupFilter = ({
   isBillingOptionDisabled,
 }: TenantSetupFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
   const setupLabels = useMemo(() => getTenantSetupLabels(t), [t]);
   const options = showBillingOption
     ? TENANT_SETUP_FILTER_VALUES
     : TENANT_SETUP_FILTER_VALUES.filter((value) => value !== 'needs-billing');
-
-  const toggleLabel =
-    setupFilters.length === 0
-      ? t('All setup states')
-      : setupFilters.map((value) => setupLabels[value]).join(', ');
+  const setupOptions = options.map((value) => ({
+    value,
+    label: setupLabels[value],
+    ...(value === 'needs-billing' && isBillingOptionDisabled ? { isDisabled: true } : {}),
+  }));
 
   return (
-    <ToolbarFilter
-      categoryName={t('Setup')}
-      labels={setupFilters.map((value) => ({ key: value, node: setupLabels[value] }))}
-      deleteLabel={(_category, label) => {
-        onToggle(
-          typeof label === 'string'
-            ? (label as TenantSetupFilterValue)
-            : (label.key as TenantSetupFilterValue),
-        );
-      }}
-      deleteLabelGroup={onClear}
-    >
-      <Select
-        isOpen={isOpen}
-        onOpenChange={() => setIsOpen((open) => !open)}
-        onSelect={(_event, value) => {
-          if (typeof value === 'string' && isTenantSetupFilterValue(value)) {
-            onToggle(value);
-          }
-        }}
-        toggle={(toggleRef) => (
-          <MenuToggle
-            ref={toggleRef}
-            onClick={() => setIsOpen((open) => !open)}
-            isExpanded={isOpen}
-          >
-            {toggleLabel}
-          </MenuToggle>
-        )}
-        shouldFocusToggleOnSelect
-      >
-        <SelectList>
-          {options.map((value) => (
-            <SelectOption
-              key={value}
-              value={value}
-              hasCheckbox
-              isSelected={setupFilters.includes(value)}
-              isDisabled={value === 'needs-billing' && isBillingOptionDisabled}
-              description={
-                value === 'needs-billing' && isBillingOptionDisabled ? t('Loading...') : undefined
-              }
-            >
-              {setupLabels[value]}
-            </SelectOption>
-          ))}
-        </SelectList>
-      </Select>
-    </ToolbarFilter>
+    <MultiSelectFilter
+      label={t('Setup')}
+      options={setupOptions}
+      selected={setupFilters}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

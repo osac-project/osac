@@ -111,7 +111,7 @@ func TestFileRouteStoreRejectsBadFiles(t *testing.T) {
 
 func TestFileRouteStoreLockStripes(t *testing.T) {
 	used := map[int]bool{}
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		id := fmt.Sprintf("vol-%d", i)
 		stripe := routeLockStripe(id)
 		if stripe < 0 || stripe >= routeLockStripes {
@@ -130,11 +130,9 @@ func TestFileRouteStoreLockStripes(t *testing.T) {
 func TestFileRouteStoreSerialisesOneVolume(t *testing.T) {
 	store := newFileRouteStore(t.TempDir())
 	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 20; j++ {
+	for range 32 {
+		wg.Go(func() {
+			for range 20 {
 				if err := store.Save("vol-1", nodeRoute{Backend: "vast", Protocol: "nfs", VendorVolumeID: "x"}); err != nil {
 					t.Errorf("save: %v", err)
 					return
@@ -148,7 +146,7 @@ func TestFileRouteStoreSerialisesOneVolume(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

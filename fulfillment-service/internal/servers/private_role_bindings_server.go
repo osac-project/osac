@@ -235,8 +235,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateRoleBindingScope(role, tenant); err != nil {
 		return err
 	}
-	subject, authenticated := auth.SubjectPresent(ctx)
-	platformAdmin := authenticated && !subject.Tenants.Finite()
+	subject, ok := auth.SubjectFromContextOK(ctx)
+	platformAdmin := ok && !subject.Tenants.Finite()
 	roleName := role.GetMetadata().GetName()
 	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)

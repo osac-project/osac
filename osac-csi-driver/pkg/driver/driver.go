@@ -187,10 +187,10 @@ func (d *Driver) Stop() {
 
 func loggingInterceptor(
 	ctx context.Context,
-	req interface{},
+	req any,
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
-) (interface{}, error) {
+) (any, error) {
 	klog.Infof("gRPC call: %s", info.FullMethod)
 	resp, err := handler(ctx, req)
 	if err != nil {

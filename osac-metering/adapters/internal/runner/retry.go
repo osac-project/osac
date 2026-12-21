@@ -41,7 +41,7 @@ type retryResult struct {
 // Jitter of ±25% is applied.
 func calculateBackoff(attempt int) time.Duration {
 	backoff := initialBackoff
-	for i := 0; i < attempt; i++ {
+	for range attempt {
 		backoff *= 2
 		if backoff > maxBackoff {
 			backoff = maxBackoff
@@ -198,8 +198,7 @@ func submitWithRetry(
 			}
 		}
 
-		var nonRetryable *adapters.NonRetryableError
-		if errors.As(err, &nonRetryable) {
+		if _, ok := errors.AsType[*adapters.NonRetryableError](err); ok {
 			retries.remove(key)
 			logger.Error(err, "non-retryable error, skipping event",
 				"event_id", event.CloudEvent.ID(),

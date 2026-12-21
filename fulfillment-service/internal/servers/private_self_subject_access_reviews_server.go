@@ -158,6 +158,16 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 		s.logger.ErrorContext(ctx, "Failed to extract auth context", slog.Any("error", err))
 		return nil, status.Error(codes.Internal, "failed to process authentication")
 	}
+	// Resolve a subject for the hypothetical RPC using the same authn resolver.
+	// Never reuse a wider scope granted to the access-review RPC itself.
+	if resolver, ok := s.evaluator.(auth.SubjectResolver); ok {
+		subject, err := resolver.ResolveSubject(ctx, authContext, methodPath)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to resolve review subject", slog.Any("error", err))
+			return nil, status.Error(codes.Internal, "failed to process authentication")
+		}
+		ctx = auth.ContextWithSubject(ctx, subject)
+	}
 
 	requestedTenant := review.GetMetadata().GetTenant()
 	authContext.Tenant = requestedTenant
@@ -175,7 +185,7 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 		}
 	}
 
-	// Evaluate authorization using the shared evaluator with the determined tenant
+	// Evaluate authorization using the authenticated subject and determined tenant.
 	decision, err := s.evaluator.Evaluate(ctx, authContext, methodPath)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "Failed to evaluate authorization", slog.Any("error", err))

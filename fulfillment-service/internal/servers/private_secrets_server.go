@@ -534,7 +534,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
 		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 	)
-	subject, present := auth.SubjectPresent(ctx)
+	subject, present := auth.SubjectFromContextOK(ctx)
 	if present {
 		var tenants []string
 		for _, tenant := range subject.TenantAdminTenants {

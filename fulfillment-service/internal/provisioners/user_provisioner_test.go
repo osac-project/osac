@@ -453,7 +453,7 @@ var _ = Describe("UserProvisioner", func() {
 			handlerCalled := false
 			handler := func(ctx context.Context, _ any) (any, error) {
 				handlerCalled = true
-				_, subjectPresent := auth.SubjectPresent(ctx)
+				_, subjectPresent := auth.SubjectFromContextOK(ctx)
 				Expect(subjectPresent).To(BeFalse())
 				Expect(auth.AuthenticationMethodFromContext(ctx)).To(BeEmpty())
 				return nil, nil

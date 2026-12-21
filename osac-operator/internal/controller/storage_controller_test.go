@@ -2281,6 +2281,9 @@ var _ = Describe("Storage Controller", func() {
 
 			Expect(sawFlag).To(BeTrue())
 			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+			// A class-management dispatch must not disable class management:
+			// the install-only flag is only injected when no tier is missing.
+			Expect(gotExtraVars).NotTo(HaveKey("storage_class_management_enabled"))
 		})
 
 		It("should not pass csi_driver_install_enabled when the gate is disabled", func() {
@@ -2310,6 +2313,230 @@ var _ = Describe("Storage Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(sawFlag).To(BeTrue())
+		})
+
+		It("should dispatch the cluster-storage job when every tier resolved and none ran", func() {
+			name := "storage-test-csi-first-dispatch"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+			createLabeledStorageClass(ctx, name+"-fast-sc", name, "fast")
+			waitForStorageClassInCache(name + "-fast-sc")
+
+			var gotExtraVars map[string]any
+			var sawDispatch bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					gotExtraVars = provisioning.AAPExtraVarsFromContext(ctx)
+					sawDispatch = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			// The first dispatch is guaranteed regardless of tier resolution:
+			// the job installs the driver and its class management no-ops.
+			Expect(sawDispatch).To(BeTrue())
+			Expect(gotExtraVars).To(HaveKeyWithValue("csi_driver_install_enabled", true))
+		})
+
+		It("should not dispatch again when every tier resolved and a job completed", func() {
+			name := "storage-test-csi-install-no-redispatch"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+			createLabeledStorageClass(ctx, name+"-fast-sc", name, "fast")
+			waitForStorageClassInCache(name + "-fast-sc")
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			tenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			tenant.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+				JobID:     "completed-cluster-storage",
+				Type:      v1alpha1.JobTypeProvision,
+				State:     v1alpha1.JobStateSucceeded,
+				Timestamp: metav1.Now(),
+			}}
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+			// The reconciler reads the tenant through the cached client, and
+			// this spec's dispatch decision depends on the seeded terminal
+			// job being visible there; wait for the cache to catch up so the
+			// reconcile observes the job instead of racing the watch.
+			Eventually(func(g Gomega) {
+				cached := &v1alpha1.Tenant{}
+				g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Status.ClusterStorageJobs).To(HaveLen(1))
+				g.Expect(cached.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateSucceeded))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			var sawDispatch bool
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					sawDispatch = true
+					return &provisioning.ProvisionResult{JobID: "mock-job-id", InitialState: v1alpha1.JobStatePending}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sawDispatch).To(BeFalse())
+		})
+
+		It("should not re-dispatch for a deleted StorageClass when the config version is unchanged", func() {
+			name := "storage-test-csi-first-dispatch-then-drift"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecret(ctx, name, secretsNamespace)
+			createLabeledStorageClass(ctx, name+"-fast-sc", name, "fast")
+			waitForStorageClassInCache(name + "-fast-sc")
+
+			var dispatches int
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					dispatches++
+					return &provisioning.ProvisionResult{JobID: "cluster-storage-job", InitialState: v1alpha1.JobStatePending}, nil
+				},
+				getProvisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+					return provisioning.ProvisionStatus{JobID: jobID, State: v1alpha1.JobStateSucceeded}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dispatches).To(Equal(1))
+
+			// Drive the first dispatch's job to success and wait for the cache.
+			Eventually(func(g Gomega) {
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				g.Expect(err).NotTo(HaveOccurred())
+				cached := &v1alpha1.Tenant{}
+				g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Status.ClusterStorageJobs).To(HaveLen(1))
+				g.Expect(cached.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateSucceeded))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			// A StorageClass goes missing after the job succeeded. The config
+			// version is unchanged (the tier definitions did not change), and
+			// a succeeded job for that version marks the work applied — so no
+			// dispatch fires. Drift of applied state is not self-healed; it
+			// matches the framework-wide memoized edge-triggering and the
+			// normal class-management path, which behaves identically.
+			sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: name + "-fast-sc"}}
+			Expect(k8sClient.Delete(ctx, sc)).To(Succeed())
+			Eventually(func() error {
+				return testMcManager.GetLocalManager().GetClient().Get(ctx,
+					client.ObjectKey{Name: name + "-fast-sc"}, &storagev1.StorageClass{})
+			}, 5*time.Second, 10*time.Millisecond).ShouldNot(Succeed())
+
+			_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dispatches).To(Equal(1))
+		})
+
+		It("should retry a failed cluster-storage job once the backend is ready", func() {
+			name := "storage-test-csi-failed-job-retry"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+			createHubSecretForBackend(ctx, name, "backend-1", "vast", secretsNamespace)
+			createLabeledStorageClass(ctx, name+"-fast-sc", name, "fast")
+			waitForStorageClassInCache(name + "-fast-sc")
+
+			var dispatches int
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-storage-mock",
+				triggerProvisionFunc: func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+					dispatches++
+					return &provisioning.ProvisionResult{JobID: fmt.Sprintf("cluster-storage-job-%d", dispatches), InitialState: v1alpha1.JobStatePending}, nil
+				},
+				getProvisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+					if jobID == "cluster-storage-job-1" {
+						return provisioning.ProvisionStatus{JobID: jobID, State: v1alpha1.JobStateFailed, Message: "transient failure"}, nil
+					}
+					return provisioning.ProvisionStatus{JobID: jobID, State: v1alpha1.JobStateSucceeded}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.TiersClient = tierDefsTiersClient()
+			r.BackendsClient = tierDefsBackendsClient()
+			r.VMaaSCSIDriverInstallEnabled = true
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dispatches).To(Equal(1))
+
+			// Drive the first job to failure and wait for the cache.
+			Eventually(func(g Gomega) {
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				g.Expect(err).NotTo(HaveOccurred())
+				cached := &v1alpha1.Tenant{}
+				g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Status.ClusterStorageJobs).To(HaveLen(1))
+				g.Expect(cached.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateFailed))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			// Age the failure past the backoff window: the backend is ready
+			// (hub Secret exists), so the lifecycle must relaunch the job.
+			aged := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, aged)).To(Succeed())
+			jobs := aged.Status.ClusterStorageJobs
+			Expect(jobs).To(HaveLen(1))
+			jobs[0].Timestamp = metav1.NewTime(time.Now().Add(-24 * time.Hour))
+			aged.Status.ClusterStorageJobs = jobs
+			Expect(k8sClient.Status().Update(ctx, aged)).To(Succeed())
+			Eventually(func(g Gomega) {
+				cached := &v1alpha1.Tenant{}
+				g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Status.ClusterStorageJobs[0].Timestamp.Time).To(BeTemporally("<", time.Now().Add(-time.Hour)))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dispatches).To(Equal(2), "a failed job with a ready backend must be retried")
+
+			// The retry converges: no further dispatches once it succeeds.
+			Eventually(func(g Gomega) {
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				g.Expect(err).NotTo(HaveOccurred())
+				cached := &v1alpha1.Tenant{}
+				g.Expect(testMcManager.GetLocalManager().GetClient().Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.Status.ClusterStorageJobs).To(HaveLen(2))
+				g.Expect(cached.Status.ClusterStorageJobs[1].State).To(Equal(v1alpha1.JobStateSucceeded))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+			_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dispatches).To(Equal(2))
 		})
 	})
 
@@ -3270,7 +3497,7 @@ var _ = Describe("Storage Controller", func() {
 				"DesiredConfigVersion change from new tier must trigger a fresh provision job instead of skipping")
 		})
 
-		It("should requeue without creating new jobs when failed job exists and hub Secret appears", func() {
+		It("should retry the failed job when the hub Secret appears", func() {
 			name := "storage-test-failed-tier-retry"
 			createReadyTenantForStorage(ctx, name, testNamespace)
 			createHubSecretForBackend(ctx, name, "backend-lvms", "lvms", secretsNamespace)
@@ -3351,20 +3578,20 @@ var _ = Describe("Storage Controller", func() {
 				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, vastSecret))).To(Succeed())
 			})
 
-			// Backend readiness enables retries: failed job + hubSecretReady →
-			// requeue at StatusPollInterval without creating a new job.
+			// Backend readiness enables the retry: failed job + hubSecretReady →
+			// the lifecycle relaunches the job (a failed job is retried with
+			// backoff once the backend that failed it is provisioned).
 			result, err = r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.RequeueAfter).To(Equal(pollInterval),
-				"should requeue at StatusPollInterval, not spawn a new job")
-			Expect(triggers).To(BeZero(), "no new provisioning jobs should be triggered")
+			Expect(triggers).To(Equal(1), "the failed job must be retried once the hub Secret appears")
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the retry is followed by status polling")
 			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
 			Expect(tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady).Status).To(Equal(metav1.ConditionTrue))
 			Expect(tenant.GetStatusCondition(v1alpha1.TenantConditionClusterStorageReady).Status).To(Equal(metav1.ConditionFalse),
 				"should be False when tiers are still missing")
 
 			// Once the missing StorageClass appears, the condition flips to True
-			// without needing a new provisioning job.
+			// without needing another provisioning job.
 			createLabeledStorageClass(ctx, name+"-block-sc", name, "block")
 			waitForStorageClassInCache(name + "-block-sc")
 			_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
@@ -3372,7 +3599,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
 			Expect(tenant.GetStatusCondition(v1alpha1.TenantConditionClusterStorageReady).Status).To(Equal(metav1.ConditionTrue))
 			Expect(tenant.Status.StorageClasses).To(HaveLen(2))
-			Expect(triggers).To(BeZero(), "no provisioning jobs should have been triggered at any point")
+			Expect(triggers).To(Equal(1), "only the single retry ran")
 		})
 
 		It("should set ClusterStorageReady=True when all defined tiers have StorageClasses and provider is configured", func() {
@@ -3701,7 +3928,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(tenant.Status.StorageBackendJobs).To(BeEmpty())
 		})
 
-		It("should requeue at poll interval when cluster storage job failed and hub Secret exists", func() {
+		It("should stay on the reconcile loop when cluster storage job failed and hub Secret exists", func() {
 			name := "storage-test-cs-retry"
 			createReadyTenantForStorage(ctx, name, testNamespace)
 			createHubSecret(ctx, name, secretsNamespace)
@@ -3728,12 +3955,14 @@ var _ = Describe("Storage Controller", func() {
 			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
 
-			// Second reconcile: failed job found, hub Secret exists → requeue at
-			// StatusPollInterval. The job stays terminal; no new job is created.
+			// Second reconcile: failed job found, hub Secret exists → the
+			// lifecycle keeps the tenant on the reconcile loop with a
+			// backoff-paced requeue; once the backoff window elapses the
+			// job is retried (the failed job no longer blocks the relaunch).
 			result, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.RequeueAfter).To(Equal(pollInterval),
-				"should requeue at StatusPollInterval without spawning a new job")
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0),
+				"a failed job with a ready backend must stay on the reconcile loop")
 		})
 
 		It("should propagate error when BackendsClient.List returns a gRPC error", func() {

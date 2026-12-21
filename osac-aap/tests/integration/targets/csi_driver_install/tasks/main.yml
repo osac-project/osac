@@ -686,9 +686,10 @@
 # ── Test 4.7: A dispatch without complete fulfillment configuration must
 # fail at the role's fail-fast guard, before any cluster mutation: no
 # Service reads, no lock, no Helm call. Proven by the release revision
-# staying unchanged and the failing task being the guard itself. Play vars
-# override the Setup play's persistent facts (play vars outrank host facts),
-# so this dispatch sees an empty endpoint and issuer. ──
+# staying unchanged and the failing task being the guard itself. The
+# explicit set_fact below replaces the Setup play's fulfillment facts
+# with empty strings, so this dispatch sees an empty endpoint and
+# issuer. ──
 - name: "CSI Driver Install - Missing fulfillment configuration fails before any cluster mutation"
   hosts: localhost
   gather_facts: false
@@ -702,10 +703,11 @@
         backend_id: "lvms-backend-1"
 
   tasks:
-    # Setup play's set_fact values outrank play vars (set_facts sit above
-    # play vars in the variable-precedence list), so empty play vars would
-    # NOT hide them. Clearing them with a later set_fact does: it replaces
-    # the fact, and the role's guard sees an empty endpoint and issuer.
+    # Play vars outrank host facts, but this play's vars section defines no
+    # fulfillment values, so nothing shadows the Setup play's facts. The
+    # set_fact below replaces them with empty strings — a later fact
+    # assignment on the same host overwrites the earlier one — and the
+    # role's guard sees an empty endpoint and issuer.
     - name: Clear the Setup play's fulfillment facts
       ansible.builtin.set_fact:
         csi_driver_install_fulfillment_endpoint: ""

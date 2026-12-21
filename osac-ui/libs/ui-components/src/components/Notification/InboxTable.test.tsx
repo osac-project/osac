@@ -110,6 +110,7 @@ const renderTable = (
   );
 
 describe('InboxTable', () => {
+<<<<<<< HEAD
   it('applies the inbox kind filter and renders only inbox items', async () => {
     let capturedFilter: string | undefined;
     render(
@@ -130,13 +131,26 @@ describe('InboxTable', () => {
         <InboxTable />
       </TestProviders>,
     );
+||||||| parent of 7aafc24b5 (Keep announcements out of the inbox state filters)
+  it('renders every inbox kind and announcements', async () => {
+    renderTable([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
+=======
+  it('renders every inbox kind and excludes announcements', async () => {
+    renderTable([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
+>>>>>>> 7aafc24b5 (Keep announcements out of the inbox state filters)
 
     expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
     expect(screen.getByText('Quota warning')).toBeInTheDocument();
     expect(screen.getByText('Meter threshold')).toBeInTheDocument();
     expect(screen.getByText('Billing balance low')).toBeInTheDocument();
+<<<<<<< HEAD
     expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
     expect(capturedFilter).toContain('this.spec.kind in [');
+||||||| parent of 7aafc24b5 (Keep announcements out of the inbox state filters)
+    expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
+=======
+    expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
+>>>>>>> 7aafc24b5 (Keep announcements out of the inbox state filters)
   });
 
   it('marks a quota notification as read with a state-only mask', async () => {
@@ -172,6 +186,30 @@ describe('InboxTable', () => {
 
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.id).toBe('notif-event-1');
+  });
+
+  it('marks all unread inbox rows when the state filter is read', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderTable(
+      [unreadEvent, unreadQuota, readEvent],
+      ['/?state=read'],
+      (request) => updates.push(request),
+    );
+
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Mark all 2 unread notifications as read?')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates.map((request) => request.object?.id).sort()).toEqual([
+      'notif-event-1',
+      'notif-quota-1',
+    ]);
   });
 
   it('uses server pagination', async () => {

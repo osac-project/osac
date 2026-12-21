@@ -74,21 +74,11 @@ export const canDismiss = (notification: Notification, role: UserRole): boolean 
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
+  kinds?: NotificationKind[];
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
 };
-
-/** Inbox list filter: only kinds that appear in a user's inbox (announcements are banners). */
-export const inboxListFilter = (
-  criteria: NotificationsListFilterCriteria,
-): CelFilter<Notification> =>
-  celRequired<Notification>((filter) =>
-    filter.and(
-      filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
-      notificationsListFilter(criteria),
-    ),
-  );
 
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
@@ -99,7 +89,11 @@ export const notificationsListFilter = (
 ): CelFilter<Notification> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
+    criteria.kind !== undefined ||
+    criteria.kinds?.length ||
+    criteria.severity?.length ||
+    criteria.state?.length ||
+    search,
   );
 
   if (!hasCriteria) {
@@ -111,6 +105,9 @@ export const notificationsListFilter = (
 
     if (criteria.kind !== undefined) {
       clauses.push(filter.field('spec.kind').equals(criteria.kind));
+    }
+    if (criteria.kinds?.length) {
+      clauses.push(filter.field('spec.kind').isIn(criteria.kinds));
     }
     if (criteria.severity?.length) {
       clauses.push(filter.field('spec.severity').isIn(criteria.severity));

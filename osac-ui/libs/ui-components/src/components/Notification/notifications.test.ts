@@ -95,6 +95,11 @@ describe('notificationsListFilter', () => {
       `this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`,
     ],
     [
+      'kind list',
+      { kinds: [NotificationKind.EVENT, NotificationKind.QUOTA] },
+      `this.spec.kind in [${NotificationKind.EVENT}, ${NotificationKind.QUOTA}]`,
+    ],
+    [
       'severity list',
       { severity: [NotificationSeverity.WARNING, NotificationSeverity.CRITICAL] },
       `this.spec.severity in [${NotificationSeverity.WARNING}, ${NotificationSeverity.CRITICAL}]`,

@@ -34,10 +34,11 @@ import {
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import {
+  INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   canDismiss,
-  inboxListFilter,
   isInboxKind,
+  notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -108,9 +109,14 @@ const InboxTable = () => {
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
   const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
-  const filter = inboxListFilter({
+  const filter = notificationsListFilter({
+    kinds: [...INBOX_NOTIFICATION_KINDS],
     severity: severityFilter,
     state: stateFilter,
+    search: search || undefined,
+  });
+  const markAllFilter = notificationsListFilter({
+    severity: severityFilter,
     search: search || undefined,
   });
   const {
@@ -123,7 +129,7 @@ const InboxTable = () => {
     open: openMarkAll,
     close: closeMarkAll,
     confirm: markAllAsRead,
-  } = useMarkAllAsRead(filter);
+  } = useMarkAllAsRead(markAllFilter);
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
     order: NEWEST_FIRST_ORDER,

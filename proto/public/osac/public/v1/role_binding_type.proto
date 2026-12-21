@@ -15,8 +15,10 @@ syntax = "proto3";
 
 package osac.public.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "osac/public/v1/metadata_type.proto";
+import "osac/public/v1/project_type.proto";
 import "osac/public/v1/role_type.proto";
 import "osac/public/v1/service_account_type.proto";
 import "osac/public/v1/user_type.proto";
@@ -41,6 +43,12 @@ message RoleBinding {
 
 // Desired state of a role binding.
 message RoleBindingSpec {
+  option (buf.validate.message).cel = {
+    id: "role_binding_spec.account_use_exclusive"
+    message: "account use cannot include a role, users, or service accounts"
+    expression: "!has(this.account_use) || (!has(this.role) && size(this.users) == 0 && size(this.service_accounts) == 0)"
+  };
+
   // Reference to the role that this binding refers to. This determines which permissions are granted to the
   // subjects listed below.
   RoleReference role = 1;
@@ -57,6 +65,19 @@ message RoleBindingSpec {
   // To grant a role to a service account, create a RoleBinding with the desired role and include the service account's
   // ID in this list. Service account grants are evaluated by Fulfillment and are not synchronized to Keycloak roles.
   repeated ServiceAccountReference service_accounts = 3;
+
+  // Allows one provider identity to use the account within the explicitly named projects.
+  AccountUse account_use = 4;
+}
+
+// Identity and immutable resource IDs for delegated account use. This grants no VM permissions by itself.
+message AccountUse {
+  string issuer = 1 [(buf.validate.field).string.min_len = 1];
+  string subject = 2 [(buf.validate.field).string = {pattern: "\\S", not_in: "*"}];
+  // Only the ID of the designated support account is accepted.
+  ServiceAccountReference service_account = 3 [(buf.validate.field).required = true];
+  // Exact project scope; no descendants are implied.
+  repeated ProjectReference projects = 4 [(buf.validate.field).repeated.min_items = 1];
 }
 
 // Current observed state of a role binding, reflecting its synchronization with the underlying authorization system.

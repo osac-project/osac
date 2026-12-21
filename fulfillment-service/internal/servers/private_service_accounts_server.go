@@ -22,7 +22,7 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
-	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -31,6 +31,8 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -135,8 +137,61 @@ func (s *PrivateServiceAccountsServer) Create(ctx context.Context,
 	if request.GetObject().GetId() != "" {
 		return nil, status.Error(codes.InvalidArgument, "service-account ID is assigned by the server")
 	}
+	if request.GetEnsureTenantSupport() {
+		return s.ensureSupportAccount(ctx, request)
+	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareCreate)
 	return
+}
+
+// The ordinary Create interceptor and tenant assignment also apply to a retry that
+// returns an existing ID. The lock, insert and mapping share the RPC transaction.
+func (s *PrivateServiceAccountsServer) ensureSupportAccount(ctx context.Context, req *privatev1.ServiceAccountsCreateRequest) (*privatev1.ServiceAccountsCreateResponse, error) {
+	account, err := s.generic.prepareForCreate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	tenant := account.GetMetadata().GetTenant()
+	if tenant == auth.SystemTenant || tenant == auth.SharedTenant || account.GetMetadata().GetProject() != "" {
+		return nil, status.Error(codes.InvalidArgument, "support setup requires an ordinary tenant and no project")
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "support account store unavailable")
+	}
+	var locked, id string
+	err = tx.QueryRow(ctx, `select id from tenants where name=$1 and deletion_timestamp='epoch' for update`, tenant).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, status.Error(codes.FailedPrecondition, "tenant is not active")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "support account store unavailable")
+	}
+	err = tx.QueryRow(ctx, `select account_id from tenant_support_accounts where tenant=$1`, tenant).Scan(&id)
+	if err == nil {
+		found, err := s.Get(ctx, privatev1.ServiceAccountsGetRequest_builder{Id: id}.Build())
+		if err != nil {
+			return nil, err
+		}
+		if found.GetObject().GetMetadata().GetTenant() != tenant || found.GetObject().GetMetadata().HasDeletionTimestamp() {
+			return nil, status.Error(codes.FailedPrecondition, "support account is not active")
+		}
+		return privatev1.ServiceAccountsCreateResponse_builder{Object: found.GetObject()}.Build(), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, status.Error(codes.Unavailable, "support account store unavailable")
+	}
+	var resp *privatev1.ServiceAccountsCreateResponse
+	if err := s.generic.createWithAssignedMetadata(ctx, account, &resp, s.prepareCreate); err != nil {
+		return nil, err
+	}
+	if !isDryRun(ctx) {
+		_, err = tx.Exec(ctx, `insert into tenant_support_accounts (tenant,account_id) values ($1,$2)`, tenant, resp.GetObject().GetId())
+		if err != nil {
+			return nil, failWithRollback(ctx, status.Error(codes.Internal, "could not record support account"))
+		}
+	}
+	return resp, nil
 }
 
 func (s *PrivateServiceAccountsServer) prepareCreate(_ context.Context, _, account *privatev1.ServiceAccount) error {

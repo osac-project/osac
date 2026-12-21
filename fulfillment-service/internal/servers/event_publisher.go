@@ -872,6 +872,12 @@ func (p *EventPublisher) processChange(
 		return p.deleteChange(ctx, tx, change.id)
 	}
 
+	// The shared tenant topic cannot enforce per-project grant administration.
+	// Even binding names and creator metadata can identify the provider human.
+	if event.GetRoleBinding().GetSpec().HasAccountUse() {
+		return p.deleteChange(ctx, tx, change.id)
+	}
+
 	// Find the tenant and the identifier object, as we need them to calculate the Kafka topic and message key:
 	tenant, id, err := p.payloadIdentity(event)
 	if err != nil {

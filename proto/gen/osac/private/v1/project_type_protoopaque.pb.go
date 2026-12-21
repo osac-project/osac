@@ -354,6 +354,64 @@ func (b0 Project_builder) Build() *Project {
 	return m0
 }
 
+// Identifies a project by its immutable ID, never by a reusable project path.
+type ProjectReference struct {
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id string                 `protobuf:"bytes,1,opt,name=id,proto3"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectReference) Reset() {
+	*x = ProjectReference{}
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectReference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectReference) ProtoMessage() {}
+
+func (x *ProjectReference) ProtoReflect() protoreflect.Message {
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ProjectReference) GetId() string {
+	if x != nil {
+		return x.xxx_hidden_Id
+	}
+	return ""
+}
+
+func (x *ProjectReference) SetId(v string) {
+	x.xxx_hidden_Id = v
+}
+
+type ProjectReference_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Id string
+}
+
+func (b0 ProjectReference_builder) Build() *ProjectReference {
+	m0 := &ProjectReference{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	return m0
+}
+
 // Defines the desired configuration for a Project.
 //
 // The spec contains user-specified parameters that define how the project should be configured. These fields
@@ -370,7 +428,7 @@ type ProjectSpec struct {
 
 func (x *ProjectSpec) Reset() {
 	*x = ProjectSpec{}
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[1]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -382,7 +440,7 @@ func (x *ProjectSpec) String() string {
 func (*ProjectSpec) ProtoMessage() {}
 
 func (x *ProjectSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[1]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -473,7 +531,7 @@ type ProjectStatus struct {
 
 func (x *ProjectStatus) Reset() {
 	*x = ProjectStatus{}
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[2]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -485,7 +543,7 @@ func (x *ProjectStatus) String() string {
 func (*ProjectStatus) ProtoMessage() {}
 
 func (x *ProjectStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[2]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -649,7 +707,7 @@ type ProjectCondition struct {
 
 func (x *ProjectCondition) Reset() {
 	*x = ProjectCondition{}
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[3]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +719,7 @@ func (x *ProjectCondition) String() string {
 func (*ProjectCondition) ProtoMessage() {}
 
 func (x *ProjectCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_osac_private_v1_project_type_proto_msgTypes[3]
+	mi := &file_osac_private_v1_project_type_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -838,7 +896,10 @@ var file_osac_private_v1_project_type_proto_rawDesc = string([]byte{
 	0x36, 0x33, 0x20, 0x26, 0x26, 0x20, 0x73, 0x65, 0x67, 0x6d, 0x65, 0x6e, 0x74, 0x2e, 0x6d, 0x61,
 	0x74, 0x63, 0x68, 0x65, 0x73, 0x28, 0x27, 0x5e, 0x5b, 0x61, 0x2d, 0x7a, 0x30, 0x2d, 0x39, 0x5d,
 	0x28, 0x5b, 0x61, 0x2d, 0x7a, 0x30, 0x2d, 0x39, 0x2d, 0x5d, 0x7b, 0x30, 0x2c, 0x36, 0x31, 0x7d,
-	0x5b, 0x61, 0x2d, 0x7a, 0x30, 0x2d, 0x39, 0x5d, 0x29, 0x3f, 0x24, 0x27, 0x29, 0x29, 0x22, 0x5a,
+	0x5b, 0x61, 0x2d, 0x7a, 0x30, 0x2d, 0x39, 0x5d, 0x29, 0x3f, 0x24, 0x27, 0x29, 0x29, 0x22, 0x2e,
+	0x0a, 0x10, 0x50, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x52, 0x65, 0x66, 0x65, 0x72, 0x65, 0x6e,
+	0x63, 0x65, 0x12, 0x1a, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x0a,
+	0xba, 0x48, 0x07, 0x72, 0x05, 0x10, 0x01, 0x5a, 0x01, 0x2a, 0x52, 0x02, 0x69, 0x64, 0x22, 0x5a,
 	0x0a, 0x0b, 0x50, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x53, 0x70, 0x65, 0x63, 0x12, 0x14, 0x0a,
 	0x05, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x74, 0x69,
 	0x74, 0x6c, 0x65, 0x12, 0x25, 0x0a, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69,
@@ -913,25 +974,26 @@ var file_osac_private_v1_project_type_proto_rawDesc = string([]byte{
 })
 
 var file_osac_private_v1_project_type_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_osac_private_v1_project_type_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_osac_private_v1_project_type_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_osac_private_v1_project_type_proto_goTypes = []any{
 	(ProjectState)(0),         // 0: osac.private.v1.ProjectState
 	(ProjectConditionType)(0), // 1: osac.private.v1.ProjectConditionType
 	(*Project)(nil),           // 2: osac.private.v1.Project
-	(*ProjectSpec)(nil),       // 3: osac.private.v1.ProjectSpec
-	(*ProjectStatus)(nil),     // 4: osac.private.v1.ProjectStatus
-	(*ProjectCondition)(nil),  // 5: osac.private.v1.ProjectCondition
-	(*Metadata)(nil),          // 6: osac.private.v1.Metadata
-	(ConditionStatus)(0),      // 7: osac.private.v1.ConditionStatus
+	(*ProjectReference)(nil),  // 3: osac.private.v1.ProjectReference
+	(*ProjectSpec)(nil),       // 4: osac.private.v1.ProjectSpec
+	(*ProjectStatus)(nil),     // 5: osac.private.v1.ProjectStatus
+	(*ProjectCondition)(nil),  // 6: osac.private.v1.ProjectCondition
+	(*Metadata)(nil),          // 7: osac.private.v1.Metadata
+	(ConditionStatus)(0),      // 8: osac.private.v1.ConditionStatus
 }
 var file_osac_private_v1_project_type_proto_depIdxs = []int32{
-	6, // 0: osac.private.v1.Project.metadata:type_name -> osac.private.v1.Metadata
-	3, // 1: osac.private.v1.Project.spec:type_name -> osac.private.v1.ProjectSpec
-	4, // 2: osac.private.v1.Project.status:type_name -> osac.private.v1.ProjectStatus
+	7, // 0: osac.private.v1.Project.metadata:type_name -> osac.private.v1.Metadata
+	4, // 1: osac.private.v1.Project.spec:type_name -> osac.private.v1.ProjectSpec
+	5, // 2: osac.private.v1.Project.status:type_name -> osac.private.v1.ProjectStatus
 	0, // 3: osac.private.v1.ProjectStatus.state:type_name -> osac.private.v1.ProjectState
-	5, // 4: osac.private.v1.ProjectStatus.conditions:type_name -> osac.private.v1.ProjectCondition
+	6, // 4: osac.private.v1.ProjectStatus.conditions:type_name -> osac.private.v1.ProjectCondition
 	1, // 5: osac.private.v1.ProjectCondition.type:type_name -> osac.private.v1.ProjectConditionType
-	7, // 6: osac.private.v1.ProjectCondition.status:type_name -> osac.private.v1.ConditionStatus
+	8, // 6: osac.private.v1.ProjectCondition.status:type_name -> osac.private.v1.ConditionStatus
 	7, // [7:7] is the sub-list for method output_type
 	7, // [7:7] is the sub-list for method input_type
 	7, // [7:7] is the sub-list for extension type_name
@@ -946,16 +1008,16 @@ func file_osac_private_v1_project_type_proto_init() {
 	}
 	file_osac_private_v1_condition_status_type_proto_init()
 	file_osac_private_v1_metadata_type_proto_init()
-	file_osac_private_v1_project_type_proto_msgTypes[1].OneofWrappers = []any{}
 	file_osac_private_v1_project_type_proto_msgTypes[2].OneofWrappers = []any{}
 	file_osac_private_v1_project_type_proto_msgTypes[3].OneofWrappers = []any{}
+	file_osac_private_v1_project_type_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osac_private_v1_project_type_proto_rawDesc), len(file_osac_private_v1_project_type_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

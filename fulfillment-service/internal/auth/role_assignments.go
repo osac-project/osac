@@ -299,6 +299,8 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, subject *authori
 			limit = authz.RoleKey{ID: managedTenantAdminLimitID, Tenant: SystemTenant}
 		case TenantIDPManagerRole:
 			limit = authz.RoleKey{ID: managedIDPManagerLimitID, Tenant: SystemTenant}
+		case "compute-instance-viewer":
+			key.ID = serviceaccounts.VMViewerRoleID
 		case "tenant-automation":
 			key.ID = tenantAutomationRoleID
 		case "osac-csi-driver":

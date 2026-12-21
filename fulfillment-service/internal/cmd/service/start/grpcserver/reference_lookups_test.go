@@ -523,7 +523,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		Expect(called).To(BeTrue())
 	})
 
-	It("leaves RoleBinding role and service-account paths for handler validation", func() {
+	It("leaves ordinary and account-use RoleBinding references for handler validation", func() {
 		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 		tenancy, err := auth.NewGuestTenancyLogic().SetLogger(logger).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -542,18 +542,22 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		for _, method := range methods {
 			requestType, err := protoregistry.GlobalTypes.FindMessageByName(method.request)
 			Expect(err).ToNot(HaveOccurred())
-			request := requestType.New().Interface()
-			const requestJSON = `{"object":{"spec":{"role":{"name":"shared-only"},"serviceAccounts":[{"id":"service-account-id"}]}}}`
-			Expect(protojson.Unmarshal([]byte(requestJSON), request)).To(Succeed())
-			original := proto.Clone(request)
+			for _, requestJSON := range []string{
+				`{"object":{"spec":{"role":{"name":"shared-only"},"serviceAccounts":[{"id":"service-account-id"}]}}}`,
+				`{"object":{"spec":{"accountUse":{"issuer":"https://provider.example","subject":"admin","serviceAccount":{"id":"support-id"},"projects":[{"id":"project-id"}]}}}}`,
+			} {
+				request := requestType.New().Interface()
+				Expect(protojson.Unmarshal([]byte(requestJSON), request)).To(Succeed())
+				original := proto.Clone(request)
 
-			called := false
-			_, err = v.UnaryServer(context.Background(), request,
-				&grpc.UnaryServerInfo{FullMethod: method.fullMethod},
-				func(context.Context, any) (any, error) { called = true; return nil, nil })
-			Expect(err).ToNot(HaveOccurred(), method.fullMethod)
-			Expect(called).To(BeTrue(), method.fullMethod)
-			Expect(proto.Equal(request, original)).To(BeTrue(), method.fullMethod)
+				called := false
+				_, err = v.UnaryServer(context.Background(), request,
+					&grpc.UnaryServerInfo{FullMethod: method.fullMethod},
+					func(context.Context, any) (any, error) { called = true; return nil, nil })
+				Expect(err).ToNot(HaveOccurred(), method.fullMethod)
+				Expect(called).To(BeTrue(), method.fullMethod)
+				Expect(proto.Equal(request, original)).To(BeTrue(), method.fullMethod)
+			}
 		}
 	})
 
@@ -634,6 +638,8 @@ func isHandlerOwnedReferenceUse(use referenceUse) bool {
 	}
 
 	switch use.typeName {
+	case "osac.private.v1.ProjectReference", "osac.public.v1.ProjectReference":
+		return slices.Contains(roleBindingReferenceMethods(), use.method) && use.path == "object.spec.account_use.projects"
 	case "osac.private.v1.SecretReference", "osac.public.v1.SecretReference":
 		if slices.Contains(computeInstanceSSHKeyMethods(), use.method) && use.path == "object.spec.ssh_key" {
 			return true

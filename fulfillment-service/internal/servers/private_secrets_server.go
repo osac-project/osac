@@ -569,7 +569,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 					protectedFilter, strings.Join(tenants, ", "))
 			}
 		}
-		filters = append(filters, protectedFilter)
+		filters = append(filters, fmt.Sprintf("(%s)", protectedFilter))
 	}
 	if !canManageTenantSystem {
 		filters = append(filters, fmt.Sprintf("(this.metadata.tenant == '%s' || this.metadata.tenant == '%s' || (this.metadata.project != '%s' && !this.metadata.project.startsWith('%s.')))",

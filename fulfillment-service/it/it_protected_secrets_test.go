@@ -240,7 +240,9 @@ func requestProtectedSecretREST(
 	}
 	response, err := client.Do(request)
 	Expect(err).NotTo(HaveOccurred())
-	defer response.Body.Close()
+	defer func() {
+		Expect(response.Body.Close()).To(Succeed())
+	}()
 	responseBody, err := io.ReadAll(response.Body)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(response.StatusCode).To(Equal(wantStatus),

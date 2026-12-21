@@ -2886,6 +2886,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 				name      string
 				reference *privatev1.SecretReference
 				client    *stubSSHKeyClient
+				expectGet bool
 			}{
 				{
 					name: "foreign tenant selector",
@@ -2934,23 +2935,34 @@ var _ = Describe("ClusterOrder Controller", func() {
 					name:      "Secret Get failure",
 					reference: validReference,
 					client:    &stubSSHKeyClient{getErr: stderrors.New("get failed")},
+					expectGet: true,
 				},
 				{
 					name:      "nil Secret response",
 					reference: validReference,
 					client:    &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{}.Build()},
+					expectGet: true,
 				},
 				{
 					name:      "fetched Secret metadata mismatch",
 					reference: validReference,
-					client: &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{
-						Object: privatev1.Secret_builder{
-							Id: "key-id", Metadata: privatev1.Metadata_builder{
-								Name: "other", Tenant: "tenant1", Project: "system",
-							}.Build(),
-							Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					client: &stubSSHKeyClient{
+						listResponse: privatev1.SecretsListResponse_builder{
+							Size: 1, Total: 1,
+							Items: []*privatev1.Secret{privatev1.Secret_builder{
+								Id: "key-id", Metadata: validSecret.GetMetadata(),
+							}.Build()},
 						}.Build(),
-					}.Build()},
+						getResponse: privatev1.SecretsGetResponse_builder{
+							Object: privatev1.Secret_builder{
+								Id: "key-id", Metadata: privatev1.Metadata_builder{
+									Name: "other", Tenant: "tenant1", Project: "system",
+								}.Build(),
+								Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+							}.Build(),
+						}.Build(),
+					},
+					expectGet: true,
 				},
 				{
 					name:      "wrong Secret type",
@@ -2961,6 +2973,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 							Type: privatev1.SecretType_SECRET_TYPE_UNSPECIFIED,
 						}.Build(),
 					}.Build()},
+					expectGet: true,
 				},
 			}
 
@@ -2970,6 +2983,11 @@ var _ = Describe("ClusterOrder Controller", func() {
 				_, err := (&ClusterOrderReconciler{SecretsClient: test.client}).resolveClusterOrderSSHKey(
 					context.Background(), "tenant1", test.reference)
 				Expect(err).To(HaveOccurred())
+				if test.expectGet {
+					Expect(test.client.getIDs).To(ConsistOf("key-id"))
+				} else {
+					Expect(test.client.getIDs).To(BeEmpty())
+				}
 			}
 		})
 

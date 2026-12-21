@@ -162,6 +162,18 @@ var _ = Describe("System project visibility", func() {
 		Entry("other tenant", "another-tenant", true, false, int32(0)),
 	)
 
+	It("does not let a tenant admin's type exception reveal tenant system-project Secrets", func() {
+		actor := tenantActor(testTenant, true, false)
+		filter := "this.metadata.tenant == '" + testTenant +
+			"' && this.metadata.project == 'system' && this.metadata.name == 'same-name'"
+		page, err := privateSecrets.List(actor, privatev1.SecretsListRequest_builder{
+			Filter: &filter,
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(BeZero())
+		Expect(page.GetItems()).To(BeEmpty())
+	})
+
 	It("rejects grants and contained creates before persistence", func() {
 		_, err := memberships.Create(admin, privatev1.ProjectMembershipsCreateRequest_builder{
 			Object: privatev1.ProjectMembership_builder{

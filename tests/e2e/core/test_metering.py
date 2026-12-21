@@ -555,7 +555,7 @@ def _run_restart_journey(
             get_compute_instance_last_restarted_at=lambda **_kwargs: next(restart_stamps),
             get_jsonpath=lambda **_kwargs: "False",
         ),
-        k8s_virt_client=SimpleNamespace(get_vmi_creation_timestamp=lambda **_kwargs: START.isoformat()),
+        k8s_virt_client=SimpleNamespace(get_vmi_uid=lambda **_kwargs: "vmi-original"),
         vm_template="vm-template",
         default_network_attachment={},
         metering=collector,

@@ -69,6 +69,33 @@ def test_mcp_networking_stops_before_children_when_network_setup_fails(monkeypat
     assert subnet_created is False
 
 
+def test_mcp_networking_retries_failed_network_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    readiness_error = RuntimeError("virtual network ready failed")
+    creation_error = networking_lifecycle_helpers.VirtualNetworkCreationError(
+        "vn-id", "vn-cr", False, readiness_error, RuntimeError("virtual network rollback failed")
+    )
+
+    def fail_virtual_network_creation(*_: object, **__: object) -> tuple[str, str]:
+        raise creation_error
+
+    def fail_subnet_creation(*_: object, **__: object) -> tuple[str, str]:
+        raise AssertionError("subnet creation must not run")
+
+    monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", fail_virtual_network_creation)
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", fail_subnet_creation)
+    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))
+
+    fixture = mcp_conftest.mcp_networking.__wrapped__
+    generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
+
+    with pytest.raises(networking_lifecycle_helpers.VirtualNetworkCreationError, match="virtual network ready failed"):
+        next(generator)
+
+    assert deleted == ["vn"]
+
+
 def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted: list[str] = []
 
@@ -126,7 +153,9 @@ def test_create_and_wait_for_subnet_reports_failed_rollback(monkeypatch: pytest.
     assert raised.value.__cause__ is readiness_error
 
 
-def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_networking_retries_subnet_and_deletes_parent_when_subnet_rollback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     deleted: list[str] = []
     readiness_error = RuntimeError("subnet ready failed")
     creation_error = networking_lifecycle_helpers.SubnetCreationError("subnet-id", "subnet-cr", False, readiness_error)
@@ -143,7 +172,34 @@ def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch:
     fixture = mcp_conftest.mcp_networking.__wrapped__
     generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
 
-    with pytest.raises(RuntimeError, match="cleanup skipped because a child resource was not removed"):
+    with pytest.raises(networking_lifecycle_helpers.SubnetCreationError, match="subnet ready failed"):
         next(generator)
 
-    assert deleted == []
+    assert deleted == ["subnet", "vn"]
+
+
+def test_mcp_networking_preserves_parent_when_subnet_retry_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    readiness_error = RuntimeError("subnet ready failed")
+    creation_error = networking_lifecycle_helpers.SubnetCreationError("subnet-id", "subnet-cr", False, readiness_error)
+
+    def fail_subnet_creation(*_: object, **__: object) -> tuple[str, str]:
+        raise creation_error
+
+    def fail_subnet_retry(*_: object, **__: object) -> None:
+        deleted.append("subnet")
+        raise RuntimeError("subnet retry failed")
+
+    monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", lambda *_, **__: ("vn-id", "vn-cr"))
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", fail_subnet_creation)
+    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_subnet", fail_subnet_retry)
+    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))
+
+    fixture = mcp_conftest.mcp_networking.__wrapped__
+    generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
+
+    with pytest.raises(RuntimeError, match="Subnet: RuntimeError"):
+        next(generator)
+
+    assert deleted == ["subnet"]

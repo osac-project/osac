@@ -103,9 +103,10 @@ def _cleanup_administration_test(
     clients: list[MCPClient],
     compute_instance_id: str | None,
     compute_instance_name: str | None,
+    unexpected_compute_instance_id: str | None,
     deleted_with_mcp: bool,
     offering_ids: tuple[str | None, ...],
-    project_id: str | None,
+    project_ids: tuple[str | None, ...],
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     private_grpc: GRPCClient,
@@ -123,6 +124,17 @@ def _cleanup_administration_test(
         _attempt_cleanup(
             "VM Fulfillment removal wait", lambda: wait_for_grpc_removal(grpc=grpc, uuid=compute_instance_id), failures
         )
+    if unexpected_compute_instance_id is not None:
+        _attempt_cleanup(
+            "Unexpected VM deletion",
+            lambda: grpc.delete_compute_instance(ci_id=unexpected_compute_instance_id),
+            failures,
+        )
+        _attempt_cleanup(
+            "Unexpected VM Fulfillment removal wait",
+            lambda: wait_for_grpc_removal(grpc=grpc, uuid=unexpected_compute_instance_id),
+            failures,
+        )
     for offering_id in offering_ids:
         if offering_id is not None:
             _attempt_cleanup(
@@ -130,8 +142,13 @@ def _cleanup_administration_test(
                 lambda offering_id=offering_id: _delete_private_catalog_item(private_grpc, offering_id),
                 failures,
             )
-    if project_id is not None:
-        _attempt_cleanup("Project deletion", lambda: grpc.delete_project(project_id=project_id), failures)
+    for project_id in project_ids:
+        if project_id is not None:
+            _attempt_cleanup(
+                f"Project {project_id} deletion",
+                lambda project_id=project_id: grpc.delete_project(project_id=project_id),
+                failures,
+            )
     return failures
 
 
@@ -177,6 +194,9 @@ def test_project_and_catalog_administration_across_roles(
     provider_offering_id: str | None = None
     compute_instance_id: str | None = None
     compute_instance_name: str | None = None
+    unexpected_offering_id: str | None = None
+    unexpected_project_id: str | None = None
+    unexpected_compute_instance_id: str | None = None
     deleted_with_mcp = False
 
     test_error: BaseException | None = None
@@ -190,7 +210,7 @@ def test_project_and_catalog_administration_across_roles(
 
         template_id = discover_id(tenant1_admin, "compute_instance_template", by_name=vm_template)
         with pytest.raises(MCPToolError) as missing_template:
-            tenant1_admin.call_tool(
+            unexpected_offering_id = tenant1_admin.call_tool(
                 "create_catalog_offering",
                 {
                     "kind": "compute_instance",
@@ -236,7 +256,9 @@ def test_project_and_catalog_administration_across_roles(
 
         denied_project_name = unique_name("mcp-denied-project")
         with pytest.raises(MCPToolError) as denied_project:
-            reader.call_tool("create_project", {"name": denied_project_name, "title": "Denied title"})
+            unexpected_project_id = reader.call_tool(
+                "create_project", {"name": denied_project_name, "title": "Denied title"}
+            )["id"]
         _assert_authorization_error(denied_project.value)
         assert _resource_items(tenant1_admin, "project", by_name=denied_project_name) == []
 
@@ -415,7 +437,7 @@ def test_project_and_catalog_administration_across_roles(
         }
         missing_prerequisite_vm_name = unique_name("mcp-missing-project-vm")
         with pytest.raises(MCPToolError) as missing_project:
-            tenant1_admin.call_tool(
+            unexpected_compute_instance_id = tenant1_admin.call_tool(
                 "create_compute_instance",
                 {
                     "name": missing_prerequisite_vm_name,
@@ -455,9 +477,10 @@ def test_project_and_catalog_administration_across_roles(
             clients=clients,
             compute_instance_id=compute_instance_id,
             compute_instance_name=compute_instance_name,
+            unexpected_compute_instance_id=unexpected_compute_instance_id,
             deleted_with_mcp=deleted_with_mcp,
-            offering_ids=(tenant1_offering_id, tenant2_offering_id, provider_offering_id),
-            project_id=project_id,
+            offering_ids=(tenant1_offering_id, tenant2_offering_id, provider_offering_id, unexpected_offering_id),
+            project_ids=(project_id, unexpected_project_id),
             grpc=grpc,
             k8s_hub_client=k8s_hub_client,
             private_grpc=private_grpc,

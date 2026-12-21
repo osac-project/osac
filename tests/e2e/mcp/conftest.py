@@ -44,6 +44,7 @@ from tests.e2e.vmaas.conftest import (
 )
 from tests.e2e.vmaas.networking_lifecycle_helpers import (
     SubnetCreationError,
+    VirtualNetworkCreationError,
     create_and_wait_for_subnet,
     create_and_wait_for_virtual_network,
     delete_and_wait_for_security_group,
@@ -135,9 +136,15 @@ def mcp_networking(
         virtual_network_cidr = allocate_worker_subnet()
         blocked_subnet_cidr = allocate_worker_subnet()
         virtual_network_name = unique_name("mcp-vn")
-        virtual_network_id, virtual_network_cr_name = create_and_wait_for_virtual_network(
-            grpc, k8s_hub_client, virtual_network_name, str(virtual_network_cidr), project=project
-        )
+        try:
+            virtual_network_id, virtual_network_cr_name = create_and_wait_for_virtual_network(
+                grpc, k8s_hub_client, virtual_network_name, str(virtual_network_cidr), project=project
+            )
+        except VirtualNetworkCreationError as exc:
+            if not exc.rollback_confirmed:
+                virtual_network_id = exc.virtual_network_id
+                virtual_network_cr_name = exc.virtual_network_cr_name
+            raise
 
         subnet_name = unique_name("mcp-subnet")
         try:
@@ -150,6 +157,9 @@ def mcp_networking(
                 project=project,
             )
         except SubnetCreationError as exc:
+            if not exc.rollback_confirmed:
+                subnet_id = exc.subnet_id
+                subnet_cr_name = exc.subnet_cr_name
             subnet_cleanup = ChildCleanupState.REMOVED if exc.rollback_confirmed else ChildCleanupState.UNRESOLVED
             raise
         subnet_cleanup = ChildCleanupState.UNRESOLVED

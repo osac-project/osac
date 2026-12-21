@@ -8,6 +8,10 @@ const typesDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
 const sourceDirectory = join(typesDirectory, 'src');
 const bufConfigTemplatePath = join(typesDirectory, 'buf.gen.yaml.template');
 const bufApiVersionPath = join(typesDirectory, '.buf-api-version');
+const errorDetailsInput = {
+  module: 'buf.build/googleapis/googleapis:8ac61b9e502343289c8c42b17aa5b245',
+  paths: ['google/rpc/error_details.proto'],
+};
 
 const readApiInputs = () => {
   const pin = readFileSync(bufApiVersionPath, 'utf8');
@@ -29,10 +33,16 @@ const readApiInputs = () => {
         // Buf requires paths inside each module, relative to the proto workspace.
         paths: ['public/osac', 'private/osac'],
       },
+      errorDetailsInput,
     ];
   }
 
-  return ['public', 'private'].map((api) => ({ module: `buf.build/osac-project/${api}-api:${version}` }));
+  return [
+    ...['public', 'private'].map((api) => ({
+      module: `buf.build/osac-project/${api}-api:${version}`,
+    })),
+    errorDetailsInput,
+  ];
 };
 
 const removeGeneratedBindings = (directory) => {

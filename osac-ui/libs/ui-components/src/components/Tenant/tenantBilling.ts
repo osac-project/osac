@@ -25,7 +25,7 @@ export type TenantBillingState =
   | { kind: 'pending' }
   | { kind: 'failed' }
   | { kind: 'account-inactive'; accountName?: string }
-  | { kind: 'account-unknown'; accountName?: string }
+  | { kind: 'account-details-unavailable'; accountName?: string }
   | { kind: 'connected'; accountName: string };
 
 export const tenantBillingStatusKind = (state: TenantBillingState['kind']): StatusKind => {
@@ -38,7 +38,7 @@ export const tenantBillingStatusKind = (state: TenantBillingState['kind']): Stat
     case 'account-inactive':
       return 'failed';
     case 'not-linked':
-    case 'account-unknown':
+    case 'account-details-unavailable':
       return 'unspecified';
   }
 };
@@ -89,7 +89,7 @@ export const tenantBillingState = (
     case BillingAccountState.INACTIVE:
       return { kind: 'account-inactive', accountName: accountName || undefined };
     default:
-      return { kind: 'account-unknown', accountName: accountName || undefined };
+      return { kind: 'account-details-unavailable', accountName: accountName || undefined };
   }
 };
 
@@ -105,8 +105,8 @@ export const tenantBillingStateLabel = (
       return tenantBillingAssignmentStateLabel(TenantBillingAssignmentConnectionState.FAILED, t);
     case 'account-inactive':
       return t('Billing account inactive');
-    case 'account-unknown':
-      return t('Billing account state unknown');
+    case 'account-details-unavailable':
+      return t('Details unavailable');
     case 'connected':
       return t('Linked {{provider}} billing account: {{name}}', {
         provider: providerName,

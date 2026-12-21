@@ -79,7 +79,7 @@ const TenantSetup = ({ tenantId, steps, billing }: TenantSetupProps) => {
                     statusText = t('In progress');
                     break;
                   case 'account-inactive':
-                  case 'account-unknown':
+                  case 'account-details-unavailable':
                     description = step.state.accountName || t('Billing not linked yet');
                     marker = ProgressStepVariant.pending;
                     statusText = t('In progress');

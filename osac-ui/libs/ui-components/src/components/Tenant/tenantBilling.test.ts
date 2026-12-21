@@ -158,11 +158,11 @@ describe('tenantBillingState', () => {
       accountName: 'Legacy account',
     });
     expect(tenantBillingState('tenant-b', { accounts, assignments: unknown }, t)).toEqual({
-      kind: 'account-unknown',
+      kind: 'account-details-unavailable',
       accountName: 'Unclassified account',
     });
     expect(tenantBillingState('tenant-c', { accounts, assignments: missing }, t)).toEqual({
-      kind: 'account-unknown',
+      kind: 'account-details-unavailable',
     });
   });
 });
@@ -179,8 +179,8 @@ describe('tenantBillingStateLabel', () => {
     expect(tenantBillingStateLabel({ kind: 'account-inactive' }, 'M360', t)).toBe(
       'Billing account inactive',
     );
-    expect(tenantBillingStateLabel({ kind: 'account-unknown' }, 'M360', t)).toBe(
-      'Billing account state unknown',
+    expect(tenantBillingStateLabel({ kind: 'account-details-unavailable' }, 'M360', t)).toBe(
+      'Details unavailable',
     );
     expect(
       tenantBillingStateLabel({ kind: 'connected', accountName: 'Production account' }, 'M360', t),
@@ -194,7 +194,7 @@ describe('tenantBillingStatusKind', () => {
     ['pending', 'progressing'],
     ['failed', 'failed'],
     ['account-inactive', 'failed'],
-    ['account-unknown', 'unspecified'],
+    ['account-details-unavailable', 'unspecified'],
     ['not-linked', 'unspecified'],
   ] as const)('maps %s to the resource status %s', (state, expected) => {
     expect(tenantBillingStatusKind(state)).toBe(expected);

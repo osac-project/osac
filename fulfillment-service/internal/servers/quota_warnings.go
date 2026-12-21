@@ -59,6 +59,19 @@ func (e *quotaEnforcer) writeQuotaWarning(
 		return err
 	}
 	e.metrics.recordOutboxInsert()
+	recipient := ""
+	if subject, ok := auth.SubjectFromContextOK(ctx); ok {
+		recipient = subject.User
+	}
+	// Notification ingest requires at least one USER recipient; skip when none.
+	if recipient == "" {
+		e.logger.ErrorContext(ctx, "Skipping quota warning notification: no recipient in request subject",
+			slog.String("tenant", tenant),
+			slog.String("dimension", dimension),
+			slog.String("project", project),
+		)
+		return nil
+	}
 	if err = tx.Savepoint(ctx, func(spCtx context.Context) error {
 		return enqueueNotificationOutbox(spCtx, tenant, notificationOutboxPayload{
 			TypeName: quotaWarningTypeName,
@@ -67,6 +80,7 @@ func (e *quotaEnforcer) writeQuotaWarning(
 			Description: fmt.Sprintf(
 				"usage is %d of limit %d (%d%% threshold).", usage, limit, percent,
 			),
+			Recipient:          recipient,
 			MatchSubscriptions: true,
 			Details: map[string]string{
 				"dimension": dimension,

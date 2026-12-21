@@ -104,7 +104,7 @@ var _ = Describe("Quota warnings", func() {
 		Expect(payload.TypeName).To(Equal(quotaWarningTypeName))
 		Expect(payload.Severity).To(Equal(notificationSeverityWarning))
 		Expect(payload.MatchSubscriptions).To(BeTrue())
-		Expect(payload.Recipient).To(BeEmpty())
+		Expect(payload.Recipient).To(Equal("test-user"))
 		Expect(payload.Title).To(Equal("Quota warning: " + dimension + " at 80%"))
 		Expect(payload.Details).To(Equal(map[string]string{
 			"dimension": dimension,

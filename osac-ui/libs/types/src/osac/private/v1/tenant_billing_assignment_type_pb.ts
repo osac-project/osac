@@ -32,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/tenant_billing_assignment_type.proto.
  */
 export const file_osac_private_v1_tenant_billing_assignment_type: GenFile = /*@__PURE__*/
-  fileDesc("CjRvc2FjL3ByaXZhdGUvdjEvdGVuYW50X2JpbGxpbmdfYXNzaWdubWVudF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEimQEKG1RlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJNCg9iaWxsaW5nX2FjY291bnQYAiABKAsyKC5vc2FjLnByaXZhdGUudjEuQmlsbGluZ0FjY291bnRSZWZlcmVuY2VCCuJBAQK6SAPIAQFKBAgBEAJSBnRlbmFudFIJdGVuYW50X2lkUhJiaWxsaW5nX2FjY291bnRfaWQiswIKHVRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3RhdHVzElcKEGNvbm5lY3Rpb25fc3RhdGUYASABKA4yNy5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRDb25uZWN0aW9uU3RhdGVCBOJBAQMSQgoYZWZmZWN0aXZlX2Zyb21fdGltZXN0YW1wGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxJAChZlZmZlY3RpdmVfdG9fdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxIVCgdtZXNzYWdlGAQgASgJQgTiQQEDUg5lZmZlY3RpdmVfZnJvbVIMZWZmZWN0aXZlX3RvItQBChdUZW5hbnRCaWxsaW5nQXNzaWdubWVudBIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRI6CgRzcGVjGAMgASgLMiwub3NhYy5wcml2YXRlLnYxLlRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJECgZzdGF0dXMYBCABKAsyLi5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRTdGF0dXNCBOJBAQMqjQIKJlRlbmFudEJpbGxpbmdBc3NpZ25tZW50Q29ubmVjdGlvblN0YXRlEjoKNlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEjYKMlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9QRU5ESU5HEAESOAo0VEVOQU5UX0JJTExJTkdfQVNTSUdOTUVOVF9DT05ORUNUSU9OX1NUQVRFX0NPTk5FQ1RFRBACEjUKMVRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9GQUlMRUQQA0IWirUYEggBEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_billing_account_type, file_osac_private_v1_metadata_type]);
+  fileDesc("CjRvc2FjL3ByaXZhdGUvdjEvdGVuYW50X2JpbGxpbmdfYXNzaWdubWVudF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEimQEKG1RlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJNCg9iaWxsaW5nX2FjY291bnQYAiABKAsyKC5vc2FjLnByaXZhdGUudjEuQmlsbGluZ0FjY291bnRSZWZlcmVuY2VCCuJBAQK6SAPIAQFKBAgBEAJSBnRlbmFudFIJdGVuYW50X2lkUhJiaWxsaW5nX2FjY291bnRfaWQiswIKHVRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3RhdHVzElcKEGNvbm5lY3Rpb25fc3RhdGUYASABKA4yNy5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRDb25uZWN0aW9uU3RhdGVCBOJBAQMSQgoYZWZmZWN0aXZlX2Zyb21fdGltZXN0YW1wGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxJAChZlZmZlY3RpdmVfdG9fdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxIVCgdtZXNzYWdlGAQgASgJQgTiQQEDUg5lZmZlY3RpdmVfZnJvbVIMZWZmZWN0aXZlX3RvItQBChdUZW5hbnRCaWxsaW5nQXNzaWdubWVudBIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRI6CgRzcGVjGAMgASgLMiwub3NhYy5wcml2YXRlLnYxLlRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJECgZzdGF0dXMYBCABKAsyLi5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRTdGF0dXNCBOJBAQMqjQIKJlRlbmFudEJpbGxpbmdBc3NpZ25tZW50Q29ubmVjdGlvblN0YXRlEjoKNlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEjYKMlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9QRU5ESU5HEAESOAo0VEVOQU5UX0JJTExJTkdfQVNTSUdOTUVOVF9DT05ORUNUSU9OX1NUQVRFX0NPTk5FQ1RFRBACEjUKMVRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9GQUlMRUQQAyqkAgoSVGVuYW50QmlsbGluZ1N0YXRlEiQKIFRFTkFOVF9CSUxMSU5HX1NUQVRFX1VOU1BFQ0lGSUVEEAASJQohVEVOQU5UX0JJTExJTkdfU1RBVEVfTk9UX0FTU0lHTkVEEAESLworVEVOQU5UX0JJTExJTkdfU1RBVEVfQklMTElOR19OT1RfQ09ORklHVVJFRBACEiAKHFRFTkFOVF9CSUxMSU5HX1NUQVRFX1BFTkRJTkcQAxIiCh5URU5BTlRfQklMTElOR19TVEFURV9DT05ORUNURUQQBBIfChtURU5BTlRfQklMTElOR19TVEFURV9GQUlMRUQQBRIpCiVURU5BTlRfQklMTElOR19TVEFURV9BQ0NPVU5UX0lOQUNUSVZFEAZCFoq1GBIIARIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_billing_account_type, file_osac_private_v1_metadata_type]);
 
 /**
  * Desired tenant and billing-account association for one assignment interval.
@@ -69,8 +69,8 @@ export type TenantBillingAssignmentStatus = Message<"osac.private.v1.TenantBilli
   connectionState: TenantBillingAssignmentConnectionState;
 
   /**
-   * Inclusive start of this interval, sampled by OSAC after provider evidence and authoritative database locks.
-   * Revalidating the same current assignment preserves this timestamp and the interval id.
+   * Start of this interval, inclusive. OSAC sets it after it has read the provider's evidence and taken the database
+   * locks. Rechecking the same current assignment keeps this timestamp and the interval id.
    *
    * @generated from field: google.protobuf.Timestamp effective_from_timestamp = 2;
    */
@@ -78,16 +78,17 @@ export type TenantBillingAssignmentStatus = Message<"osac.private.v1.TenantBilli
 
   /**
    * Time this assignment interval stopped being active. Unset while it is the current assignment. Tenant deletion
-   * closes the current interval and retains immutable history, releasing the account for another tenant.
-   * Intervals are [from, to); a closed zero-length interval is allowed. Absence means current, not unknown history.
+   * closes the current interval and keeps its history unchanged, which releases the account for another tenant.
+   * An interval includes its start and excludes its end, and an interval may close at its own start. An unset value
+   * means the interval is current, not that its end is unknown.
    *
    * @generated from field: google.protobuf.Timestamp effective_to_timestamp = 3;
    */
   effectiveToTimestamp?: Timestamp | undefined;
 
   /**
-   * Optional detail, such as the PENDING remediation and its stable reason
-   * (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+   * Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
+   * tenant was deleted. Empty when connected.
    *
    * @generated from field: string message = 4;
    */
@@ -103,8 +104,8 @@ export const TenantBillingAssignmentStatusSchema: GenMessage<TenantBillingAssign
 
 /**
  * A time-bounded association between an OSAC tenant and a billing account. Reassignment closes the current
- * interval and opens a new one, retaining history. At most one active assignment exists per tenant and per billing
- * account, enforced by a database partial unique index.
+ * interval and opens a new one, keeping the history. At most one active assignment exists per tenant and per billing
+ * account, enforced by a unique database index on the current assignments.
  *
  * @generated from message osac.private.v1.TenantBillingAssignment
  */
@@ -156,26 +157,25 @@ export enum TenantBillingAssignmentConnectionState {
   UNSPECIFIED = 0,
 
   /**
-   * Assignment-time provider account-match validation is incomplete and requires manual provider-side remediation.
-   * The gated publish and launch checks are not enforced yet; once enforced they will report
-   * BILLING_ACCOUNT_UNAVAILABLE until the state is remediated.
+   * The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+   * The publish and launch checks are not enforced yet; once they are, they will report BILLING_ACCOUNT_UNAVAILABLE
+   * until the state is fixed.
    *
    * @generated from enum value: TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING = 1;
    */
   PENDING = 1,
 
   /**
-   * The required assignment-time provider match was validated: the selected account was the unique provider-side
-   * carrier of the attribution token, which requires exactly one account to carry the correlation value where the
-   * provider exposes one.
+   * The provider match required at assignment time was validated: the selected account is the only provider account
+   * that carries the attribution token. Where the provider exposes that token, exactly one account must carry it.
    *
    * @generated from enum value: TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED = 2;
    */
   CONNECTED = 2,
 
   /**
-   * Assignment-time validation could not be completed. Reserved for reporting; the current implementation never
-   * persists it.
+   * The assignment-time check could not be completed. Reserved for reporting; the current implementation never
+   * stores it.
    *
    * @generated from enum value: TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED = 3;
    */
@@ -187,4 +187,66 @@ export enum TenantBillingAssignmentConnectionState {
  */
 export const TenantBillingAssignmentConnectionStateSchema: GenEnum<TenantBillingAssignmentConnectionState> = /*@__PURE__*/
   enumDesc(file_osac_private_v1_tenant_billing_assignment_type, 0);
+
+/**
+ * @generated from enum osac.private.v1.TenantBillingState
+ */
+export enum TenantBillingState {
+  /**
+   * Unset. Also reported for a link row with no or an unrecognized connection state.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Billing is configured, but the tenant has no current assignment.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_NOT_ASSIGNED = 1;
+   */
+  NOT_ASSIGNED = 1,
+
+  /**
+   * Billing is not configured, and the tenant has no current assignment.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED = 2;
+   */
+  BILLING_NOT_CONFIGURED = 2,
+
+  /**
+   * The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_PENDING = 3;
+   */
+  PENDING = 3,
+
+  /**
+   * The provider match required at assignment time was validated: the selected account is the only provider account
+   * that carries external_billing_account_id.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_CONNECTED = 4;
+   */
+  CONNECTED = 4,
+
+  /**
+   * The assignment-time check could not be completed.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_FAILED = 5;
+   */
+  FAILED = 5,
+
+  /**
+   * The tenant's current assignment is CONNECTED, but the linked billing account is not ACTIVE. The attribution
+   * token is empty in this state.
+   *
+   * @generated from enum value: TENANT_BILLING_STATE_ACCOUNT_INACTIVE = 6;
+   */
+  ACCOUNT_INACTIVE = 6,
+}
+
+/**
+ * Describes the enum osac.private.v1.TenantBillingState.
+ */
+export const TenantBillingStateSchema: GenEnum<TenantBillingState> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_tenant_billing_assignment_type, 1);
 

@@ -292,12 +292,14 @@ export const TenantBillingAssignmentsSignalResponseSchema: GenMessage<TenantBill
   messageDesc(file_osac_private_v1_tenant_billing_assignments_service, 11);
 
 /**
- * Reads or changes a tenant's time-versioned billing-account assignment. Implemented methods fail with
- * FAILED_PRECONDITION/BILLING_NOT_CONFIGURED before any provider call when billing is disabled. Administrator method authorization is
- * required, and assignment access is further limited to the caller's trusted tenant scope. Current platform
- * administrators have universal scope. There is no tenant self-service read path.
- * Create and Update resolve billing_account.status.external_billing_account_id and validate a unique provider-side
- * match before persisting. Provider evidence is read-only; a locally established token alone is not a validated match.
+ * Reads or changes which billing account a tenant is assigned to, and keeps the history of past assignments.
+ * Implemented methods fail with FAILED_PRECONDITION/BILLING_NOT_CONFIGURED before any provider call when billing is
+ * disabled. Callers need administrator permission, and their access to assignments is further limited to their trusted
+ * tenant scope. Platform administrators can see every tenant, and tenants cannot read their own assignments through
+ * this API.
+ * Create and Update check the account's external billing account ID against the provider and must find exactly one
+ * matching provider account before saving. Provider data is read-only; a token stored locally is not enough to count
+ * as a match.
  *
  * @generated from service osac.private.v1.TenantBillingAssignments
  */
@@ -326,8 +328,9 @@ export const TenantBillingAssignments: GenService<{
    * Assigns a tenant to a billing account. Rejects a tenant that already has an active assignment with
    * FAILED_PRECONDITION/TENANT_ALREADY_BOUND, an account already linked to another tenant with
    * FAILED_PRECONDITION/ACCOUNT_ALREADY_BOUND, and an INACTIVE or UNKNOWN account with
-   * FAILED_PRECONDITION/ACCOUNT_INACTIVE or ACCOUNT_STATE_UNKNOWN. Reserved shared/system tenants cannot be linked.
-   * A locally retained token without a provider-side carrier remains PENDING with remediation, not CONNECTED.
+   * FAILED_PRECONDITION/ACCOUNT_INACTIVE or ACCOUNT_STATE_UNKNOWN. The shared and system tenants cannot be linked.
+   * A locally stored token without a matching provider account stays PENDING and needs a fix, rather than becoming
+   * CONNECTED.
    *
    * @generated from rpc osac.private.v1.TenantBillingAssignments.Create
    */
@@ -338,8 +341,8 @@ export const TenantBillingAssignments: GenService<{
   },
   /**
    * Replaces the tenant's active account, closing the previous interval and opening a new one in the same
-   * transaction. Resubmitting the same tenant and account revalidates the current interval in place instead of
-   * opening a new one, re-running correlation resolution against the provider.
+   * transaction. Resubmitting the same tenant and account rechecks the current interval in place instead of
+   * opening a new one, and repeats the provider match check.
    *
    * @generated from rpc osac.private.v1.TenantBillingAssignments.Update
    */
@@ -349,8 +352,8 @@ export const TenantBillingAssignments: GenService<{
     output: typeof TenantBillingAssignmentsUpdateResponseSchema;
   },
   /**
-   * Descriptor-only scaffold: not implemented. This is not unlinking
-   * or deletion of assignment history; closing an interval remains part of reassignment or tenant deletion.
+   * Not implemented yet. This does not unlink the tenant or delete its assignment history; an interval is closed only
+   * by reassignment or tenant deletion.
    *
    * @generated from rpc osac.private.v1.TenantBillingAssignments.Delete
    */
@@ -360,10 +363,9 @@ export const TenantBillingAssignments: GenService<{
     output: typeof TenantBillingAssignmentsDeleteResponseSchema;
   },
   /**
-   * Synchronously revalidates the current assignment interval with the same correlation and account-match
-   * validation as Update; an id naming a closed interval is rejected. There is no continuous reconciliation:
-   * revalidation runs only on Create, Update, or this explicit signal. Controller or global administrator use only;
-   * never part of the public API.
+   * Rechecks the current assignment interval right away, with the same provider match check as Update. An id naming a
+   * closed interval is rejected. Nothing rechecks assignments in the background: a recheck runs only on Create, Update
+   * or this call. For controllers and global administrators only; never part of the public API.
    *
    * @generated from rpc osac.private.v1.TenantBillingAssignments.Signal
    */

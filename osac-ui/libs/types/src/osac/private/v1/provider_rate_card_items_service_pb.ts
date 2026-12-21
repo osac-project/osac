@@ -49,7 +49,7 @@ export type ProviderRateCardItemsListRequest = Message<"osac.private.v1.Provider
   limit?: number | undefined;
 
   /**
-   * CEL expression evaluated against each provider-neutral row, before pagination.
+   * CEL expression evaluated against each provider-neutral rate-card item, before pagination.
    *
    * @generated from field: optional string filter = 3;
    */
@@ -63,8 +63,13 @@ export type ProviderRateCardItemsListRequest = Message<"osac.private.v1.Provider
   order?: string | undefined;
 
   /**
-   * Reserved for tenant-to-account assignment support in OSAC-6871. Any nonempty value currently returns
-   * UNIMPLEMENTED; OSAC tenant identifiers are never treated as provider account correlation values.
+   * Tenant on whose behalf the rates are read. The tenant needs exactly one current CONNECTED assignment to an ACTIVE
+   * billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
+   * A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
+   * fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
+   * occur before any provider call. Omitting tenant_id skips these checks and returns the global rates.
+   * The rates are the provider's global rates for each service; no tenant-specific rates apply.
+   * The tenant identifier is never sent to the provider or used as a provider account correlation value.
    *
    * @generated from field: optional string tenant_id = 5;
    */
@@ -72,7 +77,7 @@ export type ProviderRateCardItemsListRequest = Message<"osac.private.v1.Provider
 
   /**
    * OSAC service name; matched to the provider service of the same name. Omit to list compute_instance and
-   * cluster. An unknown service returns no rows.
+   * cluster. An unknown service returns no rate-card items.
    *
    * @generated from field: optional string service = 6;
    */
@@ -95,8 +100,8 @@ export const ProviderRateCardItemsListRequestSchema: GenMessage<ProviderRateCard
   messageDesc(file_osac_private_v1_provider_rate_card_items_service, 0);
 
 /**
- * The REST gateway omits zero-valued fields, including size and total. The design openapi marks these fields
- * required: this is known contract drift, so clients must not rely on their presence in REST responses.
+ * The REST gateway omits zero-valued fields, including size and total, although the design's OpenAPI marks these fields
+ * as required. Clients must not rely on their presence in REST responses.
  *
  * @generated from message osac.private.v1.ProviderRateCardItemsListResponse
  */
@@ -129,7 +134,7 @@ export const ProviderRateCardItemsListResponseSchema: GenMessage<ProviderRateCar
  */
 export const ProviderRateCardItems: GenService<{
   /**
-   * Returns provider rate-card rows as currency-specific, provider-neutral rows for the Rates UI.
+   * Returns provider rate-card items as currency-specific, provider-neutral items for the Rates UI.
    *
    * @generated from rpc osac.private.v1.ProviderRateCardItems.List
    */

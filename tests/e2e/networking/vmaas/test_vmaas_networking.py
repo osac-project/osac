@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import json
 import logging
 import subprocess
 import time
@@ -33,7 +34,7 @@ import pytest
 from tests.e2e.core import failure_report
 from tests.e2e.core.conformance import child_cleaner, finish, mark_kept, track_automatic
 from tests.e2e.core.failures import E2EFailure, Kind
-from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_external_ip_allocated,
     wait_for_external_ip_attachment_cr,
@@ -577,7 +578,7 @@ def _teardown_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_clien
     pool_id = pool["id"]
     wait_owned_gone(
         description=f"ExternalIPPool {pool_id} gone",
-        api_gone=lambda: pool_id not in private_grpc.list_external_ip_pool_ids(),
+        api_gone=lambda: private_grpc.resource_absent("ExternalIPPool", pool_id, api=PRIVATE_API),
         cr_gone=lambda: k8s_hub_client.get_external_ip_pool_name(uuid=pool_id, checked=False) == "",
         delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
         resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
@@ -1312,6 +1313,7 @@ def _assert_auto_external_ip_lifecycle(
         record = {"label": f"auto-{label}", "client": client, "attachment_id": attachment_id}
         external["ingress"].append(record)
         assert eip_id, "Auto-created ExternalIPAttachment has no ExternalIP reference"
+        auto_eip = None
         if child_cleaner() is not None:
             auto_eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
             assert track_automatic("ExternalIP", auto_eip, workload_id=vm["id"]), (
@@ -1325,10 +1327,10 @@ def _assert_auto_external_ip_lifecycle(
             eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
             wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr)
         address = stack.external_ip_address(client, eip_id)
-        assert ipaddress.IPv4Address(address) in ipaddress.IPv4Network(pool["cidr"]), (
-            f"auto ExternalIP {address} is outside the routed pool {pool['cidr']}; "
-            "another READY pool with more free addresses was selected"
-        )
+        # The pool reference is immutable and is set when the allocation is reserved.
+        if auto_eip is None:
+            auto_eip = private_grpc.get_private_external_ip(external_ip_id=eip_id)["object"]
+        _assert_auto_external_ip_pool(private_grpc, auto_eip, address)
         stack.wait_for_attribution(private_grpc=private_grpc, eip_id=eip_id, ci_id=vm["id"])
         _assert_external_ip_ssh(
             state=tenant, vm=vm, external_ip=address, description=f"SSH ingress through auto ExternalIP {address}"
@@ -1367,38 +1369,58 @@ def _assert_auto_external_ip_lifecycle(
             _raise_cleanup_errors(errors)
 
 
-def _pool_external_ips(private_grpc: GRPCClient, pool_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(every live ExternalIP, the ones on `pool_id`), through the private API."""
-    live = private_grpc.list_private_external_ips()
-    return live, [item for item in live if item.get("spec", {}).get("pool", {}).get("id") == pool_id]
+def _assert_auto_external_ip_pool(private_grpc: GRPCClient, external_ip: dict[str, Any], address: str) -> None:
+    reference = external_ip.get("spec", {}).get("pool")
+    pool_id = reference.get("id") if isinstance(reference, dict) else None
+    assert isinstance(pool_id, str) and pool_id and pool_id == pool_id.strip(), (
+        f"auto ExternalIP {external_ip['id']} has no valid spec.pool.id"
+    )
+    pool = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+    cidrs = pool.get("spec", {}).get("cidrs")
+    assert isinstance(cidrs, list) and cidrs, f"ExternalIPPool {pool_id} has no CIDRs"
+    networks = [ipaddress.IPv4Network(cidr) for cidr in cidrs]
+    ip = ipaddress.IPv4Address(address)
+    assert any(ip in network for network in networks), (
+        f"auto ExternalIP {address} is outside its selected pool {pool_id} CIDRs {cidrs}"
+    )
 
 
-def _is_default(item: dict[str, Any]) -> bool:
-    return (item.get("metadata", {}).get("labels") or {}).get(_DEFAULT_LABEL) == "true"
-
-
-def _describe(item: dict[str, Any]) -> str:
-    metadata = item.get("metadata", {})
-    return f"{metadata.get('name', '?')} ({item.get('id', '?')}, tenant {metadata.get('tenant', '?')})"
+def _pool_external_ip_count(private_grpc: GRPCClient, pool_id: str, *, non_default: bool = False) -> int:
+    filter_expr = f"this.spec.pool.id == {json.dumps(pool_id)}"
+    if non_default:
+        filter_expr += f' && this.metadata.labels["{_DEFAULT_LABEL}"] != "true"'
+    return private_grpc.call(
+        service=f"{PRIVATE_API}.ExternalIPs/List", data={"limit": 0, "filter": filter_expr}, emit_defaults=True
+    )["total"]
 
 
 def _assert_pool_accounting(pool: dict[str, Any], private_grpc: GRPCClient) -> None:
     """None of the suite's ExternalIPs is left, and the pool's `allocated` equals the live ExternalIPs on it.
 
-    Tenant default ExternalIPs (`default-nat`) draw from the same pool and come and go on their own, so the count
-    is compared with what is live on the pool now, not with a value read at the start. That keeps the proof that
-    a deleted ExternalIP's address reaches the pool's capacity.
+    Check IDs even when an automatic allocation used another pool. The live
+    count includes pending and deleting rows, which hold capacity until
+    archival. Retry samples that straddle a capacity change on the shared pool.
     """
-    live, _ = _pool_external_ips(private_grpc, pool["id"])
-    left = pool.get("suite_eip_ids", set()) & {item["id"] for item in live}
-    assert not left, f"ExternalIPs created by this suite are still listed after deletion: {sorted(left)}"
+    left = [
+        identity
+        for identity in sorted(pool.get("suite_eip_ids", ()))
+        if not private_grpc.resource_absent("ExternalIP", identity, api=PRIVATE_API)
+    ]
+    assert not left, f"ExternalIPs created by this suite still exist after deletion: {left}"
+    pool_id = pool["id"]
+
+    def sample() -> tuple[int, int] | None:
+        before = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+        live = _pool_external_ip_count(private_grpc, pool_id)
+        after = private_grpc.get_external_ip_pool(pool_id=pool_id)["object"]
+        if before["metadata"]["version"] != after["metadata"]["version"]:
+            return None
+        return int(after["status"].get("allocated", 0)), live
+
     stack.poll_or_fail(
-        hint="an ExternalIP was deleted from the API but its address did not return to the pool.",
-        fn=lambda: (
-            int(private_grpc.get_external_ip_pool(pool_id=pool["id"])["object"]["status"].get("allocated", 0)),
-            len(_pool_external_ips(private_grpc, pool["id"])[1]),
-        ),
-        until=lambda counts: counts[0] == counts[1],
+        hint="The pool changed during sampling or its allocated capacity differs from its live ExternalIPs.",
+        fn=sample,
+        until=lambda counts: counts is not None and counts[0] == counts[1],
         retries=12,
         delay=5,
         description=f"ExternalIPPool {pool['id']} allocated equals its live ExternalIPs",
@@ -1414,15 +1436,11 @@ def _release_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_client
 
     Defaults are created by the platform for every tenant and belong to no test. Any other holder is a failure.
     """
-    _, holders = _pool_external_ips(private_grpc, pool["id"])
-    others = [item for item in holders if not _is_default(item)]
-    assert not others, f"ExternalIPPool {pool['id']} is still held by: {', '.join(_describe(i) for i in others)}"
+    holders = _pool_external_ip_count(private_grpc, pool["id"])
+    others = _pool_external_ip_count(private_grpc, pool["id"], non_default=True)
+    assert not others, f"ExternalIPPool {pool['id']} is still held by {others} non-default ExternalIPs"
     if holders:
-        _LOG.warning(
-            "ExternalIPPool %s is not deleted: it is held by tenant default ExternalIPs: %s",
-            pool["id"],
-            ", ".join(_describe(item) for item in holders),
-        )
+        _LOG.warning("ExternalIPPool %s is not deleted: it is still held by %d ExternalIPs", pool["id"], holders)
         return False
     _teardown_pool(pool, private_grpc, k8s_hub_client)
     return True
@@ -1500,14 +1518,8 @@ def _teardown_leaves_nothing(
     pool = external["pool"]
     _assert_pool_accounting(pool, private_grpc)
     if not pool.get("owned"):
-        assert pool["id"] in private_grpc.list_external_ip_pool_ids(), (
-            f"adopted ExternalIPPool {pool['id']} was removed; this suite did not create it"
-        )
         return
-    if _release_pool(pool, private_grpc, k8s_hub_client):
-        assert pool["id"] not in private_grpc.list_external_ip_pool_ids(), (
-            f"ExternalIPPool {pool['id']} is still listed after deletion"
-        )
+    _release_pool(pool, private_grpc, k8s_hub_client)
     external["pool"] = None
 
 

@@ -10,11 +10,16 @@ import type { TenantBilling } from './useTenantBilling';
 interface TenantBillingFieldProps {
   tenant: Tenant;
   billing: TenantBilling;
+  externalBillingIdDisplay?: 'all' | 'value';
 }
 
-const TenantBillingField = ({ tenant, billing }: TenantBillingFieldProps) => {
+const TenantBillingField = ({
+  tenant,
+  billing,
+  externalBillingIdDisplay = 'all',
+}: TenantBillingFieldProps) => {
   if (!billing.configured) {
-    return <TenantExternalBillingId tenant={tenant} />;
+    return <TenantExternalBillingId tenant={tenant} display={externalBillingIdDisplay} />;
   }
   const status = <TenantBillingStatus tenant={tenant} billing={billing} />;
   if (!showsFreeTextBillingId(tenant.id, billing)) {
@@ -25,7 +30,7 @@ const TenantBillingField = ({ tenant, billing }: TenantBillingFieldProps) => {
     <Stack>
       <StackItem>{status}</StackItem>
       <StackItem>
-        <TenantExternalBillingId tenant={tenant} />
+        <TenantExternalBillingId tenant={tenant} display={externalBillingIdDisplay} />
       </StackItem>
     </Stack>
   );

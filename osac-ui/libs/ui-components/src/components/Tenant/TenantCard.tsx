@@ -15,9 +15,14 @@ import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 
 import { tenantDetailsPath } from './routes';
 import TenantActionsMenu from './TenantActionsMenu';
-import { showsTenantBillingSetupLink, tenantBillingFieldLabel } from './tenantBilling';
+import {
+  showsFreeTextBillingId,
+  showsTenantBillingSetupLink,
+  tenantBillingFieldLabel,
+} from './tenantBilling';
 import TenantBillingField from './TenantBillingField';
 import TenantBillingSetupLink from './TenantBillingSetupLink';
+import TenantExternalBillingId from './TenantExternalBillingId';
 import TenantStatusLabel from './TenantStatusLabel';
 import type { TenantBilling } from './useTenantBilling';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -33,6 +38,12 @@ const TenantCard = ({ tenant, billing }: TenantCardProps) => {
   const { t } = useTranslation();
   const tenantName = tenant.metadata?.name ?? tenant.id;
   const showsSetupLink = showsTenantBillingSetupLink(tenant.id, billing, t);
+  const showsExternalBillingIdAction = showsFreeTextBillingId(tenant.id, billing);
+  const footerLink = showsSetupLink ? (
+    <TenantBillingSetupLink tenant={tenant} />
+  ) : showsExternalBillingIdAction ? (
+    <TenantExternalBillingId tenant={tenant} display="action" />
+  ) : null;
 
   return (
     <ListPageCard
@@ -60,7 +71,11 @@ const TenantCard = ({ tenant, billing }: TenantCardProps) => {
               {tenantBillingFieldLabel(billing.configured, t)}
             </DescriptionListTerm>
             <DescriptionListDescription>
-              <TenantBillingField tenant={tenant} billing={billing} />
+              <TenantBillingField
+                tenant={tenant}
+                billing={billing}
+                externalBillingIdDisplay="value"
+              />
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>
@@ -71,12 +86,10 @@ const TenantCard = ({ tenant, billing }: TenantCardProps) => {
           </DescriptionListGroup>
         </DescriptionList>
       </CardBody>
-      {showsSetupLink ? (
+      {footerLink ? (
         <>
           <Divider />
-          <CardFooter>
-            <TenantBillingSetupLink tenant={tenant} />
-          </CardFooter>
+          <CardFooter>{footerLink}</CardFooter>
         </>
       ) : null}
     </ListPageCard>

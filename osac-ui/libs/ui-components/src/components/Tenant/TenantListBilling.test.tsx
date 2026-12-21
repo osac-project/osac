@@ -358,6 +358,24 @@ describe('TenantListPage with billing configured', () => {
     expect(footer).toBeInTheDocument();
     expect(pendingCard?.querySelector('.pf-v6-c-card__body')).not.toContainElement(setupLink);
     expect(footer?.previousElementSibling).toHaveClass('pf-v6-c-divider');
+
+    const unlinkedCard = screen
+      .getByRole('link', { name: 'unlinked-tenant' })
+      .closest('.pf-v6-c-card');
+    expect(unlinkedCard).not.toBeNull();
+    const editBillingIdButton = within(unlinkedCard as HTMLElement).getByRole('button', {
+      name: 'Edit external billing ID for unlinked-tenant',
+    });
+    const externalIdFooter = editBillingIdButton.closest('.pf-v6-c-card__footer');
+    expect(externalIdFooter).toBeInTheDocument();
+    expect(unlinkedCard?.querySelector('.pf-v6-c-card__body')).not.toContainElement(
+      editBillingIdButton,
+    );
+    expect(externalIdFooter?.previousElementSibling).toHaveClass('pf-v6-c-divider');
+    expect(
+      within(unlinkedCard as HTMLElement).getByText('Billing not linked yet'),
+    ).toBeInTheDocument();
+    expect(within(unlinkedCard as HTMLElement).getByText(UNLINKED_ID)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });
 

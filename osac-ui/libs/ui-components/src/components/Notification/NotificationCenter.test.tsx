@@ -281,8 +281,10 @@ describe('NotificationBell', () => {
 
   it('keeps the clear-all dialog open and reports a failed refresh', async () => {
     const user = userEvent.setup();
+    // The refetch of the server-side dismiss filter is the call that must fail here;
+    // the badge/section queries (limit 1 or severity filters) stay healthy.
     renderBell([unreadEvent], 'tenant-user', (request) => {
-      if (!request.filter) {
+      if (request.filter?.includes('this.spec.kind in') && request.limit !== 1) {
         return Promise.reject(new Error('refresh failed'));
       }
       if (request.limit === 1) {

@@ -1,16 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert,
   Button,
   EmptyState,
   EmptyStateBody,
   Flex,
   Label,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
   NotificationDrawer,
   NotificationDrawerBody,
   NotificationDrawerGroup,
@@ -28,10 +23,12 @@ import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
 import {
   type Notification,
   NotificationKind,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   Notifications,
 } from '@osac/types';
+import { celRequired } from '@osac/ui-components/api/cel';
 import {
   useDeleteResource,
   useListAllResources,
@@ -39,6 +36,7 @@ import {
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import {
+  INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   canDismiss,
   isInboxKind,
@@ -57,9 +55,11 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import { ClearAllDialog } from './ClearAllDialog';
+import { MarkAllAsReadDialog } from './MarkAllAsReadDialog';
 import NotificationDetailModal from './NotificationDetailModal';
 import { timeAgo } from './timeAgo';
-import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
+import { useMarkAllAsRead } from './useMarkAllAsRead';
 
 const SECTION_LIMIT = 10;
 
@@ -119,7 +119,32 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     },
     { enabled: open },
   );
-  const allVisibleQuery = useListAllResources(Notifications, undefined, { enabled: false });
+  // Announcements are dismissible only by the role that owns their scope:
+  // the provider dismiss platform announcements, tenant admins their tenant's.
+  const dismissFilter = useMemo(
+    () =>
+      celRequired<Notification>((filter) => {
+        const inboxKinds = filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]);
+        const scope =
+          role === 'admin'
+            ? NotificationScope.PLATFORM
+            : role === 'tenant-admin'
+              ? NotificationScope.TENANT
+              : undefined;
+        if (scope === undefined) {
+          return inboxKinds;
+        }
+        return filter.or(
+          inboxKinds,
+          filter.and(
+            filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+            filter.field('spec.scope').equals(scope),
+          ),
+        );
+      }),
+    [role],
+  );
+  const allVisibleQuery = useListAllResources(Notifications, dismissFilter, { enabled: false });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
@@ -133,6 +158,9 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     detailTarget !== undefined || dismissTarget !== undefined || markAllOpen || clearAllOpen;
 
   useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !hasOpenOverlay) {
         onClose();
@@ -140,7 +168,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [hasOpenOverlay, onClose]);
+  }, [hasOpenOverlay, onClose, open]);
 
   const viewAll = () => {
     onClose();
@@ -199,16 +227,16 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
         setClearAllError(t('Failed to load notifications'));
         return;
       }
+      // The server filter already selects only dismissable rows.
       const items = result.data.items;
-      const manageable = items.filter((notification) => canDismiss(notification, role));
-      const skipped = items.length - manageable.length;
+      const skipped = total - items.length;
       const results = await Promise.allSettled(
-        manageable.map((notification) => deleteResource.mutateAsync({ id: notification.id })),
+        items.map((notification) => deleteResource.mutateAsync({ id: notification.id })),
       );
       const failures = results.filter(
         (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
       );
-      if (manageable.length === 0) {
+      if (items.length === 0) {
         // Nothing to dismiss; close without a toast.
         setClearAllOpen(false);
         return;
@@ -216,7 +244,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
       if (failures.length === 0) {
         addToast({
           variant: 'success',
-          title: t('Dismissed {{count}} notifications', { count: manageable.length }),
+          title: t('Dismissed {{count}} notifications', { count: items.length }),
           ...(skipped > 0 ? { description: keptAnnouncementsText(skipped) } : {}),
         });
       } else {
@@ -288,7 +316,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
         key={notification.id}
         variant={severityDrawerVariant[severity]}
         isRead={!isUnread}
-        readStateScreenReaderText={isInbox ? (isUnread ? t('Unread') : t('Read')) : undefined}
+        readStateScreenReaderText={isInbox ? (isUnread ? t('Unread') : t('Read')) : t('Announcement')}
         onClick={() => void onItemClick(notification)}
       >
         <NotificationDrawerListItemHeader
@@ -357,6 +385,8 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
       <NotificationDrawer>
         <NotificationDrawerHeader
           count={unreadCount}
+          title={t('Notifications')}
+          unreadText={t('Unread')}
           onClose={onClose}
           closeButtonAriaLabel={t('Close')}
         >
@@ -446,53 +476,12 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
         />
       ) : null}
       {clearAllOpen ? (
-        <Modal
-          variant="small"
-          isOpen
-          onClose={clearAllPending ? undefined : () => setClearAllOpen(false)}
-          aria-labelledby="notification-center-clear-all-title"
-        >
-          <ModalHeader
-            title={t('Clear all?')}
-            titleIconVariant="warning"
-            labelId="notification-center-clear-all-title"
-          />
-          <ModalBody>
-            <Stack hasGutter>
-              <StackItem>
-                <p>
-                  {t(
-                    'This dismisses every notification in your inbox and any announcements you can manage. This cannot be undone.',
-                  )}
-                </p>
-              </StackItem>
-              {clearAllError ? (
-                <StackItem>
-                  <Alert variant="danger" title={t('Failed to load notifications')} isInline>
-                    {clearAllError}
-                  </Alert>
-                </StackItem>
-              ) : null}
-            </Stack>
-          </ModalBody>
-          <ModalFooter>
-            <Button
-              variant="danger"
-              isDisabled={clearAllPending}
-              isLoading={clearAllPending}
-              onClick={clearAll}
-            >
-              {t('Clear all')}
-            </Button>
-            <Button
-              variant="link"
-              isDisabled={clearAllPending}
-              onClick={() => setClearAllOpen(false)}
-            >
-              {t('Cancel')}
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <ClearAllDialog
+          isPending={clearAllPending}
+          error={clearAllError}
+          onConfirm={clearAll}
+          onClose={() => setClearAllOpen(false)}
+        />
       ) : null}
     </>
   );

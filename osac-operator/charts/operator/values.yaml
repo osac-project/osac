@@ -40,6 +40,12 @@ upgradeTimeouts:
   controlPlane: "40m"
   nodePoolPerNode: "20m"
 
+# Bare-metal worker agent registration.
+agentRegistration:
+  # How long a newly provisioned bare-metal worker may wait for its agent to
+  # register before the operator fails it (Go duration).
+  timeout: "45m"
+
 # On OpenShift, trust the platform-managed ingress CA when fetching Assisted
 # Service discovery ignition through its HTTPS Route.
 ignition:

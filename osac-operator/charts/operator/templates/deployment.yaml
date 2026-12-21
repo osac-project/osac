@@ -103,6 +103,10 @@ spec:
             value: {{ .Values.upgradeTimeouts.controlPlane | quote }}
           - name: OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT
             value: {{ .Values.upgradeTimeouts.nodePoolPerNode | quote }}
+          {{- if .Values.agentRegistration.timeout }}
+          - name: OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT
+            value: {{ .Values.agentRegistration.timeout | quote }}
+          {{- end }}
           {{- if .Values.fulfillment.serverAddress }}
           - name: OSAC_FULFILLMENT_SERVER_ADDRESS
             value: {{ .Values.fulfillment.serverAddress | quote }}

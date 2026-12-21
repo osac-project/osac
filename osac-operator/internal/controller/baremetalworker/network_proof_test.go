@@ -175,15 +175,15 @@ var _ = It("uses the latest publication evidence for the registration deadline",
 	apiPublished := networkReady.Add(10 * time.Minute)
 	worker := v1alpha1.WorkerStatus{}
 	evidence := workerNetworkProof{networkReadyAt: networkReady, provisionReady: networkReady}
-	deadline := registrationDeadline(worker, evidence, managementReady, &apiPublished, true)
-	want := metav1.NewTime(apiPublished.Add(agentRegistrationTimeout))
+	deadline := registrationDeadline(worker, evidence, managementReady, &apiPublished, true, DefaultAgentRegistrationTimeout)
+	want := metav1.NewTime(apiPublished.Add(DefaultAgentRegistrationTimeout))
 	Expect(deadline).NotTo(BeNil())
 	Expect(deadline.Equal(&want)).To(BeTrue())
 
 	// The provider-networking-disabled path uses provision completion and
 	// management publication; it does not require API DNS publication.
-	disabledDeadline := registrationDeadline(worker, evidence, managementReady, nil, false)
-	disabledWant := metav1.NewTime(managementReady.Add(agentRegistrationTimeout))
+	disabledDeadline := registrationDeadline(worker, evidence, managementReady, nil, false, DefaultAgentRegistrationTimeout)
+	disabledWant := metav1.NewTime(managementReady.Add(DefaultAgentRegistrationTimeout))
 	Expect(disabledDeadline).NotTo(BeNil())
 	Expect(disabledDeadline.Equal(&disabledWant)).To(BeTrue())
 })

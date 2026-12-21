@@ -274,6 +274,7 @@ func registrationDeadline(
 	managementReady time.Time,
 	apiRecordsPublished *time.Time,
 	providerNetworking bool,
+	timeout time.Duration,
 ) *metav1.Time {
 	latest := managementReady
 	networkReady := evidence.networkReadyAt
@@ -297,7 +298,7 @@ func registrationDeadline(
 	if worker.AttemptStartedAt != nil && worker.AttemptStartedAt.After(latest) {
 		latest = worker.AttemptStartedAt.Time
 	}
-	deadline := metav1.NewTime(latest.Add(agentRegistrationTimeout))
+	deadline := metav1.NewTime(latest.Add(timeout))
 	if worker.RegistrationDeadline != nil && !deadline.After(worker.RegistrationDeadline.Time) {
 		return worker.RegistrationDeadline
 	}

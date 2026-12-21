@@ -123,6 +123,7 @@ const (
 	envClusterUpgradePendingTimeout                 = "OSAC_CLUSTER_UPGRADE_PENDING_TIMEOUT"
 	envClusterUpgradeControlPlaneTimeout            = "OSAC_CLUSTER_UPGRADE_CONTROL_PLANE_TIMEOUT"
 	envClusterUpgradeNodePoolPerNodeTimeout         = "OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT"
+	envClusterWorkersAgentRegistrationTimeout       = "OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT"
 	envEnableFulfillmentTrust                       = "OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER"
 	envFulfillmentTrustTenantNamespace              = "OSAC_FULFILLMENT_TRUST_TENANT_NAMESPACE"
 
@@ -570,6 +571,7 @@ func setupClusterControllers(
 		os.Getenv(envClusterOrderNamespace),
 	)
 	baremetalworkerReconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+	baremetalworkerReconciler.AgentRegistrationTimeout = agentRegistrationTimeoutFromEnv()
 	// The MAC-driven worker NMStateConfig producer is not part of this change
 	// yet; keep the approval gate off until it ships.
 	baremetalworkerReconciler.SetWorkerNetworkConfigGate(false)
@@ -664,6 +666,15 @@ func clusterOrderStallThresholdsFromEnv() controller.ClusterOrderStallThresholds
 		thresholds.WorkersJoiningByInstanceType[instanceType] = duration
 	}
 	return thresholds
+}
+
+// agentRegistrationTimeoutFromEnv reads the bare-metal agent registration
+// window override from OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT.
+// Non-positive or unparsable values keep the built-in 45m default.
+func agentRegistrationTimeoutFromEnv() time.Duration {
+	return helpers.GetEnvWithDefault(envClusterWorkersAgentRegistrationTimeout,
+		baremetalworker.DefaultAgentRegistrationTimeout,
+		func(value time.Duration) bool { return value > 0 })
 }
 
 // clusterUpgradeTimeoutsFromEnv reads positive upgrade timeout overrides from

@@ -35,6 +35,17 @@ export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.BILLING,
 ] as const;
 
+/** PatternFly NotificationDrawerListItem variant per severity; UNSPECIFIED renders as custom. */
+export const severityDrawerVariant: Record<
+  NotificationSeverity,
+  'danger' | 'warning' | 'info' | 'custom'
+> = {
+  [NotificationSeverity.UNSPECIFIED]: 'custom',
+  [NotificationSeverity.INFO]: 'info',
+  [NotificationSeverity.WARNING]: 'warning',
+  [NotificationSeverity.CRITICAL]: 'danger',
+};
+
 /** True for the event-driven kinds that appear in a user's inbox. */
 export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
   kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);

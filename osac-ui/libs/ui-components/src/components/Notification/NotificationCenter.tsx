@@ -40,11 +40,12 @@ import {
 } from '@osac/ui-components/api/use-resource';
 import {
   NEWEST_FIRST_ORDER,
+  canDismiss,
   isInboxKind,
   notificationResourcePath,
-  notificationStateUpdate,
   notificationsListFilter,
   notificationsPathForRole,
+  severityDrawerVariant,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -56,7 +57,7 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import NotificationDetailModal, { canDismiss } from './NotificationDetailModal';
+import NotificationDetailModal from './NotificationDetailModal';
 import { timeAgo } from './timeAgo';
 import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
 
@@ -64,24 +65,11 @@ const SECTION_LIMIT = 10;
 
 interface NotificationCenterProps {
   onClose: () => void;
+  /** The PF drawer always mounts its children; gate queries on actual visibility. */
+  open: boolean;
 }
 
-const severityVariant = (
-  severity: NotificationSeverity,
-): 'danger' | 'warning' | 'info' | 'custom' => {
-  switch (severity) {
-    case NotificationSeverity.CRITICAL:
-      return 'danger';
-    case NotificationSeverity.WARNING:
-      return 'warning';
-    case NotificationSeverity.INFO:
-      return 'info';
-    default:
-      return 'custom';
-  }
-};
-
-const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
+const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
   const { t } = useTranslation();
   const { role } = useSession();
   const { addToast } = useToast();
@@ -113,16 +101,24 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       NotificationSeverity.WARNING,
     ],
   });
-  const criticalQuery = useListResource(Notifications, {
-    filter: criticalFilter,
-    order: NEWEST_FIRST_ORDER,
-    limit: SECTION_LIMIT,
-  });
-  const otherQuery = useListResource(Notifications, {
-    filter: otherFilter,
-    order: NEWEST_FIRST_ORDER,
-    limit: SECTION_LIMIT,
-  });
+  const criticalQuery = useListResource(
+    Notifications,
+    {
+      filter: criticalFilter,
+      order: NEWEST_FIRST_ORDER,
+      limit: SECTION_LIMIT,
+    },
+    { enabled: open },
+  );
+  const otherQuery = useListResource(
+    Notifications,
+    {
+      filter: otherFilter,
+      order: NEWEST_FIRST_ORDER,
+      limit: SECTION_LIMIT,
+    },
+    { enabled: open },
+  );
   const allVisibleQuery = useListAllResources(Notifications, undefined, { enabled: false });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
@@ -153,38 +149,42 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     }
   };
 
-  const setNotificationState = (notification: Notification, state: NotificationState) => {
-    updateResource
-      .mutateAsync(notificationStateUpdate({ id: notification.id, state }))
-      .catch((updateError: unknown) => {
-        addToast({
-          title: t('Failed to update the notification'),
-          variant: 'danger',
-          description: getErrorMessage(updateError),
-        });
+  const setNotificationState = async (
+    notification: Notification,
+    state: NotificationState,
+  ): Promise<boolean> => {
+    try {
+      await updateResource.mutateAsync({
+        object: { id: notification.id, spec: { state } },
       });
+      return true;
+    } catch (updateError: unknown) {
+      addToast({
+        title: t('Failed to update the notification'),
+        variant: 'danger',
+        description: getErrorMessage(updateError),
+      });
+      return false;
+    }
   };
 
-  const onItemClick = (notification: Notification) => {
+  const onItemClick = async (notification: Notification) => {
     const isUnread =
       isInboxKind(notification.spec?.kind) && notification.spec?.state === NotificationState.UNREAD;
     if (isUnread) {
-      setNotificationState(notification, NotificationState.READ);
-      setDetailTarget({
-        ...notification,
-        spec: notification.spec
-          ? { ...notification.spec, state: NotificationState.READ }
-          : undefined,
-      });
+      const updated = await setNotificationState(notification, NotificationState.READ);
+      setDetailTarget(
+        updated && notification.spec
+          ? { ...notification, spec: { ...notification.spec, state: NotificationState.READ } }
+          : notification,
+      );
       return;
     }
     setDetailTarget(notification);
   };
 
   const keptAnnouncementsText = (kept: number) =>
-    kept === 1
-      ? t('{{kept}} announcement you cannot dismiss was kept.', { kept })
-      : t('{{kept}} announcements you cannot dismiss were kept.', { kept });
+    t('{{count}} announcement you cannot dismiss was kept.', { count: kept });
 
   const clearAll = async () => {
     setClearAllPending(true);
@@ -208,15 +208,15 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       const failures = results.filter(
         (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
       );
+      if (manageable.length === 0) {
+        // Nothing to dismiss; close without a toast.
+        setClearAllOpen(false);
+        return;
+      }
       if (failures.length === 0) {
         addToast({
           variant: 'success',
-          title:
-            manageable.length === 1
-              ? t('Dismissed 1 notification')
-              : t('Dismissed {{dismissed}} notifications', {
-                  dismissed: manageable.length,
-                }),
+          title: t('Dismissed {{count}} notifications', { count: manageable.length }),
           ...(skipped > 0 ? { description: keptAnnouncementsText(skipped) } : {}),
         });
       } else {
@@ -228,7 +228,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
           }),
           description:
             skipped > 0
-              ? `${getErrorMessage(failures[0].reason)} ${keptAnnouncementsText(skipped)}`
+              ? `${getErrorMessage(failures[0].reason)} — ${keptAnnouncementsText(skipped)}`
               : getErrorMessage(failures[0].reason),
         });
       }
@@ -247,11 +247,13 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       onClick: openMarkAll,
     });
   }
-  kebabActions.push({
-    label: t('Clear all'),
-    isDanger: true,
-    onClick: () => setClearAllOpen(true),
-  });
+  if (total > 0) {
+    kebabActions.push({
+      label: t('Clear all'),
+      isDanger: true,
+      onClick: () => setClearAllOpen(true),
+    });
+  }
 
   const renderItem = (notification: Notification) => {
     const spec = notification.spec;
@@ -266,11 +268,11 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
         isUnread
           ? {
               label: t('Mark as read'),
-              onClick: () => setNotificationState(notification, NotificationState.READ),
+              onClick: () => void setNotificationState(notification, NotificationState.READ),
             }
           : {
               label: t('Mark as unread'),
-              onClick: () => setNotificationState(notification, NotificationState.UNREAD),
+              onClick: () => void setNotificationState(notification, NotificationState.UNREAD),
             },
       );
     }
@@ -284,14 +286,14 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     return (
       <NotificationDrawerListItem
         key={notification.id}
-        variant={severityVariant(severity)}
+        variant={severityDrawerVariant[severity]}
         isRead={!isUnread}
-        readStateScreenReaderText={isUnread ? t('Unread') : t('Read')}
-        onClick={() => onItemClick(notification)}
+        readStateScreenReaderText={isInbox ? (isUnread ? t('Unread') : t('Read')) : undefined}
+        onClick={() => void onItemClick(notification)}
       >
         <NotificationDrawerListItemHeader
           title={spec?.title ?? t('Notification')}
-          variant={severityVariant(severity)}
+          variant={severityDrawerVariant[severity]}
         >
           {actions.length > 0 ? (
             <div
@@ -309,7 +311,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
           ) : null}
         </NotificationDrawerListItemHeader>
         <NotificationDrawerListItemBody
-          timestamp={timeAgo(notification.metadata?.creationTimestamp, new Date(), t)}
+          timestamp={timeAgo(notification.metadata?.creationTimestamp, t)}
         >
           <Stack hasGutter>
             {spec?.description ? <StackItem>{spec.description}</StackItem> : null}
@@ -415,7 +417,13 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       {dismissTarget ? (
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
-          label={t('Dismiss this notification? It will be removed from your inbox.')}
+          label={
+            dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
+              ? t(
+                  'This deletes the announcement for everyone in its audience. This cannot be undone.',
+                )
+              : t('This removes the notification from your inbox.')
+          }
           errorLabel={t('Failed to dismiss the notification')}
           title={t('Dismiss notification?')}
           confirmLabel={t('Dismiss')}

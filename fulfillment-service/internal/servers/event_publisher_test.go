@@ -2131,6 +2131,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 						userID := insertUser(homeTenant, name, "principal")
 						expectedActor = fmt.Sprintf(`{"user":{"id":%q,"name":%q,"tenant":%q}}`, userID, name, homeTenant)
 					}
+					expectedEventActor := &privatev1.EventActor{}
+					Expect(protojson.Unmarshal([]byte(expectedActor), expectedEventActor)).To(Succeed())
 
 					// Use a principal whose home tenant differs from the object's tenant.
 					caller := auth.ContextWithSubject(drainCtx, &auth.Subject{
@@ -2203,12 +2205,12 @@ var _ = Describe("Event publisher", Ordered, func() {
 					Expect(rows.Err()).NotTo(HaveOccurred())
 					Expect(changeIDs).To(HaveLen(len(expected)))
 
-					// Check publication against those same outbox rows. Actor decoding is covered by OSAC-6951.
+					// Check publication against those same outbox rows, including the scoped actor.
 					drainPendingChanges()
 					events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, len(changeIDs))
 					for i, item := range events {
 						Expect(item.event.GetId()).To(Equal(changeIDs[i]))
-						Expect(item.event.GetActor()).To(BeNil())
+						Expect(proto.Equal(item.event.GetActor(), expectedEventActor)).To(BeTrue())
 						Expect(item.event.GetType()).To(Equal(expected[i].eventType))
 						Expect(item.key).To(Equal(id))
 						payload := item.event.GetProject()

@@ -263,3 +263,6 @@ m360-local.yaml
 
 # Task coverage runs of the osac-aap make targets
 osac-aap/tests/coverage/.runs/
+
+# pnpm workspace state (no root install is intended, but if one happens it should not be committed)
+node_modules/

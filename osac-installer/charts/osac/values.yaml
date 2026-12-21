@@ -142,7 +142,7 @@ operatorCrds:
 operator:
   enabled: true
   image:
-    repository: registry.stage.redhat.io/cloud-extensions/rhce-operator-rhel10
+    repository: registry.redhat.io/cloud-extensions/rhce-operator-rhel10
     tag: 0.5.0
     pullPolicy: Always
   replicaCount: 1
@@ -227,7 +227,7 @@ service:
         memory: 512Mi
   images:
     service:
-      repository: registry.stage.redhat.io/cloud-extensions/rhce-fulfillment-service-rhel10
+      repository: registry.redhat.io/cloud-extensions/rhce-fulfillment-service-rhel10
       tag: 0.5.0
       pullPolicy: Always
     envoy:
@@ -329,7 +329,7 @@ aap:
       imagePullPolicy: IfNotPresent
   bootstrap:
     enabled: true
-    image: registry.stage.redhat.io/cloud-extensions/rhce-aap-rhel10:0.5.0
+    image: registry.redhat.io/cloud-extensions/rhce-aap-rhel10:0.5.0
     backoffLimit: 15
     readinessConsecutiveSuccesses: 3
     gateway:
@@ -341,7 +341,7 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: registry.stage.redhat.io/cloud-extensions/rhce-aap-rhel10:0.5.0
+    eeImage: registry.redhat.io/cloud-extensions/rhce-aap-rhel10:0.5.0
     projectGitUri: https://github.com/osac-project/osac
     projectGitBranch: 6d6ce707115de5eca6f9c84a07af7753e5514b67
     # Override with the internal API Route when AAP runs on a separate cluster.
@@ -407,7 +407,7 @@ ui:
   log:
     level: info
   images:
-    ui: registry.stage.redhat.io/cloud-extensions/rhce-ui-rhel10:0.5.0
+    ui: registry.redhat.io/cloud-extensions/rhce-ui-rhel10:0.5.0
     pullPolicy: auto
 # --- Metering ---
 # Always deployed: billing is not optional. The event publisher writes usage
@@ -416,7 +416,7 @@ ui:
 # workload-db-secrets template creates for the configured DB host.
 metering:
   image:
-    repository: registry.stage.redhat.io/cloud-extensions/rhce-metering-service-rhel10
+    repository: registry.redhat.io/cloud-extensions/rhce-metering-service-rhel10
     tag: 0.5.0
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
@@ -448,7 +448,7 @@ bmfCrds: {}
 # --- Bare Metal Fulfillment Operator ---
 bmf:
   image:
-    repository: registry.stage.redhat.io/cloud-extensions/rhce-bare-metal-fulfillment-operator-rhel10
+    repository: registry.redhat.io/cloud-extensions/rhce-bare-metal-fulfillment-operator-rhel10
     tag: 0.5.0
     pullPolicy: Always
   replicaCount: 1

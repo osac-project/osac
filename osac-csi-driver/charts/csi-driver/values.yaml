@@ -10,7 +10,7 @@ global:
     tenant: ""
     admission:
       image:
-        repository: registry.stage.redhat.io/cloud-extensions/rhce-operator-rhel10
+        repository: registry.redhat.io/cloud-extensions/rhce-operator-rhel10
         # Set to a published osac-operator version when enabling tenant trust.
         tag: "0.5.0"
         pullPolicy: Always
@@ -30,7 +30,7 @@ global:
           memory: 256Mi
 driverName: csi.osac.openshift.io
 image:
-  repository: registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-rhel10
+  repository: registry.redhat.io/cloud-extensions/rhce-csi-driver-rhel10
   tag: 0.5.0 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   pullPolicy: Always
 controller:

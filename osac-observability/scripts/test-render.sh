@@ -165,12 +165,12 @@ require "${TMP_DIR}/thanos-compactor.yaml" '--downsampling.disable'
 reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-5m'
 reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-1h'
 
-echo "checking six network policies gate the store pods"
+echo "checking seven network policies gate the store pods and the stamper"
 policies="${TMP_DIR}/networkpolicies.yaml"
 extract_kind "${enabled}" NetworkPolicy >"${policies}"
-expect_count "${policies}" '^kind: NetworkPolicy' 6
+expect_count "${policies}" '^kind: NetworkPolicy' 7
 for policy in thanos-query thanos-authorizer thanos-store thanos-receive \
-  thanos-compactor thanos-query-auth-proxy; do
+  thanos-compactor thanos-query-auth-proxy metrics-stamper; do
   require "${policies}" "name: ${policy}"
 done
 # Only the gate port is admitted from the router. The allowlist (9091) and the
@@ -207,8 +207,10 @@ require "${TMP_DIR}/enabled-jobs.yaml" 'value: "true"'
 # not create anything in openshift-monitoring.
 reject "${TMP_DIR}/disabled-jobs.yaml" 'name: osac-observability-remote-write'
 reject "${disabled}" 'namespace: openshift-monitoring'
+# The write path hops through the stamper, which stamps tenant attribution
+# labels before the series reach Receive.
 require "${TMP_DIR}/enabled-jobs.yaml" \
-  'value: https://thanos-receive.osac-observability.svc.cluster.local:19291/api/v1/receive'
+  'value: https://metrics-stamper.osac-observability.svc.cluster.local:19291/api/v1/receive'
 # The provider-only families are handed to the job, which stamps every series
 # with the visibility label the admin gates enforce.
 require "${TMP_DIR}/enabled-jobs.yaml" 'name: OBS_PROVIDER_METRICS'

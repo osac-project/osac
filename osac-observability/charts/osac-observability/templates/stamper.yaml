@@ -1,0 +1,106 @@
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $services := $observability.services | default dict -}}
+{{- $metricsAuth := $services.metricsAuth | default dict -}}
+{{- $stamper := $observability.stamper | default dict -}}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- /* The stamper sits between the platform Prometheus and Thanos Receive on
+       the write path. Prometheus sends its remote-write to the stamper's
+       Service; the stamper watches the OSAC inventory, stamps osac_tenant and
+       osac_project on series the inventory attributes, and forwards the
+       request to Receive. The upstream connection uses the service CA bundle,
+       because Receive's remote-write port serves the service-serving
+       certificate the service-CA operator signed. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: metrics-stamper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "osac-observability.componentSelectorLabels" (dict "root" . "component" "stamper") | nindent 4 }}
+  ports:
+    - name: remote-write
+      port: 19291
+      targetPort: remote-write
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metrics-stamper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" (dict "root" . "component" "stamper") | nindent 4 }}
+spec:
+  replicas: {{ $stamper.replicas | default 1 | int }}
+  selector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" (dict "root" . "component" "stamper") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osac-observability.componentLabels" (dict "root" . "component" "stamper") | nindent 8 }}
+    spec:
+      serviceAccountName: metrics-stamper
+      securityContext:
+        {{- include "osac-observability.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: metrics-stamper
+          image: "{{ $metricsAuth.repository }}:{{ $metricsAuth.tag }}"
+          imagePullPolicy: IfNotPresent
+          command:
+            - /metrics-stamper
+          env:
+            - name: STAMPER_UPSTREAM
+              value: https://thanos-receive.{{ $ns }}.svc.cluster.local:19291/api/v1/receive
+            - name: STAMPER_LISTEN
+              value: "0.0.0.0:19291"
+            - name: STAMPER_PROBE_LISTEN
+              value: "0.0.0.0:19292"
+            - name: STAMPER_CA_BUNDLE
+              value: /etc/stamper/receive-ca/service-ca.crt
+          ports:
+            - name: remote-write
+              containerPort: 19291
+              protocol: TCP
+            - name: probe
+              containerPort: 19292
+              protocol: TCP
+          securityContext:
+            {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probe
+              scheme: HTTP
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: probe
+              scheme: HTTP
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - name: receive-ca
+              mountPath: /etc/stamper/receive-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: receive-ca
+          configMap:
+            # Copied from openshift-monitoring's serving-certs-ca-bundle by
+            # the remote-write hook, the same bundle the platform Prometheus
+            # writes with.
+            name: osac-observability-uwm-ca
+{{- end }}

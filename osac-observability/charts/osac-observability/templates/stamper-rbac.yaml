@@ -1,0 +1,86 @@
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $releaseNamespace := .Release.Namespace -}}
+{{- /* The stamper reads the OSAC inventory cluster-wide: ClusterOrder,
+       ComputeInstance and Volume. It never writes them, and it reads no
+       other resource: the attribution is built only from these three kinds
+       and the CA ConfigMap the remote-write hook keeps current. */ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metrics-stamper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-metrics-stamper
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - osac.openshift.io
+    resources:
+      - clusterorders
+      - computeinstances
+      - volumes
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-metrics-stamper
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: metrics-stamper
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-metrics-stamper
+---
+{{- /* The service CA bundle the stamper verifies Receive's certificate
+       against. The remote-write hook copies it into the release namespace,
+       which the umbrella installs into osac, while the stamper pod runs in
+       the observability namespace. */ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metrics-stamper-ca
+  namespace: {{ $releaseNamespace }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - osac-observability-uwm-ca
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metrics-stamper-ca
+  namespace: {{ $releaseNamespace }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: metrics-stamper
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metrics-stamper-ca
+{{- end }}

@@ -335,12 +335,12 @@ require "${TMP_DIR}/thanos-compactor.yaml" '--downsampling.disable'
 reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-5m'
 reject "${TMP_DIR}/thanos-compactor.yaml" '--retention.resolution-1h'
 
-echo "checking six network policies gate the store pods"
+echo "checking seven network policies gate the store pods and the stamper"
 enabled_policies="${TMP_DIR}/thanos-networkpolicies.yaml"
 extract_kind_ns "${enabled}" NetworkPolicy osac-observability >"${enabled_policies}"
-expect_count "${enabled_policies}" '^kind: NetworkPolicy' 6
+expect_count "${enabled_policies}" '^kind: NetworkPolicy' 7
 for policy in thanos-query thanos-authorizer thanos-store thanos-receive \
-  thanos-compactor thanos-query-auth-proxy; do
+  thanos-compactor thanos-query-auth-proxy metrics-stamper; do
   require "${enabled_policies}" "name: ${policy}"
 done
 # The admin Route reaches the gate on 9092. The allowlist (9091) must not be

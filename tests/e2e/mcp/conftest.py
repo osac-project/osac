@@ -73,8 +73,12 @@ def _describe_cleanup_error(exc: BaseException) -> str:
 
 
 @pytest.fixture(scope="session")
-def mcp_url(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_MCP_URL", f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}")
+def mcp_url(namespace: str, request: pytest.FixtureRequest) -> str:
+    override = env("OSAC_MCP_URL", "")
+    if override:
+        return override
+    cluster_domain = request.getfixturevalue("cluster_domain")
+    return f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}"
 
 
 @pytest.fixture

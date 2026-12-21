@@ -43,7 +43,7 @@ export type TenantSetupStatus =
 export const getTenantSetupSteps = (
   tenant: Tenant,
   billing: TenantSetupBilling,
-  t?: TFunction,
+  t: TFunction,
 ): TenantSetupStep[] => {
   const steps: TenantSetupStep[] = [
     { type: 'tenant-created', timestamp: tenant.metadata?.creationTimestamp },

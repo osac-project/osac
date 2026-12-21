@@ -70,6 +70,7 @@ interface BuildTenantListFilterOptions {
   setupFilters: readonly TenantSetupFilterValue[];
   nameSearch: string;
   billing: TenantListFilterBilling;
+  t: TFunction;
 }
 
 const getCurrentAssignmentTenantIds = (billing: TenantListFilterBilling): string[] =>
@@ -100,9 +101,9 @@ const isConfiguredBillingReady = (billing: TenantListFilterBilling): boolean =>
   billing.accounts !== undefined &&
   billing.assignments !== undefined;
 
-const getReadyTenantIds = (billing: TenantListFilterBilling): string[] =>
+const getReadyTenantIds = (billing: TenantListFilterBilling, t: TFunction): string[] =>
   getCurrentAssignmentTenantIds(billing).filter(
-    (tenantId) => tenantBillingState(tenantId, billing).kind === 'connected',
+    (tenantId) => tenantBillingState(tenantId, billing, t).kind === 'connected',
   );
 
 export const buildTenantListFilter = ({
@@ -110,6 +111,7 @@ export const buildTenantListFilter = ({
   setupFilters,
   nameSearch,
   billing,
+  t,
 }: BuildTenantListFilterOptions) =>
   cel<Tenant>((b) => {
     const statusState = b.field('status.state');
@@ -124,7 +126,7 @@ export const buildTenantListFilter = ({
           .field('status.state')
           .isIn(stateFilters.map((value) => TENANT_STATE_FILTER_TO_ENUM[value]))
       : undefined;
-    const readyTenantIds = isConfiguredBillingReady(billing) ? getReadyTenantIds(billing) : [];
+    const readyTenantIds = isConfiguredBillingReady(billing) ? getReadyTenantIds(billing, t) : [];
 
     const setupPredicates = setupFilters.map((filter) => {
       switch (filter) {

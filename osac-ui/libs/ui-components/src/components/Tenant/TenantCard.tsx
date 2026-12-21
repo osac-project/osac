@@ -32,7 +32,7 @@ interface TenantCardProps {
 const TenantCard = ({ tenant, billing }: TenantCardProps) => {
   const { t } = useTranslation();
   const tenantName = tenant.metadata?.name ?? tenant.id;
-  const showsSetupLink = showsTenantBillingSetupLink(tenant.id, billing);
+  const showsSetupLink = showsTenantBillingSetupLink(tenant.id, billing, t);
 
   return (
     <ListPageCard

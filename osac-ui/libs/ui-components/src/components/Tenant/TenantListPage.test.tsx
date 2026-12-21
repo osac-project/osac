@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { screen, waitFor } from '@testing-library/react';
+import type { TFunction } from 'i18next';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Tenant, TenantsListResponse } from '@osac/types/private';
@@ -79,6 +80,7 @@ const mockListResource = (items: Tenant[], total?: number) => {
 
 const renderPage = (routerEntries?: string[]) =>
   renderWithProviders(<TenantListPage />, { routerEntries });
+const t = ((key: string) => key) as TFunction;
 
 const getTenantListFilter = (): string | undefined => {
   const listCalls = vi.mocked(useListResource).mock.calls.filter(([service, request]) => {
@@ -366,6 +368,7 @@ describe('TenantListPage', () => {
         setupFilters: [],
         nameSearch: '',
         billing: makeBilling(),
+        t,
       });
 
       await waitFor(() => {
@@ -385,6 +388,7 @@ describe('TenantListPage', () => {
         setupFilters: [],
         nameSearch: 'acme',
         billing: makeBilling(),
+        t,
       });
 
       await waitFor(() => {
@@ -406,6 +410,7 @@ describe('TenantListPage', () => {
         setupFilters: ['needs-identity-provider'],
         nameSearch: 'acme',
         billing: makeBilling(),
+        t,
       });
 
       await waitFor(() => {
@@ -437,6 +442,7 @@ describe('TenantListPage', () => {
             setupFilters: [],
             nameSearch: '',
             billing: makeBilling(),
+            t,
           }),
         );
       });
@@ -476,7 +482,7 @@ describe('TenantListPage external billing ID', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('button', { name: 'Billing pending for globex' }),
+        screen.getByRole('button', { name: 'Add external billing ID for globex' }),
       ).toBeInTheDocument();
     });
   });

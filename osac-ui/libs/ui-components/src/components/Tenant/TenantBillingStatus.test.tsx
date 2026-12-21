@@ -29,6 +29,9 @@ const assignment = (connectionState: TenantBillingAssignmentConnectionState) =>
     status: { connectionState },
   });
 
+const expectStatusLabel = (text: string) =>
+  expect(screen.getByText(text).closest('.pf-v6-c-label')).toBeInTheDocument();
+
 describe('TenantBillingStatus', () => {
   it('reports a tenant with no current assignment as not linked yet', () => {
     renderWithProviders(
@@ -39,6 +42,7 @@ describe('TenantBillingStatus', () => {
     );
 
     expect(screen.getByText('Billing not linked yet')).toBeInTheDocument();
+    expectStatusLabel('Billing not linked yet');
   });
 
   it('names the linked provider account when the assignment is connected', () => {
@@ -53,6 +57,7 @@ describe('TenantBillingStatus', () => {
     );
 
     expect(screen.getByText('Linked M360 billing account: Harborline Capital')).toBeInTheDocument();
+    expectStatusLabel('Linked M360 billing account: Harborline Capital');
   });
 
   it('reports an inactive billing account', () => {
@@ -71,6 +76,7 @@ describe('TenantBillingStatus', () => {
     );
 
     expect(screen.getByText('Billing account inactive')).toBeInTheDocument();
+    expectStatusLabel('Billing account inactive');
   });
 
   it('reports a pending assignment', () => {
@@ -85,6 +91,7 @@ describe('TenantBillingStatus', () => {
     );
 
     expect(screen.getByText('Billing pending')).toBeInTheDocument();
+    expectStatusLabel('Billing pending');
   });
 
   it('shows a loading note while the billing lists are being read', () => {

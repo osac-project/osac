@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -27,9 +28,16 @@ const assignment = create(TenantBillingAssignmentSchema, {
   status: { connectionState: TenantBillingAssignmentConnectionState.CONNECTED },
 });
 
-const wrapperFor = (transport: ReturnType<typeof createMockConnectTransport>) =>
+const wrapperFor = (
+  transport: ReturnType<typeof createMockConnectTransport>,
+  role: 'admin' | 'tenant-user' = 'admin',
+) =>
   function Wrapper({ children }: { children: ReactNode }) {
-    return <TestProviders transport={transport}>{children}</TestProviders>;
+    return (
+      <TestProviders transport={transport} session={{ role }}>
+        {children}
+      </TestProviders>
+    );
   };
 
 describe('useTenantBilling', () => {
@@ -181,6 +189,72 @@ describe('useTenantBilling', () => {
     expect(result.current.providerName).toBe('billing provider');
     expect(accountCalls).toBe(0);
     expect(assignmentCalls).toBe(0);
+  });
+
+  it('skips billing reads and errors when the user lacks billing permission', async () => {
+    let statusCalls = 0;
+    let accountCalls = 0;
+    let assignmentCalls = 0;
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => {
+          statusCalls += 1;
+          throw new ConnectError('status denied', Code.PermissionDenied);
+        },
+        onBillingAccountsList: () => {
+          accountCalls += 1;
+          throw new ConnectError('accounts denied', Code.PermissionDenied);
+        },
+        onTenantBillingAssignmentsList: () => {
+          assignmentCalls += 1;
+          throw new ConnectError('assignments denied', Code.PermissionDenied);
+        },
+      },
+    );
+    const { result } = renderHook(() => useTenantBilling(), {
+      wrapper: wrapperFor(transport, 'tenant-user'),
+    });
+
+    await waitFor(() => expect(result.current.configured).toBe(false));
+
+    expect(result.current.providerState).toBe(BillingProviderState.NOT_CONFIGURED);
+    expect(result.current.providerStatusError).toBeNull();
+    expect(result.current.accountsError).toBeNull();
+    expect(result.current.assignmentsError).toBeNull();
+    expect(result.current.listError).toBeNull();
+    expect(result.current.accounts).toBeUndefined();
+    expect(result.current.assignments).toBeUndefined();
+    expect(statusCalls).toBe(0);
+    expect(accountCalls).toBe(0);
+    expect(assignmentCalls).toBe(0);
+  });
+
+  it('surfaces both list errors while preserving each query error', async () => {
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => ({
+          object: { state: BillingProviderState.AVAILABLE, providerKey: 'm360' },
+        }),
+        onBillingAccountsList: () => {
+          throw new ConnectError('accounts failed', Code.Unavailable);
+        },
+        onTenantBillingAssignmentsList: () => {
+          throw new ConnectError('assignments failed', Code.Unavailable);
+        },
+      },
+    );
+    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+
+    await waitFor(() =>
+      expect(result.current.listError).toMatchObject({
+        message: 'accounts failed; assignments failed',
+      }),
+    );
+
+    expect(result.current.accountsError).toMatchObject({ rawMessage: 'accounts failed' });
+    expect(result.current.assignmentsError).toMatchObject({ rawMessage: 'assignments failed' });
   });
 
   it('flags an unreachable provider while still treating billing as configured', async () => {

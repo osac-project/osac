@@ -62,7 +62,7 @@ const TenantTable = ({ tenants, billing }: TenantTableProps) => {
                 <StackItem>
                   <TenantStatusLabel tenant={tenant} />
                 </StackItem>
-                {showsTenantBillingSetupLink(tenant.id, billing) ? (
+                {showsTenantBillingSetupLink(tenant.id, billing, t) ? (
                   <StackItem>
                     <TenantBillingSetupLink tenant={tenant} />
                   </StackItem>

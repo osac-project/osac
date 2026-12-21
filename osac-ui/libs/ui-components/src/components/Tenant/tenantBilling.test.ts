@@ -15,6 +15,7 @@ import {
   tenantBillingFieldLabel,
   tenantBillingState,
   tenantBillingStateLabel,
+  tenantBillingStatusKind,
 } from './tenantBilling';
 
 const t = ((key: string, options?: Record<string, string>) =>
@@ -83,7 +84,7 @@ describe('tenantBillingState', () => {
   ];
 
   it('reports not linked when the tenant has no open assignment', () => {
-    expect(tenantBillingState('tenant-a', { accounts, assignments: [] })).toEqual({
+    expect(tenantBillingState('tenant-a', { accounts, assignments: [] }, t)).toEqual({
       kind: 'not-linked',
     });
   });
@@ -93,7 +94,9 @@ describe('tenantBillingState', () => {
       assignment('a1', 'tenant-a', 'acct-inactive', TenantBillingAssignmentConnectionState.PENDING),
     ];
 
-    expect(tenantBillingState('tenant-a', { accounts, assignments })).toEqual({ kind: 'pending' });
+    expect(tenantBillingState('tenant-a', { accounts, assignments }, t)).toEqual({
+      kind: 'pending',
+    });
   });
 
   it('reports failed assignments as not linked', () => {
@@ -101,7 +104,9 @@ describe('tenantBillingState', () => {
       assignment('a1', 'tenant-a', 'acct-active', TenantBillingAssignmentConnectionState.FAILED),
     ];
 
-    expect(tenantBillingState('tenant-a', { accounts, assignments })).toEqual({ kind: 'failed' });
+    expect(tenantBillingState('tenant-a', { accounts, assignments }, t)).toEqual({
+      kind: 'failed',
+    });
   });
 
   it('reports a connected active account with its display name', () => {
@@ -156,7 +161,7 @@ describe('tenantBillingState', () => {
       kind: 'account-unknown',
       accountName: 'Unclassified account',
     });
-    expect(tenantBillingState('tenant-c', { accounts, assignments: missing })).toEqual({
+    expect(tenantBillingState('tenant-c', { accounts, assignments: missing }, t)).toEqual({
       kind: 'account-unknown',
     });
   });
@@ -180,6 +185,19 @@ describe('tenantBillingStateLabel', () => {
     expect(
       tenantBillingStateLabel({ kind: 'connected', accountName: 'Production account' }, 'M360', t),
     ).toBe('Linked M360 billing account: Production account');
+  });
+});
+
+describe('tenantBillingStatusKind', () => {
+  it.each([
+    ['connected', 'ready'],
+    ['pending', 'progressing'],
+    ['failed', 'failed'],
+    ['account-inactive', 'failed'],
+    ['account-unknown', 'unspecified'],
+    ['not-linked', 'unspecified'],
+  ] as const)('maps %s to the resource status %s', (state, expected) => {
+    expect(tenantBillingStatusKind(state)).toBe(expected);
   });
 });
 

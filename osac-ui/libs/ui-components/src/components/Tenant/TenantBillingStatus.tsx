@@ -1,12 +1,14 @@
-import { Icon } from '@patternfly/react-core';
-import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
-
 import type { Tenant } from '@osac/types/private';
 
-import { tenantBillingState, tenantBillingStateLabel } from './tenantBilling';
+import {
+  tenantBillingState,
+  tenantBillingStateLabel,
+  tenantBillingStatusKind,
+} from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
+import { ResourceStatusLabel } from '../Resource/ResourceStatusLabel';
 
 interface TenantBillingStatusProps {
   tenant: Tenant;
@@ -24,17 +26,7 @@ const TenantBillingStatus = ({ tenant, billing }: TenantBillingStatusProps) => {
   }
   const state = tenantBillingState(tenant.id, billing, t);
   const label = tenantBillingStateLabel(state, billing.providerName, t);
-  if (state.kind === 'connected') {
-    return <>{label}</>;
-  }
-  return (
-    <>
-      <Icon status="warning" size="sm">
-        <ExclamationTriangleIcon />
-      </Icon>{' '}
-      {label}
-    </>
-  );
+  return <ResourceStatusLabel status={tenantBillingStatusKind(state.kind)} text={label} />;
 };
 
 export default TenantBillingStatus;

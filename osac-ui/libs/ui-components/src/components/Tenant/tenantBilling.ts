@@ -13,6 +13,7 @@ import {
   billingAccountDisplayName,
   tenantBillingAssignmentStateLabel,
 } from '../Billing/billingAccount';
+import type { StatusKind } from '../Resource/ResourceStatusLabel';
 
 interface TenantBillingData {
   accounts?: BillingAccount[];
@@ -26,6 +27,21 @@ export type TenantBillingState =
   | { kind: 'account-inactive'; accountName?: string }
   | { kind: 'account-unknown'; accountName?: string }
   | { kind: 'connected'; accountName: string };
+
+export const tenantBillingStatusKind = (state: TenantBillingState['kind']): StatusKind => {
+  switch (state) {
+    case 'connected':
+      return 'ready';
+    case 'pending':
+      return 'progressing';
+    case 'failed':
+    case 'account-inactive':
+      return 'failed';
+    case 'not-linked':
+    case 'account-unknown':
+      return 'unspecified';
+  }
+};
 
 export const currentTenantAssignment = (
   tenantId: string,
@@ -47,7 +63,7 @@ export const showsFreeTextBillingId = (
 export const tenantBillingState = (
   tenantId: string,
   { accounts = [], assignments = [] }: TenantBillingData,
-  t?: TFunction,
+  t: TFunction,
 ): TenantBillingState => {
   const assignment = currentTenantAssignment(tenantId, assignments);
   if (!assignment) {
@@ -66,7 +82,7 @@ export const tenantBillingState = (
   const account = accounts.find(
     (candidate) => candidate.id === assignment.spec?.billingAccount?.id,
   );
-  const accountName = account && t ? billingAccountDisplayName(account, t) : '';
+  const accountName = account ? billingAccountDisplayName(account, t) : '';
   switch (account?.status?.state) {
     case BillingAccountState.ACTIVE:
       return { kind: 'connected', accountName };
@@ -107,11 +123,12 @@ export const showsTenantBillingSetupLink = (
     TenantBilling,
     'configured' | 'isLoading' | 'listError' | 'accounts' | 'assignments'
   >,
+  t: TFunction,
 ): boolean => {
   if (!billing.configured || billing.isLoading || billing.listError) {
     return false;
   }
-  const { kind } = tenantBillingState(tenantId, billing);
+  const { kind } = tenantBillingState(tenantId, billing, t);
   return kind === 'pending' || kind === 'account-inactive';
 };
 

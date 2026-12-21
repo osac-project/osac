@@ -99,6 +99,7 @@ describe('getTenantSetupSteps', () => {
     const steps = getTenantSetupSteps(
       makeTenant(),
       billing({ assignments: [assignment(TenantBillingAssignmentConnectionState.PENDING)] }),
+      t,
     );
 
     expect(steps[1]).toMatchObject({ type: 'billing-account', state: { kind: 'pending' } });
@@ -126,7 +127,7 @@ describe('getTenantSetupSteps', () => {
   });
 
   it('reports a tenant without a current assignment as not linked', () => {
-    const steps = getTenantSetupSteps(makeTenant(), billing());
+    const steps = getTenantSetupSteps(makeTenant(), billing(), t);
 
     expect(steps[1]).toMatchObject({ type: 'billing-account', state: { kind: 'not-linked' } });
   });
@@ -138,6 +139,7 @@ describe('getTenantSetupSteps', () => {
         configured: false,
         assignments: [assignment(TenantBillingAssignmentConnectionState.CONNECTED)],
       }),
+      t,
     );
 
     expect(steps.map(({ type }) => type)).toEqual(['tenant-created', 'identity-provider']);
@@ -146,7 +148,7 @@ describe('getTenantSetupSteps', () => {
   it.each([TenantState.PENDING, TenantState.FAILED])(
     'uses the tenant IDP state and name for %s',
     (state) => {
-      const steps = getTenantSetupSteps(makeTenant(state), billing({ configured: false }));
+      const steps = getTenantSetupSteps(makeTenant(state), billing({ configured: false }), t);
 
       expect(steps.at(-1)).toMatchObject({
         type: 'identity-provider',
@@ -160,7 +162,7 @@ describe('getTenantSetupSteps', () => {
 describe('getTenantSetupStatus', () => {
   const setupStatus = (state: TenantState, billingData: TenantSetupBilling) => {
     const tenant = makeTenant(state);
-    return getTenantSetupStatus(getTenantSetupSteps(tenant, billingData), billingData);
+    return getTenantSetupStatus(getTenantSetupSteps(tenant, billingData, t), billingData);
   };
 
   it('is ready when billing is disabled and identity provider sync is complete', () => {

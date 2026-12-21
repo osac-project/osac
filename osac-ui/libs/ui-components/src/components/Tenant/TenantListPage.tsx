@@ -74,6 +74,7 @@ const TenantListPage = () => {
     setupFilters,
     nameSearch: search.trim(),
     billing,
+    t,
   });
 
   const {

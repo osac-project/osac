@@ -263,13 +263,13 @@ describe('TenantListPage with billing configured', () => {
     ['unlinked-tenant', 'Billing not linked yet'],
     ['failed-tenant', 'Billing account not linked'],
     ['inactive-tenant', 'Billing account inactive'],
-  ])('adds a decorative warning icon before the %s billing state', async (tenantName, label) => {
+  ])('renders the %s billing state as a resource status label', async (tenantName, label) => {
     renderTenantList();
 
     await screen.findByText(CONNECTED_LABEL);
     const cell = billingCellFor(tenantName);
     expect(cell).toHaveTextContent(label);
-    expect(cell?.querySelector('.pf-m-warning svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(cell?.querySelector('.pf-v6-c-label')).toBeInTheDocument();
   });
 
   it('shows no warning icon for a connected tenant', async () => {

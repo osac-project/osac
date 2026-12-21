@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -35,6 +36,7 @@ const billingOff = makeTenantBilling({
 });
 
 const LIVE_TENANT_FILTER = 'this.metadata.deletion_timestamp == null';
+const t = ((key: string) => key) as TFunction;
 const live = (filter: string | undefined) =>
   filter ? `${LIVE_TENANT_FILTER} && ${filter}` : LIVE_TENANT_FILTER;
 
@@ -43,7 +45,7 @@ const filter = (
   setupFilters: Array<'ready' | 'needs-billing' | 'needs-identity-provider'> = [],
   nameSearch = '',
   billing = billingOff,
-) => buildTenantListFilter({ stateFilters, setupFilters, nameSearch, billing });
+) => buildTenantListFilter({ stateFilters, setupFilters, nameSearch, billing, t });
 
 describe('buildTenantListFilter', () => {
   it.each([

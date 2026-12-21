@@ -63,17 +63,19 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
     message: '',
   };
 
-  const severityOptions = useMemo(
-    () => [
-      { value: NotificationSeverity.INFO, label: t('Info') },
-      { value: NotificationSeverity.WARNING, label: t('Warning') },
-      { value: NotificationSeverity.CRITICAL, label: t('Critical') },
-    ],
-    [t],
-  );
+  const severityOptions = [
+    { value: NotificationSeverity.INFO, label: t('Info') },
+    { value: NotificationSeverity.WARNING, label: t('Warning') },
+    { value: NotificationSeverity.CRITICAL, label: t('Critical') },
+  ];
 
   return (
-    <Modal variant={ModalVariant.medium} isOpen onClose={onClose} aria-label={t('Send broadcast')}>
+    <Modal
+      variant={ModalVariant.medium}
+      isOpen
+      onClose={onClose}
+      aria-label={t('Send announcement')}
+    >
       <Formik<SendBroadcastValues>
         initialValues={initialValues}
         validationSchema={validationSchema}
@@ -92,7 +94,7 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
                 },
               },
             });
-            addToast({ title: t('Broadcast sent'), variant: 'success' });
+            addToast({ title: t('Announcement sent'), variant: 'success' });
             onClose();
           } catch {
             // The mutation error is rendered between the form and the footer.
@@ -101,7 +103,7 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
       >
         {({ isSubmitting, isValid, submitForm }) => (
           <>
-            <ModalHeader title={t('Send broadcast')} />
+            <ModalHeader title={t('Send announcement')} />
             <ModalBody>
               <Stack hasGutter>
                 <StackItem>
@@ -113,18 +115,12 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
                 </StackItem>
                 <StackItem>
                   <OsacForm>
-                    <TextField
-                      name="title"
-                      label={t('Title')}
-                      fieldId="broadcast-title"
-                      isRequired
-                    />
+                    <TextField name="title" label={t('Title')} fieldId="broadcast-title" />
                     <SelectField
                       name="severity"
                       label={t('Severity')}
                       fieldId="broadcast-severity"
                       options={severityOptions}
-                      isRequired
                     />
                     <TextAreaField
                       name="message"
@@ -137,7 +133,7 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
                 </StackItem>
                 {createNotification.error ? (
                   <StackItem>
-                    <Alert variant="danger" isInline title={t('Failed to send the broadcast')}>
+                    <Alert variant="danger" isInline title={t('Failed to send the announcement')}>
                       {getErrorMessage(createNotification.error)}
                     </Alert>
                   </StackItem>
@@ -151,7 +147,7 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
                 isDisabled={!isValid || isSubmitting}
                 isLoading={isSubmitting}
               >
-                {isPlatform ? t('Broadcast to all tenants') : t('Broadcast to this tenant')}
+                {isPlatform ? t('Announce to all tenants') : t('Announce to this tenant')}
               </Button>
               <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
                 {t('Cancel')}

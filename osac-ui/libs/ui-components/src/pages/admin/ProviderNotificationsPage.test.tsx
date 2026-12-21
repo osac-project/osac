@@ -34,7 +34,7 @@ describe('ProviderNotificationsPage', () => {
     expect(screen.getByTestId('inbox-table')).toBeInTheDocument();
     expect(screen.queryByTestId('broadcasts-panel')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'Broadcasts' }));
+    await user.click(screen.getByRole('tab', { name: 'Announcements' }));
 
     expect(screen.getByTestId('broadcasts-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();

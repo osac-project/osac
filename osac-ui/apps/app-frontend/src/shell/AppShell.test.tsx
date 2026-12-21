@@ -155,7 +155,7 @@ describe('AppShell', () => {
     renderAppShell('/admin/notifications');
 
     expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Broadcasts' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Announcements' })).toBeInTheDocument();
   });
 
   it.each(['tenant-admin', 'tenant-user'] as const)(

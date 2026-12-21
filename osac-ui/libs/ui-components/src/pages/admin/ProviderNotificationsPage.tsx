@@ -15,7 +15,7 @@ import InboxTable from '@osac/ui-components/components/Notification/InboxTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-type ProviderNotificationsTabId = 'inbox' | 'broadcasts';
+type ProviderNotificationsTabId = 'inbox' | 'announcements';
 
 const ProviderNotificationsPage = () => {
   const { t } = useTranslation();
@@ -24,7 +24,7 @@ const ProviderNotificationsPage = () => {
   return (
     <ListPage
       title={t('Notifications')}
-      description={t('Review platform notifications and send one-time broadcasts.')}
+      description={t('Review platform notifications and send announcements.')}
     >
       <Stack hasGutter>
         <StackItem>
@@ -43,9 +43,9 @@ const ProviderNotificationsPage = () => {
               title={<TabTitleText>{t('Inbox')}</TabTitleText>}
             />
             <Tab
-              eventKey="broadcasts"
+              eventKey="announcements"
               tabContentId="provider-notifications-tab-content"
-              title={<TabTitleText>{t('Broadcasts')}</TabTitleText>}
+              title={<TabTitleText>{t('Announcements')}</TabTitleText>}
             />
           </Tabs>
         </StackItem>
@@ -58,7 +58,7 @@ const ProviderNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {activeTab === 'broadcasts' ? (
+              {activeTab === 'announcements' ? (
                 <BroadcastsPanel scope={NotificationScope.PLATFORM} />
               ) : null}
             </TabContentBody>

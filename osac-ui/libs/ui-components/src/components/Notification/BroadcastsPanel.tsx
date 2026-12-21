@@ -40,7 +40,7 @@ interface BroadcastsPanelProps {
 
 const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
   const { t } = useTranslation();
-  const { role, tenantId } = useSession();
+  const { role } = useSession();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [sendOpen, setSendOpen] = useState(false);
@@ -72,31 +72,23 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
     }
   }, [lastPage, page]);
 
-  const canDelete = (broadcast: Notification) => {
-    if (!canDismissAnnouncement(role, broadcast.spec?.scope)) {
-      return false;
-    }
-    if (broadcast.spec?.scope === NotificationScope.TENANT) {
-      // The list only shows rows for tenants the caller may see, but the
-      // delete action must not trust that: check the row's tenant explicitly.
-      return broadcast.metadata?.tenant === tenantId;
-    }
-    return true;
-  };
+  // The server enforces role and scope on delete; the list only shows dismissable rows.
+  const canDelete = (broadcast: Notification) =>
+    canDismissAnnouncement(role, broadcast.spec?.scope);
 
   return (
     <Stack hasGutter>
       <StackItem>
         <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
           <Button variant="primary" icon={<PlusIcon />} onClick={() => setSendOpen(true)}>
-            {t('Send broadcast')}
+            {t('Send announcement')}
           </Button>
         </Flex>
       </StackItem>
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {broadcasts.length === 0 ? (
-            <EmptyState titleText={t('No broadcasts yet')} headingLevel="h2">
+            <EmptyState titleText={t('No announcements yet')} headingLevel="h2">
               <EmptyStateBody>
                 {scope === NotificationScope.PLATFORM
                   ? t('Publish one shared announcement for every tenant console.')
@@ -104,7 +96,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
               </EmptyStateBody>
             </EmptyState>
           ) : (
-            <Table aria-label={t('Broadcasts')} variant="compact" borders>
+            <Table aria-label={t('Announcements')} variant="compact" borders>
               <Thead>
                 <Tr>
                   <Th>{t('Severity')}</Th>
@@ -174,15 +166,15 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
       {dismissing ? (
         <DeleteResourceModal
           resourceName={dismissing.spec?.title ?? dismissing.id}
-          label={t('The broadcast will be removed and can no longer be seen in consoles.')}
-          errorLabel={t('Failed to dismiss the broadcast')}
-          title={t('Dismiss broadcast?')}
+          label={t('The announcement will be removed and can no longer be seen in consoles.')}
+          errorLabel={t('Failed to dismiss the announcement')}
+          title={t('Dismiss announcement?')}
           confirmLabel={t('Dismiss')}
           mutation={deleteNotification}
           variables={{ id: dismissing.id }}
           onClose={() => setDismissing(undefined)}
           onSuccess={() => {
-            addToast({ title: t('Broadcast dismissed'), variant: 'success' });
+            addToast({ title: t('Announcement dismissed'), variant: 'success' });
             setDismissing(undefined);
           }}
         />

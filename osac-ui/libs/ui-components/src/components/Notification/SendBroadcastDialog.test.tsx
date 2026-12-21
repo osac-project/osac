@@ -45,7 +45,7 @@ describe('SendBroadcastDialog', () => {
     renderDialog(NotificationScope.PLATFORM, (request) => requests.push(request));
 
     await fillBroadcast(user);
-    await user.click(screen.getByRole('button', { name: 'Broadcast to all tenants' }));
+    await user.click(screen.getByRole('button', { name: 'Announce to all tenants' }));
 
     await waitFor(() => expect(requests).toHaveLength(1));
     const object = requests[0].object;
@@ -61,7 +61,7 @@ describe('SendBroadcastDialog', () => {
     renderDialog(NotificationScope.TENANT, (request) => requests.push(request));
 
     await fillBroadcast(user);
-    await user.click(screen.getByRole('button', { name: 'Broadcast to this tenant' }));
+    await user.click(screen.getByRole('button', { name: 'Announce to this tenant' }));
 
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].object?.spec?.scope).toBe(NotificationScope.TENANT);
@@ -71,7 +71,7 @@ describe('SendBroadcastDialog', () => {
     const user = userEvent.setup();
     renderDialog(NotificationScope.PLATFORM);
 
-    await user.click(screen.getByRole('button', { name: 'Broadcast to all tenants' }));
+    await user.click(screen.getByRole('button', { name: 'Announce to all tenants' }));
 
     expect(await screen.findByText('Title is required')).toBeInTheDocument();
     expect(screen.queryByText('Message is required')).not.toBeInTheDocument();
@@ -86,10 +86,10 @@ describe('SendBroadcastDialog', () => {
     );
 
     await fillBroadcast(user);
-    await user.click(screen.getByRole('button', { name: 'Broadcast to all tenants' }));
+    await user.click(screen.getByRole('button', { name: 'Announce to all tenants' }));
 
-    expect(await screen.findByText('Failed to send the broadcast')).toBeInTheDocument();
+    expect(await screen.findByText('Failed to send the announcement')).toBeInTheDocument();
     expect(screen.getByText('broadcast denied')).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Send broadcast' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Send announcement' })).toBeInTheDocument();
   });
 });

@@ -18,7 +18,7 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-var _ = Describe("Shared networking capability rejection", func() {
+var _ = Describe("Shared networking capability rejection", Label("caas-it"), func() {
 	It("rejects FabricDomain create when east-west Ethernet is unsupported", func(ctx SpecContext) {
 		environment := fixtures.OpenKubernetes()
 		pods, err := awx.ObserveJobPods(ctx, environment)
@@ -29,11 +29,11 @@ var _ = Describe("Shared networking capability rejection", func() {
 		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.ExpectSupportedConsumerProfile(class, executions)
 
-		if !executions.NetworkingEnabled || executions.ExpectedFabric != "agentless_net" {
+		if !executions.NetworkingEnabled || class.Spec.FabricManager != "agentless_net" {
 			Skip("FabricDomain rejection is specific to the AgentlessNet configuration")
 		}
 
-		Expect(executions.ExpectedFabric).To(Equal("agentless_net"),
+		Expect(class.Spec.FabricManager).To(Equal("agentless_net"),
 			"the rejection scenario is specific to AgentlessNet capability coverage")
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
@@ -66,26 +66,20 @@ var _ = Describe("Shared networking capability rejection", func() {
 		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn()).Create(ctx, request)
 		Expect(createErr).To(HaveOccurred())
 		Expect(status.Code(createErr)).To(Equal(codes.InvalidArgument))
-		Expect(fixtures.MatchRejection(
-			createErr.Error(),
-			"east_west",
-		)).To(Succeed())
+		Expect(status.Convert(createErr).Message()).To(ContainSubstring("east_west"))
 
 		_, tenantErr := publicv1.NewFabricDomainsClient(tool.ExternalView().UserConn()).Create(ctx, request)
 		Expect(tenantErr).To(HaveOccurred())
 		Expect(status.Code(tenantErr)).To(Equal(codes.PermissionDenied))
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"shared-capability-rejection",
-			[]string{"create_fabric_domain"},
-			map[string]any{
-				"fabric":               executions.ExpectedFabric,
-				"rejection":            status.Code(createErr).String(),
-				"tenant_authorization": status.Code(tenantErr).String(),
-				"virtual_network_id":   network.GetId(),
-			},
-			nil,
-		)
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":              fixtures.ConsumerProfileName(class, executions),
+			"scenario_id":          "shared-capability-rejection",
+			"entrypoints":          []string{"create_fabric_domain"},
+			"fabric":               class.Spec.FabricManager,
+			"rejection":            status.Code(createErr).String(),
+			"tenant_authorization": status.Code(tenantErr).String(),
+			"virtual_network_id":   network.GetId(),
+		})
 	}, SpecTimeout(20*time.Minute))
 })

@@ -17,7 +17,7 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-var _ = Describe("Shared networking resource lifecycle", func() {
+var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func() {
 	It("creates and deletes VirtualNetwork, Subnet and SecurityGroup through real AWX", func(ctx SpecContext) {
 		environment := fixtures.OpenKubernetes()
 		pods, err := awx.ObserveJobPods(ctx, environment)
@@ -35,7 +35,7 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.ExpectNetworkProviderCleanup(
-				cleanupCtx, environment, executions, providerResources, agentlessVLAN,
+				cleanupCtx, environment, executions, class, providerResources, agentlessVLAN,
 			)
 		})
 
@@ -92,29 +92,26 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 		providerResources = append(providerResources, hubGroup)
 
-		if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
+		if executions.NetworkingEnabled && class.Spec.FabricManager == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
-		if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
+		if executions.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
 			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"shared-resource-lifecycle",
-			[]string{
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":     fixtures.ConsumerProfileName(class, executions),
+			"scenario_id": "shared-resource-lifecycle",
+			"entrypoints": []string{
 				"create_virtual_network", "create_subnet", "create_security_group",
 				"delete_security_group", "delete_subnet", "delete_virtual_network",
 			},
-			map[string]any{
-				"virtual_network_id": network.GetId(),
-				"subnet_id":          subnet.GetId(),
-				"security_group_id":  group.GetId(),
-				"fabric":             executions.ExpectedFabric,
-			},
-			nil,
-		)
+			"virtual_network_id": network.GetId(),
+			"subnet_id":          subnet.GetId(),
+			"security_group_id":  group.GetId(),
+			"fabric":             class.Spec.FabricManager,
+		})
 
 		By("deleting resources in dependency order")
 

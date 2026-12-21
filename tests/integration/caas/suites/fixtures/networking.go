@@ -114,16 +114,6 @@ func ExpectNetworkClassReady(
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
 
-	if selected != nil {
-		if executions.NetworkingEnabled {
-			executions.ProfileName = consumerProfileName(selected)
-		} else {
-			executions.ProfileName = "networking-disabled"
-		}
-
-		executions.ExpectedFabric = selected.Spec.FabricManager
-	}
-
 	if executions.NetworkingEnabled && selected != nil {
 		expectResolvedNetworkManagers(selected)
 	}
@@ -133,8 +123,12 @@ func ExpectNetworkClassReady(
 	return selected
 }
 
-// consumerProfileName names the supported CI values configuration from its NetworkClass.
-func consumerProfileName(class *osacv1.NetworkClass) string {
+// ConsumerProfileName names the CI values configuration selected by a NetworkClass.
+func ConsumerProfileName(class *osacv1.NetworkClass, executions *awx.Installation) string {
+	if executions == nil || !executions.NetworkingEnabled {
+		return "networking-disabled"
+	}
+
 	switch {
 	case class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn":
 		return "netris"
@@ -173,7 +167,13 @@ func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.
 		class.Spec.FabricManager, class.Spec.K8sManager)
 }
 
-// SupportsVMaaSConsumer reports whether the manager pair and tenant storage mapping support VM creation.
+// SupportsVMaaSNetworkProfile reports whether this manager pair has VMaaS coverage.
+func SupportsVMaaSNetworkProfile(class *osacv1.NetworkClass, executions *awx.Installation) bool {
+	return executions != nil && executions.NetworkingEnabled && class != nil &&
+		class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn"
+}
+
+// SupportsVMaaSConsumer waits for the tenant StorageClass mapping after its tier has been created.
 func SupportsVMaaSConsumer(
 	ctx context.Context,
 	environment *harness.Environment,
@@ -183,8 +183,7 @@ func SupportsVMaaSConsumer(
 ) (bool, error) {
 	GinkgoHelper()
 
-	if executions == nil || !executions.NetworkingEnabled || class == nil ||
-		class.Spec.FabricManager != "netris" || class.Spec.K8sManager != "cudn_evpn" {
+	if !SupportsVMaaSNetworkProfile(class, executions) {
 		return false, nil
 	}
 
@@ -633,6 +632,7 @@ func ExpectNetworkProviderCleanup(
 	ctx SpecContext,
 	environment *harness.Environment,
 	executions *awx.Installation,
+	class *osacv1.NetworkClass,
 	resources []osacv1.NetworkResourceObject,
 	agentlessVLAN int,
 ) {
@@ -642,13 +642,18 @@ func ExpectNetworkProviderCleanup(
 		return
 	}
 
-	switch executions.ExpectedFabric {
+	if class == nil {
+		Fail("cannot verify provider cleanup without a NetworkClass")
+		return
+	}
+
+	switch class.Spec.FabricManager {
 	case "netris":
 		ExpectNetrisFixtureCleanup(ctx, environment, resources)
 	case "agentless_net":
 		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
 	default:
-		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", executions.ExpectedFabric))
+		Fail(fmt.Sprintf("cannot verify cleanup for unsupported fabric %q", class.Spec.FabricManager))
 	}
 }
 
@@ -1003,6 +1008,25 @@ func ExpectAgentlessFixtureState(
 	})
 
 	return subnetVLAN
+}
+
+// ExpectAgentlessAccessPortsVLAN waits until the selected fixture ports have the expected VLAN.
+func ExpectAgentlessAccessPortsVLAN(ctx context.Context, ports []string, vlan int) {
+	GinkgoHelper()
+	Expect(ports).NotTo(BeEmpty())
+
+	Eventually(func(g Gomega) {
+		var state struct {
+			Ports map[string][]int `json:"ports"`
+		}
+
+		g.Expect(json.Unmarshal(readAgentlessFixtureFile(ctx, "caas/switch.json"), &state)).To(Succeed())
+
+		for _, port := range ports {
+			g.Expect(state.Ports[port]).To(Equal([]int{vlan}),
+				"AgentlessNet port %s must be on VLAN %d", port, vlan)
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 }
 
 type agentlessProviderIDs struct {

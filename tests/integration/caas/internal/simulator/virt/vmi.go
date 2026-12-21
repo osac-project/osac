@@ -17,27 +17,22 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
-)
 
-const (
-	computeInstanceIDLabel = "osac.openshift.io/compute-instance-id"
-	computeInstanceUUID    = "osac.openshift.io/computeinstance-uuid"
-	subnetUUIDLabel        = "osac.openshift.io/subnet-uuid"
-	tenantInterface        = "tenant"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 )
 
 // VirtualMachineReconciler synthesizes Running VMI status for AWX-created VMs.
 type VirtualMachineReconciler struct {
 	Client    client.Client
 	APIReader client.Reader
-	Namespace string
 }
 
-// SetupWithManager watches VirtualMachine objects cluster-wide.
+// SetupWithManager watches VirtualMachines and their owned VMIs cluster-wide.
 func (r *VirtualMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("virt-virtualmachine").
 		For(&kubevirtv1.VirtualMachine{}).
+		Owns(&kubevirtv1.VirtualMachineInstance{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 2}).
 		Complete(r)
 }
@@ -69,70 +64,125 @@ func (r *VirtualMachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, r.updateVMReadiness(ctx, vm, corev1.ConditionFalse, "Halted")
 	}
 
-	address, err := r.overlayAddress(ctx, vm)
+	if runStrategy != kubevirtv1.RunStrategyAlways {
+		return ctrl.Result{}, fmt.Errorf(
+			"VirtualMachine %s uses unsupported run strategy %q", req.NamespacedName, runStrategy,
+		)
+	}
+
+	networkName, address, err := r.overlayNetwork(ctx, vm)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	if address == "" {
+	if networkName == "" || address == "" {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
-	if err := r.ensureVMI(ctx, vm, address); err != nil {
+	if err := r.ensureVMI(ctx, vm, networkName, address); err != nil {
 		return ctrl.Result{}, err
 	}
 
 	return ctrl.Result{}, r.updateVMReadiness(ctx, vm, corev1.ConditionTrue, "SimulatorReady")
 }
 
-func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubevirtv1.VirtualMachine) (string, error) {
-	instanceID := vm.GetLabels()[computeInstanceIDLabel]
-	if instanceID == "" {
-		return "", nil
+func (r *VirtualMachineReconciler) overlayNetwork(
+	ctx context.Context,
+	vm *kubevirtv1.VirtualMachine,
+) (string, string, error) {
+	if vm.Spec.Template == nil {
+		return "", "", fmt.Errorf("VirtualMachine %s has no instance template", client.ObjectKeyFromObject(vm))
 	}
 
-	var instances ComputeInstanceList
-
-	if err := r.APIReader.List(ctx, &instances, client.MatchingLabels{computeInstanceUUID: instanceID}); err != nil {
-		return "", err
+	networkName := tenantPodNetwork(&vm.Spec.Template.Spec)
+	if networkName == "" {
+		return "", "", nil
 	}
 
-	if len(instances.Items) != 1 {
-		return "", nil
+	cudn := &kube.CUDN{}
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: vm.Namespace}, cudn); err != nil {
+		if apierrors.IsNotFound(err) {
+			return networkName, "", nil
+		}
+
+		return "", "", err
 	}
 
-	attachments := instances.Items[0].Spec.NetworkAttachments
-	if len(attachments) == 0 || attachments[0].SubnetRef == "" {
-		return "", nil
+	if cudn.Spec.Network.Transport != "EVPN" || cudn.Spec.Network.Layer2 == nil {
+		return networkName, "", nil
 	}
 
-	var subnets SubnetList
-
-	if err := r.APIReader.List(ctx, &subnets, client.InNamespace(r.Namespace), client.MatchingLabels{
-		subnetUUIDLabel: attachments[0].SubnetRef,
-	}); err != nil {
-		return "", err
+	address, found, err := cudnIPv4Address(cudn)
+	if err != nil {
+		return "", "", err
 	}
 
-	if len(subnets.Items) != 1 {
-		return "", nil
+	if !found {
+		return networkName, "", nil
 	}
 
-	cidr := subnets.Items[0].Spec.IPv4CIDR
-	if subnets.Items[0].Status.IPAM != nil && len(subnets.Items[0].Status.IPAM.OverlayIPv4CIDRs) > 0 {
-		cidr = subnets.Items[0].Status.IPAM.OverlayIPv4CIDRs[0]
+	return networkName, address, nil
+}
+
+// cudnIPv4Address chooses an IPv4 address outside CUDN infrastructure and reserved ranges.
+func cudnIPv4Address(cudn *kube.CUDN) (string, bool, error) {
+	layer2 := cudn.Spec.Network.Layer2
+	if layer2 == nil {
+		return "", false, nil
 	}
 
-	if cidr == "" {
-		return "", nil
+	excluded := make([]string, 0,
+		len(layer2.DefaultGatewayIPs)+len(layer2.InfrastructureSubnets)+len(layer2.ReservedSubnets),
+	)
+	for _, address := range layer2.DefaultGatewayIPs {
+		excluded = append(excluded, address+"/32")
 	}
 
-	return overlayHostAddress(cidr)
+	excluded = append(excluded, layer2.InfrastructureSubnets...)
+	excluded = append(excluded, layer2.ReservedSubnets...)
+
+	for _, cidr := range layer2.Subnets {
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return "", false, fmt.Errorf("parse subnet %q from CUDN %s: %w", cidr, cudn.Name, err)
+		}
+
+		if !prefix.Addr().Is4() {
+			continue
+		}
+
+		address, err := overlayHostAddress(prefix.String(), excluded)
+		if err != nil {
+			return "", false, fmt.Errorf("select address from CUDN %s: %w", cudn.Name, err)
+		}
+
+		return address, true, nil
+	}
+
+	return "", false, nil
+}
+
+// tenantPodNetwork finds a VM native pod network with an attached binding interface.
+func tenantPodNetwork(spec *kubevirtv1.VirtualMachineInstanceSpec) string {
+	for _, iface := range spec.Domain.Devices.Interfaces {
+		if iface.Binding == nil {
+			continue
+		}
+
+		for _, network := range spec.Networks {
+			if network.Name == iface.Name && network.Pod != nil {
+				return network.Name
+			}
+		}
+	}
+
+	return ""
 }
 
 func (r *VirtualMachineReconciler) ensureVMI(
 	ctx context.Context,
 	vm *kubevirtv1.VirtualMachine,
+	networkName string,
 	address string,
 ) error {
 	key := client.ObjectKey{Namespace: vm.Namespace, Name: vm.Name}
@@ -145,6 +195,7 @@ func (r *VirtualMachineReconciler) ensureVMI(
 			Namespace: vm.Namespace,
 			Name:      vm.Name,
 			Labels:    vm.Labels,
+			Spec:      *vm.Spec.Template.Spec.DeepCopy(),
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: kubevirtv1.VirtualMachineGroupVersionKind.GroupVersion().String(),
 				Kind:       kubevirtv1.VirtualMachineGroupVersionKind.Kind,
@@ -168,20 +219,21 @@ func (r *VirtualMachineReconciler) ensureVMI(
 	}
 
 	next := vmi.DeepCopy()
+	next.Spec = *vm.Spec.Template.Spec.DeepCopy()
 	next.Status.Phase = kubevirtv1.Running
 	next.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{{
-		Name: tenantInterface,
+		Name: networkName,
 		IP:   address,
 		IPs:  []string{address},
 	}}
 
 	setVMIReadyCondition(&next.Status)
 
-	if equality.Semantic.DeepEqual(next.Status, vmi.Status) {
+	if equality.Semantic.DeepEqual(next.Spec, vmi.Spec) && equality.Semantic.DeepEqual(next.Status, vmi.Status) {
 		return nil
 	}
 
-	return r.Client.Status().Update(ctx, next)
+	return r.Client.Update(ctx, next)
 }
 
 // deleteOwnedVMI removes only the VMI synthesized for this VM, guarding against name reuse.
@@ -311,8 +363,8 @@ func hostAddress(cidr string, offset uint64) (string, error) {
 	return next.String(), nil
 }
 
-// overlayHostAddress keeps the preferred offset when it fits and falls back for small overlay ranges.
-func overlayHostAddress(cidr string) (string, error) {
+// overlayHostAddress selects a stable address outside CUDN infrastructure and reserved ranges.
+func overlayHostAddress(cidr string, excludedCIDRs []string) (string, error) {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return "", fmt.Errorf("parse overlay CIDR %q: %w", cidr, err)
@@ -323,18 +375,92 @@ func overlayHostAddress(cidr string) (string, error) {
 	}
 
 	prefix = prefix.Masked()
+	if prefix.Bits() > 29 {
+		return "", fmt.Errorf("overlay CIDR %q has no VM address range after network infrastructure", cidr)
+	}
 
-	address, preferredErr := hostAddress(prefix.String(), 10)
+	excluded := make([]netip.Prefix, 0, len(excludedCIDRs)+2)
+	for _, value := range excludedCIDRs {
+		reserved, err := netip.ParsePrefix(value)
+		if err != nil {
+			return "", fmt.Errorf("parse excluded CUDN range %q: %w", value, err)
+		}
+
+		if reserved.Addr().Is4() {
+			excluded = append(excluded, reserved.Masked())
+		}
+	}
+
+	base := prefix.Addr().As4()
+	baseValue := uint64(base[0])<<24 | uint64(base[1])<<16 | uint64(base[2])<<8 | uint64(base[3])
+
+	preferredAddress, preferredErr := hostAddress(prefix.String(), 10)
 	if preferredErr == nil {
-		return address, nil
+		preferred, _ := netip.ParseAddr(preferredAddress)
+		preferredValue := ipv4PrefixValue(netip.PrefixFrom(preferred, 32))
+		if !ipv4AddressExcluded(preferredValue, prefix, excluded) {
+			return preferredAddress, nil
+		}
 	}
 
-	offset := uint64(2)
-	if prefix.Bits() == 31 {
-		offset = 1
-	} else if prefix.Bits() == 32 {
-		return "", fmt.Errorf("overlay CIDR %q has no host address separate from its gateway", cidr)
+	last := ipv4PrefixLast(prefix)
+	for candidate := baseValue + 3; candidate < last; {
+		if end, blocked := excludedIPv4End(candidate, excluded); blocked {
+			candidate = end + 1
+			continue
+		}
+
+		return ipv4Address(candidate).String(), nil
 	}
 
-	return hostAddress(prefix.String(), offset)
+	return "", fmt.Errorf("overlay CIDR %q has no unreserved VM host address", cidr)
+}
+
+// ipv4Address converts the integer form of an IPv4 address to netip form.
+func ipv4Address(value uint64) netip.Addr {
+	return netip.AddrFrom4([4]byte{
+		byte((value >> 24) & 0xff),
+		byte((value >> 16) & 0xff),
+		byte((value >> 8) & 0xff),
+		byte(value & 0xff),
+	})
+}
+
+// ipv4PrefixLast returns the largest IPv4 address contained by prefix.
+func ipv4PrefixLast(prefix netip.Prefix) uint64 {
+	base := prefix.Addr().As4()
+	baseValue := uint64(base[0])<<24 | uint64(base[1])<<16 | uint64(base[2])<<8 | uint64(base[3])
+	hostBits := 32 - prefix.Bits()
+	return baseValue | (uint64(1)<<hostBits - 1)
+}
+
+// ipv4AddressExcluded reports whether value is a network edge or reserved address.
+func ipv4AddressExcluded(value uint64, network netip.Prefix, excluded []netip.Prefix) bool {
+	if value <= ipv4PrefixValue(network) || value >= ipv4PrefixLast(network) {
+		return true
+	}
+
+	_, blocked := excludedIPv4End(value, excluded)
+
+	return blocked
+}
+
+// ipv4PrefixValue returns the integer form of prefix's base address.
+func ipv4PrefixValue(prefix netip.Prefix) uint64 {
+	address := prefix.Addr().As4()
+	return uint64(address[0])<<24 | uint64(address[1])<<16 | uint64(address[2])<<8 | uint64(address[3])
+}
+
+// excludedIPv4End returns the end of the exclusion containing value, if any.
+func excludedIPv4End(value uint64, excluded []netip.Prefix) (uint64, bool) {
+	address := ipv4Address(value)
+	for _, prefix := range excluded {
+		if !prefix.Contains(address) {
+			continue
+		}
+
+		return ipv4PrefixLast(prefix), true
+	}
+
+	return 0, false
 }

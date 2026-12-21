@@ -8,6 +8,10 @@ global:
     agentlessNet:
       transitPoolCidr: 100.64.0.0/16
 
+operator:
+  controllers:
+    storage: false
+
 aap:
   instanceGroups:
     networkFulfillment:

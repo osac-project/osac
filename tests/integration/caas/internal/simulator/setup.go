@@ -115,7 +115,6 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 	vms := &virt.VirtualMachineReconciler{
 		Client:    mgr.GetClient(),
 		APIReader: reader,
-		Namespace: cfg.SettingsNamespace,
 	}
 	if err := vms.SetupWithManager(mgr); err != nil {
 		return err

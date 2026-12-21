@@ -133,6 +133,75 @@ func SeedNetrisAttachmentFixtures(
 	AddReportEntry("Netris BMaaS simulator hosts", fixture.hosts)
 }
 
+// ExpectNetrisAttachmentPortAttached checks the allocated port moved to the Subnet V-Net.
+func ExpectNetrisAttachmentPortAttached(
+	ctx SpecContext,
+	environment *harness.Environment,
+	subnet *osacv1.Subnet,
+	hostName string,
+) {
+	GinkgoHelper()
+	Expect(subnet).NotTo(BeNil())
+	Expect(hostName).NotTo(BeEmpty())
+
+	apiID := subnet.Labels[subnetUUIDLabel]
+	Expect(apiID).NotTo(BeEmpty(), "attached Subnet must expose its API ID")
+	wantedVNet := "osac-sn-" + apiID
+	expectNetrisAttachmentPortVNet(ctx, environment, hostName, wantedVNet)
+}
+
+// ExpectNetrisAttachmentPortReturned checks the allocated port returned to the BM provisioning V-Net.
+func ExpectNetrisAttachmentPortReturned(
+	ctx SpecContext,
+	environment *harness.Environment,
+	hostName string,
+) {
+	GinkgoHelper()
+	Expect(hostName).NotTo(BeEmpty())
+	expectNetrisAttachmentPortVNet(ctx, environment, hostName, "bm-provisioning")
+}
+
+// expectNetrisAttachmentPortVNet waits until a fixture port has one expected V-Net assignment.
+func expectNetrisAttachmentPortVNet(
+	ctx SpecContext,
+	environment *harness.Environment,
+	hostName string,
+	wantedVNet string,
+) {
+	GinkgoHelper()
+
+	portID := netrisAttachmentServerID(hostName) + 1_000_000_000
+
+	Eventually(func(g Gomega) {
+		state, err := readNetrisFixtureState(ctx, environment)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		if err != nil {
+			return
+		}
+
+		var vnets []struct {
+			Name  string `json:"name"`
+			Ports []struct {
+				ID int64 `json:"id"`
+			} `json:"ports"`
+		}
+
+		g.Expect(json.Unmarshal(state["vnets"], &vnets)).To(Succeed())
+
+		locations := make(map[int64][]string, 1)
+
+		for _, vnet := range vnets {
+			for _, port := range vnet.Ports {
+				locations[port.ID] = append(locations[port.ID], vnet.Name)
+			}
+		}
+
+		g.Expect(locations[portID]).To(Equal([]string{wantedVNet}),
+			"Netris port for host %s must be attached exactly once to V-Net %s", hostName, wantedVNet)
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
+}
+
 // newNetrisAttachmentFixture builds scoped fake server and lease identities from a ready Subnet.
 func newNetrisAttachmentFixture(
 	ctx SpecContext,

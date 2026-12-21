@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -28,6 +29,7 @@ var (
 	environment  *harness.Environment
 	tenantID     string
 	executions   *awx.Installation
+	networkClass *osacv1.NetworkClass
 	tool         *fulfillmentit.Tool
 	catalog      fixtures.StandaloneBMICatalog
 	defaultGroup fixtures.InventoryGroup
@@ -52,8 +54,8 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-	fixtures.ExpectSupportedConsumerProfile(class, executions)
+	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+	fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
 
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
@@ -68,7 +70,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 		ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID,
 	)
 
-	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
+	if executions.NetworkingEnabled && networkClass.Spec.FabricManager == "netris" {
 		By("ensuring Netris has the BM provisioning V-Net used during attachment teardown")
 		fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
 	}
@@ -149,8 +151,8 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(class, executions)
+		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
 
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}

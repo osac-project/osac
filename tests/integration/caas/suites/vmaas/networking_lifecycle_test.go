@@ -18,7 +18,7 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-var _ = Describe("VMaaS networking lifecycle", func() {
+var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 	It("creates NetworkAttachment before the VM and reaches NETWORK_READY when storage allows", func(ctx SpecContext) {
 		pods, err := awx.ObserveJobPods(ctx, environment)
 		Expect(err).NotTo(HaveOccurred())
@@ -117,6 +117,8 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		Expect(attachmentStatuses).To(HaveLen(1))
 		Expect(attachmentStatuses[0].GetSubnetRef()).To(Equal(subnet.GetId()))
 		Expect(attachmentStatuses[0].GetIpAddress()).To(Equal(internalIP))
+		fixtures.ExpectStartedJob(ctx, executions, hub, fixtures.ComputeInstanceCreatePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.ComputeInstanceCreatePlaybook, pods)
 
 		By("deleting the ComputeInstance and requiring NetworkAttachment teardown")
 		fixtures.DeleteComputeInstance(ctx, tool, instance.GetId())
@@ -129,21 +131,19 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			instance.GetId(),
 			attachment,
 		)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.ComputeInstanceDeletePlaybook, pods)
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"vmaas-lifecycle",
-			[]string{
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":     fixtures.ConsumerProfileName(networkClass, executions),
+			"scenario_id": "vmaas-lifecycle",
+			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",
 				"create_virtual_network", "create_subnet", "create_security_group",
 			},
-			map[string]any{
-				"compute_instance_id": instance.GetId(),
-				"network_attachment":  attachment.GetName(),
-				"internal_ip":         internalIP,
-				"fabric":              executions.ExpectedFabric,
-			},
-			nil,
-		)
+			"compute_instance_id": instance.GetId(),
+			"network_attachment":  attachment.GetName(),
+			"internal_ip":         internalIP,
+			"fabric":              networkClass.Spec.FabricManager,
+		})
 	}, SpecTimeout(40*time.Minute))
 })

@@ -13,7 +13,6 @@ import base64
 import json
 import os
 import re
-import secrets
 import socket
 import ssl
 import subprocess
@@ -492,7 +491,7 @@ class NetrisKindFixture:
             {
                 "NETRIS_CONTROLLER_URL": self.service_url,
                 "NETRIS_USERNAME": "osac",
-                "NETRIS_PASSWORD": secrets.token_urlsafe(32),
+                "NETRIS_PASSWORD": "fixture-netris-password",
                 "NETRIS_FAKE_ADMIN_URL": self.admin_url,
                 "NETRIS_FAKE_ADMIN_CA": self.tls_certificate,
                 "NETRIS_FAKE_NAME": self.name,

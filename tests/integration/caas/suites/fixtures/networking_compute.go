@@ -183,8 +183,8 @@ func ensureComputeStorageTier(ctx SpecContext, admin *grpc.ClientConn) string {
 				Object: privatev1.StorageBackend_builder{
 					Metadata: catalogMetadata("caas-it-compute-backend", "shared"),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider: "vast",
-						Endpoint: "https://storage.caas-it.invalid",
+						Provider:   "vast",
+						CspManaged: true,
 					}.Build(),
 				}.Build(),
 			}.Build(),

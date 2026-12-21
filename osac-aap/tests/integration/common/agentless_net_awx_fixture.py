@@ -147,6 +147,24 @@ def prepare_agentless_net_contract_state(
         )
 
 
+def upgrade_agentless_switch_state(switch_path: Path) -> None:
+    """Seed missing test-owned BMaaS ports with the provisioning VLAN."""
+    if switch_path.is_symlink() or not switch_path.is_file():
+        raise ValueError("switch state must be an existing regular file")
+    try:
+        state = json.loads(switch_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("switch state is invalid") from error
+    if not isinstance(state, dict) or not isinstance(state.get("ports"), dict):
+        raise ValueError("switch state must contain a ports mapping")
+
+    ports = state["ports"]
+    for number in range(4, 12):
+        ports.setdefault(f"swp{number}", [30])
+
+    switch_path.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def _record_owned_files(workspace: Path) -> None:
     files = {
         path.name for path in workspace.iterdir() if path.name != FIXTURE_MARKER
@@ -338,7 +356,24 @@ def _main() -> None:
     parser.add_argument("--tenant")
     parser.add_argument("--fixture-name")
     parser.add_argument("--cleanup-workspace", type=Path)
+    parser.add_argument("--upgrade-switch-state", type=Path)
     args = parser.parse_args()
+
+    if args.upgrade_switch_state is not None:
+        if any(
+            value is not None
+            for value in (
+                args.workspace,
+                args.job_workspace,
+                args.project_root_in_job,
+                args.tenant,
+                args.fixture_name,
+                args.cleanup_workspace,
+            )
+        ):
+            parser.error("--upgrade-switch-state cannot be combined with other options")
+        upgrade_agentless_switch_state(args.upgrade_switch_state)
+        return
 
     if args.cleanup_workspace is not None:
         if any(

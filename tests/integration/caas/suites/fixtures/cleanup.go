@@ -29,7 +29,11 @@ func CheckCleanEnvironment(
 	connection grpc.ClientConnInterface,
 	tenantID string,
 ) error {
-	return auditCleanEnvironment(ctx, environment, inventory, executions, connection, tenantID, checkApplicationInputsGone)
+	if err := checkApplicationInputsGone(ctx, environment, connection, tenantID); err != nil {
+		return err
+	}
+
+	return checkProviderResidue(ctx, environment, inventory, executions)
 }
 
 // CheckBareMetalCleanEnvironment checks BMI residue without calling CaaS-only APIs.
@@ -41,24 +45,19 @@ func CheckBareMetalCleanEnvironment(
 	connection grpc.ClientConnInterface,
 	tenantID string,
 ) error {
-	return auditCleanEnvironment(
-		ctx, environment, inventory, executions, connection, tenantID, checkBareMetalApplicationInputsGone,
-	)
+	if err := checkBareMetalApplicationInputsGone(ctx, environment, connection, tenantID); err != nil {
+		return err
+	}
+
+	return checkProviderResidue(ctx, environment, inventory, executions)
 }
 
-func auditCleanEnvironment(
+func checkProviderResidue(
 	ctx context.Context,
 	environment *harness.Environment,
 	inventory harness.Inventory,
 	executions *awx.Installation,
-	connection grpc.ClientConnInterface,
-	tenantID string,
-	checkInputs func(context.Context, *harness.Environment, grpc.ClientConnInterface, string) error,
 ) error {
-	if err := checkInputs(ctx, environment, connection, tenantID); err != nil {
-		return err
-	}
-
 	if err := checkAutomationIdle(ctx, executions, environment.Namespace); err != nil {
 		return err
 	}

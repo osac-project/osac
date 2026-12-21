@@ -25,10 +25,18 @@ import (
 )
 
 const (
-	bareMetalInstanceUUIDLabel = "osac.openshift.io/baremetalinstance-uuid"
-	standaloneBMICatalogName   = "caas-it-bmi-catalog"
-	standaloneBMIDiskImageName = "caas-it-worker-image"
-	bmHostTemplateID           = "osac.templates.bm_host_provisioning"
+	// BareMetalCreatePlaybook identifies the AWX playbook that provisions a BMI.
+	BareMetalCreatePlaybook = "osac-aap/playbook_osac_create_bare_metal_instance.yml"
+	// BareMetalDeletePlaybook identifies the AWX playbook that releases a BMI.
+	BareMetalDeletePlaybook = "osac-aap/playbook_osac_delete_bare_metal_instance.yml"
+	// ComputeInstanceCreatePlaybook identifies the AWX playbook that provisions a ComputeInstance.
+	ComputeInstanceCreatePlaybook = "osac-aap/playbook_osac_create_compute_instance.yml"
+	// ComputeInstanceDeletePlaybook identifies the AWX playbook that releases a ComputeInstance.
+	ComputeInstanceDeletePlaybook = "osac-aap/playbook_osac_delete_compute_instance.yml"
+	bareMetalInstanceUUIDLabel    = "osac.openshift.io/baremetalinstance-uuid"
+	standaloneBMICatalogName      = "caas-it-bmi-catalog"
+	standaloneBMIDiskImageName    = "caas-it-worker-image"
+	bmHostTemplateID              = "osac.templates.bm_host_provisioning"
 )
 
 // StandaloneBMICatalog holds reusable catalog identities for standalone BMI creates.
@@ -117,7 +125,6 @@ func CreateBareMetalInstance(
 	name string,
 	catalog StandaloneBMICatalog,
 	attachment *publicv1.BareMetalNetworkAttachment,
-	autoExternalIP bool,
 ) *publicv1.BareMetalInstance {
 	GinkgoHelper()
 
@@ -137,7 +144,7 @@ func CreateBareMetalInstance(
 			Inline: new("#cloud-config\n"),
 		}.Build(),
 		SshKey:                   publicv1.SecretReference_builder{Id: catalog.SSHKeyID}.Build(),
-		AutoExternalIpAttachment: &autoExternalIP,
+		AutoExternalIpAttachment: new(false),
 	}.Build()
 	if attachment != nil {
 		spec.SetNetworkAttachments([]*publicv1.BareMetalNetworkAttachment{attachment})
@@ -196,48 +203,27 @@ func WaitNetworkAttachmentForBMI(
 		attachment = found
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
-	if executions.NetworkingEnabled {
-		deferNetworkAttachmentReadinessReport(environment, attachment)
-		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
+	deferNetworkAttachmentReadinessReport(environment, attachment)
+	ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
 
-		Eventually(func(g Gomega) {
-			fresh := &osacv1.NetworkAttachment{}
-			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
+	Eventually(func(g Gomega) {
+		fresh := &osacv1.NetworkAttachment{}
+		g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
 
-			ready := metav1.Condition{}
+		ready := metav1.Condition{}
 
-			for _, condition := range fresh.Status.Conditions {
-				if condition.Type == "Ready" {
-					ready = condition
-				}
+		for _, condition := range fresh.Status.Conditions {
+			if condition.Type == "Ready" {
+				ready = condition
 			}
+		}
 
-			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue),
-				"NetworkAttachment Ready=%s: %s", ready.Reason, ready.Message)
-			g.Expect(fresh.Status.DHCPLease).NotTo(BeNil(), "physical NetworkAttachment must record a DHCP lease")
-			g.Expect(fresh.Status.DHCPLease.IPAddress).NotTo(BeEmpty())
-			attachment = fresh
-		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
-	} else {
-		Eventually(func(g Gomega) {
-			fresh := &osacv1.NetworkAttachment{}
-			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
-			g.Expect(fresh.Status.Jobs).To(BeEmpty(),
-				"networking-disabled must not launch NetworkAttachment manager jobs")
-
-			ready := false
-
-			for _, condition := range fresh.Status.Conditions {
-				if condition.Type == "Ready" && condition.Reason == "ProvisioningDisabled" {
-					ready = true
-				}
-			}
-
-			g.Expect(ready).To(BeTrue(), "networking-disabled NetworkAttachment must report ProvisioningDisabled")
-
-			attachment = fresh
-		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
-	}
+		g.Expect(ready.Status).To(Equal(metav1.ConditionTrue),
+			"NetworkAttachment Ready=%s: %s", ready.Reason, ready.Message)
+		g.Expect(fresh.Status.DHCPLease).NotTo(BeNil(), "physical NetworkAttachment must record a DHCP lease")
+		g.Expect(fresh.Status.DHCPLease.IPAddress).NotTo(BeEmpty())
+		attachment = fresh
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
 	return attachment
 }

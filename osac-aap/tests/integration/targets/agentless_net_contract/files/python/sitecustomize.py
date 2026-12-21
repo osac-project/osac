@@ -111,7 +111,7 @@ if os.environ.get("OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE") == "true":
                     retained = []
                     for line in contents.splitlines():
                         fields = line.split()
-                        if fields[1].lower() != mac_address and fields[2] != address:
+                        if fields[1].lower() != mac_address or fields[2] != address:
                             retained.append(line)
                     retained.append(b"0 " + mac_address + b" " + address + b" * *")
                     agentless_net_subnet._atomic_write(

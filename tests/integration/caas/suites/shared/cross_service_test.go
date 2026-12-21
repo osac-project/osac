@@ -19,7 +19,7 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-var _ = Describe("Cross-service networking isolation", func() {
+var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() {
 	It("runs concurrent BMI and ComputeInstance attachments on a shared Subnet", func(ctx SpecContext) {
 		environment := fixtures.OpenKubernetes()
 		pods, err := awx.ObserveJobPods(ctx, environment)
@@ -30,14 +30,21 @@ var _ = Describe("Cross-service networking isolation", func() {
 		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.ExpectSupportedConsumerProfile(class, executions)
 
+		if !fixtures.SupportsVMaaSNetworkProfile(class, executions) {
+			Skip("cross-service isolation requires the Netris cudn_evpn VMaaS profile")
+		}
+
 		tool := fixtures.OpenFulfillment(ctx, environment)
 		tenantID := fixtures.Tenant(ctx, tool)
+		computeCatalog := fixtures.EnsureStandaloneComputeCatalog(
+			ctx,
+			tool.InternalView().AdminConn(),
+			tool.ExternalView().UserConn(),
+			tenantID,
+		)
 		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class, executions)
 		Expect(supportErr).NotTo(HaveOccurred())
-
-		if !supported {
-			Skip("cross-service isolation requires Netris cudn_evpn and a tenant StorageClass mapping for the compute tier")
-		}
+		Expect(supported).To(BeTrue(), "the compute catalog must expose the tier's StorageClass before workload creation")
 
 		suffix := uuid.NewString()[:8]
 
@@ -55,7 +62,8 @@ var _ = Describe("Cross-service networking isolation", func() {
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
+		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -78,10 +86,47 @@ var _ = Describe("Cross-service networking isolation", func() {
 
 		owned := groups[0].Inventory
 
+		if class.Spec.FabricManager == "netris" {
+			fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
+			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
+		}
+
+		var bmiID, computeID string
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			Eventually(func() error {
+				if bmiID != "" {
+					_, getErr := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn()).Get(
+						cleanupCtx, publicv1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build(),
+					)
+					if getErr == nil {
+						return fmt.Errorf("BareMetalInstance %s still exists", bmiID)
+					}
+
+					if grpcstatus.Code(getErr) != codes.NotFound {
+						return fmt.Errorf("check BareMetalInstance %s deletion: %w", bmiID, getErr)
+					}
+				}
+
+				if computeID != "" {
+					_, getErr := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn()).Get(
+						cleanupCtx, publicv1.ComputeInstancesGetRequest_builder{Id: computeID}.Build(),
+					)
+					if getErr == nil {
+						return fmt.Errorf("ComputeInstance %s still exists", computeID)
+					}
+
+					if grpcstatus.Code(getErr) != codes.NotFound {
+						return fmt.Errorf("check ComputeInstance %s deletion: %w", computeID, getErr)
+					}
+				}
+
+				if err := fixtures.CheckInventoryReleased(cleanupCtx, environment, owned); err != nil {
+					return err
+				}
+
 				return owned.Delete(cleanupCtx, environment)
-			}).WithContext(cleanupCtx).WithTimeout(time.Minute).Should(Succeed())
+			}).WithContext(cleanupCtx).WithTimeout(4 * time.Minute).Should(Succeed())
 		})
 
 		bmiCatalog := fixtures.EnsureStandaloneBMICatalog(
@@ -90,12 +135,6 @@ var _ = Describe("Cross-service networking isolation", func() {
 			tool.ExternalView().UserConn(),
 			tenantID,
 			groups,
-		)
-		computeCatalog := fixtures.EnsureStandaloneComputeCatalog(
-			ctx,
-			tool.InternalView().AdminConn(),
-			tool.ExternalView().UserConn(),
-			tenantID,
 		)
 
 		By("creating BMI and ComputeInstance concurrently on the shared Subnet")
@@ -106,8 +145,8 @@ var _ = Describe("Cross-service networking isolation", func() {
 			fmt.Sprintf("cross-bmi-%s", suffix),
 			bmiCatalog,
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
-			false,
 		)
+		bmiID = bmi.GetId()
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.CleanupBareMetalInstance(cleanupCtx, environment, tool, bmi.GetId())
@@ -124,13 +163,18 @@ var _ = Describe("Cross-service networking isolation", func() {
 			fixtures.ComputeNetworkAttachment(subnet.GetId(), group.GetId()),
 			false,
 		)
+		computeID = compute.GetId()
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.CleanupComputeInstance(cleanupCtx, environment, tool, compute.GetId())
 		}, NodeTimeout(20*time.Minute))
 
-		_ = fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
-		_ = fixtures.WaitComputeInstanceProjected(ctx, environment, compute.GetId())
+		bmiHub := fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
+		computeHub := fixtures.WaitComputeInstanceProjected(ctx, environment, compute.GetId())
+		fixtures.ExpectStartedJob(ctx, executions, bmiHub, fixtures.BareMetalCreatePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, bmiHub, fixtures.BareMetalCreatePlaybook, pods)
+		fixtures.ExpectStartedJob(ctx, executions, computeHub, fixtures.ComputeInstanceCreatePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, computeHub, fixtures.ComputeInstanceCreatePlaybook, pods)
 
 		bmiAttachment := fixtures.WaitNetworkAttachmentForBMI(ctx, environment, executions, pods, bmi.GetId())
 
@@ -146,6 +190,12 @@ var _ = Describe("Cross-service networking isolation", func() {
 
 		Expect(bmiAttachment.Spec.Subnet).To(Equal(subnet.GetId()))
 		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachment.GetName()))
+		fixtures.WaitComputeInstanceNetworkReady(ctx, tool, compute.GetId())
+
+		bmiHostName := fixtures.WaitBareMetalInstanceHostName(ctx, environment, owned, string(bmiHub.GetUID()))
+		if class.Spec.FabricManager == "netris" {
+			fixtures.ExpectNetrisAttachmentPortAttached(ctx, environment, hubSubnet, bmiHostName)
+		}
 
 		By("rejecting parent Subnet delete while child attachments exist")
 
@@ -176,26 +226,29 @@ var _ = Describe("Cross-service networking isolation", func() {
 		fixtures.WaitComputeNetworkAttachmentTeardown(
 			ctx, environment, executions, pods, compute.GetId(), computeAttachment,
 		)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, bmiHub, fixtures.BareMetalDeletePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, computeHub, fixtures.ComputeInstanceDeletePlaybook, pods)
+
+		if class.Spec.FabricManager == "netris" {
+			fixtures.ExpectNetrisAttachmentPortReturned(ctx, environment, bmiHostName)
+		}
 
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, owned)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"cross-service-isolation",
-			[]string{
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":     fixtures.ConsumerProfileName(class, executions),
+			"scenario_id": "cross-service-isolation",
+			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",
 				"create_subnet", "create_security_group",
 			},
-			map[string]any{
-				"bare_metal_instance_id": bmi.GetId(),
-				"compute_instance_id":    compute.GetId(),
-				"subnet_id":              subnet.GetId(),
-				"bmi_attachment":         bmiAttachment.GetName(),
-				"compute_attachment":     computeAttachment.GetName(),
-			},
-			nil,
-		)
+			"bare_metal_instance_id": bmi.GetId(),
+			"compute_instance_id":    compute.GetId(),
+			"subnet_id":              subnet.GetId(),
+			"bmi_attachment":         bmiAttachment.GetName(),
+			"compute_attachment":     computeAttachment.GetName(),
+		})
 	}, SpecTimeout(45*time.Minute))
 })

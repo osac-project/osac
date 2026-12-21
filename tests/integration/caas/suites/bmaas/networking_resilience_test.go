@@ -17,13 +17,13 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
-var _ = Describe("Standalone BMaaS networking resilience", func() {
+var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), func() {
 	It("cancels networking by deleting the BMI after NetworkAttachment appears", func(ctx SpecContext) {
 		pods, err := awx.ObserveJobPods(ctx, environment)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		if !executions.NetworkingEnabled || executions.ExpectedFabric != "netris" {
+		if !executions.NetworkingEnabled || networkClass.Spec.FabricManager != "netris" {
 			Skip("delete-during-provision requires networking-enabled Netris configuration")
 		}
 
@@ -49,7 +49,7 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 		})
 
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
-		if executions.ExpectedFabric == "netris" {
+		if networkClass.Spec.FabricManager == "netris" {
 			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
 		}
 
@@ -74,7 +74,6 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			fmt.Sprintf("bmi-cancel-%s", suffix),
 			bmiCatalog,
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
-			false,
 		)
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
@@ -119,17 +118,14 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"bmaas-standalone-lifecycle",
-			[]string{"apply_network_attachment", "delete_network_attachment"},
-			map[string]any{
-				"bare_metal_instance_id": bmi.GetId(),
-				"path":                   "delete-during-provision",
-				"fabric":                 executions.ExpectedFabric,
-			},
-			nil,
-		)
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":                fixtures.ConsumerProfileName(networkClass, executions),
+			"scenario_id":            "bmaas-standalone-lifecycle",
+			"entrypoints":            []string{"apply_network_attachment", "delete_network_attachment"},
+			"bare_metal_instance_id": bmi.GetId(),
+			"path":                   "delete-during-provision",
+			"fabric":                 networkClass.Spec.FabricManager,
+		})
 	}, SpecTimeout(30*time.Minute))
 
 	It("records ProvisioningDisabled for BMI NetworkAttachment when networking is disabled", func(ctx SpecContext) {
@@ -186,7 +182,6 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			fmt.Sprintf("bmi-disabled-%s", suffix),
 			bmiCatalog,
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
-			false,
 		)
 
 		DeferCleanup(func(cleanupCtx SpecContext) {
@@ -234,16 +229,13 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
-		fixtures.CaptureScenarioEvidence(
-			executions.ProfileName,
-			"bmaas-networking-disabled",
-			[]string{},
-			map[string]any{
-				"bare_metal_instance_id": bmi.GetId(),
-				"subnet_id":              subnet.GetId(),
-				"provisioning_disabled":  true,
-			},
-			nil,
-		)
+		AddReportEntry("networking consumer evidence", map[string]any{
+			"profile":                fixtures.ConsumerProfileName(networkClass, executions),
+			"scenario_id":            "bmaas-networking-disabled",
+			"entrypoints":            []string{},
+			"bare_metal_instance_id": bmi.GetId(),
+			"subnet_id":              subnet.GetId(),
+			"provisioning_disabled":  true,
+		})
 	}, SpecTimeout(25*time.Minute))
 })

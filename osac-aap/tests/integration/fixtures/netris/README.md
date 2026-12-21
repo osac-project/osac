@@ -34,7 +34,7 @@ admin controls. It runs the supplied command with these environment variables:
 |---|---|
 | `NETRIS_CONTROLLER_URL` | HTTPS service DNS name reachable by AWX job pods |
 | `NETRIS_USERNAME` | Per-run test username (`osac`) |
-| `NETRIS_PASSWORD` | Random per-run test password |
+| `NETRIS_PASSWORD` | Fixed dummy password accepted by the fake |
 | `NETRIS_FAKE_ADMIN_URL` | Loopback URL for fixture state and fault controls |
 | `NETRIS_FAKE_ADMIN_CA` | Per-run certificate used to verify the fixture admin endpoint |
 | `NETRIS_FAKE_NAME` | Kubernetes resource name for this run |

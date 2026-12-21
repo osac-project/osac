@@ -45,8 +45,6 @@ type Installation struct {
 	EEImage           string            `json:"eeImage"`
 	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
 	NetworkingEnabled bool              `json:"-"`
-	ProfileName       string            `json:"profileName"`
-	ExpectedFabric    string            `json:"expectedFabricManager"`
 
 	projectID              int
 	executionEnvironmentID int
@@ -144,6 +142,7 @@ func checkConfiguration(
 func (selected *Installation) checkInstanceGroups(ctx context.Context) error {
 	requiredGroups := []string{
 		"osac-bare-metal-fulfillment-ig",
+		"osac-compute-instance-operations-ig",
 		"osac-cluster-fulfillment-ig",
 		"osac-networking-operations-ig",
 	}
@@ -358,6 +357,9 @@ func (selected *Installation) executionGroupID(playbook string) (int, error) {
 	case "osac-aap/playbook_osac_create_bare_metal_instance.yml",
 		"osac-aap/playbook_osac_delete_bare_metal_instance.yml":
 		name = "osac-bare-metal-fulfillment-ig"
+	case "osac-aap/playbook_osac_create_compute_instance.yml",
+		"osac-aap/playbook_osac_delete_compute_instance.yml":
+		name = "osac-compute-instance-operations-ig"
 	case "osac-aap/playbook_osac_create_hosted_cluster.yml",
 		"osac-aap/playbook_osac_delete_hosted_cluster.yml":
 		name = "osac-cluster-fulfillment-ig"

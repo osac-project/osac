@@ -11,11 +11,13 @@
       {{ [
            'osac-aap/playbook_osac_create_bare_metal_instance.yml',
            'osac-aap/playbook_osac_delete_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_create_compute_instance.yml',
+           'osac-aap/playbook_osac_delete_compute_instance.yml',
            'osac-aap/playbook_osac_create_hosted_cluster.yml',
            'osac-aap/playbook_osac_delete_hosted_cluster.yml'
          ] + (['osac-aap/playbook_osac_network_task.yml'] if networking_enabled | bool else []) }}
     selected_groups: >-
-      {{ ['bare-metal-fulfillment', 'cluster-fulfillment']
+      {{ ['bare-metal-fulfillment', 'compute-instance-operations', 'cluster-fulfillment']
          + (['networking-operations'] if networking_enabled | bool else []) }}
     selected_inventory_names: "{{ selected_groups | map('regex_replace', '^', aap_prefix + '-') | list }}"
     selected_group_names: "{{ selected_inventory_names | map('regex_replace', '$', '-ig') | list }}"
@@ -166,6 +168,8 @@
       vars:
         caas_group_limits:
           - name: "{{ aap_prefix }}-bare-metal-fulfillment-ig"
+            max_concurrent_jobs: 4
+          - name: "{{ aap_prefix }}-compute-instance-operations-ig"
             max_concurrent_jobs: 4
           - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
             max_concurrent_jobs: 2

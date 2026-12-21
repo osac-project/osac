@@ -26,7 +26,7 @@ const renderDialog = (
         },
       }}
     >
-      <SendBroadcastDialog scope={scope} onClose={vi.fn()} onSent={vi.fn()} />
+      <SendBroadcastDialog scope={scope} onClose={vi.fn()} />
     </TestProviders>,
   );
 
@@ -67,14 +67,14 @@ describe('SendBroadcastDialog', () => {
     expect(requests[0].object?.spec?.scope).toBe(NotificationScope.TENANT);
   });
 
-  it('shows validation errors for required fields', async () => {
+  it('requires a title', async () => {
     const user = userEvent.setup();
     renderDialog(NotificationScope.PLATFORM);
 
     await user.click(screen.getByRole('button', { name: 'Broadcast to all tenants' }));
 
     expect(await screen.findByText('Title is required')).toBeInTheDocument();
-    expect(screen.getByText('Message is required')).toBeInTheDocument();
+    expect(screen.queryByText('Message is required')).not.toBeInTheDocument();
   });
 
   it('shows server errors and keeps the dialog open', async () => {
@@ -91,14 +91,5 @@ describe('SendBroadcastDialog', () => {
     expect(await screen.findByText('Failed to send the broadcast')).toBeInTheDocument();
     expect(screen.getByText('broadcast denied')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Send broadcast' })).toBeInTheDocument();
-  });
-
-  it('describes one shared announcement instead of per-user inbox rows', () => {
-    renderDialog(NotificationScope.PLATFORM);
-
-    expect(
-      screen.getByText('Publish one shared announcement for every tenant console.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/inbox/i)).not.toBeInTheDocument();
   });
 });

@@ -16,11 +16,11 @@ import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-
 import {
   ANNOUNCEMENT_LIST_FILTER,
   NEWEST_FIRST_ORDER,
+  canDismissAnnouncement,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
-import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceActionsMenu, {
   type ResourceAction,
@@ -29,7 +29,6 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { canDismissAnnouncement } from './NotificationDetailModal';
 import SendBroadcastDialog from './SendBroadcastDialog';
 import SeverityLabel from './SeverityLabel';
 
@@ -51,9 +50,8 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
     scope === NotificationScope.PLATFORM
       ? ANNOUNCEMENT_LIST_FILTER
       : notificationsListFilter({
-          kind: NotificationKind.ANNOUNCEMENT,
+          kinds: [NotificationKind.ANNOUNCEMENT],
           scope: NotificationScope.TENANT,
-          tenant: tenantId,
         });
   const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
     filter,
@@ -75,13 +73,15 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
   }, [lastPage, page]);
 
   const canDelete = (broadcast: Notification) => {
-    const broadcastScope = broadcast.spec?.scope;
-    if (scope === NotificationScope.PLATFORM) {
-      return broadcastScope === NotificationScope.PLATFORM && role === 'admin';
+    if (!canDismissAnnouncement(role, broadcast.spec?.scope)) {
+      return false;
     }
-    return (
-      broadcastScope === NotificationScope.TENANT && canDismissAnnouncement(role, broadcastScope)
-    );
+    if (broadcast.spec?.scope === NotificationScope.TENANT) {
+      // The list only shows rows for tenants the caller may see, but the
+      // delete action must not trust that: check the row's tenant explicitly.
+      return broadcast.metadata?.tenant === tenantId;
+    }
+    return true;
   };
 
   return (
@@ -110,7 +110,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                   <Th>{t('Severity')}</Th>
                   <Th>{t('Title')}</Th>
                   <Th>{t('Message')}</Th>
-                  <Th>{t('Tenant')}</Th>
+                  {scope === NotificationScope.PLATFORM ? <Th>{t('Tenant')}</Th> : null}
                   <Th>{t('Created')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -133,17 +133,15 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                       <Td dataLabel={t('Severity')}>
                         <SeverityLabel severity={broadcast.spec?.severity} />
                       </Td>
-                      <Td dataLabel={t('Title')} modifier="truncate">
-                        <TruncatedText content={title} maxCharsDisplayed={48} />
-                      </Td>
-                      <Td dataLabel={t('Message')} modifier="truncate">
-                        <TruncatedText content={description} maxCharsDisplayed={64} />
-                      </Td>
-                      <Td dataLabel={t('Tenant')}>
-                        {broadcast.spec?.scope === NotificationScope.PLATFORM
-                          ? t('All tenants')
-                          : (broadcast.metadata?.tenant ?? '—')}
-                      </Td>
+                      <Td dataLabel={t('Title')}>{title}</Td>
+                      <Td dataLabel={t('Message')}>{description}</Td>
+                      {scope === NotificationScope.PLATFORM ? (
+                        <Td dataLabel={t('Tenant')}>
+                          {broadcast.spec?.scope === NotificationScope.PLATFORM
+                            ? t('All tenants')
+                            : (broadcast.metadata?.tenant ?? '—')}
+                        </Td>
+                      ) : null}
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={broadcast.metadata?.creationTimestamp} />
                       </Td>
@@ -172,13 +170,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
           />
         </StackItem>
       ) : null}
-      {sendOpen ? (
-        <SendBroadcastDialog
-          scope={scope}
-          onClose={() => setSendOpen(false)}
-          onSent={() => setSendOpen(false)}
-        />
-      ) : null}
+      {sendOpen ? <SendBroadcastDialog scope={scope} onClose={() => setSendOpen(false)} /> : null}
       {dismissing ? (
         <DeleteResourceModal
           resourceName={dismissing.spec?.title ?? dismissing.id}

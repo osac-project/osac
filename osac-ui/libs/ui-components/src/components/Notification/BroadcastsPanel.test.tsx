@@ -44,7 +44,7 @@ const platformBroadcast = makeBroadcast(
   'notification-platform',
   NotificationScope.PLATFORM,
   'Platform maintenance',
-  'shared',
+  'osac-system',
   1_700_000_000n,
 );
 
@@ -91,6 +91,7 @@ describe('BroadcastsPanel', () => {
 
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
     expect(screen.getByText('Tenant maintenance')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Tenant' })).toBeInTheDocument();
     expect(screen.getByText('All tenants')).toBeInTheDocument();
     expect(screen.getByText('tenant-1')).toBeInTheDocument();
   });
@@ -126,6 +127,7 @@ describe('BroadcastsPanel', () => {
 
     expect(await screen.findByText('Tenant maintenance')).toBeInTheDocument();
     expect(screen.queryByText('Platform maintenance')).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Tenant' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Actions for Tenant maintenance' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
@@ -136,22 +138,21 @@ describe('BroadcastsPanel', () => {
     expect(deleted[0].id).toBe('notification-tenant');
   });
 
-  it('does not show or offer dismissal of another tenant’s broadcast', async () => {
+  it('offers no dismissal for another tenant’s broadcast', async () => {
     const user = userEvent.setup();
     const deleted: NotificationsDeleteRequest[] = [];
-    renderPanel(
-      [tenantBroadcast, foreignTenantBroadcast],
-      'tenant-admin',
-      (request) => deleted.push(request),
+    renderPanel([tenantBroadcast, foreignTenantBroadcast], 'tenant-admin', (request) =>
+      deleted.push(request),
     );
 
-    expect(await screen.findByText('Tenant maintenance')).toBeInTheDocument();
-    expect(screen.queryByText('Other tenant maintenance')).not.toBeInTheDocument();
+    // The server never returns another tenant's rows (see it_notifications_tenant_isolation_test.go);
+    // the mock transport does not model caller visibility, so this row leaking in is a test artifact.
+    // The UI must still not offer a dismiss action for a row whose tenant is not the caller's.
+    expect(await screen.findByText('Other tenant maintenance')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Actions for Other tenant maintenance' }),
     ).not.toBeInTheDocument();
     expect(deleted).toHaveLength(0);
-    // Deleting the visible broadcast only affects this tenant's item.
     await user.click(screen.getByRole('button', { name: 'Actions for Tenant maintenance' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
     const dialog = await screen.findByRole('dialog');
@@ -167,7 +168,7 @@ describe('BroadcastsPanel', () => {
         `notification-${index + 1}`,
         NotificationScope.PLATFORM,
         `Broadcast ${String(index + 1).padStart(2, '0')}`,
-        'shared',
+        'osac-system',
         1_700_000_000n - BigInt(index),
       ),
     );

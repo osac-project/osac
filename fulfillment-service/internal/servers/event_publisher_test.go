@@ -1705,7 +1705,15 @@ var _ = Describe("Event publisher", Ordered, func() {
 			))
 
 			cancel, done := startPublisher(pub)
-			defer stopPublisher(cancel, done)
+			publisherStopped := false
+			stopPublisherOnce := func() {
+				if publisherStopped {
+					return
+				}
+				publisherStopped = true
+				stopPublisher(cancel, done)
+			}
+			DeferCleanup(stopPublisherOnce)
 			events := collectKafkaEvents(client, topic, 1)
 			Eventually(countChanges).WithTimeout(5 * time.Second).Should(BeZero())
 
@@ -1715,6 +1723,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetActor().GetServiceAccount().GetTenant()).To(Equal(debugActorTenant))
 			Expect(metricValue(registry, "event_publish_errors_total")).To(Equal(float64(2)))
 
+			stopPublisherOnce()
 			logOutput := logs.String()
 			Expect(logOutput).To(ContainSubstring("invalid actor reference"))
 			Expect(logOutput).ToNot(ContainSubstring(rawActorFieldMarker))
@@ -1794,7 +1803,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 				}
 				rollbackErr := errors.New("rollback incomplete test transaction")
 				rollbackTx.ReportError(&rollbackErr)
-				_ = rollbackTx.End(drainCtx)
+				Expect(rollbackTx.End(drainCtx)).To(Succeed())
 			})
 			rollbackMarker := errors.New("test rollback")
 			rollbackTx.ReportError(&rollbackMarker)
@@ -1828,7 +1837,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 				}
 				rollbackErr := errors.New("incomplete DAO actor test transaction")
 				tx.ReportError(&rollbackErr)
-				_ = tx.End(drainCtx)
+				Expect(tx.End(drainCtx)).To(Succeed())
 			})
 			txCtx := database.TxIntoContext(drainCtx, tx)
 			userCtx := requestContext(txCtx, actorUserLogin, "jwt")

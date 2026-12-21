@@ -21,7 +21,7 @@ type TenantSetupBilling = Pick<
 type TenantCreationTimestamp = NonNullable<Tenant['metadata']>['creationTimestamp'];
 type TenantSetupBillingState = TenantBillingState | { kind: 'loading' } | { kind: 'error' };
 
-type TenantSetupStep =
+export type TenantSetupStep =
   | { type: 'tenant-created'; timestamp?: TenantCreationTimestamp }
   | {
       type: 'billing-account';
@@ -32,13 +32,6 @@ type TenantSetupStep =
       state?: TenantState;
       tenantName?: string;
     };
-
-export type TenantSetupStatus =
-  | 'ready'
-  | 'needs-billing'
-  | 'needs-identity-provider'
-  | 'loading'
-  | 'unavailable';
 
 export const getTenantSetupSteps = (
   tenant: Tenant,
@@ -86,42 +79,4 @@ export const getTenantSetupSteps = (
   });
 
   return steps;
-};
-
-export const getTenantSetupStatus = (
-  steps: TenantSetupStep[],
-  billing: TenantSetupBilling,
-): TenantSetupStatus => {
-  const identityProvider = steps.find((step) => step.type === 'identity-provider');
-  if (identityProvider?.state !== TenantState.SYNCED) {
-    return 'needs-identity-provider';
-  }
-
-  if (billing.providerStatusIsLoading || billing.isLoading) {
-    return 'loading';
-  }
-
-  if (
-    billing.providerStatusError ||
-    (billing.providerState !== BillingProviderState.AVAILABLE &&
-      billing.providerState !== BillingProviderState.UNAVAILABLE &&
-      billing.providerState !== BillingProviderState.NOT_CONFIGURED)
-  ) {
-    return 'unavailable';
-  }
-
-  const billingAccount = steps.find((step) => step.type === 'billing-account');
-  if (!billingAccount) {
-    return 'ready';
-  }
-
-  if (billingAccount.state.kind === 'loading') {
-    return 'loading';
-  }
-
-  if (billingAccount.state.kind === 'error') {
-    return 'unavailable';
-  }
-
-  return billingAccount.state.kind === 'connected' ? 'ready' : 'needs-billing';
 };

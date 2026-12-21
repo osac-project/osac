@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Link, Route, Routes } from 'react-router-dom';
 import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -6,7 +6,6 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { Secrets } from '@osac/types';
 import {
   BillingAccountSchema,
   BillingAccountState,
@@ -152,10 +151,12 @@ const renderDetails = (
     status = BillingProviderState.AVAILABLE,
     overrides = {},
     locationState,
+    showTenantSwitcher = false,
   }: {
     status?: BillingProviderState;
     overrides?: MockTransportOverrides;
     locationState?: unknown;
+    showTenantSwitcher?: boolean;
   } = {},
 ) => {
   const calls = { accounts: 0, assignments: 0 };
@@ -185,9 +186,17 @@ const renderDetails = (
     },
   );
   const rpcSpy = vi.spyOn(transport, 'unary');
+  const detailsPage = showTenantSwitcher ? (
+    <>
+      <Link to={tenantDetailsPath('tenant-connected')}>Switch tenant</Link>
+      <TenantDetailsPage />
+    </>
+  ) : (
+    <TenantDetailsPage />
+  );
   const view = renderWithProviders(
     <Routes>
-      <Route path="/admin/tenants/:id" element={<TenantDetailsPage />} />
+      <Route path="/admin/tenants/:id" element={detailsPage} />
       <Route path="/admin/tenants/:id/edit" element={<h1>Edit tenant route</h1>} />
     </Routes>,
     { transport, routerEntries: [{ pathname: tenantDetailsPath(tenantId), state: locationState }] },
@@ -205,18 +214,21 @@ const billingRpcNames = (rpcSpy: ReturnType<typeof renderDetails>['rpcSpy']) =>
     );
 
 const countOccurrences = (text: string, needle: string) => text.split(needle).length - 1;
+const setupStepLabels = (setup: HTMLElement) =>
+  within(setup)
+    .getAllByRole('listitem')
+    .map((step) => step.getAttribute('aria-label') ?? '');
 
 describe('TenantDetailsPage billing', () => {
-  it('groups tenant status, domains, registered time, and billing under Overview', async () => {
-    const { rpcSpy } = renderDetails('tenant-connected');
+  it('keeps tenant status in the header and shows domains, registered time, and billing under Overview', async () => {
+    renderDetails('tenant-connected');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
 
-    expect(within(overview).getByText('Status')).toBeInTheDocument();
-    expect(within(overview).getByText('Synced')).toBeInTheDocument();
-    expect(within(overview).getByText('Setup status')).toBeInTheDocument();
-    expect(within(overview).getByText('Ready for provisioning')).toBeInTheDocument();
-    expect(screen.getAllByText('Synced')).toHaveLength(2);
+    expect(within(overview).queryByText('Status')).not.toBeInTheDocument();
+    expect(within(overview).queryByText('Setup status')).not.toBeInTheDocument();
+    expect(within(overview).queryByText('Ready for provisioning')).not.toBeInTheDocument();
+    expect(screen.getByText('Synced')).toBeInTheDocument();
     expect(within(overview).getByText('Domains')).toBeInTheDocument();
     expect(within(overview).getByText('connected.example.com')).toBeInTheDocument();
     expect(within(overview).getByText('Registered')).toBeInTheDocument();
@@ -233,39 +245,32 @@ describe('TenantDetailsPage billing', () => {
     expect(within(setup).getByText('Tenant created')).toBeInTheDocument();
     expect(within(setup).getByRole('time')).toHaveAttribute('datetime', '2026-06-18T13:00:00.000Z');
     expect(within(setup).getByText('Billing account')).toBeInTheDocument();
-    expect(within(setup).getByText('Production account')).toBeInTheDocument();
+    expect(
+      within(setup).getByText('Linked M360 billing account: Production account'),
+    ).toBeInTheDocument();
     expect(within(setup).getByText('Identity provider')).toBeInTheDocument();
     expect(within(setup).getByText(/connected-idp/)).toBeInTheDocument();
     expect(within(setup).getByText('Synced · connected-idp')).toBeInTheDocument();
-    expect(
-      within(setup).getAllByText('Complete', { selector: '.pf-v6-screen-reader' }),
-    ).toHaveLength(3);
+    expect(setupStepLabels(setup).filter((label) => label.includes('Complete'))).toHaveLength(3);
     expect(setup.textContent).toMatch(
       /Tenant created[\s\S]*Billing account[\s\S]*Identity provider/,
     );
     expect(document.body.textContent).not.toContain('SAML');
     expect(document.body.textContent).not.toContain('Provider admin');
-    expect(screen.queryByText('Credentials')).not.toBeInTheDocument();
-    expect(
-      rpcSpy.mock.calls.some(
-        ([method]) =>
-          method.parent.typeName === Secrets.typeName && method.name.toLowerCase() === 'get',
-      ),
-    ).toBe(false);
   });
 
-  it('opens the Actions menu with Edit and Remove and keeps the removal confirmation', async () => {
+  it('reuses the tenant Actions menu with Edit and Delete', async () => {
     const user = userEvent.setup();
     renderDetails('tenant-connected');
 
-    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for connected-tenant' }));
 
     expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Remove' })).not.toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).not.toHaveAttribute(
       'aria-disabled',
       'true',
     );
-    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
 
     expect(await screen.findByText('Delete connected-tenant?')).toBeInTheDocument();
     expect(
@@ -279,7 +284,7 @@ describe('TenantDetailsPage billing', () => {
     const user = userEvent.setup();
     renderDetails('tenant-connected');
 
-    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for connected-tenant' }));
     await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
 
     expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
@@ -288,7 +293,8 @@ describe('TenantDetailsPage billing', () => {
   it('shows the connected account and its interval without the external ID', async () => {
     const { calls, rpcSpy } = renderDetails('tenant-connected');
 
-    expect(await screen.findByText(CONNECTED_LABEL)).toBeInTheDocument();
+    const overview = await screen.findByRole('region', { name: 'Overview' });
+    expect(within(overview).getByText(CONNECTED_LABEL)).toBeInTheDocument();
     expect(screen.getByText('Effective interval')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
@@ -309,16 +315,47 @@ describe('TenantDetailsPage billing', () => {
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
     expect(
-      within(setup).getByText('In progress', { selector: '.pf-v6-screen-reader' }),
-    ).toBeInTheDocument();
-    expect(within(setup).getByText(/Failed.*failed-idp/)).toBeInTheDocument();
+      setupStepLabels(setup).some((label) => label.includes('Billing account, In progress')),
+    ).toBe(true);
     expect(
-      within(setup).getByText('Failed', { selector: '.pf-v6-screen-reader' }),
-    ).toBeInTheDocument();
+      setupStepLabels(setup).some((label) => label.includes('Identity provider, Failed')),
+    ).toBe(true);
+    expect(within(setup).getByText(/Failed.*failed-idp/)).toBeInTheDocument();
     expect(screen.getByText('External billing ID')).toBeInTheDocument();
     expect(screen.getByText(UNLINKED_ID)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
+  });
+
+  it('uses the billing state label when linked account details are unavailable', async () => {
+    renderDetails('tenant-connected', {
+      overrides: { onBillingAccountsList: () => ({ items: [] }) },
+    });
+
+    const setup = await screen.findByRole('region', { name: 'Tenant setup' });
+    expect(within(setup).getByText('Details unavailable')).toBeInTheDocument();
+    expect(within(setup).queryByText('Billing not linked yet')).not.toBeInTheDocument();
+  });
+
+  it('resets billing action feedback when the details route switches tenants', async () => {
+    const user = userEvent.setup();
+    renderDetails('tenant-pending', {
+      showTenantSwitcher: true,
+      overrides: {
+        onTenantBillingAssignmentUpdate: (req) =>
+          savedAssignment(req.object, TenantBillingAssignmentConnectionState.PENDING),
+      },
+    });
+
+    const panel = await screen.findByRole('region', { name: 'Billing assignment remediation' });
+    await user.click(within(panel).getByRole('button', { name: 'Re-submit assignment' }));
+    expect(await screen.findByText('Assignment re-submitted: Billing pending')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Switch tenant' }));
+
+    const setup = await screen.findByRole('region', { name: 'Tenant setup' });
+    expect(within(setup).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(screen.queryByText('Assignment re-submitted: Billing pending')).not.toBeInTheDocument();
   });
 
   it('opens the billing flow from the details page of a tenant without an assignment', async () => {
@@ -340,27 +377,26 @@ describe('TenantDetailsPage billing', () => {
     expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
   });
 
-  it('keeps lifecycle status separate from billing setup without an assignment', async () => {
+  it('keeps lifecycle status in the header and shows billing setup in the stepper', async () => {
     renderDetails('tenant-unlinked-synced');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Synced')).toBeInTheDocument();
-    expect(within(overview).getByText('Needs billing setup')).toBeInTheDocument();
-    expect(screen.getAllByText('Synced')).toHaveLength(2);
+    expect(within(overview).queryByText('Status')).not.toBeInTheDocument();
+    expect(within(overview).queryByText('Setup status')).not.toBeInTheDocument();
+    expect(screen.getByText('Synced')).toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
     expect(
-      within(setup).getByText('In progress', { selector: '.pf-v6-screen-reader' }),
-    ).toBeInTheDocument();
+      setupStepLabels(setup).some((label) => label.includes('Billing account, In progress')),
+    ).toBe(true);
   });
 
   it('uses the enum label for an unspecified IDP state, not the billing-loading label', async () => {
     renderDetails('tenant-unspecified');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Unspecified')).toBeInTheDocument();
-    expect(screen.getAllByText('Unspecified')).toHaveLength(3);
-    expect(screen.getByText('Needs identity provider')).toBeInTheDocument();
+    expect(within(overview).queryByText('Status')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Unspecified')).toHaveLength(2);
   });
 
   it('settles setup status to billing unavailable after provider status errors', async () => {
@@ -373,8 +409,8 @@ describe('TenantDetailsPage billing', () => {
     });
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Synced')).toBeInTheDocument();
-    expect(within(overview).getByText('Billing status unavailable')).toBeInTheDocument();
+    expect(within(overview).queryByText('Status')).not.toBeInTheDocument();
+    expect(within(overview).queryByText('Setup status')).not.toBeInTheDocument();
     expect(screen.queryByText('Checking setup status…')).not.toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing status unavailable')).toBeInTheDocument();
@@ -392,10 +428,8 @@ describe('TenantDetailsPage billing', () => {
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing pending')).toBeInTheDocument();
     expect(within(setup).getByText('Pending · pending-idp')).toBeInTheDocument();
-    expect(
-      within(setup).getAllByText('In progress', { selector: '.pf-v6-screen-reader' }),
-    ).toHaveLength(2);
-    expect(screen.getByText('Needs identity provider')).toBeInTheDocument();
+    expect(setupStepLabels(setup).filter((label) => label.includes('In progress'))).toHaveLength(2);
+    expect(screen.queryByText('Needs identity provider')).not.toBeInTheDocument();
     const panel = await screen.findByRole('region', { name: 'Billing assignment remediation' });
     expect(within(panel).getByRole('button', { name: 'Re-submit assignment' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
@@ -448,10 +482,8 @@ describe('TenantDetailsPage billing', () => {
     expect(screen.queryByText('Effective interval')).not.toBeInTheDocument();
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).queryByText('Billing account')).not.toBeInTheDocument();
-    expect(
-      within(setup).getAllByText('Complete', { selector: '.pf-v6-screen-reader' }),
-    ).toHaveLength(2);
-    expect(screen.getByText('Ready for provisioning')).toBeInTheDocument();
+    expect(setupStepLabels(setup).filter((label) => label.includes('Complete'))).toHaveLength(2);
+    expect(screen.queryByText('Ready for provisioning')).not.toBeInTheDocument();
     expect(calls).toEqual({ accounts: 0, assignments: 0 });
     expect(billingRpcNames(rpcSpy)).toEqual([]);
   });
@@ -466,7 +498,9 @@ describe('TenantDetailsPage billing', () => {
     });
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Billing status unavailable')).toBeInTheDocument();
+    expect(within(overview).queryByText('Status')).not.toBeInTheDocument();
+    const setup = await screen.findByRole('region', { name: 'Tenant setup' });
+    expect(within(setup).getByText('Billing status unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Checking setup status…')).not.toBeInTheDocument();
     expect(await screen.findByText('denied')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();

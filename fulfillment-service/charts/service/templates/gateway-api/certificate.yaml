@@ -44,6 +44,10 @@ spec:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
   - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
+  {{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" }}
+  - {{ include "fulfillment-internal-gateway.serviceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-internal-gateway.serviceHost" .)) | quote }}
+  {{- end }}
   secretName: {{ include "fulfillment-api.gatewaySecretName" . }}
   privateKey:
     rotationPolicy: Always
@@ -88,6 +92,10 @@ spec:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
   - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-api.gatewayServiceHost" .)) | quote }}
+  {{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" }}
+  - {{ include "fulfillment-internal-gateway.serviceHost" . | quote }}
+  - {{ printf "%s.svc.cluster.local" (trimSuffix ".svc" (include "fulfillment-internal-gateway.serviceHost" .)) | quote }}
+  {{- end }}
   secretName: {{ include "fulfillment-api.gatewaySecretName" . }}
   privateKey:
     rotationPolicy: Always

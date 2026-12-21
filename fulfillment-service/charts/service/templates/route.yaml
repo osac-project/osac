@@ -10,7 +10,6 @@ Unless required by applicable law or agreed to in writing, software distributed 
 "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 */}}
-
 {{ if eq .Values.variant "openshift" }}
 apiVersion: route.openshift.io/v1
 kind: Route
@@ -27,6 +26,18 @@ spec:
   tls:
     termination: passthrough
 
+{{/*
+OSAC-8612: the legacy internal Route fronts the default OpenShift Router,
+which is reachable from outside the provider network. Under the gatewayapi
+driver in split mode the internal hostname is served exclusively by the
+private Gateway, so this Route must not render — the helm upgrade that
+selects split mode removes it atomically, and there is no window where
+both the Route and the private Gateway serve the internal hostname. The
+envoy driver and the shared-mode escape hatch keep it (no boundary is
+enforced in those modes). Rolling back restores the pre-split topology
+including this Route; see the OSAC-8612 design for the rollback runbook.
+*/}}
+{{ if or (ne .Values.ingress.driver "gatewayapi") (eq (include "fulfillment-gatewayapi.internalMode" .) "shared") }}
 ---
 apiVersion: route.openshift.io/v1
 kind: Route
@@ -43,6 +54,7 @@ spec:
   tls:
     termination: passthrough
 
+{{ end }}
 {{ end }}
 
 {{ if eq .Values.variant "kind" }}

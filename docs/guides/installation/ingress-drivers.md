@@ -200,7 +200,7 @@ be at most 32 characters.
 
 ### The private Gateway for the internal hostname (OSAC-8612)
 
-A `gatewayapi` install serves the internal hostname exclusively from a
+A `gatewayapi` install serves every private-API path exclusively from a
 dedicated private Gateway, so the private API is unreachable from
 outside the provider network. The GatewayClass is the boundary:
 `INTERNAL_GATEWAY_CLASS_NAME` must name a class whose load balancer is
@@ -216,16 +216,32 @@ make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
   INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=<private-class>
 ```
 
+In split mode the private Gateway carries all private-API traffic: the
+internal hostname listener, the Gateway-Service route that in-cluster
+callers (controller, REST gateway, MCP server, UI proxy) use for both
+public and private RPCs, and the legacy internal Route is removed — the
+helm upgrade that selects split mode deletes it atomically, so there is
+no window where both the Route and the private Gateway serve the
+internal hostname. The callers' dial target derives as
+`<name>-<class>.<namespace>.svc:443` from the private Gateway identity;
+`INTERNAL_GATEWAY_SERVICE_DNS` overrides it when the private class's
+controller names its Service differently (for example Envoy Gateway).
 `INTERNAL_GATEWAY_NAME` and `INTERNAL_GATEWAY_NAMESPACE` are optional
 and default to `osac-gateway-internal-<namespace>` and the shared
 gateway namespace in the chart; a different namespace gets its own copy
 of the frontend certificate and requires a `ClusterIssuer`.
 
+Rolling back a split-mode install with `helm rollback` restores the
+pre-split topology, including the legacy internal Route and the public
+Gateway's internal listeners. The rollback runbook therefore keeps the
+internal hostname unresolvable in public DNS (it resolves only in
+private DNS, at the private endpoint) while the rollback is in flight,
+and re-selects split mode to re-establish the boundary.
+
 Single-network environments (labs, CI, offline harnesses) may set
-`INTERNAL_SHARED_INGRESS=true` instead, which serves the internal
-hostname from the shared public Gateway as before OSAC-8612. Never
-enable this in production: it defeats the provider-network boundary.
-Setting both variables is rejected.
+`INTERNAL_SHARED_INGRESS=true` instead, which keeps the pre-OSAC-8612
+single-Gateway behavior. Never enable this in production: it defeats
+the provider-network boundary. Setting both variables is rejected.
 
 ### Verification status
 

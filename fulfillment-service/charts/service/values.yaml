@@ -162,6 +162,14 @@ ingress:
       # above, so both Gateways share the frontend TLS Secret; a different
       # namespace gets its own copy of the Certificate.
       namespace: ""
+      # In-cluster "host:port" of the private Gateway's Service, which
+      # in-cluster callers (controller, REST gateway, MCP server, UI proxy)
+      # dial in split mode so their private-API traffic enters through the
+      # private Gateway. Empty derives the CIO convention
+      # <name>-<class>.<namespace>.svc:443 from the values above; set it
+      # explicitly when the private class's controller names its Service
+      # differently (for example Envoy Gateway).
+      serviceDns: ""
     # Transitional escape hatch for single-network environments (labs, CI,
     # kind): serve the internal hostname from the shared public Gateway, as
     # before OSAC-8612. Never enable in production: it defeats the

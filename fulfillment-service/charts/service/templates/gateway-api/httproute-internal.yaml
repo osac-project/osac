@@ -30,25 +30,27 @@ spec:
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: internal
-  {{- else }}
-  {{/* OSAC-8612: the internal hostname attaches to the private Gateway
-       only; the public Gateway has no matching listener, so it cannot
-       serve it. The Service-name hostnames below stay on the public
-       Gateway for the in-cluster bridge path. */}}
-  - name: {{ include "fulfillment-internal-gateway.name" . }}
-    namespace: {{ include "fulfillment-internal-gateway.namespace" . }}
-    sectionName: internal
-  {{- end }}
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: int-svc
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: int-svc-fqdn
+  {{- else }}
+  {{/* OSAC-8612: the internal hostname attaches to the private Gateway
+       only. The public Gateway has no matching listener and no
+       Service-hostname listeners for the internal API in split mode, so
+       it cannot serve this hostname in any form. */}}
+  - name: {{ include "fulfillment-internal-gateway.name" . }}
+    namespace: {{ include "fulfillment-internal-gateway.namespace" . }}
+    sectionName: internal
+  {{- end }}
   hostnames:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
+  {{- if $shared }}
   - fulfillment-internal-api
   - fulfillment-internal-api.{{ .Release.Namespace }}.svc.cluster.local
+  {{- end }}
   rules:
   # console websocket -> console-proxy (long-lived, uncapped)
   - matches:

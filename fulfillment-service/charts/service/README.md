@@ -93,18 +93,22 @@ infrastructure of the cloud provider. The private API is protected by authentica
 authorization, but network-level isolation of `internalHostname` is an additional layer of defense
 the chart enforces in Gateway API mode (see below).
 
-**Note on internal API exposure (Gateway API driver):** with `ingress.driver: gatewayapi`, the
-internal hostname is served exclusively by a dedicated private Gateway attached to
+**Note on internal API exposure (Gateway API driver):** with `ingress.driver: gatewayapi`, all
+private-API traffic is served exclusively by a dedicated private Gateway attached to
 `ingress.gatewayapi.internalGateway.gatewayClassName` — a GatewayClass whose load balancer is
 reachable only from the provider network (a provider-side prerequisite, e.g. MetalLB announcing on
 an internal interface or a cloud load balancer on a private subnet). Rendering fails when this
 class is not set (or when it equals the public class), so the internal hostname is never silently
-served from the public Gateway. `internalGateway.name` defaults to
+served from the public Gateway. The private Gateway carries the internal hostname listener and the
+Gateway-Service route that in-cluster callers (controller, REST gateway, MCP server, UI proxy) use
+for both public and private RPCs; those callers dial the private Gateway's Service
+(`<name>-<class>.<namespace>.svc:443` by default, or `internalGateway.serviceDns`), and the legacy
+internal Route does not render. `internalGateway.name` defaults to
 `osac-gateway-internal-<release-namespace>` and `internalGateway.namespace` defaults to the shared
 gateway namespace; a different namespace gets its own copy of the frontend certificate and requires
 a `ClusterIssuer`. Single-network environments (labs, CI, `kind`) may set
-`ingress.gatewayapi.internalSharedIngress: true` to serve the internal hostname from the shared
-public Gateway as before; never enable this in production.
+`ingress.gatewayapi.internalSharedIngress: true` to keep the previous single-Gateway behavior
+(including the legacy internal Route); never enable this in production.
 
 ### Example custom values
 

@@ -5,7 +5,6 @@ import { severityInFilter } from '@osac/ui-components/components/Notification/no
 
 import type { SubscriptionWizardValues } from './types';
 
-
 export type SelectableSeverity =
   | NotificationSeverity.INFO
   | NotificationSeverity.WARNING

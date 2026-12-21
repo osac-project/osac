@@ -316,7 +316,11 @@ helm-osac-metering:
 helm-osac-ui:
   - '{osac-ui/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,osac-installer/scripts/test-fulfillment-trust-render.py,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,osac-installer/scripts/test-fulfillment-trust-render.py,tools/installer_profile_renders.py,.github/workflows/helm-lint.yaml}'
+
+# Report-only UI, component and installer renders validated against pinned schemas.
+advisory-helm-schema:
+  - '{.github/workflows/advisory-helm-schema.yaml,.github/actions/prepare-helm-infra/action.yaml,.github/actions/setup-python/action.yaml,tools/advisory-helm-schema-checks.py,tools/yaml_input_preflight.py,tools/fixtures/kubeconform-schemas/**,tools/fixtures/osac-ui-chart-ci-values.yaml,docs/testing/advisory-helm-schema.md}'
 
 # Gates check-generated-code.yaml.
 proto-check:

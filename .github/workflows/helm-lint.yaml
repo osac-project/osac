@@ -13,6 +13,20 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ''
 
+env:
+  OSAC_COMPONENT_CHARTS_JSON: >-
+    [
+      {"component": "osac-operator", "chart": "operator-crds"},
+      {"component": "osac-operator", "chart": "operator"},
+      {"component": "bare-metal-fulfillment-operator", "chart": "operator-crds"},
+      {"component": "bare-metal-fulfillment-operator", "chart": "operator"},
+      {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
+      {"component": "osac-aap", "chart": "aap"},
+      {"component": "osac-csi-driver", "chart": "csi-driver"},
+      {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
+      {"component": "osac-metering", "chart": "osac-metering"}
+    ]
+
 permissions:
   contents: read
 
@@ -35,24 +49,8 @@ jobs:
             {"component": "osac-operator"},
             {"component": "bare-metal-fulfillment-operator"}
           ]'
-          # fulfillment-service's chart guards most values with
-          # `required "..." .Values.X` (auth/certs/idp config), so it needs its
-          # CI-only charts/service/ci-values.yaml passed via -f to lint and
-          # template cleanly. csi-backends disables all vendors by default, so
-          # its ci-values.yaml enables VAST block and NFS to exercise rendering.
-          # osac-operator's and osac-aap's charts have no such guards and lint
-          # fine bare.
-          lint='[
-            {"component": "osac-operator", "chart": "operator-crds"},
-            {"component": "osac-operator", "chart": "operator"},
-            {"component": "bare-metal-fulfillment-operator", "chart": "operator-crds"},
-            {"component": "bare-metal-fulfillment-operator", "chart": "operator"},
-            {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
-            {"component": "osac-aap", "chart": "aap"},
-            {"component": "osac-csi-driver", "chart": "csi-driver"},
-            {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
-            {"component": "osac-metering", "chart": "osac-metering"}
-          ]'
+          # The advisory schema runner reads this same workflow inventory.
+          lint="${OSAC_COMPONENT_CHARTS_JSON}"
           pick() {
             jq -c --arg c "${CHANGED}" \
               'map(. as $m | select($c == "" or ($c | contains("|helm-" + $m.component + "|"))))' <<<"$1"
@@ -247,55 +245,4 @@ jobs:
 
     - name: Template with environment values
       working-directory: osac-installer
-      run: |
-        set -euo pipefail
-        # Some profiles are overlays layered on a base profile by the
-        # Makefile's value selection (bmaas-netbox-ci layers bmaas-ci);
-        # template the same base+overlay combination the installer uses.
-        base_profile() {
-          case "$1" in
-            bmaas-netbox-ci) echo bmaas-ci ;;
-            *) echo "" ;;
-          esac
-        }
-        for d in values/*/; do
-          profile=$(basename "$d")
-          base=$(base_profile "${profile}")
-          echo "--- profile: ${profile} ---"
-          infra_args=()
-          instance_args=()
-          if [ -n "${base}" ]; then
-            infra_args+=(--values "values/${base}/infra.yaml")
-            instance_args+=(--values "values/${base}/instance.yaml")
-          fi
-          if [ -f "${d}infra.yaml" ]; then
-            infra_args+=(--values "${d}infra.yaml")
-            helm template osac-deps charts/osac-deps/ "${infra_args[@]}"
-            helm template osac-infra charts/osac-infra/ "${infra_args[@]}"
-          fi
-          if [ -f "${d}instance.yaml" ]; then
-            instance_args+=(--values "${d}instance.yaml")
-            # The NetBox API token is generated at install time by the
-            # osac-infra seed hook; offline templating cannot see the Secret
-            # the BMF chart looks up, so supply a placeholder here like the
-            # other runtime-injected values set below. The CaaS profiles
-            # receive both DNS base domains from the runtime overlay; CaaS
-            # rendering requires them, so supply render-only values.
-            case "${profile}" in
-              bmaas-netbox-ci) instance_args+=(--set "bmf.netbox.tokenValue=ci-render-placeholder") ;;
-              caas-ci|full-ci)
-                instance_args+=(--set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com)
-                instance_args+=(--set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com)
-                ;;
-            esac
-            # Metering is always deployed, and its billing identity is a
-            # required value no profile defaults: supply a render-only one,
-            # the same way the hostnames above are supplied.
-            helm template osac charts/osac/ "${instance_args[@]}" \
-              --set service.externalHostname=fulfillment-api.example.com \
-              --set service.internalHostname=fulfillment-internal-api.example.com \
-              --set global.clusterDomain=example.com \
-              --set-string global.osacDeploymentId=ci/osac \
-              --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac
-          fi
-        done
+      run: python3 ../tools/installer_profile_renders.py

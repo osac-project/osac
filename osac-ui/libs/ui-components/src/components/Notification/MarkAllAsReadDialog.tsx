@@ -37,7 +37,9 @@ export const MarkAllAsReadDialog = ({
       <ModalBody>
         <Stack hasGutter>
           <StackItem>
-            <p>{t('Mark {{count}} matching unread notifications as read?', { count: unreadCount })}</p>
+            <p>
+              {t('Mark {{count}} matching unread notifications as read?', { count: unreadCount })}
+            </p>
           </StackItem>
           {error ? (
             <StackItem>

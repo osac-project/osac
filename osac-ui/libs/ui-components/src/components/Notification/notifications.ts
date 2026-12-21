@@ -5,6 +5,7 @@ import {
   type Notification,
   NotificationKind,
   type NotificationObjectReference,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   type NotificationSubscriptionDelivery,
@@ -13,6 +14,7 @@ import {
   NotificationsListRequestSchema,
   type NotificationsListResponse,
 } from '@osac/types';
+import type { UserRole } from '@osac/ui-components/shellTypes';
 
 import { type CelFilter, cel } from '../../api/cel';
 import {
@@ -40,8 +42,27 @@ export const INBOX_NOTIFICATION_KINDS = [
 export const isInboxKind = (kind: NotificationKind | undefined): boolean =>
   kind !== undefined && (INBOX_NOTIFICATION_KINDS as readonly NotificationKind[]).includes(kind);
 
-export const isInboxNotification = (notification: Pick<Notification, 'spec'>): boolean =>
-  isInboxKind(notification.spec?.kind);
+/** Which role may dismiss an announcement of the given scope. */
+export const canDismissAnnouncement = (
+  role: UserRole | undefined,
+  scope: NotificationScope | undefined,
+): boolean => {
+  if (scope === NotificationScope.PLATFORM) {
+    return role === 'admin';
+  }
+  if (scope === NotificationScope.TENANT) {
+    return role === 'admin' || role === 'tenant-admin';
+  }
+  return false;
+};
+
+/** Inbox items may be dismissed by their reader; announcements follow the scope role rules. */
+export const canDismiss = (notification: Notification, role: UserRole): boolean => {
+  if (isInboxKind(notification.spec?.kind)) {
+    return true;
+  }
+  return canDismissAnnouncement(role, notification.spec?.scope);
+};
 
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;

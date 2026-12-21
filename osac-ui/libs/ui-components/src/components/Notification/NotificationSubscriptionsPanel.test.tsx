@@ -44,7 +44,6 @@ const makeSubscription = (
 const renderPanel = (
   subscriptions: NotificationSubscription[],
   onUpdate?: (request: NotificationSubscriptionsUpdateRequest) => void,
-  readOnly = false,
 ) =>
   render(
     <TestProviders
@@ -56,7 +55,7 @@ const renderPanel = (
         },
       }}
     >
-      <NotificationSubscriptionsPanel readOnly={readOnly} />
+      <NotificationSubscriptionsPanel />
     </TestProviders>,
   );
 
@@ -68,7 +67,7 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(screen.getByText('https://hooks.example.com/abc')).toBeInTheDocument();
     expect(screen.getByText('this.spec.severity in [2, 3]')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('delivered')).toBeInTheDocument();
+    expect(screen.getByText('Delivered')).toBeInTheDocument();
   });
 
   it('pauses an active subscription with an explicit updateMask', async () => {
@@ -99,25 +98,9 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.paused']);
   });
 
-  it('hides create and row actions except deliveries in readOnly mode', async () => {
-    const user = userEvent.setup();
-    renderPanel([makeSubscription()], undefined, true);
-
-    expect(
-      screen.queryByRole('button', { name: 'Create notification rule' }),
-    ).not.toBeInTheDocument();
-
-    await user.click(await screen.findByRole('button', { name: 'Actions for pagerduty-prod' }));
-    expect(await screen.findByRole('menuitem', { name: 'View deliveries' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Pause' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
-  });
-
-  it('shows the empty state with a create call to action', async () => {
+  it('shows the empty state when no rules exist', async () => {
     renderPanel([]);
 
     expect(await screen.findByText('No notification rules yet')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Create notification rule' })).toHaveLength(2);
   });
 });

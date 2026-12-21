@@ -22,18 +22,17 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 /**
- * Shared mark-all-as-read flow for the bell panel and the inbox page:
- * fetch the unread set on demand, then fan out spec.state updates and report
- * the real outcome. A failed refetch resolves rather than throws (react-query
- * semantics), so it must be detected explicitly instead of surfacing as a
- * green toast with an empty batch.
+ * Shared mark-all-as-read flow for the inbox page: fetch the unread set on
+ * demand, then fan out spec.state updates and report the real outcome. A
+ * failed refetch resolves rather than throws (react-query semantics), so it
+ * must be detected explicitly instead of surfacing as a green toast with an
+ * empty batch.
  */
 export const useMarkAllAsRead = (activeFilter?: string) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const [isPending, setIsPending] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
-  const [error, setError] = useState<string>();
 
   const updateResource = useUpdateResource(Notifications);
   // Mark only unread rows that match the active filter. Without a filter this
@@ -52,19 +51,19 @@ export const useMarkAllAsRead = (activeFilter?: string) => {
   });
   const unreadCount = unreadCountQuery.data?.total ?? 0;
   const unreadCountLoading = unreadCountQuery.isLoading;
+  const unreadCountError = unreadCountQuery.error ?? undefined;
+  // A failed refetch resolves rather than throws; surface it in the dialog.
+  const error = allUnreadQuery.error ? getErrorMessage(allUnreadQuery.error) : undefined;
 
   const open = () => setIsOpen(true);
   const close = () => {
-    setError(undefined);
     setIsOpen(false);
   };
 
   const confirm = async () => {
     setIsPending(true);
-    setError(undefined);
     const result = await allUnreadQuery.refetch();
     if (result.error) {
-      setError(t('Failed to load unread notifications'));
       setIsPending(false);
       return;
     }
@@ -73,7 +72,6 @@ export const useMarkAllAsRead = (activeFilter?: string) => {
       items.map((item) =>
         updateResource.mutateAsync({
           object: { id: item.id, spec: { state: NotificationState.READ } },
-          updateMask: { paths: ['spec.state'] },
         }),
       ),
     );
@@ -103,6 +101,7 @@ export const useMarkAllAsRead = (activeFilter?: string) => {
   return {
     unreadCount,
     unreadCountLoading,
+    unreadCountError,
     isOpen,
     isPending,
     error,
@@ -142,7 +141,7 @@ export const MarkAllAsReadDialog = ({
           </StackItem>
           {error ? (
             <StackItem>
-              <Alert variant="danger" isInline title={t('Failed to mark notifications as read')}>
+              <Alert variant="danger" isInline title={t('Failed to load unread notifications')}>
                 {error}
               </Alert>
             </StackItem>

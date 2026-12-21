@@ -141,8 +141,8 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
               <Button
                 variant="primary"
                 onClick={() => void submitForm()}
-                isDisabled={!isValid || isSubmitting || updateSubscription.isPending}
-                isLoading={isSubmitting || updateSubscription.isPending}
+                isDisabled={!isValid || isSubmitting}
+                isLoading={isSubmitting}
               >
                 {t('Save')}
               </Button>

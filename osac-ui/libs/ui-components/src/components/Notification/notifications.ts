@@ -81,7 +81,6 @@ type NotificationsListFilterCriteria = {
   severity?: NotificationSeverity[];
   state?: NotificationState[];
   search?: string;
-  tenant?: string;
 };
 
 /**
@@ -97,7 +96,6 @@ export const notificationsListFilter = (
     criteria.scope !== undefined ||
     criteria.severity?.length ||
     criteria.state?.length ||
-    criteria.tenant ||
     search,
   );
 
@@ -123,10 +121,6 @@ export const notificationsListFilter = (
     if (search) {
       clauses.push(filter.field('spec.title').contains(search));
     }
-    if (criteria.tenant) {
-      clauses.push(filter.field('metadata.tenant').equals(criteria.tenant));
-    }
-
     return filter.and(...clauses);
   });
 };

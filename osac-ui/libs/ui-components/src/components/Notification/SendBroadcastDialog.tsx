@@ -33,7 +33,6 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 interface SendBroadcastDialogProps {
   scope: NotificationScope;
   onClose: () => void;
-  onSent: () => void;
 }
 
 interface SendBroadcastValues {
@@ -42,7 +41,7 @@ interface SendBroadcastValues {
   message: string;
 }
 
-const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProps) => {
+const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
   const createNotification = useCreateResource(Notifications);
@@ -53,7 +52,7 @@ const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProp
       Yup.object({
         title: Yup.string().required(t('Title is required')),
         severity: Yup.number().required(t('Severity is required')),
-        message: Yup.string().required(t('Message is required')),
+        message: Yup.string(),
       }),
     [t],
   );
@@ -82,7 +81,7 @@ const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProp
           try {
             await createNotification.mutateAsync({
               object: {
-                metadata: { name: `broadcast-${Date.now().toString(36)}` },
+                metadata: { name: `broadcast-${crypto.randomUUID()}` },
                 spec: {
                   kind: NotificationKind.ANNOUNCEMENT,
                   severity: values.severity,
@@ -94,7 +93,7 @@ const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProp
               },
             });
             addToast({ title: t('Broadcast sent'), variant: 'success' });
-            onSent();
+            onClose();
           } catch {
             // The mutation error is rendered between the form and the footer.
           }
@@ -131,7 +130,6 @@ const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProp
                       name="message"
                       label={t('Message')}
                       fieldId="broadcast-message"
-                      isRequired
                       rows={5}
                       helperText={t('Describe impact, window, and any required tenant action.')}
                     />
@@ -150,8 +148,8 @@ const SendBroadcastDialog = ({ scope, onClose, onSent }: SendBroadcastDialogProp
               <Button
                 variant="primary"
                 onClick={() => void submitForm()}
-                isDisabled={!isValid || isSubmitting || createNotification.isPending}
-                isLoading={isSubmitting || createNotification.isPending}
+                isDisabled={!isValid || isSubmitting}
+                isLoading={isSubmitting}
               >
                 {isPlatform ? t('Broadcast to all tenants') : t('Broadcast to this tenant')}
               </Button>

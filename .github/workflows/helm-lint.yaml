@@ -210,13 +210,16 @@ jobs:
         if r["spec"]["hostnames"] != [prv_svc_host]:
             sys.exit(f"gateway-service route hostname wrong: {r['spec']['hostnames']}")
         # In-cluster callers dial the private Gateway's Service.
-        for d in docs:
-            if d.get("kind") == "Deployment" and d["metadata"]["name"] == "fulfillment-controller":
-                words = [a for c in d["spec"]["template"]["spec"]["containers"]
-                         for a in c.get("args", []) + c.get("command", [])]
-                dial = [a for a in words if a.startswith("--grpc-server-address=")]
-                if dial != [f"--grpc-server-address={prv_svc_dns}"]:
-                    sys.exit(f"controller dial target wrong: {dial}")
+        controller = next((d for d in docs
+                           if d.get("kind") == "Deployment"
+                           and d["metadata"]["name"] == "fulfillment-controller"), None)
+        if controller is None:
+            sys.exit("controller Deployment missing from the render")
+        words = [a for c in controller["spec"]["template"]["spec"]["containers"]
+                 for a in c.get("args", []) + c.get("command", [])]
+        dial = [a for a in words if a.startswith("--grpc-server-address=")]
+        if dial != [f"--grpc-server-address={prv_svc_dns}"]:
+            sys.exit(f"controller dial target wrong: {dial}")
         # Certificate covers the private Gateway's Service hostname.
         cert = next(d for d in docs
                     if d.get("kind") == "Certificate"

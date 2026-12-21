@@ -219,10 +219,15 @@ make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
 In split mode the private Gateway carries all private-API traffic: the
 internal hostname listener, the Gateway-Service route that in-cluster
 callers (controller, REST gateway, MCP server, UI proxy) use for both
-public and private RPCs, and the legacy internal Route is removed — the
-helm upgrade that selects split mode deletes it atomically, so there is
-no window where both the Route and the private Gateway serve the
-internal hostname. The callers' dial target derives as
+public and private RPCs, and the legacy internal Route is removed. Helm
+applies the Gateway update and the Route deletion as separate steps, so
+the cutover is fail-closed by ordering rather than atomic: while the
+legacy Route still exists after the Gateway update has landed, it
+passthrough-forwards to the public Gateway, which no longer has an
+internal-hostname listener and rejects the SNI; once the Route deletion
+lands the path is gone entirely. The pre-upgrade state (Route and
+internal listener both present) is unchanged until the upgrade starts.
+The callers' dial target derives as
 `<name>-<class>.<namespace>.svc:443` from the private Gateway identity;
 `INTERNAL_GATEWAY_SERVICE_DNS` overrides it when the private class's
 controller names its Service differently (for example Envoy Gateway).
@@ -230,6 +235,11 @@ controller names its Service differently (for example Envoy Gateway).
 and default to `osac-gateway-internal-<namespace>` and the shared
 gateway namespace in the chart; a different namespace gets its own copy
 of the frontend certificate and requires a `ClusterIssuer`.
+
+The installer passes the split selection as `--set` values, which take
+precedence over any values file, so a values file cannot silently
+enable `internalSharedIngress` or override the private class behind the
+make-level gate.
 
 Rolling back a split-mode install with `helm rollback` restores the
 pre-split topology, including the legacy internal Route and the public

@@ -54,6 +54,9 @@ spec:
     algorithm: ECDSA
     size: 256
 {{- end }}
+{{- if and (eq .Values.ingress.driver "gatewayapi") (eq (include "fulfillment-gatewayapi.internalMode" .) "split") (ne (include "fulfillment-internal-gateway.namespace" .) .Values.ingress.gatewayapi.gatewayNamespace) }}
+---
+{{- end }}
 
 {{/*
 OSAC-8612, split mode: the private Gateway references the same TLS Secret

@@ -81,6 +81,14 @@ const unreadBilling = makeNotification(
   'Billing balance low',
   180n,
 );
+const tenantAnnouncement = makeNotification(
+  'notif-announcement-1',
+  NotificationKind.ANNOUNCEMENT,
+  NotificationState.UNSPECIFIED,
+  NotificationSeverity.WARNING,
+  'Planned maintenance',
+  7200n,
+);
 const readEvent = makeNotification(
   'notif-event-2',
   NotificationKind.EVENT,
@@ -110,47 +118,14 @@ const renderTable = (
   );
 
 describe('InboxTable', () => {
-<<<<<<< HEAD
-  it('applies the inbox kind filter and renders only inbox items', async () => {
-    let capturedFilter: string | undefined;
-    render(
-      <TestProviders
-        apiFixtures={{ notifications: [] }}
-        transportOverrides={{
-          onNotificationList: (request) => {
-            capturedFilter = request.filter;
-            return {
-              items: [unreadEvent, unreadQuota, unreadMeter, unreadBilling],
-              size: 4,
-              total: 4,
-            };
-          },
-        }}
-        routerEntries={['/notifications']}
-      >
-        <InboxTable />
-      </TestProviders>,
-    );
-||||||| parent of 7aafc24b5 (Keep announcements out of the inbox state filters)
-  it('renders every inbox kind and announcements', async () => {
-    renderTable([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
-=======
   it('renders every inbox kind and excludes announcements', async () => {
     renderTable([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
->>>>>>> 7aafc24b5 (Keep announcements out of the inbox state filters)
 
     expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
     expect(screen.getByText('Quota warning')).toBeInTheDocument();
     expect(screen.getByText('Meter threshold')).toBeInTheDocument();
     expect(screen.getByText('Billing balance low')).toBeInTheDocument();
-<<<<<<< HEAD
     expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
-    expect(capturedFilter).toContain('this.spec.kind in [');
-||||||| parent of 7aafc24b5 (Keep announcements out of the inbox state filters)
-    expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
-=======
-    expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
->>>>>>> 7aafc24b5 (Keep announcements out of the inbox state filters)
   });
 
   it('marks a quota notification as read with a state-only mask', async () => {
@@ -202,7 +177,7 @@ describe('InboxTable', () => {
     await user.click(markAll);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Mark all 2 unread notifications as read?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Mark 2 matching unread notifications as read?')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(2));

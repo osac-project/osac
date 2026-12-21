@@ -224,11 +224,15 @@ func (s *PrivateQuotaDefaultLimitsServer) scheduleDefaultScan(ctx context.Contex
 	if err != nil {
 		return
 	}
+	recipient := ""
+	if subject, ok := auth.SubjectFromContextOK(ctx); ok {
+		recipient = subject.User
+	}
 	tx.OnCommit(func() {
 		// The commit has already happened, so the scan still sees the change. The worker is
 		// detached from this request, so the RPC's deadline can't kill the scan and the
 		// response doesn't wait for it:
-		s.scanner.schedule(s.generic.quota, dimension, oldDefault)
+		s.scanner.schedule(s.generic.quota, dimension, oldDefault, recipient)
 	})
 }
 

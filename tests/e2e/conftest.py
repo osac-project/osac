@@ -298,10 +298,7 @@ _quota_defaults_before: dict[str, tuple[str, int]] | None = None
 def _private_grpc_for_hooks() -> GRPCClient:
     """A private-API client for the session hooks, which run outside the fixture graph."""
     namespace = env("OSAC_NAMESPACE", "osac-devel")
-    address = env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{_cluster_domain()}:443",
-    )
+    address = _fulfillment_address(namespace, _cluster_domain, private=True)
     token_file = _conformance_token_file()
     if token_file is None:
         service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
@@ -447,20 +444,22 @@ def _in_cluster_gatewayapi(namespace: str) -> str | None:
     return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
 
 
-@pytest.fixture(scope="session")
-def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
-    )
+def _fulfillment_address(namespace: str, get_domain: Callable[[], str], *, private: bool = False) -> str:
+    configured = os.environ.get("OSAC_FULFILLMENT_PRIVATE_ADDRESS" if private else "OSAC_FULFILLMENT_ADDRESS")
+    if configured is not None:
+        return configured
+    route = "fulfillment-internal-api" if private else "fulfillment-api"
+    return _in_cluster_gatewayapi(namespace) or f"{route}-{namespace}.{get_domain()}:443"
 
 
 @pytest.fixture(scope="session")
-def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
-    )
+def fulfillment_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    return _fulfillment_address(namespace, lambda: request.getfixturevalue("cluster_domain"))
+
+
+@pytest.fixture(scope="session")
+def fulfillment_private_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    return _fulfillment_address(namespace, lambda: request.getfixturevalue("cluster_domain"), private=True)
 
 
 @pytest.fixture(scope="session")

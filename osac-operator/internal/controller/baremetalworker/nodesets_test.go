@@ -97,12 +97,11 @@ func nodeSetHarness(name string, requests ...v1alpha1.NodeRequest) (*Reconciler,
 	GinkgoHelper()
 	scheme := runtime.NewScheme()
 	Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+	co := &v1alpha1.ClusterOrder{
 		Name:      name,
 		UID:       types.UID(uuid.NewString()),
 		Namespace: "test",
-		Labels:    map[string]string{clusterOrderIDLabel: name + "-cluster"},
-	}, Spec: v1alpha1.ClusterOrderSpec{NodeRequests: requests}}
+		Labels:    map[string]string{clusterOrderIDLabel: name + "-cluster"}, Spec: v1alpha1.ClusterOrderSpec{NodeRequests: requests}}
 	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(co).WithObjects(co).Build()
 	fc := &nodeSetClient{kube: kube, order: client.ObjectKeyFromObject(co)}
 	r := &Reconciler{Client: kube, apiReader: kube, scheme: scheme, fulfillment: fc, recorder: events.NewFakeRecorder(100)}

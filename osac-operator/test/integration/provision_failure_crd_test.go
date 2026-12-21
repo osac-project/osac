@@ -48,7 +48,7 @@ func TestProvisionFailureCRDValidation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	namespace, err := core.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "provision-failure-crd-"},
+		GenerateName: "provision-failure-crd-",
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)

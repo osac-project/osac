@@ -85,16 +85,19 @@ type ClusterOrderReconciler struct {
 	NetworkingNamespace   string
 	// NetworkingProvisioningEnabled is global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
-	ClustersClient                automaticClustersGetter
-	ExternalIPAttachmentsClient   automaticExternalIPAttachmentsClient
-	managementProbe               managementEndpointProbe
-	ManagementRootCAs             *x509.CertPool
-	Engine                        *networktask.Engine
-	ProvisioningProvider          provisioning.ProvisioningProvider
-	StatusPollInterval            time.Duration
-	MaxJobHistory                 int
-	StallThresholds               ClusterOrderStallThresholds
-	Recorder                      events.EventRecorder
+	// MarkerAwareEndpointDNS opts new endpoints into the BIND generation
+	// lifecycle. Existing checkpoints always use generation-aware cleanup.
+	MarkerAwareEndpointDNS      bool
+	ClustersClient              automaticClustersGetter
+	ExternalIPAttachmentsClient automaticExternalIPAttachmentsClient
+	managementProbe             managementEndpointProbe
+	ManagementRootCAs           *x509.CertPool
+	Engine                      *networktask.Engine
+	ProvisioningProvider        provisioning.ProvisioningProvider
+	StatusPollInterval          time.Duration
+	MaxJobHistory               int
+	StallThresholds             ClusterOrderStallThresholds
+	Recorder                    events.EventRecorder
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
@@ -214,6 +217,12 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	log.Info("start reconcile")
 
 	oldstatus := instance.Status.DeepCopy()
+
+	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
+		if err := r.syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance); err != nil {
+			return ctrl.Result{}, fmt.Errorf("sync WorkerSecurityGroupsUnfiltered condition: %w", err)
+		}
+	}
 
 	var res ctrl.Result
 	var clusterLookup *fulfillmentClusterLookup
@@ -363,6 +372,13 @@ type statusTransition struct {
 	newStatus v1alpha1.ClusterOrderStatus
 }
 
+// clusterOrderConditionsRemovableWhenAbsent are ClusterOrder conditions the
+// controller owns and may drop. Their absence in the computed status deletes
+// them from the persisted status, rather than leaving the last-known value.
+var clusterOrderConditionsRemovableWhenAbsent = []string{
+	string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+}
+
 // setClusterOrderPhase records the phase and, when it changes, the time of the change, so
 // metering can bill the state transition from the moment it happened rather than from when
 // feedback noticed it. The time is stamped once per phase change and kept while the phase is
@@ -415,6 +431,13 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		latest.Status.IngressDNSBaseDomain = computed.IngressDNSBaseDomain
 		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
+		for _, conditionType := range clusterOrderConditionsRemovableWhenAbsent {
+			// A condition this controller may remove must also disappear from the
+			// persisted status; merging computed conditions only ever sets them.
+			if apimeta.FindStatusCondition(computed.Conditions, conditionType) == nil {
+				apimeta.RemoveStatusCondition(&latest.Status.Conditions, conditionType)
+			}
+		}
 		for _, c := range computed.Conditions {
 			if c.Type == v1alpha1.ConditionFulfillmentServiceUnavailable {
 				// This condition is owned by the worker reconciler. Preserve the
@@ -515,6 +538,11 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		Watches(
 			&v1alpha1.Subnet{},
 			handler.EnqueueRequestsFromMapFunc(r.mapSubnetToCluster),
+			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
+		).
+		Watches(
+			&v1alpha1.NetworkClass{},
+			handler.EnqueueRequestsFromMapFunc(r.mapNetworkClassToClusters),
 			builder.WithPredicates(NetworkingNamespacePredicate(r.NetworkingNamespace)),
 		).
 		Watches(
@@ -623,6 +651,25 @@ func (r *ClusterOrderReconciler) mapSubnetToCluster(ctx context.Context, obj cli
 		if ref == subnetID || ref == subnet.Name {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)})
 		}
+	}
+	return requests
+}
+
+// mapNetworkClassToClusters enqueues the namespace's ClusterOrders when the
+// deployment's NetworkClass changes, because WorkerSecurityGroupsUnfiltered is
+// derived from its status.
+func (r *ClusterOrderReconciler) mapNetworkClassToClusters(ctx context.Context, obj client.Object) []reconcile.Request {
+	if _, ok := obj.(*v1alpha1.NetworkClass); !ok || obj.GetNamespace() != r.NetworkingNamespace {
+		return nil
+	}
+	orders := &v1alpha1.ClusterOrderList{}
+	if err := r.List(ctx, orders, client.InNamespace(r.ClusterOrderNamespace)); err != nil {
+		ctrllog.FromContext(ctx).Error(err, "failed to map NetworkClass to ClusterOrders")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(orders.Items))
+	for i := range orders.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&orders.Items[i])})
 	}
 	return requests
 }
@@ -903,10 +950,6 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
-	// A successful provisioning job only means that the infrastructure request
-	// was accepted. Derive terminal readiness from the live HostedCluster and
-	// NodePool observations in this reconcile.
-	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	if usesCaaSEndpointLifecycle {
 		if err := r.reconcileClusterEndpointLifecycle(ctx, instance, hc, autoExternalAccess, fulfillmentDeleting); err != nil {
 			return err
@@ -914,6 +957,9 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	} else {
 		reconcileVIPEndpoints(instance)
 	}
+	// Endpoint jobs persist ClusterOrder status as they run. Do not compute
+	// Ready until those writes are done and the final readiness gate can run.
+	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	r.reconcileClusterOrderReadiness(instance, hc, usesCaaSEndpointLifecycle, priorPhase)
 	return nil
 }
@@ -1447,8 +1493,22 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
+	if usesCaaSEndpointLifecycle && apimeta.FindStatusCondition(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) == nil {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionFalse, "Waiting for endpoint cleanup", "CleanupPending")
+	}
 	if result, handled, err := r.prepareClusterOrderDeletion(ctx, instance, usesCaaSEndpointLifecycle); handled || err != nil {
 		return result, err
+	}
+	// Persist the endpoint teardown gate before either the core delete job or
+	// worker cleanup can proceed. Returning here lets Reconcile write the status
+	// condition before the next pass starts either cleanup path.
+	if usesCaaSEndpointLifecycle && !apimeta.IsStatusConditionTrue(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionTrue, "Endpoint resources and cancelled endpoint jobs are cleaned up", "CleanupComplete")
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	// Handle deprovisioning via provider
 	// Waits for provision job termination and polls deprovision job if needed
@@ -1527,12 +1587,25 @@ func (r *ClusterOrderReconciler) prepareClusterOrderDeletion(
 
 	// Stop any in-flight endpoint or Fabric Manager work before starting cleanup.
 	// Cleanup tasks are intentionally left running by CancelForDelete.
+	markerDNSRemoved := true
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		if state := *markerDNSSlot(instance, spec.endpoint); state != nil {
+			done, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+			if err != nil {
+				return ctrl.Result{}, true, err
+			}
+			markerDNSRemoved = markerDNSRemoved && done
+		}
+	}
 	cancelled, retryAfter, err := r.cancelClusterEndpointJobsForDelete(ctx, instance)
 	if err != nil {
 		return ctrl.Result{}, true, err
 	}
 	if !cancelled {
 		return ctrl.Result{RequeueAfter: requeueAfterOutcome(networktask.Outcome{RequeueAfter: retryAfter}, r.StatusPollInterval)}, true, nil
+	}
+	if !markerDNSRemoved {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, true, nil
 	}
 
 	// DNS points at the automatic ExternalIP resources, so remove records before

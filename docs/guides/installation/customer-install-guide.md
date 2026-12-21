@@ -1553,7 +1553,20 @@ it again. The installer registers `cudn_evpn` itself, and, with
 `global.networking.fabricManager: netris`, also the Netris Fabric Manager
 (`ConfigMap` `osac-network-fabric-manager-netris`: name `netris`, `ansible_role`
 `osac.templates.netris`, `network_types` `evpn`, `capabilities`
-`eastWestEthernet,security_group_icmp`, `immutable`). For `netris`, skip this procedure.
+`eastWestEthernet,security_group_icmp,security_group_physical_noop`, `immutable`). For `netris`, skip this procedure.
+
+A release that changes the `data` of a registration the installer renders
+cannot upgrade in place: the `ConfigMap` is immutable, so `helm upgrade` fails
+on it. Delete the registration first, and the upgrade recreates it with the new
+content. The `NetworkClass` reports `FAILED` with the "matches no ConfigMap"
+message until the recreated registration is read.
+
+```console
+oc delete configmap -n "$NS" osac-network-fabric-manager-netris
+```
+
+With `global.networking.fabricManager: agentless_net`, delete
+`osac-network-fabric-manager-agentless-net` instead.
 
 **Procedure**
 

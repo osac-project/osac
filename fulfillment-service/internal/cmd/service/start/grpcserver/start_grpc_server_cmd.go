@@ -544,15 +544,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to create JWT validator: %w", err)
 	}
-	c.logger.InfoContext(ctx, "Creating authentication interceptor")
-	authnInterceptor, err := auth.NewGrpcAuthnInterceptor().
-		SetLogger(c.logger).
-		SetJwtValidator(jwtValidator).
-		AddAnonymousMethodRegex(anonymousMethodsRegex).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create authentication interceptor: %w", err)
-	}
 
 	// Create the tenancy logic (needed by both authz interceptor and DAO):
 	c.logger.InfoContext(
@@ -595,11 +586,23 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create authorization evaluator: %w", err)
 	}
 
+	// Prepare the authentication interceptor with the shared subject resolver:
+	c.logger.InfoContext(ctx, "Creating authentication interceptor")
+	authnInterceptor, err := auth.NewGrpcAuthnInterceptor().
+		SetLogger(c.logger).
+		SetJwtValidator(jwtValidator).
+		SetSubjectResolver(evaluator).
+		SetStreamTxManager(txManager).
+		AddAnonymousMethodRegex(anonymousMethodsRegex).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create authentication interceptor: %w", err)
+	}
+
 	// Prepare the authorization interceptor:
 	c.logger.InfoContext(ctx, "Creating authorization interceptor")
 	authzInterceptor, err := auth.NewGrpcAuthzInterceptor().
 		SetLogger(c.logger).
-		AddAnonymousMethodRegex(anonymousMethodsRegex).
 		SetMetadataFetcher(metadataFetcher).
 		SetProjectMembershipMetadataFetcher(pmMetadataFetcher).
 		SetEvaluator(evaluator).

@@ -113,7 +113,7 @@ func (s *clusterFixture) checkDiscoveryBlocked(ctx context.Context, g Gomega) {
 	g.Expect(apimeta.IsStatusConditionTrue(order.Status.Conditions, "InfraEnvReady")).To(BeFalse())
 
 	for _, worker := range order.Status.Workers {
-		g.Expect(worker.BareMetalInstance.ID).To(BeEmpty())
+		g.Expect(worker.Instance.ID).To(BeEmpty())
 	}
 
 	allocationCount := len(s.workerBMIs(ctx, g))

@@ -40,6 +40,10 @@ func TestServers(t *testing.T) {
 
 const testTenant = "test-tenant"
 
+func jwtSubjectContext(ctx context.Context, subject *auth.Subject) context.Context {
+	return auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, subject), "jwt")
+}
+
 var (
 	ctx         context.Context
 	ctrl        *gomock.Controller
@@ -112,7 +116,7 @@ var _ = BeforeEach(func() {
 	// Create a context:
 	ctx = context.Background()
 	// Direct server calls carry the subject the authentication interceptor normally adds.
-	ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: "test-user"})
+	ctx = jwtSubjectContext(ctx, &auth.Subject{User: "test-user"})
 
 	// Prepare the database pool:
 	db, err := server.NewInstance().Build()

@@ -448,11 +448,10 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.SecretsDeleteResponse{Object: object}
 
 	if obj != nil && obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()
@@ -534,7 +533,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
 		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 	)
-	subject, present := auth.SubjectPresent(ctx)
+	subject, present := auth.SubjectFromContextOK(ctx)
 	if present {
 		var tenants []string
 		for _, tenant := range subject.TenantAdminTenants {

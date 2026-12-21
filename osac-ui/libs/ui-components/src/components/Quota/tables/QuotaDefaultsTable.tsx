@@ -29,6 +29,7 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   filterQuotaDimensions,
+  formatQuotaValue,
   quotaDimensionCatalog,
   quotaDomainLabel,
 } from '../utils/quotaDimensions';
@@ -134,7 +135,7 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
                     <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
                     <Td dataLabel={t('Default limit')}>
                       {item?.spec?.value !== undefined
-                        ? `${item.spec.value.toString()} ${info.unit}`
+                        ? formatQuotaValue(item.spec.value, info.unit)
                         : t('Not set (0)')}
                     </Td>
                     <Td dataLabel={t('Actions')} isActionCell>

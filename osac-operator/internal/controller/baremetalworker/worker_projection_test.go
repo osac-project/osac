@@ -36,8 +36,8 @@ func observeWorkerFixture(workers []v1alpha1.WorkerStatus, agents *unstructured.
 	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}, Status: v1alpha1.ClusterOrderStatus{Workers: append([]v1alpha1.WorkerStatus(nil), workers...)}}
 	var bmis []*privatev1.BareMetalInstance
 	for _, w := range workers {
-		if w.Kind == workerKindBMI && w.BareMetalInstance.ID != "" && exists(w.BareMetalInstance.ID) {
-			bmis = append(bmis, ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID))
+		if w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID != "" && exists(w.Instance.ID) {
+			bmis = append(bmis, ownedBMIFixture(co, w.Instance.Name, w.Instance.ID))
 		}
 	}
 	observed := indexWorkerBMIs(bmis)

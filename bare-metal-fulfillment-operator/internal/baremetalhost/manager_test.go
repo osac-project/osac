@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -188,10 +187,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should be idempotent with matching consumerRef", func() {
 			existing := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Spec: metal3api.BareMetalHostSpec{
 					ConsumerRef: &corev1.ObjectReference{
 						APIVersion: "osac.openshift.io/v1alpha1",
@@ -215,10 +212,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should return error with different consumerRef", func() {
 			existing := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Spec: metal3api.BareMetalHostSpec{
 					ConsumerRef: &corev1.ObjectReference{
 						Name: "other-instance-uid",
@@ -239,10 +234,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should be idempotent when both consumerRefs are nil", func() {
 			existing := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 			}
 			mgr := newTestManager(existing)
 
@@ -256,11 +249,9 @@ var _ = Describe("BareMetalHost Manager", func() {
 	Describe("DeleteBMH", func() {
 		It("should delete an existing BMH", func() {
 			existing := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
-				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
+				Name:      "node001",
+				Namespace: testNamespace,
+				Spec:      metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
 			}
 			mgr := newTestManager(existing)
 
@@ -282,7 +273,7 @@ var _ = Describe("BareMetalHost Manager", func() {
 	Describe("GetHardwareNICs", func() {
 		bmhWithStatus := func(name string, nics ...metal3api.NIC) *metal3api.BareMetalHost {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+				Name: name, Namespace: testNamespace,
 			}
 			if len(nics) > 0 {
 				bmh.Status.HardwareDetails = &metal3api.HardwareDetails{NIC: nics}
@@ -291,7 +282,7 @@ var _ = Describe("BareMetalHost Manager", func() {
 		}
 		hardwareData := func(name string, nics ...metal3api.NIC) *metal3api.HardwareData {
 			return &metal3api.HardwareData{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+				Name: name, Namespace: testNamespace,
 				Spec: metal3api.HardwareDataSpec{
 					HardwareDetails: &metal3api.HardwareDetails{NIC: nics},
 				},
@@ -405,10 +396,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 	Describe("IsBMHAvailable", func() {
 		It("should return true when available and OK", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Status: metal3api.BareMetalHostStatus{
 					Provisioning: metal3api.ProvisionStatus{
 						State: metal3api.StateAvailable,
@@ -425,10 +414,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should return false when registering", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Status: metal3api.BareMetalHostStatus{
 					Provisioning: metal3api.ProvisionStatus{
 						State: metal3api.StateRegistering,
@@ -445,10 +432,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should return false when inspecting", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Status: metal3api.BareMetalHostStatus{
 					Provisioning: metal3api.ProvisionStatus{
 						State: metal3api.StateInspecting,
@@ -465,10 +450,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should return false when preparing", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Status: metal3api.BareMetalHostStatus{
 					Provisioning: metal3api.ProvisionStatus{
 						State: metal3api.StatePreparing,
@@ -485,10 +468,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("should return error when operational status is error", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 				Status: metal3api.BareMetalHostStatus{
 					Provisioning: metal3api.ProvisionStatus{
 						State: metal3api.StateAvailable,
@@ -518,10 +499,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 	Describe("BMHExists", func() {
 		It("should return true when BMH exists", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001",
-					Namespace: testNamespace,
-				},
+				Name:      "node001",
+				Namespace: testNamespace,
 			}
 			mgr := newTestManager(bmh)
 
@@ -531,7 +510,7 @@ var _ = Describe("BareMetalHost Manager", func() {
 		})
 
 		It("checks the API when the cache has not seen the BMH", func() {
-			bmh := &metal3api.BareMetalHost{ObjectMeta: metav1.ObjectMeta{Name: "node001", Namespace: testNamespace}}
+			bmh := &metal3api.BareMetalHost{Name: "node001", Namespace: testNamespace}
 			scheme := newTestScheme()
 			cachedClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 			apiClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bmh).Build()
@@ -557,8 +536,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 	Describe("DeleteBMH", func() {
 		It("deletes a matching BMH and tolerates its absence", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "netbox-46", Namespace: testNamespace, UID: "host-A"},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
+				Name: "netbox-46", Namespace: testNamespace, UID: "host-A",
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
 			}
 			mgr := newTestManager(bmh)
 			Expect(mgr.DeleteBMH(ctx, "netbox-46", "bmi-A")).To(Succeed())
@@ -568,8 +547,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		It("does not delete a replacement BMH with the same name", func() {
 			original := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "netbox-46", Namespace: testNamespace, UID: "host-old"},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
+				Name: "netbox-46", Namespace: testNamespace, UID: "host-old",
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
 			}
 			replacement := original.DeepCopy()
 			replacement.UID = "host-new"
@@ -587,8 +566,8 @@ var _ = Describe("BareMetalHost Manager", func() {
 
 		DescribeTable("preserves a BMH without the expected consumerRef", func(ref *corev1.ObjectReference) {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "netbox-46", Namespace: testNamespace},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: ref},
+				Name: "netbox-46", Namespace: testNamespace,
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: ref},
 			}
 			mgr := newTestManager(bmh)
 			Expect(mgr.DeleteBMH(ctx, "netbox-46", "bmi-B")).To(MatchError(ContainSubstring("not owned by this BMI")))

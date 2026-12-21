@@ -121,7 +121,7 @@ func (s *clusterFixture) observeWorkers(ctx context.Context, order *osacv1.Clust
 			var objects bmfv1.BareMetalInstanceList
 
 			err := environment.Client.List(ctx, &objects, client.InNamespace(environment.Namespace),
-				client.MatchingLabels{"osac.openshift.io/baremetalinstance-uuid": worker.BareMetalInstance.ID})
+				client.MatchingLabels{"osac.openshift.io/baremetalinstance-uuid": worker.Instance.ID})
 			g.Expect(err).NotTo(HaveOccurred())
 			// Count mismatches expose no allocation payloads.
 			matchingInstances := len(objects.Items)
@@ -142,7 +142,7 @@ func (s *clusterFixture) observeWorkers(ctx context.Context, order *osacv1.Clust
 			"instanceUID",
 			instance.GetUID(),
 			"allocation",
-			worker.BareMetalInstance.ID,
+			worker.Instance.ID,
 		)
 	}
 

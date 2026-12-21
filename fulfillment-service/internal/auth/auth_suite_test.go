@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -76,6 +77,35 @@ func newTestEvaluator() *EvaluatorBuilder {
 }
 
 var testRoleTxManager database.TxManager
+
+// contextWithTokenSubject simulates authn's handoff for a validated-token fixture
+// whose subject needs only the identity claims, without configured platform scope.
+func contextWithTokenSubject(ctx context.Context, token *jwt.Token) context.Context {
+	GinkgoHelper()
+	identity, err := ExtractAuthContext(token)
+	Expect(err).NotTo(HaveOccurred())
+	subject, err := resolveSubject(identity)
+	Expect(err).NotTo(HaveOccurred())
+	ctx = ContextWithToken(ctx, token)
+	ctx = ContextWithAuthenticationMethod(ctx, identity.AuthMethod)
+	return ContextWithSubject(ctx, subject)
+}
+
+// evaluateAs supplies the base subject normally installed by authn. Invalid
+// identities deliberately use an empty subject to exercise fail-closed evaluation.
+func evaluateAs(evaluator AuthorizationEvaluator, ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
+	_, err := resolveSubject(identity)
+	var subject *Subject
+	if err != nil {
+		subject = &Subject{}
+	} else {
+		subject, err = evaluator.(SubjectResolver).ResolveSubject(ctx, identity, method)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return evaluator.Evaluate(ContextWithSubject(ctx, subject), identity, method)
+}
 
 func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 	roles := make([]serviceaccounts.BoundRole, 0, len(names))

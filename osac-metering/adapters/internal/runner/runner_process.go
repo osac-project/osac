@@ -159,7 +159,7 @@ func (r *Runner) checkOutOfOrder(ce cloudevents.Event, provider string) {
 		return
 	}
 
-	var data map[string]interface{}
+	var data map[string]any
 	if err := json.Unmarshal(ce.Data(), &data); err != nil {
 		return
 	}

@@ -109,6 +109,57 @@ var _ = Describe("Database tool", func() {
 		)
 	})
 
+	Describe("External IP DNS claims schema classification", func() {
+		var checker Tool
+
+		BeforeEach(func(ctx context.Context) {
+			instance, err := server.NewInstance().Build()
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(instance.Close)
+			url, err := instance.Url(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			checker, err = NewTool().SetLogger(logger).SetURL(url).Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("classifies ExternalIP DNS claims as internal non-object storage", func(ctx context.Context) {
+			pool, err := checker.Pool(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(pool.Close)
+			implementation := checker.(*tool)
+			columns, err := implementation.fetchColumns(ctx, pool, "external_ip_dns_claims")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(columns).To(Equal(map[string]string{
+				"id":                 "text",
+				"claim_key":          "text",
+				"allocation_id":      "text",
+				"tenant":             "text",
+				"creation_timestamp": "timestamp with time zone",
+			}))
+			Expect(implementation.checkPrimaryKey(ctx, pool, "external_ip_dns_claims", "id")).To(BeZero())
+			var forbidden int
+			Expect(pool.QueryRow(ctx, `select
+				(select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+				 where n.nspname = 'public' and c.relname in
+				 ('active_external_ip_dns_claims', 'archived_external_ip_dns_claims')) +
+				(select count(*) from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+				 where t.tgrelid = 'external_ip_dns_claims'::regclass and not t.tgisinternal
+				 and (t.tgname in ('enqueue_change', 'materialize_active_objects')
+				      or p.proname in ('enqueue_change', 'materialize_active_objects'))) +
+				(select count(*) from pg_constraint where conrelid = 'external_ip_dns_claims'::regclass
+				 and contype = 'f')
+			`).Scan(&forbidden)).To(Succeed())
+			Expect(forbidden).To(BeZero(),
+				"DNS claims must not acquire resource companions, publication or foreign keys")
+			objects, err := implementation.listObjectTables(ctx, pool)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(objects).ToNot(ContainElement("external_ip_dns_claims"))
+			Expect(objects).To(ContainElement("external_ips"))
+			Expect(objects).To(ContainElement("external_ip_pools"))
+			Expect(checker.CheckSchema(ctx)).To(Succeed())
+		})
+	})
+
 	Describe("URL configuration via builder methods", func() {
 		It("Accepts a URL set directly", func() {
 			tool, err := NewTool().

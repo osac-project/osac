@@ -48,9 +48,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// objectPrefix is the prefix that will be used in the `generateName` field of the resources created in the hub.
-const objectPrefix = "order-"
-
 // dockerConfigJSONKey is the Secret data key that holds a Kubernetes dockerconfigjson payload.
 const dockerConfigJSONKey = ".dockerconfigjson"
 
@@ -83,6 +80,8 @@ type function struct {
 	networkingHubReader   controllers.NetworkingHubReader
 	networkingCleanup     controllers.ClusterNetworkingCleanup
 	clustersClient        privatev1.ClustersClient
+	recordOrderActivity   func(context.Context, string, string) error
+	orderNameInventory    *orderNameInventory
 	hubsClient            privatev1.HubsClient
 	clusterVersionsClient privatev1.ClusterVersionsClient
 	securityGroupsClient  securityGroupsLister
@@ -152,6 +151,21 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		secretsClient:         privatev1.NewSecretsClient(b.connection),
 		hubCache:              b.hubCache,
 		maskCalculator:        masks.NewCalculator().Build(),
+	}
+	object.recordOrderActivity = func(ctx context.Context, clusterID, name string) error {
+		_, err := object.clustersClient.SyncOrderNameActivity(ctx, privatev1.ClustersSyncOrderNameActivityRequest_builder{
+			ClusterId:  clusterID,
+			ActiveName: name,
+		}.Build())
+		return err
+	}
+	object.orderNameInventory = &orderNameInventory{
+		hubs: object.hubsClient, hubCache: b.hubCache, record: object.recordOrderActivity,
+		checkpoint: func(ctx context.Context, markComplete bool) (bool, error) {
+			reply, err := object.clustersClient.OrderNameInventory(ctx,
+				privatev1.ClustersOrderNameInventoryRequest_builder{MarkComplete: markComplete}.Build())
+			return reply.GetComplete(), err
+		},
 	}
 	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
 		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
@@ -224,10 +238,12 @@ func (t *task) update(ctx context.Context) error {
 		return err
 	}
 
-	// Do nothing if the cluster is in a terminal failure state. For both progressing and ready
-	// clusters we need to sync the spec to the ClusterOrder, as the user may update node set
-	// sizes on a ready cluster.
+	// Failed clusters can still repair name activity, but must not create or
+	// update an order. Only progressing and ready clusters sync the spec.
 	state := t.cluster.GetStatus().GetState()
+	if state == privatev1.ClusterState_CLUSTER_STATE_FAILED {
+		return t.syncFailedClusterOrderNameActivity(ctx)
+	}
 	if state != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING &&
 		state != privatev1.ClusterState_CLUSTER_STATE_READY {
 		return nil
@@ -263,6 +279,9 @@ func (t *task) update(ctx context.Context) error {
 	// Get the K8S object:
 	object, err := t.getKubeObject(ctx)
 	if err != nil {
+		return err
+	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
 		return err
 	}
 
@@ -308,13 +327,25 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create or update the Kubernetes object:
 	if object == nil {
+		reservation, reserveErr := t.r.reserveOrderName(ctx, t.cluster.GetId())
+		if status.Code(reserveErr) == codes.ResourceExhausted {
+			t.setFailed(reserveErr)
+			return nil
+		}
+		if reserveErr != nil {
+			return fmt.Errorf("reserve ClusterOrder name: %w", reserveErr)
+		}
+		name := reservation.GetName()
+		if name == "" {
+			return errors.New("ClusterOrder name reservation returned an empty name")
+		}
 		orderAnnotations := map[string]string{
 			annotations.Tenant: t.cluster.GetMetadata().GetTenant(),
 		}
 		setUpgradeAttemptAnnotations(orderAnnotations, t.cluster.GetStatus())
 		object := &osacv1alpha1.ClusterOrder{
-			Namespace:    t.hubNamespace,
-			GenerateName: objectPrefix,
+			Namespace: t.hubNamespace,
+			Name:      name,
 			Labels: map[string]string{
 				labels.ClusterOrderUuid: t.cluster.GetId(),
 			},
@@ -324,6 +355,9 @@ func (t *task) update(ctx context.Context) error {
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
 			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+		}
+		if err := t.syncOrderNameActivity(ctx, object); err != nil {
+			return err
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -384,6 +418,33 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	return err
+}
+
+func (r *function) reserveOrderName(ctx context.Context, clusterID string) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	if r.orderNameInventory != nil {
+		if err := r.orderNameInventory.ensure(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return r.clustersClient.ReserveOrderName(ctx, privatev1.ClustersReserveOrderNameRequest_builder{ClusterId: clusterID}.Build())
+}
+
+func (t *task) syncFailedClusterOrderNameActivity(ctx context.Context) error {
+	if t.r.recordOrderActivity == nil || t.cluster.GetStatus().GetHub() == "" {
+		return nil
+	}
+	if err := t.getHub(ctx); err != nil {
+		if errors.Is(err, controllers.ErrHubNotFound) {
+			// A decommissioned hub is not proof that its order was deleted.
+			return nil
+		}
+		return err
+	}
+	order, err := t.getKubeObject(ctx)
+	if err != nil {
+		return err
+	}
+	return t.syncOrderNameActivity(ctx, order)
 }
 
 func setUpgradeAttemptAnnotations(values map[string]string, status *privatev1.ClusterStatus) {
@@ -720,9 +781,15 @@ func (t *task) delete(ctx context.Context) (err error) {
 	// CleanupExternalAccess waits for the attachment/IP finalizers. Reclaim
 	// management on the deletion path and let the next pass perform the normal
 	// DNS-before-ExternalIP ordering.
-	if object, objectErr := t.getKubeObject(ctx); objectErr != nil {
-		return objectErr
-	} else if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
+	object, err := t.getKubeObject(ctx)
+	if err != nil {
+		return err
+	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
+		return err
+	}
+	initialOrderName := observedClusterOrderName(object)
+	if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
 		object.GetAnnotations()["osac.openshift.io/management-state"] == "unmanaged" &&
 		object.GetDeletionTimestamp() == nil {
 		base := object.DeepCopy()
@@ -752,9 +819,14 @@ func (t *task) delete(ctx context.Context) (err error) {
 	}
 
 	// Delete the K8S object:
-	object, err := t.getKubeObject(ctx)
+	object, err = t.getKubeObject(ctx)
 	if err != nil {
 		return
+	}
+	if observedClusterOrderName(object) != initialOrderName {
+		if err = t.syncOrderNameActivity(ctx, object); err != nil {
+			return
+		}
 	}
 	if object == nil {
 		t.r.logger.DebugContext(
@@ -789,6 +861,9 @@ func (t *task) delete(ctx context.Context) (err error) {
 			slog.String("name", object.GetName()))
 		return nil
 	}
+	if err = t.syncOrderNameActivity(ctx, nil); err != nil {
+		return err
+	}
 
 	if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 		return err
@@ -798,6 +873,23 @@ func (t *task) delete(ctx context.Context) (err error) {
 	}
 	t.removeFinalizer()
 	return
+}
+
+func (t *task) syncOrderNameActivity(ctx context.Context, order *osacv1alpha1.ClusterOrder) error {
+	if t.r.recordOrderActivity == nil {
+		return nil
+	}
+	if err := t.r.recordOrderActivity(ctx, t.cluster.GetId(), observedClusterOrderName(order)); err != nil {
+		return fmt.Errorf("sync ClusterOrder name activity: %w", err)
+	}
+	return nil
+}
+
+func observedClusterOrderName(order *osacv1alpha1.ClusterOrder) string {
+	if order == nil {
+		return ""
+	}
+	return order.Name
 }
 
 func (t *task) selectHub(ctx context.Context) error {

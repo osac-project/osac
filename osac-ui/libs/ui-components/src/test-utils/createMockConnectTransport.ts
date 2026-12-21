@@ -992,8 +992,11 @@ export const createMockConnectTransport = (
             if (!matchesNumber('this\\.spec\\.severity', notification.spec?.severity)) {
               return false;
             }
-            const search = filter.match(/this\.spec\.title\.contains\("([^"]*)"\)/);
-            if (search && !(notification.spec?.title ?? '').includes(search[1])) {
+            const search = filter.match(/this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\)/);
+            if (
+              search &&
+              !(notification.spec?.title ?? '').includes(JSON.parse(search[1]) as string)
+            ) {
               return false;
             }
             return true;

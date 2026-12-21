@@ -15,6 +15,7 @@ import {
   NotificationSchema,
   NotificationSeverity,
   NotificationState,
+  type NotificationsDeleteRequest,
   type NotificationsListRequest,
   type NotificationsUpdateRequest,
   SubnetReferenceSchema,
@@ -23,7 +24,6 @@ import {
 
 import {
   ANNOUNCEMENT_LIST_FILTER,
-  ANNOUNCEMENT_TYPE_BROADCAST,
   INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   UNREAD_INBOX_FILTER,
@@ -35,7 +35,7 @@ import {
   useDeleteNotification,
   useNotification,
   useNotificationsList,
-  useUpdateNotificationState,
+  useUpdateNotification,
 } from './notifications';
 import { ApiProvider } from '../../api/api-context';
 import {
@@ -82,12 +82,6 @@ const renderWithTransport = <T>(
   const { wrapper, queryClient } = makeWrapper(transport);
   return { ...renderHook(hook, { wrapper }), queryClient };
 };
-
-describe('ANNOUNCEMENT_TYPE_BROADCAST', () => {
-  it('is the public broadcast type string', () => {
-    expect(ANNOUNCEMENT_TYPE_BROADCAST).toBe('osac.notification.announcement.broadcast');
-  });
-});
 
 describe('notificationsListFilter', () => {
   it.each([
@@ -144,8 +138,16 @@ describe('UNREAD_INBOX_FILTER', () => {
         makeNotification('unread-quota', NotificationKind.QUOTA, NotificationState.UNREAD),
         makeNotification('unread-meter', NotificationKind.METER, NotificationState.UNREAD),
         makeNotification('unread-billing', NotificationKind.BILLING, NotificationState.UNREAD),
-        makeNotification('unread-unspecified', NotificationKind.UNSPECIFIED, NotificationState.UNREAD),
-        makeNotification('unread-announcement', NotificationKind.ANNOUNCEMENT, NotificationState.UNREAD),
+        makeNotification(
+          'unread-unspecified',
+          NotificationKind.UNSPECIFIED,
+          NotificationState.UNREAD,
+        ),
+        makeNotification(
+          'unread-announcement',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.UNREAD,
+        ),
         makeNotification('read-event', NotificationKind.EVENT, NotificationState.READ),
       ],
     };
@@ -320,10 +322,10 @@ describe('notification resource hooks', () => {
     });
   });
 
-  it('updates only spec.state with an explicit update mask', async () => {
+  it('derives the update mask from a state-only object', async () => {
     let request: NotificationsUpdateRequest | undefined;
     const { result } = renderWithTransport(
-      () => useUpdateNotificationState(),
+      () => useUpdateNotification(),
       {},
       {
         onNotificationUpdate: (req) => {
@@ -334,7 +336,9 @@ describe('notification resource hooks', () => {
     );
 
     await act(async () => {
-      await result.current.mutateAsync({ id: 'n-1', state: NotificationState.READ });
+      await result.current.mutateAsync({
+        object: { id: 'n-1', spec: { state: NotificationState.READ } },
+      });
     });
 
     expect(request?.object?.id).toBe('n-1');
@@ -343,14 +347,25 @@ describe('notification resource hooks', () => {
   });
 
   it('deletes a notification by id', async () => {
-    const { result } = renderWithTransport(() => useDeleteNotification(), {
-      notifications: [makeNotification('n-1')],
-    });
+    let request: NotificationsDeleteRequest | undefined;
+    const { result } = renderWithTransport(
+      () => useDeleteNotification(),
+      {
+        notifications: [makeNotification('n-1')],
+      },
+      {
+        onNotificationDelete: (req) => {
+          request = req;
+          return {};
+        },
+      },
+    );
 
     await act(async () => {
       await result.current.mutateAsync({ id: 'n-1' });
     });
 
+    expect(request?.id).toBe('n-1');
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 });

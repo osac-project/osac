@@ -1,8 +1,6 @@
 import { type TimestampFormat, formatTimestamp } from './dateFormat';
 import { type ProtoTimestamp, toDate } from './protoTimestamp';
 
-export type { ProtoTimestamp, TimestampFormat };
-
 export interface TimestampProps {
   value?: ProtoTimestamp | string | Date | null;
   fallback?: string;

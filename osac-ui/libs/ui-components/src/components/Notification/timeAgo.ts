@@ -14,10 +14,10 @@ const MAX_CLOCK_SKEW_MS = MINUTE_MS;
 /**
  * Relative age of a timestamp: `Xm ago` / `Xh ago` / `Xd ago`, an absolute
  * short date beyond 7 days, `just now` for the present and small clock skew.
- * All user-visible strings go through t(). Returns `—` when the input
- * cannot be parsed.
+ * Relative labels go through t(); the absolute-date fallback and the em dash
+ * for unparseable input are locale glyphs, not catalog strings.
  */
-export const timeAgo = (value: TimeAgoInput, now: Date = new Date(), t: TFunction): string => {
+export const timeAgo = (value: TimeAgoInput, t: TFunction, now: Date = new Date()): string => {
   const date = toDate(value);
   if (!date) {
     return '—';

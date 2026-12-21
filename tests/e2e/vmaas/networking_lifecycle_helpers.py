@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import suppress
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
@@ -29,6 +28,26 @@ class SubnetCreationError(RuntimeError):
         self.rollback_confirmed = rollback_confirmed
 
 
+class VirtualNetworkCreationError(RuntimeError):
+    def __init__(
+        self,
+        virtual_network_id: str,
+        virtual_network_cr_name: str | None,
+        rollback_confirmed: bool,
+        cause: Exception,
+        cleanup_error: Exception | None,
+    ) -> None:
+        rollback = "succeeded" if rollback_confirmed else "failed"
+        message = f"VirtualNetwork creation failed and rollback {rollback}: {cause}"
+        if cleanup_error is not None:
+            message = f"{message}; cleanup error: {cleanup_error}"
+        super().__init__(message)
+        self.virtual_network_id = virtual_network_id
+        self.virtual_network_cr_name = virtual_network_cr_name
+        self.rollback_confirmed = rollback_confirmed
+        self.cleanup_error = cleanup_error
+
+
 def create_and_wait_for_virtual_network(
     grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, ipv4_cidr: str, project: str | None = None
 ) -> tuple[str, str]:
@@ -39,10 +58,15 @@ def create_and_wait_for_virtual_network(
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
         return virtual_network_id, virtual_network_cr_name
-    except Exception:
-        with suppress(Exception):
+    except Exception as setup_error:
+        cleanup_error: Exception | None = None
+        try:
             delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, virtual_network_cr_name)
-        raise
+        except Exception as exc:
+            cleanup_error = exc
+        raise VirtualNetworkCreationError(
+            virtual_network_id, virtual_network_cr_name, cleanup_error is None, setup_error, cleanup_error
+        ) from setup_error
 
 
 def create_and_wait_for_subnet(

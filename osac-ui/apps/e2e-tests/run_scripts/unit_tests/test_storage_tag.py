@@ -55,18 +55,26 @@ class StorageTagTests(unittest.TestCase):
         self.assertIn("--no-deps", args)
         self.assertIn("--list", args)
 
-    def test_full_flow_refuses_missing_storage_fixtures(self):
+    def test_full_flow_lists_without_preprovisioned_fixtures(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("OSAC_")}
+        env.update(
+            PATH=f"{self.bin}:{env['PATH']}",
+            OSAC_UI_BASE_URL="http://localhost:5173",
+            OSAC_CLI_PATH="/usr/bin/true",
+            TEST_ARGS=str(self.output),
+        )
         result = subprocess.run(
-            ["bash", str(RUNNER), "--tag=vmaas_all"],
+            ["bash", str(RUNNER), "--tag=vmaas_all", "--list"],
             cwd=UI_DIR,
             env=env,
             text=True,
             capture_output=True,
             check=False,
         )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("OSAC_STORAGE_E2E_USERNAME", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.output.read_text().splitlines()
+        self.assertIn("--project=vmaas-all-full-flows", args)
+        self.assertIn("--list", args)
 
     def test_run_refuses_missing_tenant_fixtures(self):
         result = self.run_tag()

@@ -269,21 +269,36 @@ if [[ -n "$FLOW_TAG" ]]; then
   [[ "$flow_no_deps" == true ]] && NO_DEPS=true
 fi
 
-if [[ ( "$FLOW_TAG" == vmaas_storage || "$FLOW_TAG" == vmaas_all ) && "$PW_LIST" == false ]]; then
-  for variable in OSAC_STORAGE_E2E_USERNAME OSAC_STORAGE_E2E_PASSWORD \
-    OSAC_STORAGE_E2E_SECOND_USERNAME OSAC_STORAGE_E2E_SECOND_PASSWORD \
-    OSAC_STORAGE_E2E_PROJECT OSAC_STORAGE_E2E_SECOND_PROJECT OSAC_STORAGE_E2E_CATALOG \
-    OSAC_STORAGE_E2E_INSTANCE_TYPE OSAC_STORAGE_E2E_DISK_IMAGE OSAC_STORAGE_E2E_TIER \
-    OSAC_STORAGE_E2E_RUN_DIR; do
-    [[ -n "${!variable:-}" ]] || fail "${variable} is required for the selected flow."
-  done
-  [[ "${OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE:-}" == true ]] ||
-    fail "The selected flow requires authorization to create and delete run-owned VMs."
-  [[ "${OSAC_STORAGE_E2E_AUTO_TENANTS:-}" != true &&
-    "${OSAC_STORAGE_E2E_AUTO_PREREQUISITES:-}" != true ]] ||
-    fail "The selected flow uses pre-provisioned storage fixtures; disable automatic storage setup."
-  [[ -d "$OSAC_STORAGE_E2E_RUN_DIR" && -w "$OSAC_STORAGE_E2E_RUN_DIR" ]] ||
-    fail "OSAC_STORAGE_E2E_RUN_DIR must be an existing writable recovery directory."
+if [[ "$FLOW_TAG" == vmaas_all && "$PW_LIST" == false ]]; then
+  # Storage as part of the full vmaas suite behaves like all other vmaas tests:
+  # it uses automatic tenant/prerequisite provisioning via the provider admin
+  # (OSAC_STORAGE_E2E_AUTO_TENANTS / AUTO_PREREQUISITES). No pre-provisioned
+  # fixture requirement — when the admin RBAC issue is fixed the full flow can
+  # be validated with a single prepare step. Specs gate themselves with
+  # test.skip (ALLOW_CREATE_DELETE / ALLOW_TENANT_QUOTAS / LVMS tier).
+  true
+elif [[ "$FLOW_TAG" == vmaas_storage && "$PW_LIST" == false ]]; then
+  if [[ "${OSAC_STORAGE_E2E_AUTO_TENANTS:-}" == true || "${OSAC_STORAGE_E2E_AUTO_PREREQUISITES:-}" == true ]]; then
+    # Automatic mode: runner validates admin authorization, prerequisites are
+    # created in vmaas-storage-prerequisites dependency and tenants per spec.
+    [[ "${OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE:-}" == true ]] ||
+      fail "The selected flow requires authorization to create and delete run-owned VMs."
+    [[ -n "${OSAC_ADMIN_USERNAME:-}" && -n "${OSAC_ADMIN_PASSWORD:-}" ]] ||
+      fail "OSAC_ADMIN_USERNAME and OSAC_ADMIN_PASSWORD are required for automatic storage setup."
+  else
+    # Externally prepared fixture mode (workaround) — require pre-provisioned tenant users.
+    for variable in OSAC_STORAGE_E2E_USERNAME OSAC_STORAGE_E2E_PASSWORD \
+      OSAC_STORAGE_E2E_SECOND_USERNAME OSAC_STORAGE_E2E_SECOND_PASSWORD \
+      OSAC_STORAGE_E2E_PROJECT OSAC_STORAGE_E2E_SECOND_PROJECT OSAC_STORAGE_E2E_CATALOG \
+      OSAC_STORAGE_E2E_INSTANCE_TYPE OSAC_STORAGE_E2E_DISK_IMAGE OSAC_STORAGE_E2E_TIER \
+      OSAC_STORAGE_E2E_RUN_DIR; do
+      [[ -n "${!variable:-}" ]] || fail "${variable} is required for the selected flow."
+    done
+    [[ "${OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE:-}" == true ]] ||
+      fail "The selected flow requires authorization to create and delete run-owned VMs."
+    [[ -d "$OSAC_STORAGE_E2E_RUN_DIR" && -w "$OSAC_STORAGE_E2E_RUN_DIR" ]] ||
+      fail "OSAC_STORAGE_E2E_RUN_DIR must be an existing writable recovery directory."
+  fi
 fi
 
 [[ "$SETUP_ONLY" == false ]] || fail "Select a flow with --tag, --test, --project, or --run-smoke."

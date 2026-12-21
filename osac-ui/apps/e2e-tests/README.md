@@ -434,20 +434,29 @@ Storage and isolation assertions use non-admin tenant users.
 | `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate                    |
 
 The full `--tag=vmaas_all` flow includes the happy, resize, and storage
-journeys. It needs the same pre-provisioned storage fixtures described below,
-in addition to the administrator and prerequisites used by the other flows.
-The runner refuses the full flow when required storage fixtures are missing.
+journeys and behaves like all other vmaas full flows: it uses the same
+provider-admin provisioning as the generic `create.*` specs. When
+`OSAC_STORAGE_E2E_AUTO_TENANTS=true` and
+`OSAC_STORAGE_E2E_AUTO_PREREQUISITES=true` (with
+`OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE=true` and
+`OSAC_STORAGE_E2E_ALLOW_TENANT_QUOTAS=true`), the storage prerequisites
+(catalog, disk image, instance type) and tenants are created automatically in
+their Playwright dependency projects and cleaned up in reverse order. Until the
+admin RBAC issue is fixed, run `prepare-setup-for-ui-run.sh` once and the
+storage cases report as Not run / Blocked via `test.skip` — no separate
+pre-provisioned fixture preparation is required for `vmaas_all`.
 
-The container runner also accepts `--tag=vmaas_storage` for externally
-prepared fixtures. It selects the `vmaas-storage` project without the
+`--tag=vmaas_storage` supports both modes. In automatic mode (preferred) set the
+same `AUTO_TENANTS` / `AUTO_PREREQUISITES` / `ALLOW_*` flags as above and run
+with the provider and Keycloak administrators. In externally prepared fixture
+mode (workaround), it selects the `vmaas-storage` project without the
 administrator-dependent setup projects. Supply both tenant-user credentials,
 both project names, the shared catalog, image, instance type, tier, and an
 existing writable `OSAC_STORAGE_E2E_RUN_DIR` on a persistent private mount.
 Set `OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE=true`; set
 `OSAC_STORAGE_E2E_ALLOW_SIX_DISKS=true` only after verifying quota and capacity.
-Prepare and remove the tenants through the authorized service-account workflow.
-The runner's CLI authentication can use the first tenant user; it does not need
-the Keycloak `admin` user for these pre-provisioned fixtures.
+The runner's CLI authentication can use the first tenant user for that mode;
+it does not need the Keycloak `admin` user.
 
 Alternatively, omit automatic setup and provide `OSAC_STORAGE_E2E_USERNAME`,
 `OSAC_STORAGE_E2E_PASSWORD`, and `OSAC_STORAGE_E2E_PROJECT` for a non-admin

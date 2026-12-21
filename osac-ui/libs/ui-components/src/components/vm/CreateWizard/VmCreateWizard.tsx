@@ -25,7 +25,6 @@ import VmGeneralStep from './VmGeneralStep';
 import { VmNetworkingStep } from './VmNetworkingStep';
 import { VmReviewStep } from './VmReviewStep';
 import { VmStorageStep } from './VmStorageStep';
-import VmUserData from './VmUserData';
 
 interface Props {
   /** Catalog item snapshot for a catalog-origin launch; omit for list-origin creation. */
@@ -99,55 +98,44 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
       validationSchema={schema}
       onSubmit={handleSubmit}
     >
-      <VmUserData initializeFamily={activeStep !== 'catalog' && activeStep !== 'general'}>
-        {({ isSecretCleared, isCheckingSecret, secretError, imageError }) => (
-          <FieldValidationProvider showErrors={validationAlert}>
-            <LeaveFormConfirmation />
-            <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
-              <Wizard
-                isVisitRequired
-                onStepChange={(_, step) => {
-                  setActiveStep(String(step.id) as VmWizardStepId);
-                  setValidationAlert(false);
-                }}
-                footer={
-                  <OSACWizardFooter
-                    onCancel={onClosed}
-                    stepHasErrors={stepHasErrors}
-                    error={provision.error}
-                    onErrorReset={provision.reset}
+      <FieldValidationProvider showErrors={validationAlert}>
+        <LeaveFormConfirmation />
+        <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
+          <Wizard
+            isVisitRequired
+            onStepChange={(_, step) => {
+              setActiveStep(String(step.id) as VmWizardStepId);
+              setValidationAlert(false);
+            }}
+            footer={
+              <OSACWizardFooter
+                onCancel={onClosed}
+                stepHasErrors={stepHasErrors}
+                error={provision.error}
+                onErrorReset={provision.reset}
+              />
+            }
+          >
+            {steps.map((step) => (
+              <WizardStep key={step} id={step} name={stepLabels[step]}>
+                {includeCatalogStep && step === 'catalog' && (
+                  <CatalogStep<ComputeInstanceCatalogItem, ComputeInstanceWizardValues>
+                    catalogService={ComputeInstanceCatalogItems}
+                    getInitialFormValues={getComputeInstanceInitialValues}
+                    onCatalogItemSelected={setSelectedCatalogItem}
                   />
-                }
-              >
-                {steps.map((step) => (
-                  <WizardStep key={step} id={step} name={stepLabels[step]}>
-                    {includeCatalogStep && step === 'catalog' && (
-                      <CatalogStep<ComputeInstanceCatalogItem, ComputeInstanceWizardValues>
-                        catalogService={ComputeInstanceCatalogItems}
-                        getInitialFormValues={getComputeInstanceInitialValues}
-                        onCatalogItemSelected={setSelectedCatalogItem}
-                      />
-                    )}
-                    {step === 'general' && <VmGeneralStep />}
-                    {step === 'configuration' && <VmConfigurationStep imageError={imageError} />}
-                    {step === 'storage' && <VmStorageStep />}
-                    {step === 'networking' && <VmNetworkingStep />}
-                    {step === 'access' && (
-                      <VmAccessStep
-                        isSecretCleared={isSecretCleared}
-                        isCheckingSecret={isCheckingSecret}
-                        secretError={secretError}
-                        imageError={imageError}
-                      />
-                    )}
-                    {step === 'review' && <VmReviewStep isSecretCleared={isSecretCleared} />}
-                  </WizardStep>
-                ))}
-              </Wizard>
-            </PageSection>
-          </FieldValidationProvider>
-        )}
-      </VmUserData>
+                )}
+                {step === 'general' && <VmGeneralStep />}
+                {step === 'configuration' && <VmConfigurationStep />}
+                {step === 'storage' && <VmStorageStep />}
+                {step === 'networking' && <VmNetworkingStep />}
+                {step === 'access' && <VmAccessStep />}
+                {step === 'review' && <VmReviewStep />}
+              </WizardStep>
+            ))}
+          </Wizard>
+        </PageSection>
+      </FieldValidationProvider>
     </Formik>
   );
 };

@@ -27,8 +27,6 @@ interface UserDataFieldProps {
   name: string;
   projectName: string;
   isDisabled?: boolean;
-  isSecretDisabled?: boolean;
-  secretHelperText?: string;
   isRequired?: boolean;
   labelInfo?: ReactNode;
   label?: string;
@@ -46,8 +44,6 @@ const UserDataField = ({
   name,
   projectName,
   isDisabled = false,
-  isSecretDisabled = false,
-  secretHelperText,
   isRequired = false,
   labelInfo,
   label,
@@ -152,8 +148,8 @@ const UserDataField = ({
       </FormGroup>
       {currentSource === 'secret' ? (
         <SecretSelectionField
-          // Discard previous-filter options while the new scope or type loads.
-          key={`${projectName}:${secretType}`}
+          // Discard previous-type options while the new Secret type loads.
+          key={secretType}
           label={t('User data secret')}
           filter={cel<Secret>((filter) =>
             filter.and(
@@ -163,8 +159,7 @@ const UserDataField = ({
           )}
           name={secretRefName}
           placeholder={t('Select a user data secret')}
-          helperText={secretHelperText}
-          isDisabled={isDisabled || isSecretDisabled}
+          isDisabled={isDisabled}
           asFormGroup={false}
         />
       ) : (

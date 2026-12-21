@@ -15,7 +15,6 @@ interface SecretSelectionFieldProps {
   isRequired?: boolean;
   isDisabled?: boolean;
   placeholder?: string;
-  helperText?: string;
   asFormGroup?: boolean;
 }
 
@@ -27,7 +26,6 @@ const SecretSelectionField = ({
   isRequired,
   isDisabled,
   placeholder,
-  helperText,
   asFormGroup = true,
 }: SecretSelectionFieldProps) => {
   const { data, isLoading, error } = useListResource(Secrets, { filter });
@@ -43,7 +41,6 @@ const SecretSelectionField = ({
         isLoading={isLoading}
         isDisabled={isDisabled || !!error}
         placeholder={placeholder}
-        helperText={helperText}
         options={
           data?.items.length
             ? [

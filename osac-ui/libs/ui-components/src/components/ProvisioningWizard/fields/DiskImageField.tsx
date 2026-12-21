@@ -20,8 +20,6 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
-  /** Set false when the wizard initializes the family outside this step. */
-  initializeGuestOsFamily?: boolean;
   /** When set, incompatible images stay listed but disabled with an architecture reason. */
   instanceTypeCpuArchitecture?: string;
   /** Called when the user selects a disk image from the list (not on clear). */
@@ -36,7 +34,6 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
-  initializeGuestOsFamily = true,
   instanceTypeCpuArchitecture,
   onSelectDiskImage,
 }: DiskImageFieldProps) => {
@@ -54,7 +51,7 @@ const DiskImageField = ({
     DiskImages,
     { id: diskImageId },
     {
-      enabled: initializeGuestOsFamily && Boolean(diskImageId),
+      enabled: Boolean(diskImageId),
     },
   );
   const initialDiskImage = initialDiskImageResponse?.object;
@@ -69,7 +66,6 @@ const DiskImageField = ({
 
   useEffect(() => {
     if (
-      !initializeGuestOsFamily ||
       rawGuestOsFamily !== undefined ||
       !diskImageId ||
       isInitialDiskImageLoading ||
@@ -89,7 +85,6 @@ const DiskImageField = ({
     void setFieldValue(guestOsFamilyName, initialGuestOsFamily);
   }, [
     diskImageId,
-    initializeGuestOsFamily,
     guestOsFamilyName,
     initialDiskImage,
     initialDiskImageError,
@@ -133,10 +128,7 @@ const DiskImageField = ({
         isDisabled={isDisabled}
         onSelect={handleGuestOsFamilySelect}
       />
-      {initializeGuestOsFamily &&
-      initialDiskImageError &&
-      diskImageId &&
-      rawGuestOsFamily === undefined ? (
+      {initialDiskImageError && diskImageId && rawGuestOsFamily === undefined ? (
         <Alert variant="danger" isInline title={t('Could not load disk images')}>
           <Stack hasGutter>
             <StackItem>{getErrorMessage(initialDiskImageError)}</StackItem>

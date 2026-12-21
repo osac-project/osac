@@ -5,7 +5,6 @@ import { SecretSchema, SecretType } from '@osac/types';
 
 import { buildSecretCreatePayload } from './payload';
 import { getSecretValues } from './values';
-import { getSecretTypeDataKeys } from '../utils';
 
 describe('Windows user-data values', () => {
   it('initializes a Windows secret with its required userdata key', () => {
@@ -29,9 +28,5 @@ describe('Windows user-data values', () => {
     expect(Object.keys(data)).toEqual(['userdata', 'extra']);
     expect(Array.from(data.userdata)).toEqual(Array.from(bytes));
     expect(Array.from(data.extra)).toEqual([42]);
-  });
-
-  it('identifies the Windows userdata key for secret cards', () => {
-    expect(getSecretTypeDataKeys(SecretType.WINDOWS_USER_DATA)).toBe('userdata');
   });
 });

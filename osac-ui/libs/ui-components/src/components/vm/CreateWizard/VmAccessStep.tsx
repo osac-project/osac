@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
 import {
-  Alert,
   Content,
   Divider,
   Flex,
@@ -18,36 +16,17 @@ import {
   ComputeInstanceWizardValues,
   VM_SSH_KEY_FORM_PATH,
   VM_USER_DATA_FORM_PATH,
-  getVmUserDataSecretType,
 } from './fields';
-import VmUserDataWarning from './VmUserDataWarning';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { getErrorMessage } from '../../../utils/error';
 import OsacForm from '../../Form/OsacForm';
 import SshPublicKeySecretField from '../../Form/SshPublicKeySecretField';
 import UserDataField from '../../Form/UserDataField';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
-interface Props {
-  isSecretCleared?: boolean;
-  isCheckingSecret?: boolean;
-  secretError?: unknown;
-  imageError?: ReactNode;
-}
-
-const VmAccessStep = ({
-  isSecretCleared = false,
-  isCheckingSecret = false,
-  secretError,
-  imageError,
-}: Props) => {
+const VmAccessStep = () => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
-  const family = values.spec.guestOsFamily;
-  const isSecretDisabled = family === undefined || isCheckingSecret;
-  const secretType = getVmUserDataSecretType(family);
-  const isLinux = secretType === SecretType.USER_DATA;
-  const showSshKey =
+  const isLinux =
     values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_LINUX ||
     values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED;
   const userDataLabel = isLinux ? t('Cloud-init') : t('Sysprep');
@@ -70,7 +49,7 @@ const VmAccessStep = ({
       </StackItem>
       <StackItem>
         <OsacForm>
-          {showSshKey && (
+          {isLinux && (
             <ProvisioningField name={VM_SSH_KEY_FORM_PATH}>
               {({ valueName, isDisabled }) => (
                 <SshPublicKeySecretField
@@ -101,13 +80,6 @@ const VmAccessStep = ({
             )}
           </Flex>
           <div>{userDataDescription}</div>
-          {imageError}
-          {secretError ? (
-            <Alert variant="danger" isInline title={t('Failed to fetch secrets')}>
-              {getErrorMessage(secretError)}
-            </Alert>
-          ) : null}
-          <VmUserDataWarning isSecretCleared={isSecretCleared} />
           <ProvisioningField name={VM_USER_DATA_FORM_PATH}>
             {({ valueName, isDisabled }) => (
               <UserDataField
@@ -117,16 +89,8 @@ const VmAccessStep = ({
                 }
                 name={valueName}
                 projectName={values.metadata.project}
-                secretType={secretType}
+                secretType={isLinux ? SecretType.USER_DATA : SecretType.WINDOWS_USER_DATA}
                 isDisabled={isDisabled}
-                isSecretDisabled={isSecretDisabled}
-                secretHelperText={
-                  isCheckingSecret
-                    ? t('Checking user-data compatibility…')
-                    : family === undefined && !imageError
-                      ? t('Checking disk image…')
-                      : undefined
-                }
               />
             )}
           </ProvisioningField>

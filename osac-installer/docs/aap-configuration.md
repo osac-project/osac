@@ -61,6 +61,12 @@ file and they are applied during `make install-osac`.
 | `HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY` | `HighlyAvailable` | Infrastructure HA policy |
 | `DNS_CLASS` | `dns.route53.dns` | DNS backend driver role (see [DNS Backend](dns-backend.md)). Cannot change while a Cluster exists. |
 | `DNS_ZONE` | `EXTERNAL_ACCESS_BASE_DOMAIN` | Authoritative DNS zone for record management; it may differ from the base domain. Cannot change while a Cluster exists. |
+| `DNS_SERVER` | — | Optional IPv4 address, IPv6 address or host name that the unsigned endpoint readiness probe queries. Not used to send updates; see [DNS Backend](dns-backend.md#rfc-2136-configuration-bind) |
+| `DNS_RFC2136_SERVER` | — | Literal IPv4 or IPv6 address of the primary DNS server that accepts RFC 2136 dynamic updates for the `dns.rfc2136.dns` backend. Required when that backend is selected; host names are not supported |
+| `DNS_RFC2136_PORT` | `53` | Port on the update server that accepts RFC 2136 dynamic updates |
+| `DNS_RFC2136_PROTOCOL` | `tcp` | Transport for updates and signed verification: `tcp` or `udp` |
+| `DNS_RFC2136_KEY_NAME` | — | TSIG key name, in DNS name form, that signs RFC 2136 updates. Required when the backend is selected |
+| `DNS_RFC2136_KEY_ALGORITHM` | `hmac-sha256` | TSIG algorithm for RFC 2136 updates: `hmac-sha224`, `hmac-sha256`, `hmac-sha384` or `hmac-sha512`. HMAC-MD5 and HMAC-SHA1 are not accepted |
 | `CI_GUEST_INGRESS_IP_RANGE` | — | Provider-reserved IPv4 range (`first-last`) for guest ingress VIPs. Required by the CI CaaS template (`osac.templates.ocp_ci_small`): each ClusterOrder claims one address from the range for its `*.apps` record. Guest cluster provisioning fails loudly when it is missing |
 
 When CaaS and the cluster-fulfillment instance group are enabled, the chart
@@ -87,12 +93,15 @@ rollback.
 ## Secret Variables
 
 Values must be **plaintext** — the script base64-encodes them when patching the
-Kubernetes Secret. Do not pre-encode them.
+Kubernetes Secret. Do not pre-encode them. The TSIG secret is already a base64
+string: paste the `secret` value from `tsig-keygen` or the server's key file
+unchanged, and the script encodes that string once more for Kubernetes.
 
 | Variable | Description |
 |----------|-------------|
 | `AWS_ACCESS_KEY_ID` | AWS credentials for Route53 DNS |
 | `AWS_SECRET_ACCESS_KEY` | AWS credentials for Route53 DNS |
+| `DNS_RFC2136_KEY_SECRET` | Base64 TSIG secret for the `dns.rfc2136.dns` backend (see [DNS Backend](dns-backend.md)) |
 
 Network manager credentials go in `aap.instanceGroups.networkFulfillment.secret`
 (Secret `network-fulfillment-ig`).

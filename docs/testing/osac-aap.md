@@ -105,6 +105,24 @@ in `osac-aap/Makefile`.
 - Netris transport unit tests: real HTTP transport and module subprocesses
   against a synthetic loopback provider; no live Netris login, so cookie
   refresh and live-provider compatibility remain unverified.
+- `dns.rfc2136.dns` driver tests (`tests/unit/test_dns_rfc2136.py` with the
+  in-memory RFC 2136 endpoint `tests/unit/rfc2136_fake_server.py`; run
+  `uv run --group development pytest tests/unit/test_dns_rfc2136.py` from
+  `osac-aap/`): the real role and `dns.rfc2136.endpoint_dns` module run in
+  child Ansible processes over TCP and UDP, covering the signed marker
+  lifecycle (initialize, publish, revoke-and-remove, replacement
+  activation), same-transaction prerequisites, stale-write rejection,
+  fail-closed server errors and output redaction. No real DNS server, AAP,
+  Kubernetes or deployed CaaS journey runs, and BIND behavior is not
+  established by the double.
+- `cluster_endpoints` BIND contract tests
+  (`tests/unit/test_cluster_endpoints_contract.py`): generation-aware
+  ClusterOrder job inputs, the base-domain guard before marker writes,
+  first-init pre-write rejection versus unknown attempts, markerless
+  caller rejection (including NICo/CI paths) and result correlation. The
+  dispatch double proves no markerless BIND path sends DNS I/O; Route 53
+  and noop behavior is checked for preservation, not against real
+  backends.
 - Wire-contract unit tests: shared operator/AAP goldens against doubles and
   the CUDN planner; no deployed AAP, Kubernetes objects or provider execution.
 
@@ -182,3 +200,11 @@ only. Run the applicable integration tests separately for workflow behavior.
   deployed test proves AAP worker secret delivery or connectivity across
   Keycloak, AAP and Fulfillment. Track under
   [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
+- The RFC 2136 DNS driver and ClusterOrder BIND dispatcher have
+  fake-server and contract-double coverage only. No automated test runs
+  them against real BIND, a deployed CaaS journey or live AAP secret
+  delivery. The manual authorized BIND lab (OSAC-2281 M5–M8) is tracked by
+  [OSAC-8249](https://redhat.atlassian.net/browse/OSAC-8249) /
+  [OSAC-8250](https://redhat.atlassian.net/browse/OSAC-8250), with the
+  automated follow-up under
+  [OSAC-7938](https://redhat.atlassian.net/browse/OSAC-7938).

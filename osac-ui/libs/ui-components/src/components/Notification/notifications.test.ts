@@ -15,6 +15,7 @@ import {
   NotificationSchema,
   NotificationSeverity,
   NotificationState,
+  Notifications,
   type NotificationsDeleteRequest,
   type NotificationsListRequest,
   type NotificationsUpdateRequest,
@@ -31,13 +32,15 @@ import {
   notificationsListFilter,
   severityInFilter,
   subscriptionDeliveriesFilter,
-  useCreateNotification,
-  useDeleteNotification,
-  useNotification,
-  useNotificationsList,
-  useUpdateNotification,
 } from './notifications';
 import { ApiProvider } from '../../api/api-context';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useGetResource,
+  useListResource,
+  useUpdateResource,
+} from '../../api/use-resource';
 import {
   type MockTransportOverrides,
   createMockConnectTransport,
@@ -152,7 +155,7 @@ describe('UNREAD_INBOX_FILTER', () => {
       ],
     };
     const { result } = renderWithTransport(
-      () => useNotificationsList({ filter: UNREAD_INBOX_FILTER, limit: 1 }),
+      () => useListResource(Notifications, { filter: UNREAD_INBOX_FILTER, limit: 1 }),
       fixtures,
     );
 
@@ -285,7 +288,12 @@ describe('notification resource hooks', () => {
   it('lists notifications with newest-first server ordering', async () => {
     let request: NotificationsListRequest | undefined;
     const { result } = renderWithTransport(
-      () => useNotificationsList({ filter: 'this.spec.state == 1', limit: 5 }),
+      () =>
+        useListResource(Notifications, {
+          order: NEWEST_FIRST_ORDER,
+          filter: 'this.spec.state == 1',
+          limit: 5,
+        }),
       {},
       {
         onNotificationList: (req) => {
@@ -303,7 +311,7 @@ describe('notification resource hooks', () => {
 
   it('gets one notification by id', async () => {
     const notification = makeNotification('n-1');
-    const { result } = renderWithTransport(() => useNotification('n-1'), {
+    const { result } = renderWithTransport(() => useGetResource(Notifications, { id: 'n-1' }), {
       notifications: [notification],
     });
 
@@ -312,7 +320,7 @@ describe('notification resource hooks', () => {
   });
 
   it('creates a notification', async () => {
-    const { result } = renderWithTransport(() => useCreateNotification());
+    const { result } = renderWithTransport(() => useCreateResource(Notifications));
 
     await act(async () => {
       const response = await result.current.mutateAsync({
@@ -325,7 +333,7 @@ describe('notification resource hooks', () => {
   it('derives the update mask from a state-only object', async () => {
     let request: NotificationsUpdateRequest | undefined;
     const { result } = renderWithTransport(
-      () => useUpdateNotification(),
+      () => useUpdateResource(Notifications),
       {},
       {
         onNotificationUpdate: (req) => {
@@ -349,7 +357,7 @@ describe('notification resource hooks', () => {
   it('deletes a notification by id', async () => {
     let request: NotificationsDeleteRequest | undefined;
     const { result } = renderWithTransport(
-      () => useDeleteNotification(),
+      () => useDeleteResource(Notifications),
       {
         notifications: [makeNotification('n-1')],
       },

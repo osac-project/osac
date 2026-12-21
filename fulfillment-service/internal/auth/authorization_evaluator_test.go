@@ -1328,7 +1328,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Tenant:       "acme-corp",
 				}
 				testRoleIdentity(authContext, roles)
-				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},

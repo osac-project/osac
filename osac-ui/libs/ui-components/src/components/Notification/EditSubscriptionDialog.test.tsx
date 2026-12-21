@@ -74,7 +74,11 @@ describe('EditSubscriptionDialog', () => {
     );
     expect(updates[0].object?.spec?.channel?.target).toBe('https://hooks.example.com/def');
     expect(updates[0].object?.spec?.filter).toBe('this.spec.severity in [2, 3]');
-    expect(updates[0].updateMask?.paths).toEqual(['spec.channel.type', 'spec.channel.target', 'spec.filter']);
+    expect(updates[0].updateMask?.paths).toEqual([
+      'spec.channel.type',
+      'spec.channel.target',
+      'spec.filter',
+    ]);
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -91,7 +95,11 @@ describe('EditSubscriptionDialog', () => {
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.spec?.channel?.target).toBe('https://hooks.example.com/abc');
     expect(updates[0].object?.spec?.filter).toBe('this.spec.severity in [3]');
-    expect(updates[0].updateMask?.paths).toEqual(['spec.channel.type', 'spec.channel.target', 'spec.filter']);
+    expect(updates[0].updateMask?.paths).toEqual([
+      'spec.channel.type',
+      'spec.channel.target',
+      'spec.filter',
+    ]);
   });
 });
 

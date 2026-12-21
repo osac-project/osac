@@ -286,7 +286,7 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
                 and _managed_cluster_status(item).get("openshiftVersion") == "4.17.3"
                 and _managed_cluster_status(item).get("openshiftVersionClaim") == "4.17"
                 and _managed_cluster_status(item).get("monitoringApiServerUrl") == "https://api.example.com:6443"
-                and _managed_cluster_status(item).get("state") == "READY"
+                and _managed_cluster_status(item).get("state") == "MANAGED_CLUSTER_STATE_READY"
                 and _managed_cluster_status(item).get("location", {}).get("siteName") == "West"
             ),
             "manually registered MaaS spoke",
@@ -336,7 +336,7 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         assert manual_status["aiGridMember"] is True
         assert manual_status["role"] == "inference"
         assert manual_status["locationLabel"] == "west"
-        assert manual_status["state"] == "READY"
+        assert manual_status["state"] == "MANAGED_CLUSTER_STATE_READY"
         assert manual_status["location"]["source"] == "ANNOTATIONS"
         assert manual_status["location"]["latitude"] == 47.6
         assert manual_status["location"]["longitude"] == -122.3

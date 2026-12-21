@@ -95,6 +95,28 @@ message MaasSpokeStatus {
     "location", "gpus", "ai_grid_member", "managed_cluster_resource_version", "creation_timestamp", "deletion_timestamp";
 }
 
+// Lifecycle state of a ManagedCluster, matching AI Grid's ManagedClusterState.
+enum ManagedClusterState {
+  // The hub has reported no condition yet.
+  MANAGED_CLUSTER_STATE_UNSPECIFIED = 0;
+  // Joined and available.
+  MANAGED_CLUSTER_STATE_READY = 1;
+  // Joined, but the agent reports the cluster unavailable.
+  MANAGED_CLUSTER_STATE_OFFLINE = 2;
+  // Joined, but the hub has no current availability report.
+  MANAGED_CLUSTER_STATE_UNKNOWN = 3;
+  // Accepted, but import has not started or is not reported.
+  MANAGED_CLUSTER_STATE_PENDING_IMPORT = 4;
+  // Accepted; the import controller is applying the klusterlet.
+  MANAGED_CLUSTER_STATE_IMPORTING = 5;
+  // Accepted, but import failed.
+  MANAGED_CLUSTER_STATE_IMPORT_FAILED = 6;
+  // The hub has not accepted the cluster.
+  MANAGED_CLUSTER_STATE_NOT_ACCEPTED = 7;
+  // The ManagedCluster is being deleted.
+  MANAGED_CLUSTER_STATE_DETACHING = 8;
+}
+
 // Current API data and identity observed for an ACM ManagedCluster.
 message MaasManagedClusterStatus {
   // The first trusted id.k8s.io cluster claim captured for this registration.
@@ -106,7 +128,7 @@ message MaasManagedClusterStatus {
   // UI-relevant status.allocatable quantities: cpu and memory.
   map<string, string> allocatable = 10;
   // Lifecycle state derived from the ACM conditions and deletion timestamp.
-  string state = 13;
+  ManagedClusterState state = 13;
   // Message from the condition that determines state.
   string state_message = 14;
   // UI location derived from ai-grid annotations and the region claim.

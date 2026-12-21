@@ -75,7 +75,7 @@ func TestSetManagedClusterObservationPersistsNormalizedUIFields(t *testing.T) {
 	require.Equal(t, "ashburn", observed.GetSite())
 	require.Equal(t, "us-east", observed.GetLocationLabel())
 	require.Equal(t, "Compliant", observed.GetProvisioning())
-	require.Equal(t, "READY", observed.GetState())
+	require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, observed.GetState())
 	require.Equal(t, "Managed cluster is available", observed.GetStateMessage())
 	require.Equal(t, "v1.30.4", observed.GetKubernetesVersion())
 	require.Equal(t, "4.17.3", observed.GetOpenshiftVersion())
@@ -190,7 +190,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 		name       string
 		conditions []any
 		deleting   bool
-		wantState  string
+		wantState  privatev1.ManagedClusterState
 		wantMsg    string
 	}{
 		{
@@ -200,7 +200,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "message": "available"},
 			},
-			wantState: "READY", wantMsg: "available",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, wantMsg: "available",
 		},
 		{
 			name: "joined and available remain ready while import condition is false",
@@ -210,7 +210,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "message": "available"},
 			},
-			wantState: "READY", wantMsg: "available",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, wantMsg: "available",
 		},
 		{
 			name: "importing",
@@ -219,7 +219,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "False"},
 				map[string]any{"type": "ManagedClusterImportSucceeded", "status": "False", "reason": "ManagedClusterImporting", "message": "importing"},
 			},
-			wantState: "IMPORTING", wantMsg: "importing",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORTING, wantMsg: "importing",
 		},
 		{
 			name: "import failed",
@@ -227,7 +227,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"},
 				map[string]any{"type": "ManagedClusterImportSucceeded", "status": "False", "reason": "ManagedClusterImportFailed", "message": "import failed"},
 			},
-			wantState: "IMPORT_FAILED", wantMsg: "import failed",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORT_FAILED, wantMsg: "import failed",
 		},
 		{
 			name: "detaching takes precedence over all conditions", deleting: true,
@@ -237,10 +237,10 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True"},
 			},
-			wantState: "DETACHING",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_DETACHING,
 		},
-		{name: "detaching without conditions", deleting: true, wantState: "DETACHING"},
-		{name: "no conditions", wantState: "UNSPECIFIED"},
+		{name: "detaching without conditions", deleting: true, wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_DETACHING},
+		{name: "no conditions", wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED},
 		{
 			name: "hub rejected the cluster",
 			conditions: []any{
@@ -248,12 +248,12 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True"},
 			},
-			wantState: "NOT_ACCEPTED", wantMsg: "denied",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_NOT_ACCEPTED, wantMsg: "denied",
 		},
 		{
 			name:       "missing hub acceptance is not accepted",
 			conditions: []any{map[string]any{"type": "ManagedClusterJoined", "status": "True"}},
-			wantState:  "NOT_ACCEPTED",
+			wantState:  privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_NOT_ACCEPTED,
 		},
 		{
 			name: "accepted and waiting for import",
@@ -261,12 +261,12 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"},
 				map[string]any{"type": "ManagedClusterImportSucceeded", "status": "False", "reason": "ManagedClusterWaitForImporting", "message": "waiting"},
 			},
-			wantState: "PENDING_IMPORT", wantMsg: "waiting",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_PENDING_IMPORT, wantMsg: "waiting",
 		},
 		{
 			name:       "accepted without join condition is pending import",
 			conditions: []any{map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"}},
-			wantState:  "PENDING_IMPORT",
+			wantState:  privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_PENDING_IMPORT,
 		},
 		{
 			name: "offline",
@@ -275,7 +275,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "False", "message": "offline"},
 			},
-			wantState: "OFFLINE", wantMsg: "offline",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_OFFLINE, wantMsg: "offline",
 		},
 		{
 			name: "unknown when availability is missing",
@@ -283,7 +283,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"},
 				map[string]any{"type": "ManagedClusterJoined", "status": "True"},
 			},
-			wantState: "UNKNOWN",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNKNOWN,
 		},
 		{
 			name: "first availability condition wins",
@@ -293,7 +293,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "False", "message": "first"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "message": "second"},
 			},
-			wantState: "OFFLINE", wantMsg: "first",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_OFFLINE, wantMsg: "first",
 		},
 		{
 			name: "condition values are case insensitive and spec acceptance is not consulted",
@@ -302,7 +302,7 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 				map[string]any{"type": "ManagedClusterJoined", "status": "true"},
 				map[string]any{"type": "ManagedClusterConditionAvailable", "status": "true"},
 			},
-			wantState: "READY",
+			wantState: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY,
 		},
 	}
 	for _, test := range tests {
@@ -316,6 +316,29 @@ func TestManagedClusterLifecycleStateMatchesBackend(t *testing.T) {
 			state, message := managedClusterLifecycleState(object, managedClusterConditions(object))
 			require.Equal(t, test.wantState, state)
 			require.Equal(t, test.wantMsg, message)
+		})
+	}
+}
+
+func TestManagedClusterStateMatchesAIGridEnumAndKubernetesStatus(t *testing.T) {
+	for _, test := range []struct {
+		state privatev1.ManagedClusterState
+		value string
+	}{
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED, "UNSPECIFIED"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, "READY"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_OFFLINE, "OFFLINE"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNKNOWN, "UNKNOWN"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_PENDING_IMPORT, "PENDING_IMPORT"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORTING, "IMPORTING"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORT_FAILED, "IMPORT_FAILED"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_NOT_ACCEPTED, "NOT_ACCEPTED"},
+		{privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_DETACHING, "DETACHING"},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			require.Equal(t, "MANAGED_CLUSTER_STATE_"+test.value, test.state.String())
+			require.Equal(t, test.value, kubernetesManagedClusterState(test.state))
+			require.Equal(t, test.state, privateManagedClusterState(test.value))
 		})
 	}
 }

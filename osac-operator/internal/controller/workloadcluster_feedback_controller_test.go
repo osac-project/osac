@@ -182,13 +182,13 @@ func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterReadFailure(t *tes
 	}}
 	registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
 		MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
-			Identity: "identity-pinned", State: "READY", Role: "inference",
+			Identity: "identity-pinned", State: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, Role: "inference",
 		}.Build()}.Build(),
 	}.Build())
 
 	require.NoError(t, syncWorkloadClusterStatus(t.Context(), projected, registration))
 	observed := registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
-	require.Equal(t, "READY", observed.GetState())
+	require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, observed.GetState())
 	require.Equal(t, "inference", observed.GetRole(), "failed reads must not replace Fulfillment data with an older observation")
 	require.Equal(t, managedClusterReadFailed, registration.GetStatus().GetConditions()[0].GetReason(),
 		"the fresh read failure condition still reaches Fulfillment")
@@ -207,7 +207,7 @@ func TestWorkloadClusterFeedbackPreservesVerifiedObservationOnIdentityFailure(t 
 			registration := testMaaSSpokeRegistration("registration-id", "identity-pinned")
 			registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
 				MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
-					Identity: "identity-pinned", State: "READY", Role: "inference",
+					Identity: "identity-pinned", State: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, Role: "inference",
 					Gpus: privatev1.MaasGPUInventory_builder{Total: 2}.Build(),
 				}.Build()}.Build(),
 			}.Build())
@@ -223,11 +223,11 @@ func TestWorkloadClusterFeedbackPreservesVerifiedObservationOnIdentityFailure(t 
 
 			observed := registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
 			if test.wantLastState {
-				require.Equal(t, "READY", observed.GetState())
+				require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, observed.GetState())
 				require.Equal(t, "inference", observed.GetRole())
 				require.Equal(t, int32(2), observed.GetGpus().GetTotal())
 			} else {
-				require.Empty(t, observed.GetState(), "confirmed NotFound keeps its existing clear-observation behavior")
+				require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED, observed.GetState(), "confirmed NotFound keeps its existing clear-observation behavior")
 				require.Empty(t, observed.GetRole())
 				require.Nil(t, observed.GetGpus())
 			}
@@ -241,7 +241,7 @@ func TestWorkloadClusterFeedbackClearsUnboundObservationWhenPinningIdentity(t *t
 	registration := testMaaSSpokeRegistration("registration-id", "")
 	registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
 		MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
-			State: "READY", Role: "inference",
+			State: privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, Role: "inference",
 			Gpus: privatev1.MaasGPUInventory_builder{Total: 2}.Build(),
 		}.Build()}.Build(),
 	}.Build())
@@ -257,7 +257,7 @@ func TestWorkloadClusterFeedbackClearsUnboundObservationWhenPinningIdentity(t *t
 
 	observed := registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
 	require.Equal(t, "identity-b", observed.GetIdentity())
-	require.Empty(t, observed.GetState(), "an unbound observation must not be associated with the newly pinned identity")
+	require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED, observed.GetState(), "an unbound observation must not be associated with the newly pinned identity")
 	require.Empty(t, observed.GetRole())
 	require.Nil(t, observed.GetGpus())
 	require.Equal(t, "ManagedClusterIdentityUnavailable", registration.GetStatus().GetConditions()[0].GetReason())
@@ -265,7 +265,7 @@ func TestWorkloadClusterFeedbackClearsUnboundObservationWhenPinningIdentity(t *t
 
 func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterHubProbeFailure(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "identity-pinned")
-	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetState("READY")
+	registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetState(privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY)
 	projected := testProjectedSpokeForRegistration(t, registration, "identity-pinned")
 	projected.Status.MaaSSpokeStatus.ManagedCluster.State = "OFFLINE"
 	projected.Status.Conditions = []v1alpha1.WorkloadClusterCondition{{
@@ -275,7 +275,7 @@ func TestWorkloadClusterFeedbackDoesNotPromoteObservationAfterHubProbeFailure(t 
 	err := syncWorkloadClusterStatus(t.Context(), projected, registration)
 
 	require.NoError(t, err)
-	require.Equal(t, "READY", registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetState(),
+	require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, registration.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetState(),
 		"a failed Hub probe must keep the last Fulfillment observation")
 	require.Equal(t, maasHubUnreachableReason, registration.GetStatus().GetConditions()[0].GetReason(),
 		"the probe failure condition still reaches Fulfillment")
@@ -319,7 +319,7 @@ func TestWorkloadClusterFeedbackKeepsLegacyIdentityWhenReplacingCurrentObservati
 	require.NoError(t, syncWorkloadClusterStatus(t.Context(), projected, remote))
 
 	require.Equal(t, "pinned-identity", registeredManagedClusterIdentity(remote.GetStatus()))
-	require.Equal(t, "READY", remote.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetState())
+	require.Equal(t, privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, remote.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetState())
 }
 
 func TestWorkloadClusterFeedbackSkipsMismatchedAndUnmanagedProjections(t *testing.T) {
@@ -482,7 +482,7 @@ func TestWorkloadClusterFeedbackProjectsObservedMaaSStatusOnlyForCurrentProjecti
 				managedCluster := remote.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
 				require.Equal(t, "identity", managedCluster.GetIdentity())
 				require.Equal(t, "v1.34.9", managedCluster.GetKubernetesVersion())
-				require.Equal(t, test.state, managedCluster.GetState())
+				require.Equal(t, privateManagedClusterState(test.state), managedCluster.GetState())
 				require.True(t, managedCluster.GetAiGridMember())
 				require.Equal(t, "Compliant", managedCluster.GetProvisioning())
 				require.Equal(t, map[string]string{"cpu": "8", "nvidia.com/gpu": "1"}, managedCluster.GetCapacity())

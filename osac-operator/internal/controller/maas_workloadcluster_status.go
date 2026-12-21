@@ -236,15 +236,15 @@ func managedClusterConditionTrue(conditions []managedClusterCondition, names ...
 	return false
 }
 
-func managedClusterLifecycleState(object *unstructured.Unstructured, conditions []managedClusterCondition) (string, string) {
+func managedClusterLifecycleState(object *unstructured.Unstructured, conditions []managedClusterCondition) (privatev1.ManagedClusterState, string) {
 	if object.GetDeletionTimestamp() != nil {
-		return "DETACHING", ""
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_DETACHING, ""
 	}
 	if len(conditions) == 0 {
-		return "UNSPECIFIED", ""
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED, ""
 	}
 	if !managedClusterConditionTrue(conditions, "HubAcceptedManagedCluster") {
-		return managedClusterNotAcceptedState, managedClusterConditionMessage(conditions, "HubAcceptedManagedCluster")
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_NOT_ACCEPTED, managedClusterConditionMessage(conditions, "HubAcceptedManagedCluster")
 	}
 	if !managedClusterConditionTrue(conditions, "ManagedClusterJoined", "Joined") {
 		for _, condition := range conditions {
@@ -253,21 +253,21 @@ func managedClusterLifecycleState(object *unstructured.Unstructured, conditions 
 			}
 			switch condition.reason {
 			case "ManagedClusterImporting":
-				return "IMPORTING", condition.message
+				return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORTING, condition.message
 			case "ManagedClusterImportFailed":
-				return "IMPORT_FAILED", condition.message
+				return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_IMPORT_FAILED, condition.message
 			}
 		}
-		return "PENDING_IMPORT", managedClusterConditionMessage(conditions, "ManagedClusterImportSucceeded", "ManagedClusterJoined", "Joined")
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_PENDING_IMPORT, managedClusterConditionMessage(conditions, "ManagedClusterImportSucceeded", "ManagedClusterJoined", "Joined")
 	}
 	available := managedClusterAvailableCondition(conditions)
 	switch {
 	case strings.EqualFold(available, "True"):
-		return "READY", managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_READY, managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
 	case strings.EqualFold(available, "False"):
-		return "OFFLINE", managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_OFFLINE, managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
 	default:
-		return "UNKNOWN", managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNKNOWN, managedClusterConditionMessage(conditions, "ManagedClusterConditionAvailable", "Available")
 	}
 }
 
@@ -386,7 +386,7 @@ func kubernetesMaaSSpokeStatus(status *privatev1.MaasSpokeStatus) *v1alpha1.MaaS
 	}
 	result := &v1alpha1.MaaSManagedClusterStatus{
 		KubernetesVersion: managedCluster.GetKubernetesVersion(), Capacity: maps.Clone(managedCluster.GetCapacity()), Allocatable: maps.Clone(managedCluster.GetAllocatable()),
-		State: managedCluster.GetState(), StateMessage: managedCluster.GetStateMessage(),
+		State: kubernetesManagedClusterState(managedCluster.GetState()), StateMessage: managedCluster.GetStateMessage(),
 		AIGridMember: managedCluster.GetAiGridMember(), Role: managedCluster.GetRole(), Site: managedCluster.GetSite(),
 		LocationLabel: managedCluster.GetLocationLabel(), Provisioning: managedCluster.GetProvisioning(),
 		Platform: managedCluster.GetPlatform(), Product: managedCluster.GetProduct(), ConsoleURL: managedCluster.GetConsoleUrl(),
@@ -415,6 +415,23 @@ func kubernetesMaaSSpokeStatus(status *privatev1.MaasSpokeStatus) *v1alpha1.MaaS
 	return &v1alpha1.MaaSSpokeStatus{ManagedCluster: result}
 }
 
+func kubernetesManagedClusterState(state privatev1.ManagedClusterState) string {
+	name, ok := privatev1.ManagedClusterState_name[int32(state)]
+	if !ok {
+		return ""
+	}
+	return strings.TrimPrefix(name, "MANAGED_CLUSTER_STATE_")
+}
+
+func privateManagedClusterState(state string) privatev1.ManagedClusterState {
+	name := strings.TrimPrefix(state, "MANAGED_CLUSTER_STATE_")
+	value, ok := privatev1.ManagedClusterState_value["MANAGED_CLUSTER_STATE_"+name]
+	if !ok {
+		return privatev1.ManagedClusterState_MANAGED_CLUSTER_STATE_UNSPECIFIED
+	}
+	return privatev1.ManagedClusterState(value)
+}
+
 func privateMaaSSpokeStatus(status *v1alpha1.MaaSSpokeStatus) *privatev1.MaasSpokeStatus {
 	if status == nil {
 		return nil
@@ -426,7 +443,7 @@ func privateMaaSSpokeStatus(status *v1alpha1.MaaSSpokeStatus) *privatev1.MaasSpo
 	result := privatev1.MaasManagedClusterStatus_builder{
 		Identity: managedCluster.Identity, AiGridMember: managedCluster.AIGridMember,
 		KubernetesVersion: managedCluster.KubernetesVersion, Capacity: maps.Clone(managedCluster.Capacity), Allocatable: maps.Clone(managedCluster.Allocatable),
-		State: managedCluster.State, StateMessage: managedCluster.StateMessage,
+		State: privateManagedClusterState(managedCluster.State), StateMessage: managedCluster.StateMessage,
 		Role: managedCluster.Role, Site: managedCluster.Site, LocationLabel: managedCluster.LocationLabel, Provisioning: managedCluster.Provisioning,
 		Platform: managedCluster.Platform, Product: managedCluster.Product, ConsoleUrl: managedCluster.ConsoleURL,
 		OpenshiftVersion: managedCluster.OpenShiftVersion, OpenshiftVersionClaim: managedCluster.OpenShiftVersionClaim,

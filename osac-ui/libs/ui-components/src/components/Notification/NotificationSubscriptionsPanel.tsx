@@ -149,7 +149,10 @@ const NotificationSubscriptionsPanel = () => {
               </EmptyStateBody>
               <EmptyStateFooter>
                 <EmptyStateActions>
-                  <CreateButton service={NotificationSubscriptions} to="/notifications/rules/create">
+                  <CreateButton
+                    service={NotificationSubscriptions}
+                    to="/notifications/rules/create"
+                  >
                     {t('Create notification rule')}
                   </CreateButton>
                 </EmptyStateActions>

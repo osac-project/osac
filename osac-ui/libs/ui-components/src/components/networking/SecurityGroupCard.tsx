@@ -45,7 +45,7 @@ const SecurityGroupCard = ({ securityGroup, virtualNetworksById }: SecurityGroup
         />
       }
       icon={<RhUiLockFillIcon />}
-      statusLabel={<SecurityGroupStatusLabel state={securityGroup.status?.state} />}
+      statusLabel={<SecurityGroupStatusLabel securityGroup={securityGroup} />}
       actionMenu={<SecurityGroupActionsMenu securityGroup={securityGroup} />}
     >
       <CardBody>

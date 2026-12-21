@@ -5,6 +5,7 @@ import * as Yup from 'yup';
 import {
   Protocol,
   type SecurityGroup,
+  SecurityGroupConditionType,
   SecurityGroupState,
   type SecurityRule,
   SecurityRuleSchema,
@@ -121,9 +122,29 @@ const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean =>
   Boolean(securityGroup.metadata?.name?.startsWith('auto-sg-'));
 
 /**
+ * True while a rule update is being applied on a READY group. The Save
+ * transaction clears the READY condition and the feedback sync repopulates
+ * it, so an absent condition means the update is pending. While the update
+ * runs, the condition reason stays `Updating`; only the human message
+ * advances.
+ */
+export const isSecurityGroupApplyingRules = (securityGroup: SecurityGroup): boolean => {
+  const status = securityGroup.status;
+  if (status?.state !== SecurityGroupState.READY) {
+    return false;
+  }
+
+  const readyCondition = status.conditions?.find(
+    (condition) => condition.type === SecurityGroupConditionType.READY,
+  );
+  return readyCondition === undefined || readyCondition.reason === 'Updating';
+};
+
+/**
  * Why the Edit rules page cannot be opened for this group, or undefined when it
  * can. Auto-created groups are read-only; everything except a ready or failed
- * group is unavailable, including a ready group that is still updating.
+ * group is unavailable. A ready group stays editable while it applies new
+ * rules; the server still rejects a concurrent save.
  */
 export const securityGroupRulesEditingDisabledReason = (
   securityGroup: SecurityGroup | undefined,
@@ -142,10 +163,7 @@ export const securityGroupRulesEditingDisabledReason = (
     return t('Rules cannot be edited while the security group is being deleted.');
   }
 
-  const updating =
-    state === SecurityGroupState.READY && securityGroup.status?.message?.startsWith('Updating');
-
-  if (updating || (state !== SecurityGroupState.READY && state !== SecurityGroupState.FAILED)) {
+  if (state !== SecurityGroupState.READY && state !== SecurityGroupState.FAILED) {
     return t('Available when the security group is Ready or Failed.');
   }
 

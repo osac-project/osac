@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Stack,
   StackItem,
@@ -19,19 +19,33 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 type TenantNotificationsTabId = 'inbox' | 'rules' | 'broadcasts';
 
+const RULES_TAB: TenantNotificationsTabId = 'rules';
+const ANNOUNCEMENTS_TAB: TenantNotificationsTabId = 'broadcasts';
+
 const TenantNotificationsPage = () => {
   const { t } = useTranslation();
   const { role } = useSession();
-  const [activeTab, setActiveTab] = useState<TenantNotificationsTabId>('inbox');
+  const [searchParams, setSearchParams] = useSearchParams();
   const canManageRules = role === 'tenant-admin';
-  const canManageBroadcasts = role === 'tenant-admin';
+  const tabParam = searchParams.get('tab');
+  const activeTab: TenantNotificationsTabId =
+    canManageRules && tabParam === RULES_TAB
+      ? RULES_TAB
+      : canManageRules && tabParam === ANNOUNCEMENTS_TAB
+        ? ANNOUNCEMENTS_TAB
+        : 'inbox';
+
+  const onSelectTab = (_event: unknown, tabKey: string | number) => {
+    const next = String(tabKey);
+    setSearchParams(next === 'inbox' ? {} : { tab: next }, { replace: true });
+  };
 
   return (
     <ListPage
       title={t('Notifications')}
       description={
         canManageRules
-          ? t('Inbox, webhook rules, and tenant broadcasts for this tenant.')
+          ? t('Inbox, webhook rules, and tenant announcements for this tenant.')
           : t('Notifications about your workloads and platform activity.')
       }
     >
@@ -40,9 +54,7 @@ const TenantNotificationsPage = () => {
           <Tabs
             id="tenant-notifications-tabs"
             activeKey={activeTab}
-            onSelect={(_event, eventKey) =>
-              setActiveTab(String(eventKey) as TenantNotificationsTabId)
-            }
+            onSelect={onSelectTab}
             aria-label={t('Tenant notifications')}
             role="region"
           >
@@ -53,16 +65,16 @@ const TenantNotificationsPage = () => {
             />
             {canManageRules ? (
               <Tab
-                eventKey="rules"
+                eventKey={RULES_TAB}
                 tabContentId="tenant-notifications-tab-content"
                 title={<TabTitleText>{t('Rules')}</TabTitleText>}
               />
             ) : null}
-            {canManageBroadcasts ? (
+            {canManageRules ? (
               <Tab
-                eventKey="broadcasts"
+                eventKey={ANNOUNCEMENTS_TAB}
                 tabContentId="tenant-notifications-tab-content"
-                title={<TabTitleText>{t('Broadcasts')}</TabTitleText>}
+                title={<TabTitleText>{t('Announcements')}</TabTitleText>}
               />
             ) : null}
           </Tabs>
@@ -76,8 +88,8 @@ const TenantNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {canManageRules && activeTab === 'rules' ? <NotificationSubscriptionsPanel /> : null}
-              {canManageBroadcasts && activeTab === 'broadcasts' ? (
+              {canManageRules && activeTab === RULES_TAB ? <NotificationSubscriptionsPanel /> : null}
+              {canManageRules && activeTab === ANNOUNCEMENTS_TAB ? (
                 <BroadcastsPanel scope={NotificationScope.TENANT} />
               ) : null}
             </TabContentBody>

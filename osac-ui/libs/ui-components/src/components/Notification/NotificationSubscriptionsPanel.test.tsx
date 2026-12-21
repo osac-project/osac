@@ -102,6 +102,6 @@ describe('NotificationSubscriptionsPanel', () => {
     renderPanel([]);
 
     expect(await screen.findByText('No notification rules yet')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Create notification rule' })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Create notification rule' })).toHaveLength(1);
   });
 });

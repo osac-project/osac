@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { WizardStep } from '@patternfly/react-core';
+import { Button, Content, Stack, StackItem, WizardStep } from '@patternfly/react-core';
+import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 
 import { NotificationSubscriptionChannelType, NotificationSubscriptions } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
@@ -19,9 +20,9 @@ import { composeSubscriptionFilter } from './utils';
 const NotificationSubscriptionWizard = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [currentStep, setCurrentStep] = useState<string>('details');
+  const [currentStep, setCurrentStep] = useState<string>('general');
   const [signingSecret, setSigningSecret] = useState<string>();
-  const [submitError, setSubmitError] = useState<Error>();
+  const [isCreated, setIsCreated] = useState(false);
 
   const {
     mutateAsync: createSubscription,
@@ -31,43 +32,61 @@ const NotificationSubscriptionWizard = () => {
 
   const validationSchema = useMemo(() => getSubscriptionWizardSchema(t), [t]);
 
-  if (signingSecret) {
-    return <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications')} />;
-  }
-
   const onSubmit = async (values: SubscriptionWizardValues) => {
-    let filter: string;
-    try {
-      filter = composeSubscriptionFilter(values);
-    } catch {
-      setSubmitError(
-        new Error(t('The rule could not be created from these values. Review the Match step.')),
-      );
-      return;
-    }
-    try {
-      const created = await createSubscription({
-        object: {
-          metadata: { name: values.name },
-          spec: {
-            channel: {
-              type: NotificationSubscriptionChannelType.WEBHOOK,
-              target: values.target,
-            },
-            filter,
-            paused: false,
+    const created = await createSubscription({
+      object: {
+        metadata: { name: values.name },
+        spec: {
+          channel: {
+            type: NotificationSubscriptionChannelType.WEBHOOK,
+            target: values.target,
           },
+          filter: composeSubscriptionFilter(values),
+          paused: false,
         },
-      });
-      if (!created.signingSecret) {
-        setSubmitError(new Error(t('The server did not return a signing secret for this rule.')));
-        return;
-      }
-      setSigningSecret(created.signingSecret);
-    } catch {
-      // Surfaced via createError in the footer.
+      },
+    });
+    if (!created.signingSecret) {
+      // A successful create without a secret cannot be signed into; fail loudly.
+      throw new Error(t('The server did not return a signing secret for this rule.'));
     }
+    setSigningSecret(created.signingSecret);
+    setIsCreated(true);
   };
+
+  if (isCreated) {
+    return (
+      <>
+        <Stack
+          hasGutter
+          alignItems={{ default: 'alignItemsCenter' }}
+          style={{ maxWidth: '34rem', margin: '4rem auto', textAlign: 'center' }}
+        >
+          <StackItem>
+            <CheckCircleIcon size="3xl" color="var(--pf-t--global--color--status--success--default)" aria-hidden />
+          </StackItem>
+          <StackItem>
+            <Content component="h1">{t('Notification rule created')}</Content>
+          </StackItem>
+          <StackItem>
+            <Content component="p">
+              {t(
+                'The rule forwards matching notifications to your webhook. You can pause or delete it from the Rules tab.',
+              )}
+            </Content>
+          </StackItem>
+          <StackItem>
+            <Button variant="primary" onClick={() => navigate('/notifications?tab=rules')}>
+              {t('View notification rules')}
+            </Button>
+          </StackItem>
+        </Stack>
+        {signingSecret ? (
+          <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications?tab=rules')} />
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <ResourceWizardShell<SubscriptionWizardValues, string>
@@ -85,16 +104,14 @@ const NotificationSubscriptionWizard = () => {
           stepHasErrors={subscriptionStepHasErrors}
           submitLabel={t('Create notification rule')}
           errorTitle={t('Unable to create the notification rule')}
-          error={createError ?? submitError}
-          onErrorReset={() => {
-            resetCreateError();
-            setSubmitError(undefined);
-          }}
+          error={createError}
+          suppressValidationAlert
+          onErrorReset={resetCreateError}
         />
       }
     >
-      <WizardStep id="details" name={t('Details')}>
-        {currentStep === 'details' && <DetailsStep />}
+      <WizardStep id="general" name={t('General')}>
+        {currentStep === 'general' && <DetailsStep />}
       </WizardStep>
       <WizardStep id="match" name={t('Match')}>
         {currentStep === 'match' && <MatchStep />}

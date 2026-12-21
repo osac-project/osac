@@ -14,11 +14,10 @@ export const getSubscriptionWizardSchema = (t: TFunction) => {
     target: Yup.string()
       .required(t('Webhook URL is required'))
       .test('https-url', t('Enter a valid https URL.'), isValidWebhookUrl),
-    severityInfo: Yup.boolean().required(),
-    severityWarning: Yup.boolean().required(),
-    severityCritical: Yup.boolean().required(),
+    severityInfo: Yup.boolean(),
+    severityWarning: Yup.boolean(),
+    severityCritical: Yup.boolean(),
     advancedFilter: Yup.string()
-      .default('')
       .max(MAX_FILTER_LENGTH, ({ max }) => t('Filter must be at most {{max}} characters.', { max }))
       .test(
         'cel-syntax',
@@ -42,7 +41,7 @@ export const subscriptionStepHasErrors = (
   errors: FormikErrors<SubscriptionWizardValues> & { match?: string },
 ): boolean => {
   switch (stepId) {
-    case 'details':
+    case 'general':
       return Boolean(errors.name || errors.target);
     case 'match':
       return Boolean(errors.match || errors.advancedFilter);

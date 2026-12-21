@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateActions,
   EmptyStateBody,
@@ -12,7 +10,6 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
@@ -21,6 +18,7 @@ import {
   useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
+import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -84,7 +82,6 @@ const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
 
 const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<NotificationSubscription>();
@@ -134,17 +131,15 @@ const NotificationSubscriptionsPanel = () => {
 
   return (
     <Stack hasGutter>
-      <StackItem>
-        <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
-          <Button
-            variant="primary"
-            icon={<PlusIcon />}
-            onClick={() => navigate('/notifications/rules/create')}
-          >
-            {t('Create notification rule')}
-          </Button>
-        </Flex>
-      </StackItem>
+      {subscriptions.length > 0 ? (
+        <StackItem>
+          <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
+            <CreateButton service={NotificationSubscriptions} to="/notifications/rules/create">
+              {t('Create notification rule')}
+            </CreateButton>
+          </Flex>
+        </StackItem>
+      ) : null}
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {subscriptions.length === 0 ? (
@@ -154,13 +149,9 @@ const NotificationSubscriptionsPanel = () => {
               </EmptyStateBody>
               <EmptyStateFooter>
                 <EmptyStateActions>
-                  <Button
-                    variant="primary"
-                    icon={<PlusIcon />}
-                    onClick={() => navigate('/notifications/rules/create')}
-                  >
+                  <CreateButton service={NotificationSubscriptions} to="/notifications/rules/create">
                     {t('Create notification rule')}
-                  </Button>
+                  </CreateButton>
                 </EmptyStateActions>
               </EmptyStateFooter>
             </EmptyState>

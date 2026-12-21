@@ -50,7 +50,7 @@ describe('TenantNotificationsPage', () => {
     const user = userEvent.setup();
     renderPage('tenant-admin');
 
-    await user.click(screen.getByRole('tab', { name: 'Broadcasts' }));
+    await user.click(screen.getByRole('tab', { name: 'Announcements' }));
 
     expect(screen.getByTestId('broadcasts-panel')).toBeInTheDocument();
     expect(screen.getByTestId('broadcasts-panel')).toHaveAttribute('data-scope', '1');
@@ -62,7 +62,7 @@ describe('TenantNotificationsPage', () => {
 
     expect(screen.getByRole('tab', { name: 'Inbox' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Rules' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Broadcasts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Announcements' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('subscriptions-panel')).not.toBeInTheDocument();
     expect(screen.queryByTestId('broadcasts-panel')).not.toBeInTheDocument();
   });

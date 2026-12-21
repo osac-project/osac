@@ -27,6 +27,8 @@ interface OSACWizardFooterProps {
   isNextDisabled?: boolean;
   /** Disables the submit button on the last step while the form has no changes. */
   disableSubmitWhenPristine?: boolean;
+  /** Steps with their own inline error alert can silence the generic one. */
+  suppressValidationAlert?: boolean;
   submitLabel?: string;
   errorTitle?: string;
 }
@@ -39,6 +41,7 @@ export const OSACWizardFooter = ({
   onErrorReset,
   isNextDisabled = false,
   disableSubmitWhenPristine = false,
+  suppressValidationAlert = false,
   submitLabel,
   errorTitle,
 }: OSACWizardFooterProps) => {
@@ -110,7 +113,7 @@ export const OSACWizardFooter = ({
   return (
     <WizardFooterWrapper>
       <Stack hasGutter>
-        {validationAlert && (
+        {validationAlert && !suppressValidationAlert && (
           <StackItem>
             <Alert
               variant="danger"

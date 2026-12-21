@@ -64,17 +64,16 @@ func sshFlowHarness(clusterSSHKey *privatev1.SecretReference, orderSSHKey *v1alp
 	scheme := runtime.NewScheme()
 	Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(corev1.AddToScheme(scheme)).To(Succeed())
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+	co := &v1alpha1.ClusterOrder{
 		Name:      "ssh-flow",
 		Namespace: "test",
 		Labels:    map[string]string{clusterOrderIDLabel: "ssh-flow-cluster"},
 		Annotations: map[string]string{
 			"osac.openshift.io/tenant": "tenant",
-		},
-	}, Spec: v1alpha1.ClusterOrderSpec{
-		NodeRequests: []v1alpha1.NodeRequest{nodeRequest("standard", 1)},
-		SSHKey:       orderSSHKey,
-	}}
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			NodeRequests: []v1alpha1.NodeRequest{nodeRequest("standard", 1)},
+			SSHKey:       orderSSHKey,
+		}}
 	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(co).WithObjects(co).Build()
 	fc := &nodeSetClient{kube: kube, order: client.ObjectKeyFromObject(co)}
 	cluster := privatev1.Cluster_builder{
@@ -320,7 +319,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 
 })
 
-func unstructuredString(obj map[string]interface{}, fields ...string) (string, bool, error) {
+func unstructuredString(obj map[string]any, fields ...string) (string, bool, error) {
 	current := obj
 	for i, field := range fields {
 		if i == len(fields)-1 {
@@ -334,7 +333,7 @@ func unstructuredString(obj map[string]interface{}, fields ...string) (string, b
 			}
 			return str, true, nil
 		}
-		next, ok := current[field].(map[string]interface{})
+		next, ok := current[field].(map[string]any)
 		if !ok {
 			return "", false, nil
 		}

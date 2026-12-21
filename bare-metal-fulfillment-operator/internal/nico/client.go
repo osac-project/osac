@@ -430,16 +430,14 @@ func asAPIError(resp *http.Response, err error) error {
 	if err == nil {
 		return nil
 	}
-	var apiErr *APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
 		return apiErr
 	}
 	if resp == nil || resp.StatusCode < 300 {
 		return err
 	}
 	var body []byte
-	var generic *sdk.GenericOpenAPIError
-	if errors.As(err, &generic) {
+	if generic, ok := errors.AsType[*sdk.GenericOpenAPIError](err); ok {
 		body = generic.Body()
 	}
 	return decodeAPIError(resp.StatusCode, body)

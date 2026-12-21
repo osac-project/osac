@@ -234,11 +234,9 @@ var fabricRef = &v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "a
 
 func subnetObj(name, id, vn string) *v1alpha1.Subnet {
 	return &v1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
-			Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
-			Annotations: map[string]string{TenantAnnotation: "tenant-a"},
-		},
+		Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
+		Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
+		Annotations: map[string]string{TenantAnnotation: "tenant-a"},
 		Spec: v1alpha1.SubnetSpec{VirtualNetwork: vn, IPv4CIDR: "10.0.1.0/24",
 			AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4}},
 	}
@@ -1163,9 +1161,9 @@ func TestForgetDropsTheObjectState(t *testing.T) {
 
 func computeInstanceObj(name string) *v1alpha1.ComputeInstance {
 	return &v1alpha1.ComputeInstance{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name)},
-		Spec:       v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
+		APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance",
+		Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name),
+		Spec: v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
 	}
 }
 

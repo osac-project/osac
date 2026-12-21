@@ -18,7 +18,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -46,10 +45,9 @@ func (f *foreignExcessClient) DeleteBareMetalInstance(_ context.Context, id stri
 
 var _ = Describe("BareMetalWorker failed excess tenant safety", func() {
 	It("retains a foreign BMI status ID instead of deleting it during failed scale-down", func() {
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+		co := &v1alpha1.ClusterOrder{
 			Name: "order-a", Annotations: map[string]string{"osac.openshift.io/tenant": "tenant1"},
-			Labels: map[string]string{"osac.openshift.io/clusterorder-uuid": "cluster-a"},
-		}}
+			Labels: map[string]string{"osac.openshift.io/clusterorder-uuid": "cluster-a"}}
 		w := v1alpha1.WorkerStatus{Name: "order-a-worker-1", Kind: v1alpha1.WorkerKindBareMetalInstance, Phase: workerPhaseFailed, Instance: v1alpha1.WorkerInstanceReference{Name: "order-a-worker-1", ID: "foreign-id"}}
 		foreign := &foreignExcessClient{bmi: privatev1.BareMetalInstance_builder{
 			Id: "foreign-id", Metadata: privatev1.Metadata_builder{

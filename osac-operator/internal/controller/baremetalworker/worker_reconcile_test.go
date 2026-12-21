@@ -37,9 +37,8 @@ import (
 
 var _ = Describe("Worker ClusterOrder event filtering", func() {
 	DescribeTable("admits worker inputs and ignores unrelated updates", func(change func(*v1alpha1.ClusterOrder), want bool) {
-		old := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
-			Namespace: "workers", Labels: map[string]string{}, Annotations: map[string]string{},
-		}}
+		old := &v1alpha1.ClusterOrder{
+			Namespace: "workers", Labels: map[string]string{}, Annotations: map[string]string{}}
 		current := old.DeepCopy()
 		change(current)
 		filter := predicate.And(namespacePredicate("workers"), workerClusterOrderChangedPredicate())
@@ -114,7 +113,7 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 	)
 
 	DescribeTable("preserves lifecycle events within the configured namespace", func(namespace string, want bool) {
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Namespace: namespace}}
+		co := &v1alpha1.ClusterOrder{Namespace: namespace}
 		filter := predicate.And(namespacePredicate("workers"), workerClusterOrderChangedPredicate())
 		Expect(filter.Create(event.CreateEvent{Object: co})).To(Equal(want))
 		Expect(filter.Delete(event.DeleteEvent{Object: co})).To(Equal(want))
@@ -196,7 +195,7 @@ var _ = Describe("Worker observation read budget", func() {
 			a := agentPhaseFixture("", false)
 			a.SetNamespace(co.Namespace)
 			a.SetLabels(map[string]string{infraEnvAgentLabel: co.Name + infraEnvNameSuffix})
-			_ = unstructured.SetNestedSlice(a.Object, []interface{}{map[string]interface{}{"macAddress": "aa"}}, "status", "inventory", "interfaces")
+			_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
 			Expect(r.Create(context.Background(), a)).To(Succeed())
 			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
 			Expect(err).NotTo(HaveOccurred())
@@ -472,7 +471,7 @@ var _ = It("binds an Agent while another worker waits for its retry", func() {
 	agent := agentPhaseFixture("binding-bmi", true)
 	agent.SetNamespace(co.Namespace)
 	agent.SetLabels(map[string]string{workerNameLabel: "binding-bmi", clusterOrderLabel: co.Name})
-	Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{"macAddress": "aa:bb:cc:dd:ee:01"}}, "status", "inventory", "interfaces")).To(Succeed())
+	Expect(unstructured.SetNestedSlice(agent.Object, []any{map[string]any{"macAddress": "aa:bb:cc:dd:ee:01"}}, "status", "inventory", "interfaces")).To(Succeed())
 	Expect(r.Create(ctx, agent)).To(Succeed())
 	// The first invocation projects the labeled Agent to Ready while the other
 	// worker still waits for its retry; the second performs its pending cleanup.
@@ -532,7 +531,7 @@ var _ = It("makes independent progress across mixed worker states", func() {
 		agent.SetUID(types.UID(name + "-agent-uid"))
 		agent.SetLabels(map[string]string{workerNameLabel: name, clusterOrderLabel: co.Name})
 		mac := "aa:bb:cc:dd:ee:0" + string(rune('2'+i))
-		Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{"macAddress": mac}}, "status", "inventory", "interfaces")).To(Succeed())
+		Expect(unstructured.SetNestedSlice(agent.Object, []any{map[string]any{"macAddress": mac}}, "status", "inventory", "interfaces")).To(Succeed())
 		Expect(r.Create(ctx, agent)).To(Succeed())
 	}
 	for range 4 {
@@ -789,7 +788,7 @@ var _ = It("rejects an existing InfraEnv owned by another cluster", func() {
 			return infra
 		},
 		"other ClusterOrder": func(r *Reconciler, co *v1alpha1.ClusterOrder) *unstructured.Unstructured {
-			foreign := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}}
+			foreign := &v1alpha1.ClusterOrder{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}
 			return namedWorkerInfraEnvFixture(r, foreign, co.Name+infraEnvNameSuffix, "foreign-uid", "http://ignition.test")
 		},
 	} {
@@ -818,7 +817,7 @@ var _ = It("rejects an existing InfraEnv owned by another cluster", func() {
 // validates namespace, controller kind, name and (when recorded) the ClusterOrder
 // incarnation UID, so only this order's own object is consumed as evidence.
 var _ = It("rejects foreign InfraEnv owner references", func() {
-	order := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "ns", UID: "order-uid"}}
+	order := &v1alpha1.ClusterOrder{Name: "order", Namespace: "ns", UID: "order-uid"}
 	controller := true
 	infraEnv := func(kind, name string, uid types.UID, namespace string) *unstructured.Unstructured {
 		infra := assistedservice.NewInfraEnvObject()
@@ -1069,7 +1068,7 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 var _ = It("does not create a BMI from a foreign InfraEnv", func() {
 	ctx := context.Background()
 	r, fc, co := workerCreationHarness()
-	foreign := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}}
+	foreign := &v1alpha1.ClusterOrder{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}
 	createWorkerInfraEnv(r, namedWorkerInfraEnvFixture(r, foreign, co.Name+infraEnvNameSuffix, "foreign-uid", "http://ignition.test"))
 	ignition := &ignitionFetcherStub{body: []byte(`{}`)}
 	r.ignition = ignition

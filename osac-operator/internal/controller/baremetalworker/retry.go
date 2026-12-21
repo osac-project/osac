@@ -83,10 +83,7 @@ func ClassifyFailure(reason string) FailureCategory {
 // and resettable retry count. Retry 0 is treated as retry 1.
 func ComputeBackoff(category FailureCategory, retryCount int32) time.Duration {
 	sched := backoffSchedules[category]
-	idx := int(retryCount) - 1
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(int(retryCount)-1, 0)
 	if idx < len(sched.steps) {
 		return sched.steps[idx]
 	}

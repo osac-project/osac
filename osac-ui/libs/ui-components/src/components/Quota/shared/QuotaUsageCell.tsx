@@ -8,7 +8,12 @@ import {
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { quotaPercent, quotaProgressVariant, quotaTone } from '../utils/quotaDimensions';
+import {
+  quotaPercent,
+  quotaProgressVariant,
+  quotaTone,
+  quotaUnitForValue,
+} from '../utils/quotaDimensions';
 
 interface QuotaUsageCellProps {
   usage: bigint;
@@ -25,7 +30,7 @@ const QuotaUsageCell = ({ usage, limit, unit, label }: QuotaUsageCellProps) => {
       <Content component="p">
         {t('{{used}} {{unit}} used — the limit is 0, so new usage is refused', {
           used: usage.toString(),
-          unit,
+          unit: quotaUnitForValue(usage, unit),
         })}
       </Content>
     );
@@ -38,7 +43,7 @@ const QuotaUsageCell = ({ usage, limit, unit, label }: QuotaUsageCellProps) => {
           {t('{{used}} / {{limit}} {{unit}}', {
             used: usage.toString(),
             limit: limit.toString(),
-            unit,
+            unit: quotaUnitForValue(limit, unit),
           })}
         </Content>
       </StackItem>

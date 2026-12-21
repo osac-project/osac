@@ -16,6 +16,35 @@ class _FakeGRPC:
         return "sg-id"
 
 
+class _FakeFixtureRequest:
+    def __init__(self, cluster_domain: str | None = None) -> None:
+        self.cluster_domain = cluster_domain
+
+    def getfixturevalue(self, name: str) -> str:
+        assert name == "cluster_domain"
+        if self.cluster_domain is None:
+            raise AssertionError("cluster_domain must not resolve when OSAC_MCP_URL is set")
+        return self.cluster_domain
+
+
+def test_mcp_url_override_skips_cluster_domain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OSAC_MCP_URL", "https://mcp.example.test")
+
+    fixture = mcp_conftest.mcp_url.__wrapped__
+    result = fixture(namespace="osac", request=_FakeFixtureRequest())
+
+    assert result == "https://mcp.example.test"
+
+
+def test_mcp_url_default_resolves_cluster_domain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OSAC_MCP_URL", raising=False)
+
+    fixture = mcp_conftest.mcp_url.__wrapped__
+    result = fixture(namespace="osac", request=_FakeFixtureRequest(cluster_domain="cluster.example.test"))
+
+    assert result == "https://fulfillment-mcp-server-osac.cluster.example.test"
+
+
 def test_mcp_networking_stops_before_children_when_network_setup_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     subnet_created = False
 

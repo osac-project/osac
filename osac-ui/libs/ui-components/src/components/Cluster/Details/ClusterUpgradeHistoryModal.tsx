@@ -17,24 +17,21 @@ interface ClusterUpgradeHistoryModalProps {
 const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistoryModalProps) => {
   const { t } = useTranslation();
 
-  const stateDisplay = (state: ClusterUpgradeState): StatusLabelProps => {
-    switch (state) {
-      case ClusterUpgradeState.PENDING:
-        return { text: t('Pending'), status: 'progressing', icon: ClockIcon };
-      case ClusterUpgradeState.PROGRESSING:
-        return { text: t('In progress'), status: 'progressing' };
-      case ClusterUpgradeState.SUCCEEDED:
-        return { text: t('Succeeded'), status: 'ready' };
-      case ClusterUpgradeState.TIMED_OUT:
-        return {
-          text: t('Timed out'),
-          status: 'unspecified',
-          icon: HourglassHalfIcon,
-          iconStatus: 'warning',
-        };
-      default:
-        return { text: t('Unknown'), status: 'unspecified' };
-    }
+  const stateDisplay: Record<ClusterUpgradeState, StatusLabelProps> = {
+    [ClusterUpgradeState.UNSPECIFIED]: { text: t('Unspecified'), status: 'unspecified' },
+    [ClusterUpgradeState.PENDING]: {
+      text: t('Pending'),
+      status: 'progressing',
+      icon: ClockIcon,
+    },
+    [ClusterUpgradeState.PROGRESSING]: { text: t('In progress'), status: 'progressing' },
+    [ClusterUpgradeState.TIMED_OUT]: {
+      text: t('Timed out'),
+      status: 'unspecified',
+      icon: HourglassHalfIcon,
+      iconStatus: 'warning',
+    },
+    [ClusterUpgradeState.SUCCEEDED]: { text: t('Succeeded'), status: 'ready' },
   };
 
   return (
@@ -64,7 +61,7 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
                     </Td>
                     <Td dataLabel={t('Status')}>
                       <ResourceStatusLabel
-                        {...stateDisplay(attempt.state)}
+                        {...stateDisplay[attempt.state]}
                         noIcon={false}
                         isPlain
                       />

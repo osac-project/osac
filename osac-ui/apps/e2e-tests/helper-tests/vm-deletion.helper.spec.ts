@@ -202,52 +202,59 @@ test('waits for a VM that is already deleting instead of deleting it again', asy
   expect(await deletions()).toBe(0);
 });
 
-test('deletes a VM hidden by persisted project and URL filters', async ({ page }) => {
-  test.setTimeout(10_000);
-  let deleted = false;
-  let unfilteredRequests = 0;
-  const navigation = `<nav aria-label="Primary navigation"><button aria-expanded="true">Services</button>
+for (const warning of [
+  'This permanently deletes the compute instance. This action cannot be undone.',
+  'This also permanently deletes 2 attached disks. This action cannot be undone.',
+]) {
+  test(`deletes a filtered VM with warning: ${warning}`, async ({ page }) => {
+    test.setTimeout(10_000);
+    let deleted = false;
+    let unfilteredRequests = 0;
+    const navigation = `<nav aria-label="Primary navigation"><button aria-expanded="true">Services</button>
     <a href="/vms?search=hidden">Virtual Machines</a></nav>`;
-  await page.route('**/catalog', (route) =>
-    route.fulfill({ body: navigation, contentType: 'text/html' }),
-  );
-  await page.route('**/vms?*', (route) => {
-    if (new URL(route.request().url()).searchParams.has('project')) {
-      unfilteredRequests += 1;
-    }
-    return route.fulfill({
-      body: listPage(`<div id="vm-list"></div><script>
+    await page.route('**/catalog', (route) =>
+      route.fulfill({ body: navigation, contentType: 'text/html' }),
+    );
+    await page.route('**/vms?*', (route) => {
+      if (new URL(route.request().url()).searchParams.has('project')) {
+        unfilteredRequests += 1;
+      }
+      return route.fulfill({
+        body: listPage(`<div id="vm-list"></div><script>
         const params = new URLSearchParams(location.search);
         const project = params.get('project') ?? localStorage.getItem('osac/project-filter/test-user');
         document.getElementById('vm-list').innerHTML = project || params.has('search')
           ? '<p>No virtual machines match your filters</p>'
           : ${JSON.stringify(vmTable(!deleted))};
       </script>`),
-      contentType: 'text/html',
+        contentType: 'text/html',
+      });
     });
-  });
-  await page.route('**/vms/vm-1', (route) =>
-    route.fulfill({
-      body: `<h1 class="pf-v6-c-title">test-vm</h1>
+    await page.route('**/vms/vm-1', (route) =>
+      route.fulfill({
+        body: `<h1 class="pf-v6-c-title">test-vm</h1>
         <button onclick="document.getElementById('confirm').hidden = false">Delete</button>
         <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
           <h2 id="delete-confirm-title">Delete test-vm?</h2>
-          <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+          <p>${warning}</p>
           <button onclick="fetch('/delete', { method: 'POST' }).then(() => location.assign('/vms?project='))">Delete</button>
         </div>`,
-      contentType: 'text/html',
-    }),
-  );
-  await page.route('**/delete', (route) => {
-    deleted = true;
-    return route.fulfill({ status: 200 });
+        contentType: 'text/html',
+      }),
+    );
+    await page.route('**/delete', (route) => {
+      deleted = true;
+      return route.fulfill({ status: 200 });
+    });
+    await page.goto('/catalog');
+    await page.evaluate(() =>
+      localStorage.setItem('osac/project-filter/test-user', 'other-project'),
+    );
+    expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+    expect(deleted).toBe(true);
+    expect(unfilteredRequests).toBeGreaterThanOrEqual(2);
   });
-  await page.goto('/catalog');
-  await page.evaluate(() => localStorage.setItem('osac/project-filter/test-user', 'other-project'));
-  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
-  expect(deleted).toBe(true);
-  expect(unfilteredRequests).toBeGreaterThanOrEqual(2);
-});
+}
 
 test('retries an interrupted navigation', async ({ page }) => {
   let attempts = 0;

@@ -323,6 +323,7 @@ API lists).
 
 The rest of the inputs are shared with the External IP suite:
 `OSAC_UI_BASE_URL`, the tenant-admin credentials, and `OSAC_E2E_INSTANCE`.
+
 ## Subnet (networking) suite
 
 `src/networking/` also covers the tenant Subnets UI: list columns and filters,
@@ -338,16 +339,16 @@ suite fails with that reason when none has room. Set
 `OSAC_SUBNET_VIRTUAL_NETWORK` to pin a network, and `OSAC_SUBNET_CIDR` to submit
 a specific free block instead of the create page's example.
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `OSAC_UI_BASE_URL` | yes | URL of the deployed console |
-| `OSAC_E2E_TENANT_NAME` | yes | Tenant onboarded with at least one READY virtual network |
-| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | no | Explicit tenant admin; otherwise the break-glass credentials of `OSAC_E2E_TENANT_NAME` |
-| `IGNORE_HTTPS_ERRORS` | no | `true` when the Keycloak login uses a self-signed or cluster-internal certificate |
-| `OSAC_SUBNET_VIRTUAL_NETWORK` | no | Name of the READY network to use; unset tries the options in order, and `default` is used for the gate check |
-| `OSAC_SUBNET_CIDR` | no | CIDR to submit; unset uses the create page's own first-free-block example |
-| `OSAC_SUBNET_PROJECT` | no | Project to expect on the created row; empty uses the tenant default project |
-| `OSAC_E2E_INSTANCE` | no | Run index that makes resource names unique (default `1`) |
+| Variable                                                    | Required | Meaning                                                                                                      |
+| ----------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `OSAC_UI_BASE_URL`                                          | yes      | URL of the deployed console                                                                                  |
+| `OSAC_E2E_TENANT_NAME`                                      | yes      | Tenant onboarded with at least one READY virtual network                                                     |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | no       | Explicit tenant admin; otherwise the break-glass credentials of `OSAC_E2E_TENANT_NAME`                       |
+| `IGNORE_HTTPS_ERRORS`                                       | no       | `true` when the Keycloak login uses a self-signed or cluster-internal certificate                            |
+| `OSAC_SUBNET_VIRTUAL_NETWORK`                               | no       | Name of the READY network to use; unset tries the options in order, and `default` is used for the gate check |
+| `OSAC_SUBNET_CIDR`                                          | no       | CIDR to submit; unset uses the create page's own first-free-block example                                    |
+| `OSAC_SUBNET_PROJECT`                                       | no       | Project to expect on the created row; empty uses the tenant default project                                  |
+| `OSAC_E2E_INSTANCE`                                         | no       | Run index that makes resource names unique (default `1`)                                                     |
 
 ```bash
 cd osac-ui
@@ -401,6 +402,79 @@ neither. It asserts the pair — the inline reason appears exactly when Create i
 disabled — so it is valid whether the default subnet is Ready or not.
 
 UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request.
+
+## VM storage suite
+
+The `vmaas-storage` project checks registered disk details, read-only help,
+pagination, and tenant isolation against a deployed UI and public API.
+Empty and registration-pending states are tracked separately under OSAC-9419;
+the delete disk-count warning is tracked under OSAC-9390.
+
+Run only on an authorized deployment with a ready LVMS tier, VM provisioning,
+catalog item, instance type, disk image, quota and capacity. Automatic setup
+creates uniquely named tenants, Keycloak users, SSH public-key Secrets and VMs.
+It requires a provider administrator and a Keycloak administrator for setup;
+Storage and isolation assertions use non-admin tenant users.
+
+| Variable                                                                      | Meaning                                                                                          |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                                  |
+| `OSAC_STORAGE_E2E_AUTO_TENANTS`                                               | Set to `true` to create test tenants and users                                                   |
+| `OSAC_STORAGE_E2E_AUTO_PREREQUISITES`                                         | Set to `true` to create and clean up a run-owned catalog item, image and instance type           |
+| `OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE`                                        | Set to `true` only with authorization for run-owned resources                                    |
+| `OSAC_STORAGE_E2E_ALLOW_TENANT_QUOTAS`                                        | Set to `true` only with separate authorization for tenant quota overrides and default networking |
+| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                                          |
+| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                                   |
+| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator for user setup                                                            |
+| `OSAC_STORAGE_E2E_CATALOG`                                                    | Published VM catalog item name                                                                   |
+| `OSAC_STORAGE_E2E_INSTANCE_TYPE` / `OSAC_STORAGE_E2E_DISK_IMAGE`              | VM instance type and disk image names                                                            |
+| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name                                                                     |
+| `OSAC_STORAGE_E2E_PROJECT`                                                    | Project label; automatic setup defaults to `Root`                                                |
+| `OSAC_STORAGE_E2E_ALLOW_SIX_DISKS`                                            | Set to `true` only after verifying support, capacity and quota for six disks                     |
+| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate                    |
+
+The full `--tag=vmaas_all` flow includes the happy, resize, and storage
+journeys. It needs the same pre-provisioned storage fixtures described below,
+in addition to the administrator and prerequisites used by the other flows.
+The runner refuses the full flow when required storage fixtures are missing.
+
+The container runner also accepts `--tag=vmaas_storage` for externally
+prepared fixtures. It selects the `vmaas-storage` project without the
+administrator-dependent setup projects. Supply both tenant-user credentials,
+both project names, the shared catalog, image, instance type, tier, and an
+existing writable `OSAC_STORAGE_E2E_RUN_DIR` on a persistent private mount.
+Set `OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE=true`; set
+`OSAC_STORAGE_E2E_ALLOW_SIX_DISKS=true` only after verifying quota and capacity.
+Prepare and remove the tenants through the authorized service-account workflow.
+The runner's CLI authentication can use the first tenant user; it does not need
+the Keycloak `admin` user for these pre-provisioned fixtures.
+
+Alternatively, omit automatic setup and provide `OSAC_STORAGE_E2E_USERNAME`,
+`OSAC_STORAGE_E2E_PASSWORD`, and `OSAC_STORAGE_E2E_PROJECT` for a non-admin
+tenant user with a usable SSH public-key Secret. Isolation also requires
+`OSAC_STORAGE_E2E_SECOND_USERNAME`, `OSAC_STORAGE_E2E_SECOND_PASSWORD`, and
+`OSAC_STORAGE_E2E_SECOND_PROJECT` for another non-admin tenant.
+
+Automatic prerequisite setup uses an existing active LVMS tier and the
+`ocp-virt-vm` template. It creates uniquely named shared catalog, disk image and
+instance type resources in a Playwright dependency project and removes them in
+reverse order in its teardown. It records acknowledged IDs and refuses cleanup
+when any resource creation or workload cleanup is uncertain. The recovery
+record path is printed without credentials. Without automatic prerequisite
+setup, provide existing catalog, image and instance type names as above.
+
+From `osac-ui/`:
+
+```bash
+pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --list
+pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --reporter=line
+```
+
+Cleanup verifies recorded identities before deleting resources. If creation or
+ownership is uncertain, the suite retains resources and prints an ownership
+record path for manual recovery; it does not delete by name alone. Traces and
+video are disabled for this project. A skipped case or unavailable fixture is
+Not run, not a successful assertion.
 
 ## Prepare and run
 

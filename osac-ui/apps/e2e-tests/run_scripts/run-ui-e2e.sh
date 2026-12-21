@@ -120,7 +120,8 @@ Usage: $0 [OPTIONS]
 Run prepared OSAC UI Playwright flows. Run prepare-setup-for-ui-run.sh first.
 
 Flow tags:
-  vmaas_all  - all VMaaS flows (happy basic and resize)
+  vmaas_all  - all VMaaS flows (happy basic, resize and storage)
+  vmaas_storage - VM storage UI checks using pre-provisioned tenant fixtures
   vmaas_full_happy_basic - complete VMaaS happy basic flow (no features, includes creation of all requires resources, create VM, delete VM and delete all pre-created resources)
   vmaas_resize - complete VM resize flow and cleanup
   create_pre-resources, delete_pre-resources, full_pre-resources - infrastructure resource group: create and delete resources requred for VM creation
@@ -226,6 +227,7 @@ placeholder_username() {
 
 declare -A FLOW_CONFIG=(
   [vmaas_all]='vmaas-all-full-flows|full||false'
+  [vmaas_storage]='vmaas-storage|full||true'
   [vmaas_full_happy_basic]='vmaas_full_happy_basic|full||false'
   [vmaas_resize]='vmaas-full-resize|full||false'
   [create_pre-resources]='vmaas-full-flow-pre-resource|create||false'
@@ -265,6 +267,23 @@ if [[ -n "$FLOW_TAG" ]]; then
   [[ -n "$PW_GREP" ]] || PW_GREP="$flow_grep"
   [[ "$MODE_FLAG_SET" == true ]] || OSAC_VM_FLOW_MODE="$flow_mode"
   [[ "$flow_no_deps" == true ]] && NO_DEPS=true
+fi
+
+if [[ ( "$FLOW_TAG" == vmaas_storage || "$FLOW_TAG" == vmaas_all ) && "$PW_LIST" == false ]]; then
+  for variable in OSAC_STORAGE_E2E_USERNAME OSAC_STORAGE_E2E_PASSWORD \
+    OSAC_STORAGE_E2E_SECOND_USERNAME OSAC_STORAGE_E2E_SECOND_PASSWORD \
+    OSAC_STORAGE_E2E_PROJECT OSAC_STORAGE_E2E_SECOND_PROJECT OSAC_STORAGE_E2E_CATALOG \
+    OSAC_STORAGE_E2E_INSTANCE_TYPE OSAC_STORAGE_E2E_DISK_IMAGE OSAC_STORAGE_E2E_TIER \
+    OSAC_STORAGE_E2E_RUN_DIR; do
+    [[ -n "${!variable:-}" ]] || fail "${variable} is required for the selected flow."
+  done
+  [[ "${OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE:-}" == true ]] ||
+    fail "The selected flow requires authorization to create and delete run-owned VMs."
+  [[ "${OSAC_STORAGE_E2E_AUTO_TENANTS:-}" != true &&
+    "${OSAC_STORAGE_E2E_AUTO_PREREQUISITES:-}" != true ]] ||
+    fail "The selected flow uses pre-provisioned storage fixtures; disable automatic storage setup."
+  [[ -d "$OSAC_STORAGE_E2E_RUN_DIR" && -w "$OSAC_STORAGE_E2E_RUN_DIR" ]] ||
+    fail "OSAC_STORAGE_E2E_RUN_DIR must be an existing writable recovery directory."
 fi
 
 [[ "$SETUP_ONLY" == false ]] || fail "Select a flow with --tag, --test, --project, or --run-smoke."

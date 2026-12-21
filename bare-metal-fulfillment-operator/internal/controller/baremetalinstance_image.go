@@ -38,15 +38,11 @@ const imageSourceTypeHTTPURL = "http-url"
 // sha256Pattern matches a SHA-256 digest as exactly 64 hexadecimal characters.
 var sha256Pattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
-// rejectIncompatibleImage reports a provider-neutral rejection message when
-// the inventory backend can only install HTTP(S)-source images and the image
-// resolved by fulfillment-service does not qualify. It returns "" when
-// provisioning may proceed.
-//
-// The rejection is terminal: once recorded, a later catalog change must not
-// provision the instance on its own — the tenant already sees the failure.
-// The caller records the message on the provisioning condition and stops
-// before launching the provisioning job.
+// rejectIncompatibleImage returns a provider-neutral rejection message when
+// the backend requires an HTTP(S)-source image and the image resolved by
+// fulfillment-service does not qualify, or "" when provisioning may proceed.
+// The rejection is terminal: a later catalog change must not provision the
+// instance on its own, because the tenant already sees the failure.
 func (r *BareMetalInstanceReconciler) rejectIncompatibleImage(bmi *v1alpha1.BareMetalInstance) string {
 	if cond := bmi.GetStatusCondition(v1alpha1.HostConditionProvisionTemplateComplete); cond != nil &&
 		cond.Status == metav1.ConditionFalse &&
@@ -65,10 +61,8 @@ func (r *BareMetalInstanceReconciler) rejectIncompatibleImage(bmi *v1alpha1.Bare
 
 // validateHTTPImageParameters checks the template parameters written by
 // fulfillment-service against a backend requirement to install images from a
-// plain HTTP(S) URL with a SHA-256 checksum: the image must be resolved from
-// an http-url source type and carry a well-formed URL and checksum. Tenant
-// template parameters cannot satisfy the requirement for any other source
-// type.
+// plain HTTP(S) URL with a SHA-256 checksum. Tenant template parameters
+// cannot satisfy the requirement for any other source type.
 func validateHTTPImageParameters(templateParameters string) error {
 	if templateParameters == "" {
 		return fmt.Errorf("no disk image was resolved for the instance")

@@ -353,9 +353,8 @@ func (c *NICoClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([
 	return nics, nil
 }
 
-// RequiresHTTPImageSource reports that NICo installs disk images only from a
-// plain HTTP(S) URL with a SHA-256 checksum, as declared by the inventory
-// ImageSourceRequirer capability.
+// RequiresHTTPImageSource reports that NICo installs images only from a
+// plain HTTP(S) URL with a SHA-256 checksum.
 func (c *NICoClient) RequiresHTTPImageSource() bool {
 	return true
 }

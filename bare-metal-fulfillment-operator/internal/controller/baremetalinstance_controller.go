@@ -650,9 +650,7 @@ func (r *BareMetalInstanceReconciler) reconcileManagement(ctx context.Context, b
 		}
 	}
 
-	// MAC recording feeds DHCP lease matching, which the disabled-networking
-	// mode skips entirely; a backend that cannot discover MACs must not be
-	// blocked from reaching Ready (OSAC-8777).
+	// MAC recording feeds lease matching, which the disabled mode skips.
 	if r.NetworkingEnabled {
 		if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
 			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
@@ -897,11 +895,8 @@ func (r *BareMetalInstanceReconciler) recordBMIEvent(
 }
 
 func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
-	// Reject an incompatible disk image before launching the provisioning
-	// job. Backends that require an HTTP(S)-source image declare it through
-	// the inventory ImageSourceRequirer capability; the rejection is
-	// provider-neutral and terminal, so no job runs and a later catalog
-	// change does not provision the instance on its own.
+	// Reject an incompatible image before launching the job; the gate is
+	// provider-neutral and terminal (OSAC-8777).
 	if rejection := r.rejectIncompatibleImage(bareMetalInstance); rejection != "" {
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
 		bareMetalInstance.SetStatusCondition(

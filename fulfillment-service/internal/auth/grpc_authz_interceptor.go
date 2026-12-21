@@ -16,9 +16,8 @@ package auth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"regexp"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
@@ -47,17 +46,15 @@ type MetadataFetcher func(ctx context.Context, id string) *ObjectMetadata
 // GrpcAuthzInterceptorBuilder configures the authorization interceptor.
 type GrpcAuthzInterceptorBuilder struct {
 	logger                           *slog.Logger
-	anonymousMethods                 []string
 	metadataFetcher                  MetadataFetcher
 	projectMembershipMetadataFetcher MetadataFetcher
 	evaluator                        AuthorizationEvaluator
 	streamTxManager                  database.TxManager
 }
 
-// GrpcAuthzInterceptor authorizes RPCs and attaches the resulting subject to the context.
+// GrpcAuthzInterceptor authorizes RPCs using the subject from context.
 type GrpcAuthzInterceptor struct {
 	logger                           *slog.Logger
-	anonymousMethods                 []*regexp.Regexp
 	evaluator                        AuthorizationEvaluator
 	streamTxManager                  database.TxManager
 	metadataFetcher                  MetadataFetcher
@@ -73,18 +70,6 @@ func NewGrpcAuthzInterceptor() *GrpcAuthzInterceptorBuilder {
 // SetLogger sets the logger that will be used to write to the log. This is mandatory.
 func (b *GrpcAuthzInterceptorBuilder) SetLogger(value *slog.Logger) *GrpcAuthzInterceptorBuilder {
 	b.logger = value
-	return b
-}
-
-// AddAnonymousMethodRegex adds a regular expression that describes a set of methods that are allowed without
-// authentication. The regular expression will be matched against the full gRPC method name, including the leading
-// slash. For example, to allow anonymous access to all the methods of the 'example.v1.Products' service the regular
-// expression could be '^/example\.v1\.Products/.*$'.
-//
-// This method may be called multiple times to add multiple regular expressions. A method will be considered anonymous
-// if it matches at least one of them.
-func (b *GrpcAuthzInterceptorBuilder) AddAnonymousMethodRegex(value string) *GrpcAuthzInterceptorBuilder {
-	b.anonymousMethods = append(b.anonymousMethods, value)
 	return b
 }
 
@@ -127,20 +112,9 @@ func (b *GrpcAuthzInterceptorBuilder) Build() (result *GrpcAuthzInterceptor, err
 		return
 	}
 
-	// Compile anonymous method regexes:
-	anonymousMethods := make([]*regexp.Regexp, len(b.anonymousMethods))
-	for i, expr := range b.anonymousMethods {
-		anonymousMethods[i], err = regexp.Compile(expr)
-		if err != nil {
-			err = fmt.Errorf("failed to compile public method regex '%s': %w", expr, err)
-			return
-		}
-	}
-
 	// Create the interceptor:
 	result = &GrpcAuthzInterceptor{
 		logger:                           b.logger,
-		anonymousMethods:                 anonymousMethods,
 		metadataFetcher:                  b.metadataFetcher,
 		projectMembershipMetadataFetcher: b.projectMembershipMetadataFetcher,
 		evaluator:                        b.evaluator,
@@ -207,26 +181,25 @@ func (s *grpcAuthzStream) SetTrailer(md metadata.MD) {
 	s.stream.SetTrailer(md)
 }
 
-// authorize evaluates the given method and the verified token from the context. If the request is allowed it
-// constructs a subject and stores it in the context.
+// authorize evaluates the given method and the verified token from the context.
 func (i *GrpcAuthzInterceptor) authorize(ctx context.Context, method string, request any) (result context.Context,
 	err error) {
+	subject, ok := SubjectFromContextOK(ctx)
+	if !ok || subject == nil {
+		err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
+		return
+	}
+	// Only authn installs Guest, after checking its anonymous-method allowlist.
+	if subject == Guest {
+		result = ctx
+		return
+	}
 	token := TokenFromContext(ctx)
-	if token == nil || i.isAnonymousMethod(method) {
-		result, err = i.authorizeWithoutToken(ctx, method)
+	if token == nil {
+		err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
 		return
 	}
 	result, err = i.authorizeWithToken(ctx, method, request, token)
-	return
-}
-
-func (i *GrpcAuthzInterceptor) authorizeWithoutToken(ctx context.Context, method string) (result context.Context,
-	err error) {
-	if i.isAnonymousMethod(method) {
-		result = ContextWithSubject(ctx, Guest)
-		return
-	}
-	err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
 	return
 }
 
@@ -261,34 +234,31 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 		return
 	}
 
-	// Check if the request is allowed
 	if decision == nil || !decision.Allowed {
 		logger.DebugContext(ctx, "Permission denied by authorization policy")
 		err = grpcstatus.Error(grpccodes.PermissionDenied, "permission denied")
 		return
 	}
-
-	// Build the subject from the decision
-	subject, err := i.buildSubjectFromDecision(decision)
-	if err != nil {
-		logger.ErrorContext(
-			ctx,
-			"Failed to build subject from policy output",
-			slog.Any("error", err),
-		)
-		err = grpcstatus.Error(grpccodes.Internal, "failed to process authorization")
-		return
+	// Authn owns identity. Apply only the permission-derived scope from the
+	// current RoleBindings without changing the authenticated subject.
+	subject := *SubjectFromContext(ctx)
+	subject.Tenant = decision.SubjectTenant
+	subject.PlatformScoped = decision.PlatformScoped
+	subject.HomeTenant = decision.SubjectHomeTenant
+	subject.Tenants = collections.NewSet(decision.SubjectTenants...)
+	if slices.Contains(decision.SubjectTenants, "*") {
+		subject.Tenants = AllTenants
 	}
-
-	// Store subject in context
-	result = ContextWithSubject(ctx, subject)
+	subject.TenantAdminTenants = decision.TenantAdminTenants
+	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
+	result = ContextWithSubject(ctx, &subject)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
 	result = withRoleMutationDecision(result, method, decision.TenantGrants)
 
 	logger.DebugContext(
 		result,
 		"Permission granted by authorization policy",
-		slog.String("user", subject.User),
+		slog.String("user", SubjectFromContext(ctx).User),
 	)
 	return
 }
@@ -377,16 +347,6 @@ func (i *GrpcAuthzInterceptor) extractId(request any) string {
 	return getter.GetId()
 }
 
-// isAnonymousMethod checks if the given method is anonymous by matching it against the configured regular expressions.
-func (i *GrpcAuthzInterceptor) isAnonymousMethod(method string) bool {
-	for _, anonymousMethod := range i.anonymousMethods {
-		if anonymousMethod.MatchString(method) {
-			return true
-		}
-	}
-	return false
-}
-
 // setRequestMetadata resolves the target object and project for authorization.
 func (i *GrpcAuthzInterceptor) setRequestMetadata(ctx context.Context, authContext *AuthContext, method string, request any) {
 	if request != nil {
@@ -444,34 +404,4 @@ func (i *GrpcAuthzInterceptor) shouldFetchProjectMembershipMetadata(method strin
 	return method == "/osac.public.v1.ProjectMemberships/Get" ||
 		method == "/osac.public.v1.ProjectMemberships/Delete" ||
 		method == "/osac.public.v1.ProjectMemberships/Update"
-}
-
-// buildSubjectFromDecision constructs a Subject from an AuthzDecision.
-func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision) (result *Subject, err error) {
-	if decision.SubjectUser == "" {
-		err = fmt.Errorf("policy did not produce a subject_user")
-		return
-	}
-
-	result = &Subject{
-		User:                     decision.SubjectUser,
-		Tenant:                   decision.SubjectTenant,
-		PlatformScoped:           decision.PlatformScoped,
-		HomeTenant:               decision.SubjectHomeTenant,
-		ManagedServiceAccount:    decision.ManagedServiceAccount,
-		ServiceAccountName:       decision.ServiceAccountName,
-		ServiceAccountID:         decision.ServiceAccountID,
-		TenantAdminTenants:       decision.TenantAdminTenants,
-		RestrictSharedVisibility: decision.RestrictSharedVisibility,
-	}
-	// Check for the universal tenant marker "*".
-	for _, tenant := range decision.SubjectTenants {
-		if tenant == "*" {
-			result.Tenants = AllTenants
-			return
-		}
-	}
-
-	result.Tenants = collections.NewSet(decision.SubjectTenants...)
-	return
 }

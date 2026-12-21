@@ -96,8 +96,8 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
-// SubjectPresent extracts the subject from the context when present.
-func SubjectPresent(ctx context.Context) (*Subject, bool) {
+// SubjectFromContextOK extracts the subject from the context when present.
+func SubjectFromContextOK(ctx context.Context) (*Subject, bool) {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return subject, ok
 }
@@ -158,7 +158,7 @@ func IsAAPSecretReader(ctx context.Context) bool {
 
 // IsTenantAdmin reports whether the caller holds the built-in Tenant Admin Role in tenant.
 func IsTenantAdmin(ctx context.Context, tenant string) bool {
-	subject, present := SubjectPresent(ctx)
+	subject, present := SubjectFromContextOK(ctx)
 	return present && slices.Contains(subject.TenantAdminTenants, tenant)
 }
 

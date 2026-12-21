@@ -2132,6 +2132,11 @@ var _ = Describe("Private secrets server", func() {
 					return created.GetObject()
 				}
 				get := func(callerCtx context.Context, secret *privatev1.Secret) (any, error) {
+					identity, err := auth.ExtractAuthContext(auth.TokenFromContext(callerCtx))
+					Expect(err).NotTo(HaveOccurred())
+					subject, err := evaluator.ResolveSubject(callerCtx, identity, privatev1.Secrets_Get_FullMethodName)
+					Expect(err).NotTo(HaveOccurred())
+					callerCtx = auth.ContextWithSubject(callerCtx, subject)
 					request := privatev1.SecretsGetRequest_builder{Id: secret.GetId()}.Build()
 					return interceptor.UnaryServer(callerCtx, request,
 						&grpc.UnaryServerInfo{FullMethod: privatev1.Secrets_Get_FullMethodName},

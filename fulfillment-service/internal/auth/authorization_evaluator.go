@@ -65,8 +65,8 @@ type AuthzDecision struct {
 	RestrictSharedVisibility bool
 	ManagedServiceAccount    bool
 	ServiceAccountName       string
-	// ServiceAccountID is the resource ID of the managed service account identified by
-	// authorization. It is empty for service accounts that aren't Fulfillment resources.
+	// ServiceAccountID is the resource ID of the authenticated managed service account.
+	// It is empty for service accounts that aren't Fulfillment resources.
 	ServiceAccountID string
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants map[string]*authz.Grants
@@ -119,7 +119,8 @@ func NormalizeProjectNameForAuthorization(name string) string {
 	return strings.ReplaceAll(name, ".", "/")
 }
 
-// AuthorizationEvaluator evaluates both RPCs and self-subject access reviews.
+// AuthorizationEvaluator evaluates RPCs and self-subject access reviews using
+// the authenticated subject in context.
 type AuthorizationEvaluator interface {
 	Evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error)
 }
@@ -303,6 +304,7 @@ type roleAssignment struct {
 }
 
 type authorizationSubject struct {
+	*Subject
 	decision            AuthzDecision
 	roles               []roleAssignment
 	usesUserAssignments bool
@@ -312,19 +314,40 @@ type authorizationSubject struct {
 // against the stored object. Requests without an ID use the supplied tenant.
 func (s *authorizationSubject) allowsTargetTenant(identity *AuthContext) bool {
 	return identity.ID != "" || identity.Tenant == "" || identity.Tenant == SharedTenant ||
-		slices.Contains(s.decision.SubjectTenants, "*") || slices.Contains(s.decision.SubjectTenants, identity.Tenant)
+		s.Tenants.Contains(identity.Tenant)
 }
 
-// Evaluate reads and expands all applicable Roles in the caller's transaction.
+// Evaluate checks the authenticated subject against the current Role permissions.
+// It preserves the caller identity and returns the current authorized tenant scope.
 func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
 	if identity == nil || method == "" {
 		return nil, errors.New("authorization identity and method are mandatory")
 	}
-	subject, err := e.assignRoles(ctx, identity, method)
-	if err != nil {
+	caller, ok := SubjectFromContextOK(ctx)
+	if !ok || caller == nil {
+		return nil, errors.New("authenticated subject is mandatory")
+	}
+	subject := authorizationSubject{Subject: caller}
+	decision := &subject.decision
+	decision.SubjectUser = caller.User
+	decision.SubjectTenant = caller.Tenant
+	decision.PlatformScoped = caller.PlatformScoped
+	decision.SubjectHomeTenant = caller.HomeTenant
+	decision.ManagedServiceAccount = caller.ManagedServiceAccount
+	decision.ServiceAccountName = caller.ServiceAccountName
+	decision.ServiceAccountID = caller.ServiceAccountID
+	if caller.Tenants.Universal() {
+		decision.SubjectTenants = []string{"*"}
+	} else {
+		decision.SubjectTenants = caller.Tenants.Inclusions()
+		slices.Sort(decision.SubjectTenants)
+	}
+	if caller.User == "" {
+		return decision, nil
+	}
+	if err := e.assignRoles(ctx, &subject, identity, method); err != nil {
 		return nil, err
 	}
-	decision := &subject.decision
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
@@ -351,7 +374,6 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 		}
 		expanded[key] = methods
 	}
-
 	target := strings.TrimPrefix(method, "/")
 	if subject.usesUserAssignments {
 		return subject.evaluateUserAssignments(identity, method, target, roles, expanded), nil

@@ -302,6 +302,236 @@ var _ = Describe("Private events server", Ordered, func() {
 		}.Build()),
 	)
 
+	DescribeTable("filters private events by actor fields",
+		func(filter string, matchingActor, nonmatchingActor *privatev1.EventActor) {
+			client := newClient()
+			eventsClient := startServer()
+			producer, err := sarama.NewSyncProducerFromClient(client)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(producer.Close)
+			topic := servers.DefaultEventTopicPrefix + "private-watch-actor-filter-" + uuid.New()
+			createTopic(client, topic)
+
+			sendEvent(producer, topic, privatev1.Event_builder{
+				Project: privatev1.Project_builder{Id: "seed"}.Build(),
+			}.Build())
+
+			watchCtx, cancel := context.WithCancel(context.Background())
+			DeferCleanup(cancel)
+			stream, err := eventsClient.Watch(watchCtx, &privatev1.EventsWatchRequest{Filter: &filter})
+			Expect(err).ToNot(HaveOccurred())
+			responses := make(chan *privatev1.EventsWatchResponse, 2)
+			receiveErrors := make(chan error, 1)
+			go func() {
+				for {
+					response, receiveErr := stream.Recv()
+					if receiveErr != nil {
+						receiveErrors <- receiveErr
+						return
+					}
+					responses <- response
+				}
+			}()
+
+			warmup := privatev1.Event_builder{
+				Id:      "actor-filter-warmup",
+				Actor:   matchingActor,
+				Cluster: privatev1.Cluster_builder{Id: "warmup"}.Build(),
+			}.Build()
+			var response *privatev1.EventsWatchResponse
+			Eventually(func() bool {
+				sendEvent(producer, topic, warmup)
+				select {
+				case response = <-responses:
+					return response.GetEvent().GetId() == warmup.GetId()
+				case receiveErr := <-receiveErrors:
+					Expect(receiveErr).ToNot(HaveOccurred())
+					return false
+				case <-time.After(100 * time.Millisecond):
+					return false
+				}
+			}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+			// Drain any repeated readiness events before checking filter results.
+			barrier := privatev1.Event_builder{
+				Id:      "actor-filter-barrier",
+				Actor:   matchingActor,
+				Cluster: privatev1.Cluster_builder{Id: "barrier"}.Build(),
+			}.Build()
+			sendEvent(producer, topic, barrier)
+			Eventually(func() bool {
+				select {
+				case response = <-responses:
+					if response.GetEvent().GetId() == barrier.GetId() {
+						return true
+					}
+					Expect(response.GetEvent().GetId()).To(Equal(warmup.GetId()))
+					return false
+				case receiveErr := <-receiveErrors:
+					Expect(receiveErr).ToNot(HaveOccurred())
+					return false
+				default:
+					return false
+				}
+			}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+			nonmatching := privatev1.Event_builder{
+				Id:      "nonmatching-actor-event",
+				Actor:   nonmatchingActor,
+				Cluster: privatev1.Cluster_builder{Id: "nonmatching"}.Build(),
+			}.Build()
+			actorless := privatev1.Event_builder{
+				Id:      "actorless-filtered-event",
+				Cluster: privatev1.Cluster_builder{Id: "actorless"}.Build(),
+			}.Build()
+			matching := privatev1.Event_builder{
+				Id:      "matching-actor-event",
+				Actor:   matchingActor,
+				Cluster: privatev1.Cluster_builder{Id: "matching"}.Build(),
+			}.Build()
+			sendEvent(producer, topic, nonmatching)
+			sendEvent(producer, topic, actorless)
+			sendEvent(producer, topic, matching)
+
+			Eventually(func() bool {
+				select {
+				case response = <-responses:
+					return true
+				case receiveErr := <-receiveErrors:
+					Expect(receiveErr).ToNot(HaveOccurred())
+					return false
+				default:
+					return false
+				}
+			}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+			Expect(response.GetEvent().GetId()).To(Equal(matching.GetId()))
+			Expect(proto.Equal(response.GetEvent().GetActor(), matchingActor)).To(BeTrue())
+			Expect(response.GetEvent().GetCluster().GetId()).To(Equal("matching"))
+			Consistently(responses).ShouldNot(Receive())
+		},
+		Entry("user name", `event.actor.user.name == "alice"`, privatev1.EventActor_builder{
+			User: privatev1.UserReference_builder{
+				Id:      "user-id",
+				Name:    "alice",
+				Project: "project-a",
+				Tenant:  "tenant-a",
+			}.Build(),
+		}.Build(), privatev1.EventActor_builder{
+			User: privatev1.UserReference_builder{
+				Id:      "other-user-id",
+				Name:    "bob",
+				Project: "project-b",
+				Tenant:  "tenant-a",
+			}.Build(),
+		}.Build()),
+		Entry("service-account tenant", `event.actor.service_account.tenant == "system"`, privatev1.EventActor_builder{
+			ServiceAccount: privatev1.ServiceAccountReference_builder{
+				Id:      "service-account-id",
+				Name:    "automation",
+				Project: "platform",
+				Tenant:  "system",
+			}.Build(),
+		}.Build(), privatev1.EventActor_builder{
+			ServiceAccount: privatev1.ServiceAccountReference_builder{
+				Id:      "other-service-account-id",
+				Name:    "automation",
+				Project: "customer",
+				Tenant:  "ordinary",
+			}.Build(),
+		}.Build()),
+	)
+
+	It("streams actorless events when Watch has no filter", func() {
+		client := newClient()
+		eventsClient := startServer()
+		producer, err := sarama.NewSyncProducerFromClient(client)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(producer.Close)
+		topic := servers.DefaultEventTopicPrefix + "private-watch-actorless-" + uuid.New()
+		createTopic(client, topic)
+
+		sendEvent(producer, topic, privatev1.Event_builder{
+			Project: privatev1.Project_builder{Id: "seed"}.Build(),
+		}.Build())
+
+		watchCtx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		stream, err := eventsClient.Watch(watchCtx, &privatev1.EventsWatchRequest{})
+		Expect(err).ToNot(HaveOccurred())
+		responses := make(chan *privatev1.EventsWatchResponse, 2)
+		receiveErrors := make(chan error, 1)
+		go func() {
+			for {
+				response, receiveErr := stream.Recv()
+				if receiveErr != nil {
+					receiveErrors <- receiveErr
+					return
+				}
+				responses <- response
+			}
+		}()
+
+		warmup := privatev1.Event_builder{
+			Id:      "actorless-warmup",
+			Cluster: privatev1.Cluster_builder{Id: "warmup"}.Build(),
+		}.Build()
+		var response *privatev1.EventsWatchResponse
+		Eventually(func() bool {
+			sendEvent(producer, topic, warmup)
+			select {
+			case response = <-responses:
+				return response.GetEvent().GetId() == warmup.GetId()
+			case receiveErr := <-receiveErrors:
+				Expect(receiveErr).ToNot(HaveOccurred())
+				return false
+			case <-time.After(100 * time.Millisecond):
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+		barrier := privatev1.Event_builder{
+			Id:      "actorless-barrier",
+			Cluster: privatev1.Cluster_builder{Id: "barrier"}.Build(),
+		}.Build()
+		sendEvent(producer, topic, barrier)
+		Eventually(func() bool {
+			select {
+			case response = <-responses:
+				if response.GetEvent().GetId() == barrier.GetId() {
+					return true
+				}
+				Expect(response.GetEvent().GetId()).To(Equal(warmup.GetId()))
+				return false
+			case receiveErr := <-receiveErrors:
+				Expect(receiveErr).ToNot(HaveOccurred())
+				return false
+			default:
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+		actorless := privatev1.Event_builder{
+			Id:      "actorless-event-id",
+			Cluster: privatev1.Cluster_builder{Id: "actorless-payload"}.Build(),
+		}.Build()
+		sendEvent(producer, topic, actorless)
+		Eventually(func() bool {
+			select {
+			case response = <-responses:
+				return true
+			case receiveErr := <-receiveErrors:
+				Expect(receiveErr).ToNot(HaveOccurred())
+				return false
+			default:
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+		Expect(response.GetEvent().GetId()).To(Equal(actorless.GetId()))
+		Expect(response.GetEvent().GetActor()).To(BeNil())
+		Expect(response.GetEvent().GetCluster().GetId()).To(Equal("actorless-payload"))
+		Consistently(responses).ShouldNot(Receive())
+	})
+
 	It("discovers an events topic created after Watch starts", func() {
 		eventsClient := startServer()
 		producerAdminClient := newClient()

@@ -147,7 +147,7 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <ResourceActionsMenu
-                          ariaLabel={t('Actions for {{title}}', { title })}
+                          ariaLabel={t('Actions for {{name}}', { name: title })}
                           actions={actions}
                         />
                       </Td>

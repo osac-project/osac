@@ -906,6 +906,7 @@
   "Marked {{succeeded}} as read, {{failed}} failed": "Marked {{succeeded}} as read, {{failed}} failed",
   "Marked as read": "Marked as read",
   "Marked as unread": "Marked as unread",
+  "Match": "Match",
   "Max read bandwidth": "Max read bandwidth",
   "Max write bandwidth": "Max write bandwidth",
   "Maximum {{max}} {{unit}} allowed by the current ceiling.": "Maximum {{max}} {{unit}} allowed by the current ceiling.",

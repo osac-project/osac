@@ -20,7 +20,7 @@ also need usage events delivered to M360.
 
 - Linux or macOS with a **rootful** Docker or Podman engine. On Linux, the
   `dev-full` profile also needs `/dev/kvm` and
-  `fs.inotify.max_user_instances` set to at least 256. If your Linux host is
+  `fs.inotify.max_user_instances` set to at least 512. If your Linux host is
   below that limit, run `make -C osac-installer ensure-inotify` from the repo
   root; it can prompt for sudo.
 - `git`, `make`, `kind`, `helm`, `kubectl`, `jq`, `curl`, `openssl`, and
@@ -32,8 +32,9 @@ also need usage events delivered to M360.
 - No other Kind `dev-full` cluster using host ports 8080 and 8443.
 
 If the `dev-full` preflight fails on your machine, use an existing `dev-full`
-environment instead. Set `KUBECONFIG` and `NS` for that cluster, then continue
-from [Create the billing credential Secret](#3-create-the-billing-credential-secret).
+environment instead. Set `KUBECONFIG` and `NS` for that cluster, run
+[step 2](#2-set-the-m360-settings), then continue from
+[step 4](#4-create-the-billing-credential-secret).
 
 ## 1. Check out the change
 
@@ -59,7 +60,17 @@ export M360_BASE_URL='https://<m360-host>/api/v1/external'
 read -rsp 'M360 API token: ' M360_API_TOKEN; echo; export M360_API_TOKEN
 ```
 
-## 3. Create the billing credential Secret
+## 3. Create the cluster and infrastructure
+
+Run from the repository root. This creates the Kind cluster and installs the
+infrastructure charts, including the `NS` namespace that step 4 writes to:
+
+```bash
+make -C osac-installer install-infra PLATFORM=kind PROFILE=dev-full NS="${NS:-osac}"
+export KUBECONFIG="$HOME/.kube/osac-dev-kind-root.kubeconfig"
+```
+
+## 4. Create the billing credential Secret
 
 `NS` defaults to `osac`; ensure `kubectl` points at the target cluster.
 
@@ -70,7 +81,7 @@ kubectl -n "${NS}" create secret generic billing-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-## 4. Install OSAC with the M360 provider
+## 5. Install OSAC with the M360 provider
 
 Billing is off by default (`global.billing.provider` is `null` in
 `osac-installer/charts/osac/values.yaml`). Turn it on for this install:
@@ -91,7 +102,7 @@ kubectl -n "${NS}" get deploy fulfillment-grpc-server \
 
 The command must print `m360`.
 
-## 5. Install the dev stack and the branch UI
+## 6. Install the dev stack and the branch UI
 
 Install the dev stack, which adds the UI route, seeded catalog, and the
 `tenant1` test tenant:
@@ -109,7 +120,7 @@ make -C osac-ui kind-build-load-image NS="${NS}"
 kubectl -n "${NS}" rollout status deploy/osac-ui --timeout=10m
 ```
 
-## 6. Sign in and open the Billing page
+## 7. Sign in and open the Billing page
 
 Open <http://ui.osac.localhost:8080> in a browser.
 
@@ -134,13 +145,13 @@ The defaults are `admin` / `admin`. Then open **Administration → Billing**.
   banner. If it is unreachable, a banner explains that the provider is
   unavailable but the page still loads.
 - **Tenant list** — `tenant1` exists from the dev stack and has no billing
-  assignment yet. It shows **Billing setup needed** and a billing setup action.
-  The setup filter offers **Needs billing setup**.
+  assignment yet. Its billing column shows **Billing not linked yet**. The setup
+  filter offers **Needs billing setup**.
 - **Tenant details** — `tenant1` shows **Billing not linked yet** and a
-  **Complete billing setup** button.
+  **Complete billing setup** link.
 - **Complete billing setup** — link an account, then confirm the tenant details
-  show **Linked M360 billing account: <name>**, the effective interval, and an
-  active tenant state.
+  show **Linked M360 billing account: <name>**, the effective interval, and the
+  tenant status label, which shows **Synced** once provisioning completes.
 - **Edit tenant** — change the linked account and confirm the reassignment
   confirmation before saving.
 - **Register tenant** — the wizard has a billing step that lists the M360
@@ -166,7 +177,7 @@ kubectl -n "${NS}" get deploy fulfillment-grpc-server \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OSAC_BILLING_PROVIDER")].value}{"\n"}'
 ```
 
-If it is empty, re-run step 4 with `EXTRA_HELM_ARGS` exported.
+If it is empty, re-run step 5 with `EXTRA_HELM_ARGS` exported.
 
 ### The provider shows as unavailable
 
@@ -211,7 +222,7 @@ kubectl -n "${NS}" rollout restart deploy/osac-ui
 
 Sign in as `admin`, not `tenant1_user`. Tenant users do not see the provider
 billing pages. If you changed the realm administrator password, read it from
-the `keycloak-admin-credentials` Secret as shown in step 6.
+the `keycloak-admin-credentials` Secret as shown in step 7.
 
 ### The UI reports an unknown or unimplemented billing method
 

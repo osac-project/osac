@@ -332,8 +332,8 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
               onKeyDown={(event) => event.stopPropagation()}
             >
               <ResourceActionsMenu
-                ariaLabel={t('Actions for {{title}}', {
-                  title: spec?.title ?? t('Notification'),
+                ariaLabel={t('Actions for {{name}}', {
+                  name: spec?.title ?? t('Notification'),
                 })}
                 actions={actions}
               />

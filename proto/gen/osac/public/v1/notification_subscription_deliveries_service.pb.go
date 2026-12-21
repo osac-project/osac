@@ -37,11 +37,14 @@ const (
 )
 
 type NotificationSubscriptionDeliveriesListRequest struct {
-	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	Offset        *int32                 `protobuf:"varint,1,opt,name=offset,proto3,oneof" json:"offset,omitempty"`
-	Limit         *int32                 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
-	Filter        *string                `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
-	Order         *string                `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
+	state  protoimpl.MessageState `protogen:"hybrid.v1"`
+	Offset *int32                 `protobuf:"varint,1,opt,name=offset,proto3,oneof" json:"offset,omitempty"`
+	Limit  *int32                 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	Filter *string                `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `id asc`.
+	Order         *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,7 +168,10 @@ type NotificationSubscriptionDeliveriesListRequest_builder struct {
 	Offset *int32
 	Limit  *int32
 	Filter *string
-	Order  *string
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `id asc`.
+	Order *string
 }
 
 func (b0 NotificationSubscriptionDeliveriesListRequest_builder) Build() *NotificationSubscriptionDeliveriesListRequest {

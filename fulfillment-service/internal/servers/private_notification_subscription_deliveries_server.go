@@ -104,6 +104,7 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		SetAllowOrder(true).
 		Build()
 	if err != nil {
 		return

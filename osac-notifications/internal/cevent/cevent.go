@@ -199,9 +199,6 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if data.Title == "" {
 		return nil, fmt.Errorf("data.title is required")
 	}
-	if len(UserRecipientIDs(data.Recipients)) == 0 {
-		return nil, fmt.Errorf("data.recipients must include at least one recipient")
-	}
 
 	matchSubs := true
 	if raw, ok := event.Extensions()[extMatchSubscriptions]; ok {
@@ -213,6 +210,13 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 		default:
 			matchSubs = false
 		}
+	}
+
+	// A recipient-less event is valid only when subscription matching can
+	// still produce deliveries. With matching disabled it would produce
+	// neither inbox rows nor deliveries, so reject it.
+	if len(UserRecipientIDs(data.Recipients)) == 0 && !matchSubs {
+		return nil, fmt.Errorf("data.recipients must include at least one recipient when subscription matching is disabled")
 	}
 
 	return &Accepted{

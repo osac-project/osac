@@ -1731,13 +1731,20 @@ var _ = Describe("Event publisher", Ordered, func() {
 			serviceAccountProjectID := "serviceproject" + strings.ReplaceAll(uuid.New(), "-", "")
 			unattributedProjectID := "unattributedproject" + strings.ReplaceAll(uuid.New(), "-", "")
 			rolledBackProjectID := "rollbackproject" + strings.ReplaceAll(uuid.New(), "-", "")
+			actorUserLogin := "actor-" + strings.ReplaceAll(uuid.New(), "-", "")
+			actorUserID := uuid.New()
 
 			_, err := pool.Exec(drainCtx, `
 				insert into tenants (id, name, tenant, creator, data)
 				values ($1, $1, $1, 'system', '{}')
 			`, tenant)
 			Expect(err).ToNot(HaveOccurred())
-			// The fixture tenant is setup only; start the actor assertions with an empty outbox.
+			_, err = pool.Exec(drainCtx, `
+				insert into users (id, name, tenant, data)
+				values ($1, $2, $3, jsonb_build_object('spec', jsonb_build_object('username', $4::text)))
+			`, actorUserID, actorUserLogin, auth.SystemTenant, actorUserLogin)
+			Expect(err).ToNot(HaveOccurred())
+			// The fixture tenant and actor user are setup only; start with an empty outbox.
 			_, err = pool.Exec(drainCtx, "truncate changes")
 			Expect(err).ToNot(HaveOccurred())
 
@@ -1750,26 +1757,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			projectsDAO, err := dao.NewGenericDAO[*privatev1.Project]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).
-				AddLocalVariable("actor", func(ctx context.Context) (any, error) {
-					subject, ok := auth.SubjectPresent(ctx)
-					if !ok || subject == nil {
-						return nil, nil
-					}
-					if auth.IsServiceAccount(ctx, subject.User) {
-						return privatev1.EventActor_builder{
-							ServiceAccount: privatev1.ServiceAccountReference_builder{
-								Name:   subject.User,
-								Tenant: subject.Tenant,
-							}.Build(),
-						}.Build(), nil
-					}
-					return privatev1.EventActor_builder{
-						User: privatev1.UserReference_builder{
-							Name:   subject.User,
-							Tenant: subject.Tenant,
-						}.Build(),
-					}.Build(), nil
-				}).
+				AddLocalVariable("actor", eventActorFromContext).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -1778,7 +1766,9 @@ var _ = Describe("Event publisher", Ordered, func() {
 				return auth.ContextWithAuthenticationMethod(ctx, method)
 			}
 			userActor := privatev1.EventActor_builder{
-				User: privatev1.UserReference_builder{Name: "alice", Tenant: "system"}.Build(),
+				User: privatev1.UserReference_builder{
+					Id: actorUserID, Name: actorUserLogin, Tenant: auth.SystemTenant,
+				}.Build(),
 			}.Build()
 			serviceAccountActor := privatev1.EventActor_builder{
 				ServiceAccount: privatev1.ServiceAccountReference_builder{
@@ -1809,7 +1799,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			rollbackMarker := errors.New("test rollback")
 			rollbackTx.ReportError(&rollbackMarker)
 			_, err = projectsDAO.Create().SetObject(newProject(rolledBackProjectID, "rolled back")).Do(
-				requestContext(database.TxIntoContext(drainCtx, rollbackTx), "alice", "jwt"),
+				requestContext(database.TxIntoContext(drainCtx, rollbackTx), actorUserLogin, "jwt"),
 			)
 			Expect(err).ToNot(HaveOccurred())
 			err = rollbackTx.End(drainCtx)
@@ -1841,7 +1831,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 				_ = tx.End(drainCtx)
 			})
 			txCtx := database.TxIntoContext(drainCtx, tx)
-			userCtx := requestContext(txCtx, "alice", "jwt")
+			userCtx := requestContext(txCtx, actorUserLogin, "jwt")
 			serviceAccountCtx := requestContext(txCtx, "controller", "serviceaccount")
 
 			createdUserProject, err := projectsDAO.Create().

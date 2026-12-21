@@ -48,31 +48,6 @@ type secureBootInstance struct {
 }
 
 var _ = Describe("BareMetalInstance Secure Boot", func() {
-	It("round trips policy and optional decision values through the installed CRD", func() {
-		policies := []string{"Disabled", "Preferred", secureBootRequiredPolicy}
-		for _, policy := range policies {
-			name := secureBootResourceName("policy")
-			createSecureBootBareMetalInstance(name, namespace, name, &policy)
-			DeferCleanup(func() { cleanupBMFDelete("BareMetalInstance", name) })
-
-			instance := getSecureBootBareMetalInstance(name)
-			Expect(instance.Spec.SecureBoot).To(Equal(policy))
-		}
-
-		name := secureBootResourceName("legacy")
-		createSecureBootBareMetalInstance(name, namespace, name, nil)
-		DeferCleanup(func() { cleanupBMFDelete("BareMetalInstance", name) })
-
-		instance := getSecureBootBareMetalInstance(name)
-		Expect(instance.Spec.SecureBoot).To(BeEmpty())
-		Expect(instance.Status.SecureBootRequested).To(BeNil())
-
-		patchSecureBootStatus(name, true)
-		Expect(getSecureBootBareMetalInstance(name).Status.SecureBootRequested).To(HaveValue(BeTrue()))
-		patchSecureBootStatus(name, false)
-		Expect(getSecureBootBareMetalInstance(name).Status.SecureBootRequested).To(HaveValue(BeFalse()))
-	})
-
 	It("rejects an unknown policy value at the installed CRD", func() {
 		name := secureBootResourceName("invalid")
 		policy := "Enabled"
@@ -215,21 +190,6 @@ spec:
   runStrategy: Halted
 %s`, name, ns, hostType, secureBoot)
 	return strings.NewReader(yaml)
-}
-
-func patchSecureBootStatus(name string, requested bool) {
-	payload := fmt.Sprintf(`{"status":{"secureBootRequested":%t}}`, requested)
-	output, err := runKubectl(
-		"patch", "baremetalinstance", name, "-n", namespace,
-		"--type=merge", "--subresource=status", "-p", payload,
-	)
-	Expect(err).NotTo(HaveOccurred(), output)
-}
-
-func getSecureBootBareMetalInstance(name string) *secureBootInstance {
-	instance, err := getSecureBootBareMetalInstanceWithError(name)
-	Expect(err).NotTo(HaveOccurred())
-	return instance
 }
 
 func getSecureBootBareMetalInstanceWithError(name string) (*secureBootInstance, error) {

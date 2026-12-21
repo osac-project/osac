@@ -39,7 +39,7 @@ describe('SecurityGroupActionsMenu', () => {
     expect(deleteItem).toHaveTextContent('System managed');
   });
 
-  it('disables Delete for an auto-created group with an Auto description', async () => {
+  it('disables Delete for an auto-created group with a deletion explanation', async () => {
     const { user } = renderMenu(
       securityGroup({
         metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
@@ -50,7 +50,7 @@ describe('SecurityGroupActionsMenu', () => {
 
     const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).toHaveTextContent('Auto');
+    expect(deleteItem).toHaveTextContent('Automatic security groups cannot be deleted.');
   });
 
   it('leaves Delete enabled for an ordinary group', async () => {

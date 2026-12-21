@@ -197,7 +197,7 @@ export const securityGroupDeleteDisabledReason = (
   }
 
   if (isAutomaticSecurityGroup(securityGroup)) {
-    return t('Auto');
+    return t('Automatic security groups cannot be deleted.');
   }
 
   if (consumers.length > 0) {

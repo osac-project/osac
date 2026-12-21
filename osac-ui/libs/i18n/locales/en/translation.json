@@ -147,6 +147,7 @@
   "Auto-provisioned": "Auto-provisioned",
   "Auto-provisioned External IPs and External IP Attachments will be permanently deleted.": "Auto-provisioned External IPs and External IP Attachments will be permanently deleted.",
   "Automatic security group rules cannot be edited.": "Automatic security group rules cannot be edited.",
+  "Automatic security groups cannot be deleted.": "Automatic security groups cannot be deleted.",
   "Automatically created": "Automatically created",
   "Automatically provision an external IP for this virtual machine.": "Automatically provision an external IP for this virtual machine.",
   "Automatically set based on the provider.": "Automatically set based on the provider.",

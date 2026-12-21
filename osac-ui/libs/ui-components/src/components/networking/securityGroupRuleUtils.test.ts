@@ -377,7 +377,7 @@ describe('securityGroupRuleUtils', () => {
       ).toBe('System managed');
     });
 
-    it('reports an auto-created group as Auto', () => {
+    it('reports an auto-created group with a deletion explanation', () => {
       expect(
         securityGroupDeleteDisabledReason(
           securityGroup({
@@ -386,7 +386,7 @@ describe('securityGroupRuleUtils', () => {
           [],
           tIdentity,
         ),
-      ).toBe('Auto');
+      ).toBe('Automatic security groups cannot be deleted.');
     });
 
     it('names the workload that uses the group', () => {

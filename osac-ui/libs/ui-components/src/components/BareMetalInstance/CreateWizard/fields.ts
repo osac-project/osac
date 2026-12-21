@@ -1,4 +1,9 @@
-import type { Architecture, BareMetalInstanceCatalogItem, GuestOSFamily } from '@osac/types';
+import {
+  type Architecture,
+  type BareMetalInstanceCatalogItem,
+  BareMetalInstanceSecureBootIntention,
+  type GuestOSFamily,
+} from '@osac/types';
 
 import {
   bareMetalDiskImageReferenceFromPolicy,
@@ -48,6 +53,7 @@ export interface BareMetalInstanceWizardValues {
     diskImage: ProvisioningFieldValue<ResourceSelectValue>;
     networkAttachment: ProvisioningFieldValue<NetworkAttachmentFormFields>;
     autoExternalIpAttachment: ProvisioningFieldValue<boolean>;
+    secureBoot: BareMetalInstanceSecureBootIntention;
   };
 }
 
@@ -71,6 +77,7 @@ export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardVal
     diskImage: provisioningFieldValue(emptyResourceSelectValue()),
     networkAttachment: provisioningFieldValue(getEmptyNetworkAttachmentFormFields()),
     autoExternalIpAttachment: provisioningFieldValue(false),
+    secureBoot: BareMetalInstanceSecureBootIntention.PREFERRED,
   },
 });
 

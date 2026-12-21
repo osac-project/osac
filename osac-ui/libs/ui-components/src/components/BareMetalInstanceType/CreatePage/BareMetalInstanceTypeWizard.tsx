@@ -53,9 +53,11 @@ const BareMetalInstanceTypeForm = ({ bareMetalInstanceType }: BareMetalInstanceT
   const onSubmit = async (values: BareMetalInstanceTypeFormValues) => {
     try {
       if (bareMetalInstanceType) {
-        await update({ object: { id: bareMetalInstanceType.id, ...toRequestBody(values) } });
+        await update({
+          object: { id: bareMetalInstanceType.id, ...toRequestBody(values, { isCreate: false }) },
+        });
       } else {
-        await create({ object: toRequestBody(values) });
+        await create({ object: toRequestBody(values, { isCreate: true }) });
       }
       navigate(BAREMETAL_INSTANCE_TYPES_LIST_ROUTE);
     } catch {

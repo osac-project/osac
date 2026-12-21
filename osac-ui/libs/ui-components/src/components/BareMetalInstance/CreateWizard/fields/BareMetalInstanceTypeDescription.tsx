@@ -65,6 +65,13 @@ const BareMetalInstanceTypeDescription = ({
               <StackItem>
                 {t('Type: {{type}}', { type: instanceType.spec?.hardware?.memory?.type || '-' })}
               </StackItem>
+              <StackItem>
+                {t('UEFI Secure Boot: {{support}}', {
+                  support: instanceType.spec?.hardware?.uefiSecureBootSupported
+                    ? t('Supported')
+                    : t('Not supported'),
+                })}
+              </StackItem>
             </Stack>
           </CardBody>
         </Card>

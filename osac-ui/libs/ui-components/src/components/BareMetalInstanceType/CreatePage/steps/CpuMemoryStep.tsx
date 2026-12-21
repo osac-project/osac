@@ -5,6 +5,7 @@ import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import IntegerField from '../../../Form/base/IntegerField';
 import TextField from '../../../Form/base/TextField';
+import { CheckboxField } from '../../../Form/CheckboxField';
 import OsacForm from '../../../Form/OsacForm';
 import { SelectField } from '../../../Form/SelectField';
 import { BARE_METAL_CPU_ARCHITECTURES } from '../bareMetalCpuArchitectures';
@@ -71,6 +72,14 @@ const CpuMemoryStep = ({ isEdit = false }: CpuMemoryStepProps) => {
               fieldId="baremetal-instance-type-memory-type"
               placeholder={t('e.g. DDR4, DDR5')}
             />
+            {!isEdit && (
+              <CheckboxField
+                name="spec.uefiSecureBootSupported"
+                label={t('Hardware supports UEFI Secure Boot')}
+                fieldId="baremetal-instance-type-uefi-secure-boot-supported"
+                helperText={t('Declare whether hardware of this type supports UEFI Secure Boot.')}
+              />
+            )}
           </FormSection>
         </OsacForm>
       </StackItem>

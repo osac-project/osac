@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   Architecture,
+  BadRequestSchema,
   BareMetalInstanceCatalogItemSchema,
   BareMetalInstanceRunStrategy,
+  BareMetalInstanceSecureBootIntention,
   BareMetalInstanceTypeSchema,
   DiskImageLifecycle,
   DiskImageSchema,
@@ -198,6 +200,7 @@ describe('BareMetalInstanceCreateWizard', () => {
     expect(request.object?.metadata).toMatchObject({ name: 'my-bmi' });
     expect(request.object?.spec).toMatchObject({
       catalogItem: { id: 'catalog-bm-1' },
+      secureBoot: BareMetalInstanceSecureBootIntention.PREFERRED,
     });
     // Locked fields are governed entirely by the catalog item and must not be
     // re-sent by the client.
@@ -232,6 +235,54 @@ describe('BareMetalInstanceCreateWizard', () => {
     await waitFor(() => {
       expect(screen.getByText('Host type is at capacity')).toBeInTheDocument();
     });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('shows every Secure Boot declaration blocker without the opaque error code', async () => {
+    const structuredError = new ConnectError(
+      'INCOMPATIBLE_SECURE_BOOT_DECLARATIONS',
+      Code.InvalidArgument,
+      undefined,
+      [
+        {
+          desc: BadRequestSchema,
+          value: create(BadRequestSchema, {
+            fieldViolations: [
+              {
+                field: 'spec.instance_type',
+                description: 'Instance type does not support Secure Boot',
+              },
+              {
+                field: 'spec.disk_image',
+                description: 'Disk image is not Secure Boot compatible',
+              },
+            ],
+          }),
+        },
+      ],
+    );
+    const { user } = renderWithProviders(<BareMetalInstanceCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        bareMetalCatalogItems: [bareMetalCatalogItem],
+        ...bareMetalArchitectureFixtures,
+      },
+      transportOverrides: {
+        onBareMetalInstanceCreate: () => {
+          throw structuredError;
+        },
+      },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'my-secure-bmi');
+    await advanceThroughRemainingSteps(user);
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(
+      await screen.findByText('Instance type does not support Secure Boot'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Disk image is not Secure Boot compatible')).toBeInTheDocument();
+    expect(screen.queryByText('INCOMPATIBLE_SECURE_BOOT_DECLARATIONS')).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

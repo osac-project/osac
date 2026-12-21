@@ -178,6 +178,12 @@ const BareMetalInstanceTypeDetails = ({
                   {formatLabels(hardware?.capabilities)}
                 </DescriptionListDescription>
               </DescriptionListGroup>
+              <DescriptionListGroup>
+                <DescriptionListTerm>{t('UEFI Secure Boot support')}</DescriptionListTerm>
+                <DescriptionListDescription>
+                  {hardware?.uefiSecureBootSupported ? t('Supported') : t('Not supported')}
+                </DescriptionListDescription>
+              </DescriptionListGroup>
             </DescriptionList>
           </CardBody>
         </Card>

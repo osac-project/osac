@@ -12,6 +12,7 @@ import type { BareMetalInstanceWizardValues } from './fields';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
+import { formatSecureBootIntention } from '../secureBoot';
 
 export const BareMetalReviewStep = () => {
   const { t } = useTranslation();
@@ -67,6 +68,12 @@ export const BareMetalReviewStep = () => {
             <DescriptionListTerm>{t('Instance type')}</DescriptionListTerm>
             <DescriptionListDescription>
               {values.spec.instanceType.value.name || '—'}
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('Secure Boot intention')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              {formatSecureBootIntention(values.spec.secureBoot, t)}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

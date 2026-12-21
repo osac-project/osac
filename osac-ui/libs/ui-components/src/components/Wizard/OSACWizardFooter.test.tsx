@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { Wizard, WizardStep } from '@patternfly/react-core';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -41,6 +41,7 @@ const renderFooter = (
   error: unknown,
   onSubmit: () => Promise<void> = () => Promise.resolve(),
   isEdit = false,
+  errorDetails?: readonly string[],
 ) =>
   renderWithProviders(
     <Formik<FormValues> initialValues={{ name: '' }} onSubmit={onSubmit}>
@@ -53,6 +54,7 @@ const renderFooter = (
               stepHasErrors={() => false}
               isEdit={isEdit}
               error={error}
+              errorDetails={errorDetails}
             />
           }
         >
@@ -121,6 +123,28 @@ describe('OSACWizardFooter', () => {
 
     resolveSubmit();
     await waitFor(() => expect(submitButton).toBeEnabled());
+  });
+
+  it('renders every structured error detail instead of the generic error message', () => {
+    renderFooter(
+      new ConnectError('INCOMPATIBLE_SECURE_BOOT_DECLARATIONS', Code.InvalidArgument),
+      undefined,
+      false,
+      ['Instance type does not support Secure Boot', 'Disk image is not Secure Boot compatible'],
+    );
+
+    const alert = screen
+      .getByRole('heading', { name: 'Danger alert: Failed to create resource' })
+      .closest('.pf-v6-c-alert');
+    expect(alert).not.toBeNull();
+    expect(
+      within(alert as HTMLElement).getByText('Instance type does not support Secure Boot'),
+    ).toBeInTheDocument();
+    expect(
+      within(alert as HTMLElement).getByText('Disk image is not Secure Boot compatible'),
+    ).toBeInTheDocument();
+    expect(within(alert as HTMLElement).getAllByRole('listitem')).toHaveLength(2);
+    expect(alert).not.toHaveTextContent('INCOMPATIBLE_SECURE_BOOT_DECLARATIONS');
   });
 });
 

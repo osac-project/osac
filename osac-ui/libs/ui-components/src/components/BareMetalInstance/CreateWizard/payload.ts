@@ -41,6 +41,7 @@ export const buildBareMetalInstanceCreatePayload = (
           id: values.spec.diskImage.value.id,
         },
       }),
+      secureBoot: values.spec.secureBoot,
     },
   };
 

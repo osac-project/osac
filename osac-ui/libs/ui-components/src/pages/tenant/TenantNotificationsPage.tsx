@@ -88,7 +88,9 @@ const TenantNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {canManageRules && activeTab === RULES_TAB ? <NotificationSubscriptionsPanel /> : null}
+              {canManageRules && activeTab === RULES_TAB ? (
+                <NotificationSubscriptionsPanel />
+              ) : null}
               {canManageRules && activeTab === ANNOUNCEMENTS_TAB ? (
                 <BroadcastsPanel scope={NotificationScope.TENANT} />
               ) : null}

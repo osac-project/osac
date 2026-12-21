@@ -63,7 +63,11 @@ const NotificationSubscriptionWizard = () => {
           style={{ maxWidth: '34rem', margin: '4rem auto', textAlign: 'center' }}
         >
           <StackItem>
-            <CheckCircleIcon size="3xl" color="var(--pf-t--global--color--status--success--default)" aria-hidden />
+            <CheckCircleIcon
+              size="3xl"
+              color="var(--pf-t--global--color--status--success--default)"
+              aria-hidden
+            />
           </StackItem>
           <StackItem>
             <Content component="h1">{t('Notification rule created')}</Content>
@@ -82,7 +86,10 @@ const NotificationSubscriptionWizard = () => {
           </StackItem>
         </Stack>
         {signingSecret ? (
-          <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications?tab=rules')} />
+          <SigningSecretDialog
+            secret={signingSecret}
+            onDone={() => navigate('/notifications?tab=rules')}
+          />
         ) : null}
       </>
     );

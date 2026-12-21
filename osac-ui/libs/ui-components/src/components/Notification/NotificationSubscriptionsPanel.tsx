@@ -18,8 +18,8 @@ import {
   useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceActionsMenu, {

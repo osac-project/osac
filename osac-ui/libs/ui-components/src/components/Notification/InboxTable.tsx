@@ -60,9 +60,9 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import { MarkAllAsReadDialog } from './MarkAllAsReadDialog';
 import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
-import { MarkAllAsReadDialog } from './MarkAllAsReadDialog';
 import { useMarkAllAsRead } from './useMarkAllAsRead';
 
 const PAGE_SIZE = 10;

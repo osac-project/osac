@@ -27,7 +27,8 @@
               "properties": {
                 "gatewayClassName": { "type": "string" },
                 "name": { "type": "string" },
-                "namespace": { "type": "string" }
+                "namespace": { "type": "string" },
+                "serviceDns": { "type": "string" }
               }
             },
             "internalSharedIngress": { "type": "boolean" }

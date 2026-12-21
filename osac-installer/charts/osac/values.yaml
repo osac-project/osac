@@ -23,6 +23,15 @@ global:
     gatewayNamespace: openshift-ingress
     gatewayClassName: openshift-default
     gatewayName: ""
+    # OSAC-8612 split mode: mirrors service.ingress.gatewayapi.internalGateway
+    # so the UI (which cannot see the fulfillment subchart's values) derives
+    # its dial target from the private Gateway. A non-empty gatewayClassName
+    # selects split mode for the UI; empty keeps the shared/public dial.
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
   # topic (osac.events.acme by default). Metering discovers tenants by this
   # prefix, and the Kafka ACLs for event topics use it too. Include the

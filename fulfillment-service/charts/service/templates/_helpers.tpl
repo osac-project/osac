@@ -233,3 +233,39 @@ renders a second Certificate copy in that namespace.
 {{- define "fulfillment-internal-gateway.namespace" -}}
 {{- .Values.ingress.gatewayapi.internalGateway.namespace | default .Values.ingress.gatewayapi.gatewayNamespace -}}
 {{- end -}}
+
+{{/*
+In-cluster "host:port" of the private Gateway's Service (split mode). In
+split mode the in-cluster callers that need the private API (controller,
+REST gateway, MCP server, UI proxy) dial this instead of the public
+Gateway's Service, so their private-API traffic enters through the
+private Gateway. The default follows the CIO convention
+<gateway-name>-<gatewayClassName>.<namespace>.svc:443; controllers that
+name their Service differently (for example Envoy Gateway) require the
+explicit ingress.gatewayapi.internalGateway.serviceDns override.
+*/}}
+{{- define "fulfillment-internal-gateway.serviceDns" -}}
+{{- .Values.ingress.gatewayapi.internalGateway.serviceDns | default (printf "%s-%s.%s.svc:443" (include "fulfillment-internal-gateway.name" .) .Values.ingress.gatewayapi.internalGateway.gatewayClassName (include "fulfillment-internal-gateway.namespace" .)) -}}
+{{- end -}}
+
+{{/*
+Hostname-only form for Certificate SANs (SANs carry no port).
+*/}}
+{{- define "fulfillment-internal-gateway.serviceHost" -}}
+{{- regexReplaceAll ":[0-9]+$" (include "fulfillment-internal-gateway.serviceDns" .) "" -}}
+{{- end -}}
+
+{{/*
+Dial target for in-cluster callers that use the Gateway's Service
+(controller, REST gateway, MCP server). In split mode (OSAC-8612) they dial
+the PRIVATE Gateway's Service so their private-API traffic enters through
+the private Gateway; in shared mode they dial the public one as before
+(OSAC-9197). Only valid under driver=gatewayapi.
+*/}}
+{{- define "fulfillment-api.callerGatewayServiceDns" -}}
+{{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" -}}
+{{- include "fulfillment-internal-gateway.serviceDns" . -}}
+{{- else -}}
+{{- include "fulfillment-api.gatewayServiceDns" . -}}
+{{- end -}}
+{{- end -}}

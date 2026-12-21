@@ -34,6 +34,29 @@
             "gatewayName": {
               "type": "string",
               "description": "Name of the CIO-managed Gateway; empty defaults to osac-gateway-<release-namespace>, matching the service chart's default"
+            },
+            "internalGateway": {
+              "additionalProperties": false,
+              "description": "OSAC-8612 private Gateway identity, mirrored from service.ingress.gatewayapi.internalGateway; a non-empty gatewayClassName selects split mode for the UI dial target",
+              "properties": {
+                "gatewayClassName": {
+                  "description": "GatewayClass of the private Gateway",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Private Gateway name; empty defaults to osac-gateway-internal-<release-namespace>",
+                  "type": "string"
+                },
+                "namespace": {
+                  "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
+                  "type": "string"
+                },
+                "serviceDns": {
+                  "description": "In-cluster host:port of the private Gateway Service; empty derives <name>-<class>.<namespace>.svc:443",
+                  "type": "string"
+                }
+              },
+              "type": "object"
             }
           }
         },
@@ -1003,6 +1026,10 @@
                     },
                     "namespace": {
                       "description": "Private Gateway namespace; empty defaults to gatewayNamespace",
+                      "type": "string"
+                    },
+                    "serviceDns": {
+                      "description": "In-cluster host:port of the private Gateway's Service; empty derives the CIO convention <name>-<class>.<namespace>.svc:443",
                       "type": "string"
                     }
                   },

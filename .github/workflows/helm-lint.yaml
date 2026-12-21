@@ -149,37 +149,85 @@ jobs:
           echo "ERROR: gatewayapi render must fail without ingress.gatewayapi.internalGateway.gatewayClassName" >&2
           exit 1
         fi
-        # Split mode: public Gateway carries no internal-hostname listener;
-        # the internal route attaches to the private Gateway only.
+        # Split mode: the public Gateway serves only public-API hostnames;
+        # every private-API-serving listener and route lives on the private
+        # Gateway, including the Gateway-Service route that carries private
+        # traffic for in-cluster callers (OSAC-8612 review feedback).
         helm template test "$chart" -f "$cv" $gw \
           --set ingress.gatewayapi.internalGateway.gatewayClassName=ci-private-lb \
           > /tmp/osac-8612-render.yaml
+        # The legacy internal Route must not render in split mode
+        # (cutover removes it); variant=openshift activates the Route
+        # templates.
+        helm template test "$chart" -f "$cv" $gw --set variant=openshift \
+          --set ingress.gatewayapi.internalGateway.gatewayClassName=ci-private-lb \
+          > /tmp/osac-8612-routes.yaml
         OSAC_8612_INTERNAL_HOST="$internal_host" python3 - <<'EOF'
         import os
         import sys
         import yaml
 
         internal_host = os.environ["OSAC_8612_INTERNAL_HOST"]
-        docs = [d for d in yaml.safe_load_all(open("/tmp/osac-8612-render.yaml")) if d]
+        pub_gw = "osac-gateway-default"
+        prv_gw = "osac-gateway-internal-default"
+        prv_svc_host = f"{prv_gw}-ci-private-lb.openshift-ingress.svc"
+        prv_svc_dns = prv_svc_host + ":443"
+
+        def load(path):
+            return [d for d in yaml.safe_load_all(open(path)) if d]
+
+        docs = load("/tmp/osac-8612-render.yaml")
         gws = [d for d in docs if d.get("kind") == "Gateway"]
         if len(gws) != 2:
             sys.exit(f"expected 2 Gateways (public + private), got {len(gws)}")
-        pub = next(g for g in gws if g["metadata"]["name"] == "osac-gateway-default")
-        prv = next(g for g in gws if g["metadata"]["name"] == "osac-gateway-internal-default")
+        pub = next(g for g in gws if g["metadata"]["name"] == pub_gw)
+        prv = next(g for g in gws if g["metadata"]["name"] == prv_gw)
         pub_hosts = [l["hostname"] for l in pub["spec"]["listeners"]]
-        if internal_host in pub_hosts:
-            sys.exit(f"public Gateway must not serve {internal_host}: {pub_hosts}")
         prv_hosts = [l["hostname"] for l in prv["spec"]["listeners"]]
-        if prv_hosts != [internal_host]:
-            sys.exit(f"private Gateway must serve only {internal_host}: {prv_hosts}")
-        route = next(d for d in docs
-                     if d.get("kind") == "HTTPRoute"
-                     and d["metadata"]["name"] == "fulfillment-internal")
-        parents = [(p["name"], p.get("sectionName")) for p in route["spec"]["parentRefs"]]
-        if ("osac-gateway-internal-default", "internal") not in parents:
-            sys.exit(f"internal route must attach to the private Gateway: {parents}")
-        if ("osac-gateway-default", "internal") in parents:
-            sys.exit(f"internal route must not attach to the public Gateway: {parents}")
+        # Public Gateway: public-API hostnames only — no internal hostname,
+        # no gateway-service host, no internal Service hostnames.
+        for h in (internal_host, prv_svc_host,
+                  "fulfillment-internal-api",
+                  "fulfillment-internal-api.default.svc.cluster.local"):
+            if h in pub_hosts:
+                sys.exit(f"public Gateway must not serve {h}: {pub_hosts}")
+        # Private Gateway: exactly the internal hostname and its Service.
+        if prv_hosts != [internal_host, prv_svc_host]:
+            sys.exit(f"private Gateway listeners wrong: {prv_hosts}")
+        routes = {r["metadata"]["name"]: r
+                  for r in docs if r.get("kind") == "HTTPRoute"}
+        # The internal hostname route attaches to the private Gateway only.
+        r = routes["fulfillment-internal"]
+        parents = [(p["name"], p.get("sectionName")) for p in r["spec"]["parentRefs"]]
+        if parents != [(prv_gw, "internal")]:
+            sys.exit(f"internal route must attach to the private Gateway only: {parents}")
+        # The Gateway-Service route (private API for in-cluster callers)
+        # moves to the private Gateway's own Service hostname.
+        r = routes["fulfillment-gateway-service"]
+        parents = [(p["name"], p.get("sectionName")) for p in r["spec"]["parentRefs"]]
+        if parents != [(prv_gw, "gw-svc")]:
+            sys.exit(f"gateway-service route must attach to the private Gateway only: {parents}")
+        if r["spec"]["hostnames"] != [prv_svc_host]:
+            sys.exit(f"gateway-service route hostname wrong: {r['spec']['hostnames']}")
+        # In-cluster callers dial the private Gateway's Service.
+        for d in docs:
+            if d.get("kind") == "Deployment" and d["metadata"]["name"] == "fulfillment-controller":
+                words = [a for c in d["spec"]["template"]["spec"]["containers"]
+                         for a in c.get("args", []) + c.get("command", [])]
+                dial = [a for a in words if a.startswith("--grpc-server-address=")]
+                if dial != [f"--grpc-server-address={prv_svc_dns}"]:
+                    sys.exit(f"controller dial target wrong: {dial}")
+        # Certificate covers the private Gateway's Service hostname.
+        cert = next(d for d in docs
+                    if d.get("kind") == "Certificate"
+                    and d["metadata"]["name"] == "fulfillment-api-gateway-default")
+        if prv_svc_host not in cert["spec"]["dnsNames"]:
+            sys.exit("certificate misses the private Gateway Service SAN")
+        # The legacy internal Route must not render in split mode.
+        route_docs = load("/tmp/osac-8612-routes.yaml")
+        names = [d["metadata"]["name"] for d in route_docs if d.get("kind") == "Route"]
+        if "fulfillment-internal-api" in names:
+            sys.exit(f"legacy internal Route must not render in split mode: {names}")
         print("OSAC-8612 gateway split render checks passed")
         EOF
 

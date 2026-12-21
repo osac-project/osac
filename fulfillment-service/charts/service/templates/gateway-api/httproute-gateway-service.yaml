@@ -12,6 +12,8 @@ specific language governing permissions and limitations under the License.
 */}}
 
 {{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- $mode := include "fulfillment-gatewayapi.internalMode" . }}
+{{- $shared := eq $mode "shared" }}
 {{- /*
 OSAC-9197: one route for the Gateway's own Service hostname.
 
@@ -27,6 +29,11 @@ because the callers using this path are trusted in-cluster services that
 need both APIs. Authorization is enforced by the fulfillment service, not
 by the route — the same methods carry the same auth requirements regardless
 of which hostname the request arrives on.
+
+OSAC-8612, split mode: this route carries private API traffic, so it moves
+to the private Gateway's own Service hostname together with the callers'
+dial target — the public Gateway then serves no private method on any
+hostname. In shared mode it stays on the public Gateway as before.
 */ -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -35,11 +42,21 @@ metadata:
   name: fulfillment-gateway-service
 spec:
   parentRefs:
+  {{- if $shared }}
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: ext-gw-svc
+  {{- else }}
+  - name: {{ include "fulfillment-internal-gateway.name" . }}
+    namespace: {{ include "fulfillment-internal-gateway.namespace" . }}
+    sectionName: gw-svc
+  {{- end }}
   hostnames:
+  {{- if $shared }}
   - {{ include "fulfillment-api.gatewayServiceHost" . | quote }}
+  {{- else }}
+  - {{ include "fulfillment-internal-gateway.serviceHost" . | quote }}
+  {{- end }}
   rules:
   # console websocket -> console-proxy (long-lived, uncapped)
   - matches:

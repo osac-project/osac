@@ -543,7 +543,15 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 				return err
 			}
 		}
-		return rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata())
+		if err := rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata()); err != nil {
+			return err
+		}
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue compute instance lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueComputeInstanceLifecycleNotification(ctx, current, candidate)
+			})
 	})
 	if err != nil {
 		return
@@ -737,11 +745,10 @@ func (s *PrivateComputeInstancesServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, instance); err != nil {
 		return
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstancesDeleteResponse{Object: object}
 	return
 }
 

@@ -5,7 +5,7 @@ import { createContext, useContext } from 'react';
 export type NotificationVariant = 'success' | 'danger' | 'warning' | 'info';
 
 /** A link a notification offers, such as "Edit model": a path in the console. */
-export type NotificationLink = { title: string; to: string };
+export type NotificationLink = { title: string; to: string; modelView?: true };
 
 /** One entry of the notification drawer; the toasts show the newest ones too. */
 export type ConsoleNotification = {

@@ -395,6 +395,7 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "pure_storage_setup"
     "pure_storage_ensure_sc"
     "pure_storage_multi_tenant"
+    "pure_storage_controller_lifecycle"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since

@@ -294,6 +294,9 @@ export const retryCreate = async (
     if (code === Code.AlreadyExists) {
       return { response: warning(tokenTakenText(target, describeError(err).message)) };
     }
+    if (code === Code.PermissionDenied || code === Code.Unauthenticated) {
+      return { response: warning(unconfirmedText(target)) };
+    }
     // Refusals of the request itself, which the first send got too. Anything else (sign-in, access,
     // a backend or Git failure) says nothing about whether the first send landed: still unknown.
     if (!isUnknownOutcome(err) && (code === Code.InvalidArgument || code === Code.FailedPrecondition)) {

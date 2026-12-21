@@ -203,7 +203,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 	}
 
 	adminCtx := func() context.Context {
-		return auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		return jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "admin", Tenants: auth.AllTenants})
 	}
 

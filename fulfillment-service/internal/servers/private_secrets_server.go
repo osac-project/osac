@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -232,7 +233,11 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 	}
 
 	prepareCandidate := func(candidateCtx context.Context, _ *privatev1.Secret, candidate *privatev1.Secret) error {
-		if candidate.GetMetadata().GetTenant() != auth.SharedTenant ||
+		metadata := candidate.GetMetadata()
+		if err := checkProtectedSecretTenant(candidateCtx, metadata); err != nil {
+			return err
+		}
+		if metadata.GetTenant() != auth.SharedTenant ||
 			candidate.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
 			return nil
 		}
@@ -300,18 +305,19 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		return
 	}
 
+	genericRequest := request
 	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		if err = validateSecretDataMask(request.GetUpdateMask()); err != nil {
 			return
 		}
-	}
-
-	genericRequest := request
-	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		genericRequest = vaultSecretUpdateRequest(request)
 	}
 
 	update := func(opCtx context.Context) error {
+		if err := checkProtectedSecretTenant(opCtx, existingSecret.GetMetadata()); err != nil {
+			return err
+		}
+
 		var (
 			storeInVault bool
 			mergedData   map[string][]byte
@@ -442,11 +448,10 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.SecretsDeleteResponse{Object: object}
 
 	if obj != nil && obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()
@@ -528,7 +533,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
 		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 	)
-	subject, present := auth.SubjectPresent(ctx)
+	subject, present := auth.SubjectFromContextOK(ctx)
 	if present {
 		var tenants []string
 		for _, tenant := range subject.TenantAdminTenants {
@@ -588,6 +593,31 @@ func isProtectedSecret(secret *privatev1.Secret) bool {
 		return false
 	}
 	return secret.GetType() == privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL || secret.GetType() == privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL
+}
+
+func checkProtectedSecretTenant(ctx context.Context, metadata *privatev1.Metadata) error {
+	tenant := metadata.GetTenant()
+	if !auth.IsInReservedSystemProjectScope(tenant, metadata.GetProject()) {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	var deleting bool
+	err = tx.QueryRow(ctx, `select deletion_timestamp <> 'epoch' from tenants where id = $1`, tenant).Scan(&deleting)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' no longer exists", tenant)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return grpcstatus.FromContextError(err).Err()
+	case err != nil:
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to check deletion status of tenant '%s'", tenant)
+	case deleting:
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "tenant '%s' is being deleted", tenant)
+	default:
+		return nil
+	}
 }
 
 func (s *PrivateSecretsServer) withSavepoint(ctx context.Context, operation func(context.Context) error) error {

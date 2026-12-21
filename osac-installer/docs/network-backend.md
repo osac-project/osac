@@ -48,7 +48,7 @@ aap:
 - `fabricManager`: the `name` in the provider's Fabric Manager registration.
   There is no default. With `netris`, the installer chart renders the
   registration `osac-network-fabric-manager-netris`, which declares
-  `eastWestEthernet` and `security_group_icmp`.
+  `eastWestEthernet`, `security_group_icmp`, and `security_group_physical_noop`.
 - `kubernetesOnly`: settings for a Kubernetes-only installation, an empty
   `fabricManager` with `k8sManager: k8s_only`. It is not available yet:
   standalone manager resolution (OSAC-7848) and standalone provisioning
@@ -157,9 +157,11 @@ shared `ca-bundle` ConfigMap explicitly.
 
 The installer chart renders the registration ConfigMaps of the OSAC-shipped
 managers: `osac-network-k8s-manager-cudn-evpn` for `k8sManager: cudn_evpn` and
-`osac-network-fabric-manager-netris` for `fabricManager: netris`. Registrations
-and implementations of any other manager are owned by the corresponding manager
-teams; the installer does not ship them. When `provisioningEnabled` is `true`,
+`osac-network-fabric-manager-netris` for `fabricManager: netris`. They are
+immutable, so an upgrade that changes their `data` requires deleting the
+ConfigMap first; the upgrade recreates it. Registrations and implementations of
+any other manager are owned by the corresponding manager teams; the installer
+does not ship them. When `provisioningEnabled` is `true`,
 install those registrations and the provider configuration using the manager's
 documented procedure. With provider networking disabled, the operator does not
 require manager registrations for networking resources to become READY.

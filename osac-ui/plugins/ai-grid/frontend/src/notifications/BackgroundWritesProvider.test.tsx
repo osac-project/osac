@@ -110,6 +110,34 @@ const Writes: React.FC = () => {
   return null;
 };
 
+it('keeps an unreconciled Fulfillment operation without reading or replaying it at the provider', async () => {
+  const stored = { ...watch('widget'), origin: 'fulfillment' };
+  const storage = memoryStorage({ [watchesKey('operator')]: JSON.stringify([stored]) });
+  const reads: string[] = [];
+  const { transport } = fakeClients({
+    models: {
+      get: ({ id }) => {
+        reads.push(id);
+        return { object: create(ModelSchema, { id }) };
+      },
+    },
+  });
+  render(
+    <BackendProvider transport={transport} checkSession={() => undefined}>
+      <NotificationsProvider storage={storage.get} owner="operator">
+        <NotificationWatcherProvider>
+          <BackgroundWritesProvider storage={storage.get} owner="operator">
+            <Titles />
+          </BackgroundWritesProvider>
+        </NotificationWatcherProvider>
+      </NotificationsProvider>
+    </BackendProvider>,
+  );
+  expect(await screen.findByText('Unable to reconcile model widget')).toBeVisible();
+  expect(reads).toEqual([]);
+  expect(JSON.parse(storage.values.get(watchesKey('operator')) ?? '[]')).toEqual([stored]);
+});
+
 it("publishes nothing of a write into the next user's notifications or storage when the user changes during the form's wait", async () => {
   const storage = memoryStorage();
   const { transport } = fakeClients({});

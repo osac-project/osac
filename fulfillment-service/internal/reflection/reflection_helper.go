@@ -1110,6 +1110,7 @@ var platformScopedTypes = map[protoreflect.Name]bool{
 // nonProjectScopedTypes are tenant-scoped resources whose metadata still has a project field,
 // but which are not associated with any project.
 var nonProjectScopedTypes = map[protoreflect.Name]bool{
+	"RoleBinding":             true,
 	"ServiceAccount":          true,
 	"TenantBillingAssignment": true,
 }

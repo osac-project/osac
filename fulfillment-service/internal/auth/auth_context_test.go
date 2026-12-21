@@ -39,13 +39,13 @@ var _ = Describe("Subject inside context", func() {
 		}).To(PanicWith("failed to get subject from context"))
 	})
 
-	It("SubjectPresent reports absence without panicking", func() {
-		subject, ok := SubjectPresent(context.Background())
+	It("SubjectFromContextOK reports absence without panicking", func() {
+		subject, ok := SubjectFromContextOK(context.Background())
 		Expect(ok).To(BeFalse())
 		Expect(subject).To(BeNil())
 
 		want := &Subject{User: "u"}
-		got, ok := SubjectPresent(ContextWithSubject(context.Background(), want))
+		got, ok := SubjectFromContextOK(ContextWithSubject(context.Background(), want))
 		Expect(ok).To(BeTrue())
 		Expect(got).To(BeIdenticalTo(want))
 	})

@@ -21,43 +21,51 @@
 import { Models } from "./models_service_pb";
 
 /**
- * Lists models in the catalog, including models without any placement.
- *
  * @generated from rpc osac.public.v1.Models.List
  */
 export const list = Models.method.list;
 
 /**
- * Retrieves one model by its ID.
- *
  * @generated from rpc osac.public.v1.Models.Get
  */
 export const get = Models.method.get;
 
 /**
- * Adds a model to the catalog. The model may be created without a placement.
+ * Creates (= deploys) a model: commits its LLMInferenceService to the
+ * placed clusters' indexes, and its ExternalModel and MaaSModelRef to the
+ * ingress index, in the Git catalog.
  *
  * @generated from rpc osac.public.v1.Models.Create
  */
 export const create = Models.method.create;
 
 /**
- * Updates supported mutable fields of a model.
- *
  * @generated from rpc osac.public.v1.Models.Update
  */
 export const update = Models.method.update;
 
 /**
- * Removes a model from the catalog. GitOps removes its deployments
- * asynchronously after the desired state is committed.
- *
  * @generated from rpc osac.public.v1.Models.Delete
  */
 export const delete$ = Models.method.delete;
 
 /**
- * Lists inference clusters that currently meet model placement requirements.
+ * Deprecated: use ListPlacementClusters, which answers the same list as
+ * `clusters`. Despite its name, this RPC answers cluster names, not values
+ * of the cluster's `location` label. It is removed once its clients have
+ * moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
+ *
+ * @generated from rpc osac.public.v1.Models.ListLocations
+ * @deprecated
+ */
+export const listLocations = Models.method.listLocations;
+
+/**
+ * Clusters a model can be placed on: unique sorted names of the
+ * ManagedClusters labelled ai-grid/enabled "true" and ai-grid/role
+ * inference or combined that are Available and Compliant with the ready
+ * Policy (AI_GRID_READY_POLICY). These are the values a placement's
+ * `name In [...]` takes.
  *
  * @generated from rpc osac.public.v1.Models.ListPlacementClusters
  */

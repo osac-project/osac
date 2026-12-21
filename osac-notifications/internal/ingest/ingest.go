@@ -145,8 +145,7 @@ func permanentInputError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		// Class 22: data exception (e.g. 22003 numeric overflow on JSONB).
 		if len(pgErr.Code) >= 2 && pgErr.Code[:2] == "22" {
 			return true

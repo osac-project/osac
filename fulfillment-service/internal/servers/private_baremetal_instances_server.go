@@ -559,7 +559,12 @@ func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 		if err := validateBareMetalImmutability(current, candidate, request.GetUpdateMask()); err != nil {
 			return err
 		}
-		return nil
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue bare metal instance lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueBareMetalInstanceLifecycleNotification(ctx, current, candidate)
+			})
 	})
 	return
 }
@@ -639,11 +644,10 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.BareMetalInstancesDeleteResponse{Object: object}
 	return
 }
 

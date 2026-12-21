@@ -5,15 +5,23 @@
 #
 # Usage:
 # Every deployment target requires PLATFORM, PROFILE, and NS. No exceptions.
-#   make install         PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
+#   make install         PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
 #   make install-multicluster PLATFORM=openshift PROFILE=vmaas-ci NS=osac KUBECONFIG=... REMOTE_KUBECONFIG=...
 #   make prepare-remote-cluster NS=osac REMOTE_KUBECONFIG=...
-#   make uninstall       PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make install-infra   PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
+#   make uninstall       PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make install-infra   PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac
+#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
+#
+# PROFILE=stg (openshift only) deploys the SNO staging environment. Secret values
+# (Keycloak URL, AAP base domains, etc.) live in gitignored overlays that must be
+# passed explicitly — do not omit them:
+#   make install-infra PLATFORM=openshift PROFILE=stg NS=osac \
+#     INFRA_VALUES_EXTRA="-f values/stg/infra-secrets.yaml"
+#   make install-osac  PLATFORM=openshift PROFILE=stg NS=osac \
+#     INSTANCE_VALUES_EXTRA="-f values/stg/instance-secrets.yaml"
 #
 # PROFILE=dev-full (kind only) is a superset of dev: it runs the same chart-based
 # control plane, then layers on the full local dev stack (KubeVirt/CDI/Multus, AWX,
@@ -185,10 +193,10 @@ ifeq ($(filter $(PLATFORM),kind openshift),)
 $(error PLATFORM=$(PLATFORM) is invalid; must be kind or openshift)
 endif
 ifndef PROFILE
-$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci))
+$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|stg))
 endif
-ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci),)
-$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, or full-ci)
+ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci stg),)
+$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, full-ci, or stg)
 endif
 ifndef NS
 $(error NS is required (namespace for OSAC instance, e.g. NS=osac))
@@ -1634,6 +1642,12 @@ endif
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && IT_TEST_SUITE=operator $(GINKGO) run $(call junit-report,operator) --timeout 30m -v test/integration
+ifeq ($(PLATFORM),kind)
+	cd ../osac-operator && KUBECONFIG="$$KIND_KUBECONFIG" \
+		OSAC_TEST_KIND_CONTEXT="kind-$(KIND_CLUSTER_NAME)" OSAC_TEST_VENDOR_CSI_TLS=1 \
+		OSAC_TEST_OPERATOR_IMAGE=localhost/osac-operator:it \
+		go test -v ./test/integration -run '^TestVASTNFSCSI(Operator|Transport)$$' -count=1
+endif
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP or networking CR is needed.
@@ -1735,7 +1749,7 @@ helm-template: helm-infra-deps ## Dry-run render all templates
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: helm-deps helm-infra-deps vendor-csi-tls-render-test ## Verify CSI and storage-provider chart rendering
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \
@@ -1902,6 +1916,10 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		rg -Fq -- '"--vendor-sockets=vast/NFS=/var/lib/kubelet/custom/csi.sock"' <<< "$$nfs_sockets"; \
 		echo 'CSI render checks passed.'
 
+.PHONY: vendor-csi-tls-render-test
+vendor-csi-tls-render-test: ## Check the hub VAST NFS Service and operator trust templates
+	uv run --frozen --project .. python scripts/test-vendor-csi-tls-render.py
+
 .PHONY: fulfillment-trust-render-test
 fulfillment-trust-render-test: helm-deps ## Check verified fulfillment transport renders
 	python3 scripts/test-fulfillment-trust-render.py
@@ -1996,6 +2014,9 @@ helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-ne
 		case "$${d%/}" in \
 			values/bmaas-netbox-ci) extra="--values values/bmaas-ci/infra.yaml";; \
 		esac; \
+		if [ -f "$$infra" ] && grep -q 'keycloakIssuerUrl: ""' "$$infra" 2>/dev/null; then \
+			extra="$$extra --set bundledVault.keycloakIssuerUrl=https://keycloak.example.com/realms/osac"; \
+		fi; \
 		[ -f "$$infra" ] && echo "Validating $$infra..." && \
 			helm template osac-deps $(DEPS_CHART) $$extra --values "$$infra" && \
 			helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra"; \

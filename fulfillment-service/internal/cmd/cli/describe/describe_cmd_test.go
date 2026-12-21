@@ -27,6 +27,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/clusterversion"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/computeinstance"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/fabricdomain"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/role"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/subnet"
@@ -50,6 +52,8 @@ var _ = Describe("Describe command", func() {
 		Entry("fabricdomain", fabricdomain.Cmd, "fabricdomains"),
 		Entry("virtualnetwork", virtualnetwork.Cmd, "virtualnetworks"),
 		Entry("subnet", subnet.Cmd, "subnets"),
+		Entry("role", role.Cmd, "roles"),
+		Entry("rolebinding", rolebinding.Cmd, "rolebindings"),
 		Entry("secret", secret.Cmd, "secrets"),
 		Entry("securitygroup", securitygroup.Cmd, "securitygroups"),
 		Entry("workloadcluster", workloadcluster.Cmd, "workloadclusters"),
@@ -65,6 +69,7 @@ var _ = Describe("Describe command", func() {
 				subcommandNames = append(subcommandNames, subcmd.Name())
 			}
 
+			Expect(subcommandNames).To(ContainElements("role", "rolebinding"))
 			Expect(subcommandNames).To(ContainElements("baremetalinstancetype", "baremetalinstancecatalogitem", "cluster", "clustercatalogitem", "clusterversion", "computeinstance", "computeinstancecatalogitem", "fabricdomain", "secret", "virtualnetwork", "subnet", "securitygroup", "workloadcluster"))
 			Expect(subcommandNames).ToNot(ContainElement("networkclass"))
 		})

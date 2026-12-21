@@ -33,6 +33,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/role"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
@@ -63,6 +65,8 @@ var _ = Describe("Create command", func() {
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
 		Entry("identityprovider", identityprovider.Cmd, (*publicv1.IdentityProvider)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
+		Entry("role", role.Cmd, (*publicv1.Role)(nil)),
+		Entry("rolebinding", rolebinding.Cmd, (*publicv1.RoleBinding)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
 		Entry("workloadcluster", workloadcluster.Cmd, (*privatev1.WorkloadCluster)(nil)),
 		Entry("subnet", subnet.Cmd, (*publicv1.Subnet)(nil)),
@@ -95,6 +99,8 @@ var _ = Describe("Create command", func() {
 				"hub",
 				"identityprovider",
 				"natgateway",
+				"role",
+				"rolebinding",
 				"virtualnetwork",
 				"subnet",
 				"secret",

@@ -65,7 +65,7 @@ type Config struct {
 	AuthUserHeader   string
 	AuthEmailHeader  string
 	AuthGroupsHeader string
-	// HubAPIURL is the hub's Kubernetes API server, used for one call only: a
+	// HubAPIURL is the hub's Kubernetes API server, used for the
 	// SelfSubjectAccessReview with the caller's own token that decides
 	// isProviderAdmin. In a pod it defaults to the in-cluster address.
 	HubAPIURL string
@@ -120,6 +120,16 @@ type Config struct {
 	// ModelHardware is the Deploy model wizard's Hardware list, from the JSON in
 	// MODEL_HARDWARE; DefaultModelHardware when that is empty.
 	ModelHardware []ModelHardware
+	APIRouting    string
+
+	// Hub OAuth (plugin mode): exchange the OSAC Keycloak session for a hub
+	// OpenShift token used for Perses and similar. Empty disables hub OAuth.
+	HubOAuthURL           string
+	HubOAuthClientID      string
+	HubOAuthClientSecret  string
+	HubOAuthIdP           string
+	HubOAuthRedirectURL   string
+	HubOAuthReturnDefault string
 
 	LogLevel slog.Level
 }
@@ -166,6 +176,13 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	fs.DurationVar(&cfg.PersesTimeout, "perses-timeout", env.duration("perses-timeout", "PERSES_TIMEOUT", 30*time.Second), "Bound on the exchange with the Perses server, from connecting to the last byte of its answer; at most 50s")
 	fs.StringVar(&cfg.PersesProject, "perses-project", env.str("PERSES_PROJECT", ""), "Perses project the Monitoring page reads, whose dashboard-*-admin objects are its tabs; required with perses-url")
 	fs.StringVar(&modelHardware, "model-hardware", env.str("MODEL_HARDWARE", ""), "The Deploy model wizard's hardware choices, a JSON list (the chart's console.models.hardware); empty for the built-in NVIDIA GPU and CPU only")
+	fs.StringVar(&cfg.APIRouting, "api-routing", env.str("AI_GRID_API_ROUTING", ""), "JSON configuration for the AI Grid plugin's API sources and paused writes")
+	fs.StringVar(&cfg.HubOAuthURL, "hub-oauth-url", env.str("HUB_OAUTH_URL", ""), "Hub OpenShift OAuth base URL (https://oauth-openshift.apps...); empty disables hub OAuth")
+	fs.StringVar(&cfg.HubOAuthClientID, "hub-oauth-client-id", env.str("HUB_OAUTH_CLIENT_ID", ""), "Hub OAuthClient id (typically ai-grid-proxy)")
+	fs.StringVar(&cfg.HubOAuthClientSecret, "hub-oauth-client-secret", env.str("HUB_OAUTH_CLIENT_SECRET", ""), "Hub OAuthClient secret")
+	fs.StringVar(&cfg.HubOAuthIdP, "hub-oauth-idp", env.str("HUB_OAUTH_IDP", "osac"), "Hub identity provider name for silent SSO")
+	fs.StringVar(&cfg.HubOAuthRedirectURL, "hub-oauth-redirect-url", env.str("HUB_OAUTH_REDIRECT_URL", ""), "Public BFF callback URL (.../oauth/callback)")
+	fs.StringVar(&cfg.HubOAuthReturnDefault, "hub-oauth-return-default", env.str("HUB_OAUTH_RETURN_DEFAULT", ""), "Absolute HTTPS OSAC UI return URL after the hub OAuth callback")
 	fs.StringVar(&logLevel, "log-level", env.str("LOG_LEVEL", "info"), "Log level: debug, info, warn, error")
 
 	if err := fs.Parse(args); err != nil {
@@ -195,6 +212,19 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	}
 	if (strings.TrimSpace(cfg.OIDCIssuerURL) == "") != (strings.TrimSpace(cfg.OIDCClientID) == "") {
 		return Config{}, fmt.Errorf("oidc-issuer-url and oidc-client-id must be set together")
+	}
+	hubOAuthParts := []string{cfg.HubOAuthURL, cfg.HubOAuthClientID, cfg.HubOAuthRedirectURL, cfg.HubOAuthReturnDefault}
+	filled := 0
+	for _, p := range hubOAuthParts {
+		if strings.TrimSpace(p) != "" {
+			filled++
+		}
+	}
+	if filled != 0 && filled != len(hubOAuthParts) {
+		return Config{}, fmt.Errorf("hub-oauth-url, hub-oauth-client-id, hub-oauth-redirect-url, and hub-oauth-return-default must be set together")
+	}
+	if filled != 0 && !cfg.PluginEnabled() {
+		return Config{}, fmt.Errorf("hub oauth requires OSAC plugin authentication")
 	}
 	for name, v := range map[string]string{"auth-token-header": cfg.AuthTokenHeader, "auth-user-header": cfg.AuthUserHeader, "backend-address": cfg.BackendAddress} {
 		if strings.TrimSpace(v) == "" {

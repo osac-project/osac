@@ -9,7 +9,7 @@ import { SectionEmptyState } from '../../components/states/SectionEmptyState';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useCatalogPages } from '../catalogPages';
-import { modelNotFound, modelPath } from './modelUtils';
+import { modelNotFound } from './modelUtils';
 import { ClusterLoadNote } from './ClusterLoadNote';
 import { ModelClustersTable } from './ModelClustersTable';
 import { ModelMaaSTable } from './ModelMaaSTable';
@@ -34,7 +34,7 @@ export const ModelDetailsPage: React.FC = () => {
   const clusterList = useClusterList();
   const clusters = clusterList.data;
   const { user, config } = useConsoleSession();
-  const { modelsPath, modelMapPath } = useCatalogPages();
+  const { modelsPath, modelEditPath, modelMapPath } = useCatalogPages();
   const canWrite = !!user?.isProviderAdmin;
   // A 404 means the deployment is gone, even when an earlier answer is still held (PageStateSection
   // shows the not-found state then).
@@ -145,7 +145,7 @@ export const ModelDetailsPage: React.FC = () => {
               ariaLabel={`Actions for ${title}`}
               testId="model-actions"
               dropdownItems={[
-                { key: 'edit', label: 'Edit', onClick: () => navigate(`${modelPath(model, modelsPath)}/edit`) },
+                { key: 'edit', label: 'Edit', onClick: () => navigate(modelEditPath(model.id)) },
                 { isSpacer: true },
                 { key: 'delete', label: 'Delete', isDanger: true, onClick: () => confirmDelete(model) },
               ]}

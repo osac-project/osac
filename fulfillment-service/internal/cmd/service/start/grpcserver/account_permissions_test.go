@@ -25,6 +25,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/mock/gomock"
@@ -105,7 +106,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		memberships, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("project_memberships").Build()
 		Expect(err).ToNot(HaveOccurred())
 		authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
-			SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).SetStreamTxManager(manager).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
+			SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).SetStreamTxManager(manager).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		// Supply Keycloak-shaped claims through the real authentication interceptor.
@@ -123,7 +124,8 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 			tokens[token.Raw] = token
 			return metadata.NewOutgoingContext(ctx, metadata.Pairs(auth.Authorization, "Bearer "+token.Raw))
 		}
-		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
+		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).
+			SetSubjectResolver(evaluator).SetStreamTxManager(manager).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		server := itesting.NewServer(
@@ -231,6 +233,50 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(err).ToNot(HaveOccurred())
 		return response.GetObject().GetStatus().GetAllowed()
 	}
+
+	DescribeTable("persists the caller's home identity on a platform-scoped write",
+		func(kind string) {
+			claims := jwt.MapClaims{
+				"preferred_username": "operator", "iss": broker, "sub": "operator",
+				"organization": []any{tenant},
+			}
+			var expected string
+			switch kind {
+			case "user":
+				homeUser := storeUser("operator", tenant, "operator")
+				systemUser := storeUser("operator", auth.SystemTenant, "operator")
+				storeBinding("platform-binding", auth.SystemTenant, systemUser, auth.CloudProviderAdminRole)
+				expected = fmt.Sprintf(`{"user":{"id":%q,"name":%q,"tenant":%q}}`, homeUser, homeUser, tenant)
+			case "client":
+				claims["preferred_username"] = "service-account-osac-controller"
+				claims["azp"] = "osac-controller"
+				expected = fmt.Sprintf(`{"service_account":{"name":"service-account-osac-controller","tenant":%q}}`, tenant)
+			case "kubernetes":
+				namespace := "osac"
+				if contents, err := os.ReadFile(k8sfiles.ServiceAccountNamespace); err == nil && strings.TrimSpace(string(contents)) != "" {
+					namespace = strings.TrimSpace(string(contents))
+				}
+				claims = jwt.MapClaims{
+					"sub": "system:serviceaccount:" + namespace + ":emergency", "kubernetes.io": map[string]any{},
+				}
+				expected = fmt.Sprintf(`{"service_account":{"name":"emergency","tenant":%q}}`, namespace)
+			}
+			response, err := publicv1.NewProjectsClient(client).Create(newCaller(claims),
+				publicv1.ProjectsCreateRequest_builder{Object: publicv1.Project_builder{
+					Metadata: publicv1.Metadata_builder{Name: "attributed", Tenant: foreign}.Build(),
+					Spec:     publicv1.ProjectSpec_builder{Title: "Attributed"}.Build(),
+				}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			var actor []byte
+			Expect(observer.QueryRow(ctx, `select actor from changes
+				where "table" = 'projects' and op = 'INSERT' and data->>'id' = $1`,
+				response.GetObject().GetId()).Scan(&actor)).To(Succeed())
+			Expect(actor).To(MatchJSON(expected))
+		},
+		Entry("platform User retains its home User instead of the system User", "user"),
+		Entry("controller retains its service-account name and home tenant", "client"),
+		Entry("emergency account retains its Kubernetes namespace", "kubernetes"),
+	)
 
 	It("applies committed edits and deletion to a live RPC and its review using the same JWT", func() {
 		user := caller("")
@@ -522,6 +568,20 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
        'service_accounts', jsonb_build_array(jsonb_build_object('id', $3::text)))))`, tenant, roleID, accountID)
 			Expect(err).NotTo(HaveOccurred())
 			check(true)
+			if roleID == tenantAdminRoleID {
+				response, err := publicv1.NewProjectsClient(client).Create(machine,
+					publicv1.ProjectsCreateRequest_builder{Object: publicv1.Project_builder{
+						Metadata: publicv1.Metadata_builder{Name: "managed-project", Tenant: tenant}.Build(),
+						Spec:     publicv1.ProjectSpec_builder{Title: "Managed project"}.Build(),
+					}.Build()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				var actor []byte
+				Expect(observer.QueryRow(ctx, `select actor from changes
+					where "table" = 'projects' and op = 'INSERT' and data->>'id' = $1`,
+					response.GetObject().GetId()).Scan(&actor)).To(Succeed())
+				Expect(actor).To(MatchJSON(fmt.Sprintf(
+					`{"service_account":{"id":%q,"name":"automation","tenant":%q}}`, accountID, tenant)))
+			}
 			Expect(review(machine, publicv1.QuotaUsage_Get_FullMethodName, tenant, "")).To(BeTrue())
 			Expect(review(machine, publicv1.Notifications_Update_FullMethodName, tenant, "")).To(BeTrue())
 			Expect(review(machine, publicv1.Roles_Create_FullMethodName, tenant, "")).To(BeFalse())

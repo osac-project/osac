@@ -110,12 +110,12 @@ func TestResourcesRejectsUnrenderableKinds(t *testing.T) {
 			Kind: privatev1.MeteringFieldKind_METERING_FIELD_KIND_CONSTANT,
 		})
 		file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-			Name:    proto.String("osac/private/v1/renderable_registry_test.proto"),
-			Package: proto.String("osac.private.v1"),
-			Syntax:  proto.String("proto3"),
+			Name:    new("osac/private/v1/renderable_registry_test.proto"),
+			Package: new("osac.private.v1"),
+			Syntax:  new("proto3"),
 			MessageType: []*descriptorpb.DescriptorProto{
 				{
-					Name: proto.String("RatedResource"),
+					Name: new("RatedResource"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 						fieldDesc("metadata", 2, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
@@ -127,18 +127,18 @@ func TestResourcesRejectsUnrenderableKinds(t *testing.T) {
 					},
 				},
 				{
-					Name: proto.String("RatedResourceMetadata"),
+					Name: new("RatedResourceMetadata"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("tenant", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", nil),
 					},
 				},
 				{
-					Name: proto.String("RatedResourceSpec"),
+					Name: new("RatedResourceSpec"),
 					Field: []*descriptorpb.FieldDescriptorProto{
 						fieldDesc("ratio", 1, fieldType, "", options),
 					},
 				},
-				{Name: proto.String("RatedResourceStatus")},
+				{Name: new("RatedResourceStatus")},
 			},
 		}, nil)
 		if err != nil {
@@ -172,13 +172,13 @@ func fieldDesc(
 	typeName string, options *descriptorpb.FieldOptions,
 ) *descriptorpb.FieldDescriptorProto {
 	field := &descriptorpb.FieldDescriptorProto{
-		Name:   proto.String(name),
-		Number: proto.Int32(number),
+		Name:   new(name),
+		Number: new(number),
 		Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
 		Type:   fieldType.Enum(),
 	}
 	if typeName != "" {
-		field.TypeName = proto.String(typeName)
+		field.TypeName = new(typeName)
 	}
 	field.Options = options
 	return field

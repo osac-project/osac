@@ -15,6 +15,7 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -196,10 +197,8 @@ func priceOf(
 
 // addSource records that the source added to the dimension, unless it already did.
 func addSource(sources map[string][]string, dimension, source string) {
-	for _, existing := range sources[dimension] {
-		if existing == source {
-			return
-		}
+	if slices.Contains(sources[dimension], source) {
+		return
 	}
 	sources[dimension] = append(sources[dimension], source)
 }

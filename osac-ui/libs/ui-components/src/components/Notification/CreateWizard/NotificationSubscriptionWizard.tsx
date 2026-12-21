@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Content, Stack, StackItem, WizardStep } from '@patternfly/react-core';
+import { Button, Content, Flex, FlexItem, WizardStep } from '@patternfly/react-core';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 
 import { NotificationSubscriptionChannelType, NotificationSubscriptions } from '@osac/types';
@@ -57,34 +57,31 @@ const NotificationSubscriptionWizard = () => {
   if (isCreated) {
     return (
       <>
-        <Stack
-          hasGutter
+        <Flex
+          direction={{ default: 'column' }}
           alignItems={{ default: 'alignItemsCenter' }}
+          spaceItems={{ default: 'spaceItemsMd' }}
           style={{ maxWidth: '34rem', margin: '4rem auto', textAlign: 'center' }}
         >
-          <StackItem>
-            <CheckCircleIcon
-              size="3xl"
-              color="var(--pf-t--global--color--status--success--default)"
-              aria-hidden
-            />
-          </StackItem>
-          <StackItem>
+          <FlexItem>
+            <CheckCircleIcon size={48} aria-hidden />
+          </FlexItem>
+          <FlexItem>
             <Content component="h1">{t('Notification rule created')}</Content>
-          </StackItem>
-          <StackItem>
+          </FlexItem>
+          <FlexItem>
             <Content component="p">
               {t(
                 'The rule forwards matching notifications to your webhook. You can pause or delete it from the Rules tab.',
               )}
             </Content>
-          </StackItem>
-          <StackItem>
+          </FlexItem>
+          <FlexItem>
             <Button variant="primary" onClick={() => navigate('/notifications?tab=rules')}>
               {t('View notification rules')}
             </Button>
-          </StackItem>
-        </Stack>
+          </FlexItem>
+        </Flex>
         {signingSecret ? (
           <SigningSecretDialog
             secret={signingSecret}

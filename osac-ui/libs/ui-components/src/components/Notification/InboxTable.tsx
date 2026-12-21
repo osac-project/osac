@@ -62,7 +62,8 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
-import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
+import { MarkAllAsReadDialog } from './MarkAllAsReadDialog';
+import { useMarkAllAsRead } from './useMarkAllAsRead';
 
 const PAGE_SIZE = 10;
 

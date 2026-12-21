@@ -257,6 +257,17 @@ var _ = Describe("RoleBinding Reconciler", func() {
 	})
 
 	Describe("Run", func() {
+		It("does not synchronize or finalize an account-use grant in Keycloak", func() {
+			fn, err := NewFunction().SetLogger(logger).SetConnection(&grpc.ClientConn{}).
+				SetIdpClient(idp.NewMockClientInterface(ctrl)).Build()
+			Expect(err).NotTo(HaveOccurred())
+			binding := privatev1.RoleBinding_builder{Id: "use", Spec: privatev1.RoleBindingSpec_builder{
+				AccountUse: privatev1.AccountUse_builder{Subject: "provider"}.Build(),
+			}.Build()}.Build()
+			Expect(fn.Run(ctx, binding)).To(Succeed())
+			Expect(binding.GetMetadata().GetFinalizers()).To(BeEmpty())
+		})
+
 		It("should call update and persist changes", func() {
 			role := seededTestRole(auth.TenantReaderRole)
 

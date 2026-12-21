@@ -14,13 +14,20 @@ language governing permissions and limitations under the License.
 package create
 
 import (
+	"context"
+	"errors"
+	"io"
 	"strings"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/baremetalinstancecatalogitem"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/baremetalinstancetype"
@@ -43,6 +50,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/virtualnetwork"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/workloadcluster"
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -166,5 +174,105 @@ spec: {}
 				}
 			}
 		})
+	})
+})
+
+type grantClient struct {
+	publicv1.RoleBindingsClient
+	existing    []*publicv1.RoleBinding
+	created     []*publicv1.AccountUse
+	grantErr    error
+	previewErr  error
+	roleCreated bool
+}
+
+func (c *grantClient) List(_ context.Context, req *publicv1.RoleBindingsListRequest, _ ...grpc.CallOption) (*publicv1.RoleBindingsListResponse, error) {
+	total := int32(len(c.existing))
+	start := min(req.GetOffset(), total)
+	end := min(start+req.GetLimit(), total)
+	return publicv1.RoleBindingsListResponse_builder{
+		Items: c.existing[start:end], Size: end - start, Total: total,
+	}.Build(), nil
+}
+
+func (c *grantClient) Create(ctx context.Context, req *publicv1.RoleBindingsCreateRequest, _ ...grpc.CallOption) (*publicv1.RoleBindingsCreateResponse, error) {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if req.GetObject().GetSpec().HasAccountUse() {
+		if len(md.Get("x-dry-run")) != 0 {
+			Expect(md.Get("x-dry-run")).To(Equal([]string{"true"}))
+			Expect(c.roleCreated).To(BeFalse())
+			return &publicv1.RoleBindingsCreateResponse{}, c.previewErr
+		}
+		if c.grantErr != nil {
+			return nil, c.grantErr
+		}
+		c.created = append(c.created, req.GetObject().GetSpec().GetAccountUse())
+		return publicv1.RoleBindingsCreateResponse_builder{Object: publicv1.RoleBinding_builder{Id: "new-use-id"}.Build()}.Build(), nil
+	}
+	Expect(md.Get("x-dry-run")).To(BeEmpty())
+	c.roleCreated = true
+	return publicv1.RoleBindingsCreateResponse_builder{Object: publicv1.RoleBinding_builder{Id: "new-role-id"}.Build()}.Build(), nil
+}
+
+var _ = Describe("Delegated access setup", func() {
+	useFor := func(ids ...string) *publicv1.AccountUse {
+		use := publicv1.AccountUse_builder{
+			Issuer: "https://provider.example", Subject: "admin",
+			ServiceAccount: publicv1.ServiceAccountReference_builder{Id: "support"}.Build(),
+		}.Build()
+		for _, id := range ids {
+			use.SetProjects(append(use.GetProjects(), publicv1.ProjectReference_builder{Id: id}.Build()))
+		}
+		return use
+	}
+	binding := func(ids ...string) *publicv1.RoleBinding {
+		return publicv1.RoleBinding_builder{
+			Id:       "existing-use-id",
+			Metadata: publicv1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+			Spec:     publicv1.RoleBindingSpec_builder{AccountUse: useFor(ids...)}.Build(),
+		}.Build()
+	}
+
+	DescribeTable("creates a new grant instead of reusing an inapplicable binding",
+		func(ctx SpecContext, project string, deleted bool) {
+			existing := binding(project)
+			if deleted {
+				existing.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+			}
+			client := &grantClient{existing: []*publicv1.RoleBinding{existing}}
+			var out strings.Builder
+			err := ensureSupportBindings(config.TenantIntoContext(ctx, "tenant-a"), client, &out, useFor("blue"), "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(client.created).To(HaveLen(1))
+			Expect(proto.Equal(client.created[0], useFor("blue"))).To(BeTrue())
+			Expect(out.String()).To(Equal("Account use binding: new-use-id\n"))
+		},
+		Entry("different project set", "red", false),
+		Entry("matching grant pending deletion", "blue", true),
+	)
+
+	It("reuses a matching grant on a later page regardless of project order", func(ctx SpecContext) {
+		client := &grantClient{}
+		for range 100 {
+			client.existing = append(client.existing, binding("red"))
+		}
+		client.existing = append(client.existing, binding("red", "blue"))
+		var out strings.Builder
+		err := ensureSupportBindings(config.TenantIntoContext(ctx, "tenant-a"), client, &out, useFor("blue", "red"), "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(client.created).To(BeEmpty())
+		Expect(out.String()).To(Equal("Account use binding: existing-use-id\n"))
+	})
+
+	It("validates scope before changing roles and identifies a partial grant on failure", func(ctx SpecContext) {
+		client := &grantClient{previewErr: errors.New("invalid scope")}
+		use := publicv1.AccountUse_builder{ServiceAccount: publicv1.ServiceAccountReference_builder{Id: "support"}.Build()}.Build()
+		grant := func() error { return ensureSupportBindings(ctx, client, io.Discard, use, "compute-instance-viewer") }
+		Expect(grant()).To(MatchError(ContainSubstring("invalid scope")))
+		Expect(client.roleCreated).To(BeFalse())
+		client.previewErr = nil
+		client.grantErr = errors.New("grant failed")
+		Expect(grant()).To(MatchError(And(ContainSubstring("new-role-id"), ContainSubstring("grant failed"))))
+		Expect(client.roleCreated).To(BeTrue())
 	})
 })

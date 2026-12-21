@@ -178,6 +178,69 @@ replaces that baseline, including when its Role grants no methods. Removing the 
 restores the baseline on the next request with the same token. For example, removing a user's
 only `tenant-reader` binding restores ordinary tenant writes.
 
+#### Tenant support account grants
+
+Use the ordinary management API to prepare access for a Cloud Provider Admin.
+Never distribute a service account credential or create a human User in the target tenant.
+The account-use binding and the account's VM role are independent. Neither enables
+delegated reads by itself, and the delegated endpoint is not yet available.
+
+**Set up access on the ordinary API.** The grantor needs ordinary ServiceAccount Create/Get and
+RoleBinding management permissions. To grant use, they must manage every selected project and
+be allowed to assign the account's current permissions. Use the provider issuer selected for
+User RoleBindings, not an email address or a tenant-local username.
+
+```sh
+osac create delegated-access --tenant tenant-a --issuer "$PROVIDER_ISSUER" \
+  --subject "$FIRST_ADMIN_SUB" --project-id "$BLUE_PROJECT_ID" --role compute-instance-viewer
+osac create delegated-access --tenant tenant-a --issuer "$PROVIDER_ISSUER" \
+  --subject "$SECOND_ADMIN_SUB" --project-id "$BLUE_PROJECT_ID"
+```
+
+The first command gives the account VM List and Get permissions and lets the first admin use it in Blue.
+The second adds only the other admin's use grant. Omit `--role` to leave account roles unchanged.
+
+`--role` accepts a role name subject to the same checks as `osac create rolebinding`.
+It adds a role without replacing existing roles. **This affects everyone using the account**,
+each within their own project scope. The viewer role grants both VM List and Get, not writes.
+For service accounts, the viewer role is restricted to the designated support account
+and only applies to delegated requests, not direct logins. The CLI validates the use
+grant before adding a role. The writes are separate: if the final grant fails, review
+the reported role binding before retrying. Other admins may already be using it.
+Repeat `--project-id` for additional projects. Save the binding IDs printed by the command.
+
+Equivalent gRPC JSON requests, using placeholders for returned IDs:
+
+1. `ServiceAccounts.Create`:
+   `{"object":{"metadata":{"tenant":"tenant-a","name":"provider-support"}},"ensureTenantSupport":true}`.
+   Retries return the recorded ID. A same-name unrelated account is a conflict, never adopted.
+2. Poll `ServiceAccounts.Get` with `{"id":"ACCOUNT_ID"}` until `SERVICE_ACCOUNT_STATE_READY`.
+   Stop on failure. Creating the account alone grants nothing.
+3. If needed, use `RoleBindings.Create` to bind the shared VM viewer role:
+
+   ```json
+   {"object":{"metadata":{"tenant":"tenant-a","name":"support-viewer"},
+     "spec":{"role":{"name":"compute-instance-viewer"},
+             "serviceAccounts":[{"id":"ACCOUNT_ID"}]}}}
+   ```
+
+4. For each person, use `RoleBindings.Create` with a distinct name:
+
+   ```json
+   {"object":{"metadata":{"tenant":"tenant-a","name":"support-blue-first"},
+     "spec":{"accountUse":{"issuer":"https://provider.example","subject":"FIRST_ADMIN_SUB",
+             "serviceAccount":{"id":"ACCOUNT_ID"},"projects":[{"id":"BLUE_PROJECT_ID"}]}}}}
+   ```
+
+**Revoke on the ordinary API.** Use `RoleBindings.Delete` with `{"id":"USE_BINDING_ID"}` to
+remove one person's grant or `{"id":"ROLE_BINDING_ID"}` to remove the account's grant for
+everyone. Equivalent CLI alternatives:
+
+```sh
+osac delete rolebinding "$USE_BINDING_ID" --tenant tenant-a
+osac delete rolebinding "$ROLE_BINDING_ID" --tenant tenant-a
+```
+
 ### Token Audience (`aud` Claim)
 
 The realm includes an `osac-api` client scope that adds a custom audience claim to access tokens

@@ -617,6 +617,22 @@ var _ = Describe("Private role bindings server", func() {
 			Expect(err.Error()).To(ContainSubstring("service accounts may only receive predefined OSAC roles"))
 		})
 
+		It("rejects a VM viewer grant to an undesignated service account", func() {
+			_, err := roleBindingsServer.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+				Object: privatev1.RoleBinding_builder{
+					Metadata: privatev1.Metadata_builder{Name: "ordinary-viewer"}.Build(),
+					Spec: privatev1.RoleBindingSpec_builder{
+						Role: privatev1.RoleReference_builder{Name: "compute-instance-viewer"}.Build(),
+						ServiceAccounts: []*privatev1.ServiceAccountReference{
+							privatev1.ServiceAccountReference_builder{Id: "00000000-0000-4000-8000-000000000001"}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("not the tenant support account"))
+		})
+
 		It("checks account readiness after accepting an assignable shared Role", func() {
 			roles, err := dao.NewGenericDAO[*privatev1.Role]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())

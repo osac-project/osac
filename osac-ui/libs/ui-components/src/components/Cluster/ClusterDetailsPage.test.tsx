@@ -263,7 +263,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole('dialog', { name: 'Upgrade history' })).getAllByRole('time'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
 
     returnedCluster = clone(ClusterSchema, returnedCluster);
     if (!returnedCluster.spec || !returnedCluster.status) {

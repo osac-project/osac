@@ -89,7 +89,14 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   } else if (configuredVersionQuery.isError || catalogQuery.isError) {
     action = { kind: 'blocked', reason: t('Could not load upgrade options.') };
   } else {
-    const candidates = catalogQuery.data?.items ?? [];
+    const timedOutVersions = new Set(
+      clusterUpgradeHistory
+        .filter((entry) => entry.state === ClusterUpgradeState.TIMED_OUT)
+        .map((entry) => entry.targetVersion),
+    );
+    const candidates = (catalogQuery.data?.items ?? []).filter(
+      (version) => !timedOutVersions.has(version.spec?.version ?? ''),
+    );
     choices = resolveClusterUpgradeChoices(configuredVersion, candidates, t);
     action = choices.blockedReason
       ? { kind: 'blocked', reason: choices.blockedReason }

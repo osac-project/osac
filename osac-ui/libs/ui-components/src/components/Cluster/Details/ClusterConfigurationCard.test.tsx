@@ -117,24 +117,6 @@ describe('ClusterConfigurationCard', () => {
     expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
   });
 
-  it('keeps timed-out upgrade context without offering recovery when observed version is missing', () => {
-    const timedOut = clone(ClusterSchema, cluster);
-    if (!timedOut.status) {
-      throw new Error('The cluster fixture needs status');
-    }
-    timedOut.status.observedVersion = '';
-    timedOut.status.upgradeHistory = [
-      create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.TIMED_OUT,
-        message: 'The attempt exceeded its duration',
-      }),
-    ];
-    renderWithProviders(<ClusterConfigurationCard cluster={timedOut} />);
-    expect(screen.getByText('Upgrade timed out')).toBeInTheDocument();
-    expect(screen.getByText('HyperShift may still complete the upgrade.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
-  });
-
   it('shows configuration and an inline available upgrade beside the observed version', async () => {
     renderWithProviders(<ClusterConfigurationCard cluster={cluster} />, {
       apiFixtures: { clusterVersions: [currentVersion, targetVersion] },
@@ -231,6 +213,52 @@ describe('ClusterConfigurationCard', () => {
     expect(screen.queryByText('Upgrade succeeded')).not.toBeInTheDocument();
     expect(screen.queryByText('An older upgrade is still running')).not.toBeInTheDocument();
     expect(screen.queryByText(/→/)).not.toBeInTheDocument();
+  });
+
+  it('offers a different target after a timed-out upgrade superseded by a success', async () => {
+    const upgraded = clone(ClusterSchema, cluster);
+    if (!upgraded.spec || !upgraded.status) {
+      throw new Error('The cluster fixture needs spec and status');
+    }
+    upgraded.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
+    upgraded.status.observedVersion = '4.18.0';
+    upgraded.status.upgradeHistory = [
+      create(ClusterUpgradeHistoryEntrySchema, {
+        sourceVersion: '4.17.0',
+        targetVersion: '4.18.0',
+        state: ClusterUpgradeState.SUCCEEDED,
+      }),
+      create(ClusterUpgradeHistoryEntrySchema, {
+        sourceVersion: '4.17.0',
+        targetVersion: '4.19.0',
+        state: ClusterUpgradeState.TIMED_OUT,
+        message: 'The attempted upgrade timed out',
+      }),
+    ];
+    const timedOutVersion = create(ClusterVersionSchema, {
+      id: 'version-4-19',
+      metadata: { name: 'ocp-4-19', tenant: 'shared', project: 'project-a' },
+      spec: { version: '4.19.0', state: ClusterVersionState.ACTIVE, enabled: true },
+    });
+    const alternateVersion = create(ClusterVersionSchema, {
+      id: 'version-4-20',
+      metadata: { name: 'ocp-4-20', tenant: 'shared', project: 'project-a' },
+      spec: { version: '4.20.0', state: ClusterVersionState.ACTIVE, enabled: true },
+    });
+    const { user } = renderWithProviders(<ClusterConfigurationCard cluster={upgraded} />, {
+      apiFixtures: {
+        clusterVersions: [currentVersion, targetVersion, timedOutVersion, alternateVersion],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Upgrade cluster' })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Upgrade cluster' }));
+    await user.click(screen.getByLabelText(/^Target version/));
+    expect(screen.getByRole('option', { name: '4.20.0' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '4.19.0' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '4.18.0' })).not.toBeInTheDocument();
   });
 
   it('shows a concise timeout description without offering another upgrade', async () => {

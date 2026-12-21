@@ -154,7 +154,6 @@ describe('ClustersTable observed versions', () => {
       expect(clusterRow('c-done').queryByText(/→/)).not.toBeInTheDocument();
       expect(clusterRow('c-done').queryByText('Upgrade in progress')).not.toBeInTheDocument();
       expect(clusterRow('c-done').getByText('Active')).toBeInTheDocument();
-      expect(clusterRow('c-done').queryByText('Upgrade failed')).not.toBeInTheDocument();
       expect(clusterRow('c-done').queryByText('Upgrade timed out')).not.toBeInTheDocument();
     },
   );

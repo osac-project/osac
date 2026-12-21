@@ -259,7 +259,13 @@ INTERNAL_SHARED_INGRESS ?=
 # once under service.ingress.gatewayapi (the fulfillment subchart) and once
 # under global.gatewayapi (the UI subchart, which cannot see the service
 # subchart's values).
-INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) $(if $(INTERNAL_GATEWAY_CLASS_NAME),--set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) --set global.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME)) $(if $(INTERNAL_GATEWAY_NAME),--set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME) --set global.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)) $(if $(INTERNAL_GATEWAY_NAMESPACE),--set service.ingress.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE) --set global.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE)) $(if $(INTERNAL_GATEWAY_SERVICE_DNS),--set service.ingress.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS) --set global.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS)) $(if $(INTERNAL_SHARED_INGRESS),--set service.ingress.gatewayapi.internalSharedIngress=$(INTERNAL_SHARED_INGRESS)))
+# The internalGateway class and the shared-ingress flag are passed
+# UNCONDITIONALLY (empty string / false when unset): --set takes
+# precedence over values files, so a values file can neither enable the
+# shared-ingress escape hatch nor inject a private class behind the
+# make-level fail-closed gate below. The optional identity fields stay
+# conditional; the chart defaults are authoritative there.
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) --set global.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) $(if $(INTERNAL_GATEWAY_NAME),--set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME) --set global.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)) $(if $(INTERNAL_GATEWAY_NAMESPACE),--set service.ingress.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE) --set global.gatewayapi.internalGateway.namespace=$(INTERNAL_GATEWAY_NAMESPACE)) $(if $(INTERNAL_GATEWAY_SERVICE_DNS),--set service.ingress.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS) --set global.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS)) --set service.ingress.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false))
 # Exact comparison, not filter: filter of an empty value returns an empty
 # string that compares equal to it, and a multiword value matches both
 # words, so both slipped through to --set service.ingress.driver=.
@@ -288,6 +294,9 @@ endif
 # OSAC-8612 fail-closed, at make level so the message surfaces before helm:
 # a gatewayapi install must name the private GatewayClass for the internal
 # hostname, or explicitly opt into the shared-Gateway escape hatch.
+# Teardown goals are excluded: uninstall must work on an install whose
+# inputs are gone.
+ifeq (,$(filter uninstall%,$(MAKECMDGOALS)))
 ifneq ($(INTERNAL_GATEWAY_CLASS_NAME),)
 ifneq ($(INTERNAL_SHARED_INGRESS),)
 $(error set either INTERNAL_GATEWAY_CLASS_NAME or INTERNAL_SHARED_INGRESS, not both)
@@ -295,6 +304,7 @@ endif
 else
 ifneq ($(INTERNAL_SHARED_INGRESS),true)
 $(error INGRESS_DRIVER=gatewayapi requires INTERNAL_GATEWAY_CLASS_NAME (a private GatewayClass whose load balancer is unreachable from outside the provider network); single-network labs may set INTERNAL_SHARED_INGRESS=true instead)
+endif
 endif
 endif
 ifneq ($(INTERNAL_SHARED_INGRESS),)

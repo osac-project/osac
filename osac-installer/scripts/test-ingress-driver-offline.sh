@@ -22,10 +22,13 @@
 #  8  gatewayapi uninstll -> fails loudly without oc, with manual steps
 #  9  gatewayapi uninstll -> removes the bridge slices when oc exists
 # 10  envoy install       -> no bridge, no GatewayClass preflight
-# 15  gatewayapi w/o private Gateway class (OSAC-8612)
+# 16  gatewayapi w/o private Gateway class (OSAC-8612)
 #                         -> fails closed at make level, helm never runs
-# 15b private Gateway class
-#                         -> passed through to the service chart values
+# 16b private Gateway class
+#                         -> passed through; shared flag pinned false
+# 16c values-file override
+#                         -> internalSharedIngress in a values file loses
+#                            to the unconditional --set flags
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -791,9 +794,18 @@ else fail "16 gatewayapi without a private Gateway class fails closed (rc=$rc)";
 # reaches the service chart's values.
 rc=$(run_make "$WORK/s16b" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=stub-private-class INTERNAL_SHARED_INGRESS=)
 if ok "$rc" && helm_has "$WORK/s16b" "internalGateway.gatewayClassName=stub-private-class" \
-   && helm_not "$WORK/s16b" "internalSharedIngress"; then
-  pass "16b private Gateway class passed through, shared flag not set"
-else fail "16b private Gateway class passed through, shared flag not set (rc=$rc)"; fi
+   && helm_has "$WORK/s16b" "internalSharedIngress=false"; then
+  pass "16b private Gateway class passed through, shared flag pinned false"
+else fail "16b private Gateway class passed through, shared flag pinned false (rc=$rc)"; fi
+
+# A values file trying to enable the shared-ingress escape hatch behind the
+# gate cannot win: the --set flags are unconditional and take precedence.
+printf 'service:\n  ingress:\n    gatewayapi:\n      internalSharedIngress: true\n' > "$WORK/shared-escape.yaml"
+rc=$(run_make "$WORK/s16c" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=stub-private-class INTERNAL_SHARED_INGRESS= INSTANCE_VALUES_EXTRA="-f $WORK/shared-escape.yaml")
+if ok "$rc" && helm_has "$WORK/s16c" "internalSharedIngress=false" \
+   && helm_not "$WORK/s16c" "internalSharedIngress=true"; then
+  pass "16c values-file shared-ingress override loses to --set"
+else fail "16c values-file shared-ingress override loses to --set (rc=$rc)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then

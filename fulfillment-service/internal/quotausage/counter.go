@@ -659,7 +659,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 			count = intCast(itemPath(g.item, creates.CountField))
 		}
 		var from strings.Builder
-		from.WriteString(g.itemsFrom(field, descriptor))
+		_, _ = from.WriteString(g.itemsFrom(field, descriptor))
 		for _, createdField := range created.Fields {
 			if createdField.Through == "" {
 				continue
@@ -673,7 +673,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 			}
 			key, tenant, project := itemReferenceExprs(g.item, source)
 			alias := g.nextAlias("t")
-			from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, "r", alias))
+			_, _ = from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, "r", alias))
 			// A planned child whose type resolves to nothing would ask for zero of its
 			// dimensions, so the sentinel makes the count fail loudly instead:
 			g.asks = append(g.asks, missingTypeAsk(key, alias, from.String()))
@@ -699,7 +699,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 	g.existsKinds[creates.Kind] = true
 	row := g.nextAlias("v")
 	var from strings.Builder
-	fmt.Fprintf(&from, "%s %s", dao.TableNameFor(string(created.Message.Name())), row)
+	_, _ = fmt.Fprintf(&from, "%s %s", dao.TableNameFor(string(created.Message.Name())), row)
 	var prices []string
 	for _, price := range rowPrice(created, row) {
 		prices = append(prices, selectPrice(price.dimension, price.amount))
@@ -710,7 +710,7 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 		}
 		key, tenant, project := referenceExprs(row, createdField.Path)
 		alias := g.nextAlias("t")
-		from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, row, alias))
+		_, _ = from.WriteString(g.typeJoin(createdField.Through, key, tenant, project, row, alias))
 		for _, price := range rowPrice(g.counter.kinds[createdField.Through], alias) {
 			prices = append(prices, selectPrice(price.dimension, price.amount))
 		}

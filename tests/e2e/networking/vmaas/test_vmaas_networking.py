@@ -579,7 +579,9 @@ def _teardown_pool(pool: dict[str, Any], private_grpc: GRPCClient, k8s_hub_clien
     wait_owned_gone(
         description=f"ExternalIPPool {pool_id} gone",
         api_gone=lambda: private_grpc.resource_absent("ExternalIPPool", pool_id, api=PRIVATE_API),
-        cr_gone=lambda: k8s_hub_client.get_external_ip_pool_name(uuid=pool_id, checked=False) == "",
+        cr_gone=lambda: k8s_hub_client.is_absent_by_label(
+            resource="externalippool", label=f"osac.openshift.io/externalippool-uuid={pool_id}"
+        ),
         delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
         resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
         resource_id=pool_id,

@@ -922,12 +922,14 @@ func (p *EventPublisher) processChange(
 	}
 	p.publishedTopics[topic] = true
 	if p.logger.Enabled(ctx, slog.LevelDebug) {
+		debugEvent := proto.Clone(event).(*privatev1.Event)
+		debugEvent.SetActor(nil)
 		p.logger.DebugContext(
 			ctx,
 			"Published event",
 			slog.String("id", change.id),
 			slog.String("topic", topic),
-			slog.Any("!event", event),
+			slog.Any("!event", debugEvent),
 		)
 	}
 	if p.publishCallback != nil {
@@ -1183,7 +1185,11 @@ func (p *EventPublisher) convertChange(change *eventPublisherChange) (event *pri
 	if len(change.actor) > 0 {
 		actor = &privatev1.EventActor{}
 		if err = protojson.Unmarshal(change.actor, actor); err != nil {
-			err = fmt.Errorf("failed to unmarshal actor: %w", err)
+			err = errors.New("invalid actor reference")
+			return
+		}
+		if !actor.HasUser() && !actor.HasServiceAccount() {
+			err = errors.New("invalid actor reference")
 			return
 		}
 	}

@@ -513,10 +513,7 @@ func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (
 	if auth.IsAAPSecretReader(ctx) {
 		return false, nil
 	}
-	if auth.IsControllerServiceAccount(ctx) {
-		return true, nil
-	}
-	return s.canManagePlatformSecrets(ctx)
+	return s.canManageTenantSystemSecrets(ctx)
 }
 
 func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context) (bool, error) {
@@ -531,15 +528,12 @@ func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context)
 // because callers can request a protected object directly by ID.
 func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	request *privatev1.SecretsListRequest) (*privatev1.SecretsListRequest, error) {
-	allowed, err := s.canReadAllProtectedSecrets(ctx)
-	if err != nil {
-		return nil, err
-	}
 	canManageTenantSystem, err := s.canManageTenantSystemSecrets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if allowed && canManageTenantSystem {
+	canReadAllCredentials := canManageTenantSystem && !auth.IsAAPSecretReader(ctx)
+	if canReadAllCredentials {
 		return request, nil
 	}
 
@@ -551,7 +545,7 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 
 	request = proto.Clone(request).(*privatev1.SecretsListRequest)
 	filters := make([]string, 0, 2)
-	if !allowed {
+	if !canReadAllCredentials {
 		protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
 			privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL,
 			privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
@@ -617,11 +611,7 @@ func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 		return grpcstatus.Error(grpccodes.PermissionDenied,
 			"protected Secrets can only be read by tenant admins and managed by platform administrators or controllers")
 	}
-	if auth.IsControllerServiceAccount(ctx) {
-		return nil
-	}
-
-	allowed, err := s.canManagePlatformSecrets(ctx)
+	allowed, err := s.canManageTenantSystemSecrets(ctx)
 	if err != nil {
 		return err
 	}

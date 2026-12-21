@@ -30,7 +30,6 @@ const (
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
-	tenantAnnotation         = "osac.openshift.io/tenant"
 	jsonNameField            = "name"
 	literalTrue              = "true"
 	conditionStatusTrue      = "True"

@@ -28,7 +28,6 @@ import (
 
 	"github.com/go-logr/logr"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
-	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -102,13 +101,8 @@ type ClusterOrderReconciler struct {
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
-	SecretsClient clusterOrderSSHKeySecretsClient
+	SecretsClient secretreference.SecretsReader
 	now           func() time.Time
-}
-
-type clusterOrderSSHKeySecretsClient interface {
-	List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error)
-	Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error)
 }
 
 const (
@@ -1864,11 +1858,8 @@ func (r *ClusterOrderReconciler) resolveClusterOrderSSHKey(
 	protected := project == sshKeySystemProjectName || strings.HasPrefix(project, sshKeySystemProjectName+".")
 	var secret *privatev1.Secret
 	if reference.GetName() != "" {
-		fullReference := privatev1.SecretReference_builder{
-			Id: reference.GetId(), Name: reference.GetName(), Tenant: tenant, Project: project,
-		}.Build()
 		var err error
-		secret, err = secretreference.Resolve(ctx, r.SecretsClient, fullReference)
+		secret, err = secretreference.Resolve(ctx, r.SecretsClient, tenant, reference)
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", reference.GetId(), err)
 		}

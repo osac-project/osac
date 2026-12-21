@@ -46,22 +46,6 @@ func (c *stubSecretsClient) Get(_ context.Context, request *privatev1.SecretsGet
 	return privatev1.SecretsGetResponse_builder{Object: c.fetched}.Build(), nil
 }
 
-func (*stubSecretsClient) Create(context.Context, *privatev1.SecretsCreateRequest, ...grpc.CallOption) (*privatev1.SecretsCreateResponse, error) {
-	panic("unexpected Create")
-}
-
-func (*stubSecretsClient) Update(context.Context, *privatev1.SecretsUpdateRequest, ...grpc.CallOption) (*privatev1.SecretsUpdateResponse, error) {
-	panic("unexpected Update")
-}
-
-func (*stubSecretsClient) Delete(context.Context, *privatev1.SecretsDeleteRequest, ...grpc.CallOption) (*privatev1.SecretsDeleteResponse, error) {
-	panic("unexpected Delete")
-}
-
-func (*stubSecretsClient) Signal(context.Context, *privatev1.SecretsSignalRequest, ...grpc.CallOption) (*privatev1.SecretsSignalResponse, error) {
-	panic("unexpected Signal")
-}
-
 func TestResolvePreservesSecretTypeAndData(t *testing.T) {
 	for _, secretType := range []privatev1.SecretType{
 		privatev1.SecretType_SECRET_TYPE_OPAQUE,
@@ -88,7 +72,7 @@ func TestResolvePreservesSecretTypeAndData(t *testing.T) {
 				Id: "secret-id", Name: "deploy-key", Tenant: "tenant-a", Project: "system.keys",
 			}.Build()
 
-			resolved, err := Resolve(context.Background(), client, reference)
+			resolved, err := Resolve(context.Background(), client, reference.GetTenant(), reference)
 			if err != nil {
 				t.Fatalf("Resolve() error = %v", err)
 			}

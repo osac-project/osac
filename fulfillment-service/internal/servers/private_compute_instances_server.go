@@ -970,7 +970,7 @@ func (s *PrivateComputeInstancesServer) validateSshPublicKeyWithCatalogItemRefer
 	catalogItemSSHKey *privatev1.SecretReference,
 ) error {
 	spec := ci.GetSpec()
-	canonical, err := resolveAndCanonicalizeTrustedPolicySSHKeyReference(
+	canonical, err := resolveAndCanonicalizeSSHKeyReference(
 		ctx,
 		s.logger,
 		s.secretsDao,

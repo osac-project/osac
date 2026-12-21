@@ -361,7 +361,7 @@ func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 		return "", fmt.Errorf("ssh key secret resolution is not configured")
 	}
 	id := reference.GetId()
-	tenant := co.GetAnnotations()[tenantAnnotation]
+	tenant := tenantOf(co)
 	if tenant == "" || cluster.GetMetadata().GetTenant() != tenant {
 		return "", fmt.Errorf("SSH key Secret %q is outside the ClusterOrder tenant", id)
 	}
@@ -372,10 +372,7 @@ func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 	protected := project == "system" || strings.HasPrefix(project, "system.")
 	var secret *privatev1.Secret
 	if reference.GetName() != "" {
-		fullReference := privatev1.SecretReference_builder{
-			Id: id, Name: reference.GetName(), Tenant: tenant, Project: project,
-		}.Build()
-		resolved, err := secretreference.Resolve(ctx, r.secrets, fullReference)
+		resolved, err := secretreference.Resolve(ctx, r.secrets, tenant, reference)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve SSH key Secret %q in its Cluster scope: %w", id, err)
 		}

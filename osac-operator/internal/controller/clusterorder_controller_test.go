@@ -42,6 +42,7 @@ import (
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -2643,7 +2644,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 		}
 
-		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets clusterOrderSSHKeySecretsClient, instance *v1alpha1.ClusterOrder) *ClusterOrderReconciler {
+		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets secretreference.SecretsReader, instance *v1alpha1.ClusterOrder) *ClusterOrderReconciler {
 			fakeReader := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
 			clusterKey := (*privatev1.SecretReference)(nil)
 			if instance.Spec.SSHKey != nil {
@@ -2807,14 +2808,14 @@ var _ = Describe("ClusterOrder Controller", func() {
 				ConfigVersion: "",
 			}}
 
-			keyClient := &countingSSHKeyClient{inner: &stubSSHKeyClient{key: launchTestKey}}
+			keyClient := &stubSSHKeyClient{key: launchTestKey}
 			reconciler := newSSHKeyTestReconciler(provider, keyClient, instance)
 
 			_, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(provider.launched).To(BeFalse(), "polling an existing job must not launch")
-			Expect(keyClient.listCalls).To(BeZero(), "the Secret must not be listed while polling")
-			Expect(keyClient.getCalls).To(BeZero(), "the Secret must not be read while polling")
+			Expect(keyClient.filters).To(BeEmpty(), "the Secret must not be listed while polling")
+			Expect(keyClient.getIDs).To(BeEmpty(), "the Secret must not be read while polling")
 		})
 
 		It("holds provisioning when the Secret client is not configured", func() {
@@ -3360,21 +3361,4 @@ func (s *stubSSHKeyClient) Get(_ context.Context, in *privatev1.SecretsGetReques
 			Data:     map[string][]byte{"public_key": []byte(s.key)},
 		}.Build(),
 	}.Build(), nil
-}
-
-// countingSSHKeyClient counts Secret reads.
-type countingSSHKeyClient struct {
-	inner     clusterOrderSSHKeySecretsClient
-	listCalls int
-	getCalls  int
-}
-
-func (c *countingSSHKeyClient) List(ctx context.Context, in *privatev1.SecretsListRequest, opts ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
-	c.listCalls++
-	return c.inner.List(ctx, in, opts...)
-}
-
-func (c *countingSSHKeyClient) Get(ctx context.Context, in *privatev1.SecretsGetRequest, opts ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-	c.getCalls++
-	return c.inner.Get(ctx, in, opts...)
 }

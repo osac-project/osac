@@ -113,50 +113,19 @@ func catalogItemSSHKeyReference(
 	policy *privatev1.FullSecretReferenceFieldPolicy,
 	callerSupplied bool,
 ) *privatev1.SecretReference {
-	if policy == nil || callerSupplied {
+	if callerSupplied {
 		return nil
 	}
-	if policy.HasLocked() {
-		if reference := policy.GetLocked(); reference != nil {
-			return cloneMessage(reference)
-		}
-	}
-	if policy.HasEditable() && policy.GetEditable() != nil {
-		if reference := policy.GetEditable().GetDefaultValue(); reference != nil {
-			return cloneMessage(reference)
-		}
+	if reference := configuredCatalogItemSSHKey(policy); reference != nil {
+		return cloneMessage(reference)
 	}
 	return nil
 }
 
-// resolveAndCanonicalizeSSHKeyReference resolves the tenant-scoped SSH-key
-// Secret referenced by an instance's spec.ssh_key field and returns its
-// canonical reference for storage. A nil reference is a no-op. NotFound
-// errors are normalized to the shared not-found message so callers cannot
-// distinguish an invisible Secret from a missing one.
+// resolveAndCanonicalizeSSHKeyReference resolves a tenant-scoped SSH key for
+// storage. A protected key requires either the writer grant or the exact key
+// supplied by an already-validated policy when the caller omitted the field.
 func resolveAndCanonicalizeSSHKeyReference(
-	ctx context.Context,
-	logger *slog.Logger,
-	secretsDao *dao.GenericDAO[*privatev1.Secret],
-	secretStore vault.SecretStore,
-	tenancyLogic auth.TenancyLogic,
-	metadata *privatev1.Metadata,
-	reference *privatev1.SecretReference,
-) (*privatev1.SecretReference, error) {
-	return resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
-		ctx, logger, secretsDao, secretStore, metadata, reference,
-		func() error {
-			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, metadata.GetTenant(), reference.GetProject())
-		},
-	)
-}
-
-// resolveAndCanonicalizeTrustedPolicySSHKeyReference accepts the exact key
-// supplied by an already-validated Catalog Item or Template policy without
-// treating the consuming tenant as its writer. The caller passes a policy
-// reference only when the request omitted spec.ssh_key; any other reference
-// uses the normal platform-writer check.
-func resolveAndCanonicalizeTrustedPolicySSHKeyReference(
 	ctx context.Context,
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -166,28 +135,6 @@ func resolveAndCanonicalizeTrustedPolicySSHKeyReference(
 	reference *privatev1.SecretReference,
 	trustedPolicyReference *privatev1.SecretReference,
 ) (*privatev1.SecretReference, error) {
-	if trustedPolicyReference == nil || reference == nil || metadata == nil ||
-		!proto.Equal(reference, trustedPolicyReference) ||
-		!auth.IsInReservedSystemProjectScope(metadata.GetTenant(), reference.GetProject()) {
-		return resolveAndCanonicalizeSSHKeyReference(
-			ctx, logger, secretsDao, secretStore, tenancyLogic, metadata, reference,
-		)
-	}
-	return resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
-		ctx, logger, secretsDao, secretStore, metadata, reference,
-		func() error { return nil },
-	)
-}
-
-func resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
-	ctx context.Context,
-	logger *slog.Logger,
-	secretsDao *dao.GenericDAO[*privatev1.Secret],
-	secretStore vault.SecretStore,
-	metadata *privatev1.Metadata,
-	reference *privatev1.SecretReference,
-	authorizeProtected func() error,
-) (*privatev1.SecretReference, error) {
 	if reference == nil {
 		return nil, nil
 	}
@@ -195,20 +142,18 @@ func resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
 			"cannot resolve ssh_key reference without instance metadata")
 	}
+	tenant, project := metadata.GetTenant(), reference.GetProject()
+	authorize := func() error {
+		if trustedPolicyReference != nil && proto.Equal(reference, trustedPolicyReference) &&
+			auth.IsInReservedSystemProjectScope(tenant, project) {
+			return nil
+		}
+		return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, project)
+	}
 	resolved, err := resolveTenantScopedSSHKeyWithAuthorization(
-		ctx,
-		logger,
-		secretsDao,
-		secretStore,
-		metadata.GetTenant(),
-		reference,
-		"spec.ssh_key",
-		authorizeProtected,
+		ctx, logger, secretsDao, secretStore, tenant, reference, "spec.ssh_key", authorize,
 	)
 	if err != nil {
-		if grpcstatus.Code(err) == grpccodes.NotFound {
-			return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
-		}
 		return nil, err
 	}
 	return resolved.reference, nil

@@ -533,7 +533,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		if !sshKeyCallerSupplied && trustedSSHKey == nil {
 			trustedSSHKey = template.GetSpecDefaults().GetSshKey()
 		}
-		canonical, keyErr := resolveAndCanonicalizeTrustedPolicySSHKeyReference(ctx, s.logger, s.secretsDao,
+		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao,
 			s.secretStore, s.tenancyLogic, candidate.GetMetadata(), spec.GetSshKey(), trustedSSHKey)
 		if keyErr != nil {
 			return keyErr

@@ -39,20 +39,20 @@ type SecretsReader interface {
 
 // Resolve looks up the Secret selected by a full reference and verifies its
 // identity both before and after fetching its value. The caller supplies the
-// tenant and project rules; this function enforces that the reference resolves
-// to exactly that tenant, project, name, and ID.
+// owner tenant and verifies any explicit selector against it.
 func Resolve(
 	ctx context.Context,
 	client SecretsReader,
+	tenant string,
 	reference *privatev1.SecretReference,
 ) (*privatev1.Secret, error) {
-	if reference == nil || reference.GetName() == "" || reference.GetTenant() == "" {
+	if reference == nil || reference.GetName() == "" || tenant == "" {
 		return nil, status.Error(codes.InvalidArgument,
 			"Secret reference must include name, tenant, and project scope")
 	}
 	filter := fmt.Sprintf(
 		"this.metadata.tenant == %s && this.metadata.project == %s && this.metadata.name == %s",
-		strconv.Quote(reference.GetTenant()), strconv.Quote(reference.GetProject()), strconv.Quote(reference.GetName()),
+		strconv.Quote(tenant), strconv.Quote(reference.GetProject()), strconv.Quote(reference.GetName()),
 	)
 	listed, err := client.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
 	if err != nil {
@@ -62,7 +62,7 @@ func Resolve(
 		return nil, status.Error(codes.NotFound, "Secret reference was not found in its selected scope")
 	}
 	listedSecret := listed.GetItems()[0]
-	if listedSecret.GetId() == "" || !matchesIdentity(listedSecret, reference) {
+	if listedSecret.GetId() == "" || !matchesIdentity(listedSecret, tenant, reference) {
 		return nil, status.Error(codes.NotFound, "Secret reference was not found in its selected scope")
 	}
 	if reference.GetId() != "" && listedSecret.GetId() != reference.GetId() {
@@ -73,7 +73,7 @@ func Resolve(
 	if err != nil {
 		return nil, err
 	}
-	if response == nil || !matchesIdentity(response.GetObject(), reference) || response.GetObject().GetId() != listedSecret.GetId() {
+	if response == nil || !matchesIdentity(response.GetObject(), tenant, reference) || response.GetObject().GetId() != listedSecret.GetId() {
 		return nil, status.Error(codes.NotFound, "Secret reference was not found in its selected scope")
 	}
 	return response.GetObject(), nil
@@ -113,11 +113,11 @@ func ResolveIDMetadata(
 	}.Build(), nil
 }
 
-func matchesIdentity(secret *privatev1.Secret, reference *privatev1.SecretReference) bool {
+func matchesIdentity(secret *privatev1.Secret, tenant string, reference *privatev1.SecretReference) bool {
 	if secret == nil || reference == nil || secret.GetMetadata() == nil {
 		return false
 	}
 	metadata := secret.GetMetadata()
-	return metadata.GetTenant() == reference.GetTenant() && metadata.GetProject() == reference.GetProject() &&
+	return metadata.GetTenant() == tenant && metadata.GetProject() == reference.GetProject() &&
 		metadata.GetName() == reference.GetName()
 }

@@ -614,15 +614,7 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 	ctx context.Context,
 	bmi *privatev1.BareMetalInstance,
 ) error {
-	return s.validateAndResolveSshKeyFromCluster(ctx, bmi, nil)
-}
-
-func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromCluster(
-	ctx context.Context,
-	bmi *privatev1.BareMetalInstance,
-	inheritedCluster *privatev1.Cluster,
-) error {
-	return s.validateAndResolveSshKeyFromClusterWithCatalogItem(ctx, bmi, inheritedCluster, nil)
+	return s.validateAndResolveSshKeyFromClusterWithCatalogItem(ctx, bmi, nil, nil)
 }
 
 func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromClusterWithCatalogItem(
@@ -653,7 +645,7 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKeyFromClusterWit
 		}
 		return nil
 	}
-	canonical, err := resolveAndCanonicalizeTrustedPolicySSHKeyReference(
+	canonical, err := resolveAndCanonicalizeSSHKeyReference(
 		ctx,
 		s.logger,
 		s.secretsDao,

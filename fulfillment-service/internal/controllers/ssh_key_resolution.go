@@ -121,11 +121,8 @@ func ResolveSSHKey(
 		if (reference.GetTenant() != "" && reference.GetTenant() != ownerTenant) || reference.GetShared() {
 			return fail(status.Error(codes.InvalidArgument, "SSH key reference must select the consuming resource's tenant"))
 		}
-		fullReference := privatev1.SecretReference_builder{
-			Id: reference.GetId(), Name: reference.GetName(), Tenant: ownerTenant, Project: project,
-		}.Build()
 		var err error
-		secret, err = secretreference.Resolve(ctx, secretsClient, fullReference)
+		secret, err = secretreference.Resolve(ctx, secretsClient, ownerTenant, reference)
 		if err != nil {
 			return fail(err)
 		}

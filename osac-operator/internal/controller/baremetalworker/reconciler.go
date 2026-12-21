@@ -71,7 +71,7 @@ type Reconciler struct {
 
 // SecretsClient is the private API subset used to resolve a registered SSH key
 // when creating an InfraEnv.
-type SecretsClient interface{ secretreference.SecretsReader }
+type SecretsClient = secretreference.SecretsReader
 
 // NewReconciler builds the bare-metal worker reconciler.
 func NewReconciler(

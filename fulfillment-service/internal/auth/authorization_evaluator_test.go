@@ -1327,16 +1327,17 @@ var _ = Describe("Role authorization evaluator", func() {
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},
-			Entry("public: tenant user", publicEstimateCreate, []any{"user"}, []any{}, true),
-			Entry("public: tenant admin", publicEstimateCreate, []any{"tenant-admin"}, []any{}, true),
-			Entry("public: platform admin", publicEstimateCreate, []any{"cloud-provider-admin"}, []any{}, true),
+			Entry("public: tenant user", publicEstimateCreate, []any{TenantUser}, []any{}, true),
+			Entry("public: tenant admin", publicEstimateCreate, []any{TenantAdminRole}, []any{}, true),
+			Entry("public: platform admin", publicEstimateCreate, []any{CloudProviderAdminRole}, []any{}, true),
 			Entry("public: tenant reader", publicEstimateCreate, []any{"tenant-reader"}, []any{}, false),
 			Entry("private: tenant user", privateEstimateCreate, []any{"user"}, []any{}, false),
-			Entry("private: platform admin", privateEstimateCreate, []any{"cloud-provider-admin"}, []any{}, true),
+			Entry("private: platform admin", privateEstimateCreate, []any{CloudProviderAdminRole}, []any{}, true),
 		)
 	})
 

@@ -202,7 +202,7 @@ var _ = Describe("NetBox client", func() {
 		longFieldName := strings.Repeat("x", 51)
 		freeDevicePayload, err := json.Marshal(netboxmock.DevicePayload(
 			42, "host-42", "staged",
-			map[string]interface{}{"osac_managed": true, "osac_instance_id": ""},
+			map[string]any{"osac_managed": true, "osac_instance_id": ""},
 		))
 		Expect(err).NotTo(HaveOccurred())
 		freeDevice := string(freeDevicePayload)
@@ -827,7 +827,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func deviceResponse(id int, name, status string) string {
-	payload := netboxmock.DevicePayload(id, name, status, map[string]interface{}{"osac_instance_id": "instance-42"})
+	payload := netboxmock.DevicePayload(id, name, status, map[string]any{"osac_instance_id": "instance-42"})
 	encoded, err := json.Marshal(payload)
 	Expect(err).NotTo(HaveOccurred())
 	return string(encoded)

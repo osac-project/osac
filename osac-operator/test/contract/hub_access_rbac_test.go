@@ -440,8 +440,8 @@ func TestHubAccessStatusResourcesParity(t *testing.T) {
 				continue
 			}
 			for _, res := range rule.Resources {
-				if strings.HasSuffix(res, "/status") {
-					statusResources[strings.TrimSuffix(res, "/status")] = true
+				if before, ok := strings.CutSuffix(res, "/status"); ok {
+					statusResources[before] = true
 				} else if !strings.Contains(res, "/") {
 					mainResources[res] = true
 				}

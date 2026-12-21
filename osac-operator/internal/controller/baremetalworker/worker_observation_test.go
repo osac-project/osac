@@ -14,7 +14,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -117,7 +116,7 @@ var _ = It("discards the observation snapshot after a mutation", func() {
 var _ = It("keeps concurrent observations isolated and honors the configured MAC resolver", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
-	order := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order"}}
+	order := &v1alpha1.ClusterOrder{Name: "order"}
 	first := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "a", "id-a")})
 	second := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "b", "id-b")})
 

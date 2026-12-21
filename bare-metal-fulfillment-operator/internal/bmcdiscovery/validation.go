@@ -41,12 +41,12 @@ func ValidateBMCAddress(address string) error {
 		return nil
 	}
 
-	schemeEnd := strings.Index(address, "://")
-	if schemeEnd < 0 {
+	before, _, ok := strings.Cut(address, "://")
+	if !ok {
 		return fmt.Errorf("%w: missing scheme in %q", ErrInvalidBMCTarget, address)
 	}
 
-	scheme := address[:schemeEnd]
+	scheme := before
 	if !allowedSchemes[scheme] {
 		return fmt.Errorf("%w: disallowed scheme %q", ErrInvalidBMCTarget, scheme)
 	}

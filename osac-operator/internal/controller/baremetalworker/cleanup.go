@@ -252,7 +252,7 @@ func validateCleanupInventory(agent *unstructured.Unstructured) error {
 		return fmt.Errorf("%w: cleanup Agent %s has no inventory interfaces", errWorkerRecoveryPending, agent.GetName())
 	}
 	for _, raw := range interfaces {
-		iface, ok := raw.(map[string]interface{})
+		iface, ok := raw.(map[string]any)
 		if !ok {
 			return fmt.Errorf("cleanup Agent %s has a malformed inventory interface", agent.GetName())
 		}

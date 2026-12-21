@@ -30,7 +30,6 @@ import (
 	metal3api "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -132,11 +131,9 @@ func (m *Manager) CreateBMH(ctx context.Context, params CreateParams) error {
 	log := ctrllog.FromContext(ctx)
 
 	bmh := &metal3api.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      params.Name,
-			Namespace: m.namespace,
-			Labels:    params.Labels,
-		},
+		Name:      params.Name,
+		Namespace: m.namespace,
+		Labels:    params.Labels,
 		Spec: metal3api.BareMetalHostSpec{
 			BMC: metal3api.BMCDetails{
 				Address:                        params.BMCAddress,

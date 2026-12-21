@@ -15,6 +15,7 @@ package grpcserver
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -24,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IBM/sarama"
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -57,6 +59,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers/audit"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
@@ -69,6 +72,8 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+const auditTopicPrefix = "osac.audit."
 
 // userIDResolver implements auth.UserIDResolver by querying the users DAO.
 type userIDResolver struct {
@@ -738,6 +743,47 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create disabled-service handler: %w", err)
 	}
 
+	auditKafkaConfig := *kafkaConfig
+	auditKafkaConfig.Admin.Timeout = 10 * time.Second
+	auditKafkaConfig.Producer.Return.Successes = true
+	auditSyncProducer, err := sarama.NewSyncProducer(kafkaBrokers, &auditKafkaConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create audit Kafka producer: %w", err)
+	}
+	auditProducer, ok := auditSyncProducer.(sarama.SyncProducerContext)
+	if !ok {
+		_ = auditSyncProducer.Close()
+		return errors.New("audit Kafka producer does not support context-bounded sends")
+	}
+	auditAdmin, err := sarama.NewClusterAdmin(kafkaBrokers, &auditKafkaConfig)
+	if err != nil {
+		_ = auditSyncProducer.Close()
+		return fmt.Errorf("failed to create audit Kafka admin: %w", err)
+	}
+	auditPublisher, err := audit.NewPublisher().
+		SetLogger(c.logger).
+		SetProducer(auditProducer).
+		SetAdmin(auditAdmin).
+		SetTopicPrefix(auditTopicPrefix).
+		SetQueueCapacity(1024).
+		SetRetryCount(3).
+		SetRetryDelay(100 * time.Millisecond).
+		SetRetryCap(time.Second).
+		SetDrainTimeout(10 * time.Second).
+		Build()
+	if err != nil {
+		_ = auditAdmin.Close()
+		_ = auditSyncProducer.Close()
+		return fmt.Errorf("failed to create audit publisher: %w", err)
+	}
+	auditInterceptor, err := audit.NewInterceptor().SetPublisher(auditPublisher).Build()
+	if err != nil {
+		_ = auditPublisher.Close()
+		_ = auditSyncProducer.Close()
+		_ = auditAdmin.Close()
+		return fmt.Errorf("failed to create audit interceptors: %w", err)
+	}
+
 	// Create the gRPC server:
 	c.logger.InfoContext(ctx, "Creating gRPC server")
 	grpcServer := grpc.NewServer(
@@ -757,6 +803,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			validationInterceptor.UnaryServer,
 			txInterceptor.UnaryServer,
 			authnInterceptor.UnaryServer,
+			auditInterceptor.UnaryServer,
 			jitProvisioningInterceptor.BootstrapUnaryServer,
 			authzInterceptor.UnaryServer,
 			jitProvisioningInterceptor.UnaryServer,
@@ -769,12 +816,19 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			loggingInterceptor.StreamServer,
 			validationInterceptor.StreamServer,
 			authnInterceptor.StreamServer,
+			auditInterceptor.StreamServer,
 			authzInterceptor.StreamServer,
 			jitProvisioningInterceptor.StreamServer,
 			referenceValidator.StreamServer,
 		),
 	)
 	shutdown.AddGrpcServer(network.GrpcListenerName, 0, grpcServer)
+	shutdown.AddFunction("audit Kafka clients", 1, func(context.Context) error {
+		return stderrors.Join(auditSyncProducer.Close(), auditAdmin.Close())
+	})
+	shutdown.AddFunction("audit publisher", 0, func(context.Context) error {
+		return auditPublisher.Close()
+	})
 
 	// Register the reflection server:
 	c.logger.InfoContext(ctx, "Registering gRPC reflection server")

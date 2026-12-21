@@ -160,11 +160,10 @@ func validateSystemProjectMembership(candidate, current *privatev1.ProjectMember
 
 func (s *PrivateProjectMembershipsServer) Delete(ctx context.Context,
 	request *privatev1.ProjectMembershipsDeleteRequest) (response *privatev1.ProjectMembershipsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ProjectMembershipsDeleteResponse{Object: object}
 	return
 }
 

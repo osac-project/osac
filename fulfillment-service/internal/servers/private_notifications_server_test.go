@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -107,6 +108,24 @@ var _ = Describe("Private notifications server", func() {
 			Expect(created.GetSpec().GetState()).To(Equal(
 				privatev1.NotificationState_NOTIFICATION_STATE_UNREAD))
 			Expect(created.GetMetadata().GetTenant()).To(Equal(testTenant))
+		})
+
+		It("Deletes an inbox notification and returns an empty response", func() {
+			created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: inboxObject("user-1", "delete-empty-response"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			createdID := created.GetObject().GetId()
+
+			response, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+				Id: createdID,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response).ToNot(BeNil())
+			Expect(proto.Equal(response, &privatev1.NotificationsDeleteResponse{})).To(BeTrue())
+
+			_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: createdID}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})
 
 		It("Updates only spec.state on inbox items", func() {

@@ -375,27 +375,6 @@ func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDelet
 	return publicv1.ModelsDeleteResponse_builder{Object: publicObject}.Build(), nil
 }
 
-func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.ModelsListPlacementClustersRequest) (*publicv1.ModelsListPlacementClustersResponse, error) {
-	names, err := s.listEligibleClusterNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: names}.Build(), nil
-}
-
-func (s *ModelsServer) listEligibleClusterNames(ctx context.Context) ([]string, error) {
-	clusters, err := s.listEligibleClusters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(clusters))
-	for _, cluster := range clusters {
-		names = append(names, cluster.Name)
-	}
-	slices.Sort(names)
-	return slices.Compact(names), nil
-}
-
 func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelcatalog.PlacementCluster, error) {
 	return modelcatalog.ListEligibleModelClusters(ctx, s.workloadClustersServer)
 }

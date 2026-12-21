@@ -35,12 +35,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Models_List_FullMethodName                  = "/osac.public.v1.Models/List"
-	Models_Get_FullMethodName                   = "/osac.public.v1.Models/Get"
-	Models_Create_FullMethodName                = "/osac.public.v1.Models/Create"
-	Models_Update_FullMethodName                = "/osac.public.v1.Models/Update"
-	Models_Delete_FullMethodName                = "/osac.public.v1.Models/Delete"
-	Models_ListPlacementClusters_FullMethodName = "/osac.public.v1.Models/ListPlacementClusters"
+	Models_List_FullMethodName   = "/osac.public.v1.Models/List"
+	Models_Get_FullMethodName    = "/osac.public.v1.Models/Get"
+	Models_Create_FullMethodName = "/osac.public.v1.Models/Create"
+	Models_Update_FullMethodName = "/osac.public.v1.Models/Update"
+	Models_Delete_FullMethodName = "/osac.public.v1.Models/Delete"
 )
 
 // ModelsClient is the client API for Models service.
@@ -57,9 +56,6 @@ type ModelsClient interface {
 	Create(ctx context.Context, in *ModelsCreateRequest, opts ...grpc.CallOption) (*ModelsCreateResponse, error)
 	Update(ctx context.Context, in *ModelsUpdateRequest, opts ...grpc.CallOption) (*ModelsUpdateResponse, error)
 	Delete(ctx context.Context, in *ModelsDeleteRequest, opts ...grpc.CallOption) (*ModelsDeleteResponse, error)
-	// Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
-	// `combined` role.
-	ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error)
 }
 
 type modelsClient struct {
@@ -120,16 +116,6 @@ func (c *modelsClient) Delete(ctx context.Context, in *ModelsDeleteRequest, opts
 	return out, nil
 }
 
-func (c *modelsClient) ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ModelsListPlacementClustersResponse)
-	err := c.cc.Invoke(ctx, Models_ListPlacementClusters_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // ModelsServer is the server API for Models service.
 // All implementations must embed UnimplementedModelsServer
 // for forward compatibility.
@@ -144,9 +130,6 @@ type ModelsServer interface {
 	Create(context.Context, *ModelsCreateRequest) (*ModelsCreateResponse, error)
 	Update(context.Context, *ModelsUpdateRequest) (*ModelsUpdateResponse, error)
 	Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error)
-	// Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
-	// `combined` role.
-	ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error)
 	mustEmbedUnimplementedModelsServer()
 }
 
@@ -171,9 +154,6 @@ func (UnimplementedModelsServer) Update(context.Context, *ModelsUpdateRequest) (
 }
 func (UnimplementedModelsServer) Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Delete not implemented")
-}
-func (UnimplementedModelsServer) ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListPlacementClusters not implemented")
 }
 func (UnimplementedModelsServer) mustEmbedUnimplementedModelsServer() {}
 func (UnimplementedModelsServer) testEmbeddedByValue()                {}
@@ -286,24 +266,6 @@ func _Models_Delete_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Models_ListPlacementClusters_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ModelsListPlacementClustersRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ModelsServer).ListPlacementClusters(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Models_ListPlacementClusters_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ModelsServer).ListPlacementClusters(ctx, req.(*ModelsListPlacementClustersRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // Models_ServiceDesc is the grpc.ServiceDesc for Models service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -330,10 +292,6 @@ var Models_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Delete",
 			Handler:    _Models_Delete_Handler,
-		},
-		{
-			MethodName: "ListPlacementClusters",
-			Handler:    _Models_ListPlacementClusters_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

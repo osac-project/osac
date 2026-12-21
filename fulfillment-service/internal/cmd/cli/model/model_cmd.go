@@ -22,10 +22,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -203,17 +205,17 @@ func placementClustersCmd() *cobra.Command {
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
-			client, ctx, done, err := connect(cmd)
+			connection, ctx, err := dial(cmd)
 			if err != nil {
 				return err
 			}
-			defer finishConnection(done, &runErr)
-			response, err := client.ListPlacementClusters(ctx, &publicv1.ModelsListPlacementClustersRequest{})
+			defer finishConnection(connection.Close, &runErr)
+			names, err := listPlacementClusterNames(ctx, publicv1.NewPlacementClustersClient(connection))
 			if err != nil {
 				return fmt.Errorf("failed to list placement clusters: %w", err)
 			}
-			for _, cluster := range response.GetClusters() {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), cluster); err != nil {
+			for _, name := range names {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), name); err != nil {
 					return err
 				}
 			}
@@ -222,17 +224,48 @@ func placementClustersCmd() *cobra.Command {
 	}
 }
 
+// listPlacementClusterNames reads every page of placement clusters and returns their unique names, sorted. Several
+// placement clusters can share a name, and a model placement only refers to the name.
+func listPlacementClusterNames(ctx context.Context, client publicv1.PlacementClustersClient) ([]string, error) {
+	var names []string
+	for offset := int32(0); ; {
+		response, err := client.List(ctx, publicv1.PlacementClustersListRequest_builder{
+			Offset: proto.Int32(offset),
+		}.Build())
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range response.GetItems() {
+			names = append(names, item.GetMetadata().GetName())
+		}
+		offset += response.GetSize()
+		if response.GetSize() == 0 || offset >= response.GetTotal() {
+			break
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
 func connect(cmd *cobra.Command) (publicv1.ModelsClient, context.Context, func() error, error) {
+	connection, ctx, err := dial(cmd)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return publicv1.NewModelsClient(connection), ctx, connection.Close, nil
+}
+
+func dial(cmd *cobra.Command) (*grpc.ClientConn, context.Context, error) {
 	ctx := cmd.Context()
 	settings := config.SettingsFromContext(ctx)
 	if !settings.Armed() {
-		return nil, nil, nil, errors.New("there is no configuration, run the 'login' command")
+		return nil, nil, errors.New("there is no configuration, run the 'login' command")
 	}
 	connection, err := settings.Connect(ctx, cmd.Flags())
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create gRPC connection: %w", err)
+		return nil, nil, fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	return publicv1.NewModelsClient(connection), ctx, connection.Close, nil
+	return connection, ctx, nil
 }
 
 func finishConnection(done func() error, runErr *error) {

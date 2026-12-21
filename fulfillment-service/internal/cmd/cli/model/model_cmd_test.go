@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 )
 
 func TestCommandRegistersModelOperations(t *testing.T) {
@@ -103,5 +105,43 @@ func TestFinishConnectionPreservesCommandError(t *testing.T) {
 				t.Errorf("result = %v, want original command error", result)
 			}
 		})
+	}
+}
+
+type pagedPlacementClustersClient struct {
+	publicv1.PlacementClustersClient
+	names   []string
+	pages   int32
+	offsets []int32
+}
+
+func (c *pagedPlacementClustersClient) List(
+	_ context.Context, request *publicv1.PlacementClustersListRequest, _ ...grpc.CallOption,
+) (*publicv1.PlacementClustersListResponse, error) {
+	c.offsets = append(c.offsets, request.GetOffset())
+	start := min(int(request.GetOffset()), len(c.names))
+	end := min(start+int(c.pages), len(c.names))
+	items := make([]*publicv1.PlacementCluster, 0, end-start)
+	for _, name := range c.names[start:end] {
+		items = append(items, publicv1.PlacementCluster_builder{
+			Id: name + "-id", Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+		}.Build())
+	}
+	return publicv1.PlacementClustersListResponse_builder{
+		Size: int32(len(items)), Total: int32(len(c.names)), Items: items,
+	}.Build(), nil
+}
+
+func TestListPlacementClusterNamesReadsEveryPageAndReturnsUniqueSortedNames(t *testing.T) {
+	client := &pagedPlacementClustersClient{names: []string{"shared", "alpha", "shared", "beta", "alpha"}, pages: 2}
+	names, err := listPlacementClusterNames(context.Background(), client)
+	if err != nil {
+		t.Fatalf("listPlacementClusterNames: %v", err)
+	}
+	if want := []string{"alpha", "beta", "shared"}; !slices.Equal(names, want) {
+		t.Errorf("names=%v, want %v", names, want)
+	}
+	if want := []int32{0, 2, 4}; !slices.Equal(client.offsets, want) {
+		t.Errorf("offsets=%v, want %v", client.offsets, want)
 	}
 }

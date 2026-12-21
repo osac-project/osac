@@ -46,9 +46,18 @@ func (l workloadClustersClientLister) List(
 	return l.client.List(ctx, request)
 }
 
+// PlacementCluster is a registered MaaS spoke that models can currently be placed on.
 type PlacementCluster struct {
-	Name     string
+	// ID is the identifier of the WorkloadCluster that registers the spoke.
+	ID string
+	// Name is the cluster name used in model placements: the managed cluster name, or the WorkloadCluster name.
+	Name string
+	// Role is the AI Grid role of the spoke, either inference or combined.
+	Role privatev1.AIGridRole
+	// Location is the observed location of the spoke, or its site when the location is empty.
 	Location string
+	// Site is the observed site of the spoke.
+	Site string
 }
 
 func listWorkloadClusters(ctx context.Context, client WorkloadClustersLister, filter string) ([]*privatev1.WorkloadCluster, error) {
@@ -183,7 +192,8 @@ func ListEligibleModelClusters(ctx context.Context, client WorkloadClustersListe
 	}
 	result := make([]PlacementCluster, 0, len(clusters))
 	for _, cluster := range clusters {
-		if !isEligibleModelPlacement(cluster) {
+		role, eligible := eligibleModelPlacementRole(cluster)
+		if !eligible {
 			continue
 		}
 		spoke := cluster.GetSpec().GetMaasSpokeConfig()
@@ -191,13 +201,21 @@ func ListEligibleModelClusters(ctx context.Context, client WorkloadClustersListe
 		if name == "" {
 			name = cluster.GetMetadata().GetName()
 		}
+		site := cluster.GetStatus().GetMaasSpoke().GetSite()
 		location := cluster.GetStatus().GetMaasSpoke().GetLocation()
 		if location == "" {
-			location = cluster.GetStatus().GetMaasSpoke().GetSite()
+			location = site
 		}
-		result = append(result, PlacementCluster{Name: name, Location: location})
+		result = append(result, PlacementCluster{
+			ID: cluster.GetId(), Name: name, Role: role, Location: location, Site: site,
+		})
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	sort.SliceStable(result, func(i, j int) bool {
+		if result[i].Name != result[j].Name {
+			return result[i].Name < result[j].Name
+		}
+		return result[i].ID < result[j].ID
+	})
 	return result, nil
 }
 
@@ -214,6 +232,13 @@ func listMaaSSpokes(ctx context.Context, client WorkloadClustersLister, maasHubI
 }
 
 func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
+	_, eligible := eligibleModelPlacementRole(cluster)
+	return eligible
+}
+
+// eligibleModelPlacementRole returns the AI Grid role of the cluster and whether models can currently be placed on
+// it.
+func eligibleModelPlacementRole(cluster *privatev1.WorkloadCluster) (privatev1.AIGridRole, bool) {
 	// Prefer status.maas_spoke (the controller's observation); it is
 	// authoritative once present, including an explicitly observed disabled
 	// state, which spec.maas_spoke_config cannot override. Lab soft-fail,
@@ -233,10 +258,10 @@ func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 		role = cfg.GetRole()
 	}
 	if !enabled {
-		return false
+		return role, false
 	}
 	if role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
-		return false
+		return role, false
 	}
 	available, reachable, labelsReconciled := false, false, false
 	for _, condition := range cluster.GetStatus().GetConditions() {
@@ -249,7 +274,7 @@ func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 			labelsReconciled = condition.GetStatus() == "True"
 		}
 	}
-	return available && reachable && labelsReconciled
+	return role, available && reachable && labelsReconciled
 }
 
 func listEligibleIngressClusters(ctx context.Context, client WorkloadClustersLister, maasHubID string) ([]string, error) {

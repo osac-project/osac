@@ -117,14 +117,6 @@ message ModelsDeleteResponse {
   Model object = 1;
 }
 
-message ModelsListPlacementClustersRequest {}
-
-message ModelsListPlacementClustersResponse {
-  // Names of the clusters, sorted and without duplicates. These are the values accepted in the `name In [...]`
-  // requirement of a model placement.
-  repeated string clusters = 1;
-}
-
 message ModelsSignalRequest {
   option (cleanapi.message).private = true;
   string id = 1;
@@ -171,12 +163,6 @@ service Models {
       delete: "/api/private/v1/models/{id}"
       response_body: "object"
     };
-  }
-
-  // Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
-  // `combined` role.
-  rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
-    option (google.api.http) = {get: "/api/private/v1/models:listPlacementClusters"};
   }
 
   // Signals the model after an asynchronous operation changes its state.

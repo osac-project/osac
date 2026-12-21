@@ -662,9 +662,10 @@ type ModelSpec struct {
 	// Autoscaling configuration. Can't be used together with `replicas`.
 	Scaling *ModelScaling `protobuf:"bytes,7,opt,name=scaling,proto3" json:"scaling,omitempty"`
 	// Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
-	// match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be one of
-	// the clusters returned by the `ListPlacementClusters` method, otherwise the request is rejected with an
-	// `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can be kept.
+	// match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be the
+	// `metadata.name` of one of the clusters returned by the `PlacementClusters.List` method, otherwise the request is
+	// rejected with an `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can
+	// be kept.
 	Placement *ModelPlacement `protobuf:"bytes,8,opt,name=placement,proto3" json:"placement,omitempty"`
 	// Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
 	Rollout       *ModelRollout `protobuf:"bytes,9,opt,name=rollout,proto3" json:"rollout,omitempty"`
@@ -892,9 +893,10 @@ type ModelSpec_builder struct {
 	// Autoscaling configuration. Can't be used together with `replicas`.
 	Scaling *ModelScaling
 	// Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
-	// match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be one of
-	// the clusters returned by the `ListPlacementClusters` method, otherwise the request is rejected with an
-	// `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can be kept.
+	// match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be the
+	// `metadata.name` of one of the clusters returned by the `PlacementClusters.List` method, otherwise the request is
+	// rejected with an `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can
+	// be kept.
 	Placement *ModelPlacement
 	// Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
 	Rollout *ModelRollout

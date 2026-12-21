@@ -67,8 +67,13 @@ func TestListEligibleModelClustersUsesFulfillmentWorkloadClusters(t *testing.T) 
 	if err != nil {
 		t.Fatalf("list eligible Model placements: %v", err)
 	}
-	if len(clusters) != 2 || clusters[0] != (PlacementCluster{Name: "combined", Location: "east"}) ||
-		clusters[1] != (PlacementCluster{Name: "inference", Location: "west"}) {
+	wantCombined := PlacementCluster{
+		ID: "combined", Name: "combined", Role: privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, Location: "east", Site: "east",
+	}
+	wantInference := PlacementCluster{
+		ID: "inference", Name: "inference", Role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, Location: "west",
+	}
+	if len(clusters) != 2 || clusters[0] != wantCombined || clusters[1] != wantInference {
 		t.Fatalf("eligible clusters = %#v, filters = %#v, want inference and combined spokes with locations", clusters, server.filters)
 	}
 	if len(server.filters) != 1 || !strings.Contains(server.filters[0], "2 in this.spec.cluster_types") {

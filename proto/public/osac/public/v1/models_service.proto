@@ -113,14 +113,6 @@ message ModelsDeleteResponse {
   Model object = 1;
 }
 
-message ModelsListPlacementClustersRequest {}
-
-message ModelsListPlacementClustersResponse {
-  // Names of the clusters, sorted and without duplicates. These are the values accepted in the `name In [...]`
-  // requirement of a model placement.
-  repeated string clusters = 1;
-}
-
 // Models are LLM inference deployments of the AI Grid model catalog. Each model is deployed to the clusters named in
 // its placement and published through Models-as-a-Service (MaaS).
 service Models {
@@ -158,11 +150,5 @@ service Models {
       delete: "/api/fulfillment/v1/models/{id}"
       response_body: "object"
     };
-  }
-
-  // Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
-  // `combined` role.
-  rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
-    option (google.api.http) = {get: "/api/fulfillment/v1/models:listPlacementClusters"};
   }
 }

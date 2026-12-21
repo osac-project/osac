@@ -128,6 +128,7 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
 	var privateModelsServer *servers.PrivateModelsServer
+	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
 
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
@@ -490,6 +491,16 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			return nil, fmt.Errorf("failed to create private models server: %w", err)
 		}
 		privatev1.RegisterModelsServer(registrar, privateModelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating private placement clusters server")
+		privatePlacementClustersServer, err = servers.NewPrivatePlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private placement clusters server: %w", err)
+		}
+		privatev1.RegisterPlacementClustersServer(registrar, privatePlacementClustersServer)
 	}
 
 	hubSecretFetcher, err := servers.NewHubSecretFetcher().
@@ -1280,6 +1291,16 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			return nil, fmt.Errorf("failed to create public models server: %w", err)
 		}
 		publicv1.RegisterModelsServer(registrar, modelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public placement clusters server")
+		placementClustersServer, err := servers.NewPlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetDelegate(privatePlacementClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public placement clusters server: %w", err)
+		}
+		publicv1.RegisterPlacementClustersServer(registrar, placementClustersServer)
 	}
 
 	// Create the public identity providers server:

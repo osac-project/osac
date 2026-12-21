@@ -65,7 +65,9 @@ var disabledServicePrefixes = map[string][]string{
 	},
 	"MaaS": {
 		"/osac.public.v1.Models/",
+		"/osac.public.v1.PlacementClusters/",
 		"/osac.private.v1.Models/",
+		"/osac.private.v1.PlacementClusters/",
 	},
 }
 

@@ -1506,13 +1506,15 @@ var _ = Describe("Role authorization evaluator", func() {
 			reads := []string{
 				"/osac.public.v1.Models/Get",
 				"/osac.public.v1.Models/List",
+				"/osac.public.v1.PlacementClusters/Get",
+				"/osac.public.v1.PlacementClusters/List",
 			}
 			mutations := []string{
 				"/osac.public.v1.Models/Create",
 				"/osac.public.v1.Models/Delete",
 				"/osac.public.v1.Models/Update",
 			}
-			methods := append(append([]string{"/osac.public.v1.Models/ListPlacementClusters"}, reads...), mutations...)
+			methods := append(append([]string{}, reads...), mutations...)
 
 			for _, method := range methods {
 				Expect(evaluate(admin, method)).To(BeTrue(), "cloud provider admin on %q", method)
@@ -1520,7 +1522,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					Expect(evaluate(authContext, method)).To(BeFalse(), "%s on %q", role, method)
 				}
 			}
-			// The Cloud Provider Reader can read the catalog but not change it.
+			// The Cloud Provider Reader can read the catalog and the placement clusters but not change them.
 			for _, method := range reads {
 				Expect(evaluate(cloudProviderReader, method)).To(BeTrue(), "cloud provider reader on %q", method)
 			}

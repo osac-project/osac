@@ -179,8 +179,7 @@ func (r *Reconciler) deriveInfraEnvCondition(
 			cond.Message != reasonIgnitionPendingMessage {
 			return nil
 		}
-		if err := r.setInfraEnvReady(ctx, co, metav1.ConditionUnknown, reasonIgnitionPending,
-			reasonIgnitionPublishedMessage); err != nil {
+		if err := r.clearStaleInfraEnvPending(ctx, co); err != nil {
 			return err
 		}
 		return r.readAuthoritativeOrder(ctx, co)
@@ -194,6 +193,23 @@ func (r *Reconciler) deriveInfraEnvCondition(
 		return err
 	}
 	return r.readAuthoritativeOrder(ctx, co)
+}
+
+// clearStaleInfraEnvPending moves the exact pending condition this file writes
+// to Unknown once the discovery ignition URL is published. The observation that
+// produced the pending evidence may be stale, so the authoritative order is
+// re-checked inside the status mutation: a newer validated result wins and the
+// write becomes a no-op.
+func (r *Reconciler) clearStaleInfraEnvPending(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	return r.patchStatus(ctx, co, func(latest *v1alpha1.ClusterOrder) {
+		cond := apimeta.FindStatusCondition(latest.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != reasonIgnitionPending ||
+			cond.Message != reasonIgnitionPendingMessage {
+			return
+		}
+		latest.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionUnknown,
+			reasonIgnitionPublishedMessage, reasonIgnitionPending)
+	})
 }
 
 // createMissingInfraEnv reacts to authoritative absence. A recorded Ready claim is

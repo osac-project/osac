@@ -1051,6 +1051,31 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 		Entry("unrelated pending evidence", metav1.ConditionFalse, reasonIgnitionPending, "other pending evidence"),
 	)
 
+	DescribeTable("does not overwrite newer InfraEnvReady evidence from a stale observation",
+		func(status metav1.ConditionStatus, reason, message string) {
+			ctx := context.Background()
+			r, _, co := workerCreationHarness()
+			co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, status, message, reason)
+			Expect(r.Status().Update(ctx, co)).To(Succeed())
+			infra := workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test")
+			createWorkerInfraEnv(r, infra)
+
+			stale := co.DeepCopy()
+			stale.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionFalse,
+				reasonIgnitionPendingMessage, reasonIgnitionPending)
+			Expect(r.deriveInfraEnvCondition(ctx, stale, infra)).To(Succeed())
+
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+			cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(status))
+			Expect(cond.Reason).To(Equal(reason))
+			Expect(cond.Message).To(Equal(message))
+		},
+		Entry("validated Ready", metav1.ConditionTrue, reasonInfraEnvReady, "discovery ignition fetched"),
+		Entry("invalid ignition", metav1.ConditionFalse, reasonIgnitionInvalid, "discovery ignition is not valid JSON"),
+	)
+
 	DescribeTable("returns fetch errors without creating a BMI", func(fetchErr error) {
 		ctx := context.Background()
 		r, fc, co := workerCreationHarness()

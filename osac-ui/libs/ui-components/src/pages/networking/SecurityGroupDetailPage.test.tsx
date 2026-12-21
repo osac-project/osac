@@ -208,6 +208,35 @@ describe('SecurityGroupDetailPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('links an auto-created group to its owning cluster by name', () => {
+    vi.mocked(resourceApi.useGetResource).mockImplementation(((
+      service: { typeName: string },
+      request: { id?: string },
+    ) =>
+      request?.id === 'cluster-1'
+        ? {
+            data: { object: { id: 'cluster-1', metadata: { name: 'my-cluster' } } },
+            isLoading: false,
+            error: null,
+          }
+        : {
+            data: {
+              object: withLabels({
+                'osac.openshift.io/auto-created-for': 'cluster-1',
+                'osac.openshift.io/auto-created-kind': 'cluster',
+              }),
+            },
+            isLoading: false,
+            error: null,
+          }) as unknown as ReturnType<typeof resourceApi.useGetResource>);
+
+    renderPage();
+
+    expect(screen.getByText('Automatically created')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'my-cluster' });
+    expect(link).toHaveAttribute('href', '/clusters/cluster-1');
+  });
+
   it('shows no origin label or info alert for an ordinary group', () => {
     renderPage();
 

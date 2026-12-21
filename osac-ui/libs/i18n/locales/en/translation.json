@@ -1,4 +1,5 @@
 {
+  ". It is deleted with it. Its rules cannot be edited.": ". It is deleted with it. Its rules cannot be edited.",
   "{{available}} available": "{{available}} available",
   "{{available}} of {{capacity}} available": "{{available}} of {{capacity}} available",
   "{{cores}} vCPU": "{{cores}} vCPU",
@@ -146,6 +147,7 @@
   "Auto-provisioned": "Auto-provisioned",
   "Auto-provisioned External IPs and External IP Attachments will be permanently deleted.": "Auto-provisioned External IPs and External IP Attachments will be permanently deleted.",
   "Automatic security group rules cannot be edited.": "Automatic security group rules cannot be edited.",
+  "Automatically created": "Automatically created",
   "Automatically provision an external IP for this virtual machine.": "Automatically provision an external IP for this virtual machine.",
   "Automatically set based on the provider.": "Automatically set based on the provider.",
   "Available": "Available",
@@ -433,6 +435,7 @@
   "Created": "Created",
   "Created automatically as a tenant default.": "Created automatically as a tenant default.",
   "Created automatically for {{kind}} {{owner}}. It is deleted with it.": "Created automatically for {{kind}} {{owner}}. It is deleted with it.",
+  "Created automatically for cluster": "Created automatically for cluster",
   "Created automatically.": "Created automatically.",
   "Creating": "Creating",
   "Creator": "Creator",

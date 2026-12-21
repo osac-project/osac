@@ -54,7 +54,7 @@ export const SecurityGroupRulesTable = ({
         </EmptyStateBody>
         {onEditRules && (
           <EmptyStateActions className="pf-v6-u-mt-lg">
-            <Button variant="primary" onClick={onEditRules}>
+            <Button variant="link" onClick={onEditRules}>
               {t('Edit rules')}
             </Button>
           </EmptyStateActions>

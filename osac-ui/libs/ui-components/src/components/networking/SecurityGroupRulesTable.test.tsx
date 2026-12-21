@@ -46,12 +46,16 @@ describe('SecurityGroupRulesTable', () => {
     ).toBeInTheDocument();
   });
 
-  it('offers a primary Edit rules action in the empty state when provided', async () => {
+  it('offers a link Edit rules action in the empty state when provided', async () => {
     const user = userEvent.setup();
     const onEditRules = vi.fn();
     render(<SecurityGroupRulesTable rules={[]} direction="ingress" onEditRules={onEditRules} />);
 
-    await user.click(screen.getByRole('button', { name: 'Edit rules' }));
+    const button = screen.getByRole('button', { name: 'Edit rules' });
+    expect(button).toHaveClass('pf-m-link');
+    expect(button).not.toHaveClass('pf-m-primary');
+
+    await user.click(button);
 
     expect(onEditRules).toHaveBeenCalled();
   });

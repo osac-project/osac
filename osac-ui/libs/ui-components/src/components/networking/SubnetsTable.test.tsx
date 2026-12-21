@@ -78,7 +78,7 @@ describe('SubnetsTable', () => {
       }),
     ]);
 
-    expect(screen.getByText('Default')).toBeInTheDocument();
+    expect(screen.getByText('System managed')).toBeInTheDocument();
     expect(screen.getByText('Auto')).toBeInTheDocument();
   });
 

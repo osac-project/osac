@@ -141,7 +141,7 @@ export const SecurityGroupDetailPage = () => {
           </StackItem>
 
           <StackItem>
-            <SecurityGroupOriginInfoAlert origin={origin} />
+            <SecurityGroupOriginInfoAlert origin={origin} labels={sg?.metadata?.labels} />
           </StackItem>
 
           {isFailed && sg?.status?.message && (

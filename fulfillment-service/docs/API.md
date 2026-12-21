@@ -548,6 +548,12 @@ deletion boundary: the object had no remaining finalizers when the event was gen
 distinct from `Metadata.deletion_timestamp`, which records when deletion was requested. Clients
 must preserve the event timestamp when forwarding or storing events.
 
+The private Event representation may also include an `actor` reference when the change has an
+authenticated principal. The actor is a oneof containing either a user reference or a service
+account reference, scoped by its name, project, and tenant. It identifies the principal without
+including credentials. Events without an actor leave this field unset; the public Event contract
+is unchanged.
+
 ## Request and response messages
 
 Request and response messages are named after the service, following the pattern

@@ -432,6 +432,20 @@ INFRA_VALUES_EXTRA := -f values/dev/kind-infra-devfull.yaml
 # Keep the OpenShift LVMS operator off on Kind and enable its TopoLVM CSI path.
 INFRA_HELM_ARGS := --set topolvm.enabled=true --set lvms.enabled=false
 endif
+# OSAC-9197 PR 2: one source of truth for the fulfillment API hostnames
+# on Kind. The service chart's gatewayapi HTTPRoutes attach sectionName
+# external/internal listeners whenever the configured hostname differs
+# from the service FQDN form, and the infra chart only creates those
+# listeners when it receives the same value
+# (envoygateway.fulfillmentListeners.*). Setting BOTH sides from these
+# variables keeps route parentRefs and Gateway listeners in lockstep
+# (an installer-values overlay cannot silently diverge them). The
+# defaults mirror the kind instance values files (dev-full serves
+# *.localhost, the base profile the in-cluster FQDN forms), generalized
+# to $(NS). Recursively expanded -- PROFILE/NS may be overridden on the
+# command line.
+FULFILLMENT_EXTERNAL_HOSTNAME = fulfillment-api.$(NS).$(if $(filter dev-full,$(PROFILE)),localhost,svc.cluster.local)
+FULFILLMENT_INTERNAL_HOSTNAME = fulfillment-internal-api.$(NS).$(if $(filter dev-full,$(PROFILE)),localhost,svc.cluster.local)
 # OSAC-9197 PR 2: on Kind with the gatewayapi driver, the Envoy Gateway
 # gets the TLS-termination listeners for the fulfillment APIs (the same
 # termination+BackendTLSPolicy shape as the CIO path). The platform chart
@@ -444,7 +458,14 @@ ifeq ($(PLATFORM)$(INGRESS_DRIVER),kindgatewayapi)
 INFRA_HELM_ARGS += --set envoygateway.fulfillmentListeners.enabled=true \
 	--set envoygateway.fulfillmentListeners.namespace=$(NS) \
 	--set envoygateway.fulfillmentListeners.certificateName=fulfillment-api-tls-$(NS) \
+	--set envoygateway.fulfillmentListeners.externalHostname=$(FULFILLMENT_EXTERNAL_HOSTNAME) \
+	--set envoygateway.fulfillmentListeners.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
 	--set envoygateway.fulfillmentListeners.gatewayServiceHost=$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME).$(GATEWAY_NAMESPACE).svc
+# Same values on the instance side: the routes and the listeners must
+# see identical hostnames or the routes reference listeners that are
+# never created.
+INSTANCE_HELM_ARGS += --set-string service.externalHostname=$(FULFILLMENT_EXTERNAL_HOSTNAME) \
+	--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME)
 endif
 else ifeq ($(PROFILE),bmaas-netbox-ci)
 INFRA_VALUES         := values/bmaas-ci/infra.yaml
@@ -1992,6 +2013,10 @@ fulfillment-auth-test: ## Check Fulfillment service-account token exchange behav
 dev-full-render-test: helm-deps helm-infra-deps ## Check dev-full TLS and Helm post-rendering
 	./scripts/test-dev-full-render.sh
 
+.PHONY: gatewayapi-listener-parity-test
+gatewayapi-listener-parity-test: helm-deps helm-infra-deps ## Check kind gatewayapi route/listener parity across the service and infra charts
+	./scripts/test-gatewayapi-listener-parity.sh
+
 .PHONY: openbao-security-context-test
 openbao-security-context-test: helm-infra-deps ## Check OpenBao securityContext renders numeric UID on Kind, omits on OpenShift
 	./scripts/test-openbao-security-context.sh
@@ -2031,7 +2056,7 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test gatewayapi-listener-parity-test openbao-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
 	@for d in values/*/; do \

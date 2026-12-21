@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -270,9 +271,7 @@ func (r *Runner) flush(ctx context.Context) error {
 		return nil
 	}
 	offsets := make(map[topicPartition]int64, len(r.offsets))
-	for tp, o := range r.offsets {
-		offsets[tp] = o
-	}
+	maps.Copy(offsets, r.offsets)
 	r.offsets = make(map[topicPartition]int64)
 	r.mu.Unlock()
 

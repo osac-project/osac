@@ -317,6 +317,54 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(workloadClusterManagedClusterIdentity(updated.GetObject().GetStatus())).To(Equal("original"))
 	})
 
+	It("stores catalog observations reported by the observer with a locked update", func() {
+		server, hub := createMaaSHub()
+		operatorCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "osac-operator"})
+		operatorCtx = auth.ContextWithAuthenticationMethod(operatorCtx, "serviceaccount")
+		report := func(version int32) *privatev1.WorkloadClustersUpdateRequest {
+			return privatev1.WorkloadClustersUpdateRequest_builder{
+				Object: privatev1.WorkloadCluster_builder{
+					Id:       hub.GetId(),
+					Metadata: privatev1.Metadata_builder{Version: version}.Build(),
+					Status: privatev1.WorkloadClusterStatus_builder{
+						CatalogApplications: privatev1.CatalogApplicationsObservation_builder{
+							Applications: []*privatev1.CatalogApplicationObservation{
+								privatev1.CatalogApplicationObservation_builder{
+									Name:           "models-site-a",
+									OperationPhase: privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_SUCCEEDED,
+									Resources: []*privatev1.CatalogResourceObservation{
+										privatev1.CatalogResourceObservation_builder{
+											Kind:         "LLMInferenceService",
+											Name:         "granite-3b",
+											SyncStatus:   privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED,
+											HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
+										}.Build(),
+									},
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.catalog_applications"}},
+				Lock:       true,
+			}.Build()
+		}
+		version := hub.GetMetadata().GetVersion()
+
+		_, err := server.Update(ctx, report(version))
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		_, err = server.Update(operatorCtx, report(version+1))
+		Expect(status.Code(err)).To(Equal(codes.Aborted))
+
+		updated, err := server.Update(operatorCtx, report(version))
+		Expect(err).ToNot(HaveOccurred())
+		applications := updated.GetObject().GetStatus().GetCatalogApplications().GetApplications()
+		Expect(applications).To(HaveLen(1))
+		Expect(applications[0].GetResources()[0].GetHealthStatus()).To(
+			Equal(privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY))
+		Expect(updated.GetObject().GetSpec().GetMaasHubConfig().GetNamespace()).To(Equal("ai-grid"))
+	})
+
 	It("manually imports a MaaS spoke by linking it to a MaaS Hub", func() {
 		server, hub := createMaaSHub()
 		source := hub.GetSpec().GetSourceHub()

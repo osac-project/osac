@@ -92,13 +92,9 @@ func TestModelPlacementEndpointsReturnUniqueSortedManagedClusterNames(t *testing
 	if err != nil {
 		t.Fatalf("ListPlacementClusters: %v", err)
 	}
-	locations, err := server.ListLocations(context.Background(), &publicv1.ModelsListLocationsRequest{})
-	if err != nil {
-		t.Fatalf("ListLocations: %v", err)
-	}
 	want := []string{"alpha", "shared"}
-	if !slices.Equal(placements.GetClusters(), want) || !slices.Equal(locations.GetLocations(), want) {
-		t.Errorf("placements=%v locations=%v, want %v", placements.GetClusters(), locations.GetLocations(), want)
+	if !slices.Equal(placements.GetClusters(), want) {
+		t.Errorf("placements=%v, want %v", placements.GetClusters(), want)
 	}
 }
 

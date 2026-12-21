@@ -14,6 +14,7 @@
 // limitations under the License.
 //
 
+
 syntax = "proto3";
 
 package osac.private.v1;
@@ -21,32 +22,15 @@ package osac.private.v1;
 import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
-import "google/protobuf/timestamp.proto";
-import "osac/private/v1/condition_status_type.proto";
 import "osac/private/v1/metadata_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
-// One entry of a Kubernetes-style status.conditions list.
-message Condition {
-  // Condition type as defined by the owning controller.
-  string type = 1;
-  // Whether the object is in the condition.
-  ConditionStatus status = 2;
-  // Last time the condition changed from one status to another.
-  google.protobuf.Timestamp last_transition_time = 3;
-  // Machine-readable reason in CamelCase, when the controller provides one.
-  optional string reason = 4;
-  // Human-readable detail for debugging.
-  optional string message = 5;
-  // Generation of the object the condition was computed for; zero when unknown.
-  int64 observed_generation = 6;
-}
-
-// Model is a deployable LLM inference workload in the model catalog.
-// The spec contains desired settings; status contains system-reported state.
+// Model is an LLM inference deployment of the AI Grid model catalog. The model is deployed to the clusters named in
+// its placement and published through Models-as-a-Service (MaaS), where clients request it by its `id`.
 message Model {
-  // Unique identifier. Equals metadata.name (DNS-1123 label).
+  // Unique identifier of the model. It must be equal to `metadata.name`, and it is the model name that clients send
+  // in their inference requests.
   string id = 1 [(buf.validate.field).string = {
     min_len: 1
     max_len: 63
@@ -58,127 +42,98 @@ message Model {
   ModelStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// Desired state of a Model (trimmed LLMInferenceService.spec + ACM placement).
+// Desired state of a model.
 message ModelSpec {
-  // Where the artifact comes from and the name clients send.
+  // Where the model artifact comes from.
   ModelSource model = 1;
 
-  // Static replica count. Mutually exclusive with scaling.
+  // Fixed number of replicas. Can't be used together with `scaling`.
   optional int32 replicas = 2;
 
-  // LLMInferenceServiceConfig preset names merged under the spec. Each is a
-  // name with no whitespace; an empty or blank name is InvalidArgument.
+  // Names of the inference service configuration presets applied to the deployment, in order. Each name must be
+  // non-empty and contain no whitespace.
   repeated string base_refs = 3 [(buf.validate.field).repeated.items = {
     string: {pattern: "^\\S+$"}
   }];
 
-  // Optional ServingRuntime / ClusterServingRuntime name.
+  // Name of the serving runtime. When empty the runtime of the presets is used.
   string runtime = 4;
 
-  // Router / gateway configuration.
+  // Gateway and routing configuration.
   ModelRouter router = 5;
 
-  // Main container of the workload template. Its image may be empty: the
-  // presets' image applies, KServe's default one without base_refs (see
-  // ModelContainer.image).
+  // Main container of the deployment.
   ModelContainer main = 6;
 
-  // Autoscaling. Mutually exclusive with replicas.
+  // Autoscaling configuration. Can't be used together with `replicas`.
   ModelScaling scaling = 7;
 
-  // Where to deploy. Required: names at least one cluster by the ACM `name`
-  // label (`name In [...]` or a `name` match label); the model is listed in
-  // each named cluster's index in the Git catalog. A cluster that a create or
-  // update adds must be a ManagedCluster on the hub, or the call is
-  // InvalidArgument naming it, with a google.rpc.ResourceInfo detail per
-  // unknown cluster (resource_type
-  // `type.googleapis.com/ai_grid.v1.ManagedCluster`, resource_name the
-  // cluster); Models/ListPlacementClusters lists the clusters a model can run
-  // on.
+  // Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
+  // match label or a single `name In [...]` requirement. Each named cluster must be one of the clusters returned by
+  // the `ListPlacementClusters` method, otherwise the request is rejected with an `InvalidArgument` error that names
+  // the cluster.
   ModelPlacement placement = 8;
 
-  // Rollout. Only strategy All (the default) is accepted: Argo CD delivers to
-  // every placed cluster at once.
+  // Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
   ModelRollout rollout = 9;
 }
 
-// Model artifact source (spec.model).
+// Source of the model artifact.
 message ModelSource {
-  // Artifact URI (hf://, oci://, s3://, pvc://, http(s)://).
+  // URI of the model artifact. The supported schemes are `hf://`, `oci://`, `s3://`, `pvc://`, `http://` and
+  // `https://`.
   string uri = 1 [(buf.validate.field).string = {
     min_len: 1
     max_len: 2048
   }];
-
-  // Deprecated: a model is served as its id, the name tenants send in the
-  // request model field. Output: always the name the model is served as,
-  // which is the id, or for a model saved before that change, the name it
-  // still serves until its next update switches it to the id. Input: must be
-  // empty or the id (or, on update, the name a read returned); any other value
-  // is InvalidArgument. For a human-readable name, use annotation
-  // openshift.io/display-name.
-  string name = 2 [deprecated = true];
 }
 
-// Router configuration (spec.router).
+// Gateway and routing configuration of a model.
 message ModelRouter {
-  // Gateway refs. Empty uses the product default
-  // (openshift-ingress/openshift-ai-inference).
+  // Gateways that expose the model. When empty the default inference gateway is used.
   repeated ModelGatewayRef gateway_refs = 1;
 
-  // When true, controller manages the HTTPRoute (spec.router.route: {}).
+  // When true the system manages the HTTP route of the model.
   bool managed_route = 2;
 
-  // When true, inference scheduler is created (spec.router.scheduler: {}).
+  // When true an inference scheduler is created for the model.
   bool scheduler = 3;
 }
 
-// One gateway reference.
+// Reference to a gateway.
 message ModelGatewayRef {
+  // Name of the gateway.
   string name = 1;
+
+  // Namespace of the gateway.
   string namespace = 2;
+
+  // Name of the gateway listener. When empty all the listeners of the gateway are used.
   string section_name = 3;
 }
 
-// Main container resources and environment.
+// Main container of a model deployment.
 message ModelContainer {
-  // Runtime image. Optional: empty, the image comes from the presets. KServe
-  // applies its default preset first (the llm-template, vLLM for NVIDIA
-  // GPUs), then the LLMInferenceServiceConfigs named in base_refs, then the
-  // service's own spec, and an empty image in the service doesn't override
-  // theirs (combineBaseRefsConfig and mergeSpecs in
-  // pkg/controller/v1alpha2/llmisvc/config_merge.go,
-  // red-hat-data-services/kserve rhoai-3.6 at 71b7da3). So with no base_refs
-  // the cluster's default vLLM image for NVIDIA GPUs runs; an image set here
-  // replaces any preset's. A blank image, or one with a space or tab, is
-  // InvalidArgument.
+  // Container image of the model server. When empty the image of the presets is used, or the default model server
+  // image of the cluster when there are no presets. It must not contain whitespace.
   string image = 1;
 
-  // Resource requests (cpu, memory, nvidia.com/gpu, ...): Kubernetes
-  // quantities, which must parse and be non-negative. The values the
-  // container can't have are InvalidArgument, as Kubernetes would refuse
-  // them on every cluster: an extended resource such as nvidia.com/gpu that
-  // isn't a whole number, a request above its limit, and, for the resources
-  // Kubernetes can't overcommit (extended resources and hugepages-*), a
-  // request that differs from its limit. Such a resource with a request and
-  // no limit is saved with the request as its limit, as Kubernetes requires
-  // the limit (validateResourceRequirements in kubernetes/kubernetes
-  // pkg/apis/core/validation). An Update that replaces requests and not
-  // limits drops each such limit that equalled its saved request, so the
-  // limit follows the new request, and a removed request takes its limit
-  // with it. A rule across the two maps is checked by the server only.
+  // Resource requests, for example `cpu`, `memory` or `nvidia.com/gpu`. The values are Kubernetes quantities, and
+  // they must not be negative. Extended resources, like `nvidia.com/gpu`, must be whole numbers. A request must not be
+  // larger than its limit. For resources that can't be overcommitted, like extended resources and `hugepages-*`, the
+  // request and the limit must be equal; when only the request is given the limit is set to the same value. When an
+  // update replaces the requests but not the limits, those limits follow the new requests.
   map<string, string> requests = 2 [(buf.validate.field).map = {
     keys: {
       string: {min_len: 1}
     }
     values: {
-      // A Kubernetes quantity (k8s.io/apimachinery resource.ParseQuantity)
-      // without a minus sign.
+      // A Kubernetes quantity without a minus sign.
       string: {pattern: "^\\+?[0-9.]+[eEinumkKMGTP]*[-+]?[0-9]*$"}
     }
   }];
 
-  // Resource limits: Kubernetes quantities, as requests.
+  // Resource limits. The values are Kubernetes quantities, as in `requests`.
   map<string, string> limits = 3 [(buf.validate.field).map = {
     keys: {
       string: {min_len: 1}
@@ -188,366 +143,330 @@ message ModelContainer {
     }
   }];
 
-  // Environment variables (for example VLLM_ADDITIONAL_ARGS).
+  // Environment variables of the container, for example `VLLM_ADDITIONAL_ARGS`.
   repeated ModelEnvVar env = 4;
 }
 
-// One environment variable.
+// Environment variable of a model container.
 message ModelEnvVar {
+  // Name of the variable.
   string name = 1;
+
+  // Value of the variable.
   string value = 2;
 }
 
-// KEDA-based autoscaling.
+// Autoscaling configuration of a model.
 message ModelScaling {
-  // Minimum replicas (default 1 when unset / zero).
+  // Minimum number of replicas. When zero or not set the minimum is one.
   int32 min_replicas = 1;
 
-  // Maximum replicas (required when scaling is set).
+  // Maximum number of replicas. It is required.
   int32 max_replicas = 2;
 
-  // Whether KEDA scaling is enabled. Must be true when scaling is set.
+  // Enables event driven autoscaling. It must be true.
   bool keda = 3;
 
-  // KEDA scale triggers (at least one required when keda is true).
+  // Triggers that drive the scaling. At least one is required.
   repeated ModelKedaTrigger triggers = 4;
 }
 
-// One KEDA scale trigger.
+// Trigger of event driven autoscaling.
 message ModelKedaTrigger {
+  // Type of the trigger, for example `prometheus`.
   string type = 1;
+
+  // Configuration of the trigger. The supported keys depend on the type of the trigger.
   map<string, string> metadata = 2;
 }
 
-// ACM Placement desired state (subset used by the Models API).
+// Placement of a model.
 message ModelPlacement {
-  // Cluster sets to draw from. Empty means every bound set.
+  // Cluster sets to select clusters from. Not supported yet: it must be empty.
   repeated string cluster_sets = 1;
 
-  // Label selector over ManagedCluster labels.
+  // Selector of the clusters by label. The only supported label is `name`, the name of the cluster.
   ModelLabelSelector label_selector = 2;
 
-  // Cap on selected clusters. Unset means all matching.
+  // Maximum number of clusters to select. Not supported yet: it must not be set.
   optional int32 number_of_clusters = 3;
 }
 
-// Label selector for Placement predicates.
+// Selector of clusters by label.
 message ModelLabelSelector {
+  // Labels that the selected clusters must have, with the given values.
   map<string, string> match_labels = 1;
+
+  // Requirements that the labels of the selected clusters must satisfy.
   repeated ModelLabelSelectorRequirement match_expressions = 2;
 }
 
-// One label selector requirement.
+// Requirement on a cluster label.
 message ModelLabelSelectorRequirement {
+  // Name of the label.
   string key = 1;
-  // In, NotIn, Exists, or DoesNotExist.
-  string operator = 2;
+
+  // How the label is compared with the values.
+  ModelLabelSelectorOperator operator = 2 [(buf.validate.field).enum.defined_only = true];
+
+  // Values to compare with. Required by `MODEL_LABEL_SELECTOR_OPERATOR_IN` and `MODEL_LABEL_SELECTOR_OPERATOR_NOT_IN`.
   repeated string values = 3;
 }
 
-// ManifestWorkReplicaSet rollout strategy.
+// Operator of a label requirement.
+enum ModelLabelSelectorOperator {
+  // Not specified.
+  MODEL_LABEL_SELECTOR_OPERATOR_UNSPECIFIED = 0;
+
+  // The label has one of the values.
+  MODEL_LABEL_SELECTOR_OPERATOR_IN = 1;
+
+  // The label doesn't have any of the values.
+  MODEL_LABEL_SELECTOR_OPERATOR_NOT_IN = 2;
+
+  // The label exists.
+  MODEL_LABEL_SELECTOR_OPERATOR_EXISTS = 3;
+
+  // The label doesn't exist.
+  MODEL_LABEL_SELECTOR_OPERATOR_DOES_NOT_EXIST = 4;
+}
+
+// Rollout configuration of a model.
 message ModelRollout {
-  ModelRolloutStrategy strategy = 1;
-  // Progressive only: clusters at once (integer or percent like "20%").
-  string max_concurrency = 2;
-  // Failed/timed-out clusters tolerated (integer or percent).
-  string max_failures = 3;
-  // Progress deadline (e.g. "5m", "None").
-  string progress_deadline = 4;
-  // Hold succeeded slot before next (Progressive).
-  string min_success_time = 5;
+  // Rollout strategy. When not specified `MODEL_ROLLOUT_STRATEGY_ALL` is used.
+  ModelRolloutStrategy strategy = 1 [(buf.validate.field).enum.defined_only = true];
 }
 
-// Rollout strategy type.
+// Rollout strategy of a model.
 enum ModelRolloutStrategy {
+  // Not specified.
   MODEL_ROLLOUT_STRATEGY_UNSPECIFIED = 0;
+
+  // The model is deployed to all the clusters of its placement at once.
   MODEL_ROLLOUT_STRATEGY_ALL = 1;
-  MODEL_ROLLOUT_STRATEGY_PROGRESSIVE = 2;
-  MODEL_ROLLOUT_STRATEGY_PROGRESSIVE_PER_GROUP = 3;
 }
 
-// Observed state of a Model.
+// Observed state of a model.
 message ModelStatus {
-  // External URL when known.
-  string url = 1;
+  reserved 1, 2, 7, 8;
+  reserved "url", "conditions", "rollout", "observed_generation";
 
-  // LLMInferenceService conditions.
-  repeated Condition conditions = 2;
-
-  // Derived summary phase (see ModelPhase).
+  // Overall phase of the model, including its publication in MaaS. See `ModelPhase` for how it is calculated.
   ModelPhase phase = 3;
 
-  // Reason of the condition that decided phase. In git mode: SavedToGit
-  // while no cluster has reported, else Ready, PartiallyAvailable, Failed,
-  // Stopped or NotReady with the phase (see ModelPhase).
+  // Reason of the phase, in CamelCase:
+  //
+  // - `SavedToGit`: the desired state is saved; no cluster has reported the model yet.
+  // - `Ready`, `PartiallyAvailable` or `Failed`: as the phase with the same name.
+  // - `NotReady`: the model is pending on a cluster, or MaaS hasn't published it yet.
+  // - `Unplaced`: the placement doesn't name any cluster.
+  // - `StatusUnavailable`, `HubUnreachable` or `HubUnavailable`: the deployment status can't be read now.
   string reason = 4;
 
-  // Message of the condition that decided phase. In git mode, while a
-  // cluster has reported: where the model is ready, for example "Failed on
-  // site-a; not ready on site-b; ready on site-c; no report from site-d;
-  // published on hub", then Argo CD's message for each failed object. An
-  // ingress-only cluster, where the model doesn't run, is named apart by
-  // whether MaaS publishes the model there: "published on", "not published
-  // on" or "failed to publish on".
+  // Human readable description of the phase, for example the clusters where the model is ready, not ready or failed.
   string message = 5;
 
-  // Placement status when placement is set.
+  // Clusters selected by the placement.
   ModelPlacementStatus placement = 6;
 
-  // ManifestWorkReplicaSet status when placement is set. Git mode has no
-  // ManifestWorkReplicaSet and never sets it; each placed cluster's status
-  // is in `clusters`.
-  ModelRolloutStatus rollout = 7;
-
-  // Observed generation from the LLMInferenceService.
-  int64 observed_generation = 8;
-
-  // The model on each cluster its placement names (the clusters in
-  // placement.selected_clusters), one entry per cluster in cluster-name
-  // order, from what the hub's catalog Argo CD Applications report. Empty while no
-  // cluster has reported (reason SavedToGit). Ingress clusters the model
-  // isn't placed on, which publish it but don't run it, have no entry; their
-  // reports count in `phase` and `message`. Output only.
+  // State of the model on each cluster of its placement, sorted by cluster name. Empty while no cluster has reported
+  // the model.
   repeated ModelClusterStatus clusters = 9;
 
-  // The model's deployment, summed over its placed clusters
-  // (`clusters[].deployment` and `sync`): FAILED when one reports it failed
-  // or its sync failed; STARTING when one is starting or hasn't reported;
-  // STOPPED when every one is stopped; RUNNING when every one runs it or is
-  // stopped, and at least one runs it; UNSPECIFIED while none has reported
-  // a deployment. A placed cluster stopped on purpose doesn't make the model
-  // STARTING. It says
-  // nothing about MaaS: see `maas`. It can differ from `phase`: a model
-  // failed on one cluster and running on another is FAILED here and
-  // PARTIALLY_AVAILABLE there. Output only.
+  // Deployment state of the model, summarized over the clusters of its placement:
+  //
+  // - `MODEL_DEPLOYMENT_STATE_FAILED` when it failed on any cluster.
+  // - `MODEL_DEPLOYMENT_STATE_STARTING` when it is starting on any cluster, or a cluster hasn't reported it yet.
+  // - `MODEL_DEPLOYMENT_STATE_STOPPED` when it is stopped on all the clusters.
+  // - `MODEL_DEPLOYMENT_STATE_RUNNING` when it is running or stopped on every cluster, and running on at least one.
+  // - `MODEL_DEPLOYMENT_STATE_UNSPECIFIED` while no cluster has reported it.
+  //
+  // It doesn't consider MaaS: see `maas`.
   ModelDeploymentState deployment = 10 [(buf.validate.field).enum.defined_only = true];
 
-  // The model in MaaS, for a list's Availability column, summed over the
-  // ingress clusters (`ingress`), worst first: FAILED;
-  // AWAITING_SUBSCRIPTION_AND_BACKEND; CONFIGURING_ROUTING (also while one
-  // hasn't reported); AWAITING_SUBSCRIPTION; AVAILABLE. AVAILABLE and
-  // CONFIGURING_ROUTING become UNAVAILABLE when no placed cluster serves the
-  // model (no `clusters[].deployment` is RUNNING), or when its deployment serves
-  // a name other than its id, as a model saved before models were served as their
-  // id can until its next update; `message` then names that name. `maas_message`
-  // says why it is UNAVAILABLE. A failed sync doesn't stop a previous revision
-  // that is still running. UNSPECIFIED while none has reported. Each `ingress`
-  // entry keeps MaaS's own message. Output only.
+  // State of the model in MaaS, summarized over the ingress clusters, worst first: `MODEL_MAAS_STATE_FAILED`,
+  // `MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND`, `MODEL_MAAS_STATE_CONFIGURING_ROUTING` (also while a cluster
+  // hasn't reported), `MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION` and `MODEL_MAAS_STATE_AVAILABLE`. It is
+  // `MODEL_MAAS_STATE_UNAVAILABLE` instead of available or configuring routing when the model isn't running on any
+  // cluster of its placement; `maas_message` explains why. `MODEL_MAAS_STATE_UNSPECIFIED` while no cluster has
+  // reported.
   ModelMaasState maas = 11 [(buf.validate.field).enum.defined_only = true];
 
-  // The model on each ingress cluster, one entry per cluster in cluster-name
-  // order: the ones with a catalog ingress Application and the ones labelled
-  // ai-grid/enabled "true" and ai-grid/role ingress or combined. A combined
-  // cluster has an entry here and in `clusters`. Empty while no cluster has
-  // reported (reason SavedToGit). Output only.
+  // State of the model in MaaS on each ingress cluster, sorted by cluster name. A `combined` cluster appears both
+  // here and in `clusters`. Empty while no cluster has reported the model.
   repeated ModelIngressStatus ingress = 12;
 
-  // The model's rollout in one word, Git sync and deployment together, for
-  // a list's Status column (`clusters[].state` summed): SAVED_TO_GIT while no
-  // cluster has reported; READY when every placed cluster is READY;
-  // PARTIALLY_READY when some are and some aren't; else FAILED when one is
-  // failed; STOPPED when all are stopped (or every reporting one is);
-  // STARTING when one is starting; SYNCING when one hasn't applied Git's
-  // change yet; SYNCED when every one has but none reports a deployment yet.
-  // `phase` stays the MaaS-inclusive answer. Output only.
+  // Rollout state of the model, summarized over the clusters of its placement. Unlike `phase` it doesn't consider
+  // MaaS:
+  //
+  // - `MODEL_STATE_SAVED_TO_GIT` while no cluster has reported the model.
+  // - `MODEL_STATE_READY` when it is ready on all the clusters.
+  // - `MODEL_STATE_PARTIALLY_READY` when it is ready on some clusters but not all.
+  // - Otherwise `MODEL_STATE_FAILED` when it failed on any cluster, `MODEL_STATE_STOPPED` when it is stopped on all
+  //   of them, `MODEL_STATE_STARTING` when it is starting on any of them, `MODEL_STATE_SYNCING` while any of them
+  //   hasn't received the latest desired state, and `MODEL_STATE_SYNCED` when all of them have it but none reports
+  //   the deployment yet.
   ModelState state = 13 [(buf.validate.field).enum.defined_only = true];
 
-  // Why `maas` is UNAVAILABLE, in full sentences for the provider admin, and
-  // empty whenever `maas` is anything else. It says that no placed cluster
-  // runs the model and where it failed, is starting, hasn't reported yet or is
-  // stopped ("The model isn't running on any cluster it's placed on. It's
-  // starting on site-a."), with a check to make only where it failed; or that
-  // its deployment serves a name other than its id, with both names and the
-  // fix (any update); or both. MaaS's own messages stay in each `ingress`
-  // entry, and `message` stays the phase summary. Output only.
+  // Explanation of why `maas` is `MODEL_MAAS_STATE_UNAVAILABLE`, for example "The model isn't running on any cluster
+  // it's placed on. It's starting on site-a.". Empty for other values of `maas`.
   string maas_message = 14;
 }
 
-// What one placed cluster reports about the model's LLMInferenceService.
+// Deployment state of a model.
 enum ModelDeploymentState {
-  // No report: the LLMInferenceService isn't on the cluster yet, or the
-  // cluster doesn't list it. ModelClusterStatus.sync says whether Argo CD
-  // has applied it.
+  // The cluster hasn't reported the deployment yet.
   MODEL_DEPLOYMENT_STATE_UNSPECIFIED = 0;
-  // On the cluster but not serving yet: progressing, or KServe reports a
-  // step that is still under way, such as a Deployment below its minimum
-  // availability. That step has no deadline: a pod that keeps crashing,
-  // can't pull its image or finds no GPU leaves the same message, so it also
-  // shows here, with KServe's message, until it is fixed.
+
+  // The deployment exists but isn't serving yet. This includes deployments that can't make progress, for example
+  // because a pod keeps crashing, can't pull its image or finds no GPU; the cluster message explains the problem.
   MODEL_DEPLOYMENT_STATE_STARTING = 1;
-  // Ready=True: serving. While ModelClusterStatus.sync isn't SYNCED, this
-  // is the previous revision.
+
+  // The deployment is serving. While the cluster hasn't applied the latest desired state this is the previous
+  // revision.
   MODEL_DEPLOYMENT_STATE_RUNNING = 2;
-  // KServe reports it not ready for another reason.
+
+  // The deployment failed.
   MODEL_DEPLOYMENT_STATE_FAILED = 3;
-  // KServe reports it stopped ("Service is stopped"): the
-  // LLMInferenceService carries the serving.kserve.io/stop annotation, so
-  // it runs no pods.
+
+  // The deployment is stopped and runs no pods.
   MODEL_DEPLOYMENT_STATE_STOPPED = 4;
 }
 
-// A model's rollout, Git sync and deployment together (ModelStatus.state,
-// ModelClusterStatus.state).
+// Rollout state of a model.
 enum ModelState {
   // No report.
   MODEL_STATE_UNSPECIFIED = 0;
-  // Committed to Git; no cluster has reported it yet.
+
+  // The desired state is saved; no cluster has reported the model yet.
   MODEL_STATE_SAVED_TO_GIT = 1;
-  // Argo CD hasn't applied Git's change yet, or is retrying it: the model
-  // isn't on the cluster yet, or it is stopped there and out of sync (a
-  // start on its way). A running cluster out of sync stays READY: its
-  // previous revision serves, and an edit in flight can't be told from
-  // lasting drift, so a stop shows READY until Argo CD applies it.
+
+  // The cluster hasn't applied the latest desired state yet, or is retrying. A model that is running stays
+  // `MODEL_STATE_READY` meanwhile, because its previous revision keeps serving.
   MODEL_STATE_SYNCING = 2;
-  // Applied; KServe hasn't reported the deployment yet.
+
+  // The cluster applied the latest desired state, but hasn't reported the deployment yet.
   MODEL_STATE_SYNCED = 3;
-  // On the cluster, not serving yet (ModelDeploymentState STARTING).
+
+  // The deployment isn't serving yet.
   MODEL_STATE_STARTING = 4;
-  // Serving.
+
+  // The deployment is serving.
   MODEL_STATE_READY = 5;
-  // Serving on some placed clusters, not all. Model only.
+
+  // The model is serving on some clusters of its placement, but not all. Only used in `ModelStatus.state`.
   MODEL_STATE_PARTIALLY_READY = 6;
-  // KServe reports it failed, or Argo CD couldn't sync it.
+
+  // The deployment failed, or the cluster couldn't apply the desired state.
   MODEL_STATE_FAILED = 7;
-  // Stopped (serving.kserve.io/stop). KServe reports no stopping step: one
-  // reconcile marks the service stopped and deletes its workloads, so there
-  // is no STOPPING.
+
+  // The deployment is stopped.
   MODEL_STATE_STOPPED = 8;
 }
 
-// Whether Argo CD has applied what Git holds for the model on one cluster.
+// Whether a cluster has applied the latest desired state of a model.
 enum ModelSyncState {
-  // No report: the cluster has no Application in the catalog's models
-  // ApplicationSet, or the backend can't read the Applications.
+  // The cluster hasn't reported.
   MODEL_SYNC_STATE_UNSPECIFIED = 0;
-  // The live LLMInferenceService matches Git.
+
+  // The cluster applied the latest desired state.
   MODEL_SYNC_STATE_SYNCED = 1;
-  // Not applied yet: the cluster's Application doesn't list it yet, it is
-  // OutOfSync or Missing, or Argo CD is retrying its sync (sync_message
-  // says why).
+
+  // The cluster hasn't applied the latest desired state yet, or is retrying; `sync_message` explains why.
   MODEL_SYNC_STATE_OUT_OF_SYNC = 2;
-  // Argo CD's sync to the revision it wants failed and it stopped retrying
-  // (sync_message says why).
+
+  // The cluster failed to apply the latest desired state and stopped retrying; `sync_message` explains why.
   MODEL_SYNC_STATE_FAILED = 3;
 }
 
-// What one ingress cluster reports about the model's MaaSModelRef and
-// ExternalModel.
+// State of a model in MaaS.
 enum ModelMaasState {
-  // No report: the cluster doesn't list both of them yet.
+  // The cluster hasn't reported.
   MODEL_MAAS_STATE_UNSPECIFIED = 0;
-  // MaaS is still setting up the route: Argo CD hasn't synced them or they
-  // are progressing, or the MaaSModelRef says "Governed but backend is not
-  // ready", "Waiting for tenant resolution: ..." or "Waiting for HTTPRoute
-  // to be created". For an ExternalModel, MaaS's "backend" is its HTTPRoute
-  // accepted by the gateway, not the model's pods.
+
+  // MaaS is still configuring the route to the model.
   MODEL_MAAS_STATE_CONFIGURING_ROUTING = 1;
-  // Published and governed: MaaSModelRef Ready ("Governed and
-  // runtime-healthy"), so tenants with a subscription can call it.
+
+  // The model is published, and clients with a subscription can use it.
   MODEL_MAAS_STATE_AVAILABLE = 2;
-  // Routed, but no active MaaSSubscription and MaaSAuthPolicy pair covers
-  // it, so no tenant can call it yet ("Awaiting governance pairing").
+
+  // The model is routed, but no subscription covers it yet, so no client can use it.
   MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION = 3;
-  // MaaS or the AI gateway reports it failed, or Argo CD couldn't sync it.
+
+  // MaaS failed to publish the model.
   MODEL_MAAS_STATE_FAILED = 4;
-  // No subscription covers it and its route isn't ready either ("Awaiting
-  // governance pairing and backend readiness").
+
+  // No subscription covers the model and its route isn't ready either.
   MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND = 5;
-  // No placed cluster serves it, while MaaS publishes it or is still
-  // routing it: MaaS checks only the route, so it can't see the model's pods
-  // are down. Summary only (ModelStatus.maas), from the placed clusters'
-  // live deployment states. Also when its deployment serves a name other
-  // than the id MaaS lists it under. ModelStatus.maas_message says why.
+
+  // MaaS publishes or routes the model, but the model isn't running on any cluster of its placement. Only used in
+  // `ModelStatus.maas`; `ModelStatus.maas_message` explains why.
   MODEL_MAAS_STATE_UNAVAILABLE = 6;
 }
 
-// Where a cluster's View link goes (ModelClusterStatus.view_url).
+// Kind of page opened by the view link of a cluster.
 enum ModelViewTarget {
-  // No link: no https console URL claim, and no annotation on an ingress or
-  // combined cluster.
+  // There is no view link.
   MODEL_VIEW_TARGET_UNSPECIFIED = 0;
-  // OpenShift AI's model deployments for the models namespace, at
-  // https://rh-ai.<apps domain>/ai-hub/models/deployments/internal/<namespace>,
-  // on clusters with role ingress or combined (the reference removes the
-  // dashboard on inference clusters).
+
+  // The model deployments page of the OpenShift AI dashboard.
   MODEL_VIEW_TARGET_OPENSHIFT_AI = 1;
-  // The LLMInferenceService in the OpenShift console: on clusters without
-  // the OpenShift AI dashboard, and on an ingress or combined cluster whose
-  // console host isn't console-openshift-console.<apps domain> and that has
-  // no ai-grid/openshift-ai-url annotation.
+
+  // The model deployment in the OpenShift console, for clusters without the OpenShift AI dashboard.
   MODEL_VIEW_TARGET_OPENSHIFT_CONSOLE = 2;
 }
 
-// The model in MaaS on one ingress cluster. Output only.
+// State of a model in MaaS on one ingress cluster.
 message ModelIngressStatus {
-  // ManagedCluster name.
+  // Name of the cluster.
   string cluster = 1 [(buf.validate.field).string = {
     min_len: 1
     max_len: 63
     pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
   }];
 
-  // What the cluster reports.
+  // State reported by the cluster.
   ModelMaasState state = 2 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [6]
   }];
 
-  // MaaS's or Argo CD's message, for example "Awaiting governance pairing".
+  // Message reported by the cluster, for example "Awaiting governance pairing".
   string message = 3;
 }
 
-// Derived model phase.
+// Overall phase of a model, including its publication in MaaS.
 //
-// In git mode, while no cluster has reported the model, the phase is
-// UNSPECIFIED with reason SavedToGit. Once one has, the phase is, in this
-// order of precedence:
+// While no cluster has reported the model the phase is `MODEL_PHASE_UNSPECIFIED`. Once a cluster has, the phase is,
+// in this order of precedence:
 //
-//   - READY (reason Ready): every ingress cluster reports the model's
-//     MaaSModelRef and ExternalModel ready, and every placed cluster is
-//     READY in `clusters`.
-//   - PARTIALLY_AVAILABLE (reason PartiallyAvailable): every ingress cluster
-//     reports them ready, at least one placed cluster is READY and at least
-//     one is not.
-//   - FAILED (reason Failed): a cluster reports one of the model's objects
-//     failed: Argo CD health Degraded, or its sync failed. An
-//     LLMInferenceService KServe reports stopped is Degraded but not failed.
-//   - PENDING (reason Stopped): every placed cluster reports it stopped
-//     (`deployment` STOPPED) and has applied Git's change (`sync` SYNCED).
-//   - PENDING (reason NotReady): otherwise, including while an ingress
-//     cluster reports the MaaSModelRef not ready or hasn't reported it.
+// - `MODEL_PHASE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its placement.
+// - `MODEL_PHASE_PARTIALLY_AVAILABLE`: every ingress cluster publishes the model and it is ready on some clusters of
+//   its placement but not all.
+// - `MODEL_PHASE_FAILED`: the model, or its publication, failed on a cluster.
+// - `MODEL_PHASE_PENDING`: otherwise, including when the model is stopped and while an ingress cluster hasn't
+//   published it yet.
 //
-// A MaaSModelRef that waits only for a subscription (MaaS
-// GovernanceAttached False, RuntimeReady True) counts as ready here: the
-// model runs and is published, so it isn't PENDING. `maas` says
-// AWAITING_SUBSCRIPTION, and `state` and `maas` keep the two sides apart for
-// a list that shows both, such as "Ready" and "Awaiting subscription". KServe's and
-// MaaS's Ready=False messages for steps still under way, such as a
-// Deployment below its minimum availability, are pending, not failed.
-//
-// The ingress clusters are those with a catalog ingress Application and those
-// labelled ai-grid/enabled "true" and ai-grid/role ingress or combined; each
-// must report. READY and PARTIALLY_AVAILABLE need at least one: with none,
-// nothing shows the model published, so it is PENDING, and the message ends
-// "no ingress cluster has reported the MaaSModelRef".
-//
-// The order is the one the console's Models page uses (READY, PARTIALLY_AVAILABLE, FAILED, then the
-// PENDING cases; proposal P13).
+// A model that only waits for a subscription counts as published: `maas` tells the difference. At least one ingress
+// cluster must publish the model for it to be ready or partially available.
 enum ModelPhase {
+  // No cluster has reported the model yet.
   MODEL_PHASE_UNSPECIFIED = 0;
+
+  // The model isn't ready yet, or is stopped.
   MODEL_PHASE_PENDING = 1;
+
+  // The model is ready on all the clusters of its placement.
   MODEL_PHASE_READY = 2;
+
+  // The model failed.
   MODEL_PHASE_FAILED = 3;
-  // Serving on some of the clusters its placement names but not all (see
-  // above). Only a whole model has it; a cluster in ModelStatus.clusters is
-  // READY, FAILED or PENDING.
+
+  // The model is ready on some of the clusters of its placement, but not all. Only used in `ModelStatus.phase`.
   MODEL_PHASE_PARTIALLY_AVAILABLE = 4;
 }
 
-// The model on one placed cluster. In git mode it comes from the health the
-// hub's catalog Argo CD Applications record for the cluster's
-// LLMInferenceService and, on a combined cluster, which is also an ingress
-// cluster, for its MaaSModelRef and ExternalModel. Output only.
+// State of a model on one cluster of its placement.
 message ModelClusterStatus {
   option (buf.validate.message).cel = {
     id: "model_cluster_status.view_link_paired"
@@ -555,16 +474,15 @@ message ModelClusterStatus {
     expression: "(this.view_url == '') == (this.view_target == 0)"
   };
 
-  // ManagedCluster name, one of placement.selected_clusters.
+  // Name of the cluster.
   string cluster = 1 [(buf.validate.field).string = {
     min_len: 1
     max_len: 63
     pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
   }];
 
-  // READY when every report from the cluster says ready; FAILED when one
-  // says failed; PENDING when one says not ready or one is missing.
-  // PARTIALLY_AVAILABLE is only a whole model's phase.
+  // Phase of the model on this cluster: `MODEL_PHASE_READY` when everything the cluster reports is ready,
+  // `MODEL_PHASE_FAILED` when something failed, and `MODEL_PHASE_PENDING` otherwise.
   ModelPhase phase = 2 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [
@@ -573,51 +491,34 @@ message ModelClusterStatus {
     ]
   }];
 
-  // Ready, Failed, NotReady (a report says not ready), Stopped (the
-  // LLMInferenceService is stopped, `deployment` STOPPED) or NoReport (the
-  // cluster hasn't reported the object yet).
+  // Reason of the phase, in CamelCase: `Ready`, `Failed`, `NotReady`, `Stopped`, or `NoReport` when the cluster
+  // hasn't reported the model yet.
   string reason = 3 [(buf.validate.field).string.min_len = 1];
 
-  // What the cluster reported, for example "LLMInferenceService not ready"
-  // or "LLMInferenceService ready; no MaaSModelRef report; no ExternalModel
-  // report".
+  // Human readable description of what the cluster reported.
   string message = 4;
 
-  // What the cluster reports about the model's LLMInferenceService.
+  // Deployment state of the model on this cluster.
   ModelDeploymentState deployment = 5 [(buf.validate.field).enum.defined_only = true];
 
-  // KServe's message about the deployment, for example "Deployment does
-  // not have minimum availability.". Empty when it is running or hasn't
-  // reported.
+  // Message about the deployment, for example "Deployment does not have minimum availability.". Empty when it is
+  // running or hasn't reported.
   string deployment_message = 6;
 
-  // Whether Argo CD has applied the model's LLMInferenceService on the
-  // cluster as Git has it.
+  // Whether the cluster has applied the latest desired state of the model.
   ModelSyncState sync = 7 [(buf.validate.field).enum.defined_only = true];
 
-  // Argo CD's sync operation message while the sync failed or is being
-  // retried, for example an AppProject refusing the kind.
+  // Message about applying the desired state, while it failed or is being retried.
   string sync_message = 8;
 
-  // Git sync and deployment on this cluster in one word: the deployment's
-  // state (READY, STARTING, FAILED, STOPPED) once the
-  // LLMInferenceService is on the cluster; FAILED when its sync failed;
-  // SYNCING while Argo CD hasn't applied it; SYNCED when it has but KServe
-  // hasn't reported yet; UNSPECIFIED with no report.
+  // Rollout state of the model on this cluster.
   ModelState state = 9 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [6]
   }];
 
-  // Where to see the model on this cluster: OpenShift AI's model
-  // deployments page, or the LLMInferenceService in the OpenShift console
-  // (view_target). Built from the ManagedCluster's
-  // consoleurl.cluster.open-cluster-management.io claim, the apps domain
-  // after "console-openshift-console.", or from the cluster's
-  // ai-grid/openshift-ai-url annotation when the dashboard's host differs.
-  // Only an https URL with a host and no user info is used from the claim
-  // or the annotation. Empty when there is neither (view_target
-  // UNSPECIFIED).
+  // Link to the model on this cluster, in the OpenShift AI dashboard or the OpenShift console. Empty when the
+  // cluster doesn't advertise a console URL.
   string view_url = 10 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE
     string: {
@@ -626,47 +527,18 @@ message ModelClusterStatus {
     }
   }];
 
-  // Whether view_url opens OpenShift AI or the OpenShift console.
+  // Kind of page opened by `view_url`.
   ModelViewTarget view_target = 11 [(buf.validate.field).enum.defined_only = true];
 }
 
-// Placement observed state.
+// Clusters selected by the placement of a model.
 message ModelPlacementStatus {
-  // Number of clusters selected.
+  reserved 3, 4;
+  reserved "conditions", "locations";
+
+  // Number of selected clusters.
   int32 number_of_selected_clusters = 1;
-  // Selected cluster names (ManagedCluster names): the values of the
-  // placement's `name In [...]`, as ListPlacementClusters answers them.
+
+  // Names of the selected clusters.
   repeated string selected_clusters = 2;
-  // Placement conditions when present.
-  repeated Condition conditions = 3;
-  // Deprecated: always empty. It held the `location` labels of the selected
-  // clusters, which no client reads; use selected_clusters, the cluster names,
-  // and Clusters/List for where each cluster is. It is removed once its
-  // clients have moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
-  // Output only.
-  repeated string locations = 4 [deprecated = true];
-}
-
-// ManifestWorkReplicaSet observed state.
-message ModelRolloutStatus {
-  // True when PlacementRolledOut is True.
-  bool rolled_out = 1;
-  // True when ManifestworkApplied is True.
-  bool applied = 2;
-  // Reason from the deciding condition.
-  string reason = 3;
-  // Per-cluster work summaries when available. Never set in git mode; see
-  // ModelStatus.clusters.
-  repeated ModelWorkStatus works = 4;
-  // MWRS conditions.
-  repeated Condition conditions = 5;
-}
-
-// One generated ManifestWork summary.
-message ModelWorkStatus {
-  string cluster = 1;
-  string applied = 2;
-  string available = 3;
-  string progressing = 4;
-  string degraded = 5;
 }

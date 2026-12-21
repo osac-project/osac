@@ -30,7 +30,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -142,9 +141,9 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 }
 
 func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListRequest) (*publicv1.ModelsListResponse, error) {
-	order := strings.TrimSpace(request.GetOrder())
-	if order != "" && order != "id" && order != "-id" && order != "metadata.name" && order != "-metadata.name" {
-		return nil, status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, metadata.name, -metadata.name", order)
+	descending, err := parseModelListOrder(request.GetOrder())
+	if err != nil {
+		return nil, err
 	}
 	if request.GetOffset() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "offset must be non-negative")
@@ -178,7 +177,7 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 		}
 		return 0
 	})
-	if strings.HasPrefix(order, "-") {
+	if descending {
 		slices.Reverse(items)
 	}
 	total := len(items)
@@ -199,6 +198,35 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 	return publicv1.ModelsListResponse_builder{
 		Size: size, Total: totalCount, Items: items,
 	}.Build(), nil
+}
+
+// parseModelListOrder parses the order of a Model list: `id` or
+// `metadata.name`, optionally followed by `asc` or `desc`. Both keys sort the
+// same way, because the id equals the name. The `-id` and `-metadata.name`
+// forms are also accepted for descending order.
+func parseModelListOrder(order string) (descending bool, err error) {
+	fields := strings.Fields(order)
+	if len(fields) == 0 {
+		return false, nil
+	}
+	key := fields[0]
+	if len(fields) == 1 && strings.HasPrefix(key, "-") {
+		key, descending = strings.TrimPrefix(key, "-"), true
+	} else if len(fields) == 2 {
+		switch strings.ToLower(fields[1]) {
+		case "asc":
+		case "desc":
+			descending = true
+		default:
+			key = ""
+		}
+	} else if len(fields) > 2 {
+		key = ""
+	}
+	if key != "id" && key != "metadata.name" {
+		return false, status.Errorf(codes.InvalidArgument, "order %q is not supported; use id or metadata.name, optionally followed by asc or desc", order)
+	}
+	return descending, nil
 }
 
 func (s *ModelsServer) Get(ctx context.Context, request *publicv1.ModelsGetRequest) (*publicv1.ModelsGetResponse, error) {
@@ -235,11 +263,9 @@ func markModelCatalogStatusUnavailable(model *publicv1.Model) {
 	} else {
 		statusValue = proto.Clone(statusValue).(*publicv1.ModelStatus)
 	}
-	statusValue.SetConditions(nil)
 	statusValue.SetPhase(publicv1.ModelPhase_MODEL_PHASE_PENDING)
 	statusValue.SetReason("StatusUnavailable")
 	statusValue.SetMessage("Catalog Application observations are unavailable or stale; deployment status is not current.")
-	statusValue.SetObservedGeneration(0)
 	statusValue.SetClusters(nil)
 	statusValue.SetDeployment(publicv1.ModelDeploymentState_MODEL_DEPLOYMENT_STATE_UNSPECIFIED)
 	statusValue.SetMaas(publicv1.ModelMaasState_MODEL_MAAS_STATE_UNSPECIFIED)
@@ -345,11 +371,15 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 }
 
 func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDeleteRequest) (*publicv1.ModelsDeleteResponse, error) {
-	_, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.ModelsDeleteRequest{Id: request.GetId(), ResourceVersion: request.GetResourceVersion()})
+	privateResponse, err := s.delegate.Delete(withPublicAPIView(ctx), privatev1.ModelsDeleteRequest_builder{Id: request.GetId()}.Build())
 	if err != nil {
 		return nil, err
 	}
-	return publicv1.ModelsDeleteResponse_builder{}.Build(), nil
+	publicObject := &publicv1.Model{}
+	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
+	}
+	return publicv1.ModelsDeleteResponse_builder{Object: publicObject}.Build(), nil
 }
 
 func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.ModelsListPlacementClustersRequest) (*publicv1.ModelsListPlacementClustersResponse, error) {
@@ -358,14 +388,6 @@ func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.Mo
 		return nil, err
 	}
 	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: names}.Build(), nil
-}
-
-func (s *ModelsServer) ListLocations(ctx context.Context, _ *publicv1.ModelsListLocationsRequest) (*publicv1.ModelsListLocationsResponse, error) {
-	names, err := s.listEligibleClusterNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return publicv1.ModelsListLocationsResponse_builder{Locations: names}.Build(), nil
 }
 
 func (s *ModelsServer) listEligibleClusterNames(ctx context.Context) ([]string, error) {
@@ -419,9 +441,6 @@ func validateOSACModel(model *publicv1.Model) error {
 	if !allowedURI {
 		return status.Errorf(codes.InvalidArgument, "spec.model.uri %q must use hf://, oci://, s3://, pvc://, http://, or https://", uri)
 	}
-	if name := modelSourceName(source); name != "" && name != model.GetId() {
-		return status.Error(codes.InvalidArgument, "spec.model.name must be empty or match id")
-	}
 	if err := validateModelReplicaStrategy(spec); err != nil {
 		return err
 	}
@@ -438,51 +457,36 @@ func validateOSACModel(model *publicv1.Model) error {
 		return err
 	}
 	if !defaultOSACModelRollout(spec.GetRollout()) {
-		return status.Error(codes.InvalidArgument, "spec.rollout supports only strategy All in git mode")
+		return status.Error(codes.InvalidArgument, "spec.rollout supports only strategy MODEL_ROLLOUT_STRATEGY_ALL")
 	}
 	return nil
-}
-
-// modelSourceName reads the deprecated compatibility field through reflection.
-// Existing Model records may still return the field, and Update validation must
-// continue accepting the value returned for a stored legacy Model.
-func modelSourceName(source *publicv1.ModelSource) string {
-	if source == nil {
-		return ""
-	}
-	message := source.ProtoReflect()
-	field := message.Descriptor().Fields().ByName(protoreflect.Name("name"))
-	if field == nil {
-		return ""
-	}
-	return message.Get(field).String()
 }
 
 func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
 	placement := spec.GetPlacement()
 	if placement == nil {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster in git mode")
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
 	}
 	if len(placement.GetClusterSets()) > 0 || placement.NumberOfClusters != nil {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement supports only the cluster name label in git mode")
+		return nil, status.Error(codes.InvalidArgument, "spec.placement supports only the cluster name label")
 	}
 	selector := placement.GetLabelSelector()
 	if selector == nil || len(selector.GetMatchLabels())+len(selector.GetMatchExpressions()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster in git mode")
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
 	}
 	if len(selector.GetMatchLabels())+len(selector.GetMatchExpressions()) > 1 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must use one \"name\" requirement in git mode")
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must use one \"name\" requirement")
 	}
 	var clusters []string
 	for key, value := range selector.GetMatchLabels() {
 		if key != "name" {
-			return nil, status.Errorf(codes.InvalidArgument, "spec.placement label %q is not supported in git mode; use %q", key, "name")
+			return nil, status.Errorf(codes.InvalidArgument, "spec.placement label %q is not supported; use %q", key, "name")
 		}
 		clusters = append(clusters, value)
 	}
 	for _, requirement := range selector.GetMatchExpressions() {
-		if requirement.GetKey() != "name" || requirement.GetOperator() != "In" {
-			return nil, status.Error(codes.InvalidArgument, "spec.placement supports only \"name\" In [...] in git mode")
+		if requirement.GetKey() != "name" || requirement.GetOperator() != publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN {
+			return nil, status.Error(codes.InvalidArgument, "spec.placement supports only \"name\" In [...]")
 		}
 		clusters = append(clusters, requirement.GetValues()...)
 	}
@@ -494,7 +498,7 @@ func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
 	slices.Sort(clusters)
 	clusters = slices.Compact(clusters)
 	if len(clusters) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must resolve to at least one cluster in git mode")
+		return nil, status.Error(codes.InvalidArgument, "spec.placement must resolve to at least one cluster")
 	}
 	return clusters, nil
 }
@@ -625,12 +629,8 @@ func defaultOSACModelRollout(rollout *publicv1.ModelRollout) bool {
 	if rollout == nil {
 		return true
 	}
-	if rollout.GetStrategy() != publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_UNSPECIFIED &&
-		rollout.GetStrategy() != publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_ALL {
-		return false
-	}
-	return rollout.GetMaxConcurrency() == "" && rollout.GetMaxFailures() == "" &&
-		rollout.GetProgressDeadline() == "" && rollout.GetMinSuccessTime() == ""
+	return rollout.GetStrategy() == publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_UNSPECIFIED ||
+		rollout.GetStrategy() == publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_ALL
 }
 
 func normalizeModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, error) {
@@ -900,8 +900,11 @@ type backendModelSpec struct {
 	Rollout   *backendModelRollout  `json:"rollout,omitempty"`
 }
 type backendModelSource struct {
-	URI  string `json:"uri"`
-	Name string `json:"name,omitempty"`
+	URI string `json:"uri"`
+	// Name is the name the catalog serves the model as. It is the id, except
+	// for catalog entries that already serve another name, which updates keep.
+	// It isn't part of the API.
+	Name string `json:"-"`
 }
 type backendModelContainer struct {
 	Image    string            `json:"image,omitempty"`
@@ -942,61 +945,33 @@ type backendModelLabelSelector struct {
 	MatchLabels      map[string]string                 `json:"matchLabels,omitempty"`
 	MatchExpressions []backendModelSelectorRequirement `json:"matchExpressions,omitempty"`
 }
+
+// backendModelOperatorIn is the JSON name of the `In` label selector operator.
+const backendModelOperatorIn = "MODEL_LABEL_SELECTOR_OPERATOR_IN"
+
 type backendModelSelectorRequirement struct {
 	Key      string   `json:"key"`
 	Operator string   `json:"operator"`
 	Values   []string `json:"values,omitempty"`
 }
 type backendModelRollout struct {
-	Strategy         string `json:"strategy,omitempty"`
-	MaxConcurrency   string `json:"maxConcurrency,omitempty"`
-	MaxFailures      string `json:"maxFailures,omitempty"`
-	ProgressDeadline string `json:"progressDeadline,omitempty"`
-	MinSuccessTime   string `json:"minSuccessTime,omitempty"`
+	Strategy string `json:"strategy,omitempty"`
 }
 type backendModelStatus struct {
-	URL                string                  `json:"url,omitempty"`
-	Conditions         []backendCondition      `json:"conditions,omitempty"`
-	Phase              string                  `json:"phase,omitempty"`
-	Reason             string                  `json:"reason,omitempty"`
-	Message            string                  `json:"message,omitempty"`
-	Placement          *backendPlacementStatus `json:"placement,omitempty"`
-	Rollout            *backendRolloutStatus   `json:"rollout,omitempty"`
-	ObservedGeneration int64                   `json:"observedGeneration,omitempty"`
-	Clusters           []backendModelCluster   `json:"clusters,omitempty"`
-	Deployment         string                  `json:"deployment,omitempty"`
-	Maas               string                  `json:"maas,omitempty"`
-	Ingress            []backendModelIngress   `json:"ingress,omitempty"`
-	State              string                  `json:"state,omitempty"`
-	MaasMessage        string                  `json:"maasMessage,omitempty"`
-}
-type backendCondition struct {
-	Type               string     `json:"type,omitempty"`
-	Status             string     `json:"status,omitempty"`
-	LastTransitionTime *time.Time `json:"lastTransitionTime,omitempty"`
-	Reason             string     `json:"reason,omitempty"`
-	Message            string     `json:"message,omitempty"`
-	ObservedGeneration int64      `json:"observedGeneration,omitempty"`
+	Phase       string                  `json:"phase,omitempty"`
+	Reason      string                  `json:"reason,omitempty"`
+	Message     string                  `json:"message,omitempty"`
+	Placement   *backendPlacementStatus `json:"placement,omitempty"`
+	Clusters    []backendModelCluster   `json:"clusters,omitempty"`
+	Deployment  string                  `json:"deployment,omitempty"`
+	Maas        string                  `json:"maas,omitempty"`
+	Ingress     []backendModelIngress   `json:"ingress,omitempty"`
+	State       string                  `json:"state,omitempty"`
+	MaasMessage string                  `json:"maasMessage,omitempty"`
 }
 type backendPlacementStatus struct {
-	NumberOfSelectedClusters int32              `json:"numberOfSelectedClusters,omitempty"`
-	SelectedClusters         []string           `json:"selectedClusters,omitempty"`
-	Conditions               []backendCondition `json:"conditions,omitempty"`
-	Locations                []string           `json:"locations,omitempty"`
-}
-type backendRolloutStatus struct {
-	RolledOut  bool                `json:"rolledOut,omitempty"`
-	Applied    bool                `json:"applied,omitempty"`
-	Reason     string              `json:"reason,omitempty"`
-	Works      []backendWorkStatus `json:"works,omitempty"`
-	Conditions []backendCondition  `json:"conditions,omitempty"`
-}
-type backendWorkStatus struct {
-	Cluster     string `json:"cluster,omitempty"`
-	Applied     string `json:"applied,omitempty"`
-	Available   string `json:"available,omitempty"`
-	Progressing string `json:"progressing,omitempty"`
-	Degraded    string `json:"degraded,omitempty"`
+	NumberOfSelectedClusters int32    `json:"numberOfSelectedClusters,omitempty"`
+	SelectedClusters         []string `json:"selectedClusters,omitempty"`
 }
 type backendModelCluster struct {
 	Cluster           string `json:"cluster"`
@@ -1037,9 +1012,7 @@ func backendModelForUpdate(model *publicv1.Model, current backendModel) (backend
 		return backendModel{}, err
 	}
 	result.Metadata.Version = current.Metadata.Version
-	if result.Spec.Model.Name == "" {
-		result.Spec.Model.Name = current.Spec.Model.Name
-	}
+	result.Spec.Model.Name = current.Spec.Model.Name
 	if result.Spec.Router == nil && current.Spec.Router != nil {
 		router := *current.Spec.Router
 		router.GatewayRefs = slices.Clone(current.Spec.Router.GatewayRefs)
@@ -1069,7 +1042,7 @@ func backendModelSelectedClusters(model backendModel) []string {
 			clusters = append(clusters, name)
 		}
 		for _, expression := range model.Spec.Placement.LabelSelector.MatchExpressions {
-			if expression.Key == "name" && expression.Operator == "In" {
+			if expression.Key == "name" && expression.Operator == backendModelOperatorIn {
 				clusters = append(clusters, expression.Values...)
 			}
 		}

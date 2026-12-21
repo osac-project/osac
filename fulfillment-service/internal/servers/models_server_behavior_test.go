@@ -30,10 +30,10 @@ func TestValidateOSACModel(t *testing.T) {
 		{name: "unsupported placement label", mutate: func(m *publicv1.Model) {
 			m.GetSpec().GetPlacement().GetLabelSelector().SetMatchExpressions(nil)
 			m.GetSpec().GetPlacement().GetLabelSelector().SetMatchLabels(map[string]string{"region": "west"})
-		}, want: "is not supported in git mode"},
+		}, want: "is not supported"},
 		{name: "unsupported rollout", mutate: func(m *publicv1.Model) {
-			m.GetSpec().SetRollout(publicv1.ModelRollout_builder{Strategy: publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_PROGRESSIVE}.Build())
-		}, want: "supports only strategy All"},
+			m.GetSpec().SetRollout(publicv1.ModelRollout_builder{Strategy: publicv1.ModelRolloutStrategy(2)}.Build())
+		}, want: "supports only strategy MODEL_ROLLOUT_STRATEGY_ALL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -55,7 +55,7 @@ func validOSACModelForTest() *publicv1.Model {
 			Replicas: proto.Int32(2),
 			Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
 				MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-					Key: "name", Operator: "In", Values: []string{"site-a"},
+					Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
 				}.Build()},
 			}.Build()}.Build(),
 		}.Build(),
@@ -203,6 +203,41 @@ func TestApplyModelUpdateClearsScalingAndSetsReplicasInEitherMaskOrder(t *testin
 			}
 			if !dst.GetSpec().HasReplicas() || dst.GetSpec().GetReplicas() != 3 || dst.GetSpec().GetScaling() != nil {
 				t.Errorf("updated spec = %v, want replicas=3 and scaling cleared", dst.GetSpec())
+			}
+		})
+	}
+}
+
+func TestParseModelListOrder(t *testing.T) {
+	tests := []struct {
+		order          string
+		wantDescending bool
+		wantErr        bool
+	}{
+		{order: ""},
+		{order: "id"},
+		{order: "id asc"},
+		{order: "metadata.name ASC"},
+		{order: "id desc", wantDescending: true},
+		{order: "  metadata.name   desc ", wantDescending: true},
+		{order: "-id", wantDescending: true},
+		{order: "-metadata.name", wantDescending: true},
+		{order: "spec.runtime", wantErr: true},
+		{order: "id sideways", wantErr: true},
+		{order: "-id desc", wantErr: true},
+		{order: "id desc extra", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.order, func(t *testing.T) {
+			descending, err := parseModelListOrder(tt.order)
+			if tt.wantErr {
+				if status.Code(err) != codes.InvalidArgument {
+					t.Fatalf("parseModelListOrder(%q) error = %v, want InvalidArgument", tt.order, err)
+				}
+				return
+			}
+			if err != nil || descending != tt.wantDescending {
+				t.Fatalf("parseModelListOrder(%q) = %t, %v, want %t", tt.order, descending, err, tt.wantDescending)
 			}
 		})
 	}

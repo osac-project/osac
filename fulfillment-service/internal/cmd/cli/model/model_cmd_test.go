@@ -43,7 +43,7 @@ func TestRenderList(t *testing.T) {
 			BaseRefs: []string{"vllm-cuda"},
 			Placement: publicv1.ModelPlacement_builder{
 				LabelSelector: publicv1.ModelLabelSelector_builder{MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
-					publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: "In", Values: []string{"site-a", "site-b"}}.Build(),
+					publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a", "site-b"}}.Build(),
 				}}.Build(),
 			}.Build(),
 		}.Build(),

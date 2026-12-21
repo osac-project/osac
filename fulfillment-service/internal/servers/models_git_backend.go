@@ -877,6 +877,9 @@ func mergeBackendModelUpdate(current, requested backendModel, paths []string) (b
 	if err != nil {
 		return backendModel{}, status.Errorf(codes.Internal, "convert merged model update: %v", err)
 	}
+	if !slices.Contains(paths, "spec.model") {
+		result.Spec.Model.Name = current.Spec.Model.Name
+	}
 	return result, nil
 }
 
@@ -1055,7 +1058,7 @@ func readGitBackendModel(head gitops.Snapshot, id string) (backendModel, error) 
 	model.Metadata.Version = version32
 	clusters := strings.Split(annotations[modelsGitClustersAnnotation], ",")
 	clusters = slices.DeleteFunc(clusters, func(cluster string) bool { return cluster == "" })
-	model.Spec.Placement = backendModelPlacement{LabelSelector: &backendModelLabelSelector{MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: "In", Values: clusters}}}}
+	model.Spec.Placement = backendModelPlacement{LabelSelector: &backendModelLabelSelector{MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: clusters}}}}
 	if modelSpec, ok := spec["model"].(map[string]any); ok {
 		model.Spec.Model = backendModelSource{URI: anyString(modelSpec["uri"]), Name: anyString(modelSpec["name"])}
 	}

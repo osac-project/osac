@@ -37,10 +37,10 @@ func TestCatalogApplicationReportsSyncAndHealth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			app := privatev1.CatalogApplicationObservation_builder{
 				Name: "models-site-a", ApplicationSet: DefaultCatalogModelsAppSet, Cluster: "site-a",
-				DesiredRevision: tt.wanted, OperationPhase: tt.phase, OperationRevision: tt.tried,
+				DesiredRevision: tt.wanted, OperationPhase: testCatalogOperationPhase(tt.phase), OperationRevision: tt.tried,
 				RetryCount: tt.retryCount,
 				Resources: []*privatev1.CatalogResourceObservation{privatev1.CatalogResourceObservation_builder{
-					Kind: tt.kind, Name: "model-a", SyncStatus: tt.synced, HealthStatus: tt.health, HealthMessage: tt.message,
+					Kind: tt.kind, Name: "model-a", SyncStatus: testCatalogSyncStatus(tt.synced), HealthStatus: testCatalogHealthStatus(tt.health), HealthMessage: tt.message,
 				}.Build()},
 			}.Build()
 			reader := NewCatalogStatusReader([]*privatev1.CatalogApplicationObservation{app}, CatalogApps{})
@@ -64,7 +64,7 @@ func TestCatalogStatusReaderDoesNotApplyOldApplicationRevisionToNewGitIntent(t *
 		Name: "models-site-a", ApplicationSet: DefaultCatalogModelsAppSet, Cluster: "site-a",
 		DesiredRevision: "revision-a",
 		Resources: []*privatev1.CatalogResourceObservation{privatev1.CatalogResourceObservation_builder{
-			Kind: kindLLMInferenceService, Name: "model-a", SyncStatus: "Synced", HealthStatus: "Healthy",
+			Kind: kindLLMInferenceService, Name: "model-a", SyncStatus: privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED, HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
 		}.Build()},
 	}.Build()
 	reports, err := NewCatalogStatusReader([]*privatev1.CatalogApplicationObservation{app}, CatalogApps{}).
@@ -83,7 +83,7 @@ func TestCatalogStatusReaderFiltersApplicationSetAndSharedResources(t *testing.T
 		privatev1.CatalogApplicationObservation_builder{
 			Name: "models-site-a", ApplicationSet: DefaultCatalogModelsAppSet, Cluster: "site-a",
 			Resources: []*privatev1.CatalogResourceObservation{privatev1.CatalogResourceObservation_builder{
-				Kind: kindLLMInferenceService, Name: "model-a", Namespace: "models", SyncStatus: "Synced", HealthStatus: "Healthy",
+				Kind: kindLLMInferenceService, Name: "model-a", Namespace: "models", SyncStatus: privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED, HealthStatus: privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY,
 			}.Build()},
 		}.Build(),
 		privatev1.CatalogApplicationObservation_builder{
@@ -107,5 +107,52 @@ func TestCatalogStatusReaderFiltersApplicationSetAndSharedResources(t *testing.T
 	}
 	if len(shared) != 1 || shared[0].Application != "other-app" || !shared[0].Pruning {
 		t.Fatalf("shared resources = %#v, want only the non-catalog pruning resource", shared)
+	}
+}
+
+// testCatalogOperationPhase converts the Argo CD phase names used by the
+// cases above into the reported enum.
+func testCatalogOperationPhase(value string) privatev1.CatalogOperationPhase {
+	for phase, name := range map[privatev1.CatalogOperationPhase]string{
+		privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_RUNNING: "Running",
+		privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_FAILED:  "Failed",
+		privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_ERROR:   "Error",
+	} {
+		if name == value {
+			return phase
+		}
+	}
+	return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_UNSPECIFIED
+}
+
+// testCatalogSyncStatus converts the Argo CD sync names used by the cases
+// above into the reported enum. Any other non-empty name is unknown.
+func testCatalogSyncStatus(value string) privatev1.CatalogSyncStatus {
+	switch value {
+	case "":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_UNSPECIFIED
+	case "Synced":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED
+	case "OutOfSync":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_OUT_OF_SYNC
+	default:
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_UNKNOWN
+	}
+}
+
+// testCatalogHealthStatus converts the Argo CD health names used by the
+// cases above into the reported enum.
+func testCatalogHealthStatus(value string) privatev1.CatalogHealthStatus {
+	switch value {
+	case "":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_UNSPECIFIED
+	case "Healthy":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY
+	case "Degraded":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_DEGRADED
+	case "Missing":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_MISSING
+	default:
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_UNKNOWN
 	}
 }

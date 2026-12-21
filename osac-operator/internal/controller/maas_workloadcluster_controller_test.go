@@ -4855,6 +4855,19 @@ func (c *maasTestWorkloadClustersClient) Update(_ context.Context, request *priv
 		return nil, c.updateErr
 	}
 	updated := proto.Clone(request.GetObject()).(*privatev1.WorkloadCluster)
+	if paths := request.GetUpdateMask().GetPaths(); len(paths) == 1 && paths[0] == "status.catalog_applications" {
+		// Like the server, a masked catalog report changes only that field.
+		current, found := c.registrations[updated.GetId()]
+		if !found {
+			return nil, grpcstatus.Error(codes.NotFound, "WorkloadCluster not found")
+		}
+		catalog := updated.GetStatus().GetCatalogApplications()
+		updated = proto.Clone(current).(*privatev1.WorkloadCluster)
+		if !updated.HasStatus() {
+			updated.SetStatus(&privatev1.WorkloadClusterStatus{})
+		}
+		updated.GetStatus().SetCatalogApplications(catalog)
+	}
 	c.registrations[updated.GetId()] = updated
 	return privatev1.WorkloadClustersUpdateResponse_builder{Object: proto.Clone(updated).(*privatev1.WorkloadCluster)}.Build(), nil
 }

@@ -358,8 +358,10 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}.Build())
 		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
 
-		_, err = server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
+		deleted, err := server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(deleted.GetObject().GetId()).To(gomega.Equal(created.GetObject().GetId()))
+		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
 		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
@@ -386,8 +388,10 @@ var _ = ginkgo.Describe("Private models server", func() {
 		_, err = server.Signal(ctx, privatev1.ModelsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
-		_, err = server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
+		deleted, err := server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(deleted.GetObject().GetId()).To(gomega.Equal(created.GetObject().GetId()))
+		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
 		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
@@ -413,7 +417,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 					Replicas: proto.Int32(1),
 					Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
 						MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-							Key: "name", Operator: "In", Values: []string{"site-a"},
+							Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
 						}.Build()},
 					}.Build()}.Build(),
 				}.Build(),
@@ -436,6 +440,15 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(filtered.GetTotal()).To(gomega.Equal(int32(1)))
 		gomega.Expect(filtered.GetItems()).To(gomega.HaveLen(1))
+
+		deleted, err := publicServer.Delete(ctx, publicv1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(deleted.GetObject().GetId()).To(gomega.Equal("granite-3b"))
+		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+		requirements := deleted.GetObject().GetSpec().GetPlacement().GetLabelSelector().GetMatchExpressions()
+		gomega.Expect(requirements).To(gomega.HaveLen(1))
+		gomega.Expect(requirements[0].GetOperator()).To(gomega.Equal(
+			publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN))
 	})
 })
 

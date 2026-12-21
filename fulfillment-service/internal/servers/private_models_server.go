@@ -113,9 +113,9 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	if request.HasLimit() && request.GetLimit() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "limit must be non-negative")
 	}
-	order := strings.TrimSpace(request.GetOrder())
-	if order != "" && order != "id" && order != "-id" && order != "metadata.name" && order != "-metadata.name" {
-		return nil, status.Errorf(codes.InvalidArgument, "order %q is not supported; allowed values: id, -id, metadata.name, -metadata.name", order)
+	descending, err := parseModelListOrder(request.GetOrder())
+	if err != nil {
+		return nil, err
 	}
 	var items []*privatev1.Model
 	var total int32
@@ -168,7 +168,7 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 		}
 		return 0
 	})
-	if strings.HasPrefix(order, "-") {
+	if descending {
 		slices.Reverse(items)
 	}
 	start := min(int(request.GetOffset()), len(items))
@@ -349,34 +349,11 @@ func validatePrivateModelReplicaStrategy(spec *privatev1.ModelSpec) error {
 }
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {
-	if request.GetResourceVersion() != 0 {
-		// Hold the model row lock while comparing versions and marking the
-		// model for deletion.
-		model, err := s.getModelWithRowLock(ctx, request.GetId(), true)
-		if err != nil {
-			return nil, err
-		}
-		if model.GetMetadata().GetVersion() != request.GetResourceVersion() {
-			return nil, status.Error(codes.Aborted, "model has changed; fetch the latest version and retry")
-		}
-	}
-	var response *privatev1.ModelsDeleteResponse
-	err := s.generic.Delete(ctx, request, &response)
-	return response, err
-}
-
-func (s *PrivateModelsServer) getModelWithRowLock(ctx context.Context, id string, exclusive bool) (*privatev1.Model, error) {
-	request := s.generic.dao.Get().SetId(id)
-	if exclusive {
-		request.SetLock(true)
-	} else {
-		request.SetShareLock(true)
-	}
-	response, err := request.Do(ctx)
+	object, err := s.generic.deleteObject(ctx, request)
 	if err != nil {
-		return nil, ConvertDAOErrorToGRPC(err, "get", id)
+		return nil, err
 	}
-	return response.GetObject(), nil
+	return privatev1.ModelsDeleteResponse_builder{Object: object}.Build(), nil
 }
 
 func (s *PrivateModelsServer) Signal(ctx context.Context, request *privatev1.ModelsSignalRequest) (*privatev1.ModelsSignalResponse, error) {

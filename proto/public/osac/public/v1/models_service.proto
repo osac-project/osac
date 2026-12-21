@@ -23,30 +23,51 @@ import "google/protobuf/field_mask.proto";
 import "osac/public/v1/model_type.proto";
 
 message ModelsListRequest {
-  // Index of the first result. Default zero.
+  // Index of the first result. If not specified the default value will be zero.
   optional int32 offset = 1;
 
-  // Maximum number of results. Omitted means all; zero means count only;
-  // negative is InvalidArgument.
+  // Maximum number of results to be returned by the server. When not specified all the results will be returned. Zero
+  // returns only the total count. Note that there may not be enough results to return.
   optional int32 limit = 2;
 
-  // CEL over `this` (a Model, proto field names) and `now` (server time),
-  // with cel-go's standard library plus its strings extension. Empty means all.
+  // Filter criteria.
+  //
+  // The value of this parameter is a [CEL](https://cel.dev) expression used to select which objects to return. The
+  // built-in `this` variable refers to the object being tested and `now` refers to the current date and time. If the
+  // expression evaluates to `true` the object is included in the results. For example, to retrieve all models with
+  // names starting with `granite`:
+  //
+  //     this.metadata.name.startsWith("granite")
+  //
+  // If this isn't provided, or if the value is empty, then all the models will be returned.
   optional string filter = 3;
 
-  // Sort key. Empty means `id` ascending. Allowed: id, -id, metadata.name,
-  // -metadata.name. Any other value is InvalidArgument.
+  // Order criteria.
+  //
+  // The syntax of this parameter is similar to the syntax of the _order by_ clause of a SQL statement. Models can be
+  // sorted by `id` or `metadata.name`, ascending (`asc`, the default) or descending (`desc`). For example, in order to
+  // sort the models descending by name the value should be:
+  //
+  //     metadata.name desc
+  //
+  // If the parameter isn't provided, or if the value is empty, then the models are sorted by `id` ascending.
   optional string order = 4;
 }
 
 message ModelsListResponse {
+  // Actual number of items returned. Note that this may be smaller than the value requested in the `limit` parameter
+  // of the request if there are not enough items.
   int32 size = 1;
+
+  // Total number of items of the collection that match the search criteria, regardless of the number of results
+  // requested with the `limit` parameter.
   int32 total = 2;
+
+  // List of results.
   repeated Model items = 3;
 }
 
 message ModelsGetRequest {
-  // Model id (equals metadata.name).
   string id = 1;
 }
 
@@ -55,7 +76,7 @@ message ModelsGetResponse {
 }
 
 message ModelsCreateRequest {
-  // id / metadata.name and spec.model.uri are required. status is ignored.
+  // The model to create. The `id`, which must be equal to `metadata.name`, and `spec.model.uri` are required.
   Model object = 1;
 }
 
@@ -65,20 +86,18 @@ message ModelsCreateResponse {
 
 message ModelsUpdateRequest {
   Model object = 1;
-  // Supported paths: metadata.labels, metadata.annotations, spec.model,
-  // spec.replicas, spec.base_refs, spec.runtime, spec.router, spec.main,
-  // spec.main.image, spec.main.env, spec.main.requests, spec.main.limits,
-  // spec.scaling, spec.placement and spec.rollout, each optionally prefixed
-  // with "object.". A path replaces that field as a whole. A path below
-  // metadata.labels, metadata.annotations, spec.model, spec.router,
-  // spec.main.env, spec.main.requests, spec.main.limits, spec.scaling,
-  // spec.placement or spec.rollout (for example metadata.labels.<key>) is
-  // accepted and replaces that whole field, not just the key. Any other path
-  // is InvalidArgument, and so is an empty mask. spec.replicas and
-  // spec.scaling are exclusive: setting one clears the other. The merged
-  // model is validated as on Create.
+
+  // Fields to update. The mask is required and the supported paths are `metadata.labels`, `metadata.annotations`,
+  // `spec.model`, `spec.replicas`, `spec.base_refs`, `spec.runtime`, `spec.router`, `spec.main`, `spec.main.image`,
+  // `spec.main.env`, `spec.main.requests`, `spec.main.limits`, `spec.scaling`, `spec.placement` and `spec.rollout`.
+  // Each path replaces that field as a whole: a path below one of the map or message fields, for example
+  // `metadata.labels.team`, replaces the whole field, not just that key. Setting `spec.replicas` clears
+  // `spec.scaling`, and the other way around. The updated model is validated as on create.
   google.protobuf.FieldMask update_mask = 2;
-  // When true, update fails with Aborted unless metadata.version matches.
+
+  // Lock enables optimistic locking. When set to true, the server verifies that the current version of the object
+  // matches the value of the metadata.version field of the submitted object. If they differ the update will be
+  // rejected. This is useful to prevent lost updates when multiple clients are modifying the same object concurrently.
   bool lock = 3;
 }
 
@@ -88,39 +107,22 @@ message ModelsUpdateResponse {
 
 message ModelsDeleteRequest {
   string id = 1;
-  // Expected version: when set (non-zero), delete fails with Aborted unless
-  // it equals the stored metadata.version. Zero skips the check.
-  int32 resource_version = 2;
 }
 
-message ModelsDeleteResponse {}
-
-// Request of ListLocations (P7). Empty. ListLocations is deprecated: use
-// ListPlacementClusters.
-message ModelsListLocationsRequest {}
-
-// Response of ListLocations (P7). ListLocations is deprecated: use
-// ListPlacementClusters.
-message ModelsListLocationsResponse {
-  // Despite the name, cluster names, not `location` labels: the same list as
-  // ModelsListPlacementClustersResponse.clusters.
-  repeated string locations = 1;
+message ModelsDeleteResponse {
+  Model object = 1;
 }
 
-// Request of ListPlacementClusters. Empty.
 message ModelsListPlacementClustersRequest {}
 
-// Response of ListPlacementClusters.
 message ModelsListPlacementClustersResponse {
-  // Unique sorted ManagedCluster names (metadata.name, which ACM also sets as
-  // the cluster's `name` label): the values a placement's `name In [...]`
-  // takes.
+  // Names of the clusters, sorted and without duplicates. These are the values accepted in the `name In [...]`
+  // requirement of a model placement.
   repeated string clusters = 1;
 }
 
-// Models persist desired LLMInferenceService deployments placed on clusters
-// by name. The fulfillment controller later projects those deployments and
-// the ExternalModel and MaaSModelRef registrations into the Git catalog.
+// Models are LLM inference deployments of the AI Grid model catalog. Each model is deployed to the clusters named in
+// its placement and published through Models-as-a-Service (MaaS).
 service Models {
   rpc List(ModelsListRequest) returns (ModelsListResponse) {
     option (google.api.http) = {get: "/api/fulfillment/v1/models"};
@@ -133,11 +135,8 @@ service Models {
     };
   }
 
-  // Persists desired state and returns a Pending Model. The fulfillment
-  // controller later commits its LLMInferenceService, ExternalModel, and
-  // MaaSModelRef manifests and indexes to the Git catalog. A successful
-  // response does not mean Git projection is complete; read Model status
-  // through Get or List for projection and rollout progress.
+  // Creates a model. The model is returned as soon as its desired state is saved, before it is deployed: use Get or
+  // List to follow its progress in the status.
   rpc Create(ModelsCreateRequest) returns (ModelsCreateResponse) {
     option (google.api.http) = {
       post: "/api/fulfillment/v1/models"
@@ -155,23 +154,14 @@ service Models {
   }
 
   rpc Delete(ModelsDeleteRequest) returns (ModelsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/fulfillment/v1/models/{id}"};
+    option (google.api.http) = {
+      delete: "/api/fulfillment/v1/models/{id}"
+      response_body: "object"
+    };
   }
 
-  // Deprecated: use ListPlacementClusters, which answers the same list as
-  // `clusters`. Despite its name, this RPC answers cluster names, not values
-  // of the cluster's `location` label. It is removed once its clients have
-  // moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
-  rpc ListLocations(ModelsListLocationsRequest) returns (ModelsListLocationsResponse) {
-    option deprecated = true;
-    option (google.api.http) = {get: "/api/fulfillment/v1/models:listLocations"};
-  }
-
-  // Clusters a model can be placed on: unique sorted names of the
-  // ManagedClusters enabled for AI Grid with role inference or combined,
-  // whose Available condition is True, Unreachable condition is False, and
-  // LabelsReconciled condition is True. These are the values a placement's
-  // `name In [...]` takes.
+  // Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
+  // `combined` role.
   rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
     option (google.api.http) = {get: "/api/fulfillment/v1/models:listPlacementClusters"};
   }

@@ -40,7 +40,6 @@ const (
 	Models_Create_FullMethodName                = "/osac.private.v1.Models/Create"
 	Models_Update_FullMethodName                = "/osac.private.v1.Models/Update"
 	Models_Delete_FullMethodName                = "/osac.private.v1.Models/Delete"
-	Models_ListLocations_FullMethodName         = "/osac.private.v1.Models/ListLocations"
 	Models_ListPlacementClusters_FullMethodName = "/osac.private.v1.Models/ListPlacementClusters"
 	Models_Signal_FullMethodName                = "/osac.private.v1.Models/Signal"
 )
@@ -49,31 +48,18 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Models persist desired LLMInferenceService deployments placed on clusters
-// by name. The fulfillment controller later projects those deployments and
-// the ExternalModel and MaaSModelRef registrations into the Git catalog.
+// Models are LLM inference deployments of the AI Grid model catalog. Each model is deployed to the clusters named in
+// its placement and published through Models-as-a-Service (MaaS).
 type ModelsClient interface {
 	List(ctx context.Context, in *ModelsListRequest, opts ...grpc.CallOption) (*ModelsListResponse, error)
 	Get(ctx context.Context, in *ModelsGetRequest, opts ...grpc.CallOption) (*ModelsGetResponse, error)
-	// Persists desired state and returns a Pending Model. The fulfillment
-	// controller later commits its LLMInferenceService, ExternalModel, and
-	// MaaSModelRef manifests and indexes to the Git catalog. A successful
-	// response does not mean Git projection is complete; read Model status
-	// through Get or List for projection and rollout progress.
+	// Creates a model. The model is returned as soon as its desired state is saved, before it is deployed: use Get or
+	// List to follow its progress in the status.
 	Create(ctx context.Context, in *ModelsCreateRequest, opts ...grpc.CallOption) (*ModelsCreateResponse, error)
 	Update(ctx context.Context, in *ModelsUpdateRequest, opts ...grpc.CallOption) (*ModelsUpdateResponse, error)
 	Delete(ctx context.Context, in *ModelsDeleteRequest, opts ...grpc.CallOption) (*ModelsDeleteResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: use ListPlacementClusters, which answers the same list as
-	// `clusters`. Despite its name, this RPC answers cluster names, not values
-	// of the cluster's `location` label. It is removed once its clients have
-	// moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
-	ListLocations(ctx context.Context, in *ModelsListLocationsRequest, opts ...grpc.CallOption) (*ModelsListLocationsResponse, error)
-	// Clusters a model can be placed on: unique sorted names of the
-	// ManagedClusters enabled for AI Grid with role inference or combined,
-	// whose Available condition is True, Unreachable condition is False, and
-	// LabelsReconciled condition is True. These are the values a placement's
-	// `name In [...]` takes.
+	// Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
+	// `combined` role.
 	ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error)
 	// Signals the model after an asynchronous operation changes its state.
 	Signal(ctx context.Context, in *ModelsSignalRequest, opts ...grpc.CallOption) (*ModelsSignalResponse, error)
@@ -137,17 +123,6 @@ func (c *modelsClient) Delete(ctx context.Context, in *ModelsDeleteRequest, opts
 	return out, nil
 }
 
-// Deprecated: Do not use.
-func (c *modelsClient) ListLocations(ctx context.Context, in *ModelsListLocationsRequest, opts ...grpc.CallOption) (*ModelsListLocationsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ModelsListLocationsResponse)
-	err := c.cc.Invoke(ctx, Models_ListLocations_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *modelsClient) ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ModelsListPlacementClustersResponse)
@@ -172,31 +147,18 @@ func (c *modelsClient) Signal(ctx context.Context, in *ModelsSignalRequest, opts
 // All implementations must embed UnimplementedModelsServer
 // for forward compatibility.
 //
-// Models persist desired LLMInferenceService deployments placed on clusters
-// by name. The fulfillment controller later projects those deployments and
-// the ExternalModel and MaaSModelRef registrations into the Git catalog.
+// Models are LLM inference deployments of the AI Grid model catalog. Each model is deployed to the clusters named in
+// its placement and published through Models-as-a-Service (MaaS).
 type ModelsServer interface {
 	List(context.Context, *ModelsListRequest) (*ModelsListResponse, error)
 	Get(context.Context, *ModelsGetRequest) (*ModelsGetResponse, error)
-	// Persists desired state and returns a Pending Model. The fulfillment
-	// controller later commits its LLMInferenceService, ExternalModel, and
-	// MaaSModelRef manifests and indexes to the Git catalog. A successful
-	// response does not mean Git projection is complete; read Model status
-	// through Get or List for projection and rollout progress.
+	// Creates a model. The model is returned as soon as its desired state is saved, before it is deployed: use Get or
+	// List to follow its progress in the status.
 	Create(context.Context, *ModelsCreateRequest) (*ModelsCreateResponse, error)
 	Update(context.Context, *ModelsUpdateRequest) (*ModelsUpdateResponse, error)
 	Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error)
-	// Deprecated: Do not use.
-	// Deprecated: use ListPlacementClusters, which answers the same list as
-	// `clusters`. Despite its name, this RPC answers cluster names, not values
-	// of the cluster's `location` label. It is removed once its clients have
-	// moved (docs/API_CONTRACT.md, "Expand, migrate, contract").
-	ListLocations(context.Context, *ModelsListLocationsRequest) (*ModelsListLocationsResponse, error)
-	// Clusters a model can be placed on: unique sorted names of the
-	// ManagedClusters enabled for AI Grid with role inference or combined,
-	// whose Available condition is True, Unreachable condition is False, and
-	// LabelsReconciled condition is True. These are the values a placement's
-	// `name In [...]` takes.
+	// Lists the clusters a model can be placed on: the reachable clusters enabled for AI Grid with the `inference` or
+	// `combined` role.
 	ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error)
 	// Signals the model after an asynchronous operation changes its state.
 	Signal(context.Context, *ModelsSignalRequest) (*ModelsSignalResponse, error)
@@ -224,9 +186,6 @@ func (UnimplementedModelsServer) Update(context.Context, *ModelsUpdateRequest) (
 }
 func (UnimplementedModelsServer) Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Delete not implemented")
-}
-func (UnimplementedModelsServer) ListLocations(context.Context, *ModelsListLocationsRequest) (*ModelsListLocationsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListLocations not implemented")
 }
 func (UnimplementedModelsServer) ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListPlacementClusters not implemented")
@@ -345,24 +304,6 @@ func _Models_Delete_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Models_ListLocations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ModelsListLocationsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ModelsServer).ListLocations(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Models_ListLocations_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ModelsServer).ListLocations(ctx, req.(*ModelsListLocationsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _Models_ListPlacementClusters_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ModelsListPlacementClustersRequest)
 	if err := dec(in); err != nil {
@@ -425,10 +366,6 @@ var Models_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Delete",
 			Handler:    _Models_Delete_Handler,
-		},
-		{
-			MethodName: "ListLocations",
-			Handler:    _Models_ListLocations_Handler,
 		},
 		{
 			MethodName: "ListPlacementClusters",

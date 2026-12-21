@@ -304,7 +304,7 @@ func TestGitModelsBackendCRUD(t *testing.T) {
 				Limits:   map[string]string{"nvidia.com/gpu": "1"},
 			},
 			Placement: backendModelPlacement{LabelSelector: &backendModelLabelSelector{
-				MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: "In", Values: []string{"site-a"}}},
+				MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: []string{"site-a"}}},
 			}},
 		},
 	}
@@ -547,7 +547,7 @@ func TestBackendModelUpdatePreservesFullModelSpec(t *testing.T) {
 			}.Build(),
 			Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
 				MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-					Key: "name", Operator: "In", Values: []string{"site-a"},
+					Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
 				}.Build()},
 			}.Build()}.Build(),
 		}.Build(),
@@ -638,7 +638,7 @@ func testBackendModel(id string) backendModel {
 		Spec: backendModelSpec{
 			Model: backendModelSource{URI: "hf://ibm-granite/granite-3b"},
 			Placement: backendModelPlacement{LabelSelector: &backendModelLabelSelector{
-				MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: "In", Values: []string{"site-a"}}},
+				MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: []string{"site-a"}}},
 			}},
 		},
 	}

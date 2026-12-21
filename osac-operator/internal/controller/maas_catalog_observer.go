@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -71,8 +72,16 @@ func (r *MaaSWorkloadClusterReconciler) reportCatalogApplications(
 	observation := privatev1.CatalogApplicationsObservation_builder{
 		ObservedAt: timestamppb.Now(), Applications: observed,
 	}.Build()
-	_, err = r.WorkloadClustersClient.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{
-		Id: hubID, ObservedCatalog: observation, ResourceVersion: current.GetMetadata().GetVersion(),
+	// Lock on the version read above, so that a concurrent change makes the
+	// update fail with Aborted and the next pass reads and reports again.
+	_, err = r.WorkloadClustersClient.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+		Object: privatev1.WorkloadCluster_builder{
+			Id:       hubID,
+			Metadata: privatev1.Metadata_builder{Version: current.GetMetadata().GetVersion()}.Build(),
+			Status:   privatev1.WorkloadClusterStatus_builder{CatalogApplications: observation}.Build(),
+		}.Build(),
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.catalog_applications"}},
+		Lock:       true,
 	}.Build())
 	if err != nil {
 		return fmt.Errorf("report catalog Application observations to Fulfillment: %w", err)
@@ -121,15 +130,70 @@ func catalogApplicationObservation(app *unstructured.Unstructured) *privatev1.Ca
 		healthMessage, _, _ := unstructured.NestedString(entry, "health", "message")
 		requiresPruning, _ := entry["requiresPruning"].(bool)
 		resources = append(resources, privatev1.CatalogResourceObservation_builder{
-			Kind: kind, Namespace: resourceNamespace, Name: name, SyncStatus: syncStatus,
-			HealthStatus: healthStatus, HealthMessage: healthMessage, RequiresPruning: requiresPruning,
+			Kind: kind, Namespace: resourceNamespace, Name: name, SyncStatus: catalogSyncStatus(syncStatus),
+			HealthStatus: catalogHealthStatus(healthStatus), HealthMessage: healthMessage, RequiresPruning: requiresPruning,
 		}.Build())
 	}
 	return privatev1.CatalogApplicationObservation_builder{
 		Name: app.GetName(), ApplicationSet: applicationSet, Cluster: cluster,
-		OperationPhase: phase, OperationMessage: message, RetryCount: retryCount,
+		OperationPhase: catalogOperationPhase(phase), OperationMessage: message, RetryCount: retryCount,
 		OperationRevision: operationRevision, DesiredRevision: desiredRevision, Resources: resources,
 	}.Build()
+}
+
+// catalogOperationPhase converts an Argo CD sync operation phase. A phase
+// that isn't reported, or isn't known, is unspecified.
+func catalogOperationPhase(value string) privatev1.CatalogOperationPhase {
+	switch value {
+	case "Running":
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_RUNNING
+	case "Terminating":
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_TERMINATING
+	case "Failed":
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_FAILED
+	case "Error":
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_ERROR
+	case "Succeeded":
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_SUCCEEDED
+	default:
+		return privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_UNSPECIFIED
+	}
+}
+
+// catalogSyncStatus converts an Argo CD resource sync status. A status that
+// isn't reported is unspecified, and one that isn't known is unknown.
+func catalogSyncStatus(value string) privatev1.CatalogSyncStatus {
+	switch value {
+	case "":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_UNSPECIFIED
+	case "Synced":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED
+	case "OutOfSync":
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_OUT_OF_SYNC
+	default:
+		return privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_UNKNOWN
+	}
+}
+
+// catalogHealthStatus converts an Argo CD resource health status. A status
+// that isn't reported is unspecified, and one that isn't known is unknown.
+func catalogHealthStatus(value string) privatev1.CatalogHealthStatus {
+	switch value {
+	case "":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_UNSPECIFIED
+	case "Healthy":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY
+	case "Progressing":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_PROGRESSING
+	case "Degraded":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_DEGRADED
+	case "Suspended":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_SUSPENDED
+	case "Missing":
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_MISSING
+	default:
+		return privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_UNKNOWN
+	}
 }
 
 func catalogApplicationOwner(app *unstructured.Unstructured) (string, string) {

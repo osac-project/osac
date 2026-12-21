@@ -136,40 +136,131 @@ message WorkloadClusterStatus {
   // Latest observed ManagedCluster API data for a MaaS spoke.
   MaasSpokeStatus maas_spoke_status = 3;
 
-  // Latest AI Grid catalog Application observations reported by the MaaS Hub observer.
+  // Latest health of the AI Grid catalog applications, reported for a MaaS hub.
   CatalogApplicationsObservation catalog_applications = 4;
 }
 
-// A snapshot of catalog Application health reported by the MaaS Hub observer.
+// Snapshot of the health of the AI Grid catalog applications of a MaaS hub.
 message CatalogApplicationsObservation {
-  // Time when the Applications were observed.
+  // Time when the applications were observed.
   google.protobuf.Timestamp observed_at = 1;
-  // Applications in the AI Grid catalog namespace.
+
+  // Applications of the AI Grid catalog.
   repeated CatalogApplicationObservation applications = 2;
 }
 
-// The relevant sync and health state of one AI Grid resource Application.
+// Sync and health of one AI Grid catalog application.
 message CatalogApplicationObservation {
+  // Name of the application.
   string name = 1;
+
+  // Name of the application set that generated the application.
   string application_set = 2;
+
+  // Name of the cluster the application deploys to.
   string cluster = 3;
-  string operation_phase = 4;
+
+  // Phase of the last sync operation.
+  CatalogOperationPhase operation_phase = 4 [(buf.validate.field).enum.defined_only = true];
+
+  // Message of the last sync operation.
   string operation_message = 5;
+
+  // Number of times the last sync operation was retried.
   int64 retry_count = 6;
+
+  // Revision that the last sync operation applied.
   string operation_revision = 7;
+
+  // Revision that the application wants to apply.
   string desired_revision = 8;
+
+  // Relevant resources of the application.
   repeated CatalogResourceObservation resources = 9;
 }
 
-// Sync and health observation for one AI Grid resource in an Application.
+// Sync and health of one resource of an AI Grid catalog application.
 message CatalogResourceObservation {
+  // Kind of the resource.
   string kind = 1;
+
+  // Namespace of the resource.
   string namespace = 2;
+
+  // Name of the resource.
   string name = 3;
-  string sync_status = 4;
-  string health_status = 5;
+
+  // Whether the live resource matches the desired state.
+  CatalogSyncStatus sync_status = 4 [(buf.validate.field).enum.defined_only = true];
+
+  // Health of the live resource.
+  CatalogHealthStatus health_status = 5 [(buf.validate.field).enum.defined_only = true];
+
+  // Message explaining the health of the resource.
   string health_message = 6;
+
+  // Whether the resource is no longer desired and waits to be removed.
   bool requires_pruning = 7;
+}
+
+// Phase of a catalog application sync operation.
+enum CatalogOperationPhase {
+  // No sync operation was reported.
+  CATALOG_OPERATION_PHASE_UNSPECIFIED = 0;
+
+  // The operation is running.
+  CATALOG_OPERATION_PHASE_RUNNING = 1;
+
+  // The operation is being terminated.
+  CATALOG_OPERATION_PHASE_TERMINATING = 2;
+
+  // The operation failed.
+  CATALOG_OPERATION_PHASE_FAILED = 3;
+
+  // The operation could not be performed because of an error.
+  CATALOG_OPERATION_PHASE_ERROR = 4;
+
+  // The operation succeeded.
+  CATALOG_OPERATION_PHASE_SUCCEEDED = 5;
+}
+
+// Sync status of a catalog application resource.
+enum CatalogSyncStatus {
+  // No sync status was reported.
+  CATALOG_SYNC_STATUS_UNSPECIFIED = 0;
+
+  // The live resource matches the desired state.
+  CATALOG_SYNC_STATUS_SYNCED = 1;
+
+  // The live resource doesn't match the desired state.
+  CATALOG_SYNC_STATUS_OUT_OF_SYNC = 2;
+
+  // The sync status can't be determined.
+  CATALOG_SYNC_STATUS_UNKNOWN = 3;
+}
+
+// Health status of a catalog application resource.
+enum CatalogHealthStatus {
+  // No health status was reported.
+  CATALOG_HEALTH_STATUS_UNSPECIFIED = 0;
+
+  // The resource is healthy.
+  CATALOG_HEALTH_STATUS_HEALTHY = 1;
+
+  // The resource is not healthy yet, but may become healthy.
+  CATALOG_HEALTH_STATUS_PROGRESSING = 2;
+
+  // The resource is degraded.
+  CATALOG_HEALTH_STATUS_DEGRADED = 3;
+
+  // The resource is suspended.
+  CATALOG_HEALTH_STATUS_SUSPENDED = 4;
+
+  // The resource doesn't exist.
+  CATALOG_HEALTH_STATUS_MISSING = 5;
+
+  // The health of the resource can't be determined.
+  CATALOG_HEALTH_STATUS_UNKNOWN = 6;
 }
 
 // Describes one aspect of WorkloadCluster status.

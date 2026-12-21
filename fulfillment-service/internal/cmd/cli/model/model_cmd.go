@@ -280,7 +280,7 @@ func renderList(w io.Writer, models []*publicv1.Model) error {
 				clusters = append(clusters, name)
 			}
 			for _, expression := range selector.GetMatchExpressions() {
-				if expression.GetKey() == "name" && expression.GetOperator() == "In" {
+				if expression.GetKey() == "name" && expression.GetOperator() == publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN {
 					clusters = append(clusters, expression.GetValues()...)
 				}
 			}

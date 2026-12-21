@@ -279,14 +279,14 @@ func applicationReports(app *privatev1.CatalogApplicationObservation, kind, desi
 		if name == "" || res.GetRequiresPruning() {
 			continue
 		}
-		synced := res.GetSyncStatus()
+		synced := catalogSyncStatusName(res.GetSyncStatus())
 		if desiredRevision != "" && app.GetDesiredRevision() != desiredRevision {
 			// The catalog has advanced past this observation. Its live health may
 			// still describe a running previous deployment, but cannot attest that
 			// the newly projected object is applied.
 			synced = "OutOfSync"
 		}
-		health := res.GetHealthStatus()
+		health := catalogHealthStatusName(res.GetHealthStatus())
 		message := res.GetHealthMessage()
 		report := ObjectReport{State: StatePending, Message: message}
 		split := splitReport(kind, synced, health, message, syncFailed, retrying, syncMessage)
@@ -326,7 +326,7 @@ func catalogOperationStatus(app *privatev1.CatalogApplicationObservation, desire
 	}
 	revisionMatches := tried != "" && wanted != "" && tried == wanted
 	revisionUnknown := tried == ""
-	phase := app.GetOperationPhase()
+	phase := catalogOperationPhaseName(app.GetOperationPhase())
 	switch {
 	case (phase == "Failed" || phase == "Error") && revisionMatches:
 		failed = true
@@ -334,6 +334,61 @@ func catalogOperationStatus(app *privatev1.CatalogApplicationObservation, desire
 		retrying = true
 	}
 	return failed, retrying, message
+}
+
+// catalogSyncStatusName returns the Argo CD name of a reported sync status,
+// or an empty string when none was reported.
+func catalogSyncStatusName(value privatev1.CatalogSyncStatus) string {
+	switch value {
+	case privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_SYNCED:
+		return "Synced"
+	case privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_OUT_OF_SYNC:
+		return "OutOfSync"
+	case privatev1.CatalogSyncStatus_CATALOG_SYNC_STATUS_UNKNOWN:
+		return "Unknown"
+	default:
+		return ""
+	}
+}
+
+// catalogHealthStatusName returns the Argo CD name of a reported health
+// status, or an empty string when none was reported.
+func catalogHealthStatusName(value privatev1.CatalogHealthStatus) string {
+	switch value {
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY:
+		return "Healthy"
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_PROGRESSING:
+		return "Progressing"
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_DEGRADED:
+		return "Degraded"
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_SUSPENDED:
+		return "Suspended"
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_MISSING:
+		return "Missing"
+	case privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_UNKNOWN:
+		return "Unknown"
+	default:
+		return ""
+	}
+}
+
+// catalogOperationPhaseName returns the Argo CD name of a reported sync
+// operation phase, or an empty string when none was reported.
+func catalogOperationPhaseName(value privatev1.CatalogOperationPhase) string {
+	switch value {
+	case privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_RUNNING:
+		return "Running"
+	case privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_TERMINATING:
+		return "Terminating"
+	case privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_FAILED:
+		return "Failed"
+	case privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_ERROR:
+		return "Error"
+	case privatev1.CatalogOperationPhase_CATALOG_OPERATION_PHASE_SUCCEEDED:
+		return "Succeeded"
+	default:
+		return ""
+	}
 }
 
 // splitReport reads a resource's sync and its live state apart, for the

@@ -94,3 +94,21 @@ describe('EditSubscriptionDialog', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.channel.target', 'spec.filter']);
   });
 });
+
+describe('EditSubscriptionDialog filter syntax', () => {
+  it('blocks a structurally broken CEL filter inline and does not submit', async () => {
+    const updates: NotificationSubscriptionsUpdateRequest[] = [];
+
+    renderDialog(updates);
+
+    const filter = screen.getByRole('textbox', { name: 'Filter (CEL)' });
+    fireEvent.change(filter, { target: { value: 'this.spec.severity in [' } });
+    fireEvent.blur(filter);
+
+    expect(
+      await screen.findByText('Check the filter syntax. It must be a valid CEL expression.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(updates).toHaveLength(0);
+  });
+});

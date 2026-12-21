@@ -85,16 +85,19 @@ type ClusterOrderReconciler struct {
 	NetworkingNamespace   string
 	// NetworkingProvisioningEnabled is global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
-	ClustersClient                automaticClustersGetter
-	ExternalIPAttachmentsClient   automaticExternalIPAttachmentsClient
-	managementProbe               managementEndpointProbe
-	ManagementRootCAs             *x509.CertPool
-	Engine                        *networktask.Engine
-	ProvisioningProvider          provisioning.ProvisioningProvider
-	StatusPollInterval            time.Duration
-	MaxJobHistory                 int
-	StallThresholds               ClusterOrderStallThresholds
-	Recorder                      events.EventRecorder
+	// MarkerAwareEndpointDNS opts new endpoints into the BIND generation
+	// lifecycle. Existing checkpoints always use generation-aware cleanup.
+	MarkerAwareEndpointDNS      bool
+	ClustersClient              automaticClustersGetter
+	ExternalIPAttachmentsClient automaticExternalIPAttachmentsClient
+	managementProbe             managementEndpointProbe
+	ManagementRootCAs           *x509.CertPool
+	Engine                      *networktask.Engine
+	ProvisioningProvider        provisioning.ProvisioningProvider
+	StatusPollInterval          time.Duration
+	MaxJobHistory               int
+	StallThresholds             ClusterOrderStallThresholds
+	Recorder                    events.EventRecorder
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
@@ -947,10 +950,6 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
-	// A successful provisioning job only means that the infrastructure request
-	// was accepted. Derive terminal readiness from the live HostedCluster and
-	// NodePool observations in this reconcile.
-	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	if usesCaaSEndpointLifecycle {
 		if err := r.reconcileClusterEndpointLifecycle(ctx, instance, hc, autoExternalAccess, fulfillmentDeleting); err != nil {
 			return err
@@ -958,6 +957,9 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	} else {
 		reconcileVIPEndpoints(instance)
 	}
+	// Endpoint jobs persist ClusterOrder status as they run. Do not compute
+	// Ready until those writes are done and the final readiness gate can run.
+	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	r.reconcileClusterOrderReadiness(instance, hc, usesCaaSEndpointLifecycle, priorPhase)
 	return nil
 }
@@ -1585,12 +1587,25 @@ func (r *ClusterOrderReconciler) prepareClusterOrderDeletion(
 
 	// Stop any in-flight endpoint or Fabric Manager work before starting cleanup.
 	// Cleanup tasks are intentionally left running by CancelForDelete.
+	markerDNSRemoved := true
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		if state := *markerDNSSlot(instance, spec.endpoint); state != nil {
+			done, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+			if err != nil {
+				return ctrl.Result{}, true, err
+			}
+			markerDNSRemoved = markerDNSRemoved && done
+		}
+	}
 	cancelled, retryAfter, err := r.cancelClusterEndpointJobsForDelete(ctx, instance)
 	if err != nil {
 		return ctrl.Result{}, true, err
 	}
 	if !cancelled {
 		return ctrl.Result{RequeueAfter: requeueAfterOutcome(networktask.Outcome{RequeueAfter: retryAfter}, r.StatusPollInterval)}, true, nil
+	}
+	if !markerDNSRemoved {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, true, nil
 	}
 
 	// DNS points at the automatic ExternalIP resources, so remove records before

@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -171,7 +170,7 @@ func (r *ConsoleTargetResolver) ResolveComputeInstance(ctx context.Context, reso
 	}
 
 	// Phase 2: Kubernetes API call — no DB connection held.
-	config, err := clientcmd.RESTConfigFromKubeConfig(state.kubeconfig)
+	config, err := controllers.ParseHubRESTConfig(state.kubeconfig)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to parse hub kubeconfig: %v", err)
 	}

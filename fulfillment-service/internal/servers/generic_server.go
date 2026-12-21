@@ -391,6 +391,9 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 	if err != nil {
 		return
 	}
+	if err = b.validateDeleteResponse(s.deleteResponse); err != nil {
+		return
+	}
 	s.updateRequest, s.updateResponse, err = b.findRequestAndResponse(service, updateMethod)
 	if err != nil {
 		return
@@ -402,6 +405,30 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 
 	result = s
 	return
+}
+
+// validateDeleteResponse ensures that a Delete response declaring an object field can receive
+// the server's object type. Empty Delete responses are valid because they intentionally have no
+// object field.
+func (b *GenericServerBuilder[O]) validateDeleteResponse(response proto.Message) error {
+	if response == nil {
+		return nil
+	}
+
+	responseDesc := response.ProtoReflect().Descriptor()
+	if responseDesc.Fields().ByName("object") == nil {
+		return nil
+	}
+
+	if _, ok := response.(interface{ SetObject(O) }); !ok {
+		var object O
+		return fmt.Errorf(
+			"invalid Delete response wiring: '%s' declares an 'object' field but does not provide the server's required SetObject(%T) method",
+			responseDesc.FullName(), object,
+		)
+	}
+
+	return nil
 }
 
 // findService finds the service descriptor using the service name given to the builder.
@@ -1272,15 +1299,32 @@ func (s *GenericServer[O]) compilePath(path string) (result *masks.Path[O], err 
 	return
 }
 
+// responseWithDeletedObject populates the deleted object when the response
+// schema supports it. Some delete responses intentionally have no object
+// field, so those messages must be returned unchanged.
+func (s *GenericServer[O]) responseWithDeletedObject(
+	responseMsg proto.Message, object O,
+) proto.Message {
+	type responseIface interface {
+		SetObject(O)
+	}
+	if responseMsg, ok := responseMsg.(responseIface); ok {
+		responseMsg.SetObject(object)
+	}
+	return responseMsg
+}
+
 func (s *GenericServer[O]) Delete(ctx context.Context, request any, response any) error {
 	// Delete the object:
-	_, err := s.deleteObject(ctx, request)
+	object, err := s.deleteObject(ctx, request)
 	if err != nil {
 		return err
 	}
 
 	// Create the response message:
-	responseMsg := proto.Clone(s.deleteResponse)
+	responseMsg := s.responseWithDeletedObject(
+		proto.Clone(s.deleteResponse), object,
+	)
 	s.setPointer(response, responseMsg)
 
 	return nil

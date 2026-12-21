@@ -163,4 +163,5 @@ service Clusters {
   rpc Delete(ClustersDeleteRequest) returns (ClustersDeleteResponse) {
     option (google.api.http) = {delete: "/api/fulfillment/v1/clusters/{id}" response_body: "object"};
   }
+
 }

@@ -1175,21 +1175,29 @@ func clearClusterReadyCondition(remote *privatev1.Cluster) {
 	}
 }
 
-// syncClusterOrderURLs populates API/console URLs from the HostedCluster
-// observed for readiness on the Ready phase. Only called on the update path.
+// syncClusterOrderURLs mirrors the marker-aware console URL on every update.
+// API and legacy console URLs retain their Ready-phase HostedCluster fallback.
 func syncClusterOrderURLs(clusterOrder *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster,
 	hostedCluster *hypershiftv1beta1.HostedCluster) {
+	clusterStatus := remote.GetStatus()
+	markerAwareIngress := clusterOrder.Status.IngressDNS != nil
+	if markerAwareIngress {
+		// An empty URL is an explicit withdrawal, not a request for a fallback.
+		clusterStatus.SetConsoleUrl(clusterOrder.Status.ConsoleURL)
+	}
 	if clusterOrder.Status.Phase != ckv1alpha1.ClusterOrderPhaseReady || hostedCluster == nil {
 		return
 	}
 
-	clusterStatus := remote.GetStatus()
 	apiURL := clusterOrder.Status.APIURL
 	if apiURL == "" {
 		apiURL = calculateAPIURL(hostedCluster)
 	}
 	if apiURL != "" {
 		clusterStatus.SetApiUrl(apiURL)
+	}
+	if markerAwareIngress {
+		return
 	}
 	consoleURL := clusterOrder.Status.ConsoleURL
 	if consoleURL == "" {

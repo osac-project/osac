@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -167,7 +166,7 @@ func (p *hubClientProvider) GetClient(ctx context.Context, hubID string) (*HubCl
 		}
 		p.mu.RUnlock()
 
-		config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
+		config, err := controllers.ParseHubRESTConfig(kubeconfig)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to parse kubeconfig for hub %q", hubID)
 		}

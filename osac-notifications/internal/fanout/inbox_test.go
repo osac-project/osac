@@ -93,6 +93,24 @@ var _ = Describe("Inbox fan-out", func() {
 			client.calls[1].GetMetadata().GetName()))
 	})
 
+	It("creates no inbox rows for recipient-less events", func() {
+		client := &fakeClient{}
+		inbox := fanout.NewInbox(slog.Default(), client)
+		accepted := &cevent.Accepted{
+			Tenant:   "acme",
+			Source:   "osac-fulfillment",
+			ID:       "evt-no-recipients",
+			Kind:     "quota",
+			Type:     "osac.notification.quota.warning",
+			Severity: "warning",
+			Data: cevent.Data{
+				Title: "Quota warning",
+			},
+		}
+		Expect(inbox.FanOut(context.Background(), accepted)).To(Succeed())
+		Expect(client.calls).To(BeEmpty())
+	})
+
 	DescribeTable("maps producer kinds to notification kinds",
 		func(kind, typeValue string, expected privatev1.NotificationKind) {
 			client := &fakeClient{}

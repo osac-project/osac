@@ -43,10 +43,11 @@ var _ publicv1.NotificationsServer = (*NotificationsServer)(nil)
 type NotificationsServer struct {
 	publicv1.UnimplementedNotificationsServer
 
-	logger    *slog.Logger
-	delegate  privatev1.NotificationsServer
-	inMapper  *GenericMapper[*publicv1.Notification, *privatev1.Notification]
-	outMapper *GenericMapper[*privatev1.Notification, *publicv1.Notification]
+	logger       *slog.Logger
+	tenancyLogic auth.TenancyLogic
+	delegate     privatev1.NotificationsServer
+	inMapper     *GenericMapper[*publicv1.Notification, *privatev1.Notification]
+	outMapper    *GenericMapper[*privatev1.Notification, *publicv1.Notification]
 }
 
 // NewNotificationsServer creates a builder for the public notifications server.
@@ -120,10 +121,11 @@ func (b *NotificationsServerBuilder) Build() (result *NotificationsServer, err e
 	}
 
 	result = &NotificationsServer{
-		logger:    b.logger,
-		delegate:  delegate,
-		inMapper:  inMapper,
-		outMapper: outMapper,
+		logger:       b.logger,
+		tenancyLogic: b.tenancyLogic,
+		delegate:     delegate,
+		inMapper:     inMapper,
+		outMapper:    outMapper,
 	}
 	return
 }
@@ -286,8 +288,26 @@ func (s *NotificationsServer) validatePublicCreate(ctx context.Context, object *
 	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.scope' is required for announcements")
 	}
-	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM && auth.SubjectFromContext(ctx).Tenants.Finite() {
-		return grpcstatus.Error(grpccodes.PermissionDenied, "only platform administrators can create platform announcements")
+	switch spec.GetScope() {
+	case publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM:
+		if auth.SubjectFromContext(ctx).Tenants.Finite() {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"only platform administrators can create platform announcements")
+		}
+	case publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT:
+		tenant := object.GetMetadata().GetTenant()
+		if tenant == "" {
+			var err error
+			tenant, err = s.tenancyLogic.DetermineDefaultTenant(ctx)
+			if err != nil {
+				s.logger.ErrorContext(ctx, "Failed to determine tenant for announcement", slog.Any("error", err))
+				return grpcstatus.Error(grpccodes.Internal, "failed to determine announcement tenant")
+			}
+		}
+		if !auth.IsTenantAdmin(ctx, tenant) {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"only tenant administrators can create tenant announcements")
+		}
 	}
 	return nil
 }
@@ -417,14 +437,15 @@ func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 }
 
 // canManageAnnouncement reports whether the caller may delete an announcement of the given scope.
+// Platform administrators manage platform scope only; tenant scope requires the
+// built-in Tenant Admin role in the announcement's tenant.
 func (s *NotificationsServer) canManageAnnouncement(ctx context.Context,
 	scope privatev1.NotificationScope, tenant string) bool {
 	subject := auth.SubjectFromContext(ctx)
-	isPlatformAdmin := !subject.Tenants.Finite()
 	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
-		return isPlatformAdmin
+		return !subject.Tenants.Finite()
 	}
-	return isPlatformAdmin || auth.IsTenantAdmin(ctx, tenant)
+	return auth.IsTenantAdmin(ctx, tenant)
 }
 
 // isRecipientVisible reports whether the caller may see this inbox row or announcement.

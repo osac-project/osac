@@ -82,4 +82,52 @@ var _ = Describe("NotificationPublisher", func() {
 		Expect(body.Data.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
 		Expect(body.Data.Resource.BareMetalInstance).To(Equal(&NotificationLocalRef{ID: "bmi-1"}))
 	})
+
+	It("publishes a kind-aware CloudEvent", func() {
+		sender := &fakeNotificationSender{}
+		publisher, err := NewNotificationPublisher().
+			SetLogger(slog.Default()).
+			SetProducer(sender).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		err = publisher.Publish(context.Background(), NotificationEvent{
+			ID:                 "evt-quota-1",
+			Tenant:             "acme",
+			Kind:               notificationKindQuota,
+			TypeName:           "warning",
+			Severity:           notificationSeverityWarning,
+			Time:               time.Date(2026, 11, 7, 18, 5, 0, 0, time.UTC),
+			MatchSubscriptions: true,
+			Title:              "Quota warning",
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sender.messages).To(HaveLen(1))
+
+		value, err := sender.messages[0].Value.Encode()
+		Expect(err).ToNot(HaveOccurred())
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(value, &body)).To(Succeed())
+		Expect(body.Type).To(Equal("osac.notification.quota.warning"))
+		Expect(body.Kind).To(Equal("quota"))
+	})
+
+	It("rejects an unsupported kind", func() {
+		sender := &fakeNotificationSender{}
+		publisher, err := NewNotificationPublisher().
+			SetLogger(slog.Default()).
+			SetProducer(sender).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		err = publisher.Publish(context.Background(), NotificationEvent{
+			ID:       "evt-1",
+			Tenant:   "acme",
+			Kind:     "announcement",
+			TypeName: "maintenance",
+			Title:    "Maintenance",
+		})
+		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
+		Expect(sender.messages).To(BeEmpty())
+	})
 })

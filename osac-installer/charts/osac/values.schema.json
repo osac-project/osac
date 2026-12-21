@@ -466,6 +466,18 @@
           },
           "additionalProperties": false
         },
+        "agentRegistration": {
+          "type": "object",
+          "description": "Bare-metal worker agent registration. A worker that does not register an Agent within this window is failed by the operator. The never-observable-prerequisites cap uses the same window and is not configurable separately.",
+          "properties": {
+            "timeout": {
+              "$ref": "#/$defs/positiveDuration",
+              "description": "How long a bare-metal worker may wait for its agent to register before the operator fails it",
+              "default": "45m"
+            }
+          },
+          "additionalProperties": false
+        },
         "aap": {
           "type": "object",
           "description": "AAP connection settings for the operator",

@@ -306,7 +306,7 @@ var _ = It("persists a timeout transition when a later bind fails", func() {
 	}
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", CreationTimestamp: metav1.Now()}
 	expired := newWorkerStatus("standard", "standard", "worker-a", "worker-a-id", workerPhaseWaitingForAgent)
-	started := metav1.NewTime(time.Now().Add(-agentRegistrationTimeout - time.Minute))
+	started := metav1.NewTime(time.Now().Add(-DefaultAgentRegistrationTimeout - time.Minute))
 	expired.AttemptStartedAt = &started
 	binding := newWorkerStatus("standard", "standard", "worker-b", "worker-b-id", workerPhaseWaitingForAgent)
 	observation := agentObservation(r, []v1alpha1.WorkerStatus{binding}, map[string][]string{binding.Name: {"aa:bb:cc:dd:ee:ff"}})
@@ -604,9 +604,9 @@ var _ = It("applies inclusive timeout, retry and healthy-reset clock boundaries"
 		now  time.Time
 		want string
 	}{
-		{"just before timeout", base.Add(agentRegistrationTimeout - time.Second), workerPhaseWaitingForAgent},
-		{"exact timeout", base.Add(agentRegistrationTimeout), workerPhaseFailed},
-		{"just after timeout", base.Add(agentRegistrationTimeout + time.Second), workerPhaseFailed},
+		{"just before timeout", base.Add(DefaultAgentRegistrationTimeout - time.Second), workerPhaseWaitingForAgent},
+		{"exact timeout", base.Add(DefaultAgentRegistrationTimeout), workerPhaseFailed},
+		{"just after timeout", base.Add(DefaultAgentRegistrationTimeout + time.Second), workerPhaseFailed},
 	} {
 		By(tt.name)
 		func() {
@@ -648,6 +648,27 @@ var _ = It("applies inclusive timeout, retry and healthy-reset clock boundaries"
 			Expect(workers[0].RetryCount).To(Equal(wantRetryCount),
 				"retryCount=%d want %d", workers[0].RetryCount, wantRetryCount)
 		}()
+	}
+})
+
+var _ = It("honours a custom AgentRegistrationTimeout", func() {
+	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	origin := metav1.NewTime(base)
+	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
+	worker := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
+	worker.AttemptStartedAt = &origin
+	r := &Reconciler{recorder: events.NewFakeRecorder(10), AgentRegistrationTimeout: 5 * time.Minute}
+	Expect(r.registrationTimeout()).To(Equal(5 * time.Minute))
+
+	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{worker}, nil, base.Add(5*time.Minute-time.Second))
+	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+	got = r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{worker}, nil, base.Add(5*time.Minute))
+	Expect(got[0].Phase).To(Equal(workerPhaseFailed))
+	Expect(got[0].LastFailureMessage).To(ContainSubstring("5m0s"))
+
+	for _, v := range []time.Duration{0, -time.Minute} {
+		zero := &Reconciler{AgentRegistrationTimeout: v}
+		Expect(zero.registrationTimeout()).To(Equal(DefaultAgentRegistrationTimeout), "value %v must fall back to the default window", v)
 	}
 })
 
@@ -706,7 +727,7 @@ var _ = It("records Agent timeout and readiness observations once", func() {
 
 var _ = It("enforces a stored registration deadline while publication is unready", func() {
 	fixed := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
-	deadline := metav1.NewTime(fixed.Add(agentRegistrationTimeout))
+	deadline := metav1.NewTime(fixed.Add(DefaultAgentRegistrationTimeout))
 	w := newWorkerStatus("standard", "standard", "worker", "worker-id", workerPhaseWaitingForAgent)
 	w.RegistrationDeadline = &deadline
 	co := &v1alpha1.ClusterOrder{
@@ -840,7 +861,8 @@ var _ = It("keeps the reserved host when an observed Agent cannot bind before th
 })
 
 // Prerequisites that never become observable cannot be fixed by a replacement
-// either, so the host is retained and the stall is reported.
+// either, so the host is retained and the stall is reported once the shared
+// registration window elapses.
 var _ = It("stalls a worker whose prerequisites never became observable", func() {
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	co := &v1alpha1.ClusterOrder{
@@ -852,7 +874,7 @@ var _ = It("stalls a worker whose prerequisites never became observable", func()
 	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
 	observation.agents = &unstructured.UnstructuredList{}
 
-	recent := metav1.NewTime(fixed.Add(-agentPrerequisiteTimeout + time.Minute))
+	recent := metav1.NewTime(fixed.Add(-DefaultAgentRegistrationTimeout + time.Minute))
 	early := newWorkerStatus("standard", "standard", "worker", "worker-id", workerPhaseWaitingForAgent)
 	early.AttemptStartedAt = &recent
 	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{early}, observation, fixed)
@@ -860,7 +882,7 @@ var _ = It("stalls a worker whose prerequisites never became observable", func()
 	Expect(got[0].StallReason).To(BeEmpty(), "reported a stall before the safety cap: %+v", got[0])
 
 	late := newWorkerStatus("standard", "standard", "worker", "worker-id", workerPhaseWaitingForAgent)
-	stale := metav1.NewTime(fixed.Add(-agentPrerequisiteTimeout - time.Minute))
+	stale := metav1.NewTime(fixed.Add(-DefaultAgentRegistrationTimeout - time.Minute))
 	late.AttemptStartedAt = &stale
 	got = r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{late}, observation, fixed)
 	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent), "replaced a host that never had an Agent and no observable prerequisites: %+v", got[0])

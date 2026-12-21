@@ -64,6 +64,11 @@ type Reconciler struct {
 	secrets               SecretsClient
 	// NetworkingProvisioningEnabled reflects global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
+	// AgentRegistrationTimeout is the window a bare-metal worker has to
+	// register an Agent before the registration gate fails it. A positive
+	// value overrides DefaultAgentRegistrationTimeout (45m); zero or
+	// negative uses the default.
+	AgentRegistrationTimeout time.Duration
 	// WorkerNetworkConfigGate requires a bare-metal Agent's NMStateConfig before approval.
 	WorkerNetworkConfigGate bool
 }

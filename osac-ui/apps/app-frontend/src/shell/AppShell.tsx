@@ -86,7 +86,10 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
       sidebar={<ShellSidebar />}
       notificationDrawer={
         notificationsPath ? (
-          <NotificationCenter onClose={() => setNotificationsOpen(false)} />
+          <NotificationCenter
+            onClose={() => setNotificationsOpen(false)}
+            open={isNotificationsOpen}
+          />
         ) : undefined
       }
       isNotificationDrawerExpanded={isNotificationsOpen}

@@ -15,6 +15,7 @@ import {
 } from '@osac/types';
 import { notificationsPathForRole } from '@osac/ui-components/components/Notification/notifications';
 import type { UserRole } from '@osac/ui-components/shellTypes';
+import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationBell from './NotificationBell';
@@ -109,7 +110,7 @@ const NotificationHarness = ({
 }: {
   notifications: Notification[];
   role: UserRole;
-  onNotificationList?: (request: { filter?: string; limit?: number; order?: string }) => unknown;
+  onNotificationList?: MockTransportOverrides['onNotificationList'];
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const notificationsPath = notificationsPathForRole(role);
@@ -119,7 +120,7 @@ const NotificationHarness = ({
       apiFixtures={{ notifications }}
       session={{ role }}
       transportOverrides={{
-        onNotificationList: onNotificationList as never,
+        onNotificationList,
       }}
     >
       <Page
@@ -127,7 +128,9 @@ const NotificationHarness = ({
           <NotificationBell isExpanded={isOpen} onToggle={() => setIsOpen((current) => !current)} />
         }
         notificationDrawer={
-          notificationsPath ? <NotificationCenter onClose={() => setIsOpen(false)} /> : undefined
+          notificationsPath ? (
+            <NotificationCenter onClose={() => setIsOpen(false)} open={isOpen} />
+          ) : undefined
         }
         isNotificationDrawerExpanded={isOpen}
       >
@@ -140,7 +143,7 @@ const NotificationHarness = ({
 const renderBell = (
   notifications: Notification[],
   role: UserRole = 'tenant-user',
-  onNotificationList?: (request: { filter?: string; limit?: number; order?: string }) => unknown,
+  onNotificationList?: MockTransportOverrides['onNotificationList'],
 ) =>
   render(
     <NotificationHarness
@@ -204,7 +207,7 @@ describe('NotificationBell', () => {
     },
   );
 
-  it('lists every inbox kind and announcements in newest-first order', async () => {
+  it('lists every inbox kind and announcements', async () => {
     renderBell([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
 
     await openBell(4);
@@ -285,7 +288,7 @@ describe('NotificationBell', () => {
       if (request.limit === 1) {
         return { items: [unreadEvent], size: 1, total: 1 };
       }
-      return { items: [], size: 0, total: 0 };
+      return { items: [unreadEvent], size: 1, total: 1 };
     });
 
     await openBell(1);

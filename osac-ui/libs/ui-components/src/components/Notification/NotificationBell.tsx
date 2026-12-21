@@ -9,8 +9,8 @@ import {
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-// The bell renders on every page; poll it at a third of the app default
-// (10s) to keep masthead traffic proportional to its value.
+// The bell renders on every page; poll it at three times the app default
+// (10s) — one third the frequency — to keep masthead traffic proportional to its value.
 const NOTIFICATIONS_BADGE_POLL_INTERVAL = 30_000;
 
 interface NotificationBellProps {

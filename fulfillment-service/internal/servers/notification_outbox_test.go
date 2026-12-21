@@ -101,6 +101,23 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 	})
 })
 
+var _ = Describe("notification outbox enqueue", func() {
+	It("rejects an unsupported kind before inserting a row", func() {
+		err := enqueueNotificationOutbox(ctx, testTenant, notificationOutboxPayload{
+			Kind:     "announcement",
+			TypeName: "maintenance",
+			Title:    "Maintenance",
+		})
+		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
+
+		var count int
+		Expect(suiteTx.QueryRow(ctx,
+			`select count(*) from notification_outbox where tenant = $1`, testTenant,
+		).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
+	})
+})
+
 var _ = Describe("NotificationOutboxPublisher drain", func() {
 	var (
 		drainCtx  context.Context
@@ -258,6 +275,25 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 			insert into notification_outbox (tenant, data)
 			values ($1, '{"title":"missing type"}')
 		`, tenant)
+		Expect(err).ToNot(HaveOccurred())
+		validID := insertLifecycleRow()
+
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
+		Expect(countOutbox()).To(BeZero())
+		Expect(sender.messages).To(HaveLen(1))
+		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(validID.String()))
+	})
+
+	It("drops an unsupported-kind row and still publishes a later valid row", func() {
+		badData, err := json.Marshal(notificationOutboxPayload{
+			Kind:     "announcement",
+			TypeName: "maintenance",
+			Title:    "Maintenance",
+		})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data) values ($1, $2)
+		`, tenant, badData)
 		Expect(err).ToNot(HaveOccurred())
 		validID := insertLifecycleRow()
 

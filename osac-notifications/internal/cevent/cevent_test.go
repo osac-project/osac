@@ -88,11 +88,31 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(err).To(MatchError(ContainSubstring("does not match")))
 	})
 
+	It("accepts the v1 producer source/kind grants", func() {
+		for _, tc := range []struct {
+			source    string
+			kind      string
+			typeValue string
+		}{
+			{source: "osac-fulfillment", kind: "quota", typeValue: "osac.notification.quota.warning"},
+			{source: "osac-metering", kind: "meter", typeValue: "osac.notification.meter.usage"},
+			{source: "osac-billing", kind: "billing", typeValue: "osac.notification.billing.invoice"},
+		} {
+			accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+				"source": tc.source,
+				"kind":   tc.kind,
+				"type":   tc.typeValue,
+			}), grant.DefaultMap)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(accepted.Kind).To(Equal(tc.kind))
+		}
+	})
+
 	It("rejects disallowed source/kind", func() {
 		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
 			"source": "osac-metering",
-			"kind":   "meter",
-			"type":   "osac.notification.meter.usage",
+			"kind":   "quota",
+			"type":   "osac.notification.quota.warning",
 		}), grant.DefaultMap)
 		Expect(err).To(HaveOccurred())
 	})

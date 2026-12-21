@@ -517,10 +517,13 @@ def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient
     token_file = _conformance_token_file()
     if token_file is None:
         service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-        token = run(
-            "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
+        # OSAC-9416: long-running suites can outlive a token minted at fixture setup.
+        return GRPCClient(
+            address=fulfillment_private_address,
+            token_factory=lambda: run(
+                "oc", "create", "token", service_account, "-n", namespace, "--duration", "10m", "--as", "system:admin"
+            ),
         )
-        return GRPCClient(address=fulfillment_private_address, token=token)
     return GRPCClient(address=fulfillment_private_address, token_factory=_file_token_factory(token_file), token_ttl=0.0)
 
 

@@ -232,6 +232,19 @@ const detailValue = (page: Page, label: string): Locator =>
     .locator('..')
     .locator('dd');
 
+/** Compare the visible VM details addresses with the CLI response. */
+export const expectVmIpAddresses = async (
+  page: Page,
+  { internalIp, externalIp }: { internalIp: string; externalIp: string },
+  timeout = 15_000,
+): Promise<void> => {
+  const internal = page.locator(...VmDetailsPage.internalIpCell);
+  const external = detailValue(page, 'External IP').getByText(externalIp, { exact: true });
+  await expect(internal).toBeVisible({ timeout });
+  await expect(internal).toHaveText(internalIp, { timeout });
+  await expect(external).toBeVisible({ timeout });
+};
+
 /** Verify the instance type and the sizing values shown on the VM details page. */
 export const getVmConfiguration = async (page: Page): Promise<VmResizeTarget> => ({
   name: (await detailValue(page, 'Instance type').textContent())?.trim() ?? '',

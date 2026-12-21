@@ -2,7 +2,10 @@ import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
 import { VmCreatePage } from '../../../../libs/locators/vms';
-import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceCatalogItem,
+  expectComputeInstanceCreation,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -18,6 +21,7 @@ import {
 import {
   expectVmDetailsPage,
   expectVmDetailsToBeRunning,
+  expectVmIpAddresses,
   expectVmToBeRunning,
   openVmDetailsPage,
   openVmsPage,
@@ -166,6 +170,16 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     waitForVmToBeRunning(page, vmName),
   );
 
+  const ips = await testStep(
+    'catalog-launch',
+    'Verify VM configuration, status and IPs through the CLI',
+    () =>
+      expectComputeInstanceCreation(tenantName, vmName, {
+        instanceType: instanceTypeTestData.name,
+        diskImage: catalogTestData.fields.diskImage.name,
+      }),
+  );
+
   await testStep('catalog-launch', `Verify the VM "${vmName}" appears in the VM list`, async () => {
     await openVmsPage(page);
     await expectVmToBeRunning(page, vmName, 60_000);
@@ -175,5 +189,6 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     await openVmDetailsPage(page, vmName);
     await expectVmDetailsPage(page, vmName);
     await expectVmDetailsToBeRunning(page);
+    await expectVmIpAddresses(page, ips);
   });
 });

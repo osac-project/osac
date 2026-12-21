@@ -37,6 +37,7 @@ export const VmDetailsPage = {
   pageTitle: ['h1.pf-v6-c-title'],
   statusTerm: ['term'],
   statusLabel: ['.pf-v6-c-label'],
+  internalIpCell: ['table[aria-label="Networking"] td[data-label="Internal IP"]'],
   instanceTypeEditButton: ['button', { name: 'Edit instance type', exact: true }],
   conditionsTable: ['grid', { name: 'Virtual machine conditions', exact: true }],
   deleteButton: ['button', { name: 'Delete', exact: true }],

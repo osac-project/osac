@@ -493,10 +493,6 @@ func backendModelReportedState(report ObjectReport, deployment string) (phase, s
 	case report.State == StateFailed:
 		phase, state, reason = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed"
 		failed = true
-	case deployment == "MODEL_DEPLOYMENT_STATE_RUNNING" && report.Sync != SyncSynced:
-		// The live deployment still serves a healthy previous revision while
-		// the newly projected desired revision is being applied.
-		state, reason = "MODEL_STATE_READY", "Ready"
 	case report.Sync != SyncSynced:
 		state, reason = "MODEL_STATE_SYNCING", "NotReady"
 	case report.State == StateReady:
@@ -635,7 +631,7 @@ func setBackendModelDeploymentStatus(
 func setBackendModelClusterState(
 	statusValue *backendModelStatus, placedCount int, deployment backendModelDeploymentSummary,
 ) {
-	if !deployment.clusterObserved {
+	if !deployment.reported {
 		statusValue.State = "MODEL_STATE_SAVED_TO_GIT"
 		statusValue.Reason = "SavedToGit"
 		statusValue.Message = "The model is saved to Git; no cluster has reported its status."

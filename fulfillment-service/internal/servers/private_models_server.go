@@ -268,7 +268,7 @@ func prepareModelUpdateCandidate(request *privatev1.ModelsUpdateRequest, current
 	if slices.Contains(paths, "spec.scaling") && candidate.GetSpec().GetScaling() != nil {
 		candidate.GetSpec().ClearReplicas()
 	}
-	if slices.Contains(paths, "spec.main") {
+	if slices.Contains(paths, "spec.main") || slices.Contains(paths, "spec.main.limits") {
 		if main := candidate.GetSpec().GetMain(); main != nil {
 			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
 		}

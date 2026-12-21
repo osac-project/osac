@@ -1275,7 +1275,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetWorkloadClustersServer(privateWorkloadClustersServer).
-			SetDelegate(privateModelsServer).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create public models server: %w", err)

@@ -71,8 +71,9 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 
 	userIDs := cevent.UserRecipientIDs(accepted.Data.Recipients)
 	if len(userIDs) == 0 {
-		// Defensive: empty USER recipients are rejected at validation.
-		return fmt.Errorf("%w: no USER recipients", ErrNonRetryable)
+		// Recipient-less events are valid when subscription matching is
+		// enabled; they simply produce no inbox rows.
+		return nil
 	}
 
 	resource := cevent.MapResource(accepted.Tenant, accepted.Data.Resource)

@@ -316,7 +316,9 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
         key={notification.id}
         variant={severityDrawerVariant[severity]}
         isRead={!isUnread}
-        readStateScreenReaderText={isInbox ? (isUnread ? t('Unread') : t('Read')) : t('Announcement')}
+        readStateScreenReaderText={
+          isInbox ? (isUnread ? t('Unread') : t('Read')) : t('Announcement')
+        }
         onClick={() => void onItemClick(notification)}
       >
         <NotificationDrawerListItemHeader

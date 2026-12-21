@@ -28,7 +28,7 @@ var _ = DescribeMigration("Seed price estimate permissions", func() {
 			where name = 'tenant-admin' and tenant = 'shared'`)
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(tool.Migrate(ctx, 182)).To(Succeed())
+		Expect(tool.Migrate(ctx, 183)).To(Succeed())
 
 		var tenantAdminMethods []string
 		Expect(conn.QueryRow(ctx, `select array(select method

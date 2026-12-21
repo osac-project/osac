@@ -33,7 +33,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -44,7 +44,7 @@ const (
 type FunctionBuilder struct {
 	logger     *slog.Logger
 	connection *grpc.ClientConn
-	projector  *servers.ModelsGitProjector
+	projector  *modelcatalog.ModelsGitProjector
 }
 
 func NewFunction() *FunctionBuilder { return &FunctionBuilder{} }
@@ -59,7 +59,7 @@ func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder
 	return b
 }
 
-func (b *FunctionBuilder) SetProjector(value *servers.ModelsGitProjector) *FunctionBuilder {
+func (b *FunctionBuilder) SetProjector(value *modelcatalog.ModelsGitProjector) *FunctionBuilder {
 	b.projector = value
 	return b
 }
@@ -86,7 +86,7 @@ type function struct {
 	logger                 *slog.Logger
 	modelsClient           privatev1.ModelsClient
 	workloadClustersClient privatev1.WorkloadClustersClient
-	projector              *servers.ModelsGitProjector
+	projector              *modelcatalog.ModelsGitProjector
 }
 
 func (f *function) Run(ctx context.Context, model *privatev1.Model) error {
@@ -107,7 +107,7 @@ func (f *function) Run(ctx context.Context, model *privatev1.Model) error {
 	// hub access is only needed to observe their rollout status. Creates
 	// still need the hub for the catalog ownership check, so they fail and
 	// are retried until the hub can be resolved.
-	maasHubID, err := servers.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
+	maasHubID, err := modelcatalog.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 	if err != nil {
 		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Model status; continuing Git projection", "error", err)
 		maasHubID = ""
@@ -139,12 +139,12 @@ func (f *function) projectorDelete(ctx context.Context, model *privatev1.Model) 
 
 func (f *function) removeGitFinalizer(ctx context.Context, model *privatev1.Model) error {
 	metadata := model.GetMetadata()
-	if !slices.Contains(metadata.GetFinalizers(), servers.ModelGitFinalizer) {
+	if !slices.Contains(metadata.GetFinalizers(), modelcatalog.ModelGitFinalizer) {
 		return nil
 	}
 	updated := proto.Clone(model).(*privatev1.Model)
 	finalizers := slices.DeleteFunc(slices.Clone(metadata.GetFinalizers()), func(value string) bool {
-		return value == servers.ModelGitFinalizer
+		return value == modelcatalog.ModelGitFinalizer
 	})
 	updated.GetMetadata().SetFinalizers(finalizers)
 	_, err := f.modelsClient.Update(ctx, privatev1.ModelsUpdateRequest_builder{

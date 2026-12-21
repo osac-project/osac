@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package models
 
 import (
 	"context"
@@ -32,7 +32,7 @@ import (
 const workloadClustersPageSize int32 = 100
 const catalogApplicationsObservationMaxAge = 15 * time.Minute
 
-type workloadClustersLister interface {
+type WorkloadClustersLister interface {
 	List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error)
 }
 
@@ -46,12 +46,12 @@ func (l workloadClustersClientLister) List(
 	return l.client.List(ctx, request)
 }
 
-type modelPlacementCluster struct {
-	name     string
-	location string
+type PlacementCluster struct {
+	Name     string
+	Location string
 }
 
-func listWorkloadClusters(ctx context.Context, client workloadClustersLister, filter string) ([]*privatev1.WorkloadCluster, error) {
+func listWorkloadClusters(ctx context.Context, client WorkloadClustersLister, filter string) ([]*privatev1.WorkloadCluster, error) {
 	if client == nil {
 		return nil, status.Error(codes.FailedPrecondition, "WorkloadClusters API client is not configured")
 	}
@@ -86,7 +86,7 @@ func listWorkloadClusters(ctx context.Context, client workloadClustersLister, fi
 // MAAS_HUB WorkloadCluster is registered, as opposed to a failure to list them.
 var errNoMaaSHubRegistered = status.Error(codes.FailedPrecondition, "no MaaS Hub WorkloadCluster is registered")
 
-func registeredMaaSHub(ctx context.Context, client workloadClustersLister) (*privatev1.WorkloadCluster, error) {
+func registeredMaaSHub(ctx context.Context, client WorkloadClustersLister) (*privatev1.WorkloadCluster, error) {
 	filter := fmt.Sprintf("%d in this.spec.cluster_types", privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB)
 	clusters, err := listWorkloadClusters(ctx, client, filter)
 	if err != nil {
@@ -102,7 +102,7 @@ func registeredMaaSHub(ctx context.Context, client workloadClustersLister) (*pri
 	}
 }
 
-func registeredMaaSHubID(ctx context.Context, client workloadClustersLister) (string, error) {
+func registeredMaaSHubID(ctx context.Context, client WorkloadClustersLister) (string, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
 		return "", err
@@ -116,6 +116,17 @@ func RegisteredMaaSHubID(ctx context.Context, client privatev1.WorkloadClustersC
 		return "", status.Error(codes.FailedPrecondition, "WorkloadClusters API client is not configured")
 	}
 	return registeredMaaSHubID(ctx, workloadClustersClientLister{client: client})
+}
+
+// CatalogStatusIsFresh reports whether the registered MaaS Hub has a current
+// catalog Application observation.
+func CatalogStatusIsFresh(ctx context.Context, client WorkloadClustersLister) bool {
+	hub, err := registeredMaaSHub(ctx, client)
+	if err != nil {
+		return false
+	}
+	_, err = catalogStatusReaderFromMaaSHub(hub)
+	return err == nil
 }
 
 // errCatalogObservationsUnavailable reports that the registered MaaS Hub
@@ -140,7 +151,7 @@ const aiGridSpokeEnabledLabel = "ai-grid/enabled"
 // environments where eligibility must come from controller observations only.
 var spokeSpecFallbackEnabled = envBoolOrDefault("AI_GRID_SPOKE_SPEC_FALLBACK", true)
 
-func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
+func catalogStatusReaderForMaaSHub(ctx context.Context, client WorkloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
 		return nil, err
@@ -165,12 +176,12 @@ func catalogStatusReaderFromMaaSHub(hub *privatev1.WorkloadCluster) (*CatalogSta
 	}), nil
 }
 
-func listEligibleModelClusters(ctx context.Context, client workloadClustersLister) ([]modelPlacementCluster, error) {
+func ListEligibleModelClusters(ctx context.Context, client WorkloadClustersLister) ([]PlacementCluster, error) {
 	clusters, err := listAllMaaSSpokes(ctx, client)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "failed to list registered MaaS spokes: %v", err)
 	}
-	result := make([]modelPlacementCluster, 0, len(clusters))
+	result := make([]PlacementCluster, 0, len(clusters))
 	for _, cluster := range clusters {
 		if !isEligibleModelPlacement(cluster) {
 			continue
@@ -184,18 +195,18 @@ func listEligibleModelClusters(ctx context.Context, client workloadClustersListe
 		if location == "" {
 			location = cluster.GetStatus().GetMaasSpoke().GetSite()
 		}
-		result = append(result, modelPlacementCluster{name: name, location: location})
+		result = append(result, PlacementCluster{Name: name, Location: location})
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].name < result[j].name })
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
 }
 
-func listAllMaaSSpokes(ctx context.Context, client workloadClustersLister) ([]*privatev1.WorkloadCluster, error) {
+func listAllMaaSSpokes(ctx context.Context, client WorkloadClustersLister) ([]*privatev1.WorkloadCluster, error) {
 	filter := fmt.Sprintf("%d in this.spec.cluster_types", privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE)
 	return listWorkloadClusters(ctx, client, filter)
 }
 
-func listMaaSSpokes(ctx context.Context, client workloadClustersLister, maasHubID string) ([]*privatev1.WorkloadCluster, error) {
+func listMaaSSpokes(ctx context.Context, client WorkloadClustersLister, maasHubID string) ([]*privatev1.WorkloadCluster, error) {
 	filter := fmt.Sprintf(
 		`has(this.spec.maas_spoke_config) && this.spec.maas_spoke_config.maas_hub.id == %q`, maasHubID,
 	)
@@ -241,7 +252,7 @@ func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 	return available && reachable && labelsReconciled
 }
 
-func listEligibleIngressClusters(ctx context.Context, client workloadClustersLister, maasHubID string) ([]string, error) {
+func listEligibleIngressClusters(ctx context.Context, client WorkloadClustersLister, maasHubID string) ([]string, error) {
 	clusters, err := listMaaSSpokes(ctx, client, maasHubID)
 	if err != nil {
 		return nil, err

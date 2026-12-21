@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package models
 
 import (
 	"context"
@@ -80,16 +80,12 @@ func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
-	mapper, err := NewGenericMapper[*publicv1.Model, *privatev1.Model]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
-	if err != nil {
-		t.Fatalf("create mapper: %v", err)
-	}
 	model := &privatev1.Model{}
 	initialModel, err := testBackendModel("granite-3b").toOSAC()
 	if err != nil {
 		t.Fatalf("convert initial model: %v", err)
 	}
-	if err := mapper.Copy(ctx, initialModel, model); err != nil {
+	if err := copyProtoMessage(initialModel, model); err != nil {
 		t.Fatalf("map model: %v", err)
 	}
 
@@ -105,7 +101,7 @@ func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.
 		t.Fatalf("read projected deployment: %v", err)
 	}
 	publicModel := &publicv1.Model{}
-	if err := projector.outMapper.Copy(ctx, model, publicModel); err != nil {
+	if err := copyProtoMessage(model, publicModel); err != nil {
 		t.Fatalf("map stored model: %v", err)
 	}
 	current, err := projector.backend.get(ctx, "", model.GetId())

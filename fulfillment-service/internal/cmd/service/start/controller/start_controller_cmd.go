@@ -70,10 +70,10 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	shtdwn "github.com/osac-project/osac/fulfillment-service/internal/shutdown"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
@@ -1380,14 +1380,14 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Models are persisted by the public/private API and projected to the AI
 	// Grid GitOps catalog by the fulfillment controller.
-	if servers.ModelsGitProjectionEnabled() {
+	if modelcatalog.ModelsGitProjectionEnabled() {
 		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
-		gitWriter, err := servers.NewModelsGitWriterFromEnv()
+		gitWriter, err := modelcatalog.NewModelsGitWriterFromEnv()
 		if err != nil {
 			return fmt.Errorf("failed to create Models Git writer: %w", err)
 		}
 		workloadClustersClient := privatev1.NewWorkloadClustersClient(r.client)
-		projector, err := servers.NewModelsGitProjector(gitWriter, r.logger)
+		projector, err := modelcatalog.NewModelsGitProjector(gitWriter, r.logger)
 		if err != nil {
 			return fmt.Errorf("failed to create Models Git projector: %w", err)
 		}

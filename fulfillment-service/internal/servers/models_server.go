@@ -17,23 +17,21 @@ package servers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"math/big"
+	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -91,7 +89,7 @@ func (b *ModelsServerBuilder) SetDelegate(value privatev1.ModelsServer) *ModelsS
 }
 
 func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
-	if err := validateModelBooleanEnv(); err != nil {
+	if err := modelcatalog.ValidateModelBooleanEnv(); err != nil {
 		return nil, err
 	}
 	if b.logger == nil {
@@ -245,12 +243,7 @@ func (s *ModelsServer) Get(ctx context.Context, request *publicv1.ModelsGetReque
 }
 
 func (s *ModelsServer) catalogStatusIsFresh(ctx context.Context) bool {
-	hub, err := registeredMaaSHub(ctx, s.workloadClustersServer)
-	if err != nil {
-		return false
-	}
-	_, err = catalogStatusReaderFromMaaSHub(hub)
-	return err == nil
+	return modelcatalog.CatalogStatusIsFresh(ctx, s.workloadClustersServer)
 }
 
 func markModelCatalogStatusUnavailable(model *publicv1.Model) {
@@ -279,7 +272,7 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 	object := request.GetObject()
 	if object != nil {
 		object = proto.Clone(object).(*publicv1.Model)
-		defaultModelResourceLimits(object)
+		modelcatalog.DefaultModelResourceLimits(object)
 	}
 	if err := validateOSACModel(object); err != nil {
 		return nil, err
@@ -311,7 +304,7 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if request.GetObject() == nil || request.GetObject().GetMetadata() == nil {
 		return nil, status.Error(codes.InvalidArgument, "object and object.metadata are required")
 	}
-	paths, err := normalizeModelUpdateMask(request.GetUpdateMask())
+	paths, err := modelcatalog.NormalizeModelUpdateMask(request.GetUpdateMask())
 	if err != nil {
 		return nil, err
 	}
@@ -327,10 +320,10 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 		return nil, status.Error(codes.Aborted, "model has changed; fetch the latest version and retry")
 	}
 	merged := proto.Clone(current).(*publicv1.Model)
-	if err := applyModelUpdate(merged, request.GetObject(), paths); err != nil {
+	if err := modelcatalog.ApplyModelUpdate(merged, request.GetObject(), paths); err != nil {
 		return nil, err
 	}
-	defaultModelResourceLimits(merged)
+	modelcatalog.DefaultModelResourceLimits(merged)
 	newClusters, err := modelPlacementClusters(merged.GetSpec())
 	if err != nil {
 		return nil, err
@@ -397,14 +390,14 @@ func (s *ModelsServer) listEligibleClusterNames(ctx context.Context) ([]string, 
 	}
 	names := make([]string, 0, len(clusters))
 	for _, cluster := range clusters {
-		names = append(names, cluster.name)
+		names = append(names, cluster.Name)
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil
 }
 
-func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelPlacementCluster, error) {
-	return listEligibleModelClusters(ctx, s.workloadClustersServer)
+func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelcatalog.PlacementCluster, error) {
+	return modelcatalog.ListEligibleModelClusters(ctx, s.workloadClustersServer)
 }
 
 func (s *ModelsServer) validateEligibleClusters(ctx context.Context, names []string) error {
@@ -413,7 +406,7 @@ func (s *ModelsServer) validateEligibleClusters(ctx context.Context, names []str
 		return err
 	}
 	for _, name := range names {
-		if !slices.ContainsFunc(clusters, func(cluster modelPlacementCluster) bool { return cluster.name == name }) {
+		if !slices.ContainsFunc(clusters, func(cluster modelcatalog.PlacementCluster) bool { return cluster.Name == name }) {
 			return status.Errorf(codes.InvalidArgument, "cluster %q is not currently an eligible AI Grid inference placement", name)
 		}
 	}
@@ -503,50 +496,6 @@ func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
 	return clusters, nil
 }
 
-func defaultModelResourceLimits(model *publicv1.Model) {
-	if model == nil || model.GetSpec().GetMain() == nil {
-		return
-	}
-	container := model.GetSpec().GetMain()
-	container.SetLimits(defaultMatchingModelResourceLimits(container.GetRequests(), container.GetLimits()))
-}
-
-func defaultMatchingModelResourceLimits(requests, currentLimits map[string]string) map[string]string {
-	limits := cloneStringMap(currentLimits)
-	for name, value := range requests {
-		if modelResourceRequiresMatchingLimit(name) {
-			if _, exists := limits[name]; !exists {
-				limits[name] = value
-			}
-		}
-	}
-	return limits
-}
-
-func updateMatchingModelResourceLimits(
-	previousRequests, previousLimits, nextRequests, nextLimits map[string]string,
-) map[string]string {
-	limits := cloneStringMap(nextLimits)
-	for name, previousRequest := range previousRequests {
-		previousLimit, hasPreviousLimit := previousLimits[name]
-		if !modelResourceRequiresMatchingLimit(name) || !hasPreviousLimit ||
-			!modelResourceQuantitiesEqual(previousLimit, previousRequest) {
-			continue
-		}
-		if nextRequest, exists := nextRequests[name]; exists {
-			limits[name] = nextRequest
-		} else {
-			delete(limits, name)
-		}
-	}
-	return limits
-}
-
-func modelResourceRequiresMatchingLimit(name string) bool {
-	return strings.HasPrefix(name, "hugepages-") ||
-		(strings.Contains(name, "/") && !strings.HasPrefix(name, "kubernetes.io/"))
-}
-
 // validateModelReplicaStrategy checks that exactly one of fixed replicas and
 // KEDA scaling is set, and that the chosen strategy is within bounds.
 func validateModelReplicaStrategy(spec *publicv1.ModelSpec) error {
@@ -594,12 +543,12 @@ func validateModelResourceQuantities(requestValues, limitValues map[string]strin
 	limits := make(map[string]resource.Quantity, len(limitValues))
 	parse := func(values map[string]string, field string, output map[string]resource.Quantity) error {
 		for name, value := range values {
-			quantity, err := parseModelResourceQuantity(value)
+			quantity, err := modelcatalog.ParseModelResourceQuantity(value)
 			if err != nil || quantity.Sign() < 0 {
 				return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a non-negative Kubernetes quantity", field, name)
 			}
-			if modelResourceRequiresMatchingLimit(name) {
-				if !modelResourceQuantityIsIntegral(quantity) {
+			if modelcatalog.ModelResourceRequiresMatchingLimit(name) {
+				if !modelcatalog.ModelResourceQuantityIsIntegral(quantity) {
 					return status.Errorf(codes.InvalidArgument, "spec.main.%s[%q] must be a whole number", field, name)
 				}
 			}
@@ -615,7 +564,7 @@ func validateModelResourceQuantities(requestValues, limitValues map[string]strin
 	}
 	for name, request := range requests {
 		limit, hasLimit := limits[name]
-		if modelResourceRequiresMatchingLimit(name) && (!hasLimit || request.Cmp(limit) != 0) {
+		if modelcatalog.ModelResourceRequiresMatchingLimit(name) && (!hasLimit || request.Cmp(limit) != 0) {
 			return status.Errorf(codes.InvalidArgument, "spec.main.requests[%q] and limits must be equal", name)
 		}
 		if hasLimit && request.Cmp(limit) > 0 {
@@ -633,24 +582,6 @@ func defaultOSACModelRollout(rollout *publicv1.ModelRollout) bool {
 		rollout.GetStrategy() == publicv1.ModelRolloutStrategy_MODEL_ROLLOUT_STRATEGY_ALL
 }
 
-func normalizeModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, error) {
-	if mask == nil || len(mask.GetPaths()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "update_mask must contain at least one supported path")
-	}
-	paths := make([]string, 0, len(mask.GetPaths()))
-	for _, path := range mask.GetPaths() {
-		path = strings.TrimPrefix(path, "object.")
-		if !supportedModelUpdatePath(path) {
-			return nil, status.Errorf(codes.InvalidArgument, "update_mask path %q is not supported", path)
-		}
-		path = canonicalModelUpdatePath(path)
-		if !slices.Contains(paths, path) {
-			paths = append(paths, path)
-		}
-	}
-	return paths, nil
-}
-
 func normalizePrivateModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, error) {
 	paths := make([]string, 0, len(mask.GetPaths()))
 	for _, path := range mask.GetPaths() {
@@ -661,7 +592,7 @@ func normalizePrivateModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, err
 			}
 			continue
 		}
-		normalized, err := normalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{path}})
+		normalized, err := modelcatalog.NormalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{path}})
 		if err != nil {
 			return nil, err
 		}
@@ -674,388 +605,9 @@ func normalizePrivateModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, err
 	return paths, nil
 }
 
-func canonicalModelUpdatePath(path string) string {
-	for _, prefix := range []string{
-		"metadata.labels.", "metadata.annotations.", "spec.model.", "spec.router.",
-		"spec.main.env.", "spec.main.requests.", "spec.main.limits.",
-		"spec.scaling.", "spec.placement.", "spec.rollout.",
-	} {
-		if strings.HasPrefix(path, prefix) {
-			return strings.TrimSuffix(prefix, ".")
-		}
+func int32FromInt64(value int64) (int32, bool) {
+	if value < math.MinInt32 || value > math.MaxInt32 {
+		return 0, false
 	}
-	return path
-}
-
-func supportedModelUpdatePath(path string) bool {
-	allowed := map[string]bool{
-		"metadata.labels": true, "metadata.annotations": true,
-		"spec.model": true, "spec.replicas": true, "spec.base_refs": true,
-		"spec.runtime": true, "spec.router": true, "spec.main": true,
-		"spec.main.image": true, "spec.main.env": true, "spec.main.requests": true,
-		"spec.main.limits": true, "spec.scaling": true, "spec.placement": true,
-		"spec.rollout": true,
-	}
-	if allowed[path] {
-		return true
-	}
-	for _, prefix := range []string{"metadata.labels.", "metadata.annotations.", "spec.model.", "spec.router.", "spec.main.env.", "spec.main.requests.", "spec.main.limits.", "spec.scaling.", "spec.placement.", "spec.rollout."} {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func applyModelUpdate(dst, src *publicv1.Model, paths []string) error {
-	adjustMatchingLimits := !slices.Contains(paths, "spec.main") && !slices.Contains(paths, "spec.main.limits")
-	for _, path := range paths {
-		switch path {
-		case "metadata.labels":
-			dst.GetMetadata().SetLabels(cloneStringMap(src.GetMetadata().GetLabels()))
-		case "metadata.annotations":
-			dst.GetMetadata().SetAnnotations(cloneStringMap(src.GetMetadata().GetAnnotations()))
-		case "spec.replicas":
-			if src.GetSpec().HasReplicas() {
-				dst.GetSpec().SetReplicas(src.GetSpec().GetReplicas())
-				dst.GetSpec().SetScaling(nil)
-			} else {
-				dst.GetSpec().ClearReplicas()
-			}
-		case "spec.model":
-			dst.GetSpec().SetModel(cloneModelSource(src.GetSpec().GetModel()))
-		case "spec.base_refs":
-			dst.GetSpec().SetBaseRefs(slices.Clone(src.GetSpec().GetBaseRefs()))
-		case "spec.runtime":
-			dst.GetSpec().SetRuntime(src.GetSpec().GetRuntime())
-		case "spec.router":
-			dst.GetSpec().SetRouter(cloneModelRouter(src.GetSpec().GetRouter()))
-		case "spec.main":
-			dst.GetSpec().SetMain(cloneModelContainer(src.GetSpec().GetMain()))
-		case "spec.main.image":
-			ensureModelMain(dst).SetImage(src.GetSpec().GetMain().GetImage())
-		case "spec.main.env":
-			ensureModelMain(dst).SetEnv(slices.Clone(src.GetSpec().GetMain().GetEnv()))
-		case "spec.main.requests":
-			container := ensureModelMain(dst)
-			newRequests := src.GetSpec().GetMain().GetRequests()
-			limits := container.GetLimits()
-			if adjustMatchingLimits {
-				limits = updateMatchingModelResourceLimits(container.GetRequests(), limits, newRequests, limits)
-			}
-			container.SetRequests(cloneStringMap(newRequests))
-			container.SetLimits(limits)
-		case "spec.main.limits":
-			ensureModelMain(dst).SetLimits(cloneStringMap(src.GetSpec().GetMain().GetLimits()))
-		case "spec.scaling":
-			if src.GetSpec().GetScaling() == nil {
-				dst.GetSpec().SetScaling(nil)
-			} else {
-				dst.GetSpec().SetScaling(proto.Clone(src.GetSpec().GetScaling()).(*publicv1.ModelScaling))
-				dst.GetSpec().ClearReplicas()
-			}
-		case "spec.placement":
-			dst.GetSpec().SetPlacement(cloneModelPlacement(src.GetSpec().GetPlacement()))
-		case "spec.rollout":
-			dst.GetSpec().SetRollout(cloneModelRollout(src.GetSpec().GetRollout()))
-		}
-	}
-	return nil
-}
-
-// parseModelResourceQuantity parses a Kubernetes quantity and normalizes an
-// exact zero. The parser keeps the scale of a zero such as "0e-999999999",
-// and comparing or dividing such a value computes 10^scale.
-func parseModelResourceQuantity(value string) (resource.Quantity, error) {
-	quantity, err := resource.ParseQuantity(value)
-	if err != nil {
-		return quantity, err
-	}
-	if quantity.IsZero() {
-		return *resource.NewQuantity(0, quantity.Format), nil
-	}
-	return quantity, nil
-}
-
-func modelResourceQuantityIsIntegral(quantity resource.Quantity) bool {
-	if quantity.Sign() == 0 {
-		return true
-	}
-	decimal := quantity.AsDec()
-	scale := int64(decimal.Scale())
-	if scale <= 0 {
-		return true
-	}
-	divisor := new(big.Int).Exp(big.NewInt(10), big.NewInt(scale), nil)
-	remainder := new(big.Int).Rem(new(big.Int).Set(decimal.UnscaledBig()), divisor)
-	return remainder.Sign() == 0
-}
-
-func modelResourceQuantitiesEqual(left, right string) bool {
-	leftQuantity, leftErr := parseModelResourceQuantity(left)
-	rightQuantity, rightErr := parseModelResourceQuantity(right)
-	return leftErr == nil && rightErr == nil && leftQuantity.Cmp(rightQuantity) == 0
-}
-
-func ensureModelMain(model *publicv1.Model) *publicv1.ModelContainer {
-	if model.GetSpec().GetMain() == nil {
-		model.GetSpec().SetMain(&publicv1.ModelContainer{})
-	}
-	return model.GetSpec().GetMain()
-}
-
-func cloneModelSource(value *publicv1.ModelSource) *publicv1.ModelSource {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*publicv1.ModelSource)
-}
-func cloneModelRouter(value *publicv1.ModelRouter) *publicv1.ModelRouter {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*publicv1.ModelRouter)
-}
-func cloneModelContainer(value *publicv1.ModelContainer) *publicv1.ModelContainer {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*publicv1.ModelContainer)
-}
-func cloneModelPlacement(value *publicv1.ModelPlacement) *publicv1.ModelPlacement {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*publicv1.ModelPlacement)
-}
-func cloneModelRollout(value *publicv1.ModelRollout) *publicv1.ModelRollout {
-	if value == nil {
-		return nil
-	}
-	return proto.Clone(value).(*publicv1.ModelRollout)
-}
-
-func cloneStringMap(in map[string]string) map[string]string {
-	if in == nil {
-		return map[string]string{}
-	}
-	out := make(map[string]string, len(in))
-	for key, value := range in {
-		out[key] = value
-	}
-	return out
-}
-
-// Backend Model messages use Connect JSON. These DTOs mirror the backend's
-// lower-camel JSON contract so OSAC preserves all desired and observed fields.
-type backendModelsListRequest struct {
-	Offset *int32 `json:"offset,omitempty"`
-	Limit  *int32 `json:"limit,omitempty"`
-	Order  string `json:"order,omitempty"`
-}
-type backendModelsListResponse struct {
-	Total int32          `json:"total"`
-	Items []backendModel `json:"items"`
-}
-type backendModelResponse struct {
-	Object backendModel `json:"object"`
-}
-type backendModelRequest struct {
-	Object backendModel `json:"object"`
-}
-type backendModelsUpdateRequest struct {
-	Object     backendModel `json:"object"`
-	UpdateMask string       `json:"updateMask"`
-	Lock       bool         `json:"lock"`
-}
-type backendModelsDeleteRequest struct {
-	ID              string `json:"id"`
-	ResourceVersion int32  `json:"resourceVersion"`
-}
-type backendModel struct {
-	ID       string               `json:"id"`
-	Metadata backendModelMetadata `json:"metadata"`
-	Spec     backendModelSpec     `json:"spec"`
-	Status   backendModelStatus   `json:"status"`
-}
-type backendModelMetadata struct {
-	CreationTimestamp *time.Time        `json:"creationTimestamp,omitempty"`
-	DeletionTimestamp *time.Time        `json:"deletionTimestamp,omitempty"`
-	Creator           string            `json:"creator,omitempty"`
-	Tenant            string            `json:"tenant,omitempty"`
-	Name              string            `json:"name"`
-	Labels            map[string]string `json:"labels,omitempty"`
-	Annotations       map[string]string `json:"annotations,omitempty"`
-	Version           int32             `json:"version,omitempty"`
-}
-type backendModelSpec struct {
-	Model     backendModelSource    `json:"model"`
-	Replicas  *int32                `json:"replicas,omitempty"`
-	BaseRefs  []string              `json:"baseRefs,omitempty"`
-	Runtime   string                `json:"runtime,omitempty"`
-	Router    *backendModelRouter   `json:"router,omitempty"`
-	Main      backendModelContainer `json:"main,omitempty"`
-	Scaling   *backendModelScaling  `json:"scaling,omitempty"`
-	Placement backendModelPlacement `json:"placement"`
-	Rollout   *backendModelRollout  `json:"rollout,omitempty"`
-}
-type backendModelSource struct {
-	URI string `json:"uri"`
-	// Name is the name the catalog serves the model as. It is the id, except
-	// for catalog entries that already serve another name, which updates keep.
-	// It isn't part of the API.
-	Name string `json:"-"`
-}
-type backendModelContainer struct {
-	Image    string            `json:"image,omitempty"`
-	Requests map[string]string `json:"requests,omitempty"`
-	Limits   map[string]string `json:"limits,omitempty"`
-	Env      []backendModelEnv `json:"env,omitempty"`
-}
-type backendModelEnv struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-type backendModelRouter struct {
-	ManagedRoute bool                  `json:"managedRoute,omitempty"`
-	Scheduler    bool                  `json:"scheduler,omitempty"`
-	GatewayRefs  []backendModelGateway `json:"gatewayRefs,omitempty"`
-}
-type backendModelGateway struct {
-	Name        string `json:"name"`
-	Namespace   string `json:"namespace,omitempty"`
-	SectionName string `json:"sectionName,omitempty"`
-}
-type backendModelScaling struct {
-	MinReplicas int32                        `json:"minReplicas"`
-	MaxReplicas int32                        `json:"maxReplicas"`
-	Keda        bool                         `json:"keda"`
-	Triggers    []backendModelScalingTrigger `json:"triggers,omitempty"`
-}
-type backendModelScalingTrigger struct {
-	Type     string            `json:"type"`
-	Metadata map[string]string `json:"metadata,omitempty"`
-}
-type backendModelPlacement struct {
-	ClusterSets      []string                   `json:"clusterSets,omitempty"`
-	LabelSelector    *backendModelLabelSelector `json:"labelSelector,omitempty"`
-	NumberOfClusters *int32                     `json:"numberOfClusters,omitempty"`
-}
-type backendModelLabelSelector struct {
-	MatchLabels      map[string]string                 `json:"matchLabels,omitempty"`
-	MatchExpressions []backendModelSelectorRequirement `json:"matchExpressions,omitempty"`
-}
-
-// backendModelOperatorIn is the JSON name of the `In` label selector operator.
-const backendModelOperatorIn = "MODEL_LABEL_SELECTOR_OPERATOR_IN"
-
-type backendModelSelectorRequirement struct {
-	Key      string   `json:"key"`
-	Operator string   `json:"operator"`
-	Values   []string `json:"values,omitempty"`
-}
-type backendModelRollout struct {
-	Strategy string `json:"strategy,omitempty"`
-}
-type backendModelStatus struct {
-	Phase       string                  `json:"phase,omitempty"`
-	Reason      string                  `json:"reason,omitempty"`
-	Message     string                  `json:"message,omitempty"`
-	Placement   *backendPlacementStatus `json:"placement,omitempty"`
-	Clusters    []backendModelCluster   `json:"clusters,omitempty"`
-	Deployment  string                  `json:"deployment,omitempty"`
-	Maas        string                  `json:"maas,omitempty"`
-	Ingress     []backendModelIngress   `json:"ingress,omitempty"`
-	State       string                  `json:"state,omitempty"`
-	MaasMessage string                  `json:"maasMessage,omitempty"`
-}
-type backendPlacementStatus struct {
-	NumberOfSelectedClusters int32    `json:"numberOfSelectedClusters,omitempty"`
-	SelectedClusters         []string `json:"selectedClusters,omitempty"`
-}
-type backendModelCluster struct {
-	Cluster           string `json:"cluster"`
-	Phase             string `json:"phase,omitempty"`
-	Reason            string `json:"reason,omitempty"`
-	Message           string `json:"message,omitempty"`
-	Deployment        string `json:"deployment,omitempty"`
-	DeploymentMessage string `json:"deploymentMessage,omitempty"`
-	Sync              string `json:"sync,omitempty"`
-	SyncMessage       string `json:"syncMessage,omitempty"`
-	State             string `json:"state,omitempty"`
-	ViewURL           string `json:"viewUrl,omitempty"`
-	ViewTarget        string `json:"viewTarget,omitempty"`
-}
-type backendModelIngress struct {
-	Cluster string `json:"cluster"`
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
-}
-
-func backendModelFromOSAC(model *publicv1.Model) (backendModel, error) {
-	data, err := protojson.Marshal(model)
-	if err != nil {
-		return backendModel{}, err
-	}
-	var result backendModel
-	if err := json.Unmarshal(data, &result); err != nil {
-		return backendModel{}, err
-	}
-	// Desired-state writes never accept caller-supplied observations.
-	result.Status = backendModelStatus{}
-	return result, nil
-}
-
-func backendModelForUpdate(model *publicv1.Model, current backendModel) (backendModel, error) {
-	result, err := backendModelFromOSAC(model)
-	if err != nil {
-		return backendModel{}, err
-	}
-	result.Metadata.Version = current.Metadata.Version
-	result.Spec.Model.Name = current.Spec.Model.Name
-	if result.Spec.Router == nil && current.Spec.Router != nil {
-		router := *current.Spec.Router
-		router.GatewayRefs = slices.Clone(current.Spec.Router.GatewayRefs)
-		result.Spec.Router = &router
-	}
-	return result, nil
-}
-
-func (m backendModel) toOSAC() (*publicv1.Model, error) {
-	data, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	result := &publicv1.Model{}
-	if err := (protojson.UnmarshalOptions{}).Unmarshal(data, result); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func backendModelSelectedClusters(model backendModel) []string {
-	var clusters []string
-	if model.Status.Placement != nil && len(model.Status.Placement.SelectedClusters) > 0 {
-		clusters = slices.Clone(model.Status.Placement.SelectedClusters)
-	} else if model.Spec.Placement.LabelSelector != nil {
-		if name := model.Spec.Placement.LabelSelector.MatchLabels["name"]; name != "" {
-			clusters = append(clusters, name)
-		}
-		for _, expression := range model.Spec.Placement.LabelSelector.MatchExpressions {
-			if expression.Key == "name" && expression.Operator == backendModelOperatorIn {
-				clusters = append(clusters, expression.Values...)
-			}
-		}
-	}
-	slices.Sort(clusters)
-	return slices.Compact(clusters)
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
+	return int32(value), true // #nosec G115 -- checked against the int32 bounds above
 }

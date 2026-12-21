@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package models
 
 import (
 	"context"
@@ -39,33 +39,15 @@ const ModelGitFinalizer = "maas.osac.io/model-git"
 // ModelsGitProjector applies stored model intent to the AI Grid catalog and
 // reads its rollout status for persistence back through the private API.
 type ModelsGitProjector struct {
-	backend      *gitModelsBackend
-	outMapper    *GenericMapper[*privatev1.Model, *publicv1.Model]
-	statusMapper *GenericMapper[*publicv1.ModelStatus, *privatev1.ModelStatus]
+	backend *gitModelsBackend
 }
 
 func NewModelsGitProjector(writer gitops.Writer, logger *slog.Logger) (*ModelsGitProjector, error) {
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
-	outMapper, err := NewGenericMapper[*privatev1.Model, *publicv1.Model]().
-		SetLogger(logger).
-		SetStrict(false).
-		Build()
-	if err != nil {
-		return nil, err
-	}
-	statusMapper, err := NewGenericMapper[*publicv1.ModelStatus, *privatev1.ModelStatus]().
-		SetLogger(logger).
-		SetStrict(false).
-		Build()
-	if err != nil {
-		return nil, err
-	}
 	return &ModelsGitProjector{
-		backend:      newGitModelsBackend(writer, logger),
-		outMapper:    outMapper,
-		statusMapper: statusMapper,
+		backend: newGitModelsBackend(writer, logger),
 	}, nil
 }
 
@@ -90,7 +72,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 	}
 
 	publicModel := &publicv1.Model{}
-	if err := p.outMapper.Copy(ctx, model, publicModel); err != nil {
+	if err := copyProtoMessage(model, publicModel); err != nil {
 		return nil, status.Errorf(codes.Internal, "map stored Model for Git projection: %v", err)
 	}
 	desired, err := backendModelFromOSAC(publicModel)
@@ -126,7 +108,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 	}
 	observed := observedModel.GetStatus()
 	privateStatus := &privatev1.ModelStatus{}
-	if err := p.statusMapper.Copy(ctx, observed, privateStatus); err != nil {
+	if err := copyProtoMessage(observed, privateStatus); err != nil {
 		return nil, status.Errorf(codes.Internal, "map observed Model status: %v", err)
 	}
 	return privateStatus, nil

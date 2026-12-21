@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -37,7 +38,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 	var server *PrivateModelsServer
 
 	ginkgo.BeforeEach(func() {
-		setModelsGitURLForSpec("https://example.test/catalog.git")
+		ginkgo.GinkgoT().Setenv("AI_GRID_GIT_URL", "https://example.test/catalog.git")
 		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
 		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
 		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
@@ -350,7 +351,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 		created, err := server.Create(ctx, request)
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
-		setModelsGitURLForSpec("")
+		ginkgo.GinkgoT().Setenv("AI_GRID_GIT_URL", "")
 		_, err = server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{
 				Id: "granite-8b", Metadata: privatev1.Metadata_builder{Name: "granite-8b"}.Build(),
@@ -365,7 +366,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
-		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(ModelGitFinalizer))
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(modelcatalog.ModelGitFinalizer))
 	})
 
 	ginkgo.It("persists model intent, signals it, and retains it until Git cleanup", func() {
@@ -382,7 +383,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
-		gomega.Expect(created.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(ModelGitFinalizer))
+		gomega.Expect(created.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(modelcatalog.ModelGitFinalizer))
 		gomega.Expect(created.GetObject().GetStatus().GetPhase()).To(gomega.Equal(privatev1.ModelPhase_MODEL_PHASE_PENDING))
 
 		_, err = server.Signal(ctx, privatev1.ModelsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
@@ -395,7 +396,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
-		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(ModelGitFinalizer))
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(modelcatalog.ModelGitFinalizer))
 	})
 
 	ginkgo.It("creates and lists Models through the public API backed by PostgreSQL", func() {
@@ -458,6 +459,6 @@ type eligibleModelsWorkloadClustersServer struct {
 
 func (*eligibleModelsWorkloadClustersServer) List(_ context.Context, _ *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
 	return privatev1.WorkloadClustersListResponse_builder{
-		Total: 1, Items: []*privatev1.WorkloadCluster{placementWorkloadCluster("site-a", "inference", true, "True", "False", "True", "", "")},
+		Total: 1, Items: []*privatev1.WorkloadCluster{placementWorkloadClusterForServer("site-a", "site-a")},
 	}.Build(), nil
 }

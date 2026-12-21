@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,7 +64,7 @@ func validOSACModelForTest() *publicv1.Model {
 }
 
 func TestNormalizeAndApplyModelUpdateMask(t *testing.T) {
-	paths, err := normalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{
+	paths, err := modelcatalog.NormalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{
 		"object.spec.replicas", "spec.main.image", "metadata.labels.team", "spec.main.image",
 	}})
 	if err != nil {
@@ -78,7 +79,7 @@ func TestNormalizeAndApplyModelUpdateMask(t *testing.T) {
 			t.Fatalf("normalized paths = %v, want %v", paths, want)
 		}
 	}
-	if _, err := normalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{"status.phase"}}); status.Code(err) != codes.InvalidArgument {
+	if _, err := modelcatalog.NormalizeModelUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{"status.phase"}}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("unsupported update mask error = %v, want InvalidArgument", err)
 	}
 
@@ -94,7 +95,7 @@ func TestNormalizeAndApplyModelUpdateMask(t *testing.T) {
 			Replicas: proto.Int32(3), Main: publicv1.ModelContainer_builder{Image: "new/image", Env: []*publicv1.ModelEnvVar{{Name: "DROP", Value: "no"}}}.Build(),
 		}.Build(),
 	}.Build()
-	if err := applyModelUpdate(dst, src, []string{"spec.main.image", "metadata.labels"}); err != nil {
+	if err := modelcatalog.ApplyModelUpdate(dst, src, []string{"spec.main.image", "metadata.labels"}); err != nil {
 		t.Fatalf("applyModelUpdate: %v", err)
 	}
 	if dst.GetSpec().GetReplicas() != 1 || dst.GetSpec().GetMain().GetImage() != "new/image" || dst.GetSpec().GetMain().GetEnv()[0].GetName() != "KEEP" {
@@ -142,7 +143,7 @@ func TestApplyModelUpdateAdjustsEquivalentAutomaticResourceLimit(t *testing.T) {
 	updated := publicv1.Model_builder{Spec: publicv1.ModelSpec_builder{
 		Main: publicv1.ModelContainer_builder{Requests: map[string]string{"hugepages-2Mi": "2Gi"}}.Build(),
 	}.Build()}.Build()
-	if err := applyModelUpdate(current, updated, []string{"spec.main.requests"}); err != nil {
+	if err := modelcatalog.ApplyModelUpdate(current, updated, []string{"spec.main.requests"}); err != nil {
 		t.Fatalf("applyModelUpdate: %v", err)
 	}
 	if got := current.GetSpec().GetMain().GetLimits()["hugepages-2Mi"]; got != "2Gi" {
@@ -166,7 +167,7 @@ func TestApplyModelUpdatePreservesExplicitLimitsForEitherMaskOrder(t *testing.T)
 				Limits:   map[string]string{"nvidia.com/gpu": "1"},
 			}.Build(),
 		}.Build()}.Build()
-		if err := applyModelUpdate(current, updated, paths); err != nil {
+		if err := modelcatalog.ApplyModelUpdate(current, updated, paths); err != nil {
 			t.Fatalf("applyModelUpdate(%v): %v", paths, err)
 		}
 		if got := current.GetSpec().GetMain().GetLimits()["nvidia.com/gpu"]; got != "1" {
@@ -198,7 +199,7 @@ func TestApplyModelUpdateClearsScalingAndSetsReplicasInEitherMaskOrder(t *testin
 	} {
 		t.Run(strings.Join(paths, " then "), func(t *testing.T) {
 			dst := publicv1.Model_builder{Spec: publicv1.ModelSpec_builder{Scaling: &publicv1.ModelScaling{}}.Build()}.Build()
-			if err := applyModelUpdate(dst, src, paths); err != nil {
+			if err := modelcatalog.ApplyModelUpdate(dst, src, paths); err != nil {
 				t.Fatalf("applyModelUpdate: %v", err)
 			}
 			if !dst.GetSpec().HasReplicas() || dst.GetSpec().GetReplicas() != 3 || dst.GetSpec().GetScaling() != nil {

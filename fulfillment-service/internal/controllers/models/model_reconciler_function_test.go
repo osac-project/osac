@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -57,7 +57,7 @@ func TestRunProjectsModelWhileMaaSHubIsUnavailable(t *testing.T) {
 	api := &modelAPIStub{}
 	connection := newModelReconcilerConnection(t, api, workloadClustersAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
-	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
+	projector, err := modelcatalog.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRunRemovesGitProjectionBeforeReleasingFinalizer(t *testing.T) {
 	api := &modelAPIStub{}
 	connection := newModelReconcilerConnection(t, api, workloadClustersAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
-	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
+	projector, err := modelcatalog.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
@@ -149,7 +149,7 @@ func testReconcileModel() *privatev1.Model {
 		Id: "granite-3b",
 		Metadata: privatev1.Metadata_builder{
 			Name:       "granite-3b",
-			Finalizers: []string{servers.ModelGitFinalizer},
+			Finalizers: []string{modelcatalog.ModelGitFinalizer},
 		}.Build(),
 		Spec: privatev1.ModelSpec_builder{
 			Model:     privatev1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b-code-instruct"}.Build(),

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package models
 
 import (
 	"bytes"
@@ -55,7 +55,7 @@ const (
 
 type gitModelsBackend struct {
 	writer                gitops.Writer
-	workloadClusters      workloadClustersLister
+	workloadClusters      WorkloadClustersLister
 	logger                *slog.Logger
 	modelsNamespace       string
 	gridNamespace         string
@@ -855,7 +855,7 @@ func backendModelUpdatePaths(mask string) ([]string, error) {
 	if err := protojson.Unmarshal(data, fieldMask); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid model update mask: %v", err)
 	}
-	return normalizeModelUpdateMask(fieldMask)
+	return NormalizeModelUpdateMask(fieldMask)
 }
 
 func mergeBackendModelUpdate(current, requested backendModel, paths []string) (backendModel, error) {
@@ -867,7 +867,7 @@ func mergeBackendModelUpdate(current, requested backendModel, paths []string) (b
 	if err != nil {
 		return backendModel{}, status.Errorf(codes.InvalidArgument, "convert requested model for masked update: %v", err)
 	}
-	if err := applyModelUpdate(merged, requestedModel, paths); err != nil {
+	if err := ApplyModelUpdate(merged, requestedModel, paths); err != nil {
 		return backendModel{}, err
 	}
 	result, err := backendModelFromOSAC(merged)

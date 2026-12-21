@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -203,7 +204,7 @@ func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.Models
 }
 
 func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.ModelsCreateRequest) (*privatev1.ModelsCreateResponse, error) {
-	if !ModelsGitProjectionEnabled() {
+	if !modelcatalog.ModelsGitProjectionEnabled() {
 		return nil, status.Error(codes.FailedPrecondition, "AI Grid model catalog is not configured; set AI_GRID_GIT_URL")
 	}
 	var response *privatev1.ModelsCreateResponse
@@ -212,14 +213,14 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 			return invalidModelIdentityError()
 		}
 		if main := candidate.GetSpec().GetMain(); main != nil {
-			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+			main.SetLimits(modelcatalog.DefaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
 		}
 		if err := validatePrivateModelResources(candidate); err != nil {
 			return err
 		}
 		metadata := candidate.GetMetadata()
-		if !slices.Contains(metadata.GetFinalizers(), ModelGitFinalizer) {
-			metadata.SetFinalizers(append(metadata.GetFinalizers(), ModelGitFinalizer))
+		if !slices.Contains(metadata.GetFinalizers(), modelcatalog.ModelGitFinalizer) {
+			metadata.SetFinalizers(append(metadata.GetFinalizers(), modelcatalog.ModelGitFinalizer))
 		}
 		candidate.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING})
 		return nil
@@ -257,7 +258,7 @@ func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.Mod
 func prepareModelUpdateCandidate(request *privatev1.ModelsUpdateRequest, current, candidate *privatev1.Model) error {
 	if !request.HasUpdateMask() {
 		if main := candidate.GetSpec().GetMain(); main != nil {
-			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+			main.SetLimits(modelcatalog.DefaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
 		}
 		return nil
 	}
@@ -270,7 +271,7 @@ func prepareModelUpdateCandidate(request *privatev1.ModelsUpdateRequest, current
 	}
 	if slices.Contains(paths, "spec.main") || slices.Contains(paths, "spec.main.limits") {
 		if main := candidate.GetSpec().GetMain(); main != nil {
-			main.SetLimits(defaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
+			main.SetLimits(modelcatalog.DefaultMatchingModelResourceLimits(main.GetRequests(), main.GetLimits()))
 		}
 	}
 	if slices.Contains(paths, "spec.main.requests") &&
@@ -281,11 +282,11 @@ func prepareModelUpdateCandidate(request *privatev1.ModelsUpdateRequest, current
 			candidateMain = &privatev1.ModelContainer{}
 			candidate.GetSpec().SetMain(candidateMain)
 		}
-		candidateMain.SetLimits(updateMatchingModelResourceLimits(
+		candidateMain.SetLimits(modelcatalog.UpdateMatchingModelResourceLimits(
 			currentMain.GetRequests(), currentMain.GetLimits(),
 			candidateMain.GetRequests(), candidateMain.GetLimits(),
 		))
-		candidateMain.SetLimits(defaultMatchingModelResourceLimits(candidateMain.GetRequests(), candidateMain.GetLimits()))
+		candidateMain.SetLimits(modelcatalog.DefaultMatchingModelResourceLimits(candidateMain.GetRequests(), candidateMain.GetLimits()))
 	}
 	return nil
 }

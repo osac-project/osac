@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package models
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func ModelsGitProjectionEnabled() bool {
 }
 
 func newModelsGitWriterFromEnv() (gitops.Writer, error) {
-	if err := validateModelBooleanEnv(); err != nil {
+	if err := ValidateModelBooleanEnv(); err != nil {
 		return nil, err
 	}
 	config := gitops.RepoConfig{
@@ -82,7 +82,8 @@ func newModelsGitWriterFromEnv() (gitops.Writer, error) {
 	}, time.Second), nil
 }
 
-func validateModelBooleanEnv() error {
+// ValidateModelBooleanEnv checks the configured Models integration booleans.
+func ValidateModelBooleanEnv() error {
 	for _, name := range []string{"AI_GRID_SPOKE_SPEC_FALLBACK", "AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL"} {
 		value, exists := os.LookupEnv(name)
 		if !exists || value == "" {
@@ -111,7 +112,7 @@ func envOrDefault(name, fallback string) string {
 // envBoolOrDefault reads a boolean setting from name, falling back when unset.
 // Recognized true values: 1, t, T, true, TRUE, True; false values: 0, f, F,
 // false, FALSE, False (strconv.ParseBool semantics). Service startup validates
-// configured values with validateModelBooleanEnv before using this fallback.
+// configured values with ValidateModelBooleanEnv before using this fallback.
 func envBoolOrDefault(name string, fallback bool) bool {
 	if value, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(name))); err == nil {
 		return value

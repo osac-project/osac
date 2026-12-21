@@ -59,7 +59,6 @@ describe('useTenantBilling', () => {
 
     expect(result.current.configured).toBe(true);
     expect(result.current.isProviderUnavailable).toBe(false);
-    expect(result.current.providerName).toBe('M360');
     expect(result.current.listError).toBeNull();
   });
 
@@ -186,7 +185,6 @@ describe('useTenantBilling', () => {
 
     expect(result.current.configured).toBe(false);
     expect(result.current.isLoading).toBe(false);
-    expect(result.current.providerName).toBe('billing provider');
     expect(accountCalls).toBe(0);
     expect(assignmentCalls).toBe(0);
   });

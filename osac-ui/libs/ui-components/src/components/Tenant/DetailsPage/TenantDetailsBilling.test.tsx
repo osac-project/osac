@@ -32,7 +32,7 @@ const EXTERNAL_ID = 'ext-id-details-7f3a9c21';
 const LEGACY_ID = 'LEGACY-ID-456';
 const UNLINKED_ID = 'UNLINKED-ID-789';
 const RAW_PROVIDER_TEXT = 'Billing backend returned an error.';
-const CONNECTED_LABEL = 'Linked M360 billing account: Production account';
+const CONNECTED_ACCOUNT_NAME = 'Production account';
 
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 
@@ -238,16 +238,20 @@ describe('TenantDetailsPage billing', () => {
         .map((timestamp) => timestamp.getAttribute('datetime')),
     ).toContain('2026-06-18T13:00:00.000Z');
     expect(within(overview).getByText('Billing')).toBeInTheDocument();
-    expect(within(overview).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(within(overview).getByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
+    expect(
+      within(overview).queryByRole('link', { name: CONNECTED_ACCOUNT_NAME }),
+    ).not.toBeInTheDocument();
 
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByRole('list', { name: 'Tenant setup steps' })).toBeInTheDocument();
     expect(within(setup).getByText('Tenant created')).toBeInTheDocument();
     expect(within(setup).getByRole('time')).toHaveAttribute('datetime', '2026-06-18T13:00:00.000Z');
     expect(within(setup).getByText('Billing account')).toBeInTheDocument();
+    expect(within(setup).getByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
     expect(
-      within(setup).getByText('Linked M360 billing account: Production account'),
-    ).toBeInTheDocument();
+      within(setup).queryByRole('link', { name: CONNECTED_ACCOUNT_NAME }),
+    ).not.toBeInTheDocument();
     expect(within(setup).getByText('Identity provider')).toBeInTheDocument();
     expect(within(setup).getByText(/connected-idp/)).toBeInTheDocument();
     expect(within(setup).getByText('Synced · connected-idp')).toBeInTheDocument();
@@ -294,7 +298,7 @@ describe('TenantDetailsPage billing', () => {
     const { calls, rpcSpy } = renderDetails('tenant-connected');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(within(overview).getByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
     expect(screen.getByText('Effective interval')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
@@ -354,7 +358,7 @@ describe('TenantDetailsPage billing', () => {
     await user.click(screen.getByRole('link', { name: 'Switch tenant' }));
 
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
-    expect(within(setup).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(within(setup).getByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
     expect(screen.queryByText('Assignment re-submitted: Billing pending')).not.toBeInTheDocument();
   });
 

@@ -17,7 +17,6 @@ export const makeTenantBilling = (overrides: Partial<TenantBilling> = {}): Tenan
   providerStatusAllowed: true,
   providerStatusIsLoading: false,
   providerStatusError: null,
-  providerName: 'M360',
   accounts: [],
   assignments: [],
   accountsError: null,

@@ -6,19 +6,13 @@ import ResourceProgressStep from '../../Resource/ResourceProgressStep';
 import { tenantBillingStepPath } from '../routes';
 import { tenantBillingStateLabel } from '../tenantBilling';
 import type { TenantSetupStep } from '../tenantSetupSteps';
-import type { TenantBilling } from '../useTenantBilling';
 
 interface TenantBillingAccountStepProps {
   tenantId: string;
   step: Extract<TenantSetupStep, { type: 'billing-account' }>;
-  providerName: TenantBilling['providerName'];
 }
 
-const TenantBillingAccountStep = ({
-  tenantId,
-  step,
-  providerName,
-}: TenantBillingAccountStepProps) => {
+const TenantBillingAccountStep = ({ tenantId, step }: TenantBillingAccountStepProps) => {
   const { t } = useTranslation();
   const title = t('Billing account');
   const { state } = step;
@@ -33,7 +27,7 @@ const TenantBillingAccountStep = ({
       ? t('Checking billing status…')
       : state.kind === 'error'
         ? t('Billing status unavailable')
-        : tenantBillingStateLabel(state, providerName, t);
+        : tenantBillingStateLabel(state, t);
 
   return (
     <ResourceProgressStep

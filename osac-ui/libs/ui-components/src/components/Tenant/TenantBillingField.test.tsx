@@ -38,7 +38,7 @@ describe('TenantBillingField', () => {
     renderWithProviders(
       <TenantBillingField
         tenant={tenant('external-123')}
-        billing={makeTenantBilling({ configured: false, providerName: 'billing provider' })}
+        billing={makeTenantBilling({ configured: false })}
       />,
     );
 
@@ -50,10 +50,7 @@ describe('TenantBillingField', () => {
 
   it('offers to add a free-text external billing ID when none is set', () => {
     renderWithProviders(
-      <TenantBillingField
-        tenant={tenant()}
-        billing={makeTenantBilling({ configured: false, providerName: 'billing provider' })}
-      />,
+      <TenantBillingField tenant={tenant()} billing={makeTenantBilling({ configured: false })} />,
     );
 
     expect(
@@ -78,7 +75,7 @@ describe('TenantBillingField', () => {
       />,
     );
 
-    expect(screen.getByText('Linked M360 billing account: Harborline Capital')).toBeInTheDocument();
+    expect(screen.getByText('Harborline Capital')).toBeInTheDocument();
     expect(screen.queryByText('external-123')).not.toBeInTheDocument();
   });
 });

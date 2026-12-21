@@ -22,14 +22,7 @@ const TenantSetup = ({ tenantId, steps, billing }: TenantSetupProps) => {
       case 'tenant-created':
         return <TenantCreatedStep key={step.type} step={step} />;
       case 'billing-account':
-        return (
-          <TenantBillingAccountStep
-            key={step.type}
-            tenantId={tenantId}
-            step={step}
-            providerName={billing.providerName}
-          />
-        );
+        return <TenantBillingAccountStep key={step.type} tenantId={tenantId} step={step} />;
       case 'identity-provider':
         return <TenantIdentityProviderStep key={step.type} step={step} />;
     }

@@ -150,8 +150,8 @@ The defaults are `admin` / `admin`. Then open **Administration → Billing**.
 - **Tenant details** — `tenant1` shows **Billing not linked yet** and a
   **Complete billing setup** link.
 - **Complete billing setup** — link an account, then confirm the tenant details
-  show **Linked M360 billing account: <name>**, the effective interval, and the
-  tenant status label, which shows **Synced** once provisioning completes.
+  show the account name, the effective interval, and the tenant status label,
+  which shows **Synced** once provisioning completes.
 - **Edit tenant** — change the linked account and confirm the reassignment
   confirmation before saving.
 - **Register tenant** — the wizard has a billing step that lists the M360

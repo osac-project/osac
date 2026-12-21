@@ -27,7 +27,7 @@ import { renderWithProviders } from '../../test-utils/TestProviders';
 const EXTERNAL_ID = 'ext-id-list-7f3a9c21';
 const LEGACY_ID = 'LEGACY-ID-123';
 const UNLINKED_ID = 'UNLINKED-ID-789';
-const CONNECTED_LABEL = 'Linked M360 billing account: Production account';
+const CONNECTED_ACCOUNT_NAME = 'Production account';
 
 vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
   window.setTimeout(() => callback(0), 0),
@@ -233,8 +233,10 @@ describe('TenantListPage with billing configured', () => {
   it('shows each tenant billing state as text with one assignment and one account request', async () => {
     const { calls, rpcSpy } = renderTenantList();
 
-    expect(await screen.findByText(CONNECTED_LABEL)).toBeInTheDocument();
-    expect(within(rowFor('connected-tenant')).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(await screen.findByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
+    expect(
+      within(rowFor('connected-tenant')).getByText(CONNECTED_ACCOUNT_NAME),
+    ).toBeInTheDocument();
     expect(billingCellFor('pending-tenant')).toHaveTextContent('Billing pending');
     expect(
       within(rowFor('unlinked-tenant')).getByText('Billing not linked yet'),
@@ -266,7 +268,7 @@ describe('TenantListPage with billing configured', () => {
   ])('renders the %s billing state as a resource status label', async (tenantName, label) => {
     renderTenantList();
 
-    await screen.findByText(CONNECTED_LABEL);
+    await screen.findByText(CONNECTED_ACCOUNT_NAME);
     const cell = billingCellFor(tenantName);
     expect(cell).toHaveTextContent(label);
     expect(cell?.querySelector('.pf-v6-c-label')).toBeInTheDocument();
@@ -275,7 +277,7 @@ describe('TenantListPage with billing configured', () => {
   it('shows no warning icon for a connected tenant', async () => {
     renderTenantList();
 
-    await screen.findByText(CONNECTED_LABEL);
+    await screen.findByText(CONNECTED_ACCOUNT_NAME);
     expect(billingCellFor('connected-tenant')?.querySelector('svg')).toBeNull();
   });
 
@@ -291,7 +293,7 @@ describe('TenantListPage with billing configured', () => {
   it('links the pending and inactive billing signals to the billing step of the tenant', async () => {
     renderTenantList();
 
-    await screen.findByText(CONNECTED_LABEL);
+    await screen.findByText(CONNECTED_ACCOUNT_NAME);
     expect(
       within(rowFor('pending-tenant')).getByRole('link', { name: 'Billing pending' }),
     ).toHaveAttribute('href', SETUP_HREF('tenant-pending'));
@@ -312,7 +314,7 @@ describe('TenantListPage with billing configured', () => {
   it('never shows the external billing account ID or the stored free-text ID', async () => {
     renderTenantList();
 
-    await screen.findByText(CONNECTED_LABEL);
+    await screen.findByText(CONNECTED_ACCOUNT_NAME);
 
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
     expect(document.body.textContent).not.toContain('acct-prod');
@@ -343,6 +345,19 @@ describe('TenantListPage with billing configured', () => {
 
     expect(await screen.findByText('Billing not linked yet')).toBeInTheDocument();
     expect(screen.getByText(UNLINKED_ID)).toBeInTheDocument();
+    const connectedCard = screen
+      .getByRole('link', { name: 'connected-tenant' })
+      .closest('.pf-v6-c-card');
+    expect(connectedCard).not.toBeNull();
+    const connectedBillingGroup = within(connectedCard as HTMLElement)
+      .getByText('Billing account')
+      .closest('.pf-v6-c-description-list__group');
+    expect(connectedBillingGroup).not.toBeNull();
+    expect(
+      within(connectedBillingGroup as HTMLElement).getByText(CONNECTED_ACCOUNT_NAME),
+    ).toHaveClass('pf-v6-u-text-break-word');
+    expect(connectedBillingGroup?.querySelector('.pf-v6-c-label, svg')).toBeNull();
+    expect(connectedCard?.querySelector('.pf-v6-c-card__footer')).toBeNull();
     const setupHrefs = screen
       .getAllByRole('link', { name: 'Billing pending' })
       .map((link) => link.getAttribute('href'));
@@ -399,7 +414,7 @@ describe('TenantListPage with billing configured', () => {
     });
 
     expect(await screen.findAllByText('denied')).not.toHaveLength(0);
-    expect(screen.queryByText(/Linked M360/)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONNECTED_ACCOUNT_NAME)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });
 });

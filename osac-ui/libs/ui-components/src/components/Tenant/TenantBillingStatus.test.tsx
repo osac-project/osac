@@ -45,7 +45,7 @@ describe('TenantBillingStatus', () => {
     expectStatusLabel('Billing not linked yet');
   });
 
-  it('names the linked provider account when the assignment is connected', () => {
+  it('shows the linked account name as plain text when the assignment is connected', () => {
     renderWithProviders(
       <TenantBillingStatus
         tenant={tenant}
@@ -56,8 +56,9 @@ describe('TenantBillingStatus', () => {
       />,
     );
 
-    expect(screen.getByText('Linked M360 billing account: Harborline Capital')).toBeInTheDocument();
-    expectStatusLabel('Linked M360 billing account: Harborline Capital');
+    expect(screen.getByText('Harborline Capital')).toHaveClass('pf-v6-u-text-break-word');
+    expect(screen.getByText('Harborline Capital').closest('.pf-v6-c-label')).toBeNull();
+    expect(document.querySelector('svg')).toBeNull();
   });
 
   it('reports an inactive billing account', () => {

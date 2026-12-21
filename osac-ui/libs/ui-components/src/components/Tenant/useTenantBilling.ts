@@ -9,13 +9,10 @@ import {
 import { cel } from '../../api/cel';
 import { useGetResource, useListResource } from '../../api/use-resource';
 import { usePermissions } from '../../hooks/use-permissions';
-import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import { BILLING_ACCOUNT_LIST_FILTER } from '../Billing/billingAccount';
-import { billingProviderDisplayName } from '../Billing/billingProvider';
 
 export const useTenantBilling = (tenantId?: string) => {
-  const { t } = useTranslation();
   const { allowed } = usePermissions(BillingProviderStatuses, 'get');
   const status = useGetResource(BillingProviderStatuses, {}, { enabled: allowed });
   const providerStatus = allowed ? status.data?.object : undefined;
@@ -38,7 +35,6 @@ export const useTenantBilling = (tenantId?: string) => {
     { filter: assignmentFilter },
     { enabled: configured },
   );
-  const providerKey = providerStatus?.providerKey;
   // Details routes reuse one component instance across tenant ids, so the assignment query key
   // changes under a keepPreviousData query: it surfaces the previous tenant's items as placeholder
   // data while the new tenant is fetched. Placeholder results are not complete for this tenant.
@@ -57,7 +53,6 @@ export const useTenantBilling = (tenantId?: string) => {
     providerStatusAllowed: allowed,
     providerStatusIsLoading: allowed && status.isLoading,
     providerStatusError: allowed ? status.error : null,
-    providerName: providerKey ? billingProviderDisplayName(providerKey) : t('billing provider'),
     accounts: allowed ? accounts.data?.items : undefined,
     assignments: allowed ? assignments.data?.items : undefined,
     accountsError,

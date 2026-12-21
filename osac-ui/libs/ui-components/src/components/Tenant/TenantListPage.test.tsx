@@ -98,7 +98,6 @@ const makeBilling = (overrides: Partial<TenantBilling> = {}): TenantBilling =>
     providerState: BillingProviderState.NOT_CONFIGURED,
     providerStatusIsLoading: false,
     providerStatusError: undefined,
-    providerName: 'M360',
     accounts: undefined,
     assignments: undefined,
     listError: undefined,

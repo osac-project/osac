@@ -169,22 +169,18 @@ describe('tenantBillingState', () => {
 
 describe('tenantBillingStateLabel', () => {
   it('uses text labels for every state', () => {
-    expect(tenantBillingStateLabel({ kind: 'not-linked' }, 'M360', t)).toBe(
-      'Billing not linked yet',
-    );
-    expect(tenantBillingStateLabel({ kind: 'pending' }, 'M360', t)).toBe('Billing pending');
-    expect(tenantBillingStateLabel({ kind: 'failed' }, 'M360', t)).toBe(
-      'Billing account not linked',
-    );
-    expect(tenantBillingStateLabel({ kind: 'account-inactive' }, 'M360', t)).toBe(
+    expect(tenantBillingStateLabel({ kind: 'not-linked' }, t)).toBe('Billing not linked yet');
+    expect(tenantBillingStateLabel({ kind: 'pending' }, t)).toBe('Billing pending');
+    expect(tenantBillingStateLabel({ kind: 'failed' }, t)).toBe('Billing account not linked');
+    expect(tenantBillingStateLabel({ kind: 'account-inactive' }, t)).toBe(
       'Billing account inactive',
     );
-    expect(tenantBillingStateLabel({ kind: 'account-details-unavailable' }, 'M360', t)).toBe(
+    expect(tenantBillingStateLabel({ kind: 'account-details-unavailable' }, t)).toBe(
       'Details unavailable',
     );
     expect(
-      tenantBillingStateLabel({ kind: 'connected', accountName: 'Production account' }, 'M360', t),
-    ).toBe('Linked M360 billing account: Production account');
+      tenantBillingStateLabel({ kind: 'connected', accountName: 'Production account' }, t),
+    ).toBe('Production account');
   });
 });
 

@@ -93,11 +93,7 @@ export const tenantBillingState = (
   }
 };
 
-export const tenantBillingStateLabel = (
-  state: TenantBillingState,
-  providerName: string,
-  t: TFunction,
-): string => {
+export const tenantBillingStateLabel = (state: TenantBillingState, t: TFunction): string => {
   switch (state.kind) {
     case 'pending':
       return tenantBillingAssignmentStateLabel(TenantBillingAssignmentConnectionState.PENDING, t);
@@ -108,10 +104,7 @@ export const tenantBillingStateLabel = (
     case 'account-details-unavailable':
       return t('Details unavailable');
     case 'connected':
-      return t('Linked {{provider}} billing account: {{name}}', {
-        provider: providerName,
-        name: state.accountName,
-      });
+      return state.accountName;
     case 'not-linked':
       return t('Billing not linked yet');
   }

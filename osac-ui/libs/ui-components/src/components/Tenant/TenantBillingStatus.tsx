@@ -25,7 +25,10 @@ const TenantBillingStatus = ({ tenant, billing }: TenantBillingStatusProps) => {
     return <>{t('Checking billing status…')}</>;
   }
   const state = tenantBillingState(tenant.id, billing, t);
-  const label = tenantBillingStateLabel(state, billing.providerName, t);
+  if (state.kind === 'connected') {
+    return <span className="pf-v6-u-text-break-word">{state.accountName}</span>;
+  }
+  const label = tenantBillingStateLabel(state, t);
   return <ResourceStatusLabel status={tenantBillingStatusKind(state.kind)} text={label} />;
 };
 

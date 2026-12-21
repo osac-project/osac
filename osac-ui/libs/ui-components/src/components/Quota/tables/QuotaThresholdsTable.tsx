@@ -32,8 +32,8 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import ResourceActionsMenu from '../../Resource/ResourceActionsMenu';
 import QuotaThresholdDialog from '../dialogs/QuotaThresholdDialog';
-import QuotaActionsMenu from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
@@ -286,7 +286,7 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
                         </Stack>
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
+                        <ResourceActionsMenu
                           ariaLabel={t('Actions for {{label}}', { label: info.label })}
                           actions={
                             threshold

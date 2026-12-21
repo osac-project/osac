@@ -1,20 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
-  EmptyStateActions,
   EmptyStateBody,
-  EmptyStateFooter,
-  Flex,
   Label,
   Pagination,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
-import type { TFunction } from 'i18next';
 
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import {
@@ -37,11 +30,8 @@ import NotificationDeliveriesModal from './NotificationDeliveriesModal';
 
 const PAGE_SIZE = 10;
 
-interface NotificationSubscriptionsPanelProps {
-  readOnly?: boolean;
-}
-
-const statusLabel = (subscription: NotificationSubscription, t: TFunction) => {
+const SubscriptionStatusLabel = ({ subscription }: { subscription: NotificationSubscription }) => {
+  const { t } = useTranslation();
   if (subscription.status?.autoPaused) {
     return (
       <Label color="red" isCompact>
@@ -63,32 +53,31 @@ const statusLabel = (subscription: NotificationSubscription, t: TFunction) => {
   );
 };
 
-const lastDeliveryLabel = (status: string | undefined) => {
+const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
+  const { t } = useTranslation();
   if (!status) {
     return <>—</>;
   }
-  if (status === 'failed') {
+  const normalized = status.toLowerCase();
+  if (normalized === 'failed') {
     return (
       <Label color="red" isCompact>
-        {status}
+        {t('Failed')}
       </Label>
     );
   }
-  if (status === 'delivered') {
+  if (normalized === 'delivered') {
     return (
       <Label color="green" isCompact>
-        {status}
+        {t('Delivered')}
       </Label>
     );
   }
   return <>{status}</>;
 };
 
-const NotificationSubscriptionsPanel = ({
-  readOnly = false,
-}: NotificationSubscriptionsPanelProps) => {
+const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<NotificationSubscription>();
@@ -117,7 +106,7 @@ const NotificationSubscriptionsPanel = ({
     const isPaused = subscription.spec?.paused || subscription.status?.autoPaused;
     const paused = !isPaused;
     updateSubscription.mutate(
-      { object: { id: subscription.id, spec: { paused } }, updateMask: { paths: ['spec.paused'] } },
+      { object: { id: subscription.id, spec: { paused } } },
       {
         onSuccess: () =>
           addToast({
@@ -136,21 +125,8 @@ const NotificationSubscriptionsPanel = ({
     );
   };
 
-  const createButton = readOnly ? null : (
-    <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
-      <Button
-        variant="primary"
-        icon={<PlusIcon />}
-        onClick={() => navigate('/notifications/rules/create')}
-      >
-        {t('Create notification rule')}
-      </Button>
-    </Flex>
-  );
-
   return (
     <Stack hasGutter>
-      {createButton ? <StackItem>{createButton}</StackItem> : null}
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {subscriptions.length === 0 ? (
@@ -158,19 +134,6 @@ const NotificationSubscriptionsPanel = ({
               <EmptyStateBody>
                 {t('Create a rule to send matching notifications to a webhook.')}
               </EmptyStateBody>
-              {readOnly ? null : (
-                <EmptyStateFooter>
-                  <EmptyStateActions>
-                    <Button
-                      variant="primary"
-                      icon={<PlusIcon />}
-                      onClick={() => navigate('/notifications/rules/create')}
-                    >
-                      {t('Create notification rule')}
-                    </Button>
-                  </EmptyStateActions>
-                </EmptyStateFooter>
-              )}
             </EmptyState>
           ) : (
             <Table aria-label={t('Notification rules')} variant="compact" borders>
@@ -193,35 +156,33 @@ const NotificationSubscriptionsPanel = ({
                       label: t('View deliveries'),
                       onClick: () => setDeliveriesFor(subscription),
                     },
+                    {
+                      label: t('Edit'),
+                      onClick: () => setEditing(subscription),
+                    },
+                    {
+                      label:
+                        subscription.spec?.paused || subscription.status?.autoPaused
+                          ? t('Resume')
+                          : t('Pause'),
+                      isDisabled: updateSubscription.isPending,
+                      onClick: () => togglePaused(subscription),
+                    },
+                    {
+                      label: t('Delete'),
+                      isDanger: true,
+                      isDisabled: deleteSubscription.isPending,
+                      onClick: () => setDeleting(subscription),
+                    },
                   ];
-                  if (!readOnly) {
-                    actions.push(
-                      {
-                        label: t('Edit'),
-                        onClick: () => setEditing(subscription),
-                      },
-                      {
-                        label:
-                          subscription.spec?.paused || subscription.status?.autoPaused
-                            ? t('Resume')
-                            : t('Pause'),
-                        isDisabled: updateSubscription.isPending,
-                        onClick: () => togglePaused(subscription),
-                      },
-                      {
-                        label: t('Delete'),
-                        isDanger: true,
-                        isDisabled: deleteSubscription.isPending,
-                        onClick: () => setDeleting(subscription),
-                      },
-                    );
-                  }
                   return (
                     <Tr key={subscription.id}>
                       <Td dataLabel={t('Name')}>
                         {subscription.metadata?.name ?? t('Notification rule')}
                       </Td>
-                      <Td dataLabel={t('Status')}>{statusLabel(subscription, t)}</Td>
+                      <Td dataLabel={t('Status')}>
+                        <SubscriptionStatusLabel subscription={subscription} />
+                      </Td>
                       <Td dataLabel={t('Target')} modifier="truncate">
                         <TruncatedText content={target} maxCharsDisplayed={40} />
                       </Td>
@@ -231,7 +192,7 @@ const NotificationSubscriptionsPanel = ({
                         </code>
                       </Td>
                       <Td dataLabel={t('Last delivery')}>
-                        {lastDeliveryLabel(subscription.status?.lastDeliveryStatus)}
+                        <LastDeliveryLabel status={subscription.status?.lastDeliveryStatus} />
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <ResourceActionsMenu

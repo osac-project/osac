@@ -13,9 +13,7 @@ vi.mock('@osac/ui-components/components/Notification/InboxTable', () => ({
 }));
 
 vi.mock('@osac/ui-components/components/Notification/NotificationSubscriptionsPanel', () => ({
-  default: ({ readOnly }: { readOnly?: boolean }) => (
-    <div data-testid="subscriptions-panel" data-readonly={String(readOnly ?? false)} />
-  ),
+  default: () => <div data-testid="subscriptions-panel" />,
 }));
 
 const renderPage = (role: UserRole) =>
@@ -40,15 +38,6 @@ describe('TenantNotificationsPage', () => {
 
     expect(screen.getByTestId('subscriptions-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
-  });
-
-  it('passes readOnly={false} to the rules panel for tenant-admin', async () => {
-    const user = userEvent.setup();
-    renderPage('tenant-admin');
-
-    await user.click(screen.getByRole('tab', { name: 'Rules' }));
-
-    expect(screen.getByTestId('subscriptions-panel')).toHaveAttribute('data-readonly', 'false');
   });
 
   it('does not show the Rules tab to tenant users', () => {

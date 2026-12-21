@@ -20,13 +20,14 @@ import type { TFunction } from 'i18next';
 import {
   type Notification,
   NotificationKind,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   Notifications,
 } from '@osac/types';
-import { NotificationScope } from '@osac/types';
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import {
+  canDismiss,
   isInboxKind,
   notificationResourcePath,
 } from '@osac/ui-components/components/Notification/notifications';
@@ -39,30 +40,9 @@ import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteR
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
-import type { UserRole } from '@osac/ui-components/shellTypes';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import './NotificationDetailModal.css';
-
-export const canDismiss = (notification: Notification, role: UserRole): boolean => {
-  if (isInboxKind(notification.spec?.kind)) {
-    return true;
-  }
-  return canDismissAnnouncement(role, notification.spec?.scope);
-};
-
-export const canDismissAnnouncement = (
-  role: UserRole | undefined,
-  scope: NotificationScope | undefined,
-): boolean => {
-  if (scope === NotificationScope.PLATFORM) {
-    return role === 'admin';
-  }
-  if (scope === NotificationScope.TENANT) {
-    return role === 'admin' || role === 'tenant-admin';
-  }
-  return false;
-};
 
 const resourceLinkText = (resourceKind: string | undefined, t: TFunction): string => {
   switch (resourceKind) {
@@ -98,7 +78,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const { addToast } = useToast();
   const navigate = useNavigate();
   const [confirmDismiss, setConfirmDismiss] = useState(false);
-  const [actionError, setActionError] = useState<string>();
 
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
@@ -111,27 +90,30 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const isAnnouncement = kind === NotificationKind.ANNOUNCEMENT;
   const resourcePath = notificationResourcePath(spec?.object);
   const resourceKind = spec?.object?.object?.case;
-  const scope =
-    spec?.scope === NotificationScope.PLATFORM
-      ? t('Platform')
-      : spec?.scope === NotificationScope.TENANT
-        ? t('Tenant')
-        : '—';
-
+  const scopeLabel: Record<NotificationScope, string> = {
+    [NotificationScope.UNSPECIFIED]: '—',
+    [NotificationScope.PLATFORM]: t('Platform'),
+    [NotificationScope.TENANT]: t('Tenant'),
+  };
+  const stateLabel: Record<NotificationState, string> = {
+    [NotificationState.UNSPECIFIED]: t('Unspecified'),
+    [NotificationState.UNREAD]: t('Unread'),
+    [NotificationState.READ]: t('Read'),
+  };
+  const scope = spec?.scope === undefined ? '—' : scopeLabel[spec.scope];
+  const state = spec?.state === undefined ? '—' : stateLabel[spec.state];
   const markState = async (state: NotificationState) => {
-    setActionError(undefined);
     try {
       await updateResource.mutateAsync({
         object: { id: notification.id, spec: { state } },
-        updateMask: { paths: ['spec.state'] },
       });
       addToast({
         title: state === NotificationState.READ ? t('Marked as read') : t('Marked as unread'),
         variant: 'success',
       });
       onClose();
-    } catch (error) {
-      setActionError(getErrorMessage(error));
+    } catch {
+      // Surfaced via updateResource.error in the alert below.
     }
   };
 
@@ -145,10 +127,10 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
         />
         <ModalBody>
           <Stack hasGutter>
-            {actionError ? (
+            {updateResource.error ? (
               <StackItem>
                 <Alert variant="danger" title={t('Failed to update the notification')} isInline>
-                  {actionError}
+                  {getErrorMessage(updateResource.error)}
                 </Alert>
               </StackItem>
             ) : null}
@@ -186,9 +168,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                 {isInbox ? (
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('State')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      {spec?.state === NotificationState.UNREAD ? t('Unread') : t('Read')}
-                    </DescriptionListDescription>
+                    <DescriptionListDescription>{state}</DescriptionListDescription>
                   </DescriptionListGroup>
                 ) : null}
                 {isAnnouncement ? (

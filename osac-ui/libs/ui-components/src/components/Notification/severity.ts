@@ -19,14 +19,11 @@ export const severityPresentation: Record<NotificationSeverity, SeverityPresenta
 };
 
 export const severityText = (severity: NotificationSeverity, t: TFunction): string => {
-  switch (severity) {
-    case NotificationSeverity.WARNING:
-      return t('Warning');
-    case NotificationSeverity.CRITICAL:
-      return t('Critical');
-    case NotificationSeverity.INFO:
-      return t('Info');
-    default:
-      return t('Unspecified');
-  }
+  const labels: Record<NotificationSeverity, string> = {
+    [NotificationSeverity.UNSPECIFIED]: t('Unspecified'),
+    [NotificationSeverity.INFO]: t('Info'),
+    [NotificationSeverity.WARNING]: t('Warning'),
+    [NotificationSeverity.CRITICAL]: t('Critical'),
+  };
+  return labels[severity];
 };

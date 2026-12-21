@@ -16,6 +16,7 @@ import {
   ToolbarGroup,
   ToolbarItem,
   ToolbarToggleGroup,
+  Tooltip,
 } from '@patternfly/react-core';
 import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
@@ -35,6 +36,7 @@ import {
 } from '@osac/ui-components/api/use-resource';
 import {
   NEWEST_FIRST_ORDER,
+  canDismiss,
   isInboxKind,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
@@ -60,7 +62,7 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import NotificationDetailModal, { canDismiss } from './NotificationDetailModal';
+import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
 import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
 
@@ -114,6 +116,7 @@ const InboxTable = () => {
   const {
     unreadCount,
     unreadCountLoading,
+    unreadCountError,
     isOpen: markAllOpen,
     isPending: markAllPending,
     error: markAllError,
@@ -127,7 +130,6 @@ const InboxTable = () => {
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
   });
-  const unreadLoading = unreadCountLoading;
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
@@ -136,9 +138,13 @@ const InboxTable = () => {
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
 
-  useEffect(() => {
+  // Reset to the first page in the same render the filter changes, so no
+  // request goes out with the old offset against the new filter.
+  const [previousFilter, setPreviousFilter] = useState(filter);
+  if (previousFilter !== filter) {
+    setPreviousFilter(filter);
     setPage(1);
-  }, [filter]);
+  }
 
   useEffect(() => {
     if (page > lastPage) {
@@ -165,7 +171,6 @@ const InboxTable = () => {
     updateResource
       .mutateAsync({
         object: { id: notification.id, spec: { state } },
-        updateMask: { paths: ['spec.state'] },
       })
       .then(
         () => {
@@ -233,14 +238,24 @@ const InboxTable = () => {
             </ToolbarGroup>
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
-                <Button
-                  variant="secondary"
-                  isDisabled={unreadCount === 0 || unreadLoading || markAllPending}
-                  isLoading={markAllPending}
-                  onClick={openMarkAll}
-                >
-                  {t('Mark all as read')}
-                </Button>
+                {unreadCountError ? (
+                  <Tooltip content={getErrorMessage(unreadCountError)}>
+                    <span>
+                      <Button variant="secondary" isDisabled>
+                        {t('Mark all as read')}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    isDisabled={unreadCount === 0 || unreadCountLoading || markAllPending}
+                    isLoading={markAllPending}
+                    onClick={openMarkAll}
+                  >
+                    {t('Mark all as read')}
+                  </Button>
+                )}
               </ToolbarItem>
             </ToolbarGroup>
           </ToolbarContent>

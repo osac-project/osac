@@ -54,6 +54,7 @@ export const useTenantBilling = (tenantId?: string) => {
     configured,
     isProviderUnavailable,
     providerState: allowed ? providerStatus?.state : BillingProviderState.NOT_CONFIGURED,
+    providerStatusAllowed: allowed,
     providerStatusIsLoading: allowed && status.isLoading,
     providerStatusError: allowed ? status.error : null,
     providerName: providerKey ? billingProviderDisplayName(providerKey) : t('billing provider'),

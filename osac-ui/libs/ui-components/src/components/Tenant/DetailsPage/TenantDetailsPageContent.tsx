@@ -19,10 +19,10 @@ import {
 import type { Tenant } from '@osac/types/private';
 
 import { TENANTS_LIST_PATH } from '../routes';
-import TenantBillingCard from './TenantBillingCard';
 import TenantBillingCreationWarning, {
   type TenantBillingCreationWarningData,
 } from './TenantBillingCreationWarning';
+import TenantBillingDescription from './TenantBillingDescription';
 import TenantSetup from './TenantSetup';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
@@ -108,6 +108,7 @@ const TenantDetailsPageContent = ({
                         )}
                       </DescriptionListDescription>
                     </DescriptionListGroup>
+                    <TenantBillingDescription tenant={tenant} billing={billing} />
                     {showsFreeTextBillingId(tenant.id, billing) && (
                       <DescriptionListGroup>
                         <DescriptionListTerm>{t('External billing ID')}</DescriptionListTerm>
@@ -124,11 +125,6 @@ const TenantDetailsPageContent = ({
                     </DescriptionListGroup>
                   </DescriptionList>
                 </StackItem>
-                {billing.configured && (
-                  <StackItem>
-                    <TenantBillingCard key={tenant.id} tenant={tenant} billing={billing} />
-                  </StackItem>
-                )}
               </Stack>
             </section>
           </GridItem>

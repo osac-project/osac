@@ -474,11 +474,19 @@ describe('TenantDetailsPage billing', () => {
       status: BillingProviderState.NOT_CONFIGURED,
     });
 
+    const overview = await screen.findByRole('region', { name: 'Overview' });
+    const billingGroup = within(overview)
+      .getByText('Billing')
+      .closest('.pf-v6-c-description-list__group');
+    expect(billingGroup).toHaveTextContent(/Not configured · Complete billing setup/);
     expect(await screen.findByText('External billing ID')).toBeInTheDocument();
     expect(screen.getByText(LEGACY_ID)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Complete billing setup' })).toHaveAttribute(
+      'href',
+      '/admin/tenants/tenant-connected/edit?step=billing',
+    );
     expect(screen.queryByText('Effective interval')).not.toBeInTheDocument();
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).queryByText('Billing account')).not.toBeInTheDocument();

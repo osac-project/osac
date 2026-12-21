@@ -347,6 +347,17 @@ describe('TenantListPage with billing configured', () => {
       .getAllByRole('link', { name: 'Billing pending' })
       .map((link) => link.getAttribute('href'));
     expect(setupHrefs).toEqual([SETUP_HREF('tenant-pending'), SETUP_HREF('tenant-inactive')]);
+    const pendingCard = screen
+      .getByRole('link', { name: 'pending-tenant' })
+      .closest('.pf-v6-c-card');
+    expect(pendingCard).not.toBeNull();
+    const setupLink = within(pendingCard as HTMLElement).getByRole('link', {
+      name: 'Billing pending',
+    });
+    const footer = setupLink.closest('.pf-v6-c-card__footer');
+    expect(footer).toBeInTheDocument();
+    expect(pendingCard?.querySelector('.pf-v6-c-card__body')).not.toContainElement(setupLink);
+    expect(footer?.previousElementSibling).toHaveClass('pf-v6-c-divider');
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });
 

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { requireStoragePrerequisiteSettings } from './storage_env';
 import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
 
@@ -31,32 +32,7 @@ interface Journal {
 const publicApi = '/api/fulfillment/osac.public.v1';
 const privateApi = '/api/fulfillment/osac.private.v1';
 
-const settings = () => {
-  const runDir = process.env.OSAC_STORAGE_E2E_RUN_DIR ?? '';
-  const runToken = process.env.OSAC_STORAGE_E2E_RUN_TOKEN ?? '';
-  const catalog = process.env.OSAC_STORAGE_E2E_CATALOG ?? '';
-  const image = process.env.OSAC_STORAGE_E2E_DISK_IMAGE ?? '';
-  const instanceType = process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE ?? '';
-  const tier = process.env.OSAC_STORAGE_E2E_TIER ?? '';
-  const username = process.env.OSAC_ADMIN_USERNAME ?? '';
-  const password = process.env.OSAC_ADMIN_PASSWORD ?? '';
-  if (
-    !runDir ||
-    !runToken ||
-    !catalog ||
-    !image ||
-    !instanceType ||
-    !tier ||
-    !username ||
-    !password ||
-    process.env.OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE !== 'true'
-  ) {
-    throw new Error(
-      'Automatic Storage prerequisites require administrator credentials, an LVMS tier and create/delete authorization.',
-    );
-  }
-  return { runDir, runToken, catalog, image, instanceType, tier, username, password };
-};
+const settings = requireStoragePrerequisiteSettings;
 
 const journalPath = (directory: string) => path.join(directory, 'prerequisites.json');
 

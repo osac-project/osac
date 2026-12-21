@@ -4,6 +4,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
 import { StorageTenantFixture } from './storage_tenant_fixture';
 import { VmCreatePage } from '../../../../../libs/locators/vms';
 import {
@@ -56,15 +57,7 @@ interface VolumeRecord {
   spec?: { sizeGib?: string; storageTier?: string };
 }
 
-const configured = () => ({
-  username: process.env.OSAC_STORAGE_E2E_USERNAME ?? '',
-  password: process.env.OSAC_STORAGE_E2E_PASSWORD ?? '',
-  catalog: process.env.OSAC_STORAGE_E2E_CATALOG ?? '',
-  project: process.env.OSAC_STORAGE_E2E_PROJECT ?? '',
-  instanceType: process.env.OSAC_STORAGE_E2E_INSTANCE_TYPE ?? '',
-  diskImage: process.env.OSAC_STORAGE_E2E_DISK_IMAGE ?? '',
-  tier: process.env.OSAC_STORAGE_E2E_TIER ?? '',
-});
+const configured = () => getStorageUserConfig();
 
 type StorageConfig = ReturnType<typeof configured> & {
   sshKey?: string;
@@ -80,16 +73,7 @@ const prepareConfig = async (
   if (process.env.OSAC_STORAGE_E2E_AUTO_TENANTS !== 'true') {
     return config;
   }
-  const settings = {
-    baseURL: process.env.OSAC_UI_BASE_URL ?? '',
-    adminUsername: process.env.OSAC_ADMIN_USERNAME ?? '',
-    adminPassword: process.env.OSAC_ADMIN_PASSWORD ?? '',
-    idpURL: process.env.OSAC_STORAGE_E2E_IDP_URL ?? '',
-    idpUsername: process.env.OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME ?? '',
-    idpPassword: process.env.OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD ?? '',
-    storageTier: config.tier,
-    ignoreHTTPSErrors: process.env.IGNORE_HTTPS_ERRORS === 'true',
-  };
+  const settings = getStorageFixtureSettings(config.tier);
   test.skip(
     !settings.baseURL ||
       !settings.adminUsername ||

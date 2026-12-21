@@ -81,11 +81,11 @@ var _ = Describe("Secret API CEL filters", func() {
 		program, err := env.Program(ast)
 		Expect(err).NotTo(HaveOccurred())
 
-		result, _, err := program.Eval(map[string]interface{}{
-			"this": map[string]interface{}{
-				"metadata": map[string]interface{}{
+		result, _, err := program.Eval(map[string]any{
+			"this": map[string]any{
+				"metadata": map[string]any{
 					"tenant": "system",
-					"labels": map[string]interface{}{labelKey: ""},
+					"labels": map[string]any{labelKey: ""},
 				},
 			},
 		})

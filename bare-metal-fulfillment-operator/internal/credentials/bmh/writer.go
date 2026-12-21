@@ -24,7 +24,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -65,7 +64,7 @@ func NewSecretWriter(direct directclient.Client, namespace string) (*SecretWrite
 // Create creates or updates the Secret consumed by BMO for its BMI owner.
 func (s *SecretWriter) Create(ctx context.Context, ref credentials.Reference, bmc credentials.BMC) error {
 	name := baremetalhost.CredentialsSecretName(ref.HostID)
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.namespace}}
+	secret := &corev1.Secret{Name: name, Namespace: s.namespace}
 	result, err := controllerutil.CreateOrUpdate(ctx, s.client, secret, func() error {
 		if err := s.checkSecretOwner(ctx, secret, ref.HostID, ref.BMIID); err != nil {
 			return err

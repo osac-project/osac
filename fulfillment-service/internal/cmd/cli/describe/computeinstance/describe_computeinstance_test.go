@@ -16,9 +16,11 @@ package computeinstance
 import (
 	"bytes"
 	"fmt"
-	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 	"io"
+	"strings"
 	"time"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
@@ -277,6 +279,21 @@ var _ = Describe("Compute instance identity and network fields", func() {
 		output := formatComputeInstance(ci)
 		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
 		Expect(output).NotTo(ContainSubstring("10.128.0.7"))
+	})
+
+	It("should deduplicate identical attachment IPs", func() {
+		ci := &publicv1.ComputeInstance{
+			Status: &publicv1.ComputeInstanceStatus{
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+				},
+			},
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
+		Expect(strings.Count(output, "10.0.0.5")).To(Equal(1))
 	})
 })
 

@@ -15,6 +15,3 @@ export const INITIAL_VALUES: SubscriptionWizardValues = {
   severityCritical: false,
   advancedFilter: '',
 };
-
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
-export const MAX_FILTER_LENGTH = 2048;

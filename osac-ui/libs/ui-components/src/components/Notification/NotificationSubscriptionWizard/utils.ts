@@ -5,8 +5,14 @@ import { severityInFilter } from '@osac/ui-components/components/Notification/no
 
 import type { SubscriptionWizardValues } from './types';
 
-export const selectedSeverities = (values: SubscriptionWizardValues): NotificationSeverity[] => {
-  const severities: NotificationSeverity[] = [];
+
+export type SelectableSeverity =
+  | NotificationSeverity.INFO
+  | NotificationSeverity.WARNING
+  | NotificationSeverity.CRITICAL;
+
+export const selectedSeverities = (values: SubscriptionWizardValues): SelectableSeverity[] => {
+  const severities: SelectableSeverity[] = [];
   if (values.severityInfo) {
     severities.push(NotificationSeverity.INFO);
   }
@@ -40,11 +46,7 @@ export const matchSummary = (values: SubscriptionWizardValues, t: TFunction): st
     return values.advancedFilter;
   }
   const selected = selectedSeverities(values);
-  if (selected.length === 0) {
-    return t('All severities');
-  }
-  const labels: Record<NotificationSeverity, string> = {
-    [NotificationSeverity.UNSPECIFIED]: '',
+  const labels: Record<SelectableSeverity, string> = {
     [NotificationSeverity.INFO]: t('Info'),
     [NotificationSeverity.WARNING]: t('Warning'),
     [NotificationSeverity.CRITICAL]: t('Critical'),

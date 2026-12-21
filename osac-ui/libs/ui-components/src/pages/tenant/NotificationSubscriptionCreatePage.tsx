@@ -1,4 +1,4 @@
-import NotificationSubscriptionWizard from '@osac/ui-components/components/Notification/NotificationSubscriptionWizard';
+import NotificationSubscriptionWizard from '@osac/ui-components/components/Notification/NotificationSubscriptionWizard/NotificationSubscriptionWizard';
 
 const NotificationSubscriptionCreatePage = () => <NotificationSubscriptionWizard />;
 

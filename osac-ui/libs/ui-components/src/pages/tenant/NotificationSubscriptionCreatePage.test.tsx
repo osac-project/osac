@@ -6,9 +6,14 @@ import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationSubscriptionCreatePage from './NotificationSubscriptionCreatePage';
 
-vi.mock('@osac/ui-components/components/Notification/NotificationSubscriptionWizard', () => ({
-  default: () => <div data-testid="subscription-wizard" />,
-}));
+const mockNavigate = vi.fn();
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>();
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+  };
+});
 
 const renderPage = () =>
   render(
@@ -21,9 +26,9 @@ const renderPage = () =>
   );
 
 describe('NotificationSubscriptionCreatePage', () => {
-  it('renders the wizard', () => {
+  it('renders the create-rule wizard', () => {
     renderPage();
 
-    expect(screen.getByTestId('subscription-wizard')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Create notification rule' })).toBeInTheDocument();
   });
 });

@@ -81,14 +81,6 @@ const unreadBilling = makeNotification(
   'Billing balance low',
   180n,
 );
-const tenantAnnouncement = makeNotification(
-  'notif-announcement-1',
-  NotificationKind.ANNOUNCEMENT,
-  NotificationState.UNSPECIFIED,
-  NotificationSeverity.WARNING,
-  'Planned maintenance',
-  7200n,
-);
 const readEvent = makeNotification(
   'notif-event-2',
   NotificationKind.EVENT,
@@ -97,6 +89,15 @@ const readEvent = makeNotification(
   'Instance ready',
   3600n,
 );
+const tenantAnnouncement = makeNotification(
+  'notif-announcement-1',
+  NotificationKind.ANNOUNCEMENT,
+  NotificationState.UNSPECIFIED,
+  NotificationSeverity.WARNING,
+  'Planned maintenance',
+  7200n,
+);
+
 const renderTable = (
   notifications: Notification[],
   routerEntries?: string[],
@@ -166,10 +167,8 @@ describe('InboxTable', () => {
   it('marks all unread inbox rows when the state filter is read', async () => {
     const user = userEvent.setup();
     const updates: NotificationsUpdateRequest[] = [];
-    renderTable(
-      [unreadEvent, unreadQuota, readEvent],
-      ['/?state=read'],
-      (request) => updates.push(request),
+    renderTable([unreadEvent, unreadQuota, readEvent], ['/?state=read'], (request) =>
+      updates.push(request),
     );
 
     const markAll = screen.getByRole('button', { name: 'Mark all as read' });
@@ -177,7 +176,9 @@ describe('InboxTable', () => {
     await user.click(markAll);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Mark 2 matching unread notifications as read?')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Mark 2 matching unread notifications as read?'),
+    ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
     await waitFor(() => expect(updates).toHaveLength(2));

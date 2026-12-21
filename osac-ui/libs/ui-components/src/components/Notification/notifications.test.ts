@@ -90,9 +90,9 @@ describe('notificationsListFilter', () => {
   it.each([
     ['no criteria', {}, undefined],
     [
-      'kind only',
-      { kind: NotificationKind.ANNOUNCEMENT },
-      `this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`,
+      'kinds only',
+      { kinds: [NotificationKind.ANNOUNCEMENT] },
+      `this.spec.kind in [${NotificationKind.ANNOUNCEMENT}]`,
     ],
     [
       'kind list',
@@ -120,12 +120,12 @@ describe('notificationsListFilter', () => {
     [
       'all combined into a single && string',
       {
-        kind: NotificationKind.EVENT,
+        kinds: [NotificationKind.EVENT],
         severity: [NotificationSeverity.CRITICAL],
         state: [NotificationState.UNREAD, NotificationState.READ],
         search: 'quota',
       },
-      `this.spec.kind == ${NotificationKind.EVENT} && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && this.spec.title.contains("quota")`,
+      `this.spec.kind in [${NotificationKind.EVENT}] && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && this.spec.title.contains("quota")`,
     ],
   ])('%s', (_name, criteria, expected) => {
     expect(notificationsListFilter(criteria)).toBe(expected);

@@ -1,3 +1,4 @@
+import { Code, ConnectError } from '@connectrpc/connect';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -177,6 +178,20 @@ describe('NotificationSubscriptionWizard', () => {
 
     await waitFor(() => expect(createRequests).toHaveLength(1));
     expect(createRequests[0].object?.spec?.filter).toBe('this.spec.title.contains("quota")');
+  });
+
+  it('shows the server error when the create RPC fails', async () => {
+    const user = userEvent.setup();
+    renderWizard([], () => {
+      throw new ConnectError('webhook is unreachable', Code.Unavailable);
+    });
+
+    await goToReviewStep(user);
+    await user.click(screen.getByRole('button', { name: 'Create notification rule' }));
+
+    expect(await screen.findByText('Unable to create the notification rule')).toBeInTheDocument();
+    expect(await screen.findByText(/webhook is unreachable/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'I saved it' })).toBeNull();
   });
 
   it('reports a create response that omits the signing secret', async () => {

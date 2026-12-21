@@ -15,6 +15,7 @@ package cevent_test
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -45,9 +46,7 @@ func validBody(overrides map[string]any) []byte {
 			},
 		},
 	}
-	for k, v := range overrides {
-		base[k] = v
-	}
+	maps.Copy(base, overrides)
 	body, err := json.Marshal(base)
 	Expect(err).ToNot(HaveOccurred())
 	return body

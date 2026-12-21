@@ -173,25 +173,19 @@ func main() {
 	// Wait for drain, webhook worker, and consumer before deferred Close of the
 	// producer/client — otherwise a late SendMessage can panic on a closed channel.
 	var workers sync.WaitGroup
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
+	workers.Go(func() {
 		intentDrain.Run(ctx)
-	}()
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
+	})
+	workers.Go(func() {
 		webhookWorker.Run(ctx)
-	}()
+	})
 
 	errCh := make(chan error, 1)
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
+	workers.Go(func() {
 		errCh <- consumer.RunSessions(ctx, logger, group, handler, func(context.Context) ([]string, error) {
 			return consumer.DiscoverIngestTopics(client)
 		}, *sessionInterval)
-	}()
+	})
 
 	select {
 	case <-ctx.Done():

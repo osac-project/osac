@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -203,9 +204,7 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 	// unchanged on ControllerPublishVolume/NodeStageVolume, which is how those calls learn the
 	// vendor parameters they need without this driver having to understand what they mean.
 	volumeContext := make(map[string]string, len(vol.VendorContext)+3)
-	for k, v := range vol.VendorContext {
-		volumeContext[k] = v
-	}
+	maps.Copy(volumeContext, vol.VendorContext)
 	volumeContext["osac.backend"] = backend
 	volumeContext["osac.volume-id"] = vol.VendorVolumeID
 	volumeContext["osac.protocol"] = vol.Protocol
@@ -452,9 +451,7 @@ func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.Co
 			return publishTarget{}, status.Errorf(codes.NotFound, "volume %q not found", req.GetVolumeId())
 		}
 		volumeContext := make(map[string]string, len(vol.VendorContext))
-		for k, v := range vol.VendorContext {
-			volumeContext[k] = v
-		}
+		maps.Copy(volumeContext, vol.VendorContext)
 		return publishTarget{
 			backend:        vol.Backend,
 			protocol:       vol.Protocol,
@@ -634,9 +631,7 @@ func preferredVolumeTopology(req *csi.CreateVolumeRequest) *fulfillment.VolumeTo
 
 	segments := preferred[0].GetSegments()
 	cloned := make(map[string]string, len(segments))
-	for key, value := range segments {
-		cloned[key] = value
-	}
+	maps.Copy(cloned, segments)
 	return &fulfillment.VolumeTopology{Segments: cloned}
 }
 

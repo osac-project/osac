@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -238,8 +239,7 @@ func TestRoundBillsEventsOnACustomPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating fold: %v", err)
 	}
-	foldCtx, cancelFold := context.WithCancel(context.Background())
-	defer cancelFold()
+	foldCtx := t.Context()
 	go func() { _ = foldLoop.RunTenant(foldCtx, tenant) }()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -360,8 +360,7 @@ func TestOnceHoldsRulesGateForWholeTick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating fold: %v", err)
 	}
-	foldCtx, cancelFold := context.WithCancel(context.Background())
-	defer cancelFold()
+	foldCtx := t.Context()
 	go func() { _ = foldLoop.RunTenant(foldCtx, tenant) }()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -837,7 +836,7 @@ func restore(t *testing.T, snap tenantSnapshot, tenant string) *database.Store {
 	for offset := range groups {
 		offsets = append(offsets, offset)
 	}
-	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+	slices.Sort(offsets)
 	for _, offset := range offsets {
 		if err := database.InsertFacts(ctx, tx, tenant, groups[offset], offset, ""); err != nil {
 			t.Fatalf("restoring history: %v", err)

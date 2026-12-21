@@ -78,7 +78,7 @@ func bmiStageHarness(phase, id string) (*Reconciler, *bmiObservationClient, *v1a
 	GinkgoHelper()
 	r, fc, co := nodeSetHarness("bmi-stage", nodeRequest("standard", 1))
 	co.Status.Workers = []v1alpha1.WorkerStatus{newWorkerStatus("standard", "standard", "slot", id, phase)}
-	co.Status.Workers[0].BareMetalInstance.Name = "recorded-bmi"
+	co.Status.Workers[0].Instance.Name = "recorded-bmi"
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	obs := &bmiObservationClient{nodeSetClient: fc}
 	r.fulfillment = obs
@@ -140,7 +140,7 @@ var _ = It("recovers only the recorded BMI identity", func() {
 	Expect(changed).To(BeTrue(), "repair = %v, %+v, %v", changed, res, err)
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	got := co.Status.Workers[0]
-	Expect(got.BareMetalInstance.ID).To(Equal("owned"), "lost identity/history or created during repair: %+v creates=%v", got, fc.names)
+	Expect(got.Instance.ID).To(Equal("owned"), "lost identity/history or created during repair: %+v creates=%v", got, fc.names)
 	Expect(got.Phase).To(Equal(workerPhaseWaitingForAgent), "lost identity/history or created during repair: %+v creates=%v", got, fc.names)
 	Expect(got.Name).To(Equal("slot"), "lost identity/history or created during repair: %+v creates=%v", got, fc.names)
 	Expect(got.AttemptCount).To(Equal(int32(3)), "lost identity/history or created during repair: %+v creates=%v", got, fc.names)
@@ -213,7 +213,7 @@ var _ = Describe("BMI observation rejects List errors and missing recorded names
 		It(reason, func() {
 			r, fc, co := bmiStageHarness(workerPhaseProvisioning, "")
 			if reason == "missing name" {
-				co.Status.Workers[0].BareMetalInstance.Name = ""
+				co.Status.Workers[0].Instance.Name = ""
 				Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 			}
 			if reason == "list error" {
@@ -272,9 +272,9 @@ var _ = Describe("BMI observation preserves newer references", func() {
 					Expect(kube.Get(context.Background(), client.ObjectKeyFromObject(co), latest)).To(Succeed())
 					switch mutation {
 					case "id":
-						latest.Status.Workers[0].BareMetalInstance.ID = "new-id"
+						latest.Status.Workers[0].Instance.ID = "new-id"
 					case "name":
-						latest.Status.Workers[0].BareMetalInstance.Name = "new-name"
+						latest.Status.Workers[0].Instance.Name = "new-name"
 					case "phase":
 						latest.Status.Workers[0].Phase = workerPhaseDeleting
 					}

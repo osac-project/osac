@@ -140,7 +140,7 @@ func matchUnboundAgents(
 		if !eligibleForAgentObservation(*w) || w.Phase != workerPhaseWaitingForAgent {
 			continue
 		}
-		bmiMACs := hostMACs(ctx, w.BareMetalInstance.ID)
+		bmiMACs := hostMACs(ctx, w.Instance.ID)
 		if len(bmiMACs) == 0 {
 			continue
 		}

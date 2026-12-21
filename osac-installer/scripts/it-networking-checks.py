@@ -324,6 +324,11 @@ def check_network_class(c: Checks, ns: str, release: str, values: dict) -> None:
             "security_group_icmp" not in (nc.get("status") or {}),
             f"{short(nc.get('status'))}, expected unset with provider networking disabled",
         )
+        c.check(
+            f"NetworkClass {nc_id} status.security_group_physical_noop",
+            "security_group_physical_noop" not in (nc.get("status") or {}),
+            f"{short(nc.get('status'))}, expected unset with provider networking disabled",
+        )
 
     # The fulfillment controller mirrors the NetworkClass to a CR in the OSAC
     # namespace (DECISIONS 3, 4: address plan in sixteenths).

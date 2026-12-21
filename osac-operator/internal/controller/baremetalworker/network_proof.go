@@ -30,10 +30,10 @@ type workerNetworkProof struct {
 func (r *Reconciler) freshWorkerNetworkProof(
 	ctx context.Context, co *v1alpha1.ClusterOrder, worker v1alpha1.WorkerStatus,
 ) (workerNetworkProof, bool, error) {
-	if r.fulfillment == nil || worker.BareMetalInstance.ID == "" {
+	if r.fulfillment == nil || worker.Instance.ID == "" {
 		return workerNetworkProof{}, false, nil
 	}
-	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, worker.BareMetalInstance.ID)
+	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, worker.Instance.ID)
 	if err != nil {
 		return workerNetworkProof{}, false, err
 	}
@@ -57,7 +57,7 @@ func (r *Reconciler) workerNetworkProof(
 	if o == nil {
 		return proof, false, nil
 	}
-	bmi, err := o.getBMI(ctx, r.fulfillment, w.BareMetalInstance.ID)
+	bmi, err := o.getBMI(ctx, r.fulfillment, w.Instance.ID)
 	if err != nil {
 		return proof, false, err
 	}

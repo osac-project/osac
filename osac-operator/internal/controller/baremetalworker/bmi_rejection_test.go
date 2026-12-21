@@ -173,7 +173,7 @@ var _ = Describe("recordBMICreateRejection checkpoint", func() {
 		co.Finalizers = []string{bmWorkerFinalizer}
 		Expect(r.Update(ctx, co)).To(Succeed())
 		w := newWorkerStatus("standard", "standard", "slot", "", workerPhaseProvisioning)
-		w.BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+		w.CreateState = v1alpha1.WorkerCreateStateAttempted
 		co.Status.Workers = []v1alpha1.WorkerStatus{w}
 		Expect(r.Status().Update(ctx, co)).To(Succeed())
 		return r, fc, co, &co.Status.Workers[0]
@@ -208,7 +208,7 @@ var _ = Describe("recordBMICreateRejection checkpoint", func() {
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		got := co.Status.Workers[0]
 		Expect(got.Phase).To(Equal(workerPhaseFailed), "checkpoint: %+v", got)
-		Expect(got.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "checkpoint: %+v", got)
+		Expect(got.CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "checkpoint: %+v", got)
 		Expect(got.LastFailureReason).To(Equal(eventReasonBMICreateRejected), "checkpoint: %+v", got)
 		Expect(got.LastFailureMessage).To(ContainSubstring("targets a deleting cluster"), "checkpoint: %+v", got)
 		Expect(got.LastFailureTime).NotTo(BeNil(), "checkpoint: %+v", got)
@@ -218,7 +218,7 @@ var _ = Describe("recordBMICreateRejection checkpoint", func() {
 		Expect(got.AttemptStartedAt).To(Equal(origin), "cleanup checkpoint owns clearing the origin: %+v", got)
 		// The invocation's copies reflect the persisted response.
 		Expect(prev.Phase).To(Equal(workerPhaseFailed), "copy-back: %+v", prev)
-		Expect(prev.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "copy-back: %+v", prev)
+		Expect(prev.CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "copy-back: %+v", prev)
 		recorder, ok := r.recorder.(*events.FakeRecorder)
 		Expect(ok).To(BeTrue())
 		Expect(recorder.Events).To(Receive(ContainSubstring(eventReasonBMICreateRejected)), "missing rejection event")
@@ -237,7 +237,7 @@ var _ = Describe("recordBMICreateRejection checkpoint", func() {
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		Expect(co.DeletionTimestamp).NotTo(BeNil(), "deletion did not race")
 		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseFailed), "checkpoint lost to the deletion race: %+v", co.Status.Workers[0])
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "checkpoint lost to the deletion race: %+v", co.Status.Workers[0])
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "checkpoint lost to the deletion race: %+v", co.Status.Workers[0])
 	})
 
 	It("fences a competing worker-journal write", func() {
@@ -321,7 +321,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(fc.names).To(HaveLen(1), "create not issued exactly once: %v", fc.names)
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal(workerPhaseFailed), "checkpoint: %+v", w)
-		Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "checkpoint: %+v", w)
+		Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "checkpoint: %+v", w)
 		Expect(w.LastFailureReason).To(Equal(eventReasonBMICreateRejected), "checkpoint: %+v", w)
 		Expect(w.NextRetryTime).To(BeNil(), "checkpoint arms no retry itself: %+v", w)
 		// The standard machinery arms the backoff on the next invocation.
@@ -331,7 +331,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(w.AttemptCount).To(Equal(int32(1)), "backoff not armed: %+v", w)
 		Expect(w.NextRetryTime).NotTo(BeNil(), "backoff not armed: %+v", w)
 		Expect(w.AttemptStartedAt).To(BeNil(), "cleanup checkpoint did not clear the origin: %+v", w)
-		Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "backoff not armed: %+v", w)
+		Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "backoff not armed: %+v", w)
 	})
 
 	It("retries a rejected create through the standard backoff without a tight loop", func() {
@@ -368,9 +368,9 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = stepStage(r, co) // Unknown Create result.
 		Expect(status.Code(err)).To(Equal(codes.Unavailable))
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted))
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted))
 		if legacy {
-			co.Status.Workers[0].BMICreateState = ""
+			co.Status.Workers[0].CreateState = ""
 			Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 		}
 		before := co.DeepCopy().Status.Workers[0]
@@ -382,7 +382,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(fc.names).To(HaveLen(2))
 		// Legacy journals become Attempted at the existing write-ahead
 		// boundary; the rejection must never re-arm either kind of slot.
-		before.BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+		before.CreateState = v1alpha1.WorkerCreateStateAttempted
 		Expect(co.Status.Workers[0]).To(Equal(before))
 		Expect(testutil.ToFloat64(failures)).To(Equal(count))
 		Expect(r.recorder.(*events.FakeRecorder).Events).To(BeEmpty())
@@ -402,7 +402,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(status.Code(err)).To(Equal(codes.Unavailable), "underlying code lost: %v", err)
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal(workerPhaseProvisioning), "unavailability must not fail the worker: %+v", w)
-		Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted), "journal left the attempted intent: %+v", w)
+		Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "journal left the attempted intent: %+v", w)
 		Expect(w.LastFailureReason).To(BeEmpty(), "unavailability recorded a rejection: %+v", w)
 		recorder, ok := r.recorder.(*events.FakeRecorder)
 		Expect(ok).To(BeTrue())
@@ -417,7 +417,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(added).To(BeTrue())
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
-		co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+		co.Status.Workers[0].CreateState = v1alpha1.WorkerCreateStateAttempted
 		Expect(r.Status().Update(ctx, co)).To(Succeed())
 		obs := &bmiObservationClient{nodeSetClient: fc, listErr: status.Error(codes.PermissionDenied, "list denied")}
 		r.fulfillment = obs
@@ -429,7 +429,7 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal(workerPhaseProvisioning), "recovery failure recorded a rejection: %+v", w)
-		Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted), "recovery failure recorded a rejection: %+v", w)
+		Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "recovery failure recorded a rejection: %+v", w)
 		Expect(w.LastFailureReason).To(BeEmpty(), "recovery failure recorded a rejection: %+v", w)
 	})
 
@@ -441,14 +441,14 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Expect(added).To(BeTrue())
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		// The current invocation must enter with a cancellable reservation.
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved))
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
 		// Corrupt the returned checkpoint after the status patch succeeds.
 		r.Client = &rejectionStatusClient{Client: r.Client, stripRejection: true}
 		prev := co.Status.Workers[0]
 		_, err = r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
 			&co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, indexWorkerBMIs(nil))
 		Expect(err).To(HaveOccurred(), "recording failure swallowed into the boundary requeue")
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted), "unverified response copied back")
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "unverified response copied back")
 		Expect(r.recorder.(*events.FakeRecorder).Events).To(BeEmpty())
 	})
 })

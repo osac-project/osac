@@ -128,8 +128,8 @@ var _ = It("returns after persisting reservations before issuing Create", func()
 	Expect(fc.names).To(BeEmpty(), "reservation boundary: workers=%+v creates=%v result=%+v", co.Status.Workers, fc.names, res)
 	Expect(res.IsZero()).To(BeFalse(), "reservation boundary: workers=%+v creates=%v result=%+v", co.Status.Workers, fc.names, res)
 	for _, w := range co.Status.Workers {
-		Expect(w.BareMetalInstance.Name).NotTo(Equal(""), "invalid reservation: %+v", w)
-		Expect(w.BareMetalInstance.ID).To(Equal(""), "invalid reservation: %+v", w)
+		Expect(w.Instance.Name).NotTo(Equal(""), "invalid reservation: %+v", w)
+		Expect(w.Instance.ID).To(Equal(""), "invalid reservation: %+v", w)
 	}
 })
 
@@ -145,7 +145,7 @@ var _ = It("issues at most one Create per invocation", func() {
 	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	Expect(fc.names).To(HaveLen(1), "create boundary: creates=%v result=%+v", fc.names, res)
 	Expect(res.IsZero()).To(BeFalse(), "create boundary: creates=%v result=%+v", fc.names, res)
-	if w := workerByName(co.Status.Workers, fc.names[0]); w == nil || w.BareMetalInstance.ID == "" {
+	if w := workerByName(co.Status.Workers, fc.names[0]); w == nil || w.Instance.ID == "" {
 		Fail(fmt.Sprintf("successful create identity not persisted: %+v", co.Status.Workers))
 	}
 })
@@ -243,8 +243,8 @@ var _ = Describe("Failed-worker capacity cleanup stops after one retry Delete", 
 			// Accepted deletion is not completed deletion, including the default
 			// immediate-delete fixture. Completion requires another fresh Get.
 			wantID := "recorded-id"
-			Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(wantID), "retry changed wrong slots: %+v", co.Status.Workers)
-			Expect(co.Status.Workers[1].BareMetalInstance.ID).To(Equal("second-id"), "retry changed wrong slots: %+v", co.Status.Workers)
+			Expect(co.Status.Workers[0].Instance.ID).To(Equal(wantID), "retry changed wrong slots: %+v", co.Status.Workers)
+			Expect(co.Status.Workers[1].Instance.ID).To(Equal("second-id"), "retry changed wrong slots: %+v", co.Status.Workers)
 		})
 	}
 })
@@ -266,7 +266,7 @@ var _ = Describe("Capacity actions reject concurrent spec or slot changes", func
 					case "deletion":
 						latest.Finalizers = []string{bmWorkerFinalizer}
 					case "reference":
-						latest.Status.Workers[0].BareMetalInstance.Name = "replacement"
+						latest.Status.Workers[0].Instance.Name = "replacement"
 					case "failed":
 						latest.Status.Workers[0].Phase = workerPhaseFailed
 					case "appended":
@@ -313,8 +313,8 @@ var _ = It("preserves an appended slot while persisting Create and stops the nex
 	Expect(co.Status.Workers).To(HaveLen(3), "lost appended slot: %+v", co.Status.Workers)
 	w := workerByName(co.Status.Workers, fc.names[0])
 	Expect(w).NotTo(BeNil(), "lost reserved create identity: %+v", w)
-	Expect(w.BareMetalInstance.Name).To(Equal(fc.names[0]), "lost reserved create identity: %+v", w)
-	Expect(w.BareMetalInstance.ID).To(Equal(""), "lost reserved create identity: %+v", w)
+	Expect(w.Instance.Name).To(Equal(fc.names[0]), "lost reserved create identity: %+v", w)
+	Expect(w.Instance.ID).To(Equal(""), "lost reserved create identity: %+v", w)
 })
 var _ = It("rejects reservations for a replacement ClusterOrder", func() {
 	r, _, co := nodeSetHarness("replacement-order", nodeRequest("standard", 1))
@@ -340,7 +340,7 @@ var _ = It("stops capacity actions after a foreign reference is added concurrent
 	foreign.GetMetadata().SetTenant("foreign")
 	fc.bmis = append(fc.bmis, foreign)
 	mutateCapacityOrder(r, co, func(latest *v1alpha1.ClusterOrder) {
-		latest.Status.Workers = append(latest.Status.Workers, v1alpha1.WorkerStatus{Name: "foreign", Kind: workerKindBMI, NodeSet: "standard", Phase: workerPhaseReady, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "foreign-bmi", ID: "foreign-id"}, CreationTimestamp: metav1.Now()})
+		latest.Status.Workers = append(latest.Status.Workers, v1alpha1.WorkerStatus{Name: "foreign", Kind: v1alpha1.WorkerKindBareMetalInstance, NodeSet: "standard", Phase: workerPhaseReady, Instance: v1alpha1.WorkerInstanceReference{Name: "foreign-bmi", ID: "foreign-id"}, CreationTimestamp: metav1.Now()})
 	})
 	if err := r.reconcileIdleWorkerCapacity(context.Background(), initial); err == nil {
 		Fail("unverified refreshed reference permitted capacity actions")

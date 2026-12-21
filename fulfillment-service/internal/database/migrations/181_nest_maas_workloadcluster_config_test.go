@@ -34,7 +34,7 @@ var _ = DescribeMigration("Nest MaaS WorkloadCluster configuration", func() {
 		('legacy-role-3', 'role-3', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"maas-hub"},"role":3}}}')`)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(tool.Migrate(ctx, 180)).To(Succeed())
+		Expect(tool.Migrate(ctx, 181)).To(Succeed())
 
 		var hubConfig, spokeConfig, spokeStatus []byte
 		Expect(conn.QueryRow(ctx, `select data#>'{spec,maas_hub_config}' from workload_clusters where id = 'maas-hub'`).Scan(&hubConfig)).To(Succeed())

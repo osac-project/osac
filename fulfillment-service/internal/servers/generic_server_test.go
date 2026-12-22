@@ -1477,27 +1477,31 @@ var _ = Describe("Generic server protected Secret references", func() {
 	})
 
 	It("hides protected Secret attachments by ID and name while allowing ordinary references", func() {
+		observedErrors := make(map[string]error)
 		for _, testCase := range []struct {
 			name           string
 			ref            *privatev1.SecretReference
 			expectedStatus codes.Code
 		}{
 			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build(), expectedStatus: codes.NotFound},
-			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build(), expectedStatus: codes.PermissionDenied},
-			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build(), expectedStatus: codes.PermissionDenied},
-			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build(), expectedStatus: codes.PermissionDenied},
+			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build(), expectedStatus: codes.NotFound},
+			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build(), expectedStatus: codes.NotFound},
+			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build(), expectedStatus: codes.NotFound},
 			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build(), expectedStatus: codes.NotFound},
+			{name: "missing name", ref: privatev1.SecretReference_builder{Name: "missing-secret-attachment-name", Project: "system"}.Build(), expectedStatus: codes.NotFound},
+			{name: "missing descendant-ID", ref: privatev1.SecretReference_builder{Id: "missing-descendant-secret-attachment-id", Project: "system.workloads"}.Build(), expectedStatus: codes.NotFound},
+			{name: "missing descendant-name", ref: privatev1.SecretReference_builder{Name: "missing-descendant-secret-attachment-name", Project: "system.workloads"}.Build(), expectedStatus: codes.NotFound},
 		} {
 			By(testCase.name)
 			var reference *publicv1.SecretReference
 			switch testCase.name {
 			case "ID", "missing ID":
 				reference = publicv1.SecretReference_builder{Id: testCase.ref.GetId()}.Build()
-			case "descendant-ID":
+			case "descendant-ID", "missing descendant-ID":
 				reference = publicv1.SecretReference_builder{
 					Id: testCase.ref.GetId(), Project: testCase.ref.GetProject(),
 				}.Build()
-			case "name", "descendant-name":
+			case "name", "descendant-name", "missing name", "missing descendant-name":
 				reference = publicv1.SecretReference_builder{Name: testCase.ref.GetName(), Project: testCase.ref.GetProject()}.Build()
 			}
 			response, err := publicServer.Create(ctx, publicv1.ClusterTemplatesCreateRequest_builder{
@@ -1512,6 +1516,7 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(response).To(BeNil())
 			Expect(status.Code(err)).To(Equal(testCase.expectedStatus))
+			observedErrors[testCase.name] = err
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
 			if referenceID := testCase.ref.GetId(); referenceID != "" {
@@ -1520,6 +1525,14 @@ var _ = Describe("Generic server protected Secret references", func() {
 			if referenceName := testCase.ref.GetName(); referenceName != "" {
 				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceName))
 			}
+		}
+		for _, pair := range [][2]string{
+			{"ID", "missing ID"},
+			{"name", "missing name"},
+			{"descendant-ID", "missing descendant-ID"},
+			{"descendant-name", "missing descendant-name"},
+		} {
+			Expect(status.Convert(observedErrors[pair[0]]).Message()).To(Equal(status.Convert(observedErrors[pair[1]]).Message()))
 		}
 
 		ordinaryResponse := &privatev1.ClusterTemplatesCreateResponse{}

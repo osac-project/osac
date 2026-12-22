@@ -44,8 +44,8 @@ var _ = Describe("Models Git projector", func() {
 		writer := gitops.NewMemoryWriter(nil)
 		stale, err := writer.Head(ctx)
 		Expect(err).ToNot(HaveOccurred(), "read cached head")
-		backend := newGitModelsBackend(writer, logger)
-		_, err = backend.create(ctx, "", testBackendModel("granite-3b"))
+		backend := newTestGitModelsBackend(writer)
+		_, err = backend.create(ctx, "hub-id", testBackendModel("granite-3b"))
 		Expect(err).ToNot(HaveOccurred(), "seed model projection")
 		projector, err := NewModelsGitProjector(&staleHeadWriter{Writer: writer, stale: stale}, logger)
 		Expect(err).ToNot(HaveOccurred(), "create projector")
@@ -67,12 +67,17 @@ var _ = Describe("Models Git projector", func() {
 		writer := gitops.NewMemoryWriter(nil)
 		projector, err := NewModelsGitProjector(writer, logger)
 		Expect(err).ToNot(HaveOccurred(), "create projector")
+		projector.backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+			maasHubWorkloadClusterWithObservations("hub-id", privatev1.CatalogApplicationsObservation_builder{
+				ObservedAt: timestamppb.Now(),
+			}.Build()),
+		}}
 		model := &privatev1.Model{}
 		initialModel, err := testBackendModel("granite-3b").toOSAC()
 		Expect(err).ToNot(HaveOccurred(), "convert initial model")
 		Expect(copyProtoMessage(initialModel, model)).To(Succeed(), "map model")
 
-		_, err = projector.Reconcile(ctx, "", model)
+		_, err = projector.Reconcile(ctx, "hub-id", model)
 		Expect(err).ToNot(HaveOccurred(), "create Git projection")
 		head, err := writer.Head(ctx)
 		Expect(err).ToNot(HaveOccurred(), "read first head")
@@ -81,7 +86,7 @@ var _ = Describe("Models Git projector", func() {
 		Expect(err).ToNot(HaveOccurred(), "read projected deployment")
 		publicModel := &publicv1.Model{}
 		Expect(copyProtoMessage(model, publicModel)).To(Succeed(), "map stored model")
-		current, err := projector.backend.get(ctx, "", model.GetId())
+		current, err := projector.backend.get(ctx, "hub-id", model.GetId())
 		Expect(err).ToNot(HaveOccurred(), "read projected model")
 		want, err := backendModelForUpdate(publicModel, current)
 		Expect(err).ToNot(HaveOccurred(), "convert model for update")
@@ -93,14 +98,14 @@ var _ = Describe("Models Git projector", func() {
 			Fail(fmt.Sprintf("projection differs after create:\ncurrent public spec: %v\nwanted public spec: %v\ncurrent labels: %#v\nwanted labels: %#v\ncurrent annotations: %#v\nwanted annotations: %#v", currentModel.GetSpec(), wantModel.GetSpec(), current.Metadata.Labels, want.Metadata.Labels, current.Metadata.Annotations, want.Metadata.Annotations))
 		}
 
-		_, err = projector.Reconcile(ctx, "", model)
+		_, err = projector.Reconcile(ctx, "hub-id", model)
 		Expect(err).ToNot(HaveOccurred(), "reconcile unchanged model")
 		head, err = writer.Head(ctx)
 		Expect(err).ToNot(HaveOccurred(), "read second head")
 		Expect(head.Revision()).To(Equal(firstRevision), "unchanged model created a Git revision")
 
 		model.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
-		_, err = projector.Reconcile(ctx, "", model)
+		_, err = projector.Reconcile(ctx, "hub-id", model)
 		Expect(err).ToNot(HaveOccurred(), "delete Git projection")
 		head, err = writer.Head(ctx)
 		Expect(err).ToNot(HaveOccurred(), "read final head")

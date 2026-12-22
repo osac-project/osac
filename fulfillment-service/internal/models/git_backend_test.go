@@ -305,7 +305,7 @@ var _ = Describe("Models backend status", func() {
 
 var _ = Describe("Git Models backend", func() {
 	It("lists the catalog when status is unavailable", func(ctx SpecContext) {
-		backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), logger)
+		backend := newTestGitModelsBackend(gitops.NewMemoryWriter(nil))
 		_, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b"))
 		Expect(err).ToNot(HaveOccurred(), "create model")
 		backend.workloadClusters = failingWorkloadClustersLister{err: context.DeadlineExceeded}
@@ -323,7 +323,7 @@ var _ = Describe("Git Models backend", func() {
 
 	It("supports create, list, get, update and delete", func(ctx SpecContext) {
 		writer := gitops.NewMemoryWriter(nil)
-		backend := newGitModelsBackend(writer, logger)
+		backend := newTestGitModelsBackend(writer)
 		model := backendModel{
 			ID:       "granite-3b",
 			Metadata: backendModelMetadata{Name: "granite-3b"},
@@ -380,7 +380,7 @@ var _ = Describe("Git Models backend", func() {
 	DescribeTable("retries commit conflicts",
 		func(ctx SpecContext, operation string) {
 			writer := &conflictingModelsWriter{Writer: gitops.NewMemoryWriter(nil)}
-			backend := newGitModelsBackend(writer, logger)
+			backend := newTestGitModelsBackend(writer)
 			model := testBackendModel("granite-3b")
 			if operation != "create" {
 				var err error
@@ -411,14 +411,14 @@ var _ = Describe("Git Models backend", func() {
 		writer := &conflictingModelsWriter{
 			Writer: gitops.NewMemoryWriter(nil), conflictsRemaining: gitops.ConflictAttempts,
 		}
-		backend := newGitModelsBackend(writer, logger)
+		backend := newTestGitModelsBackend(writer)
 		_, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b"))
 		Expect(status.Code(err)).To(Equal(codes.Aborted), "create error = %v", err)
 		Expect(writer.commits).To(Equal(gitops.ConflictAttempts))
 	})
 
 	It("rejects a stale update", func(ctx SpecContext) {
-		backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), logger)
+		backend := newTestGitModelsBackend(gitops.NewMemoryWriter(nil))
 		model := testBackendModel("granite-3b")
 		_, err := backend.create(ctx, "hub-id", model)
 		Expect(err).ToNot(HaveOccurred(), "Create")
@@ -430,7 +430,7 @@ var _ = Describe("Git Models backend", func() {
 
 	It("merges a masked update against the current snapshot", func(ctx SpecContext) {
 		writer := gitops.NewMemoryWriter(nil)
-		backend := newGitModelsBackend(writer, logger)
+		backend := newTestGitModelsBackend(writer)
 		model := testBackendModel("granite-3b")
 		model.Metadata.Labels = map[string]string{"team": "platform"}
 		model.Spec.Replicas = modelsInt32Ptr(1)
@@ -487,7 +487,7 @@ var _ = Describe("Git Models backend", func() {
 		seed := map[string][]byte{
 			"catalog/subscriptions/team-a.yaml": []byte("apiVersion: maas.opendatahub.io/v1alpha1\nkind: MaaSSubscription\nmetadata:\n  name: team-a\n  namespace: models-as-a-service\nspec:\n  modelRefs:\n  - name: granite-3b\n    namespace: models-as-a-service\n"),
 		}
-		backend := newGitModelsBackend(gitops.NewMemoryWriter(seed), logger)
+		backend := newTestGitModelsBackend(gitops.NewMemoryWriter(seed))
 		_, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b"))
 		Expect(err).ToNot(HaveOccurred(), "Create")
 		err = backend.call(ctx, "hub-id", "ai_grid.v1.Models/Delete", backendModelsDeleteRequest{ID: "granite-3b"}, nil)
@@ -594,6 +594,19 @@ var _ = Describe("Git Models backend", func() {
 	})
 
 	Describe("catalog ownership checks on create", func() {
+		It("fails closed when the WorkloadClusters client is not configured", func(ctx SpecContext) {
+			writer := gitops.NewMemoryWriter(nil)
+			backend := newGitModelsBackend(writer, logger)
+			_, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b"))
+			Expect(err).To(HaveOccurred(), "create succeeded without a WorkloadClusters client")
+			Expect(status.Code(err)).To(Equal(codes.Unavailable), "create error = %v", err)
+
+			head, err := writer.Head(ctx)
+			Expect(err).ToNot(HaveOccurred(), "read Git head")
+			_, err = head.Read(modelDeploymentPath("granite-3b"))
+			Expect(err).To(MatchError(gitops.ErrNotFound), "model projection was written without an ownership check")
+		})
+
 		It("soft-fails when catalog observations are missing", func(ctx SpecContext) {
 			// Lab condition: a registered MaaS Hub whose WorkloadCluster status never
 			// populates catalog_applications. The ownership check must be skipped, not
@@ -675,6 +688,17 @@ type staticWorkloadClustersLister struct {
 
 func (l staticWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
 	return privatev1.WorkloadClustersListResponse_builder{Total: int32(len(l.items)), Items: l.items}.Build(), nil
+}
+
+func newTestGitModelsBackend(writer gitops.Writer) *gitModelsBackend {
+	backend := newGitModelsBackend(writer, logger)
+	observation := privatev1.CatalogApplicationsObservation_builder{
+		ObservedAt: timestamppb.Now(),
+	}.Build()
+	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", observation),
+	}}
+	return backend
 }
 
 func maasHubWorkloadClusterWithObservations(id string, observation *privatev1.CatalogApplicationsObservation) *privatev1.WorkloadCluster {

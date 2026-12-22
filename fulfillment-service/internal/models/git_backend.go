@@ -773,7 +773,7 @@ func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model b
 // create.
 func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasHubID, id string) error {
 	if b.workloadClusters == nil {
-		return nil
+		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
 	}
 	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {

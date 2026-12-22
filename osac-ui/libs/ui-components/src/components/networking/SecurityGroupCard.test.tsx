@@ -27,9 +27,9 @@ const makeGroup = (overrides: Record<string, unknown> = {}) =>
     id: 'sg-1',
     metadata: { name: 'sg-web', project: 'web-team' },
     spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] },
-    status: { state: SecurityGroupState.READY },
+    status: { state: SecurityGroupState.READY, conditions: [] },
     ...overrides,
-  }) as SecurityGroup;
+  }) as unknown as SecurityGroup;
 
 const renderCard = (securityGroup: SecurityGroup) =>
   renderWithProviders(

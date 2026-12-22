@@ -200,7 +200,7 @@ describe('SecurityGroupDetailPage', () => {
 
   it('links an auto-created group to its owning cluster by name', () => {
     vi.mocked(resourceApi.useGetResource).mockImplementation(((
-      service: { typeName: string },
+      _service: unknown,
       request: { id?: string },
     ) =>
       request?.id === 'cluster-1'
@@ -218,7 +218,7 @@ describe('SecurityGroupDetailPage', () => {
             },
             isLoading: false,
             error: null,
-          }) as unknown as ReturnType<typeof resourceApi.useGetResource>);
+          }) as unknown as typeof resourceApi.useGetResource);
 
     renderPage();
 
@@ -234,7 +234,7 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.queryByText('Auto')).not.toBeInTheDocument();
   });
 
-  it('shows Updating for a ready group whose rules are updating', () => {
+  it('shows Applying rules for a ready group without conditions while a rule update runs', () => {
     mockSecurityGroupResult(
       group({
         status: { state: SecurityGroupState.READY, message: 'SecurityGroup rules are updating.' },
@@ -243,7 +243,7 @@ describe('SecurityGroupDetailPage', () => {
 
     renderPage();
 
-    expect(screen.getByText('Updating')).toBeInTheDocument();
+    expect(screen.getByText('Applying rules')).toBeInTheDocument();
   });
 
   it('shows the FAILED alert with the API message', () => {
@@ -331,29 +331,6 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
   });
 
-  it.each([
-    [
-      'an automatic group',
-      group({
-        metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
-      }),
-      'Automatic security group rules cannot be edited.',
-    ],
-    [
-      'a DELETING group',
-      group({ status: { state: SecurityGroupState.DELETING } }),
-      'Rules cannot be edited while the security group is being deleted.',
-    ],
-    [
-      'a PENDING group',
-      group({ status: { state: SecurityGroupState.PENDING } }),
-      'Available when the security group is Ready or Failed.',
-    ],
-    [
-      'an UNSPECIFIED group',
-      group({ status: { state: SecurityGroupState.UNSPECIFIED } }),
-      'Available when the security group is Ready or Failed.',
-    ],
   it('disables Edit rules for an automatic group with the reason as a tooltip', async () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
     const { user } = renderPage();

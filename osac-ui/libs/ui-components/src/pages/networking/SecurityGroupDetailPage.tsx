@@ -154,10 +154,7 @@ export const SecurityGroupDetailPage = () => {
                       <DescriptionListGroup>
                         <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                         <DescriptionListDescription>
-                          <SecurityGroupStatusLabel
-                            state={sg?.status?.state}
-                            message={sg?.status?.message}
-                          />
+                          <SecurityGroupStatusLabel securityGroup={sg} />
                         </DescriptionListDescription>
                       </DescriptionListGroup>
                       <DescriptionListGroup>

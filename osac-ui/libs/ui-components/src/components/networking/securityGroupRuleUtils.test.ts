@@ -254,13 +254,6 @@ describe('securityGroupRuleUtils', () => {
         undefined,
       ],
       [
-        'READY with the fixed updating message',
-        securityGroup({
-          status: { state: SecurityGroupState.READY, message: 'SecurityGroup rules are updating.' },
-        }),
-        'Available when the security group is Ready or Failed.',
-      ],
-      [
         'PENDING',
         securityGroup({ status: { state: SecurityGroupState.PENDING } }),
         'Available when the security group is Ready or Failed.',

@@ -26,6 +26,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -255,6 +256,109 @@ var _ = Describe("Public catalog item pricing", func() {
 				Expect(component.request.Values).To(HaveKeyWithValue("baremetal_instance_type", "large"))
 			}
 		}
+	})
+
+	It("prices identical default disks and node sets as distinct components", func() {
+		diskRate := billingfake.RateCardSpec{Rows: []billing.RateRow{{
+			DimensionID: "disk-size-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
+			AttributeValues: []billing.AttributeValue{
+				{Name: dimensionAdditionalDiskSize, Value: "100"},
+				{Name: dimensionAdditionalStorageTier, Value: "fast"},
+			},
+		}}}
+		nodeRates := billingfake.RateCardSpec{Rows: []billing.RateRow{
+			{DimensionID: "node-count-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
+				AttributeValues: []billing.AttributeValue{
+					{Name: dimensionNodeCount, Value: "3"},
+					{Name: dimensionBaremetalInstanceType, Value: "small"},
+				}},
+			{DimensionID: "node-type-id", PriceMethod: "QUANTITY", UnitRate: "0.50",
+				AttributeValues: []billing.AttributeValue{
+					{Name: dimensionNodeCount, Value: "3"},
+					{Name: dimensionBaremetalInstanceType, Value: "small"},
+				}},
+		}}
+		fake := billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "compute-service", Name: serviceComputeInstance,
+				Attributes: []billing.PriceableAttribute{
+					{ID: "disk-size-id", Name: dimensionAdditionalDiskSize},
+					{ID: "disk-tier-id", Name: dimensionAdditionalStorageTier},
+				}, Rates: map[string]billingfake.RateCardSpec{"USD": diskRate}},
+			{ID: "cluster-service", Name: serviceCluster,
+				Attributes: []billing.PriceableAttribute{
+					{ID: "node-count-id", Name: dimensionNodeCount},
+					{ID: "node-type-id", Name: dimensionBaremetalInstanceType},
+				}, Rates: map[string]billingfake.RateCardSpec{"USD": nodeRates}},
+		}})
+		provider := fake.Provider()
+		adapter, err := provider.Adapter()
+		Expect(err).ToNot(HaveOccurred())
+		pricer, err := pricing.NewCatalogPricer(pricing.CatalogOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		status := privatev1.BillingAccountStatus_builder{ProviderAccountReference: "provider-account"}.Build()
+		status.SetBaseCurrency("USD")
+		target := &catalogPricingTarget{
+			tenant: "pricing-test", account: privatev1.BillingAccount_builder{Id: "account", Status: status}.Build(),
+			adapter: adapter,
+		}
+		resolver := &tenantCatalogPricingResolver{provider: provider, pricer: pricer}
+		pricedIDsAndAmounts := func(result *publicv1.CatalogItemPricing) map[string]string {
+			components := make(map[string]string, len(result.GetComponents()))
+			for _, component := range result.GetComponents() {
+				components[component.GetId()] = component.GetAmount()
+			}
+			return components
+		}
+
+		disk := privatev1.ComputeInstanceDisk_builder{
+			SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Name: "fast"}.Build(),
+		}.Build()
+		diskList := privatev1.ComputeInstanceDiskList_builder{Items: []*privatev1.ComputeInstanceDisk{disk, disk}}.Build()
+		computeItem := privatev1.ComputeInstanceCatalogItem_builder{
+			Id: "duplicate-disks",
+			Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+				AdditionalDisks: privatev1.ComputeInstanceDiskListFieldPolicy_builder{
+					Editable: privatev1.EditableComputeInstanceDiskList_builder{DefaultValue: diskList}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		computeInput := catalogPricingInputFromInventory(aggregateCatalogPricingInventory(
+			[]*privatev1.ComputeInstanceCatalogItem{computeItem}, nil), serviceComputeInstance, computeItem.GetId())
+		computePrice := resolver.resolve(context.Background(), target, computeInput)
+		Expect(computePrice.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		Expect(pricedIDsAndAmounts(computePrice)).To(Equal(map[string]string{
+			"compute_instance.additional_disk_size_gib.100.additional_storage_tier.fast.position.1": "0.25",
+			"compute_instance.additional_disk_size_gib.100.additional_storage_tier.fast.position.2": "0.25",
+		}))
+
+		nodeSet := func() *privatev1.ClusterCatalogNodeSet {
+			return privatev1.ClusterCatalogNodeSet_builder{
+				Size: 3, BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "small"}.Build(),
+				}.Build(),
+			}.Build()
+		}
+		nodeSets := privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
+			"workers-a": nodeSet(), "workers-b": nodeSet(),
+		}}.Build()
+		clusterItem := privatev1.ClusterCatalogItem_builder{
+			Id: "duplicate-node-sets",
+			Fields: privatev1.ClusterCatalogItemFields_builder{
+				NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+					Editable: privatev1.EditableClusterNodeSetMap_builder{DefaultValue: nodeSets}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		clusterInput := catalogPricingInputFromInventory(aggregateCatalogPricingInventory(nil,
+			[]*privatev1.ClusterCatalogItem{clusterItem}), serviceCluster, clusterItem.GetId())
+		clusterPrice := resolver.resolve(context.Background(), target, clusterInput)
+		Expect(clusterPrice.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		Expect(pricedIDsAndAmounts(clusterPrice)).To(Equal(map[string]string{
+			"cluster.baremetal_instance_type.small.node_count.3.node_set.workers-a": "0.5",
+			"cluster.baremetal_instance_type.small.node_count.3.node_set.workers-b": "0.5",
+			"cluster.node_count.3.baremetal_instance_type.small.node_set.workers-a": "0.25",
+			"cluster.node_count.3.baremetal_instance_type.small.node_set.workers-b": "0.25",
+		}))
 	})
 
 	It("does not call the pricing seam when Get returns no item", func() {

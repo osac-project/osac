@@ -34,9 +34,10 @@ import (
 // pricedComponent is one priced part of a catalog item: the id and description the caller sees and the request that
 // prices it.
 type pricedComponent struct {
-	id          string
-	description string
-	request     pricing.ComponentRequest
+	id                 string
+	description        string
+	request            pricing.ComponentRequest
+	collisionQualifier string
 }
 
 // catalogPricingInput is the set of priced parts of one catalog item, ready for resolve.
@@ -320,7 +321,7 @@ func catalogPricingInputFromInventory(inventory catalogPricingInventory, service
 			row.GetValue() == "" {
 			continue
 		}
-		appendCatalogPricingComponent(&input, service, row.GetDimension(), row.GetValue(), values)
+		appendCatalogPricingComponent(&input, service, row.GetDimension(), row.GetValue(), values, "")
 	}
 
 	componentKinds := []catalogComponentKind{}
@@ -335,16 +336,20 @@ func catalogPricingInputFromInventory(inventory catalogPricingInventory, service
 		if group.editable {
 			input.priceMayVary = true
 		}
-		for _, componentValues := range group.values {
+		for componentIndex, componentValues := range group.values {
 			allValues := maps.Clone(values)
 			if allValues == nil {
 				allValues = make(map[string]string)
 			}
 			maps.Copy(allValues, componentValues)
+			collisionQualifier := ""
+			if componentIndex < len(group.qualifiers) {
+				collisionQualifier = group.qualifiers[componentIndex]
+			}
 			for _, dimension := range slices.Sorted(maps.Keys(componentValues)) {
 				value := componentValues[dimension]
 				if isCatalogMeteredDimension(service, dimension) && value != "" {
-					appendCatalogPricingComponent(&input, service, dimension, value, allValues)
+					appendCatalogPricingComponent(&input, service, dimension, value, allValues, collisionQualifier)
 				}
 			}
 		}
@@ -380,9 +385,9 @@ func isRepeatedCatalogDimension(service, dimension string) bool {
 		(service == serviceCluster && (dimension == dimensionNodeCount || dimension == dimensionBaremetalInstanceType))
 }
 
-// appendCatalogPricingComponent adds one priced part to input unless an identical service, dimension and values
-// request is already present.
-func appendCatalogPricingComponent(input *catalogPricingInput, service, dimension, value string, values map[string]string) {
+// appendCatalogPricingComponent adds one priced part, deduplicating base dimensions but preserving repeated parts.
+func appendCatalogPricingComponent(input *catalogPricingInput, service, dimension, value string, values map[string]string,
+	collisionQualifier string) {
 	requestValues := maps.Clone(values)
 	if requestValues == nil {
 		requestValues = make(map[string]string)
@@ -390,13 +395,16 @@ func appendCatalogPricingComponent(input *catalogPricingInput, service, dimensio
 	requestValues[dimension] = value
 	request := pricing.ComponentRequest{Service: service, Dimension: dimension, Values: requestValues}
 	key := catalogPricingRequestKey(request)
-	for _, component := range input.components {
-		if catalogPricingRequestKey(component.request) == key {
-			return
+	if !isRepeatedCatalogDimension(service, dimension) {
+		for _, component := range input.components {
+			if catalogPricingRequestKey(component.request) == key {
+				return
+			}
 		}
 	}
 	input.components = append(input.components, pricedComponent{
 		id: service + "." + dimension + "." + value, description: value, request: request,
+		collisionQualifier: collisionQualifier,
 	})
 }
 
@@ -422,12 +430,15 @@ func assignCatalogPricingComponentIDs(components []pricedComponent) {
 			continue
 		}
 		request := components[index].request
-		qualifiers := make([]string, 0, len(request.Values)*2)
+		qualifiers := make([]string, 0, len(request.Values)*2+1)
 		for _, dimension := range slices.Sorted(maps.Keys(request.Values)) {
 			if dimension == request.Dimension {
 				continue
 			}
 			qualifiers = append(qualifiers, dimension, request.Values[dimension])
+		}
+		if components[index].collisionQualifier != "" {
+			qualifiers = append(qualifiers, components[index].collisionQualifier)
 		}
 		components[index].id += "." + strings.Join(qualifiers, ".")
 	}

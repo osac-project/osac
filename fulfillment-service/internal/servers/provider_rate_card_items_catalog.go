@@ -50,8 +50,9 @@ const (
 )
 
 type catalogComponents struct {
-	values   []map[string]string
-	editable bool
+	values     []map[string]string
+	qualifiers []string
+	editable   bool
 }
 
 // catalogPricingInventory caches the unchanged public comparison rows, all items for conditionless rows, and

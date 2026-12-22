@@ -242,7 +242,8 @@ func emitAdditionalDisks(rows map[[3]string]*catalogPricingInputRow, policy *pri
 		anyValue = true
 	}
 	components.editable = anyValue
-	for _, disk := range disks {
+	for index, disk := range disks {
+		components.qualifiers = append(components.qualifiers, "position."+strconv.Itoa(index+1))
 		values := map[string]string{}
 		if disk.GetSizeGib() != 0 {
 			value := strconv.Itoa(int(disk.GetSizeGib()))
@@ -279,6 +280,7 @@ func emitNodeSets(rows map[[3]string]*catalogPricingInputRow, policy *privatev1.
 	}
 	components.editable = anyValue
 	for _, key := range sortedNodeSetKeys(nodeSets) {
+		components.qualifiers = append(components.qualifiers, "node_set."+key)
 		nodeSet := nodeSets[key]
 		values := map[string]string{}
 		if nodeSet.GetSize() != 0 {

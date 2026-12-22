@@ -122,10 +122,39 @@ func catalogItemSSHKeyReference(
 	return nil
 }
 
-// resolveAndCanonicalizeSSHKeyReference resolves a tenant-scoped SSH key for
-// storage. A protected key requires either the writer grant or the exact key
-// supplied by an already-validated policy when the caller omitted the field.
+// resolveAndCanonicalizeSSHKeyReferenceWithAuthorization resolves a VM SSH key
+// under the protected-project writer grant or an already validated catalog default.
+// resolveAndCanonicalizeSSHKeyReference preserves the original visibility-scoped
+// lookup for cluster and bare-metal callers until protected-reference support is
+// added to those resources.
 func resolveAndCanonicalizeSSHKeyReference(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	metadata *privatev1.Metadata,
+	reference *privatev1.SecretReference,
+) (*privatev1.SecretReference, error) {
+	if reference == nil {
+		return nil, nil
+	}
+	if metadata == nil {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"cannot resolve ssh_key reference without instance metadata")
+	}
+	resolved, err := resolveTenantScopedSSHKey(
+		ctx, logger, secretsDao, secretStore, metadata.GetTenant(), reference, "spec.ssh_key",
+	)
+	if err != nil {
+		if grpcstatus.Code(err) == grpccodes.NotFound {
+			return nil, grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
+		}
+		return nil, err
+	}
+	return resolved.reference, nil
+}
+
+func resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
 	ctx context.Context,
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -150,7 +179,7 @@ func resolveAndCanonicalizeSSHKeyReference(
 		}
 		return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, project)
 	}
-	resolved, err := resolveTenantScopedSSHKeyWithAuthorization(
+	resolved, err := resolveTenantScopedSSHKeyWithAuthorizationCheck(
 		ctx, logger, secretsDao, secretStore, tenant, reference, "spec.ssh_key", authorize,
 	)
 	if err != nil {
@@ -164,9 +193,29 @@ type resolvedTenantSSHKey struct {
 	publicKey []byte
 }
 
-// resolveTenantScopedSSHKey resolves and validates an SSH key Secret for a resource.
-// Callers can use the canonical reference for storage and the public key for provisioning.
+// resolveTenantScopedSSHKeyWithAuthorization resolves an SSH key after checking
+// the protected-project writer grant. Callers can use the canonical reference for
+// storage and the public key for provisioning.
+// resolveTenantScopedSSHKey keeps the original visibility-scoped lookup for
+// resources that do not yet authorize protected system-project references.
 func resolveTenantScopedSSHKey(
+	ctx context.Context,
+	logger *slog.Logger,
+	secretsDao *dao.GenericDAO[*privatev1.Secret],
+	secretStore vault.SecretStore,
+	tenant string,
+	reference *privatev1.SecretReference,
+	field string,
+) (*resolvedTenantSSHKey, error) {
+	if reference == nil {
+		return nil, nil
+	}
+	return resolveTenantScopedSSHKeyWithAuthorizationCheck(
+		ctx, logger, secretsDao, secretStore, tenant, reference, field, nil,
+	)
+}
+
+func resolveTenantScopedSSHKeyWithAuthorization(
 	ctx context.Context,
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
@@ -179,7 +228,7 @@ func resolveTenantScopedSSHKey(
 	if reference == nil {
 		return nil, nil
 	}
-	return resolveTenantScopedSSHKeyWithAuthorization(
+	return resolveTenantScopedSSHKeyWithAuthorizationCheck(
 		ctx, logger, secretsDao, secretStore, tenant, reference, field,
 		func() error {
 			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, tenant, reference.GetProject())
@@ -198,12 +247,14 @@ func resolveSSHKeySecretMetadata(
 	if err := validateTenantScopedSSHKeyReference(reference, tenant); err != nil {
 		return nil, err
 	}
-	if err := authorizeProtected(); err != nil {
-		return nil, err
-	}
 	lookupCtx := ctx
-	if auth.IsInReservedSystemProjectScope(tenant, reference.GetProject()) {
-		lookupCtx = auth.ContextForAuthorizedSystemProjectReference(ctx, tenant, reference.GetProject())
+	if authorizeProtected != nil {
+		if err := authorizeProtected(); err != nil {
+			return nil, err
+		}
+		if auth.IsInReservedSystemProjectScope(tenant, reference.GetProject()) {
+			lookupCtx = auth.ContextForAuthorizedSystemProjectReference(ctx, tenant, reference.GetProject())
+		}
 	}
 	secret, err := lookup(lookupCtx)
 	if err != nil {
@@ -220,7 +271,7 @@ func resolveSSHKeySecretMetadata(
 	return secret, nil
 }
 
-func resolveTenantScopedSSHKeyWithAuthorization(
+func resolveTenantScopedSSHKeyWithAuthorizationCheck(
 	ctx context.Context,
 	logger *slog.Logger,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],

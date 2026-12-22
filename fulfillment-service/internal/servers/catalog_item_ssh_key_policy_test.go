@@ -88,7 +88,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, nil)
+		err = validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, nil)
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(status.Convert(err).Message()).To(ContainSubstring("tenant-scoped"))
 	})
@@ -112,7 +112,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		err = validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
 		Expect(status.Code(err)).To(Equal(codes.NotFound))
 		Expect(status.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 	})
@@ -124,7 +124,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		} {
 			policy, err := fullSecretReferencePolicyFromJSON(value)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(status.Code(validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil))).
+			Expect(status.Code(validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil))).
 				To(Equal(codes.InvalidArgument))
 		}
 	})
@@ -133,7 +133,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		policy, err := fullSecretReferencePolicyFromJSON(`{"editable":{}}`)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil)).
+		Expect(validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil)).
 			To(Succeed())
 	})
 
@@ -167,11 +167,11 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = validateCatalogItemSSHKeyPolicy(ctx, restrictedTenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		err = validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, restrictedTenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		Expect(policy.GetEditable().GetDefaultValue().GetId()).To(BeEmpty())
 		Expect(policy.GetEditable().GetDefaultValue().GetProject()).To(Equal("system"))
-		Expect(validateCatalogItemSSHKeyPolicy(ctx, restrictedTenancy,
+		Expect(validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, restrictedTenancy,
 			referenceScope{tenant: testTenant}, policy, policy, secretsDao)).To(Succeed(),
 			"revalidating the unchanged protected reference must not require a new platform grant")
 		seedTenantProject(testTenant, "apps")
@@ -180,10 +180,10 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 		publicContext := withPublicAPIView(ctx)
-		unknownErr := validateCatalogItemSSHKeyPolicy(publicContext, tenancy,
+		unknownErr := validateCatalogItemSSHKeyPolicyWithAuthorization(publicContext, tenancy,
 			referenceScope{tenant: testTenant}, unknownPolicy, nil, secretsDao)
 		Expect(status.Code(unknownErr)).To(Equal(codes.NotFound))
-		publicErr := validateCatalogItemSSHKeyPolicy(publicContext, tenancy,
+		publicErr := validateCatalogItemSSHKeyPolicyWithAuthorization(publicContext, tenancy,
 			referenceScope{tenant: testTenant}, policy, nil, nil)
 		Expect(status.Code(publicErr)).To(Equal(codes.NotFound),
 			"the public API must reject a protected SSH-key reference without revealing it")
@@ -192,7 +192,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		platformAdminCtx := withPublicAPIView(auth.ContextWithSubject(ctx, &auth.Subject{
 			User: "platform-admin", Tenants: auth.AllTenants,
 		}))
-		publicPlatformAdminErr := validateCatalogItemSSHKeyPolicy(platformAdminCtx, tenancy,
+		publicPlatformAdminErr := validateCatalogItemSSHKeyPolicyWithAuthorization(platformAdminCtx, tenancy,
 			referenceScope{tenant: testTenant}, policy, nil, nil)
 		Expect(status.Code(publicPlatformAdminErr)).To(Equal(codes.NotFound),
 			"platform-wide authorization must not permit a public protected-key attachment")

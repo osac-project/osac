@@ -112,7 +112,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 
-		resolved, err := resolveTenantScopedSSHKey(
+		resolved, err := resolveTenantScopedSSHKeyWithAuthorization(
 			ctx,
 			logger,
 			server.secretsDao,
@@ -269,7 +269,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = resolveTenantScopedSSHKey(
+		_, err = resolveTenantScopedSSHKeyWithAuthorization(
 			ctx,
 			logger,
 			server.secretsDao,
@@ -341,7 +341,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 		// The mock Vault returns a public_key, so validation succeeds.
 		fetch.Return(map[string][]byte{"public_key": []byte(testSSHPublicKey)}, nil)
 
-		resolved, err := resolveTenantScopedSSHKey(
+		resolved, err := resolveTenantScopedSSHKeyWithAuthorization(
 			ctx,
 			logger,
 			server.secretsDao,

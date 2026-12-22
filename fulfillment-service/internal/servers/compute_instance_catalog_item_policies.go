@@ -59,7 +59,7 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 	warnings = append(warnings, imageWarnings...)
-	if err := validateCatalogItemSSHKeyPolicy(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 	var validateInline func([]byte) error

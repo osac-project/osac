@@ -215,7 +215,10 @@ a shared broad key can affect unrelated records.
 
 ```bash
 # On the BIND primary
+umask 077
 tsig-keygen -a hmac-sha256 osac-caas-update > /etc/named/osac-caas-update.key
+chown root:named /etc/named/osac-caas-update.key
+chmod 640 /etc/named/osac-caas-update.key
 # The key's "secret" value is DNS_RFC2136_KEY_SECRET.
 ```
 
@@ -269,6 +272,8 @@ domain, as shown in the cluster's API URL (`https://api.<cluster>.<base>`):
 
 ```bash
 PRIMARY=192.0.2.53
+CLUSTER=<cluster>   # hosted cluster name
+BASE=<base>         # cluster base domain
 
 dig @"$PRIMARY" "api.$CLUSTER.$BASE" A +norecurse +noall +comments +answer
 dig @"$PRIMARY" "api-int.$CLUSTER.$BASE" A +norecurse +noall +comments +answer

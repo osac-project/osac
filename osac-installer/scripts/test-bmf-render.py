@@ -642,17 +642,16 @@ def check_nico_wiring() -> None:
         disabled_docs = render("osac", OSAC_CHART, *args, "--set", setting)
         assert_resource_absent(disabled_docs, "Secret", aap_secret_name)
 
-    http_docs = render(
-        "osac",
-        OSAC_CHART,
-        *args,
-        "--set",
-        "bmf.nico.url=http://nico.example,bmf.nico.credentials.tokenUrl=http://idp.example/token",
-    )
-    http_config = embedded_config(http_docs, secret_name, "inventory.yaml")["options"]["nico"]
-    http_aap = resource(http_docs, "Secret", aap_secret_name)["stringData"]
-    assert http_aap["OSAC_AAP_NICO_API_URL"] == http_config["url"] == "http://nico.example"
-    assert http_aap["OSAC_AAP_NICO_TOKEN_URL"] == http_config["credentials"]["tokenUrl"] == "http://idp.example/token"
+    for field in ("bmf.nico.url", "bmf.nico.credentials.tokenUrl"):
+        for invalid_url in ("http://nico.example/token", "https:///token"):
+            assert_helm_failure(
+                f"{field} must be an HTTPS URL with a hostname",
+                "osac",
+                OSAC_CHART,
+                *args,
+                "--set",
+                f"{field}={invalid_url}",
+            )
     assert_helm_failure(
         "must start with http:// or https://",
         "osac",

@@ -54,6 +54,34 @@ def set_nico_environment(monkeypatch):
     monkeypatch.setenv("OSAC_AAP_NICO_CLIENT_SECRET", "fixture-client-secret")
 
 
+@pytest.mark.parametrize(
+    ("env_var", "variable"),
+    [
+        ("OSAC_AAP_NICO_API_URL", "aap_nico_api_url"),
+        ("OSAC_AAP_NICO_TOKEN_URL", "aap_nico_token_url"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("url", "accepted"),
+    [
+        ("https://nico.example.com/token", True),
+        ("http://nico.example.com/token", False),
+        ("https:///token", False),
+    ],
+)
+def test_config_as_code_requires_nico_https_endpoints(controller_config, monkeypatch, env_var, variable, url, accepted):
+    set_nico_environment(monkeypatch)
+    monkeypatch.setenv(env_var, url)
+
+    tasks = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/tasks/main.yml").read_text())
+    [validation] = [task for task in tasks if task["name"] == "Validate NICo credential configuration"]
+    conditions = validation["block"][1]["ansible.builtin.assert"]["that"]
+    endpoint_conditions = [condition for condition in conditions if condition.startswith(f"{variable} ")]
+
+    assert endpoint_conditions
+    assert all(controller_config.template("{{ " + condition + " }}") for condition in endpoint_conditions) is accepted
+
+
 def test_registers_nico_credential(controller_config, monkeypatch):
     set_nico_environment(monkeypatch)
 

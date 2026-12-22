@@ -236,7 +236,8 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 				}.Build(),
 			}.Build())
 
-			_, err := publicv1.NewComputeInstanceCatalogItemsClient(tenantAdminConn).Update(ctx,
+			publicCatalogItems := publicv1.NewComputeInstanceCatalogItemsClient(tenantAdminConn)
+			_, err := publicCatalogItems.Update(ctx,
 				publicv1.ComputeInstanceCatalogItemsUpdateRequest_builder{
 					Object: publicv1.ComputeInstanceCatalogItem_builder{
 						Id: item.GetId(),
@@ -251,6 +252,17 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 					UpdateMask: catalogItemUpdateMask("fields.boot_disk.size_gib"),
 				}.Build())
 			Expect(err).NotTo(HaveOccurred())
+
+			storedPublic, err := publicCatalogItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storedPublic.GetObject().GetFields().GetBootDisk().GetSizeGib().GetEditable().GetDefaultValue()).
+				To(Equal(int32(40)), "the boot-disk update must be persisted")
+
+			storedPrivate, err := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn()).Get(ctx,
+				privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: item.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(storedPrivate.GetObject().GetFields().GetSshKey().GetLocked(), item.GetFields().GetSshKey().GetLocked())).
+				To(BeTrue(), "the protected SSH-key reference must remain unchanged")
 		})
 
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {

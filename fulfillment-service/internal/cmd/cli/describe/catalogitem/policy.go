@@ -24,7 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/refformat"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -91,49 +91,12 @@ func formatText(value string, userData bool) string {
 	return strconv.Quote(clean(value))
 }
 
-type localReference interface {
-	GetId() string
-	GetName() string
+func formatRef(ref refformat.LocalReference) string {
+	return refformat.FormatRef(ref)
 }
 
-type fullReference interface {
-	localReference
-	GetTenant() string
-	GetProject() string
-	GetShared() bool
-}
-
-func formatRef(ref localReference) string {
-	if name := ref.GetName(); name != "" {
-		return name
-	}
-	if id := ref.GetId(); id != "" {
-		return id
-	}
-	return "-"
-}
-
-func formatFullRef(ref fullReference) string {
-	name := formatRef(ref)
-	var scope []string
-	tenant := ref.GetTenant()
-	if tenant == "" && ref.GetShared() {
-		tenant = auth.SharedTenant
-	}
-	if tenant != "" {
-		if tenant == auth.SharedTenant {
-			scope = append(scope, auth.SharedTenant)
-		} else {
-			scope = append(scope, "tenant: "+tenant)
-		}
-	}
-	if ref.GetProject() != "" {
-		scope = append(scope, "project: "+ref.GetProject())
-	}
-	if len(scope) > 0 {
-		name += " (" + strings.Join(scope, ", ") + ")"
-	}
-	return name
+func formatFullRef(ref refformat.FullReference) string {
+	return refformat.FormatFullRef(ref)
 }
 
 func addParameters(rows *[]row, parameters map[string]*publicv1.TemplateParameterPolicy) {

@@ -274,28 +274,26 @@ describe('securityGroupRuleUtils', () => {
         'Available when the security group is Ready or Failed.',
       ],
       [
-        'automatic label',
+        'automatic group',
         securityGroup({
-          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
-        }),
-        'Automatic security group rules cannot be edited.',
-      ],
-      [
-        'auto-sg name',
-        securityGroup({ metadata: { name: 'auto-sg-web' } }),
-        'Automatic security group rules cannot be edited.',
-      ],
-      [
-        'auto-created-for label',
-        securityGroup({
-          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
+          metadata: {
+            name: 'auto-sg-vm-1',
+            labels: {
+              'osac.openshift.io/auto-created': 'true',
+              'osac.openshift.io/auto-created-for': 'vm-1',
+              'osac.openshift.io/auto-created-kind': 'compute_instance',
+            },
+          },
         }),
         'Automatic security group rules cannot be edited.',
       ],
       [
         'automatic group that is also FAILED',
         securityGroup({
-          metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created': 'true' } },
+          metadata: {
+            name: 'auto-sg-vm-1',
+            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+          },
           status: { state: SecurityGroupState.FAILED },
         }),
         'Automatic security group rules cannot be edited.',

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import DeleteResourceButton from './DeleteResourceButton';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
-const renderDropdown = (props: { canDelete?: boolean; description?: string }) =>
+const renderDropdown = (props: { canDelete?: boolean; disabledReason?: string }) =>
   renderWithProviders(
     <Dropdown
       isOpen
@@ -20,7 +20,7 @@ const renderDropdown = (props: { canDelete?: boolean; description?: string }) =>
         <DeleteResourceButton
           isDropdown
           canDelete={props.canDelete}
-          description={props.description}
+          disabledReason={props.disabledReason}
         >
           Delete
         </DeleteResourceButton>
@@ -30,20 +30,19 @@ const renderDropdown = (props: { canDelete?: boolean; description?: string }) =>
   );
 
 describe('DeleteResourceButton', () => {
-  it('renders the description under a disabled dropdown item without a tooltip', async () => {
+  it('shows the disabled reason of a dropdown item as a tooltip', async () => {
     const user = userEvent.setup();
-    renderDropdown({ canDelete: false, description: 'System managed' });
+    renderDropdown({ canDelete: false, disabledReason: 'System managed' });
 
     const item = screen.getByRole('menuitem', { name: /Delete/ });
     expect(item).toHaveAttribute('aria-disabled', 'true');
-    expect(item).toHaveTextContent('System managed');
 
     await user.hover(item);
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
   });
 
   it('uses a neutral style for a disabled dropdown Delete', () => {
-    renderDropdown({ canDelete: false, description: 'Auto' });
+    renderDropdown({ canDelete: false, disabledReason: 'Auto' });
 
     expect(screen.getByRole('menuitem', { name: /Delete/ }).closest('li')).not.toHaveClass(
       'pf-m-danger',

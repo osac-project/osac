@@ -15,7 +15,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 type DeleteResourceButtonProps = {
   canDelete?: boolean;
   disabledReason?: string;
-  description?: string;
   showIcon?: boolean;
 } & (({ isDropdown?: false } & ButtonProps) | ({ isDropdown: true } & DropdownItemProps));
 
@@ -27,7 +26,6 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
     showIcon,
     children,
     disabledReason,
-    description,
     isDisabled,
     ...rest
   } = allProps;
@@ -39,7 +37,6 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
       <DropdownItem
         isDanger={canDelete && !isDisabled}
         isAriaDisabled={!canDelete || isDisabled}
-        description={description}
         {...(rest as DropdownItemProps)}
       >
         {showIcon ? (

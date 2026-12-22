@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Breadcrumb,
@@ -40,6 +40,7 @@ import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
 import { Timestamp } from '../../components/Primitives/Timestamp';
 import DeleteResourceButton from '../../components/Resource/DeleteResourceButton';
+import ResourceLink from '../../components/Resource/ResourceLink';
 import { useTranslation } from '../../hooks/useTranslation';
 
 // Fits the table header plus eight compact rule rows; longer lists scroll.
@@ -170,7 +171,11 @@ export const SecurityGroupDetailPage = () => {
                         <DescriptionListTerm>{t('Virtual network')}</DescriptionListTerm>
                         <DescriptionListDescription>
                           {vnId ? (
-                            <Link to={`/networking/virtual-networks/${vnId}`}>{vnName}</Link>
+                            <ResourceLink
+                              basePath="/networking/virtual-networks"
+                              id={vnId}
+                              name={vnName}
+                            />
                           ) : (
                             vnName
                           )}

@@ -116,13 +116,12 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 		{Name: "w-1", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-1", ID: "bmi-1"}, Phase: workerPhaseWaitingForAgent},
 		{Name: "w-2", Kind: v1alpha1.WorkerKindBareMetalInstance, Instance: v1alpha1.WorkerInstanceReference{Name: "w-2", ID: "bmi-2"}, Phase: workerPhaseBinding},
 	}
-	// bmi-1 reports two NICs — correlation must match against any of them.
-	hostMACs := map[string][]string{
-		"bmi-0": {"aa:bb:cc:dd:ee:00"},
-		"bmi-1": {"aa:bb:cc:dd:ee:11", "aa:bb:cc:dd:ee:1f"},
-		"bmi-2": {"aa:bb:cc:dd:ee:22"},
+	// w-1 reports two NICs — correlation must match against any of them.
+	workerMACs := map[string][]string{
+		"w-0": {"aa:bb:cc:dd:ee:00"},
+		"w-1": {"aa:bb:cc:dd:ee:11", "aa:bb:cc:dd:ee:1f"},
+		"w-2": {"aa:bb:cc:dd:ee:22"},
 	}
-	resolver := func(_ context.Context, id string) []string { return hostMACs[id] }
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 
 	for _, tt := range []struct {
@@ -144,7 +143,7 @@ var _ = It("matches compatible Agents by MAC and skips incompatible evidence", f
 		By(tt.name)
 		func() {
 			agent := makeAgent("agent", tt.agentMACs...)
-			got := matchUnboundAgents(context.Background(), co, []unstructured.Unstructured{*agent}, workers, resolver)
+			got := matchUnboundAgents(co, []unstructured.Unstructured{*agent}, workers, workerMACs)
 			var established []string
 			for name, association := range got {
 				if association.state == agentEstablished {
@@ -439,7 +438,6 @@ var _ = It("rejects incompatible MAC matches without binding an Agent", func() {
 		c := clientfake.NewClientBuilder().WithObjects(agent).Build()
 		return &Reconciler{
 			Client: c, apiReader: c, recorder: events.NewFakeRecorder(10),
-			macResolver: func(context.Context, string) []string { return []string{"aa"} },
 		}, c
 	}
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
@@ -457,7 +455,7 @@ var _ = It("rejects incompatible MAC matches without binding an Agent", func() {
 		}, "spec", "clusterDeploymentName")
 		r, c := buildReconciler(agent)
 		workers := []v1alpha1.WorkerStatus{worker}
-		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, r.macResolver, nil)
+		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, map[string][]string{worker.Name: {"aa"}}, nil)
 		Expect(err).To(HaveOccurred(), "a conflicting cluster binding must fail closed, not correlate")
 		Expect(bound).To(BeZero(), "bound %d workers despite a conflicting binding", bound)
 		got := &unstructured.Unstructured{}
@@ -475,7 +473,7 @@ var _ = It("rejects incompatible MAC matches without binding an Agent", func() {
 		}, "status", "inventory", "interfaces")
 		r, _ := buildReconciler(agent)
 		workers := []v1alpha1.WorkerStatus{worker}
-		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, r.macResolver, nil)
+		bound, err := r.matchAndBindAgents(ctx, co, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}, workers, map[string][]string{worker.Name: {"aa"}}, nil)
 		Expect(err).ToNot(HaveOccurred(), "uninterpretable inventory is unknown, not invalid: %v", err)
 		// A MAC that cannot be read is unknown association, never a match.
 		Expect(bound).To(Equal(0), "malformed inventory correlated: bound=%d phase=%s", bound, workers[0].Phase)
@@ -526,6 +524,7 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 				},
 			}},
 		}
+		workerMACs := map[string][]string{"ci-worker-bm": {computeMAC}, "ci-worker-bm-gpu": {gpuMAC}}
 		computeAgent := makeAgent("agent-compute", computeMAC)
 		gpuAgent := makeAgent("agent-gpu", gpuMAC)
 
@@ -549,20 +548,10 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 			apiReader: baseClient,
 			recorder:  events.NewFakeRecorder(2),
 		}
-		r.SetMACResolver(func(_ context.Context, resourceID string) []string {
-			switch resourceID {
-			case "bmi-compute":
-				return []string{computeMAC}
-			case "bmi-gpu":
-				return []string{gpuMAC}
-			default:
-				return nil
-			}
-		})
 
 		agents, err := r.listAgents(context.Background(), co)
 		Expect(err).ToNot(HaveOccurred())
-		workers, result, err := reconcileAgentStage(r, co, co.Status.Workers, agents)
+		workers, result, err := reconcileAgentStage(r, co, co.Status.Workers, agents, workerMACs)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(conflictClient.conflictInjected).To(BeTrue())
 		Expect(workers).To(HaveLen(2))
@@ -573,19 +562,9 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 		// The next explicit invocation observes the changed Agent and binds it;
 		// the conflict did not trigger an in-call retry or take over the Agent.
 		r = &Reconciler{Client: baseClient, apiReader: baseClient, recorder: events.NewFakeRecorder(2)}
-		r.SetMACResolver(func(_ context.Context, resourceID string) []string {
-			switch resourceID {
-			case "bmi-compute":
-				return []string{computeMAC}
-			case "bmi-gpu":
-				return []string{gpuMAC}
-			default:
-				return nil
-			}
-		})
 		agents, err = r.listAgents(context.Background(), co)
 		Expect(err).ToNot(HaveOccurred())
-		workers, result, err = reconcileAgentStage(r, co, workers, agents)
+		workers, result, err = reconcileAgentStage(r, co, workers, agents, workerMACs)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(workers).To(HaveLen(2))
 		Expect(workers[0].Phase).To(Equal(workerPhaseBinding), "workers=%+v agents=%+v", workers, agents.Items)

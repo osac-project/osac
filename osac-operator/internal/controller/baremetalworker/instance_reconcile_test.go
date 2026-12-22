@@ -82,7 +82,6 @@ func bmiStageHarness(phase, id string) (*Reconciler, *bmiObservationClient, *v1a
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	obs := &bmiObservationClient{nodeSetClient: fc}
 	r.fulfillment = obs
-	r.macResolver = func(context.Context, string) []string { return nil }
 	return r, obs, co
 }
 
@@ -104,7 +103,7 @@ func runBMIStage(ctx context.Context, r *Reconciler, co *v1alpha1.ClusterOrder) 
 
 // Identity-only deletion-stage harness uses the public finalization stages.
 func runDeletionBMIStage(ctx context.Context, r *Reconciler, co *v1alpha1.ClusterOrder) error {
-	if err := validateWorkerBMIReferences(co); err != nil {
+	if err := validateWorkerInstanceReferences(co); err != nil {
 		return err
 	}
 	o, res, err := r.observeWorkerResources(ctx, co)

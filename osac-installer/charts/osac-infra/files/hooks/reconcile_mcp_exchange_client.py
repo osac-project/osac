@@ -38,7 +38,15 @@ _HTTPS_CONTEXT: ssl.SSLContext | None = None
 DEFAULT_CLIENT_SCOPES = ["groups", "basic", "username", "organization", "roles", SCOPE_NAME]
 # Keep these clients aligned with the osac-api default scopes in realm.json. When
 # the scope is deleted and recreated, Keycloak drops its existing client links.
-API_SCOPE_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
+API_SCOPE_CLIENT_IDS = (
+    "osac-cli",
+    "osac-ui",
+    "osac-controller",
+    "osac-admin",
+    "osac-ui-backend",
+    "osac-csi-driver",
+    "osac-mcp-client",
+)
 
 
 class KeycloakError(RuntimeError):
@@ -137,7 +145,10 @@ def _scope_is_current(scope: dict[str, Any]) -> bool:
     return (
         scope.get("protocol") == "openid-connect"
         and isinstance(attributes, dict)
-        and all(attributes.get(key) == value for key, value in SCOPE_ATTRIBUTES.items())
+        # Keycloak omits empty client-scope attributes when it serializes the
+        # resource. Treat an omitted empty value as equivalent to the shipped
+        # realm representation, while still requiring every non-empty value.
+        and all(attributes.get(key, "") == value for key, value in SCOPE_ATTRIBUTES.items())
     )
 
 

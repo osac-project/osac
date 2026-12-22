@@ -30,7 +30,15 @@ assert PREPARATION_SPEC is not None and PREPARATION_SPEC.loader is not None
 PREPARATION = importlib.util.module_from_spec(PREPARATION_SPEC)
 PREPARATION_SPEC.loader.exec_module(PREPARATION)
 
-API_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
+API_CLIENT_IDS = (
+    "osac-cli",
+    "osac-ui",
+    "osac-controller",
+    "osac-admin",
+    "osac-ui-backend",
+    "osac-csi-driver",
+    "osac-mcp-client",
+)
 KEYCLOAK_SECRET_GET_COMMAND = (
     "get secret keycloak-client-secrets -n keycloak "
     "-o jsonpath=resourceVersion={.metadata.resourceVersion} "
@@ -57,6 +65,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         ]
         self.fail_scope_assignment: str | None = None
         self.scope_creates = 0
+        self.scope_updates = 0
         self.mapper_creates = 0
         self.mapper_deletes = 0
         self.client_creates = 0
@@ -150,6 +159,7 @@ class FakeKeycloakHandler(BaseHTTPRequestHandler):
             scope = next((item for item in self.state.scopes if item.get("id") == parts[4]), None)
             if scope:
                 scope.update(payload)
+                self.state.scope_updates += 1
                 self._reply(204)
             else:
                 self._reply(404)
@@ -366,6 +376,24 @@ class KeycloakReconciliationTest(unittest.TestCase):
         self.assertEqual(server.mapper_creates, 0)
         self.assertEqual(len(scope["protocolMappers"]), 1)
         self.assertEqual(scope["protocolMappers"][0]["name"], RECONCILER.AUDIENCE_MAPPER["name"])
+
+    def test_keycloak_omitted_empty_scope_attributes_are_current(self) -> None:
+        server, keycloak_url = self.start_keycloak()
+        scope = {
+            "id": "scope-osac-api",
+            "name": RECONCILER.SCOPE_NAME,
+            "protocol": "openid-connect",
+            "attributes": {
+                key: value for key, value in RECONCILER.SCOPE_ATTRIBUTES.items() if value
+            },
+            "protocolMappers": [dict(RECONCILER.AUDIENCE_MAPPER)],
+        }
+        server.scopes.append(scope)
+
+        self.reconcile(keycloak_url)
+
+        self.assertEqual(server.scope_updates, 0)
+        self.assertEqual(server.mapper_creates, 0)
 
     def test_existing_incorrect_audience_mapper_is_repaired(self) -> None:
         server, keycloak_url = self.start_keycloak()

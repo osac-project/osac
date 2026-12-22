@@ -17,20 +17,106 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 )
 
 func TestController(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Controller command")
 }
+
+var _ = Describe("Test registration hold configuration", func() {
+	It("does not construct a Kubernetes client without explicit opt-in", func() {
+		hold, err := loadTestRegistrationHold(context.Background(), "", func() (clnt.Client, error) {
+			Fail("unexpected Kubernetes client construction")
+			return nil, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hold).To(BeNil())
+	})
+
+	DescribeTable("rejects ambiguous or incomplete fixture references", func(reference string) {
+		_, err := loadTestRegistrationHold(context.Background(), reference, func() (clnt.Client, error) {
+			Fail("invalid reference must be rejected before client construction")
+			return nil, nil
+		})
+		Expect(err).To(HaveOccurred())
+	},
+		Entry("no namespace", "lease@uid"),
+		Entry("no UID", "namespace/lease"),
+		Entry("empty UID", "namespace/lease@"),
+		Entry("empty namespace", "/lease@uid"),
+		Entry("empty name", "namespace/@uid"),
+		Entry("extra segment", "namespace/lease/other@uid"),
+		Entry("extra UID", "namespace/lease@uid@other"),
+		Entry("invalid namespace", "NameSpace/lease@uid"),
+	)
+
+	It("loads the exact namespaced ConfigMap and pinned UID", func() {
+		data := `{"version":1,"runID":"command-test","tenant":"tenant-a","project":"","vmName":"run-owned","armedAt":"2026-12-01T00:00:00Z","expiresAt":"2026-12-01T00:05:00Z","vmID":"","released":false}`
+		name, err := computeinstance.TestRegistrationHoldName(data)
+		Expect(err).NotTo(HaveOccurred())
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "fixture", Name: name, UID: "pinned-uid"},
+			Data:       map[string]string{"lease.json": data},
+		}).Build()
+		hold, err := loadTestRegistrationHold(context.Background(), "fixture/"+name+"@pinned-uid", func() (clnt.Client, error) {
+			return client, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hold).NotTo(BeNil())
+		_, err = loadTestRegistrationHold(context.Background(), "other/"+name+"@pinned-uid", func() (clnt.Client, error) {
+			return client, nil
+		})
+		Expect(err).To(HaveOccurred())
+		_, err = loadTestRegistrationHold(context.Background(), "fixture/"+name+"@replacement", func() (clnt.Client, error) {
+			return client, nil
+		})
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("does not expose client construction details", func() {
+		_, err := loadTestRegistrationHold(context.Background(), "fixture/lease@uid", func() (clnt.Client, error) {
+			return nil, errors.New("sensitive-control-detail")
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).NotTo(ContainSubstring("sensitive-control-detail"))
+	})
+
+	It("preserves the fixture reference through CLI parsing", func() {
+		command := Cmd()
+		command.RunE = func(cmd *cobra.Command, _ []string) error {
+			value, err := cmd.Flags().GetString("test-volume-registration-hold")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(value).To(Equal("fixture/lease@uid"))
+			return nil
+		}
+		command.SetArgs([]string{"--test-volume-registration-hold=fixture/lease@uid"})
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		Expect(command.ExecuteContext(ctx)).To(Succeed())
+	})
+})
 
 var _ = Describe("System Project controller credentials", func() {
 	It("does not expose a provisioning activation flag", func() {

@@ -120,7 +120,7 @@ func NewCatalogPricer(options CatalogOptions) (*CatalogPricer, error) {
 // calling fetch. Otherwise concurrent callers for key share one fetch, whose CURRENT result is retained. A classified
 // provider outage serves the retained price as STALE while it is inside the stale window. Every other outcome is
 // UNAVAILABLE: a coverage gap, an ambiguous or unsupported rate, a currency problem, a malformed request, or a read
-// that ended because ctx did.
+// that ended because ctx did. A confirmed non-outage non-CURRENT result evicts the retained price.
 func (p *CatalogPricer) Price(ctx context.Context, key CatalogKey,
 	fetch func(context.Context) (Result, error)) CatalogQuote {
 	if quote, ok := p.fresh(key); ok {
@@ -139,6 +139,9 @@ func (p *CatalogPricer) Price(ctx context.Context, key CatalogKey,
 			asOf := p.options.Now()
 			p.cache.store(key, result, asOf)
 			return CatalogQuote{Status: CatalogCurrent, Currency: result.Currency, Result: result, AsOf: asOf}, nil
+		}
+		if err == nil && ctx.Err() == nil && result.Aggregate != AggregateCurrent && !providerOutage(result) {
+			p.cache.evict(key)
 		}
 		if err == nil && ctx.Err() == nil && providerOutage(result) {
 			if entry, ok := p.cache.retained(key, p.options.Now()); ok {

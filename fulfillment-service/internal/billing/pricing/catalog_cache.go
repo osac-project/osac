@@ -123,3 +123,12 @@ func (c *catalogCache) store(key CatalogKey, result Result, readAt time.Time) {
 		delete(c.entries, oldest.Value.(*catalogEntry).key)
 	}
 }
+
+func (c *catalogCache) evict(key CatalogKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element, ok := c.entries[key]; ok {
+		c.order.Remove(element)
+		delete(c.entries, key)
+	}
+}

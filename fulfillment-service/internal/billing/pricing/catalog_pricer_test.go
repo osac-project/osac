@@ -149,6 +149,23 @@ var _ = Describe("Catalog pricer", func() {
 		Expect(stale.AsOf.IsZero()).To(BeTrue())
 	})
 
+	It("does not serve a retained price after a confirmed coverage gap", func() {
+		pricer := newCatalogPricer(clock, pricing.CatalogOptions{FreshTTL: time.Minute, StaleTTL: time.Hour})
+		gap := pricing.Result{Aggregate: pricing.AggregateGapped, Components: []pricing.ComponentResult{{
+			State: pricing.StateGap, Reason: pricing.ReasonCoverageGap,
+		}}}
+		fetch := scriptedFetch(&reads, covered("0.25"), gap, outage(billing.ReasonUnavailable))
+		pricer.Price(callCtx, catalogKey("item"), fetch)
+		clock.Advance(time.Minute + time.Second)
+		missing := pricer.Price(callCtx, catalogKey("item"), fetch)
+		last := pricer.Price(callCtx, catalogKey("item"), fetch)
+
+		Expect(missing.Status).To(Equal(pricing.CatalogUnavailable))
+		Expect(last.Status).To(Equal(pricing.CatalogUnavailable))
+		Expect(last.Result.Components).To(BeEmpty())
+		Expect(reads.Load()).To(BeEquivalentTo(3))
+	})
+
 	It("reports UNAVAILABLE with no amount once the stale window has passed", func() {
 		pricer := newCatalogPricer(clock, pricing.CatalogOptions{FreshTTL: time.Minute, StaleTTL: time.Hour})
 		pricer.Price(callCtx, catalogKey("item"), scriptedFetch(&reads, covered("0.25")))
@@ -218,6 +235,22 @@ var _ = Describe("Catalog pricer", func() {
 		quote := pricer.Price(ended, catalogKey("item"), scriptedFetch(&reads, outage(billing.ReasonTimeout)))
 
 		Expect(quote.Status).To(Equal(pricing.CatalogUnavailable))
+		retained := pricer.Price(callCtx, catalogKey("item"), scriptedFetch(&reads, outage(billing.ReasonTimeout)))
+		Expect(retained.Status).To(Equal(pricing.CatalogStale))
+	})
+
+	It("keeps a retained price after a fetch error", func() {
+		pricer := newCatalogPricer(clock, pricing.CatalogOptions{FreshTTL: time.Minute, StaleTTL: time.Hour})
+		pricer.Price(callCtx, catalogKey("item"), scriptedFetch(&reads, covered("0.25")))
+		clock.Advance(time.Minute + time.Second)
+		failed := pricer.Price(callCtx, catalogKey("item"), func(context.Context) (pricing.Result, error) {
+			return pricing.Result{}, errors.New("provider read failed")
+		})
+		retained := pricer.Price(callCtx, catalogKey("item"), scriptedFetch(&reads, outage(billing.ReasonTimeout)))
+
+		Expect(failed.Status).To(Equal(pricing.CatalogUnavailable))
+		Expect(retained.Status).To(Equal(pricing.CatalogStale))
+		Expect(retained.Result.Components[0].PerSecond.String()).To(Equal("0.25"))
 	})
 
 	It("shares one provider read among concurrent misses for the same key", func() {
@@ -315,6 +348,7 @@ var _ = Describe("Catalog pricer", func() {
 		Expect(pricing.Fingerprint(small)).To(Equal(pricing.Fingerprint(same)))
 		Expect(pricing.Fingerprint(small)).ToNot(Equal(pricing.Fingerprint(large)))
 		Expect(pricing.Fingerprint(small)).ToNot(Equal(pricing.Fingerprint(append(small, large...))))
+		Expect(pricing.Fingerprint(small)).ToNot(Equal(pricing.Fingerprint([]pricing.ComponentRequest{small[0], small[0]})))
 	})
 
 	It("rejects a stale window shorter than the fresh window and negative bounds", func() {

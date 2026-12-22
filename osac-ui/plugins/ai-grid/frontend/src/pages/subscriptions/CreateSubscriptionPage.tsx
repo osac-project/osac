@@ -14,6 +14,7 @@ import { CreateSubscriptionForm } from './createSubscription/CreateSubscriptionF
 import { useModelList } from '../models/useModels';
 import { SubscriptionSchema } from '../../gen/ai_grid/v1/subscription_type_pb';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
+import { useSubscriptionReadTransport } from './subscriptionReadTransport';
 
 export const CreateSubscriptionPage: React.FC = () => {
   const { subscriptionsPath } = useCatalogPages();
@@ -23,10 +24,11 @@ export const CreateSubscriptionPage: React.FC = () => {
   // exactly what was sent, and the refusal as the form's error.
   const { draftOf } = useBackgroundWrites();
   const [searchParams] = useSearchParams();
+  const origin = useSubscriptionReadTransport() ? 'fulfillment' : 'provider';
   const [draft] = useState(() => {
     const id = searchParams.get('draft');
     const kept = id ? draftOf(id) : undefined;
-    if (kept?.subject !== 'subscription') return undefined;
+    if (kept?.subject !== 'subscription' || (kept.origin ?? 'provider') !== origin) return undefined;
     try {
       return { subscription: fromJson(SubscriptionSchema, kept.values as JsonValue), error: kept.error };
     } catch {

@@ -51,26 +51,30 @@ type clusterWorker struct {
 // The deployed providers keep responding independently of this scenario. The
 // AWX Pod observer stays active through deletion to retain worker-image evidence.
 type clusterFixture struct {
-	requestedWorkers int32
-	clusters         publicv1.ClustersClient
-	group            fixtures.InventoryGroup
-	ignition         *harness.Ignition
-	jobPods          *awx.JobPodObserver
-	settings         *scenario.Scenario
-	namespaces       map[string]types.UID
-	instances        map[types.UID]*bmfv1.BareMetalInstance
-	agents           map[types.UID]*assistedv1.Agent
-	runID            string
-	clusterID        string
-	createAttempted  bool
-	capiCluster      *capiv1.Cluster
-	order            *osacv1.ClusterOrder
-	workers          map[string]*clusterWorker
-	hostedCluster    *hypershiftv1.HostedCluster
-	nodePool         *hypershiftv1.NodePool
-	infraEnv         *assistedv1.InfraEnv
-	userDataSecrets  map[types.NamespacedName]struct{}
-	cleanupFinished  bool
+	requestedWorkers             int32
+	clusters                     publicv1.ClustersClient
+	group                        fixtures.InventoryGroup
+	ignition                     *harness.Ignition
+	jobPods                      *awx.JobPodObserver
+	settings                     *scenario.Scenario
+	namespaces                   map[string]types.UID
+	instances                    map[types.UID]*bmfv1.BareMetalInstance
+	agents                       map[types.UID]*assistedv1.Agent
+	runID                        string
+	clusterID                    string
+	createAttempted              bool
+	capiCluster                  *capiv1.Cluster
+	order                        *osacv1.ClusterOrder
+	workers                      map[string]*clusterWorker
+	hostedCluster                *hypershiftv1.HostedCluster
+	nodePool                     *hypershiftv1.NodePool
+	infraEnv                     *assistedv1.InfraEnv
+	userDataSecrets              map[types.NamespacedName]struct{}
+	managedAPIExternalIP         *osacv1.ExternalIP
+	managedAPIAttachment         *osacv1.ExternalIPAttachment
+	managedEndpointFabricManager string
+	beforeRegisterHosts          func(context.Context)
+	cleanupFinished              bool
 }
 
 // newClusterFixture retains explicit worker demand and execution evidence through cleanup.

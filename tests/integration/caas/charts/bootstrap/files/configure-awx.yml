@@ -15,7 +15,8 @@
            'osac-aap/playbook_osac_delete_compute_instance.yml',
            'osac-aap/playbook_osac_create_hosted_cluster.yml',
            'osac-aap/playbook_osac_delete_hosted_cluster.yml'
-         ] + (['osac-aap/playbook_osac_network_task.yml'] if networking_enabled | bool else []) }}
+         ] + (['osac-aap/playbook_osac_network_task.yml',
+                'osac-aap/playbook_osac_cluster_endpoints.yml'] if networking_enabled | bool else []) }}
     selected_groups: >-
       {{ ['bare-metal-fulfillment', 'compute-instance-operations', 'cluster-fulfillment']
          + (['networking-operations'] if networking_enabled | bool else []) }}
@@ -218,6 +219,10 @@
           {{ controller_templates
              | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
              | map(attribute='name') | list }}
+        selected_endpoint_template_names: >-
+          {{ controller_templates
+             | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_cluster_endpoints.yml')
+             | map(attribute='name') | list }}
 
     - name: Verify production network task templates are selected
       ansible.builtin.assert:
@@ -226,6 +231,8 @@
             not (networking_enabled | bool) or
             controller_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
             | list | length > 0
+          - >-
+            not (networking_enabled | bool) or selected_endpoint_template_names | length == 1
         fail_msg: The selected revision has no production network task templates.
         quiet: true
 
@@ -238,6 +245,10 @@
         external_access_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
+        # The Kind simulator does not provide a guest API for health checks.
+        guest_readiness_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
         kind_cluster_templates:
           - name: "{{ aap_prefix }}-create-hosted-cluster"
             extra_vars:
@@ -246,6 +257,8 @@
                 tasks_from: kind_publishing
               cluster_hooks_nodeport_address: "{{ lookup('env', 'CAAS_NODEPORT_ADDRESS') }}"
               install_step_external_access_override: "{{ external_access_override }}"
+              install_step_wait_for_nodes_override: "{{ guest_readiness_override }}"
+              install_step_wait_for_cluster_operators_override: "{{ guest_readiness_override }}"
           - name: "{{ aap_prefix }}-delete-hosted-cluster"
             extra_vars:
               delete_step_external_access_override: "{{ external_access_override }}"
@@ -256,7 +269,10 @@
           - >-
             not (networking_enabled | bool) or
             selected_network_template_names | difference(controller_templates | map(attribute='name') | list) | length == 0
-        fail_msg: Kind template overrides removed one or more production network task templates.
+          - >-
+            not (networking_enabled | bool) or
+            selected_endpoint_template_names | difference(controller_templates | map(attribute='name') | list) | length == 0
+        fail_msg: Kind template overrides removed one or more production networking task templates.
         quiet: true
 
     - name: Report bounded AWX sync policy
@@ -295,7 +311,7 @@
       ansible.builtin.set_fact:
         completed_network_templates: >-
           {{ query('ansible.controller.controller_api', 'job_templates',
-                   query_params={'name__in': selected_network_template_names | join(',')},
+                   query_params={'name__in': (selected_network_template_names + selected_endpoint_template_names) | join(',')},
                    host=aap_hostname, username=aap_username, password=aap_password,
                    verify_ssl=aap_validate_certs, return_all=true, max_objects=100) }}
       when: networking_enabled | bool
@@ -307,7 +323,10 @@
           - >-
             completed_network_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
             | map(attribute='name') | list | sort == selected_network_template_names | sort
-        fail_msg: AWX did not load every selected production network job template.
+          - >-
+            completed_network_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_cluster_endpoints.yml')
+            | map(attribute='name') | list | sort == selected_endpoint_template_names | sort
+        fail_msg: AWX did not load every selected production networking job template.
         quiet: true
       when: networking_enabled | bool
 

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
 	"strconv"
 
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -57,9 +59,19 @@ func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
 		return nil, err
 	}
 
-	api := aap.NewClient("http://awx.awx.localhost:8080/api", string(secret.Data["token"]), false)
+	api := aap.NewClient(apiBaseURL(), string(secret.Data["token"]), false)
 
 	return checkConfiguration(ctx, e, api)
+}
+
+// apiBaseURL uses the isolated host port when one is configured for this Kind cluster.
+func apiBaseURL() string {
+	port := os.Getenv("IT_AWX_PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	return "http://" + net.JoinHostPort("awx.awx.localhost", port) + "/api"
 }
 
 // checkConfiguration verifies deployment inputs independently of observed jobs.
@@ -361,6 +373,8 @@ func (selected *Installation) executionGroupID(playbook string) (int, error) {
 		name = "osac-compute-instance-operations-ig"
 	case "osac-aap/playbook_osac_create_hosted_cluster.yml",
 		"osac-aap/playbook_osac_delete_hosted_cluster.yml":
+		name = "osac-cluster-fulfillment-ig"
+	case "osac-aap/playbook_osac_cluster_endpoints.yml":
 		name = "osac-cluster-fulfillment-ig"
 	case "osac-aap/playbook_osac_network_task.yml":
 		name = "osac-networking-operations-ig"

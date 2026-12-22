@@ -107,6 +107,10 @@ var _ = Describe("CaaS management registry probe", func() {
 		Expect(pod.Spec.Containers[0].ImagePullPolicy).To(Equal(corev1.PullAlways))
 		Expect(pod.Spec.Containers[0].Command).To(Equal([]string{"/bin/sh", "-c", "exit 0"}))
 		Expect(pod.Spec.Containers[0].Args).To(BeEmpty())
+		Expect(pod.Spec.Containers[0].SecurityContext.RunAsUser).To(HaveValue(BeNumerically("==", 1001)))
+		Expect(pod.Spec.Containers[0].SecurityContext.RunAsGroup).To(HaveValue(BeNumerically("==", 1001)))
+		Expect(pod.Spec.Containers[0].SecurityContext.RunAsNonRoot).To(HaveValue(BeTrue()))
+		Expect(pod.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation).To(HaveValue(BeFalse()))
 		Expect(pod.Spec.ImagePullSecrets).To(ConsistOf(corev1.LocalObjectReference{
 			Name: managementRegistryProbePullSecretName(order),
 		}))

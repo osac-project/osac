@@ -15,6 +15,20 @@ import (
 
 const createPlaybook = "osac-aap/playbook_osac_create_bare_metal_instance.yml"
 
+var _ = Describe("AWX API address", func() {
+	It("uses the default host port when no override is set", func() {
+		GinkgoT().Setenv("IT_AWX_PORT", "")
+
+		Expect(apiBaseURL()).To(Equal("http://awx.awx.localhost:8080/api"))
+	})
+
+	It("uses the isolated host port when configured", func() {
+		GinkgoT().Setenv("IT_AWX_PORT", "8081")
+
+		Expect(apiBaseURL()).To(Equal("http://awx.awx.localhost:8081/api"))
+	})
+})
+
 var _ = Describe("Observed AWX execution evidence", func() {
 	var (
 		job      aap.Job
@@ -81,6 +95,14 @@ var _ = Describe("Observed AWX execution evidence", func() {
 		actual, err := selected.executionGroupID("osac-aap/playbook_osac_network_task.yml")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(actual).To(Equal(5))
+	})
+
+	It("selects the cluster fulfillment group for endpoint jobs", func() {
+		selected.instanceGroupIDs["osac-cluster-fulfillment-ig"] = 4
+
+		actual, err := selected.executionGroupID("osac-aap/playbook_osac_cluster_endpoints.yml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actual).To(Equal(4))
 	})
 
 	DescribeTable(

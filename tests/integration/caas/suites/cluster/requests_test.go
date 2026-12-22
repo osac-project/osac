@@ -26,6 +26,12 @@ func (s *clusterFixture) createCluster(ctx context.Context) error {
 		return err
 	}
 
+	return s.createClusterWithSpec(ctx, spec)
+}
+
+// createClusterWithSpec retains the submitted identity for cleanup.
+func (s *clusterFixture) createClusterWithSpec(ctx context.Context, spec *publicv1.ClusterSpec) error {
+	GinkgoHelper()
 	s.createAttempted = true
 	created, err := s.clusters.Create(ctx, publicv1.ClustersCreateRequest_builder{Object: publicv1.Cluster_builder{
 		Metadata: publicv1.Metadata_builder{Name: s.runID, Tenant: tenantID}.Build(),

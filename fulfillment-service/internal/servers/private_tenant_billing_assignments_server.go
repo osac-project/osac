@@ -194,6 +194,15 @@ func (s *PrivateTenantBillingAssignmentsServer) List(ctx context.Context,
 	if limit == 0 {
 		limit = 100
 	}
+	// status.reason is computed after the DAO reads rows, so a predicate on the stored JSON could never match.
+	// A filter that does not parse is left to listAssignments, which reports it as an invalid filter.
+	if fields, parseErr := filterReferencedFields(request.GetFilter()); parseErr == nil {
+		for field := range fields {
+			if fieldMatchesPrefix(field, "this.status.reason") {
+				return nil, status.Error(codes.InvalidArgument, "status.reason is computed and cannot be used in a filter")
+			}
+		}
+	}
 	page, err := s.listAssignments(ctx, request.GetFilter(), request.GetOffset(), limit)
 	if err != nil {
 		var invalid *dao.ErrValidation

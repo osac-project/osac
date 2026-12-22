@@ -2490,6 +2490,29 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(response.GetItems()).To(BeEmpty())
 		})
 
+		DescribeTable("rejects a filter that references the computed status.reason before listing", func(filter string) {
+			var accounts []billingfake.AccountSpec
+			account := newAccount(&accounts, "", "", "ACTIVE")
+			server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+			_, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account, "asg-1"))
+			Expect(err).ToNot(HaveOccurred())
+			// Both a finite and a complement subject must reject it, since only the complement path composes a filter.
+			for _, tenants := range []collections.Set[string]{
+				collections.NewSet(testTenant),
+				auth.AllTenants.Difference(collections.NewSet(otherTenant)),
+			} {
+				_, err = billingRPC(readCtx(tenants), server.List, privatev1.TenantBillingAssignmentsListRequest_builder{
+					Filter: new(filter),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("status.reason")))
+			}
+		},
+			Entry("comparison", `this.status.reason == 1`),
+			Entry("has", `has(this.status.reason)`),
+			Entry("nested in a disjunction", `!has(this.status.reason) || this.metadata.name == "asg-1"`),
+		)
+
 		DescribeTable("hides foreign current and historical rows before disclosing state or doing provider I/O",
 			func(historical bool, tenants collections.Set[string]) {
 				createOtherTenant()
@@ -2737,6 +2760,26 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				privatev1.TenantBillingAssignmentsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetId()).To(Equal(created.GetObject().GetId()))
+		})
+
+		It("lists the computed reason of a pending assignment and filters on other status fields", func() {
+			var accounts []billingfake.AccountSpec
+			account := newAccount(&accounts, "", "", "ACTIVE")
+			server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+			_, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account, "asg-1"))
+			Expect(err).ToNot(HaveOccurred())
+
+			resp, err := billingRPC(adminCtx(), server.List, &privatev1.TenantBillingAssignmentsListRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.GetItems()).To(HaveLen(1))
+			Expect(resp.GetItems()[0].GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
+
+			filtered, err := billingRPC(adminCtx(), server.List, privatev1.TenantBillingAssignmentsListRequest_builder{
+				Filter: new(`this.status.connection_state == 1`),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(filtered.GetTotal()).To(Equal(int32(1)))
 		})
 	})
 

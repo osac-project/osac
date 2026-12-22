@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import requests
 
-from tests.e2e.mcp.client import MCPClient, get_mcp_token
+from tests.e2e.mcp.client import MCPClient, MCPProtocolError, get_mcp_token
 
 
 def _response(*, status_code: int, url: str, headers: dict[str, str] | None = None, text: str = "") -> SimpleNamespace:
@@ -356,3 +357,45 @@ def test_mcp_client_closes_the_http_session_when_no_mcp_session_was_issued(monke
 
     session.delete.assert_not_called()
     session.close.assert_called_once()
+
+
+def test_mcp_client_transport_failure_uses_safe_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    session.post.side_effect = requests.ConnectionError("connection to https://internal-mcp.example failed")
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+
+    with pytest.raises(MCPProtocolError, match=r"^MCP request failed$") as excinfo:
+        client.connect()
+
+    assert excinfo.value.__cause__ is None
+    assert "internal-mcp.example" not in str(excinfo.value)
+
+
+def test_get_mcp_token_transport_failure_hides_details_in_a_long_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = SimpleNamespace(
+        verify=True,
+        get=Mock(side_effect=requests.ConnectTimeout("https://keycloak.example?credential=REDACTED timed out")),
+        post=Mock(side_effect=[]),
+    )
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    def call_get_mcp_token(depth: int) -> str:
+        if depth == 0:
+            return get_mcp_token(
+                keycloak_url="https://keycloak.example",
+                realm="test",
+                username="reader",
+                password="password",
+                resource_url="https://mcp.example",
+            )
+        return call_get_mcp_token(depth - 1)
+
+    with pytest.raises(RuntimeError, match=r"^Keycloak MCP login request failed$") as excinfo:
+        call_get_mcp_token(24)
+
+    traceback_text = str(excinfo.traceback)
+    assert excinfo.value.__cause__ is None
+    assert "keycloak.example?credential=REDACTED" not in traceback_text
+    assert "Keycloak MCP login request failed" in excinfo.exconly()

@@ -1,0 +1,46 @@
+{{- if include "bare-metal-fulfillment-operator.serviceMonitorEnabled" . }}
+{{- /* UWM runs with arbitraryFSAccessThroughSMs.deny, so the scrape
+       authenticates with the metrics-scraper Secret and verifies the service-CA
+       certificate through the ConfigMap the installer copies into the release
+       namespace. The scrape only exists when the metrics Service is served over
+       TLS. */ -}}
+{{- if .Values.metrics.tls.enabled }}
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "bare-metal-fulfillment-operator.fullname" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames:
+    - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "bare-metal-fulfillment-operator.selectorLabels" . | nindent 6 }}
+  endpoints:
+  - port: https
+    scheme: https
+    path: /metrics
+    interval: {{ include "bare-metal-fulfillment-operator.serviceMonitorInterval" . | quote }}
+    authorization:
+      type: Bearer
+      credentials:
+        name: {{ include "bare-metal-fulfillment-operator.fullname" . }}-metrics-scraper-token
+        key: token
+    tlsConfig:
+      ca:
+        configMap:
+          name: osac-observability-uwm-ca
+          key: service-ca.crt
+      # ServiceMonitor targets are pod IPs; the service-ca certificate carries
+      # Service DNS names, so verify against the Service name explicitly.
+      serverName: {{ include "bare-metal-fulfillment-operator.fullname" . }}-controller-manager-metrics-service.{{ .Release.Namespace }}.svc
+    relabelings:
+    - targetLabel: job
+      replacement: bmf-operator
+{{- end }}
+{{- end }}
+{{- end }}

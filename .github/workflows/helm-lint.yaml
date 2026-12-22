@@ -51,7 +51,8 @@ jobs:
             {"component": "osac-aap", "chart": "aap"},
             {"component": "osac-csi-driver", "chart": "csi-driver"},
             {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
-            {"component": "osac-metering", "chart": "osac-metering"}
+            {"component": "osac-metering", "chart": "osac-metering"},
+            {"component": "osac-observability", "chart": "osac-observability"}
           ]'
           pick() {
             jq -c --arg c "${CHANGED}" \
@@ -173,6 +174,10 @@ jobs:
     - name: Build chart dependencies
       working-directory: osac-installer
       run: helm dependency build charts/osac/
+
+    - name: Test observability rendering
+      working-directory: osac-installer
+      run: ./scripts/test-observability-render.sh
 
     - name: Test networking values
       working-directory: osac-installer

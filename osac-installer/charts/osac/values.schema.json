@@ -15,7 +15,11 @@
         "ingressDriver": {
           "type": "string",
           "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
-          "enum": ["", "envoy", "gatewayapi"],
+          "enum": [
+            "",
+            "envoy",
+            "gatewayapi"
+          ],
           "default": ""
         },
         "gatewayapi": {
@@ -53,13 +57,18 @@
           "description": "Optional billing provider connection shared with the fulfillment service and metering. Omit provider to run with billing disabled. The chart carries no service, dimension, unit, currency, or account-status mapping.",
           "properties": {
             "provider": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "The single billing provider endpoint. Null disables billing and renders no provider Secret mount.",
               "properties": {
                 "key": {
                   "type": "string",
                   "description": "Provider adapter key",
-                  "enum": ["m360"]
+                  "enum": [
+                    "m360"
+                  ]
                 },
                 "baseUrl": {
                   "type": "string",
@@ -89,7 +98,10 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 },
                 "caSecret": {
@@ -105,11 +117,18 @@
                       "minLength": 1
                     }
                   },
-                  "required": ["name", "key"],
+                  "required": [
+                    "name",
+                    "key"
+                  ],
                   "additionalProperties": false
                 }
               },
-              "required": ["key", "baseUrl", "credentialSecret"],
+              "required": [
+                "key",
+                "baseUrl",
+                "credentialSecret"
+              ],
               "additionalProperties": false
             },
             "tuning": {
@@ -249,7 +268,9 @@
           "default": "osac.events.",
           "anyOf": [
             {
-              "enum": [""]
+              "enum": [
+                ""
+              ]
             },
             {
               "allOf": [
@@ -261,7 +282,9 @@
                 },
                 {
                   "not": {
-                    "enum": ["osac."]
+                    "enum": [
+                      "osac."
+                    ]
                   }
                 },
                 {
@@ -277,10 +300,535 @@
           "type": "string",
           "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
           "default": "osac.notifications.",
-          "enum": ["", "osac.notifications."]
+          "enum": [
+            "",
+            "osac.notifications."
+          ]
         },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
+        },
+        "observability": {
+          "type": "object",
+          "description": "The single observability switch and its values contract. global.* is the only thing Helm propagates into subcharts, so every observability setting lives here and reaches both the umbrella templates and osac-observability.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable user workload monitoring, the UWM scrape RBAC, the ServiceMonitors, and the Thanos store with its admin query Routes.",
+              "default": false
+            },
+            "thanos": {
+              "type": "object",
+              "description": "Thanos workload sizing, retention and storage settings",
+              "properties": {
+                "image": {
+                  "type": "object",
+                  "description": "Thanos container image; the Red Hat build is published per OpenShift minor",
+                  "properties": {
+                    "registry": {
+                      "type": "string",
+                      "description": "Image registry host",
+                      "default": "registry.redhat.io"
+                    },
+                    "repository": {
+                      "type": "string",
+                      "description": "Image repository",
+                      "default": "openshift4/ose-thanos-rhel8"
+                    },
+                    "tag": {
+                      "type": "string",
+                      "description": "Image tag. Empty renders latest; set the hub cluster's OpenShift minor (for example v4.20).",
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "retention": {
+                  "type": "string",
+                  "description": "How long any role may query samples (Prometheus duration, default 365 days). 0d fails the render.",
+                  "default": "365d",
+                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                },
+                "resolution": {
+                  "type": "object",
+                  "description": "Retention per resolution level. Each level must equal thanos.retention.",
+                  "properties": {
+                    "raw": {
+                      "type": "string",
+                      "description": "Raw sample retention",
+                      "default": "365d",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    },
+                    "5m": {
+                      "type": "string",
+                      "description": "5-minute aggregate retention. Passed as the explicit Compactor --retention.resolution-5m flag only when downsampling is enabled; must equal thanos.retention.",
+                      "default": "365d",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    },
+                    "1h": {
+                      "type": "string",
+                      "description": "1-hour aggregate retention. Passed as the explicit Compactor --retention.resolution-1h flag only when downsampling is enabled; must equal thanos.retention.",
+                      "default": "365d",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "storageClass": {
+                  "type": "string",
+                  "description": "StorageClass for Receive and Compactor PVCs. Empty uses the cluster default.",
+                  "default": ""
+                },
+                "receive": {
+                  "type": "object",
+                  "description": "Thanos Receive (remote write endpoint and WAL)",
+                  "properties": {
+                    "replicas": {
+                      "type": "integer",
+                      "description": "Number of Receive pods",
+                      "default": 2,
+                      "minimum": 1
+                    },
+                    "replicationFactor": {
+                      "type": "integer",
+                      "description": "Copies of every sample kept across Receive pods",
+                      "default": 2,
+                      "minimum": 1
+                    },
+                    "resources": {
+                      "type": "object",
+                      "description": "Receive container resources",
+                      "properties": {
+                        "requests": {
+                          "type": "object",
+                          "description": "Resource requests",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "500m"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "4Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "limits": {
+                          "type": "object",
+                          "description": "Resource limits",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "2"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "8Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "pvcSize": {
+                      "type": "string",
+                      "description": "WAL PersistentVolumeClaim size per Receive pod",
+                      "default": "20Gi"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "store": {
+                  "type": "object",
+                  "description": "Thanos Store Gateway",
+                  "properties": {
+                    "replicas": {
+                      "type": "integer",
+                      "description": "Number of Store Gateway pods",
+                      "default": 2,
+                      "minimum": 1
+                    },
+                    "resources": {
+                      "type": "object",
+                      "description": "Store Gateway container resources",
+                      "properties": {
+                        "requests": {
+                          "type": "object",
+                          "description": "Resource requests",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "100m"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "256Mi"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "limits": {
+                          "type": "object",
+                          "description": "Resource limits",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "500m"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "1Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "query": {
+                  "type": "object",
+                  "description": "Thanos Query (the single PromQL endpoint)",
+                  "properties": {
+                    "replicas": {
+                      "type": "integer",
+                      "description": "Number of Query pods",
+                      "default": 2,
+                      "minimum": 1
+                    },
+                    "resources": {
+                      "type": "object",
+                      "description": "Query container resources",
+                      "properties": {
+                        "requests": {
+                          "type": "object",
+                          "description": "Resource requests",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "500m"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "1Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "limits": {
+                          "type": "object",
+                          "description": "Resource limits",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "2"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "4Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "compactor": {
+                  "type": "object",
+                  "description": "Thanos Compactor",
+                  "properties": {
+                    "resources": {
+                      "type": "object",
+                      "description": "Compactor container resources",
+                      "properties": {
+                        "requests": {
+                          "type": "object",
+                          "description": "Resource requests",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "500m"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "2Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "limits": {
+                          "type": "object",
+                          "description": "Resource limits",
+                          "properties": {
+                            "cpu": {
+                              "type": "string",
+                              "default": "2"
+                            },
+                            "memory": {
+                              "type": "string",
+                              "default": "4Gi"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "pvcSize": {
+                      "type": "string",
+                      "description": "Working PersistentVolumeClaim size for compaction",
+                      "default": "100Gi"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "deduplication": {
+                  "type": "object",
+                  "description": "How Query removes duplicate copies of replicated samples",
+                  "properties": {
+                    "replicaLabel": {
+                      "type": "string",
+                      "description": "Label Receive stamps with each pod's name; Query deduplicates on it",
+                      "default": "replica"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "downsampling": {
+                  "type": "object",
+                  "description": "Whether the Compactor keeps 5-minute and 1-hour aggregates",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "When false (default) the Compactor runs with --downsampling.disable and keeps no 5-minute or 1-hour aggregates. When true the Compactor runs with explicit --retention.resolution-5m and --retention.resolution-1h built from thanos.resolution; osac.validateValues requires both to equal thanos.retention, so every role keeps one retention and long-range admin queries return coarser points than the raw samples collected.",
+                      "default": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "services": {
+              "type": "object",
+              "description": "Images for the OSAC helper and authentication proxies",
+              "properties": {
+                "metricsAuth": {
+                  "type": "object",
+                  "description": "OSAC helper image (remote-write configuration and query allowlist)",
+                  "properties": {
+                    "repository": {
+                      "type": "string",
+                      "default": "ghcr.io/osac-project/osac-observability"
+                    },
+                    "tag": {
+                      "type": "string",
+                      "description": "Image tag; overwritten at release time",
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "clusterRemoteWrite": {
+              "type": "object",
+              "description": "Remote write from tenant and workload clusters. No controller enforces these settings in this release.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Reserved for the managed-cluster write path; no controller reads it in this release",
+                  "default": false
+                },
+                "certificateDuration": {
+                  "type": "string",
+                  "description": "Cluster client certificate lifetime",
+                  "default": "90d",
+                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                },
+                "renewBefore": {
+                  "type": "string",
+                  "description": "How long before expiry the client certificate is renewed",
+                  "default": "30d",
+                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                }
+              },
+              "additionalProperties": false
+            },
+            "tenant": {
+              "type": "object",
+              "description": "Per-tenant query limits. No controller enforces them in this release; admins are not limited.",
+              "properties": {
+                "limits": {
+                  "type": "object",
+                  "description": "Per-tenant query limits",
+                  "properties": {
+                    "maxConcurrentQueries": {
+                      "type": "integer",
+                      "description": "Maximum queries a single tenant may run at once",
+                      "default": 10,
+                      "minimum": 1
+                    },
+                    "maxQueryRange": {
+                      "type": "string",
+                      "description": "Maximum range a tenant query may cover",
+                      "default": "24h",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    },
+                    "queryTimeout": {
+                      "type": "string",
+                      "description": "Maximum duration of a tenant query",
+                      "default": "2m",
+                      "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "collection": {
+              "type": "object",
+              "description": "Metrics collection settings",
+              "properties": {
+                "osacControlPlane": {
+                  "type": "string",
+                  "description": "Scrape interval for every OSAC control-plane target (Prometheus duration, e.g. 30s)",
+                  "default": "30s",
+                  "pattern": "^([0-9]+(ms|s|m|h|d|w|y))+$"
+                },
+                "platformNamespaces": {
+                  "type": "array",
+                  "description": "Namespaces whose kube_pod_* and container_* series are kept; all others are dropped before the write",
+                  "default": [
+                    "osac",
+                    "osac-csi",
+                    "osac-observability"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "providerOnlyMetrics": {
+                  "type": "array",
+                  "description": "Metric families only a Cloud Provider Admin may read; every stored series is stamped visibility=platform or visibility=provider from this list and the infrastructure admin Route is restricted to platform",
+                  "default": [
+                    "osac_metering_.*"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "keepMetricFamilies": {
+                  "type": "array",
+                  "description": "Metric families the store keeps; an empty list is the first-stage allow-all policy, and configuring families restores the stamp-and-drop allowlist through values alone",
+                  "default": [],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "dropMetricFamilies": {
+                  "type": "array",
+                  "description": "Metric families dropped even when the keep list is empty; an empty list drops nothing",
+                  "default": [],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "objectStorage": {
+              "type": "object",
+              "description": "S3-compatible bucket Thanos persists into. The chart takes a Secret name only and never key material.",
+              "properties": {
+                "secretName": {
+                  "type": "string",
+                  "description": "Existing Secret in osac-observability with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY keys. Required when enabled.",
+                  "default": ""
+                },
+                "endpoint": {
+                  "type": "string",
+                  "description": "S3 endpoint URL, for example https://s3.example.com. Required when enabled.",
+                  "default": "",
+                  "pattern": "^(https?://[^/\\s]+(/.*)?)?$"
+                },
+                "bucket": {
+                  "type": "string",
+                  "description": "Bucket the Cloud Infrastructure Admin created. Required when enabled.",
+                  "default": ""
+                },
+                "region": {
+                  "type": "string",
+                  "description": "Bucket region; may be empty for some S3-compatible stores",
+                  "default": ""
+                },
+                "insecure": {
+                  "type": "boolean",
+                  "description": "Skip TLS verification when talking to the endpoint",
+                  "default": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "admin": {
+              "type": "object",
+              "description": "Admin query settings",
+              "properties": {
+                "openshiftGroup": {
+                  "type": "string",
+                  "description": "OpenShift group allowed through thanos-query-admin-openshift",
+                  "default": "osac-cloud-infrastructure-admins"
+                }
+              },
+              "additionalProperties": false
+            },
+            "keycloak": {
+              "type": "object",
+              "description": "Keycloak client and role settings for the OSAC-signed-in admin Route",
+              "properties": {
+                "realm": {
+                  "type": "string",
+                  "description": "Keycloak realm name",
+                  "default": "osac"
+                },
+                "keycloakAdminRole": {
+                  "type": "string",
+                  "description": "Realm role a Cloud Provider Admin must hold",
+                  "default": "cloud-provider-admin"
+                },
+                "tenantClientId": {
+                  "type": "string",
+                  "description": "Keycloak client used by the tenant Route (epic OSAC-7993 consumes this)",
+                  "default": "thanos-tenant"
+                },
+                "adminAudience": {
+                  "type": "string",
+                  "description": "Comma-separated Keycloak clients an OSAC login token may be minted for. Matched against the token's aud and azp claims",
+                  "default": "osac-ui,osac-cli"
+                },
+                "issuerUrl": {
+                  "type": "string",
+                  "description": "OIDC issuer URL. The default renders https://keycloak-keycloak.<global.clusterDomain>/realms/osac; the render fails when it is empty",
+                  "default": "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -715,27 +1263,30 @@
               "type": "string",
               "description": "Maximum duration allowed for the PreparingInfrastructure stage before the operator marks the cluster as stalled",
               "default": "15m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "controlPlaneStartingThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the ControlPlaneStarting stage before the operator marks the cluster as stalled",
               "default": "30m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "workersJoiningThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the WorkersJoining stage before the operator marks the cluster as stalled",
               "default": "20m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
             },
             "workersJoiningByInstanceType": {
               "type": "object",
               "description": "Per-BareMetalInstanceType overrides for the WorkersJoining stall threshold. Keys are exact instance type names, values are Go duration strings.",
-              "propertyNames": {"minLength": 1, "maxLength": 253},
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 253
+              },
               "additionalProperties": {
                 "type": "string",
-                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
               }
             }
           },
@@ -801,7 +1352,10 @@
           "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS, and null to turn off the vast/nfs default that csiInstall.enabled adds.",
           "default": {},
           "additionalProperties": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 1
           }
         },
@@ -850,6 +1404,36 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "metrics": {
+          "type": "object",
+          "description": "Metrics endpoint of the operator",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "description": "Serve /metrics over the service-CA certificate. Only a cluster with the service-ca controller creates the Secret; the installer enables this on OpenShift and leaves it off on kind.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Serve HTTPS on 8443 from the service-CA Secret instead of plain HTTP on 8080"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "description": "Operator metrics ServiceMonitor settings. Rendered when global.observability.enabled is set.",
+          "properties": {
+            "interval": {
+              "type": "string",
+              "description": "When empty, global.observability.collection.osacControlPlane is used."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -899,7 +1483,10 @@
             "driver": {
               "type": "string",
               "description": "envoy deploys the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift CIO-managed Gateway API",
-              "enum": ["envoy", "gatewayapi"],
+              "enum": [
+                "envoy",
+                "gatewayapi"
+              ],
               "default": "envoy"
             },
             "gatewayapi": {
@@ -982,23 +1569,48 @@
             "resources": {
               "type": "object",
               "description": "CPU and memory resources for the MCP server container",
-              "required": ["requests", "limits"],
+              "required": [
+                "requests",
+                "limits"
+              ],
               "properties": {
                 "requests": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "50m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "128Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "50m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "128Mi"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "limits": {
                   "type": "object",
-                  "required": ["cpu", "memory"],
+                  "required": [
+                    "cpu",
+                    "memory"
+                  ],
                   "properties": {
-                    "cpu": {"type": "string", "minLength": 1, "default": "500m"},
-                    "memory": {"type": "string", "minLength": 1, "default": "512Mi"}
+                    "cpu": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "500m"
+                    },
+                    "memory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "default": "512Mi"
+                    }
                   },
                   "additionalProperties": false
                 }
@@ -1006,17 +1618,35 @@
               "additionalProperties": false
             }
           },
-          "allOf": [{
-            "if": {"properties": {"enabled": {"const": true}}},
-            "then": {
-              "required": ["externalHostname", "exchangeClientId", "exchangeCredentialsSecret"],
-              "properties": {
-                "externalHostname": {"minLength": 1},
-                "exchangeClientId": {"minLength": 1},
-                "exchangeCredentialsSecret": {"minLength": 1}
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "externalHostname",
+                  "exchangeClientId",
+                  "exchangeCredentialsSecret"
+                ],
+                "properties": {
+                  "externalHostname": {
+                    "minLength": 1
+                  },
+                  "exchangeClientId": {
+                    "minLength": 1
+                  },
+                  "exchangeCredentialsSecret": {
+                    "minLength": 1
+                  }
+                }
               }
             }
-          }],
+          ],
           "additionalProperties": false
         },
         "variant": {
@@ -1046,7 +1676,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1066,7 +1700,11 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": ["Always", "IfNotPresent", "Never"]
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
                 }
               },
               "additionalProperties": false
@@ -1086,7 +1724,7 @@
             "topicRetention": {
               "type": "string",
               "description": "How long a tenant's event topic keeps records: a negative duration like '-1s' keeps them indefinitely, or a positive one like '168h'. Only applies to topics the publisher creates",
-              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)))+$",
+              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h)))+$",
               "default": "-1s"
             }
           }
@@ -1098,43 +1736,75 @@
             "consumer": {
               "type": "object",
               "properties": {
-                "enabled": {"type": "boolean", "default": true},
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
                 "database": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "kafka": {
                   "type": "object",
-                  "required": ["connection"],
+                  "required": [
+                    "connection"
+                  ],
                   "properties": {
-                    "connection": {"type": "array"}
+                    "connection": {
+                      "type": "array"
+                    }
                   },
                   "additionalProperties": false
                 },
                 "resources": {
                   "type": "object",
                   "description": "CPU and memory requests and limits for the audit consumer",
-                  "required": ["requests", "limits"],
+                  "required": [
+                    "requests",
+                    "limits"
+                  ],
                   "properties": {
                     "requests": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     },
                     "limits": {
                       "type": "object",
-                      "required": ["cpu", "memory"],
+                      "required": [
+                        "cpu",
+                        "memory"
+                      ],
                       "properties": {
-                        "cpu": {"type": "string", "minLength": 1},
-                        "memory": {"type": "string", "minLength": 1}
+                        "cpu": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "memory": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "additionalProperties": false
                     }
@@ -1142,11 +1812,17 @@
                   "additionalProperties": false
                 }
               },
-              "required": ["enabled", "database", "kafka"],
+              "required": [
+                "enabled",
+                "database",
+                "kafka"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["consumer"],
+          "required": [
+            "consumer"
+          ],
           "additionalProperties": false
         },
         "certs": {
@@ -1374,24 +2050,58 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "description": "Standalone ServiceMonitor override for the fulfillment chart. The umbrella chart enables scrapes through global.observability.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "interval": {
+              "type": "string",
+              "description": "When empty, global.observability.collection.osacControlPlane is used."
+            },
+            "labels": {
+              "type": "object",
+              "description": "Extra labels for Prometheus instances that select monitors by label"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "allOf": [
         {
           "if": {
             "properties": {
-              "variant": {"const": "openshift"},
+              "variant": {
+                "const": "openshift"
+              },
               "mcp": {
-                "properties": {"enabled": {"const": true}},
-                "required": ["enabled"]
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
               }
             },
-            "required": ["variant", "mcp"]
+            "required": [
+              "variant",
+              "mcp"
+            ]
           },
           "then": {
             "properties": {
               "mcp": {
-                "properties": {"externalPort": {"const": 443}}
+                "properties": {
+                  "externalPort": {
+                    "const": 443
+                  }
+                }
               }
             }
           }
@@ -2062,11 +2772,16 @@
                     "description": "Plugin backend upstream URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
                   }
                 },
-                "required": ["url"],
+                "required": [
+                  "url"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["id", "url"],
+            "required": [
+              "id",
+              "url"
+            ],
             "additionalProperties": false
           }
         },
@@ -2369,7 +3084,13 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select monitors by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "interval": {
+              "type": "string",
+              "description": "Scrape interval for the metering targets (Prometheus duration; defaults to global.observability.collection.osacControlPlane)"
             }
           },
           "additionalProperties": false
@@ -2386,7 +3107,9 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select rules by label",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2627,24 +3350,49 @@
           "type": "object",
           "description": "NICo Machine inventory for BMaaS.",
           "properties": {
-            "enabled": { "type": "boolean", "default": false },
-            "url": { "type": "string", "description": "NICo REST API base URL." },
-            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
-            "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
-            "hostClass": { "type": "string", "default": "nico" },
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "url": {
+              "type": "string",
+              "description": "NICo REST API base URL."
+            },
+            "org": {
+              "type": "string",
+              "description": "NICo organization for the inventory identity."
+            },
+            "siteId": {
+              "type": "string",
+              "description": "Optional site UUID restricting the installation pool."
+            },
+            "hostClass": {
+              "type": "string",
+              "default": "nico"
+            },
             "credentials": {
               "type": "object",
               "properties": {
-                "tokenUrl": { "type": "string", "description": "OAuth client credentials token endpoint." },
-                "clientId": { "type": "string" },
-                "clientSecret": { "type": "string", "writeOnly": true }
+                "tokenUrl": {
+                  "type": "string",
+                  "description": "OAuth client credentials token endpoint."
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "clientSecret": {
+                  "type": "string",
+                  "writeOnly": true
+                }
               },
               "additionalProperties": false
             },
             "machinePoolSelector": {
               "type": "object",
               "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
@@ -2755,6 +3503,36 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "metrics": {
+          "type": "object",
+          "description": "Metrics endpoint of the operator",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "description": "Serve /metrics over the service-CA certificate. Only a cluster with the service-ca controller creates the Secret; the installer enables this on OpenShift and leaves it off on kind.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Serve HTTPS on 8443 from the service-CA Secret instead of plain HTTP on 8080"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "description": "BMF operator metrics ServiceMonitor settings. Rendered when global.observability.enabled is set.",
+          "properties": {
+            "interval": {
+              "type": "string",
+              "description": "When empty, global.observability.collection.osacControlPlane is used."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -2777,7 +3555,11 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["enforce", "report", "strict"],
+          "enum": [
+            "enforce",
+            "report",
+            "strict"
+          ],
           "description": "enforce: blocking findings stop the install before anything is created. report: findings are recorded in the report but never stop the install (use with helm --dry-run=server). strict: warnings stop the install too.",
           "default": "enforce"
         },
@@ -2994,6 +3776,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "observability": {
+      "type": "object",
+      "description": "Internal values of the osac-observability subchart. Helm injects this key for the chart dependency alias and the subchart reads only global.observability, so it accepts no user-facing settings.",
+      "properties": {
+        "global": {
+          "type": "object",
+          "description": "Values Helm propagates from the parent global block"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "$defs": {
@@ -3002,7 +3795,7 @@
       "description": "Positive Go time.Duration (e.g. 500ms, 15m, 1h30m). Zero and negative timeouts are invalid.",
       "minLength": 2,
       "maxLength": 64,
-      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))*$"
+      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h))*$"
     },
     "globalNetworking": {
       "type": "object",
@@ -3094,7 +3887,9 @@
               "default": "",
               "anyOf": [
                 {
-                  "enum": [""]
+                  "enum": [
+                    ""
+                  ]
                 },
                 {
                   "$ref": "#/$defs/ipv4Cidr"
@@ -3373,16 +4168,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["caas"]
+                  "required": [
+                    "caas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3396,16 +4199,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["vmaas"]
+                  "required": [
+                    "vmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3419,16 +4230,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["bmaas"]
+                  "required": [
+                    "bmaas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         },
         {
           "properties": {
@@ -3442,16 +4261,24 @@
                           "const": true
                         }
                       },
-                      "required": ["enabled"]
+                      "required": [
+                        "enabled"
+                      ]
                     }
                   },
-                  "required": ["maas"]
+                  "required": [
+                    "maas"
+                  ]
                 }
               },
-              "required": ["services"]
+              "required": [
+                "services"
+              ]
             }
           },
-          "required": ["global"]
+          "required": [
+            "global"
+          ]
         }
       ]
     }

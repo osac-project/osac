@@ -35,6 +35,7 @@ def render(
     custom_auth_credentials: bool = False,
     openshift: bool = False,
     server_address: str | None = None,
+    metrics_tls: bool = False,
 ) -> list[str]:
     cmd = [
         "helm",
@@ -75,6 +76,8 @@ def render(
         cmd.extend(("--api-versions", "security.openshift.io/v1"))
     if server_address is not None:
         cmd.extend(("--set", f"operator.fulfillment.serverAddress={server_address}"))
+    if metrics_tls:
+        cmd.extend(("--set", "operator.metrics.tls.enabled=true"))
     manifest = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     return [doc for doc in manifest.split("\n---\n") if doc.strip()]
 
@@ -343,7 +346,11 @@ def check_trust_gate(enabled: bool) -> None:
     operator = select(docs, "osac/charts/operator/templates/deployment.yaml")
     select(docs, "osac/templates/fulfillment-runtime-config.yaml")
     assert "--fulfillment-trust-enabled" not in controller
-    assert "--metrics-bind-address=:8443" in operator
+    assert "--metrics-bind-address=:8080" in operator
+    tls_docs = render(enabled, metrics_tls=True)
+    tls_operator = select(tls_docs, "osac/charts/operator/templates/deployment.yaml")
+    assert "--metrics-bind-address=:8443" in tls_operator
+    assert "--metrics-cert-path=/etc/metrics-certs" in tls_operator
     metrics_reader_binding = "kind: ClusterRoleBinding\nmetadata:\n  name: osac-operator-metrics-reader\n"
     assert (metrics_reader_binding in "\n".join(docs)) is enabled
     assert trust_reconciler_enabled(operator) is enabled, (

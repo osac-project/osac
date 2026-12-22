@@ -83,7 +83,11 @@ const SecurityGroupEditRulesModal = ({
           onClose={isSubmitting ? undefined : onClose}
           aria-labelledby={TITLE_ID}
         >
-          <ModalHeader title={t('Edit rules')} labelId={TITLE_ID} />
+          <ModalHeader
+            title={t('Edit rules')}
+            labelId={TITLE_ID}
+            description={t('Saving overwrites all inbound and outbound rules.')}
+          />
           <ModalBody>
             <Stack hasGutter>
               <StackItem>

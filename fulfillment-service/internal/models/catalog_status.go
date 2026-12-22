@@ -317,7 +317,9 @@ func applicationReports(app *privatev1.CatalogApplicationObservation, kind, desi
 				report.State, report.NoSubscription = degradedUnderWay(kind, message)
 				// Out of sync, the live object is the previous revision:
 				// pending, whatever it says.
-				report.NoSubscription = report.NoSubscription && synced == "Synced"
+				if synced != "Synced" {
+					report.State, report.NoSubscription = StatePending, false
+				}
 			}
 		case synced == "Synced" && health == "Healthy":
 			report.State = StateReady

@@ -364,6 +364,35 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(beyond.GetItems()).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("applies the default page size to descending lists without a limit", func() {
+		for i := range 101 {
+			id := fmt.Sprintf("cap-model-%03d", i)
+			_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+				Object: privatev1.Model_builder{
+					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+					Spec: privatev1.ModelSpec_builder{Replicas: proto.Int32(1)}.Build(),
+				}.Build(),
+			}.Build())
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		}
+
+		ascending, err := server.List(ctx, privatev1.ModelsListRequest_builder{}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(ascending.GetTotal()).To(gomega.Equal(int32(101)))
+		gomega.Expect(ascending.GetSize()).To(gomega.Equal(int32(100)))
+
+		descending, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Order: proto.String("id desc"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(descending.GetTotal()).To(gomega.Equal(int32(101)))
+		gomega.Expect(descending.GetSize()).To(gomega.Equal(int32(100)))
+		items := descending.GetItems()
+		gomega.Expect(items).To(gomega.HaveLen(100))
+		gomega.Expect(items[0].GetId()).To(gomega.Equal("cap-model-100"), "first descending item")
+		gomega.Expect(items[99].GetId()).To(gomega.Equal("cap-model-001"), "last descending item")
+	})
+
 	ginkgo.It("rejects new models without Git projection while preserving deletion cleanup", func() {
 		request := privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{

@@ -69,6 +69,7 @@ var _ = Describe("Catalog status reader", func() {
 		Entry("stopped inference is not failed", catalogReportCase{kind: kindLLMInferenceService, synced: "Synced", health: "Degraded", message: "Service is stopped", wantState: StatePending, wantSync: SyncSynced, wantLive: LiveStopped}),
 		Entry("awaiting subscription model ref", catalogReportCase{kind: kindMaaSModelRef, synced: "Synced", health: "Degraded", message: maasAwaitingSubscription, wantState: StatePending, wantSync: SyncSynced, wantLive: LiveStarting}),
 		Entry("degraded model ref failed", catalogReportCase{kind: kindMaaSModelRef, synced: "Synced", health: "Degraded", message: "invalid tenant", wantState: StateFailed, wantSync: SyncSynced, wantLive: LiveFailed}),
+		Entry("degraded previous revision does not fail newer revision", catalogReportCase{kind: kindMaaSModelRef, phase: "Failed", tried: "r1", wanted: "r2", synced: "OutOfSync", health: "Degraded", message: "invalid tenant", wantState: StatePending, wantSync: SyncPending, wantLive: LiveFailed}),
 	)
 
 	It("does not apply an old application revision to new Git intent", func(ctx SpecContext) {

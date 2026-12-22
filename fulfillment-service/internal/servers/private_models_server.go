@@ -50,6 +50,14 @@ type PrivateModelsServer struct {
 	generic *GenericServer[*privatev1.Model]
 }
 
+// The descending Models list reads a mirrored ascending window, so it applies the default and maximum page sizes of
+// the generic DAO itself, and retries when the collection changes between its count and page queries.
+const (
+	privateModelsListDefaultLimit int32 = 100
+	privateModelsListMaxLimit     int32 = 1000
+	privateModelsListAttempts           = 3
+)
+
 func NewPrivateModelsServer() *PrivateModelsServerBuilder {
 	return &PrivateModelsServerBuilder{}
 }
@@ -132,38 +140,48 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 		return response, nil
 	}
 
-	// For descending order count the matching models once, then read the mirrored ascending window and reverse it.
-	countRequest := privatev1.ModelsListRequest_builder{
-		Limit:  proto.Int32(0),
-		Filter: proto.String(request.GetFilter()),
-	}.Build()
-	var count *privatev1.ModelsListResponse
-	if err := s.generic.List(ctx, countRequest, &count); err != nil {
-		return nil, err
-	}
-	total := count.GetTotal()
-	end := max(total-request.GetOffset(), 0)
-	start := int32(0)
+	// For descending order count the matching models, then read the mirrored ascending window and reverse it. The
+	// window uses the same default and maximum limits that the DAO applies to ascending pages.
+	limit := privateModelsListDefaultLimit
 	if request.HasLimit() {
-		start = max(end-request.GetLimit(), 0)
+		limit = min(request.GetLimit(), privateModelsListMaxLimit)
 	}
-	if end == start {
-		return privatev1.ModelsListResponse_builder{Total: total}.Build(), nil
+	for range privateModelsListAttempts {
+		countRequest := privatev1.ModelsListRequest_builder{
+			Limit:  proto.Int32(0),
+			Filter: proto.String(request.GetFilter()),
+		}.Build()
+		var count *privatev1.ModelsListResponse
+		if err := s.generic.List(ctx, countRequest, &count); err != nil {
+			return nil, err
+		}
+		total := count.GetTotal()
+		end := max(total-request.GetOffset(), 0)
+		start := max(end-limit, 0)
+		if end == start {
+			return privatev1.ModelsListResponse_builder{Total: total}.Build(), nil
+		}
+		pageRequest := privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(start),
+			Limit:  proto.Int32(end - start),
+			Filter: proto.String(request.GetFilter()),
+		}.Build()
+		var page *privatev1.ModelsListResponse
+		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
+			return nil, err
+		}
+		// The page query reports its own total. If it differs from the count, models were created or deleted
+		// between the two queries and the mirrored window may be shifted, so read both again.
+		if page.GetTotal() != total {
+			continue
+		}
+		items := page.GetItems()
+		slices.Reverse(items)
+		return privatev1.ModelsListResponse_builder{
+			Size: page.GetSize(), Total: total, Items: items,
+		}.Build(), nil
 	}
-	pageRequest := privatev1.ModelsListRequest_builder{
-		Offset: proto.Int32(start),
-		Limit:  proto.Int32(end - start),
-		Filter: proto.String(request.GetFilter()),
-	}.Build()
-	var page *privatev1.ModelsListResponse
-	if err := s.generic.List(ctx, pageRequest, &page); err != nil {
-		return nil, err
-	}
-	items := page.GetItems()
-	slices.Reverse(items)
-	return privatev1.ModelsListResponse_builder{
-		Size: page.GetSize(), Total: total, Items: items,
-	}.Build(), nil
+	return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
 }
 
 func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {

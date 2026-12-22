@@ -42,32 +42,65 @@ func (s *modelAPIStub) Update(_ context.Context, request *privatev1.ModelsUpdate
 	return privatev1.ModelsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
 }
 
+// workloadClustersAPIStub reports a registered MaaS Hub with fresh catalog observations only while hubAvailable is
+// set, so tests can seed a projection and then reconcile while the hub is unavailable.
 type workloadClustersAPIStub struct {
 	privatev1.UnimplementedWorkloadClustersServer
+	hubAvailable bool
 }
 
-func (workloadClustersAPIStub) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
-	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
+func (s *workloadClustersAPIStub) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	if !s.hubAvailable {
+		return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
+	}
+	hub := privatev1.WorkloadCluster_builder{
+		Id:       "hub-id",
+		Metadata: privatev1.Metadata_builder{Name: "hub-id"}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+		}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{
+			CatalogApplications: privatev1.CatalogApplicationsObservation_builder{
+				ObservedAt: timestamppb.Now(),
+			}.Build(),
+		}.Build(),
+	}.Build()
+	return privatev1.WorkloadClustersListResponse_builder{
+		Size: 1, Total: 1, Items: []*privatev1.WorkloadCluster{hub},
+	}.Build(), nil
 }
 
 var _ = Describe("Model reconciler function", func() {
 	var (
-		ctx        context.Context
-		api        *modelAPIStub
-		connection *grpc.ClientConn
-		writer     *gitops.MemoryWriter
-		projector  *modelcatalog.ModelsGitProjector
+		ctx              context.Context
+		api              *modelAPIStub
+		workloadClusters *workloadClustersAPIStub
+		connection       *grpc.ClientConn
+		writer           *gitops.MemoryWriter
+		projector        *modelcatalog.ModelsGitProjector
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 		api = &modelAPIStub{}
-		connection = newModelReconcilerConnection(api, workloadClustersAPIStub{})
+		workloadClusters = &workloadClustersAPIStub{}
+		connection = newModelReconcilerConnection(api, workloadClusters)
 		writer = gitops.NewMemoryWriter(nil)
 		var err error
 		projector, err = modelcatalog.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 		Expect(err).ToNot(HaveOccurred(), "create projector")
+		projector.SetWorkloadClustersClient(privatev1.NewWorkloadClustersClient(connection))
 	})
+
+	// seedProjection creates the Git projection while the MaaS Hub is available, as creates require the catalog
+	// ownership check, and then makes the hub unavailable again.
+	seedProjection := func(model *privatev1.Model) {
+		GinkgoHelper()
+		workloadClusters.hubAvailable = true
+		_, err := projector.Reconcile(ctx, "hub-id", model)
+		Expect(err).ToNot(HaveOccurred(), "seed Git projection")
+		workloadClusters.hubAvailable = false
+	}
 
 	buildFunction := func() *function {
 		GinkgoHelper()
@@ -89,7 +122,20 @@ var _ = Describe("Model reconciler function", func() {
 		return string(index)
 	}
 
-	It("projects the model while the MaaS hub is unavailable", func() {
+	It("does not create the projection while the MaaS hub is unavailable", func() {
+		function := buildFunction()
+
+		err := function.Run(ctx, testReconcileModel())
+		Expect(err).To(HaveOccurred(), "create without a registered MAAS_HUB WorkloadCluster")
+		head, err := writer.Head(ctx)
+		Expect(err).ToNot(HaveOccurred(), "read Git head")
+		_, err = head.Read("catalog/models/index.yaml")
+		Expect(err).To(HaveOccurred(), "model catalog index was created")
+		Expect(api.updates).To(BeEmpty(), "status updates")
+	})
+
+	It("reconciles an existing projection while the MaaS hub is unavailable", func() {
+		seedProjection(testReconcileModel())
 		function := buildFunction()
 
 		Expect(function.Run(ctx, testReconcileModel())).To(Succeed(),
@@ -104,8 +150,7 @@ var _ = Describe("Model reconciler function", func() {
 
 	It("removes the Git projection before releasing the finalizer", func() {
 		model := testReconcileModel()
-		_, err := projector.Reconcile(ctx, "", model)
-		Expect(err).ToNot(HaveOccurred(), "seed Git projection")
+		seedProjection(model)
 		model.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
 		function := buildFunction()
 

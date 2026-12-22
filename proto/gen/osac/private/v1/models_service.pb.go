@@ -45,8 +45,9 @@ type ModelsListRequest struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Index of the first result. If not specified the default value will be zero.
 	Offset *int32 `protobuf:"varint,1,opt,name=offset,proto3,oneof" json:"offset,omitempty"`
-	// Maximum number of results to be returned by the server. When not specified all the results will be returned. Zero
-	// returns only the total count. Note that there may not be enough results to return.
+	// Maximum number of results to be returned by the server. When not specified the server applies a default limit,
+	// and it may return fewer results than requested; use `offset` and the `total` of the response to page through all
+	// the results. Zero returns only the total count. Note that there may not be enough results to return.
 	Limit *int32 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
 	// Filter criteria.
 	//
@@ -191,8 +192,9 @@ type ModelsListRequest_builder struct {
 
 	// Index of the first result. If not specified the default value will be zero.
 	Offset *int32
-	// Maximum number of results to be returned by the server. When not specified all the results will be returned. Zero
-	// returns only the total count. Note that there may not be enough results to return.
+	// Maximum number of results to be returned by the server. When not specified the server applies a default limit,
+	// and it may return fewer results than requested; use `offset` and the `total` of the response to page through all
+	// the results. Zero returns only the total count. Note that there may not be enough results to return.
 	Limit *int32
 	// Filter criteria.
 	//

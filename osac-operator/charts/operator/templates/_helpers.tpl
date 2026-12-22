@@ -131,7 +131,7 @@ fulfillment.serverAddress always overrides.
 {{- define "osac-operator.fulfillmentServerAddress" -}}
 {{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
-{{- if $igw.gatewayClassName -}}
+{{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
 {{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
 {{- $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- else -}}

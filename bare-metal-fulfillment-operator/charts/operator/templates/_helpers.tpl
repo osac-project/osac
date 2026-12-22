@@ -55,12 +55,15 @@ Dial URL for the BMF operator's Secret API client. Mirrors the UI's
 dial-target derivation (the BMF chart cannot see the fulfillment
 subchart's values): the gatewayapi driver dials the Gateway's own
 Service — the PRIVATE one in split mode (OSAC-8612) — other drivers
-keep the Envoy internal listener. An explicit secretAPI.url overrides.
+keep the Envoy internal listener. Shared mode
+(global.gatewayapi.internalSharedIngress=true) keeps the public dial
+even when internalGateway.gatewayClassName is set, because shared mode
+renders no private Gateway. An explicit secretAPI.url overrides.
 */}}
 {{- define "bare-metal-fulfillment-operator.secretApiUrl" -}}
 {{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
-{{- if $igw.gatewayClassName -}}
+{{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
 {{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
 {{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- printf "https://%s" $dns -}}

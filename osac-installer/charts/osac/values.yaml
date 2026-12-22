@@ -32,6 +32,11 @@ global:
       name: ""
       namespace: ""
       serviceDns: ""
+    # Mirrors service.ingress.gatewayapi.internalSharedIngress. When true,
+    # subcharts dial the PUBLIC Gateway even if internalGateway.gatewayClassName
+    # is set: shared mode never renders a private Gateway, so a class set
+    # alongside it must not steer callers at a missing Service.
+    internalSharedIngress: false
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
   # topic (osac.events.acme by default). Metering discovers tenants by this
   # prefix, and the Kafka ACLs for event topics use it too. Include the
@@ -540,8 +545,12 @@ aap:
     projectArchiveUri: ""
     # Empty derives the dial URL from the ingress driver (gatewayapi: the
     # Gateway's own Service, the private one in split mode; other drivers:
-    # fulfillment-internal-api:8001). Override with the internal API Route
-    # when AAP runs on a separate cluster.
+    # fulfillment-internal-api:8001). The derived address is only reachable
+    # from inside the cluster/provider network: in gatewayapi mode it is the
+    # private Gateway's Service, in other modes the internal API Service.
+    # When AAP runs on a separate cluster it cannot dial either — set an
+    # explicit URL pointing at an internal-API endpoint reachable from the
+    # AAP host (for example the internal API Route's HTTPS URL).
     fulfillmentInternalApiUrl: ""
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig

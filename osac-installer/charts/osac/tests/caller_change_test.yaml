@@ -15,6 +15,10 @@ tests:
   - it: dials the Gateway Service in gatewayapi mode (controller)
     set:
       service.ingress.driver: gatewayapi
+      # Labs/single-network render: the internal hostname stays on the
+      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/controller/deployment.yaml
     asserts:
@@ -35,6 +39,10 @@ tests:
   - it: includes the Gateway Service DNS in the certificate SANs
     set:
       service.ingress.driver: gatewayapi
+      # Labs/single-network render: the internal hostname stays on the
+      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.certs.issuerRef.name: test-ca
     templates:
       - charts/service/templates/gateway-api/certificate.yaml
@@ -46,6 +54,10 @@ tests:
   - it: dials the Gateway Service in gatewayapi mode (mcp-server)
     set:
       service.ingress.driver: gatewayapi
+      # Labs/single-network render: the internal hostname stays on the
+      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/mcp-server/deployment.yaml
     asserts:
@@ -66,6 +78,10 @@ tests:
   - it: dials the Gateway Service in gatewayapi mode (rest-gateway)
     set:
       service.ingress.driver: gatewayapi
+      # Labs/single-network render: the internal hostname stays on the
+      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/rest-gateway/deployment.yaml
     asserts:
@@ -89,6 +105,10 @@ tests:
     # repointing them is deferred to the bridge-removal follow-up.
     set:
       service.ingress.driver: gatewayapi
+      # Labs/single-network render: the internal hostname stays on the
+      # public Gateway (OSAC-8612 shared mode; split mode needs a private
+      # GatewayClass, asserted in the split-mode tests below).
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/route.yaml
     asserts:
@@ -136,3 +156,50 @@ tests:
       - equal:
           path: data.FULFILLMENT_API_URL
           value: https://my-proxy.example.com:8443
+
+  # --- OSAC-8612 split mode: callers dial the private Gateway's Service so
+  # private-API traffic never crosses the public Gateway. ---
+  - it: dials the private Gateway Service in split mode (controller)
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+    templates:
+      - charts/service/templates/controller/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[15]
+          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+
+  - it: dials the private Gateway Service in split mode (mcp-server)
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+    templates:
+      - charts/service/templates/mcp-server/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+
+  - it: dials the private Gateway Service in split mode (rest-gateway)
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+    templates:
+      - charts/service/templates/rest-gateway/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[11]
+          value: "--grpc-server-address=osac-gateway-internal-osac-private-eg.openshift-ingress.svc:443"
+
+  - it: carries the private Gateway Service host in the certificate SANs
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: osac-gateway-internal-osac-private-eg.openshift-ingress.svc

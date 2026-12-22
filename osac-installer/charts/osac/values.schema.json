@@ -57,6 +57,10 @@
                 }
               },
               "type": "object"
+            },
+            "internalSharedIngress": {
+              "description": "Mirrors service.ingress.gatewayapi.internalSharedIngress: single-network labs only, serve the internal hostname from the shared public Gateway; never in production. When true, subcharts dial the public Gateway even if internalGateway.gatewayClassName is set",
+              "type": "boolean"
             }
           }
         },

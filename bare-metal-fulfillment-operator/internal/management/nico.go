@@ -67,17 +67,16 @@ type nicoPowerAPI interface {
 }
 
 // NICoManagementClient implements management.Client for NICo.
-// Machine/tray calls use the provider org; Instance calls use the tenant org.
+// Machine, tray, and power calls use the provider org discovered from the
+// Machine; Instance calls use the tenant org.
 type NICoManagementClient struct {
-	api         nicoPowerAPI
-	providerOrg string
-	tenantOrg   string
+	api       nicoPowerAPI
+	tenantOrg string
 }
 
 type nicoManagementOptions struct {
 	URL         string                    `json:"url"`
 	Org         string                    `json:"org"`
-	ProviderOrg string                    `json:"providerOrg"`
 	Credentials nicoManagementCredentials `json:"credentials"`
 }
 
@@ -105,12 +104,9 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if opts.Org == "" {
 		return nil, fmt.Errorf("nico org is required")
 	}
-	if opts.ProviderOrg == "" {
-		return nil, fmt.Errorf("nico providerOrg is required")
-	}
 	api, err := nico.New(nico.Config{
 		URL:              opts.URL,
-		Org:              opts.ProviderOrg,
+		Org:              opts.Org,
 		TokenURL:         opts.Credentials.TokenURL,
 		ClientID:         opts.Credentials.ClientID,
 		ClientSecret:     opts.Credentials.ClientSecret,
@@ -120,7 +116,7 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create nico client: %w", err)
 	}
-	return &NICoManagementClient{api: api, providerOrg: opts.ProviderOrg, tenantOrg: opts.Org}, nil
+	return &NICoManagementClient{api: api, tenantOrg: opts.Org}, nil
 }
 
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {
@@ -138,7 +134,10 @@ func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string)
 	if machine.ControllerMachineID == nil || *machine.ControllerMachineID == "" {
 		return nil, fmt.Errorf("%w: machine %s is not linked to controller hardware", ErrPowerUnconfirmed, hostID)
 	}
-	state, err := c.api.GetTrayPower(ctx, c.providerOrg, *machine.ControllerMachineID, machine.SiteID)
+	if machine.ProviderOrg == "" {
+		return nil, fmt.Errorf("%w: machine %s has no infrastructure provider org", ErrPowerUnconfirmed, hostID)
+	}
+	state, err := c.api.GetTrayPower(ctx, machine.ProviderOrg, *machine.ControllerMachineID, machine.SiteID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPowerUnconfirmed, err)
 	}
@@ -165,6 +164,9 @@ func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string,
 	if err := c.verifyOwner(ctx, machine, hostID); err != nil {
 		return err
 	}
+	if machine.ProviderOrg == "" {
+		return fmt.Errorf("machine %s has no infrastructure provider org", hostID)
+	}
 	var action string
 	switch target {
 	case PowerOn:
@@ -174,7 +176,7 @@ func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string,
 	default:
 		return fmt.Errorf("unsupported nico power target %q", string(target))
 	}
-	if err := c.api.MachinePowerControl(ctx, c.providerOrg, hostID, action); err != nil {
+	if err := c.api.MachinePowerControl(ctx, machine.ProviderOrg, hostID, action); err != nil {
 		if nico.IsConflict(err) {
 			return ErrTransitioning
 		}
@@ -204,6 +206,9 @@ func (c *NICoManagementClient) TriggerRestart(ctx context.Context, hostID string
 	return nil
 }
 
+// IsRestartComplete reports whether the reboot reached Ready. The reboot
+// PATCH atomically reports Rebooting, so a poll after the request never sees
+// the pre-reboot Ready.
 func (c *NICoManagementClient) IsRestartComplete(ctx context.Context, hostID string) (bool, error) {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {

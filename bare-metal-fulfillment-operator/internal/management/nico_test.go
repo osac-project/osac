@@ -122,10 +122,11 @@ const (
 
 func claimedMachine(claimUID, controllerID string) *nico.Machine {
 	m := &nico.Machine{
-		ID:     testMachineID,
-		SiteID: "site-1",
-		Status: nico.MachineStatusReady,
-		Labels: map[string]string{inventory.NICoClaimLabel: claimUID},
+		ID:          testMachineID,
+		SiteID:      "site-1",
+		Status:      nico.MachineStatusReady,
+		ProviderOrg: testProviderOrg,
+		Labels:      map[string]string{inventory.NICoClaimLabel: claimUID},
 	}
 	if controllerID != "" {
 		m.ControllerMachineID = ptr(controllerID)
@@ -144,7 +145,7 @@ func testAdapter(fake *fakeNICoPowerAPI, tenantOrg string) *NICoManagementClient
 	if tenantOrg == "" {
 		tenantOrg = "osac"
 	}
-	return &NICoManagementClient{api: fake, providerOrg: testProviderOrg, tenantOrg: tenantOrg}
+	return &NICoManagementClient{api: fake, tenantOrg: tenantOrg}
 }
 
 func ownerCtx(uid string) context.Context {
@@ -191,6 +192,14 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
 
+		It("returns unconfirmed when the machine has no provider org", func() {
+			machine := claimedMachine(testOwnerUID, testControllerID)
+			machine.ProviderOrg = ""
+			fake.machines[testMachineID] = machine
+			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
+			Expect(err).To(MatchError(ErrPowerUnconfirmed))
+		})
+
 	})
 
 	Describe("SetPowerState", func() {
@@ -206,6 +215,19 @@ var _ = Describe("NICo Management Adapter", func() {
 			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOff)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.powerCalls[0].action).To(Equal(nico.MachinePowerActionForceOff))
+		})
+
+		It("refuses a write when the machine has no provider org", func() {
+			machine := assignedMachine(testOwnerUID, testOwnerUID)
+			machine.ProviderOrg = ""
+			fake.machines[testMachineID] = machine
+			fake.instances[testInstanceID] = &nico.Instance{
+				ID: testInstanceID, Status: nico.InstanceStatusReady,
+				Labels: map[string]string{inventory.NICoClaimLabel: testOwnerUID},
+			}
+			err := testAdapter(fake, "").SetPowerState(ownerCtx(testOwnerUID), testMachineID, PowerOn)
+			Expect(err).To(MatchError(ContainSubstring("no infrastructure provider org")))
+			Expect(fake.powerCalls).To(BeEmpty())
 		})
 
 		It("refuses a write without owner context", func() {
@@ -307,7 +329,7 @@ var _ = Describe("NICo Management Adapter", func() {
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
 					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "osac", "providerOrg": "infra",
+						"url": "http://nico.example.com", "org": "osac",
 						"credentials": map[string]any{
 							"tokenUrl": "http://idp.example.com/token",
 							"clientId": "osac-nico", "clientSecret": "secret",
@@ -326,7 +348,24 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).To(MatchError(ContainSubstring("nico options not found")))
 		})
 
-		It("requires providerOrg", func() {
+		It("requires org", func() {
+			cfg := &Config{
+				Name: "nico-management", Type: "nico",
+				Options: map[string]any{
+					"nico": map[string]any{
+						"url": "http://nico.example.com",
+						"credentials": map[string]any{
+							"tokenUrl": "http://idp.example.com/token",
+							"clientId": "osac-nico", "clientSecret": "secret",
+						},
+					},
+				},
+			}
+			_, err := NewNICoManagementClient(context.Background(), cfg)
+			Expect(err).To(MatchError(ContainSubstring("org is required")))
+		})
+
+		It("uses org as the tenant org", func() {
 			cfg := &Config{
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
@@ -339,27 +378,9 @@ var _ = Describe("NICo Management Adapter", func() {
 					},
 				},
 			}
-			_, err := NewNICoManagementClient(context.Background(), cfg)
-			Expect(err).To(MatchError(ContainSubstring("providerOrg is required")))
-		})
-
-		It("uses org as the tenant org and providerOrg as the provider", func() {
-			cfg := &Config{
-				Name: "nico-management", Type: "nico",
-				Options: map[string]any{
-					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "tenant-1", "providerOrg": "infra",
-						"credentials": map[string]any{
-							"tokenUrl": "http://idp.example.com/token",
-							"clientId": "osac-nico", "clientSecret": "secret",
-						},
-					},
-				},
-			}
 			client, err := NewNICoManagementClient(context.Background(), cfg)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
-			Expect(client.(*NICoManagementClient).providerOrg).To(Equal("infra"))
 		})
 	})
 

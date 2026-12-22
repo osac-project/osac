@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -85,18 +86,21 @@ type Config struct {
 
 // Machine is the subset of the NICo Machine resource the inventory adapter uses.
 type Machine struct {
-	ID                       string             `json:"id"`
-	SiteID                   string             `json:"siteId,omitempty"`
-	InstanceTypeID           string             `json:"instanceTypeId,omitempty"`
-	InstanceID               *string            `json:"instanceId,omitempty"`
-	TenantID                 *string            `json:"tenantId,omitempty"`
-	SerialNumber             string             `json:"serialNumber,omitempty"`
-	Status                   string             `json:"status,omitempty"`
-	Labels                   map[string]string  `json:"labels,omitempty"`
-	ControllerMachineID      *string            `json:"controllerMachineId,omitempty"`
-	InfrastructureProviderID *string            `json:"infrastructureProviderId,omitempty"`
-	MachineInterfaces        []MachineInterface `json:"machineInterfaces,omitempty"`
-	Metadata                 *MachineMetadata   `json:"metadata,omitempty"`
+	ID                       string            `json:"id"`
+	SiteID                   string            `json:"siteId,omitempty"`
+	InstanceTypeID           string            `json:"instanceTypeId,omitempty"`
+	InstanceID               *string           `json:"instanceId,omitempty"`
+	TenantID                 *string           `json:"tenantId,omitempty"`
+	SerialNumber             string            `json:"serialNumber,omitempty"`
+	Status                   string            `json:"status,omitempty"`
+	Labels                   map[string]string `json:"labels,omitempty"`
+	ControllerMachineID      *string           `json:"controllerMachineId,omitempty"`
+	InfrastructureProviderID *string           `json:"infrastructureProviderId,omitempty"`
+	// ProviderOrg is the org of the machine's infrastructure provider,
+	// read from the includeRelation=InfrastructureProvider response.
+	ProviderOrg       string             `json:"providerOrg,omitempty"`
+	MachineInterfaces []MachineInterface `json:"machineInterfaces,omitempty"`
+	Metadata          *MachineMetadata   `json:"metadata,omitempty"`
 }
 
 // Assigned reports whether an Instance currently holds the machine.
@@ -333,24 +337,75 @@ func (c *Client) listMachines(ctx context.Context, siteID, instanceTypeID string
 	return machines, resp, nil
 }
 
-// GetMachine returns a Machine and optionally its discovered hardware.
+// GetMachine returns a Machine, optionally with discovered hardware. The
+// provider org comes from the machine's infrastructure-provider relation and
+// routes power, tray, and provider calls.
 func (c *Client) GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*Machine, error) {
 	if machineID == "" {
 		return nil, errors.New("machine id is required")
 	}
-	machine, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.Machine, *http.Response, error) {
-		return c.machineAPI.GetMachine(ctx, c.org, machineID).
-			IncludeMetadata(includeMetadata).
-			Execute()
+	machine, _, err := doGET(ctx, c, func(ctx context.Context) (*Machine, *http.Response, error) {
+		return c.getMachine(ctx, machineID, includeMetadata)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if machine == nil {
+	if machine == nil || machine.ID == "" {
 		return nil, errors.New("nico machine response was empty")
 	}
-	result := machineFromSDK(machine)
-	return &result, nil
+	return machine, nil
+}
+
+// getMachine fetches one Machine. The generated SDK model drops the
+// infrastructureProvider relation (the OpenAPI spec does not declare it), so
+// the response is decoded here. The token arrives via sdk.ContextAccessToken.
+func (c *Client) getMachine(ctx context.Context, machineID string, includeMetadata bool) (*Machine, *http.Response, error) {
+	query := url.Values{}
+	query.Set("includeRelation", "InfrastructureProvider")
+	if includeMetadata {
+		query.Set("includeMetadata", "true")
+	}
+	endpoint := strings.TrimRight(c.cfg.URL, "/") +
+		"/v2/org/" + url.PathEscape(c.org) +
+		"/nico/machine/" + url.PathEscape(machineID) + "?" + query.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("Accept", "application/json")
+	if token, ok := ctx.Value(sdk.ContextAccessToken).(string); ok && token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, response, err
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, response, decodeAPIError(response.StatusCode, body)
+	}
+	var sdkMachine sdk.Machine
+	if err := json.Unmarshal(body, &sdkMachine); err != nil {
+		return nil, response, fmt.Errorf("decoding nico machine response: %w", err)
+	}
+	var relation struct {
+		InfrastructureProvider *struct {
+			Org string `json:"org"`
+		} `json:"infrastructureProvider"`
+	}
+	if err := json.Unmarshal(body, &relation); err != nil {
+		return nil, response, fmt.Errorf("decoding nico machine response: %w", err)
+	}
+	result := machineFromSDK(&sdkMachine)
+	if relation.InfrastructureProvider != nil {
+		result.ProviderOrg = relation.InfrastructureProvider.Org
+	}
+	return &result, response, nil
 }
 
 // PatchMachineLabels replaces the machine label set. The NICo API overwrites
@@ -378,8 +433,8 @@ func (c *Client) PatchMachineLabels(ctx context.Context, machineID string, label
 const (
 	// MachinePowerActionOn powers the Machine on.
 	MachinePowerActionOn = "On"
-	// MachinePowerActionForceOff powers the Machine off even when an Instance
-	// is attached.
+	// MachinePowerActionForceOff cuts power immediately (non-graceful; the
+	// machine action set has no plain Off) even when an Instance is attached.
 	MachinePowerActionForceOff = "ForceOff"
 )
 

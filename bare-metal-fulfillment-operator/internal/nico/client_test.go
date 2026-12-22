@@ -153,6 +153,7 @@ var _ = Describe("NICo client", func() {
 					writeToken(w)
 				default:
 					Expect(r.URL.Query().Get("includeMetadata")).To(Equal("true"))
+					Expect(r.URL.Query().Get("includeRelation")).To(Equal("InfrastructureProvider"))
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{
 						"id":"m1",
@@ -185,6 +186,26 @@ var _ = Describe("NICo client", func() {
 			Expect(machine.Metadata.NetworkInterfaces).To(ConsistOf(NetworkInterface{
 				MACAddress: "AA:BB:CC:DD:EE:02",
 			}))
+		})
+
+		It("reads the provider org from the infrastructure-provider relation", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"id":"m1","status":"Ready","infrastructureProvider":{"org":"infra"}}`))
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).ToNot(HaveOccurred())
+
+			machine, err := client.GetMachine(GinkgoT().Context(), "m1", false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(machine.ProviderOrg).To(Equal("infra"))
 		})
 	})
 

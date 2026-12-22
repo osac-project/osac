@@ -134,18 +134,6 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			Expect(opts.MachinePoolSelector).To(HaveKeyWithValue("pool", "osac"))
 		})
 
-		It("defaults the provider org to the tenant org for machine calls", func() {
-			opts, err := ParseNICoOptions(&Config{Options: valid()})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(opts.ProviderOrg).To(Equal("osac"))
-
-			options := valid()
-			options["nico"].(map[string]any)["providerOrg"] = "infra"
-			opts, err = ParseNICoOptions(&Config{Options: options})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(opts.ProviderOrg).To(Equal("infra"))
-		})
-
 		It("requires a machine pool selector", func() {
 			options := valid()
 			delete(options["nico"].(map[string]any), "machinePoolSelector")

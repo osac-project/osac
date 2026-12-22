@@ -85,8 +85,6 @@ nico:
     clientSecret: ""
   # Required labels identifying the Machines this installation may claim.
   machinePoolSelector: {}
-  # Provider org for machine, tray, and infrastructure-provider calls.
-  providerOrg: ""
 
 metal3:
   enabled: false

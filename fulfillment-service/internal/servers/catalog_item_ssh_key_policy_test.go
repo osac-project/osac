@@ -15,15 +15,18 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -46,13 +49,46 @@ func fullSecretReferencePolicyFromJSON(value string) (*privatev1.FullSecretRefer
 }
 
 var _ = Describe("CatalogItem SSH key policy", func() {
+	It("uses system-project visibility only after authorizing the protected reference", func() {
+		lookupCtx := auth.ContextWithSubject(ctx, &auth.Subject{Tenants: collections.NewSet(testTenant)})
+		lookupTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		secret := privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: "catalog-protected-key", Tenant: testTenant, Project: auth.SystemProjectName,
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+		}.Build()
+		lookupCalled := false
+		resolved, err := resolveSSHKeySecretMetadata(
+			lookupCtx, testTenant,
+			privatev1.SecretReference_builder{Name: "catalog-protected-key", Project: auth.SystemProjectName}.Build(),
+			"fields.ssh_key",
+			func() error { return nil },
+			func(authorizedCtx context.Context) (*privatev1.Secret, error) {
+				lookupCalled = true
+				Expect(auth.HideSystemProjects(authorizedCtx)).To(BeTrue())
+				visibility, visibilityErr := lookupTenancy.DetermineVisibility(authorizedCtx)
+				Expect(visibilityErr).NotTo(HaveOccurred())
+				Expect(visibility.IsProjectVisible(testTenant, auth.SystemProjectName)).To(BeTrue())
+				Expect(visibility.IsProjectVisible(testTenant, "apps")).To(BeFalse())
+				Expect(visibility.IsProjectVisible("another-tenant", auth.SystemProjectName)).To(BeFalse())
+				return secret, nil
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lookupCalled).To(BeTrue())
+		Expect(resolved).To(BeIdenticalTo(secret))
+		Expect(auth.HideSystemProjects(lookupCtx)).To(BeTrue())
+	})
+
 	It("rejects shared Secret references before accessing the Secret DAO", func() {
 		policy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"catalog-key","project":"apps","shared":true}}}`,
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = validateCatalogItemSSHKeyPolicy(ctx, referenceScope{tenant: testTenant}, policy, nil)
+		err = validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, nil)
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(status.Convert(err).Message()).To(ContainSubstring("tenant-scoped"))
 	})
@@ -76,7 +112,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = validateCatalogItemSSHKeyPolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao)
+		err = validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
 		Expect(status.Code(err)).To(Equal(codes.NotFound))
 		Expect(status.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 	})
@@ -88,7 +124,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		} {
 			policy, err := fullSecretReferencePolicyFromJSON(value)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(status.Code(validateCatalogItemSSHKeyPolicy(ctx, referenceScope{tenant: auth.SharedTenant}, policy, nil))).
+			Expect(status.Code(validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil))).
 				To(Equal(codes.InvalidArgument))
 		}
 	})
@@ -97,7 +133,73 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		policy, err := fullSecretReferencePolicyFromJSON(`{"editable":{}}`)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(validateCatalogItemSSHKeyPolicy(ctx, referenceScope{tenant: auth.SharedTenant}, policy, nil)).
+		Expect(validateCatalogItemSSHKeyPolicy(ctx, tenancy, referenceScope{tenant: auth.SharedTenant}, policy, nil, nil)).
 			To(Succeed())
+	})
+
+	It("denies tenant-scoped catalog writers references to protected SSH keys", func() {
+		restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+		restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+			Return(collections.NewSet(testTenant), nil).AnyTimes()
+		restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+			Return(testTenant, nil).AnyTimes()
+		restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+			Return(auth.TotalVisibility(), nil).AnyTimes()
+
+		seedTenantProject(testTenant, "system")
+		secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
+			SetLogger(logger).
+			SetTenancyLogic(restrictedTenancy).
+			Build()
+		Expect(err).NotTo(HaveOccurred())
+		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id: "catalog-protected-key",
+			Metadata: privatev1.Metadata_builder{
+				Name: "catalog-protected-key", Tenant: testTenant, Project: "system",
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		policy, err := fullSecretReferencePolicyFromJSON(
+			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		err = validateCatalogItemSSHKeyPolicy(ctx, restrictedTenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(policy.GetEditable().GetDefaultValue().GetId()).To(BeEmpty())
+		Expect(policy.GetEditable().GetDefaultValue().GetProject()).To(Equal("system"))
+		Expect(validateCatalogItemSSHKeyPolicy(ctx, restrictedTenancy,
+			referenceScope{tenant: testTenant}, policy, policy, secretsDao)).To(Succeed(),
+			"revalidating the unchanged protected reference must not require a new platform grant")
+		publicErr := validateCatalogItemSSHKeyPolicy(withPublicAPIView(ctx), tenancy,
+			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		Expect(status.Code(publicErr)).To(Equal(codes.PermissionDenied),
+			"the public API must reject a new protected SSH-key reference")
+		platformAdminCtx := withPublicAPIView(auth.ContextWithSubject(ctx, &auth.Subject{
+			User: "platform-admin", Tenants: auth.AllTenants,
+		}))
+		publicPlatformAdminErr := validateCatalogItemSSHKeyPolicy(platformAdminCtx, tenancy,
+			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
+		Expect(status.Code(publicPlatformAdminErr)).To(Equal(codes.PermissionDenied),
+			"platform-wide authorization must not permit a public protected-key attachment")
+
+		currentPolicy, err := fullSecretReferencePolicyFromJSON(
+			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		clearedPolicy, err := fullSecretReferencePolicyFromJSON(`{"editable":{}}`)
+		Expect(err).NotTo(HaveOccurred())
+		err = authorizeProtectedCatalogItemSSHKeyPolicyChange(
+			ctx, restrictedTenancy, testTenant, currentPolicy, clearedPolicy,
+		)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		publicChangeErr := authorizeProtectedCatalogItemSSHKeyPolicyChange(
+			platformAdminCtx, tenancy, testTenant, currentPolicy, clearedPolicy,
+		)
+		Expect(status.Code(publicChangeErr)).To(Equal(codes.PermissionDenied),
+			"platform administrators must use the private API to change protected references")
 	})
 })

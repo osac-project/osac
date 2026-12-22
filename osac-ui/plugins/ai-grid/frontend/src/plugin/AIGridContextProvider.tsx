@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMatch } from 'react-router-dom';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { createConsoleTransport } from '../api/connect/transport';
 import { QueryClient } from '@tanstack/react-query';
 import { createConsoleTransport } from '../api/connect/transport';
 import { BackendProvider } from '../api/connect/BackendProvider';

@@ -23,7 +23,6 @@ import { Subscriptions, SubscriptionsCreateRequestSchema } from '../gen/ai_grid/
 import { create as createSubscription } from '../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
 import { get as getSubscription } from '../gen/ai_grid/v1/subscriptions_service-Subscriptions_connectquery';
 import { fulfillmentClustersKey, getSpoke } from '../pages/clusters/fulfillmentClusters';
-import type { Transport } from '@connectrpc/connect';
 import { noteUserAction } from '../pages/clusters/useClusters';
 import { get as getFulfillmentModel } from '../gen-fulfillment/osac/public/v1/models_service-Models_connectquery';
 import { Models as FulfillmentModels } from '../gen-fulfillment/osac/public/v1/models_service_pb';

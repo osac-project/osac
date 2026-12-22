@@ -221,7 +221,10 @@ const ConfiguredRoutes = () => {
             <Suspense fallback={<PageLoading label="Loading page" />}>
               <Routes>
                 <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
-                <Route path={pluginSections.overview} element={<OverviewPage key={`${routing.models}:${routing.clusters}`} />} />
+                <Route
+                  path={pluginSections.overview}
+                  element={<OverviewPage key={`${routing.models}:${routing.clusters}`} />}
+                />
                 <Route
                   path={pluginSections.monitoring}
                   element={

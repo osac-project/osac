@@ -66,7 +66,7 @@ invalid or unavailable sources and prevents affected API requests. Perses uses
 its own configuration and relay.
 
 The development Models switch also enables the deploy wizard. It reads eligible
-cluster names from public Models and uses the provider's Clusters API for site
+cluster names from public Models and uses the configured cluster source for site
 and hardware context. Placement changes require unique cluster names. The
 wizard supports fixed replicas or KEDA scaling and
 sends the All rollout strategy for a new model. Editing sends a locked update

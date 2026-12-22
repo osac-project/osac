@@ -226,8 +226,12 @@ func (f *Fixture) deployment(ctx context.Context) (*appsv1.Deployment, int, erro
 	if f.client.Get(ctx, clnt.ObjectKey{Namespace: f.state.Namespace, Name: f.state.Deployment}, object) != nil {
 		return nil, 0, errors.New("cannot read fixture controller Deployment")
 	}
+	accountName := object.Spec.Template.Spec.ServiceAccountName
+	if accountName == "" {
+		accountName = "default"
+	}
 	if object.UID == "" || (f.state.DeploymentUID != "" && object.UID != f.state.DeploymentUID) ||
-		object.Spec.Template.Spec.ServiceAccountName != f.state.ServiceAccount || object.Spec.Replicas == nil || *object.Spec.Replicas < 1 {
+		accountName != f.state.ServiceAccount || object.Spec.Replicas == nil || *object.Spec.Replicas < 1 {
 		return nil, 0, errors.New("fixture controller Deployment identity mismatch")
 	}
 	account := &corev1.ServiceAccount{}

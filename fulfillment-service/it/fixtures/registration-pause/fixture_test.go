@@ -142,6 +142,25 @@ var _ = Describe("Fixture controls", func() {
 		Expect(restored.Release(ctx)).To(Succeed())
 	})
 
+	It("accepts an explicitly selected default ServiceAccount when the Deployment omits its name", func() {
+		key := clnt.ObjectKey{Namespace: "fixture", Name: "controller"}
+		deployment := &appsv1.Deployment{}
+		Expect(client.Get(ctx, key, deployment)).To(Succeed())
+		deployment.Spec.Template.Spec.ServiceAccountName = ""
+		Expect(client.Update(ctx, deployment)).To(Succeed())
+		Expect(client.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "fixture", Name: "default"}})).To(Succeed())
+		options.ServiceAccount = "default"
+		fixture, err := Install(ctx, options)
+		Expect(err).NotTo(HaveOccurred())
+		binding := &rbacv1.RoleBinding{}
+		Expect(client.Get(ctx, clnt.ObjectKey{Namespace: saved.Namespace, Name: saved.LeaseName}, binding)).To(Succeed())
+		Expect(binding.Subjects).To(Equal([]rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "fixture", Name: "default"}}))
+		Expect(fixture.Release(ctx)).To(Succeed())
+		Expect(fixture.Cleanup(ctx)).To(Succeed())
+		Expect(client.Get(ctx, key, deployment)).To(Succeed())
+		Expect(deployment.Spec.Template.Spec.ServiceAccountName).To(BeEmpty())
+	})
+
 	It("refuses installation on permission denial without modifying the deployment", func() {
 		allowed = false
 		_, err := Install(ctx, options)

@@ -1241,6 +1241,7 @@
         "profile",
         "roles",
         "basic",
+        "kc-admin-api",
         "email",
         "osac-api"
       ],
@@ -1574,6 +1575,31 @@
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "included.custom.audience": "osac-api"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a7e6c5d4-b3f2-4a19-8c7d-6e5f4a3b2c1d",
+      "name": "kc-admin-api",
+      "description": "OpenID Connect scope for the Keycloak Admin API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "b8f7d6e5-c4a3-4b2a-9d8e-7f6a5b4c3d2e",
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "security-admin-console",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
           }
         }
       ]

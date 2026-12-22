@@ -50,6 +50,7 @@ const (
 
 var errPullSecretMissing = errors.New("neither spec.pullSecret nor templateParameters.pull_secret is available")
 var errSSHKeyDataMissing = errors.New("no public_key data")
+var errInfraEnvUIDWriteRejected = errors.New("InfraEnv UID write rejected")
 
 // infraEnvEvidence is the invocation-local result of the single InfraEnv
 // observation. object is nil only when absence was authoritative (an uncached
@@ -98,6 +99,9 @@ func (r *Reconciler) observeInfraEnvEvidence(
 		return infraEnvEvidence{object: infraEnv}, workerBoundaryRequeue(), true, nil
 	}
 	if err := r.trackInfraEnvUID(ctx, co, uid); err != nil {
+		if errors.Is(err, errInfraEnvUIDWriteRejected) {
+			return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		}
 		return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, err
 	}
 	return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, nil
@@ -452,6 +456,9 @@ func (r *Reconciler) trackInfraEnvUID(
 	}
 	next.Annotations[infraEnvUIDAnnotation] = uid
 	if err := r.Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
+			return fmt.Errorf("%w: %w", errInfraEnvUIDWriteRejected, err)
+		}
 		return fmt.Errorf("recording InfraEnv UID: %w", err)
 	}
 	return nil

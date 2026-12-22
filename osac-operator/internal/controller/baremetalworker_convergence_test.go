@@ -22,6 +22,7 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -176,6 +177,18 @@ func (c *agentPatchFaultClient) Patch(ctx context.Context, obj client.Object, p 
 		}
 	}
 	return c.Client.Patch(ctx, obj, p, opts...)
+}
+
+type infraEnvUIDPatchFaultClient struct {
+	client.Client
+	err error
+}
+
+func (c *infraEnvUIDPatchFaultClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if co, ok := obj.(*api.ClusterOrder); ok && co.Annotations["osac.openshift.io/infraenv-uid"] != "" {
+		return c.err
+	}
+	return c.Client.Patch(ctx, obj, patch, opts...)
 }
 
 type workerReadFaultClient struct {
@@ -1502,6 +1515,32 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 			fc.SetCreateError(createErr)
 			creates = len(fc.CreateCalls())
 		})
+
+		DescribeTable("cleans a failed worker when recording the InfraEnv UID is rejected", func(rejection error) {
+			const uidKey = "osac.openshift.io/infraenv-uid"
+
+			latest := getOrder()
+			delete(latest.Annotations, uidKey)
+			Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+
+			r = buildReconciler(&infraEnvUIDPatchFaultClient{Client: k8sClient, err: rejection})
+
+			_, err := run()
+
+			Expect(errors.Is(err, rejection)).To(BeTrue())
+			Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+			Expect(getOrder().Annotations).NotTo(HaveKey(uidKey))
+		},
+			Entry("Forbidden", apierrors.NewForbidden(
+				api.GroupVersion.WithResource("clusterorders").GroupResource(),
+				"order", errors.New("UID annotation denied"),
+			)),
+			Entry("Invalid", apierrors.NewInvalid(
+				api.GroupVersion.WithKind("ClusterOrder").GroupKind(),
+				"order", field.ErrorList{field.TooLong(field.NewPath("metadata", "annotations"), "", 256*1024)},
+			)),
+		)
 
 		It("cleans a failed worker while another worker's initial Create keeps failing", func() {
 			expected := reserved

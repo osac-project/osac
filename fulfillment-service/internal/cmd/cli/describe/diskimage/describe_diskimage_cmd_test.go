@@ -249,7 +249,7 @@ var _ = Describe("Disk image rendering", func() {
 			"registry-creds", false),
 		Entry("name and project", publicv1.SecretReference_builder{
 			Name: "registry-creds", Project: "creds",
-		}.Build(), "registry-creds (project creds)", false),
+		}.Build(), "registry-creds (project: creds)", false),
 		Entry("shared name", publicv1.SecretReference_builder{
 			Name: "provider-pull", Shared: true,
 		}.Build(), "provider-pull (shared)", false),

@@ -22,7 +22,7 @@ const SecurityGroupActionsMenu = ({ securityGroup }: SecurityGroupActionsMenuPro
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const name = securityGroup.metadata?.name ?? securityGroup.id;
-  const deleteDisabledReason = securityGroupDeleteDisabledReason(securityGroup, [], t);
+  const deleteDisabledReason = securityGroupDeleteDisabledReason(securityGroup, t);
   const canDelete = deleteDisabledReason === undefined;
 
   return (

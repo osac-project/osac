@@ -13,7 +13,6 @@ import {
 import { intSchema } from '@osac/ui-components/validation/number';
 
 import { networkingResourceOrigin } from './networking-resource-origin';
-import type { SecurityGroupConsumer } from '../Cluster/networking-consumers';
 import { buildCidrSchema } from '../../validation/cidr-validation';
 
 export interface RuleFormValues {
@@ -180,12 +179,12 @@ export const securityGroupRulesEditingDisabledReason = (
 
 /**
  * Why Delete is unavailable for this group, or undefined when it is available.
- * System-managed and auto-created groups are never deletable by a tenant; a
- * group that a visible workload uses waits for that workload to go first.
+ * System-managed and auto-created groups are never deletable by a tenant; any
+ * other group keeps a deletable Delete button even when a workload uses it —
+ * the server rejects that delete and the confirm modal shows its message.
  */
 export const securityGroupDeleteDisabledReason = (
   securityGroup: SecurityGroup | undefined,
-  consumers: readonly SecurityGroupConsumer[],
   t: TFunction,
 ): string | undefined => {
   if (!securityGroup) {
@@ -198,18 +197,6 @@ export const securityGroupDeleteDisabledReason = (
 
   if (isAutomaticSecurityGroup(securityGroup)) {
     return t('Automatic security groups cannot be deleted.');
-  }
-
-  if (consumers.length > 0) {
-    const [first, ...rest] = consumers;
-    const kind = first.kind === 'virtual machine' ? t('virtual machine') : t('cluster');
-    return rest.length === 0
-      ? t('Used by {{kind}} {{name}}. Delete it first.', { kind, name: first.name })
-      : t('Used by {{kind}} {{name}} and {{count}} more. Delete them first.', {
-          kind,
-          name: first.name,
-          count: rest.length,
-        });
   }
 
   if (securityGroup.status?.state === SecurityGroupState.DELETING) {

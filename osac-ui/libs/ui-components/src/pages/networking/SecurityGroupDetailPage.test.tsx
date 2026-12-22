@@ -13,7 +13,6 @@ import {
 
 import { SecurityGroupDetailPage } from './SecurityGroupDetailPage';
 import * as resourceApi from '../../api/use-resource';
-import * as consumersApi from '../../api/v1/networking-consumers';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 vi.mock('../../api/use-resource', async (importOriginal) => {
@@ -26,10 +25,6 @@ vi.mock('../../api/use-resource', async (importOriginal) => {
     useUpdateResource: vi.fn(),
   };
 });
-
-vi.mock('../../api/v1/networking-consumers', () => ({
-  useSecurityGroupConsumers: vi.fn(),
-}));
 
 const renderPage = () =>
   renderWithProviders(
@@ -109,11 +104,6 @@ describe('SecurityGroupDetailPage', () => {
       isPending: false,
       error: null,
     } as unknown as ReturnType<typeof resourceApi.useUpdateResource>);
-
-    vi.mocked(consumersApi.useSecurityGroupConsumers).mockReturnValue({
-      consumers: [],
-      isLoading: false,
-    });
   });
 
   it('renders one page without tabs and the group name in the title', () => {
@@ -399,20 +389,14 @@ describe('SecurityGroupDetailPage', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Auto');
   });
 
-  it('disables Delete and names the workload that uses the group', async () => {
-    vi.mocked(consumersApi.useSecurityGroupConsumers).mockReturnValue({
-      consumers: [{ id: 'vm-1', name: 'web-1', kind: 'virtual machine' }],
-      isLoading: false,
-    });
+  it('keeps Delete enabled for an ordinary group — in-use is the server’s call', async () => {
     const { user } = renderPage();
 
     const deleteButton = screen.getByRole('button', { name: /Delete/ });
-    expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
+    expect(deleteButton).not.toHaveAttribute('aria-disabled', 'true');
 
     await user.hover(deleteButton);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'Used by virtual machine web-1. Delete it first.',
-    );
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
   it('opens and cancels the delete confirmation for an ordinary group', async () => {

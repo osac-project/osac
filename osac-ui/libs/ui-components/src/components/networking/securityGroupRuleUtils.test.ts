@@ -22,7 +22,7 @@ import {
   securityGroupDeleteDisabledReason,
   securityGroupRulesEditingDisabledReason,
 } from './securityGroupRuleUtils';
-import { tIdentity, tWithInterpolation } from '../../test-utils/i18n';
+import { tIdentity } from '../../test-utils/i18n';
 
 const rule = (overrides: Partial<SecurityRule> = {}): SecurityRule =>
   ({
@@ -371,7 +371,6 @@ describe('securityGroupRuleUtils', () => {
           securityGroup({
             metadata: { name: 'sg-default', labels: { 'osac.openshift.io/default': 'true' } },
           }),
-          [],
           tIdentity,
         ),
       ).toBe('System managed');
@@ -383,51 +382,26 @@ describe('securityGroupRuleUtils', () => {
           securityGroup({
             metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
           }),
-          [],
           tIdentity,
         ),
       ).toBe('Automatic security groups cannot be deleted.');
-    });
-
-    it('names the workload that uses the group', () => {
-      expect(
-        securityGroupDeleteDisabledReason(
-          securityGroup(),
-          [{ id: 'vm-1', name: 'web-1', kind: 'virtual machine' }],
-          tWithInterpolation,
-        ),
-      ).toBe('Used by virtual machine web-1. Delete it first.');
-    });
-
-    it('summarizes additional workloads', () => {
-      expect(
-        securityGroupDeleteDisabledReason(
-          securityGroup(),
-          [
-            { id: 'vm-1', name: 'web-1', kind: 'virtual machine' },
-            { id: 'vm-2', name: 'web-2', kind: 'virtual machine' },
-          ],
-          tWithInterpolation,
-        ),
-      ).toBe('Used by virtual machine web-1 and 1 more. Delete them first.');
     });
 
     it('reports a deleting group', () => {
       expect(
         securityGroupDeleteDisabledReason(
           securityGroup({ status: { state: SecurityGroupState.DELETING } }),
-          [],
           tIdentity,
         ),
       ).toBe('This security group is being deleted.');
     });
 
-    it('allows an ordinary ready group', () => {
-      expect(securityGroupDeleteDisabledReason(securityGroup(), [], tIdentity)).toBeUndefined();
+    it('allows an ordinary ready group — an in-use group is the server’s call', () => {
+      expect(securityGroupDeleteDisabledReason(securityGroup(), tIdentity)).toBeUndefined();
     });
 
     it('returns undefined before the group loads', () => {
-      expect(securityGroupDeleteDisabledReason(undefined, [], tIdentity)).toBeUndefined();
+      expect(securityGroupDeleteDisabledReason(undefined, tIdentity)).toBeUndefined();
     });
   });
 });

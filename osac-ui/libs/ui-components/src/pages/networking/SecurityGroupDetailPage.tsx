@@ -25,7 +25,6 @@ import {
 import { SecurityGroupState, SecurityGroups, VirtualNetworks } from '@osac/types';
 
 import { useGetResource, useListResource } from '../../api/use-resource';
-import { useSecurityGroupConsumers } from '../../components/Cluster/networking-consumers';
 import { resourceDisplayName } from '../../components/networking/networking';
 import { networkingResourceOrigin } from '../../components/networking/networking-resource-origin';
 import NetworkingResourceOriginBadge from '../../components/networking/NetworkingResourceOriginBadge';
@@ -61,7 +60,6 @@ export const SecurityGroupDetailPage = () => {
   const sg = securityGroupResponse?.object;
   const { data: virtualNetworksResponse } = useListResource(VirtualNetworks);
   const virtualNetworks = virtualNetworksResponse?.items ?? [];
-  const { consumers } = useSecurityGroupConsumers(id);
 
   const sgName = sg?.metadata?.name ?? id;
   const origin = networkingResourceOrigin(sg);
@@ -73,7 +71,7 @@ export const SecurityGroupDetailPage = () => {
 
   const editingDisabledReason = securityGroupRulesEditingDisabledReason(sg, t);
   const canEditRules = Boolean(sg) && editingDisabledReason === undefined;
-  const deleteDisabledReason = securityGroupDeleteDisabledReason(sg, consumers, t);
+  const deleteDisabledReason = securityGroupDeleteDisabledReason(sg, t);
   const canDelete = Boolean(sg) && deleteDisabledReason === undefined;
 
   const ingressRules = sg?.spec?.ingress ?? [];

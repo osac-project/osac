@@ -156,14 +156,12 @@ func expectedBundle(bundle []byte, expiresAt time.Time) trustadmission.ExpectedB
 
 func configMapFor(record trustadmission.ExpectedBundle) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      record.Key.ConfigMapName,
-			Namespace: record.Key.TenantNamespace,
-			Annotations: map[string]string{
-				trustadmission.TenantAnnotation:         record.Tenant,
-				trustadmission.OwnerReferenceAnnotation: record.OwnerReference,
-				trustadmission.BundleHashAnnotation:     record.Key.BundleSHA256,
-			},
+		Name:      record.Key.ConfigMapName,
+		Namespace: record.Key.TenantNamespace,
+		Annotations: map[string]string{
+			trustadmission.TenantAnnotation:         record.Tenant,
+			trustadmission.OwnerReferenceAnnotation: record.OwnerReference,
+			trustadmission.BundleHashAnnotation:     record.Key.BundleSHA256,
 		},
 		Data: map[string]string{trustadmission.BundleDataKey: string(record.BundlePEM)},
 	}

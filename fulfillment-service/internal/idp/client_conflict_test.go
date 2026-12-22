@@ -16,15 +16,18 @@ package idp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 )
 
@@ -65,6 +68,65 @@ var _ = Describe("Client conflict handling", func() {
 
 	AfterEach(func() {
 		server.Close()
+	})
+
+	Describe("CreateIdentityProvider", func() {
+		It("Keeps the provider linked when creating its groups mapper fails", func() {
+			// The tenant can find this provider only while it is linked to its organization.
+			var linked atomic.Bool
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, _ *http.Request) {
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`[{"id":"org-123","name":"tenant-1"}]`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+			mux.HandleFunc("POST /admin/realms/osac/organizations/org-123/identity-providers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(true)
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				if !linked.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				defer GinkgoRecover()
+				_, err := w.Write([]byte(`{"alias":"tenant-1-oidc","providerId":"oidc"}`))
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			// Fail the mapper request; a rollback would remove the provider from the organization.
+			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances/tenant-1-oidc/mappers", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			mux.HandleFunc("DELETE /admin/realms/osac/identity-provider/instances/tenant-1-oidc", func(
+				w http.ResponseWriter, _ *http.Request,
+			) {
+				linked.Store(false)
+				w.WriteHeader(http.StatusNoContent)
+			})
+
+			// The caller receives the mapper error but can still verify ownership on retry.
+			_, err := client.CreateIdentityProvider(ctx, "tenant-1", &IdentityProvider{
+				Alias:       "tenant-1-oidc",
+				Type:        "oidc",
+				GroupsClaim: "groups",
+			})
+			var apiErr *apiclient.APIError
+			Expect(errors.As(err, &apiErr)).To(BeTrue())
+			Expect(apiErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+
+			provider, err := client.GetIdentityProvider(ctx, "tenant-1", "tenant-1-oidc")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(provider.Alias).To(Equal("tenant-1-oidc"))
+		})
 	})
 
 	Describe("CreateTenant", func() {
@@ -148,6 +210,46 @@ var _ = Describe("Client conflict handling", func() {
 			Expect(err.Error()).To(ContainSubstring("already exists but failed to look up"))
 			Expect(user).To(BeNil())
 		})
+	})
+
+	Describe("DeleteUser", func() {
+		const deletePath = "DELETE /admin/realms/osac/users/user-456"
+		const missingUserResponse = `{"error":"User not found"}`
+
+		It("succeeds when two tenant records delete the same realm user", func() {
+			var deleted atomic.Bool
+			mux.HandleFunc(deletePath, func(w http.ResponseWriter, _ *http.Request) {
+				if !deleted.Swap(true) {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(missingUserResponse))
+			})
+
+			Expect(client.DeleteUser(ctx, "system", "user-456")).To(Succeed())
+			Expect(client.DeleteUser(ctx, "test-tenant", "user-456")).To(Succeed())
+		})
+
+		DescribeTable("preserves other realm user deletion errors",
+			func(responseStatus int, responseBody string) {
+				mux.HandleFunc(deletePath, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(responseStatus)
+					_, _ = w.Write([]byte(responseBody))
+				})
+
+				err := client.DeleteUser(ctx, "system", "user-456")
+				var apiErr *apiclient.APIError
+				Expect(errors.As(err, &apiErr)).To(BeTrue(), "delete error: %v", err)
+				Expect(apiErr.StatusCode).To(Equal(responseStatus))
+			},
+			Entry("generic route 404", http.StatusNotFound, `{"error":"HTTP 404 Not Found"}`),
+			Entry("malformed 404", http.StatusNotFound, `{"error":"User not found"`),
+			Entry("forbidden", http.StatusForbidden, `{"error":"HTTP 403 Forbidden"}`),
+			Entry("server failure", http.StatusInternalServerError, missingUserResponse),
+		)
 	})
 
 	Describe("AddUserToOrganization", func() {

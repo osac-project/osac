@@ -27,7 +27,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/api/equality"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
@@ -160,12 +159,10 @@ func (t *task) update(ctx context.Context) error {
 	}
 	if object == nil {
 		object = &osacv1alpha1.FabricDomain{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: t.hubNamespace, GenerateName: objectPrefix,
-				Labels:      map[string]string{labels.FabricDomainUuid: t.fabricDomain.GetId()},
-				Annotations: t.desiredAnnotations(),
-			},
-			Spec: spec,
+			Namespace: t.hubNamespace, GenerateName: objectPrefix,
+			Labels:      map[string]string{labels.FabricDomainUuid: t.fabricDomain.GetId()},
+			Annotations: t.desiredAnnotations(),
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, object)
 	} else {

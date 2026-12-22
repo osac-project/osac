@@ -304,7 +304,7 @@ func (s *PrivateExternalIPsServer) Delete(ctx context.Context,
 	}
 	existingExternalIP := getResponse.GetObject()
 	if deleteAlreadyAccepted(existingExternalIP.GetMetadata()) {
-		response = &privatev1.ExternalIPsDeleteResponse{}
+		response = &privatev1.ExternalIPsDeleteResponse{Object: existingExternalIP}
 		return
 	}
 	if isAutomatic(existingExternalIP.GetMetadata()) && !auth.IsControllerServiceAccount(ctx) {
@@ -315,9 +315,10 @@ func (s *PrivateExternalIPsServer) Delete(ctx context.Context,
 	if err = validateNotDefault(ctx, existingExternalIP.GetMetadata().GetLabels(), "external IP"); err != nil {
 		return
 	}
-	err = translateLifecycleError(s.lifecycle.deleteExternalIP(ctx, id))
+	deletedExternalIP, lifecycleErr := s.lifecycle.deleteExternalIP(ctx, id)
+	err = translateLifecycleError(lifecycleErr)
 	if err == nil {
-		response = &privatev1.ExternalIPsDeleteResponse{}
+		response = &privatev1.ExternalIPsDeleteResponse{Object: deletedExternalIP}
 	}
 	return
 }
@@ -382,6 +383,9 @@ func (s *PrivateExternalIPsServer) validatePoolReference(ctx context.Context, po
 }
 
 func (s *PrivateExternalIPsServer) updatePoolCapacity(ctx context.Context, poolID string, delta int64) error {
+	// The pool was validated as the allocation target and is locked; the capacity write is server-side
+	// bookkeeping of a validated reference, not a user-directed write of the shared pool.
+	ctx = auth.ContextForValidatedReference(ctx)
 	poolResponse, err := s.externalIPPoolDao.Get().
 		SetId(poolID).
 		SetLock(true).

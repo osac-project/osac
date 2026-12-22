@@ -8,6 +8,10 @@ agentless_net_collections_path: "{{ lookup('env', 'ANSIBLE_COLLECTIONS_PATH') }}
 agentless_net_roles_path: "{{ lookup('env', 'ANSIBLE_ROLES_PATH') }}"
 agentless_net_net_node_ipam_state_file: "{{ lookup('env', 'AGENTLESS_NET_IPAM_STATE_FILE', default='/etc/osac/network_state.json') }}"
 agentless_net_network_state_file: "{{ lookup('env', 'AGENTLESS_NET_STATE_FILE', default='/etc/osac/agentless_network_state.sqlite3') }}"
+# Provider-owned IPv4 pool each VirtualNetwork transit /31 is allocated from.
+# The installer sets AGENTLESS_NET_TRANSIT_POOL; it must not overlap tenant or
+# provider infrastructure ranges.
+agentless_net_transit_pool: "{{ lookup('env', 'AGENTLESS_NET_TRANSIT_POOL', default='') }}"
 
 # BMI access-port placement is provider inventory, not tenant input. The
 # AGENTLESS_NET_VN_INVENTORY all.vars section supplies:

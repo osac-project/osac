@@ -62,12 +62,10 @@ func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNet
 // newAttachmentCR creates a typed ExternalIPAttachment CR for use with the fake client.
 func newAttachmentCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.ExternalIPAttachment {
 	obj := &osacv1alpha1.ExternalIPAttachment{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.ExternalIPAttachmentUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.ExternalIPAttachmentUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {

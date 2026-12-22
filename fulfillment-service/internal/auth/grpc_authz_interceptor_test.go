@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -39,10 +40,45 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Rego authorization interceptor", func() {
+var _ = Describe("Role authorization interceptor", func() {
+	DescribeTable("uses authn's guest marker rather than an anonymous-method allowlist",
+		func(ctx context.Context, subject *Subject, token *jwt.Token, code grpccodes.Code) {
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			if subject != nil && subject != Guest && token != nil {
+				evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(&AuthzDecision{Allowed: false}, nil)
+			}
+			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+			Expect(err).NotTo(HaveOccurred())
+			if subject != nil {
+				ctx = ContextWithSubject(ctx, subject)
+			}
+			if token != nil {
+				ctx = ContextWithToken(ctx, token)
+			}
+			handled := false
+			_, err = interceptor.UnaryServer(ctx, nil,
+				&grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Capabilities/Get"},
+				func(result context.Context, _ any) (any, error) {
+					Expect(SubjectFromContext(result)).To(BeIdenticalTo(Guest))
+					handled = true
+					return nil, nil
+				})
+			Expect(grpcstatus.Code(err)).To(Equal(code))
+			Expect(handled).To(Equal(code == grpccodes.OK))
+		},
+		Entry("Guest supplied by authn", Guest, nil, grpccodes.OK),
+		Entry("missing subject on a public anonymous endpoint", nil, nil, grpccodes.Unauthenticated),
+		Entry("token without an authn subject", nil, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": "caller"}}, grpccodes.Unauthenticated),
+		Entry("ordinary subject without a token", &Subject{User: "caller"}, nil, grpccodes.Unauthenticated),
+		Entry("guest-shaped subject is not the trusted marker", &Subject{User: "guest"}, nil, grpccodes.Unauthenticated),
+		Entry("authenticated user named guest still requires authorization", &Subject{User: "guest"},
+			&jwt.Token{Claims: jwt.MapClaims{"preferred_username": "guest"}}, grpccodes.PermissionDenied),
+	)
+
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -56,7 +92,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Can't be built without a logger", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -118,7 +154,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 				"email_verified": true,
 				"exp":            now.Add(time.Hour).Unix(),
 				"iat":            now.Unix(),
-				"iss":            "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":            testRoleIssuer,
 				"jti":            uuid.New(),
 				"scope":          "openid email profile",
 				"sub":            uuid.New(),
@@ -140,7 +176,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					tenant,
 				},
 				"iat":      now.Unix(),
-				"iss":      "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":      testRoleIssuer,
 				"jti":      uuid.New(),
 				"scope":    "openid organization",
 				"sid":      uuid.New(),
@@ -151,12 +187,19 @@ var _ = Describe("Rego authorization interceptor", func() {
 			maps.Copy(claims, overrides)
 			return testing.MakeTokenObject(nil, claims)
 		}
+		withSubject := func(ctx context.Context, token *jwt.Token) context.Context {
+			identity, err := ExtractAuthContext(token)
+			Expect(err).ToNot(HaveOccurred())
+			subject, err := interceptor.evaluator.(SubjectResolver).ResolveSubject(ctx, identity, "")
+			Expect(err).ToNot(HaveOccurred())
+			return ContextWithSubject(ctx, subject)
+		}
 
 		BeforeEach(func() {
 			var err error
 
 			// Create the authorization evaluator with emergency service accounts:
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{
 					"admin",
 					"template-publisher",
@@ -170,13 +213,12 @@ var _ = Describe("Rego authorization interceptor", func() {
 			interceptor, err = NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
-				AddAnonymousMethodRegex(`^/grpc\.health\.v1\.Health/.*$`).
-				AddAnonymousMethodRegex(`^/osac\.public\.v1\.Capabilities/.*$`).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 		})
 
 		It("Allows guest on the anonymous part of the public API", func(ctx context.Context) {
+			ctx = ContextWithSubject(ctx, Guest)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -221,11 +263,10 @@ var _ = Describe("Rego authorization interceptor", func() {
 
 		It("Allows authenticated client on the reflection API", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{},
-				},
+				"realm_access": map[string]any{"roles": []any{}},
 			})
 			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ctx, token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -247,65 +288,46 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
-		DescribeTable("Allows admin through OPA without a role mutation decision", func(ctx context.Context, method string) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": []any{"tenant-a", "tenant-b"},
-				"groups": []any{
-					"admins",
-				},
-			})
-			ctx = ContextWithToken(ctx, token)
-			handled := false
-			_, err := interceptor.UnaryServer(
-				ctx,
-				nil,
-				&grpc.UnaryServerInfo{
-					FullMethod: method,
-				},
-				func(ctx context.Context, req any) (any, error) {
-					subject := SubjectFromContext(ctx)
-					Expect(subject.User).To(Equal("my-user"))
-					Expect(subject.Tenant).To(Equal(SystemTenant))
-					Expect(subject.Tenants.Universal()).To(BeTrue())
-					_, scoped := RoleMutationDecisionFromContext(ctx)
-					Expect(scoped).To(BeFalse())
-					handled = true
-					return nil, nil
-				},
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(handled).To(BeTrue())
-		}, Entry("reflection", "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"),
-			Entry("public Role Create", publicv1.Roles_Create_FullMethodName),
-		)
-
-		DescribeTable("Resolves a home tenant without changing the set of visible tenants",
-			func(ctx context.Context, organization any, home string, tenants []string) {
-				token := createKeycloakUserToken("", "my-user", jwt.MapClaims{"organization": organization})
+		DescribeTable("Allows platform administrators without a tenant delegation decision",
+			func(ctx context.Context, method string, organizations []any, homeTenant string) {
+				token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+					"iss": testRoleIssuer, "sub": CloudProviderAdminRole, "organization": organizations,
+				})
 				ctx = ContextWithToken(ctx, token)
-				response, err := interceptor.UnaryServer(
+				ctx = withSubject(ctx, token)
+				handled := false
+				_, err := interceptor.UnaryServer(
 					ctx,
 					nil,
-					&grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Clusters/List"},
+					&grpc.UnaryServerInfo{
+						FullMethod: method,
+					},
 					func(ctx context.Context, req any) (any, error) {
-						return SubjectFromContext(ctx), nil
+						subject := SubjectFromContext(ctx)
+						Expect(subject.User).To(Equal("my-user"))
+						Expect(subject.Tenant).To(Equal(SystemTenant))
+						Expect(subject.PlatformScoped).To(BeTrue())
+						Expect(subject.HomeTenant).To(Equal(homeTenant))
+						Expect(subject.Tenants.Universal()).To(BeTrue())
+						_, scoped := RoleMutationDecisionFromContext(ctx)
+						Expect(scoped).To(BeFalse())
+						handled = true
+						return nil, nil
 					},
 				)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(response).To(BeAssignableToTypeOf(&Subject{}))
-				subject := response.(*Subject)
-				Expect(subject.Tenant).To(Equal(home))
-				Expect(subject.Tenants.Finite()).To(BeTrue())
-				Expect(subject.Tenants.Inclusions()).To(ConsistOf(tenants))
-			},
-			Entry("Organization object", map[string]any{"tenant-a": map[string]any{}}, "tenant-a", []string{"tenant-a"}),
-			Entry("Duplicate organizations", []any{"tenant-a", "tenant-a"}, "tenant-a", []string{"tenant-a"}),
-			Entry("Multiple organizations", []any{"tenant-a", "tenant-b"}, "", []string{"tenant-a", "tenant-b"}),
-			Entry("No organization", nil, "", []string{}),
-			Entry("Shared is not a home tenant", []any{SharedTenant}, "", []string{SharedTenant}),
+				Expect(handled).To(BeTrue())
+			}, Entry("reflection", "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+				[]any{SystemTenant}, SystemTenant),
+			Entry("public Role Create", publicv1.Roles_Create_FullMethodName, []any{SystemTenant}, SystemTenant),
+			Entry("public Role Create with a tenant home", publicv1.Roles_Create_FullMethodName,
+				[]any{"tenant-a"}, "tenant-a"),
+			Entry("public Role Create with an unknown home tenant", publicv1.Roles_Create_FullMethodName,
+				[]any{"tenant-a", "tenant-b"}, ""),
 		)
 
 		It("Allows guest on the health check API", func(ctx context.Context) {
+			ctx = ContextWithSubject(ctx, Guest)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -351,7 +373,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows selected Kubernetes service accounts on the private API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -362,6 +384,8 @@ var _ = Describe("Rego authorization interceptor", func() {
 					func(ctx context.Context, req any) (any, error) {
 						subject := SubjectFromContext(ctx)
 						Expect(subject.User).To(Equal(name))
+						Expect(subject.PlatformScoped).To(BeTrue())
+						Expect(subject.HomeTenant).To(Equal(namespace))
 						Expect(subject.Tenants.Universal()).To(BeTrue())
 						handled = true
 						return nil, nil
@@ -392,7 +416,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows selected Kubernetes service accounts on the public API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -429,7 +453,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Denies other Kubernetes service accounts on the private API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -471,7 +495,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows other Kubernetes service accounts on the public API",
 			func(ctx context.Context, namespace, name string) {
 				token := createKubernetesToken(namespace, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -502,7 +526,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows selected Keycloak service accounts on the private API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -535,7 +559,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows selected Keycloak service accounts on the public API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -568,7 +592,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows other Keycloak service accounts on the public API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -597,7 +621,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Denies other Keycloak service accounts on the private API",
 			func(ctx context.Context, name string) {
 				token := createKeycloakServiceAccountToken(name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -642,7 +666,8 @@ var _ = Describe("Rego authorization interceptor", func() {
 		DescribeTable(
 			"Allows the CSI service account on the permitted private Volume methods",
 			func(ctx context.Context, method string) {
-				ctx = ContextWithToken(ctx, createCSIToken())
+				csiToken := createCSIToken()
+				ctx = withSubject(ContextWithToken(ctx, csiToken), csiToken)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -675,7 +700,8 @@ var _ = Describe("Rego authorization interceptor", func() {
 		DescribeTable(
 			"Denies the CSI service account outside the permitted Volume methods",
 			func(ctx context.Context, method string) {
-				ctx = ContextWithToken(ctx, createCSIToken())
+				csiToken := createCSIToken()
+				ctx = withSubject(ContextWithToken(ctx, csiToken), csiToken)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -714,7 +740,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		DescribeTable(
 			"Denies identities that lack the osac-csi-driver realm role on the Volume API",
 			func(ctx context.Context, token *jwt.Token) {
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -747,10 +773,43 @@ var _ = Describe("Rego authorization interceptor", func() {
 		)
 
 		DescribeTable(
+			"Classifies Keycloak service accounts on permitted writes",
+			func(ctx context.Context, token *jwt.Token, accountName string) {
+				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ctx, token)
+				result, err := interceptor.UnaryServer(ctx, nil,
+					&grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName},
+					func(ctx context.Context, _ any) (any, error) {
+						return SubjectFromContext(ctx), nil
+					},
+				)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result).To(BeAssignableToTypeOf(&Subject{}))
+				subject := result.(*Subject)
+				Expect(subject.ServiceAccountName).To(Equal(accountName))
+				Expect(subject.ManagedServiceAccount).To(BeFalse())
+				Expect(subject.Tenant).To(Equal("acme"))
+			},
+			Entry("An unlisted client", createKeycloakServiceAccountToken("automation", jwt.MapClaims{
+				"organization": []any{"acme"},
+				"client_id":    "automation",
+			}), "service-account-automation"),
+			Entry("A legacy token without the client ID mapper",
+				createKeycloakServiceAccountToken("automation", jwt.MapClaims{"organization": []any{"acme"}}),
+				"service-account-automation"),
+			Entry("A login with only a service-account-shaped username",
+				createKeycloakUserToken("acme", "service-account-automation", nil), ""),
+			Entry("A conflicting client ID", createKeycloakServiceAccountToken("automation", jwt.MapClaims{
+				"organization": []any{"acme"},
+				"client_id":    "other-client",
+			}), ""),
+		)
+
+		DescribeTable(
 			"Allows Keycloak users on the public API",
 			func(ctx context.Context, tenant, name string) {
 				token := createKeycloakUserToken(tenant, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -780,7 +839,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows Keycloak users on public networking APIs",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -824,9 +883,12 @@ var _ = Describe("Rego authorization interceptor", func() {
 		DescribeTable(
 			"Restricts FabricDomain writes to platform admins and preserves tenant reads",
 			func(ctx context.Context, token *jwt.Token, admin bool) {
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				for _, api := range []string{"public", "private"} {
 					for _, operation := range []string{"Create", "Get", "List", "Update", "Delete"} {
+						if api == "public" && operation == "Update" {
+							continue // Public FabricDomains has no Update RPC.
+						}
 						method := fmt.Sprintf("/osac.%s.v1.FabricDomains/%s", api, operation)
 						handled := false
 						_, err := interceptor.UnaryServer(ctx, nil,
@@ -850,14 +912,17 @@ var _ = Describe("Rego authorization interceptor", func() {
 			},
 			Entry("Tenant user", createKeycloakUserToken("my-tenant", "my-user", nil), false),
 			Entry("Tenant admin", createKeycloakUserToken("my-tenant", "tenant-admin", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			}), false),
 			Entry("Tenant IdP manager", createKeycloakUserToken("my-tenant", "idp-manager", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-idp-manager"}},
+				"iss": testRoleIssuer, "sub": "tenant-idp-manager",
 			}), false),
-			Entry("Admin group", createKeycloakUserToken("my-tenant", "platform-admin", jwt.MapClaims{
-				"groups": []any{"admins"},
+			Entry("Platform binding", createKeycloakUserToken(SystemTenant, "platform-admin", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			}), true),
+			Entry("Legacy admin group", createKeycloakUserToken("my-tenant", "legacy-admin", jwt.MapClaims{
+				"groups": []any{"admins"},
+			}), false),
 			Entry("Admin service account", createKeycloakServiceAccountToken("osac-admin", nil), true),
 			Entry("Controller service account", createKeycloakServiceAccountToken("osac-controller", nil), true),
 			Entry("Emergency service account", createKubernetesToken(testNamespace, "admin", nil), true),
@@ -867,7 +932,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Denies Keycloak users on public networking Update APIs",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -893,7 +958,8 @@ var _ = Describe("Rego authorization interceptor", func() {
 		)
 
 		It("Allows regular users to browse add-on operators", func(ctx context.Context) {
-			ctx = ContextWithToken(ctx, createKeycloakUserToken("my-tenant", "my-user", nil))
+			token := createKeycloakUserToken("my-tenant", "my-user", nil)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			for _, method := range []string{
 				"/osac.public.v1.AddOnOperators/List",
 				"/osac.public.v1.AddOnOperators/Get",
@@ -917,7 +983,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Denies Keycloak users on the private API",
 			func(ctx context.Context, tenant, name string) {
 				token := createKeycloakUserToken(tenant, name, nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -947,7 +1013,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows Keycloak users on the public Secrets API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -978,7 +1044,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows Keycloak users on the public Volumes API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1009,7 +1075,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Denies Keycloak users on the private Secrets API",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", nil)
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1039,13 +1105,9 @@ var _ = Describe("Rego authorization interceptor", func() {
 
 		It("Allows tenant admin to manage users", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1073,7 +1135,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					"roles": []any{},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1094,14 +1156,14 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeFalse())
 		})
 
-		It("Grants admin privileges when groups include the admins group", func(ctx context.Context) {
+		It("Denies elevated API privileges from the admins group", func(ctx context.Context) {
 			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
 				"organization": nil,
 				"groups": []any{
 					"admins",
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1117,19 +1179,15 @@ var _ = Describe("Rego authorization interceptor", func() {
 					return nil, nil
 				},
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(handled).To(BeTrue())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			Expect(handled).To(BeFalse())
 		})
 
 		It("Allows tenant admin to manage project memberships", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1156,7 +1214,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					"roles": []any{},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1178,7 +1236,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 
 		It("Allows regular user to list project memberships", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1205,7 +1263,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1228,8 +1286,35 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
+		It("does not let a reserved project group distinguish an ID from a missing one", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+			fetch := func(_ context.Context, id string) *ObjectMetadata {
+				if id == "hidden" {
+					return &ObjectMetadata{Tenant: "my-tenant", Name: "system"}
+				}
+				return nil
+			}
+			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
+				SetMetadataFetcher(fetch).Build()
+			Expect(err).NotTo(HaveOccurred())
+			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
+				"organization": map[string]any{"my-tenant": map[string]any{
+					"groups": []any{"/system/system:managers"},
+				}},
+			})
+			ctx = withSubject(ContextWithToken(ctx, token), token)
+			handler := func(context.Context, any) (any, error) {
+				return nil, grpcstatus.Error(grpccodes.NotFound, "project not found")
+			}
+			info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Projects/Get"}
+			_, missing := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "missing"}, info, handler)
+			_, hidden := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "hidden"}, info, handler)
+			Expect(grpcstatus.Code(hidden)).To(Equal(grpcstatus.Code(missing)))
+		})
+
 		It("Allows project manager to get project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1253,7 +1338,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1273,7 +1358,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Allows project manager to update project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1297,7 +1382,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1320,7 +1405,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Allows project manager to delete project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1344,7 +1429,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					},
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err = pmInterceptor.UnaryServer(
 				ctx,
@@ -1367,13 +1452,9 @@ var _ = Describe("Rego authorization interceptor", func() {
 			"Allows tenant admin to manage catalog items",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-					"realm_access": map[string]any{
-						"roles": []any{
-							"tenant-admin",
-						},
-					},
+					"iss": testRoleIssuer, "sub": "tenant-admin",
 				})
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1421,7 +1502,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 						"roles": []any{},
 					},
 				})
-				ctx = ContextWithToken(ctx, token)
+				ctx = withSubject(ContextWithToken(ctx, token), token)
 				handled := false
 				_, err := interceptor.UnaryServer(
 					ctx,
@@ -1461,14 +1542,11 @@ var _ = Describe("Rego authorization interceptor", func() {
 				"/osac.public.v1.ComputeInstanceCatalogItems/Delete"),
 		)
 
-		It("Grants admin via groups access to private API", func(ctx context.Context) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": nil,
-				"groups": []any{
-					"admins",
-				},
+		It("Grants private API access to platform bindings", func(ctx context.Context) {
+			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1493,7 +1571,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 					"orgs-tenant",
 				},
 			})
-			ctx = ContextWithToken(ctx, token)
+			ctx = withSubject(ContextWithToken(ctx, token), token)
 			handled := false
 			_, err := interceptor.UnaryServer(
 				ctx,
@@ -1532,7 +1610,6 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
 			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), method).Return(&AuthzDecision{
 				Allowed:        true,
-				SubjectUser:    "caller",
 				SubjectTenant:  homeTenant,
 				SubjectTenants: []string{targetTenant},
 				TenantGrants: map[string]*authz.Grants{
@@ -1543,10 +1620,16 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 			Expect(err).NotTo(HaveOccurred())
 			ctx = ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": "caller"}})
+			caller := &Subject{
+				User: "caller", Tenant: homeTenant, Tenants: collections.NewSet(homeTenant, targetTenant),
+			}
+			ctx = ContextWithSubject(ctx, caller)
 
 			result, err := interceptor.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
 				func(ctx context.Context, _ any) (any, error) {
 					subject := SubjectFromContext(ctx)
+					Expect(subject.User).To(Equal(caller.User))
+					Expect(subject.ManagedServiceAccount).To(Equal(caller.ManagedServiceAccount))
 					Expect(subject.Tenant).To(Equal(homeTenant))
 					Expect(subject.Tenants.Inclusions()).To(ConsistOf(targetTenant))
 					decision, scoped := RoleMutationDecisionFromContext(ctx)
@@ -1558,6 +1641,7 @@ var _ = Describe("Role mutation decisions in the authorization interceptor", fun
 				})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal("handled"))
+			Expect(caller.Tenants.Inclusions()).To(ConsistOf(homeTenant, targetTenant))
 		},
 		Entry("public Role Create", publicv1.Roles_Create_FullMethodName, writeDecision),
 		Entry("public Role Update", publicv1.Roles_Update_FullMethodName, writeDecision),

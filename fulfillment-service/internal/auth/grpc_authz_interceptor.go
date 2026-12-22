@@ -16,9 +16,8 @@ package auth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"regexp"
+	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
@@ -29,7 +28,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
-	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -44,27 +43,20 @@ type ObjectMetadata struct {
 // MetadataFetcher fetches object metadata for authorization. Returns nil if the object is not found or on error.
 type MetadataFetcher func(ctx context.Context, id string) *ObjectMetadata
 
-// GrpcAuthzInterceptorBuilder contains the data and logic needed to build an interceptor that checks authorization
-// using an embedded Rego policy evaluated with the OPA library. Don't create instances of this type directly, use the
-// NewGrpcAuthzInterceptor function instead.
+// GrpcAuthzInterceptorBuilder configures the authorization interceptor.
 type GrpcAuthzInterceptorBuilder struct {
 	logger                           *slog.Logger
-	anonymousMethods                 []string
-	inputCallback                    func(ctx context.Context, input map[string]any) error
 	metadataFetcher                  MetadataFetcher
 	projectMembershipMetadataFetcher MetadataFetcher
 	evaluator                        AuthorizationEvaluator
+	streamTxManager                  database.TxManager
 }
 
-// GrpcAuthzInterceptor is a gRPC interceptor that evaluates an embedded Rego policy for authorization. It reads the
-// validated JWT token from the context (placed there by the authentication interceptor), constructs an input and
-// evaluates the policy to determine if the request is allowed. On success it constructs a Subject containing the user
-// and tenants and stores it in the context.
+// GrpcAuthzInterceptor authorizes RPCs using the subject from context.
 type GrpcAuthzInterceptor struct {
 	logger                           *slog.Logger
-	anonymousMethods                 []*regexp.Regexp
-	inputCallback                    func(ctx context.Context, input map[string]any) error
 	evaluator                        AuthorizationEvaluator
+	streamTxManager                  database.TxManager
 	metadataFetcher                  MetadataFetcher
 	projectMembershipMetadataFetcher MetadataFetcher
 }
@@ -78,26 +70,6 @@ func NewGrpcAuthzInterceptor() *GrpcAuthzInterceptorBuilder {
 // SetLogger sets the logger that will be used to write to the log. This is mandatory.
 func (b *GrpcAuthzInterceptorBuilder) SetLogger(value *slog.Logger) *GrpcAuthzInterceptorBuilder {
 	b.logger = value
-	return b
-}
-
-// AddAnonymousMethodRegex adds a regular expression that describes a set of methods that are allowed without
-// authentication. The regular expression will be matched against the full gRPC method name, including the leading
-// slash. For example, to allow anonymous access to all the methods of the 'example.v1.Products' service the regular
-// expression could be '^/example\.v1\.Products/.*$'.
-//
-// This method may be called multiple times to add multiple regular expressions. A method will be considered anonymous
-// if it matches at least one of them.
-func (b *GrpcAuthzInterceptorBuilder) AddAnonymousMethodRegex(value string) *GrpcAuthzInterceptorBuilder {
-	b.anonymousMethods = append(b.anonymousMethods, value)
-	return b
-}
-
-// SetInputCallback sets the function used to inspect and potenttially modify the input before it is passed to the
-// policy for evaluation.
-func (b *GrpcAuthzInterceptorBuilder) SetInputCallback(value func(ctx context.Context,
-	input map[string]any) error) *GrpcAuthzInterceptorBuilder {
-	b.inputCallback = value
 	return b
 }
 
@@ -122,6 +94,12 @@ func (b *GrpcAuthzInterceptorBuilder) SetEvaluator(value AuthorizationEvaluator)
 	return b
 }
 
+// SetStreamTxManager supplies the short transaction used to authorize streaming RPCs.
+func (b *GrpcAuthzInterceptorBuilder) SetStreamTxManager(value database.TxManager) *GrpcAuthzInterceptorBuilder {
+	b.streamTxManager = value
+	return b
+}
+
 // Build uses the data stored in the builder to create and configure a new interceptor.
 func (b *GrpcAuthzInterceptorBuilder) Build() (result *GrpcAuthzInterceptor, err error) {
 	if b.logger == nil {
@@ -134,24 +112,13 @@ func (b *GrpcAuthzInterceptorBuilder) Build() (result *GrpcAuthzInterceptor, err
 		return
 	}
 
-	// Compile anonymous method regexes:
-	anonymousMethods := make([]*regexp.Regexp, len(b.anonymousMethods))
-	for i, expr := range b.anonymousMethods {
-		anonymousMethods[i], err = regexp.Compile(expr)
-		if err != nil {
-			err = fmt.Errorf("failed to compile public method regex '%s': %w", expr, err)
-			return
-		}
-	}
-
 	// Create the interceptor:
 	result = &GrpcAuthzInterceptor{
 		logger:                           b.logger,
-		anonymousMethods:                 anonymousMethods,
 		metadataFetcher:                  b.metadataFetcher,
 		projectMembershipMetadataFetcher: b.projectMembershipMetadataFetcher,
-		inputCallback:                    b.inputCallback,
 		evaluator:                        b.evaluator,
+		streamTxManager:                  b.streamTxManager,
 	}
 	return
 }
@@ -169,7 +136,11 @@ func (i *GrpcAuthzInterceptor) UnaryServer(ctx context.Context, request any,
 // StreamServer is the stream server interceptor function.
 func (i *GrpcAuthzInterceptor) StreamServer(server any, stream grpc.ServerStream,
 	info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	ctx, err := i.authorize(stream.Context(), info.FullMethod, nil)
+	ctx := stream.Context()
+	if i.streamTxManager != nil {
+		ctx = database.TxManagerIntoContext(ctx, i.streamTxManager)
+	}
+	ctx, err := i.authorize(ctx, info.FullMethod, nil)
 	if err != nil {
 		return err
 	}
@@ -210,26 +181,25 @@ func (s *grpcAuthzStream) SetTrailer(md metadata.MD) {
 	s.stream.SetTrailer(md)
 }
 
-// authorize evaluates the Rego policy for the given method and the token from the context. If the request is allowed it
-// constructs a subject and stores it in the context.
+// authorize evaluates the given method and the verified token from the context.
 func (i *GrpcAuthzInterceptor) authorize(ctx context.Context, method string, request any) (result context.Context,
 	err error) {
+	subject, ok := SubjectFromContextOK(ctx)
+	if !ok || subject == nil {
+		err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
+		return
+	}
+	// Only authn installs Guest, after checking its anonymous-method allowlist.
+	if subject == Guest {
+		result = ctx
+		return
+	}
 	token := TokenFromContext(ctx)
 	if token == nil {
-		result, err = i.authorizeWithoutToken(ctx, method)
+		err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
 		return
 	}
 	result, err = i.authorizeWithToken(ctx, method, request, token)
-	return
-}
-
-func (i *GrpcAuthzInterceptor) authorizeWithoutToken(ctx context.Context, method string) (result context.Context,
-	err error) {
-	if i.isAnonymousMethod(method) {
-		result = ContextWithSubject(ctx, Guest)
-		return
-	}
-	err = grpcstatus.Errorf(grpccodes.Unauthenticated, "method '%s' requires authentication", method)
 	return
 }
 
@@ -250,25 +220,10 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	}
 
 	// Build context extensions from the request and method
-	i.buildContextExtensions(ctx, authContext, method, request)
-
-	// If there is an input callback, build the legacy input map and call it for backwards compatibility
-	if i.inputCallback != nil {
-		input := constructOPAInput(authContext, method)
-		err = i.inputCallback(ctx, input)
-		if err != nil {
-			logger.ErrorContext(
-				ctx,
-				"Failed to call input callback",
-				slog.Any("error", err),
-			)
-			err = grpcstatus.Error(grpccodes.Internal, "internal error")
-			return
-		}
-	}
+	i.setRequestMetadata(ctx, authContext, method, request)
 
 	// Evaluate the authorization policy using the shared evaluator
-	decision, err := i.evaluator.Evaluate(ctx, authContext, method)
+	decision, err := i.evaluate(ctx, authContext, method)
 	if err != nil {
 		logger.ErrorContext(
 			ctx,
@@ -279,36 +234,57 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 		return
 	}
 
-	// Check if the request is allowed
 	if decision == nil || !decision.Allowed {
 		logger.DebugContext(ctx, "Permission denied by authorization policy")
 		err = grpcstatus.Error(grpccodes.PermissionDenied, "permission denied")
 		return
 	}
-
-	// Build the subject from the decision
-	subject, err := i.buildSubjectFromDecision(decision)
-	if err != nil {
-		logger.ErrorContext(
-			ctx,
-			"Failed to build subject from policy output",
-			slog.Any("error", err),
-		)
-		err = grpcstatus.Error(grpccodes.Internal, "failed to process authorization")
-		return
+	// Authn owns identity. Apply only the permission-derived scope from the
+	// current RoleBindings without changing the authenticated subject.
+	subject := *SubjectFromContext(ctx)
+	subject.Tenant = decision.SubjectTenant
+	subject.PlatformScoped = decision.PlatformScoped
+	subject.HomeTenant = decision.SubjectHomeTenant
+	subject.Tenants = collections.NewSet(decision.SubjectTenants...)
+	if slices.Contains(decision.SubjectTenants, "*") {
+		subject.Tenants = AllTenants
 	}
-
-	// Store subject in context
-	result = ContextWithSubject(ctx, subject)
+	subject.TenantAdminTenants = decision.TenantAdminTenants
+	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
+	result = ContextWithSubject(ctx, &subject)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
 	result = withRoleMutationDecision(result, method, decision.TenantGrants)
 
 	logger.DebugContext(
 		result,
 		"Permission granted by authorization policy",
-		slog.String("user", subject.User),
+		slog.String("user", SubjectFromContext(ctx).User),
 	)
 	return
+}
+
+// evaluate ensures the evaluator has a transaction for Role permission reads from
+// PostgreSQL.
+//
+// Single requests reuse the transaction that the tx interceptor opened earlier in
+// the chain, so authorization sees the same transaction as the handler.
+//
+// Streaming requests cannot hold a transaction open for their whole lifetime,
+// so the tx interceptor does not provide one; instead, StreamServer injects a
+// transaction manager into the context, and the evaluation opens a short
+// transaction from it, scoped to the authorization read.
+//
+// With neither present (tests, embeddings without a manager), the evaluator
+// runs directly: the database is only read for Role permissions.
+func (i *GrpcAuthzInterceptor) evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error) {
+	if _, err := database.TxFromContext(ctx); err != nil {
+		if _, err := database.TxManagerFromContext(ctx); err == nil {
+			return database.WithNewTx(ctx, func(txCtx context.Context) (*AuthzDecision, error) {
+				return i.evaluator.Evaluate(txCtx, authContext, method)
+			})
+		}
+	}
+	return i.evaluator.Evaluate(ctx, authContext, method)
 }
 
 var roleMutationMethods = collections.NewSet(
@@ -371,27 +347,17 @@ func (i *GrpcAuthzInterceptor) extractId(request any) string {
 	return getter.GetId()
 }
 
-// isAnonymousMethod checks if the given method is anonymous by matching it against the configured regular expressions.
-func (i *GrpcAuthzInterceptor) isAnonymousMethod(method string) bool {
-	for _, anonymousMethod := range i.anonymousMethods {
-		if anonymousMethod.MatchString(method) {
-			return true
-		}
-	}
-	return false
-}
-
-// buildContextExtensions builds the ContextExtensions from the request and method.
-// This includes extracting IDs, fetching metadata from the database for certain operations,
-// and extracting project names from request bodies.
-func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authContext *AuthContext, method string, request any) {
+// setRequestMetadata resolves the target object and project for authorization.
+func (i *GrpcAuthzInterceptor) setRequestMetadata(ctx context.Context, authContext *AuthContext, method string, request any) {
 	if request != nil {
 		authContext.ID = i.extractId(request)
 
 		// For project Get/Delete/Update operations, fetch the authoritative tenant and name from the database
 		// to prevent clients from spoofing these values for authorization bypass.
 		if i.shouldFetchProjectMetadata(method, authContext.ID) && i.metadataFetcher != nil {
-			if meta := i.metadataFetcher(ctx, authContext.ID); meta != nil {
+			if meta := i.metadataFetcher(ctx, authContext.ID); meta != nil &&
+				!IsReservedSystemProject(meta.Tenant, meta.Name, meta.Project) &&
+				!IsInReservedSystemProjectScope(meta.Tenant, meta.Project) {
 				authContext.Tenant = meta.Tenant
 				authContext.Name = NormalizeProjectNameForAuthorization(meta.Name)
 			}
@@ -400,16 +366,19 @@ func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authC
 		// For project membership Get/Delete/Update, fetch the membership's tenant and project name
 		// from the database for authorization.
 		if i.shouldFetchProjectMembershipMetadata(method, authContext.ID) && i.projectMembershipMetadataFetcher != nil {
-			if meta := i.projectMembershipMetadataFetcher(ctx, authContext.ID); meta != nil {
+			if meta := i.projectMembershipMetadataFetcher(ctx, authContext.ID); meta != nil &&
+				!IsInReservedSystemProjectScope(meta.Tenant, meta.Project) {
 				authContext.Tenant = meta.Tenant
 				authContext.Project = meta.Project
 			}
 		}
 
-		// For project membership Create, extract the project name from the request body.
-		// The OPA policy iterates over the user's tenants to check manager group membership.
-		if method == "/osac.public.v1.ProjectMemberships/Create" {
-			authContext.Project = i.extractProjectFromRequest(request)
+		if method == publicv1.ProjectMemberships_Create_FullMethodName {
+			if req, ok := request.(*publicv1.ProjectMembershipsCreateRequest); ok {
+				metadata := req.GetObject().GetMetadata()
+				authContext.Project = metadata.GetProject()
+				authContext.Tenant = metadata.GetTenant()
+			}
 		}
 	}
 }
@@ -435,41 +404,4 @@ func (i *GrpcAuthzInterceptor) shouldFetchProjectMembershipMetadata(method strin
 	return method == "/osac.public.v1.ProjectMemberships/Get" ||
 		method == "/osac.public.v1.ProjectMemberships/Delete" ||
 		method == "/osac.public.v1.ProjectMemberships/Update"
-}
-
-// extractProjectFromRequest extracts the project name from the request's embedded object metadata using proto
-// reflection. This navigates object -> metadata -> project.
-func (i *GrpcAuthzInterceptor) extractProjectFromRequest(request any) string {
-	message, ok := request.(proto.Message)
-	if !ok {
-		return ""
-	}
-	return reflection.ResolveFieldPathOr(message, "object.metadata.project", "")
-}
-
-// claimAsAnySlice extracts a claim value and returns it as []any, which is the type that JSON-decoded arrays produce
-// and what OPA expects.
-
-// buildSubjectFromDecision constructs a Subject from an AuthzDecision.
-func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision) (result *Subject, err error) {
-	if decision.SubjectUser == "" {
-		err = fmt.Errorf("policy did not produce a subject_user")
-		return
-	}
-
-	result = &Subject{
-		User:                  decision.SubjectUser,
-		Tenant:                decision.SubjectTenant,
-		ManagedServiceAccount: decision.ManagedServiceAccount,
-	}
-	// Check for the universal tenant marker "*".
-	for _, tenant := range decision.SubjectTenants {
-		if tenant == "*" {
-			result.Tenants = AllTenants
-			return
-		}
-	}
-
-	result.Tenants = collections.NewSet(decision.SubjectTenants...)
-	return
 }

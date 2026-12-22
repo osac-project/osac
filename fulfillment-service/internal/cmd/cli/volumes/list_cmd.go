@@ -21,7 +21,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -67,10 +66,16 @@ func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	client := publicv1.NewVolumesClient(conn)
 
-	project := config.ProjectFromContext(ctx)
+	var predicates []string
+	if tenant := config.TenantFromContext(ctx); tenant != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.tenant == %s", strconv.Quote(tenant)))
+	}
+	if project := config.ProjectFromContext(ctx); project != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project)))
+	}
 	var filter *string
-	if project != "" {
-		f := fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project))
+	if len(predicates) > 0 {
+		f := strings.Join(predicates, " && ")
 		filter = &f
 	}
 
@@ -96,7 +101,7 @@ func listAllVolumes(ctx context.Context, client publicv1.VolumesClient, filter *
 	for {
 		resp, err := client.List(ctx, publicv1.VolumesListRequest_builder{
 			Filter: filter,
-			Offset: proto.Int32(offset),
+			Offset: new(offset),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list volumes: %w", err)
@@ -117,7 +122,7 @@ func listAllVolumes(ctx context.Context, client publicv1.VolumesClient, filter *
 // renderVolumeTable writes a compact table of volumes to the console and returns any write error.
 func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTORAGE TIER\tSIZE (GiB)\tACCESS MODE\tSTATE"); err != nil {
+	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTORAGE TIER\tSIZE (GiB)\tACCESS MODE\tSTATE\tOWNER"); err != nil {
 		return fmt.Errorf("failed to render volume table header: %w", err)
 	}
 	for _, v := range volumes {
@@ -132,8 +137,8 @@ func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 		sizeGib := strconv.FormatInt(v.GetSpec().GetSizeGib(), 10)
 		accessMode := strings.TrimPrefix(v.GetSpec().GetAccessMode().String(), "VOLUME_ACCESS_MODE_")
 		state := strings.TrimPrefix(v.GetStatus().GetState().String(), "VOLUME_STATE_")
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			v.GetId(), name, storageTier, sizeGib, accessMode, state); err != nil {
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			v.GetId(), name, storageTier, sizeGib, accessMode, state, volumeOwnerLabel(v)); err != nil {
 			return fmt.Errorf("failed to render volume table row: %w", err)
 		}
 	}

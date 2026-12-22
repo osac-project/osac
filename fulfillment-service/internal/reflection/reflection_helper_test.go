@@ -28,6 +28,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -51,6 +52,23 @@ func testProjectFromContext(ctx context.Context) string {
 
 func testProjectIntoContext(ctx context.Context, project string) context.Context {
 	return context.WithValue(ctx, testProjectKey{}, project)
+}
+
+// diskImagesUpdateMaskRecorder records the update mask of each update call.
+type diskImagesUpdateMaskRecorder struct {
+	publicv1.UnimplementedDiskImagesServer
+	masks [][]string
+}
+
+func (r *diskImagesUpdateMaskRecorder) Update(
+	ctx context.Context, request *publicv1.DiskImagesUpdateRequest,
+) (*publicv1.DiskImagesUpdateResponse, error) {
+	defer GinkgoRecover()
+	r.masks = append(r.masks, request.GetUpdateMask().GetPaths())
+	response := publicv1.DiskImagesUpdateResponse_builder{
+		Object: request.GetObject(),
+	}.Build()
+	return response, nil
 }
 
 var _ = Describe("Reflection helper", func() {
@@ -175,6 +193,8 @@ var _ = Describe("Reflection helper", func() {
 				"identityprovider",
 				"instancetype",
 				"natgateway",
+				"notification",
+				"notificationsubscription",
 				"project",
 				"projectmembership",
 				"quotadefaultlimit",
@@ -213,6 +233,8 @@ var _ = Describe("Reflection helper", func() {
 				"identityproviders",
 				"instancetypes",
 				"natgateways",
+				"notifications",
+				"notificationsubscriptions",
 				"projectmemberships",
 				"projects",
 				"quotadefaultlimits",
@@ -595,6 +617,79 @@ var _ = Describe("Reflection helper", func() {
 			)).To(BeTrue())
 		})
 
+		It("Uses an atomic update mask for cluster version changes", func() {
+			var masks [][]string
+			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{
+				UpdateFunc: func(ctx context.Context, request *publicv1.ClustersUpdateRequest,
+				) (response *publicv1.ClustersUpdateResponse, err error) {
+					defer GinkgoRecover()
+					masks = append(masks, append([]string(nil), request.GetUpdateMask().GetPaths()...))
+					response = publicv1.ClustersUpdateResponse_builder{Object: request.GetObject()}.Build()
+					return
+				},
+			})
+
+			server.Start()
+
+			objectHelper := helper.Lookup("cluster")
+			Expect(objectHelper).ToNot(BeNil())
+			original := publicv1.Cluster_builder{
+				Id: "123",
+				Metadata: publicv1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: publicv1.ClusterSpec_builder{
+					Version: publicv1.ClusterVersionReference_builder{Name: "4-17"}.Build(),
+				}.Build(),
+			}.Build()
+
+			versionEdited := proto.Clone(original).(*publicv1.Cluster)
+			versionEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Name: "4-18"}.Build(),
+			)
+			_, err := objectHelper.UpdateWithMask(ctx, original, versionEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			idEdited := proto.Clone(original).(*publicv1.Cluster)
+			idEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Id: "version-4-18"}.Build(),
+			)
+			_, err = objectHelper.UpdateWithMask(ctx, original, idEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			otherFieldEdited := proto.Clone(original).(*publicv1.Cluster)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			_, err = objectHelper.UpdateWithMask(ctx, original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(masks).To(Equal([][]string{{"spec.version"}, {"spec.version"}, {"metadata.labels"}}))
+		})
+
+		It("Uses an atomic update mask for private cluster version changes", func() {
+			original := privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					Version: privatev1.ClusterVersionReference_builder{Name: "4-17"}.Build(),
+				}.Build(),
+			}.Build()
+
+			versionEdited := proto.Clone(original).(*privatev1.Cluster)
+			versionEdited.GetSpec().SetVersion(
+				privatev1.ClusterVersionReference_builder{Name: "4-18"}.Build(),
+			)
+			mask, err := computeUpdateMask(original, versionEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"spec.version"}))
+
+			otherFieldEdited := proto.Clone(original).(*privatev1.Cluster)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			mask, err = computeUpdateMask(original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"metadata.labels"}))
+		})
+
 		It("Computes an explicit map mask for a removed final label", func() {
 			// Register a clusters server that responds to the update request:
 			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{
@@ -664,6 +759,60 @@ var _ = Describe("Reflection helper", func() {
 			_, err := objectHelper.UpdateWithMask(ctx, original, edited)
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		DescribeTable("Computes an explicit mask for the optional secure boot declaration",
+			func(originalValue *bool, editedValue *bool, expected []string) {
+				// Register a disk images server that records the update mask
+				// of each update call:
+				recorder := &diskImagesUpdateMaskRecorder{}
+				publicv1.RegisterDiskImagesServer(server.Registrar(), recorder)
+
+				// Start the server:
+				server.Start()
+
+				// Use the helper to run the edit flow update:
+				objectHelper := helper.Lookup("diskimage")
+				Expect(objectHelper).ToNot(BeNil())
+				original := publicv1.DiskImage_builder{
+					Id: "123",
+					Spec: publicv1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: originalValue,
+					}.Build(),
+				}.Build()
+				edited := publicv1.DiskImage_builder{
+					Id: "123",
+					Spec: publicv1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: editedValue,
+					}.Build(),
+				}.Build()
+				_, err := objectHelper.UpdateWithMask(ctx, original, edited)
+				Expect(err).ToNot(HaveOccurred())
+
+				// The recorded mask decides whether the stored declaration is
+				// preserved: only explicit changes are sent to the server:
+				Expect(recorder.masks).To(HaveLen(1))
+				if len(expected) == 0 {
+					Expect(recorder.masks[0]).To(BeEmpty())
+				} else {
+					Expect(recorder.masks[0]).To(Equal(expected))
+				}
+			},
+			Entry("absent to declared compatible",
+				nil, new(true), []string{"spec.uefi_secure_boot_compatible"}),
+			Entry("absent to declared incompatible",
+				nil, new(false), []string{"spec.uefi_secure_boot_compatible"}),
+			Entry("unchanged declaration is not masked",
+				new(true), new(true), nil),
+			Entry("absent in both is not masked",
+				nil, nil, nil),
+			Entry("declared compatible to declared incompatible",
+				new(true), new(false), []string{"spec.uefi_secure_boot_compatible"}),
+			// Removing the declaration in the editor masks the path, and the
+			// server records a masked path without a value as an explicit
+			// false: a declared image never returns to "not declared".
+			Entry("declaration removed in the editor is masked",
+				new(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
+		)
 
 		It("Invokes delete method", func() {
 			// Register a clusters server that responds to the delete request:
@@ -905,6 +1054,9 @@ var _ = Describe("Reflection helper", func() {
 			Expect(helper.Lookup("computeinstance").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("project").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("serviceaccount").IsProjectScoped()).To(BeFalse())
+			// RoleBinding grants apply tenant-wide, so a selected project must
+			// not filter or stamp them.
+			Expect(helper.Lookup("rolebinding").IsProjectScoped()).To(BeFalse())
 		})
 
 		It("Reports platform-scoped types as not project-scoped", func() {
@@ -1183,4 +1335,31 @@ var _ = Describe("Reflection helper", func() {
 			}
 		})
 	})
+})
+
+var _ = Describe("computeUpdateMask", func() {
+	DescribeTable(
+		"Computes optional field mask paths for the UEFI Secure Boot declaration",
+		func(original, edited *publicv1.BareMetalHardwareSpec, expectedPaths []string) {
+			mask, err := computeUpdateMask(original, edited)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mask.Paths).To(ConsistOf(expectedPaths))
+		},
+		Entry("preserves the declaration when it is untouched",
+			&publicv1.BareMetalHardwareSpec{},
+			&publicv1.BareMetalHardwareSpec{},
+			[]string{}),
+		Entry("adds the path when the declaration is set from absent",
+			&publicv1.BareMetalHardwareSpec{},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
+			[]string{"uefi_secure_boot_supported"}),
+		Entry("adds the path when the declaration changes value",
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(false)},
+			[]string{"uefi_secure_boot_supported"}),
+		Entry("adds the path when the declaration is explicitly cleared",
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
+			&publicv1.BareMetalHardwareSpec{},
+			[]string{"uefi_secure_boot_supported"}),
+	)
 })

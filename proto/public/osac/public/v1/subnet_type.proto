@@ -125,6 +125,7 @@ message SubnetStatus {
 
   // Explanation when compute instances are not supported on this subnet.
   string compute_instance_unsupported_reason = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
 }
 
 // Lifecycle states for Subnet resources.
@@ -184,6 +185,17 @@ enum SubnetState {
   // status.message.
   reserved 5;
   reserved "SUBNET_STATE_DELETE_FAILED";
+}
+
+// Reference to a Subnet resource.
+message SubnetReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a Subnet resource.

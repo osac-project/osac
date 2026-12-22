@@ -298,7 +298,13 @@ to the existing name.
 | Update attempts to change name on an update-capable service | `InvalidArgument` | `field 'metadata.name' is immutable` |
 | Update attempt on a public networking service without update support | `Unimplemented` | The public service has no `Update` method |
 | Singleton or single-default invariant (for example a second non-deleted `NetworkClass`) | `FailedPrecondition` | `only one NetworkClass per deployment is allowed (existing NetworkClass id '...')` |
-| Request would take a scope over a quota limit | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
+| Request would take a scope over a quota limit, when quota enforcement is enabled | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
+| SecurityGroup create or rule update with an `ICMP` rule when the NetworkClass lacks `security_group_icmp` | `InvalidArgument` | `<ingress\|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic` |
+
+An ICMP rule rejection names the first offending rule and tells the client how to proceed. The
+server never removes or widens the rule: the request is rejected and nothing is stored.
+Replacing it with protocol `all` succeeds, but `all` also allows TCP and UDP. Protocol `all`
+itself is never gated.
 
 Not every unique-index violation is `AlreadyExists`. Ordinary per-object name uniqueness stays
 `AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant
@@ -310,6 +316,8 @@ conflict is `AlreadyExists`.
 A quota refusal is also `FailedPrecondition`, with an `ErrorInfo` whose reason is
 `QUOTA_EXCEEDED` and a `QuotaFailure` detail that names the limit, the usage and what the request
 adds, as the [Quota Foundation design](https://redhat.atlassian.net/browse/OSAC-4500) describes.
+Quota enforcement is off by default. Set `global.quota.enabled=true` to enforce limits. The quota
+APIs stay registered.
 `FailedPrecondition` tells clients the request can pass only after a delete, a higher limit,
 or a shrink that frees the room it needs.
 The reason is not `RESOURCE_EXHAUSTED`, which maps to HTTP 429 and tells clients to retry soon,
@@ -431,7 +439,7 @@ expressed in proto annotations and must be implemented in server logic. Examples
 
 - Object name uniqueness (requires database query)
 - Foreign key validation (requires checking if referenced object exists)
-- Quota enforcement (requires tenant-level state)
+- Quota enforcement (requires tenant-level state; active only when `global.quota.enabled=true`)
 - Custom business rules that depend on multiple objects or system state
 
 For these cases, implement validation in the server's `Create` or `Update` methods and return
@@ -539,6 +547,12 @@ field records when the event was generated. For `EVENT_TYPE_OBJECT_DELETED`, it 
 deletion boundary: the object had no remaining finalizers when the event was generated. This is
 distinct from `Metadata.deletion_timestamp`, which records when deletion was requested. Clients
 must preserve the event timestamp when forwarding or storing events.
+
+The private Event representation may also include an `actor` reference when the change has an
+authenticated principal. The actor is a oneof containing either a user reference or a service
+account reference, scoped by its name, project, and tenant. It identifies the principal without
+including credentials. Events without an actor leave this field unset; the public Event contract
+is unchanged.
 
 ## Request and response messages
 
@@ -682,14 +696,21 @@ retry encountered a version conflict.
 
 ### Delete
 
-The request contains only the `id`. The response is empty.
+The request contains only the `id`. The response contains the deleted object, as it was when the
+deletion was requested. The `metadata.deletion_timestamp` of the returned object is always set:
+it means deletion was requested, not that it completed. When the object has finalizers the
+deletion completes asynchronously — the object still exists with its deletion timestamp set and
+the pending finalizers visible in `metadata.finalizers` (private API only) — and a subsequent
+`Get` returns `NotFound` once the finalizers have finished and the object is actually removed.
 
 ```protobuf
 message ThingsDeleteRequest {
   string id = 1;
 }
 
-message ThingsDeleteResponse {}
+message ThingsDeleteResponse {
+  Thing object = 1;
+}
 ```
 
 `Delete` sets `metadata.deletion_timestamp`. If the object has no finalizers, it is archived before
@@ -726,11 +747,11 @@ All methods of all services must have `google.api.http` options that define the 
 ### URL paths
 
 For each object type there is a URL path derived from the type name, converted to `snake_case` and
-pluralized. For example, the `BareMetalInstance` type maps to `baremetal_instances`.
+pluralized. For example, the `BareMetalInstance` type maps to `bare_metal_instances`.
 
-The full URL for the public collection is `/api/fulfillment/v1/baremetal_instances`. Individual
+The full URL for the public collection is `/api/fulfillment/v1/bare_metal_instances`. Individual
 objects are identified by appending the `id`:
-`/api/fulfillment/v1/baremetal_instances/{id}`.
+`/api/fulfillment/v1/bare_metal_instances/{id}`.
 
 ### Flat URL space
 
@@ -748,10 +769,10 @@ the filter capability with a CEL expression like `this.spec.virtual_network.name
 | `Get`    | `GET`     | `/api/.../things/{id}`             | --              | `object`      |
 | `Create` | `POST`    | `/api/.../things`                  | `object`        | `object`      |
 | `Update` | `PATCH`   | `/api/.../things/{object.id}`      | `object`        | `object`      |
-| `Delete` | `DELETE`  | `/api/.../things/{id}`             | --              | --            |
+| `Delete` | `DELETE`  | `/api/.../things/{id}`             | --              | `object`      |
 
-For `Get`, `Create`, and `Update`, the `response_body` option is set to `"object"` so the REST
-gateway unwraps the response and returns the object directly. For `List`, the full response
+For `Get`, `Create`, `Update`, and `Delete`, the `response_body` option is set to `"object"` so the
+REST gateway unwraps the response and returns the object directly. For `List`, the full response
 (including `size`, `total`, and `items`) is returned as-is.
 
 ## Enums
@@ -958,8 +979,7 @@ selectors are set, `shared: true` is valid only with `tenant: "shared"`.
 ### No ad-hoc authentication or authorization
 
 The API must not introduce ad-hoc authentication or authorization mechanisms. Authentication is
-handled by the gRPC interceptor chain (JWT validation), and authorization is handled by OPA
-policies.
+handled by the gRPC interceptor chain, which validates JWTs and evaluates live PostgreSQL Roles.
 
 ### No structured strings
 

@@ -7,7 +7,6 @@ import {
   emptyRuleFormValues,
   formValuesToRule,
   formValuesToRules,
-  isIcmpRejectionMessage,
   protocolOptions,
   protocolToString,
   ruleToFormValues,
@@ -291,17 +290,6 @@ describe('securityGroupRuleUtils', () => {
 
     it('returns undefined when the group is not loaded', () => {
       expect(securityGroupRulesEditingDisabledReason(undefined, tIdentity)).toBeUndefined();
-    });
-  });
-
-  describe('ICMP rejection message', () => {
-    it('recognises an ICMP rejection message case-insensitively', () => {
-      expect(isIcmpRejectionMessage('protocol ICMP is not supported by this network manager')).toBe(
-        true,
-      );
-      expect(isIcmpRejectionMessage('Kubernetes Manager: icmp rejected')).toBe(true);
-      expect(isIcmpRejectionMessage('network manager unavailable')).toBe(false);
-      expect(isIcmpRejectionMessage(undefined)).toBe(false);
     });
   });
 });

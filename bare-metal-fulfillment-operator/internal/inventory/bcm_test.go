@@ -31,7 +31,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	metal3api "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/baremetalhost"
@@ -1175,7 +1174,7 @@ var _ = Describe("BCM Inventory Adapter", func() {
 				nics = append(nics, metal3api.NIC{MAC: mac})
 			}
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: bmhName, Namespace: bmhNamespace},
+				Name: bmhName, Namespace: bmhNamespace,
 			}
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
@@ -1217,24 +1216,24 @@ var _ = Describe("BCM Inventory Adapter", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("returns nil,nil when BMH has no hardware details", func() {
+		It("returns no NICs when BMH has no hardware details", func() {
 			scheme := newTestScheme()
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "node001", Namespace: bmhNamespace},
+				Name: "node001", Namespace: bmhNamespace,
 			}
 			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bmh).Build()
 			mgr := newTestBMHManagerFor(k8sClient, bmhNamespace)
 			client := NewBCMClient(mockAPI, mgr, nil, "bcm")
 			nics, err := client.GetHostNICs(ctx, "osac-baremetal/node001")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(nics).To(BeNil())
+			Expect(nics).To(BeEmpty())
 		})
 
-		It("returns nil,nil when BMH hardware.nics is empty", func() {
+		It("returns no NICs when BMH hardware.nics is empty", func() {
 			client := newClientWithNICs("node001") // no MACs
 			nics, err := client.GetHostNICs(ctx, "osac-baremetal/node001")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(nics).To(BeNil())
+			Expect(nics).To(BeEmpty())
 		})
 
 		It("filters out NICs with empty MAC addresses", func() {

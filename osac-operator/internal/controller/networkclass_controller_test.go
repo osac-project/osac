@@ -54,6 +54,10 @@ var _ = Describe("NetworkClass resolution", func() {
 		cm.Data["capabilities"] = "security_group_icmp"
 		return cm
 	}
+	withPhysicalNoop := func(cm *corev1.ConfigMap) *corev1.ConfigMap {
+		cm.Data["capabilities"] = "security_group_icmp,security_group_physical_noop"
+		return cm
+	}
 	newClassWithDefaults := func(k8sManager string, mutate func(*v1alpha1.NetworkClassDefaults)) *v1alpha1.NetworkClass {
 		nc := &v1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace,
@@ -119,6 +123,7 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(nc.Status.NetworkManagers).To(BeNil())
 		Expect(nc.Status.NetworkType).To(BeEmpty())
 		Expect(nc.Status.SecurityGroupICMP).To(BeNil())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(BeNil())
 	})
 
 	It("records security_group_icmp true when every manager declares it", func() {
@@ -149,6 +154,27 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
 		Expect(nc.Status.SecurityGroupICMP).NotTo(BeNil())
 		Expect(*nc.Status.SecurityGroupICMP).To(BeFalse())
+	})
+
+	It("records security_group_physical_noop true when the Fabric Manager declares it", func() {
+		Expect(k8sClient.Create(ctx, withPhysicalNoop(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass(""))
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(Equal(ptr.To(true)))
+	})
+
+	It("records security_group_physical_noop false when the Fabric Manager does not declare it", func() {
+		Expect(k8sClient.Create(ctx, withICMP(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass(""))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).NotTo(BeNil())
+		Expect(*nc.Status.SecurityGroupPhysicalNoop).To(BeFalse())
+	})
+
+	It("leaves security_group_physical_noop unset when resolution fails", func() {
+		Expect(k8sClient.Create(ctx, withPhysicalNoop(fabricRegistration()))).To(Succeed())
+		nc := resolve(newClass("cudn_evpn"))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeFalse())
+		Expect(nc.Status.SecurityGroupPhysicalNoop).To(BeNil())
 	})
 
 	It("fails a NetworkClass whose default rules use icmp without the capability", func() {
@@ -268,6 +294,20 @@ var _ = Describe("NetworkClass feedback", func() {
 		nc.Status.SecurityGroupICMP = nil
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		Expect(remote.GetStatus().HasSecurityGroupIcmp()).To(BeFalse())
+
+		nc.Status.SecurityGroupPhysicalNoop = ptr.To(true)
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeTrue())
+		Expect(remote.GetStatus().GetSecurityGroupPhysicalNoop()).To(BeTrue())
+
+		nc.Status.SecurityGroupPhysicalNoop = ptr.To(false)
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeTrue())
+		Expect(remote.GetStatus().GetSecurityGroupPhysicalNoop()).To(BeFalse())
+
+		nc.Status.SecurityGroupPhysicalNoop = nil
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		Expect(remote.GetStatus().HasSecurityGroupPhysicalNoop()).To(BeFalse())
 	})
 })
 
@@ -287,5 +327,99 @@ var _ = Describe("Networking feedback state (provisional)", func() {
 		vn.DeletionTimestamp = &now
 		state, _ = networkFeedback(vn, vn.Status.Conditions)
 		Expect(state).To(Equal(networkFeedbackDeleting))
+	})
+})
+
+var _ = Describe("NetworkClass externalIPProtocolPorts", func() {
+	var namespace string
+
+	newClass := func() *v1alpha1.NetworkClass {
+		return &v1alpha1.NetworkClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace},
+			Spec: v1alpha1.NetworkClassSpec{
+				FabricManager: "acme_fabric",
+				Defaults: v1alpha1.NetworkClassDefaults{
+					VirtualNetworkIPv4CIDR: "10.0.0.0/16",
+					SubnetIPv4CIDR:         "10.0.1.0/24",
+				},
+				AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4},
+				ExternalIPProtocolPorts: []v1alpha1.NetworkClassExternalIPProtocolPort{
+					{Protocol: "TCP", Port: 22},
+				},
+			},
+		}
+	}
+
+	BeforeEach(func() {
+		namespace = crdTestName("ncports")
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+	})
+
+	It("stores the protocol and port pairs", func() {
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		Expect(stored.Spec.ExternalIPProtocolPorts).To(Equal(nc.Spec.ExternalIPProtocolPorts))
+	})
+
+	It("rejects changing the protocol and port pairs", func() {
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		stored.Spec.ExternalIPProtocolPorts = append(stored.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "UDP", Port: 53})
+		err := k8sClient.Update(ctx, stored)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("externalIPProtocolPorts is immutable"))
+	})
+
+	It("rejects removing the protocol and port pairs", func() {
+		// The field-level transition rule alone is skipped when a field is
+		// added or removed, so clearing the list must still be rejected: otherwise
+		// a second update could install a different list.
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		stored.Spec.ExternalIPProtocolPorts = nil
+		err := k8sClient.Update(ctx, stored)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("externalIPProtocolPorts is immutable"))
+	})
+
+	It("rejects repeated protocol and port pairs", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts = append(nc.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "TCP", Port: 22})
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("must not repeat a protocol and port pair"))
+	})
+
+	It("allows one port on both protocols", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts = append(nc.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "UDP", Port: 22})
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+	})
+
+	It("rejects an unsupported protocol", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts[0].Protocol = "SCTP"
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("protocol"))
+	})
+
+	It("rejects a port outside the valid range", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts[0].Port = 65536
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("port"))
 	})
 })

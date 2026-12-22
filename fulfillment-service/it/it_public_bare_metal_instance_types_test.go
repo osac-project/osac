@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Public bare metal instance types", func() {
+var _ = Describe("Public bare metal instance types", Label("area:bmaas"), func() {
 	var (
 		ctx           context.Context
 		publicClient  publicv1.BareMetalInstanceTypesClient

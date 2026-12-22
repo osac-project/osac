@@ -776,8 +776,7 @@ func (c *Reconciler[O]) watchEvents(ctx context.Context) error {
 }
 
 func (c *Reconciler[O]) syncObjects(ctx context.Context) error {
-	type requestIface interface {
-	}
+	type requestIface any
 	type responseIface interface {
 		GetItems() []O
 	}

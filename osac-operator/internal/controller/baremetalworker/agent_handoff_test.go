@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -21,14 +20,14 @@ import (
 func handoffFixture() (*v1alpha1.ClusterOrder, *unstructured.Unstructured) {
 	GinkgoHelper()
 	co := &v1alpha1.ClusterOrder{
-		ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"},
+		Name: "order", Namespace: "osac",
 		Status: v1alpha1.ClusterOrderStatus{ClusterReference: &v1alpha1.ClusterOrderClusterReferenceType{
 			HostedClusterName: "hosted", Namespace: "osac-order",
 		}},
 	}
 	a := agentPhaseFixture("worker", false)
-	Expect(unstructured.SetNestedMap(a.Object, map[string]interface{}{
-		"name": "hosted", "namespace": "osac-order-hosted",
+	Expect(unstructured.SetNestedMap(a.Object, map[string]any{
+		jsonNameField: "hosted", "namespace": "osac-order-hosted",
 	}, "spec", "clusterDeploymentName")).To(Succeed())
 	return co, a
 }
@@ -46,13 +45,35 @@ var _ = Describe("CAP-Agent handoff phase projection", func() {
 			}
 			before := a.DeepCopy()
 			worker := newWorkerStatus("standard", "workers", "worker", "bmi-id", workerPhaseBinding)
+			worker.Agent = &v1alpha1.WorkerAgentReference{Name: a.GetName(), UID: string(a.GetUID())}
 			got, err := projectAgentWorkerPhases(co, []v1alpha1.WorkerStatus{worker}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got[0].Phase).To(Equal(want), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
-			Expect(got[0].BareMetalInstance).To(Equal(worker.BareMetalInstance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
+			Expect(got[0].Instance).To(Equal(worker.Instance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
 			Expect(a).To(Equal(before), "projection changed CAP-Agent's binding")
 		})
 	}
+
+	It("leaves the ClusterDeployment binding to CAP-Agent when approving a new Agent", func() {
+		co, _ := handoffFixture()
+		co.Spec.SupportsAutomaticCaaSEndpoints = true
+		agent := agentPhaseFixture("", false)
+		agent.SetName("unbound")
+		agent.SetNamespace(co.Namespace)
+		agent.SetUID("agent-uid")
+		worker := newWorkerStatus("standard", "workers", "worker", "bmi-id", workerPhaseWaitingForAgent)
+		c := clientfake.NewClientBuilder().WithObjects(agent).Build()
+		r := &Reconciler{Client: c, apiReader: c}
+
+		Expect(r.bindAgent(context.Background(), co, agent, &worker)).To(Succeed())
+		bound := &unstructured.Unstructured{}
+		bound.SetGroupVersionKind(agentGVK)
+		Expect(c.Get(context.Background(), client.ObjectKeyFromObject(agent), bound)).To(Succeed())
+		_, found, err := unstructured.NestedFieldNoCopy(bound.Object, "spec", "clusterDeploymentName")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeFalse(), "CAP-Agent must own the initial ClusterDeployment binding")
+		Expect(bound.Object["spec"].(map[string]any)["approved"]).To(BeTrue())
+	})
 })
 
 var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func() {
@@ -64,7 +85,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 	tests := make([]scopeCase, 0, 17)
 	tests = append(tests, []scopeCase{
 		{name: "exact established handoff"},
-		{name: "legacy cluster label", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "legacy cluster label is not accepted", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{workerNameLabel: "worker", "osac.openshift.io/clusterorder": "order"})
 		}},
 		{name: "foreign Agent namespace", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) { a.SetNamespace("foreign") }},
@@ -87,11 +108,11 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 		{name: "foreign cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "foreign", workerNameLabel: "worker"})
 		}},
-		{name: "conflicting legacy cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "unrelated legacy cluster label is ignored", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "order", "osac.openshift.io/clusterorder": "foreign", workerNameLabel: "worker"})
 		}},
 	}...)
-	for _, field := range []string{"name", "namespace"} {
+	for _, field := range []string{jsonNameField, "namespace"} {
 		for _, value := range []string{"foreign", "", "osac-order"} {
 			tests = append(tests, scopeCase{name: "deployment " + field + "=" + value, wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 				Expect(unstructured.SetNestedField(a.Object, value, "spec", "clusterDeploymentName", field)).To(Succeed())

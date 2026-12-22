@@ -299,11 +299,9 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkAttachmentCreation(
 		return ctrl.Result{}, nil
 	}
 	na := &opv1alpha1.NetworkAttachment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        key.Name,
-			Namespace:   key.Namespace,
-			Annotations: map[string]string{tenantAnnotation: tenant},
-		},
+		Name:        key.Name,
+		Namespace:   key.Namespace,
+		Annotations: map[string]string{tenantAnnotation: tenant},
 		Spec: opv1alpha1.NetworkAttachmentSpec{
 			Target: opv1alpha1.NetworkAttachmentTarget{
 				Kind: opv1alpha1.NetworkAttachmentTargetBareMetalInstance,

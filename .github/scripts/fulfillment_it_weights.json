@@ -1,0 +1,10 @@
+{
+  "area:core": 1.0,
+  "area:bmaas": 1.3,
+  "area:networking": 1.1,
+  "area:vmaas": 1.3,
+  "area:caas": 1.4,
+  "area:metering": 9.5,
+  "area:ai-sdlc": 1.9,
+  "area:storage": 3.1
+}

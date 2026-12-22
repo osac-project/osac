@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -36,11 +37,12 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingstub"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end. They need no
 // provider, hence no provider call can happen.
-var _ = Describe("Billing provider status", Label("billing"), func() {
+var _ = Describe("Billing provider status", Label("billing", "area:metering"), func() {
 	It("is shown by the CLI as NOT_CONFIGURED", func(ctx context.Context) {
 		homeDir, err := tool.NewCLIHomeDir()
 		Expect(err).ToNot(HaveOccurred())
@@ -71,16 +73,16 @@ var _ = Describe("Billing provider status", Label("billing"), func() {
 })
 
 // These specs point the deployed grpc-server at a deterministic stub M360 server through the real M360 settings
-// (OSAC_BILLING_PROVIDER=m360), mounted at the chart's paths, so they exercise the real adapter. The stub runs in this
+// (--billing-provider=m360), mounted at the chart's paths, so they exercise the real adapter. The stub runs in this
 // test process and serves TLS with a certificate for the host of its URL, signed by a test CA that the specs mount as
-// OSAC_BILLING_CA_FILE. The cluster must reach the stub, which depends on the environment, so the specs are skipped
+// --billing-ca-file. The cluster must reach the stub, which depends on the environment, so the specs are skipped
 // unless both variables are set:
 //
 //	OSAC_IT_BILLING_STUB_LISTEN  address to bind, such as 0.0.0.0:18443
 //	OSAC_IT_BILLING_STUB_URL     URL of that listener as seen from the cluster, such as https://172.18.0.1:18443
 //
 // They restart the shared grpc-server, so they must not overlap other specs.
-var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured", "area:metering"), Serial, func() {
 	var (
 		stub           *billingstub.Stub
 		stubURL        string
@@ -114,7 +116,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				&corev1.PodLogOptions{Container: billingStubContainer}).DoRaw(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			var entries []map[string]any
-			for _, line := range strings.Split(string(raw), "\n") {
+			for line := range strings.SplitSeq(string(raw), "\n") {
 				var entry map[string]any
 				if json.Unmarshal([]byte(line), &entry) == nil {
 					entries = append(entries, entry)
@@ -190,8 +192,9 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		return newBillingTenant(ctx, nil, nil).GetMetadata().GetName()
 	}
 
-	// Prove assignment-time resolution reads the selected account and then scans for the exact correlation value.
-	// M360 has no correlation-write operation: discovery, assignment, and remediation must all remain read-only.
+	// Prove assignment-time resolution reads the selected account and, when a value is
+	// established, scans for the exact correlation value. M360 has no correlation-write
+	// operation: discovery, assignment, and remediation must all remain read-only.
 	expectReadOnlyResolution := func(nativeID, value string, since int) {
 		GinkgoHelper()
 		requests := stub.Requests()[since:]
@@ -213,9 +216,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				}
 			}
 		}
-		Expect(value).ToNot(BeEmpty())
 		Expect(readAccount).To(BeTrue(), "resolution must read the selected account through the real adapter")
-		Expect(scanned).To(BeTrue(), "resolution must scan provider accounts for the exact correlation value")
+		if value == "" {
+			// An empty value must not enumerate every provider account.
+			Expect(scanned).To(BeFalse(), "an absent value must not scan provider accounts")
+		} else {
+			Expect(scanned).To(BeTrue(), "resolution must scan provider accounts for the exact correlation value")
+		}
 		Expect(stub.Writes()).To(BeEmpty(), "OSAC must never attempt an M360 account PUT or any other provider write")
 	}
 
@@ -540,7 +547,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(pending.GetStatus().GetConnectionState()).To(Equal(
 			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
 		remediation := billing.ReasonProviderCorrelationWriteUnsupported +
-			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
+			": set externalId on the account in the provider"
 		Expect(pending.GetStatus().GetMessage()).To(Equal(remediation))
 		Expect(pending.GetStatus().GetEffectiveFromTimestamp()).ToNot(BeNil())
 		Expect(pending.GetStatus().GetEffectiveToTimestamp()).To(BeNil())
@@ -548,12 +555,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		expectBillingAssignmentCLI(ctx, home, []*privatev1.TenantBillingAssignment{pending}, pending.GetMetadata().GetName(),
 			"--filter", `this.metadata.labels["billing-cli"] == "configured" && this.status.connection_state == 1 && !has(this.status.effective_to_timestamp)`)
 		Expect(stub.Writes()).To(BeEmpty(), "unsupported capability must not attempt even a failed PUT")
+		// Neither side has a value, so resolution reads the selected account without scanning.
+		expectReadOnlyResolution(accounts[0].ID, "", beforeCreate)
 		accountID := account.GetId()
 		account = findAccount(ctx, accounts[0].Name)
 		Expect(account.GetId()).To(Equal(accountID))
-		Expect(account.GetStatus().GetExternalBillingAccountId()).ToNot(BeEmpty(), "PENDING must retain the OSAC-side correlation")
-		Expect(account.GetStatus().GetExternalBillingAccountId()).ToNot(BeElementOf(tenant, accounts[0].ID, accountID, accounts[1].ExternalID))
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeCreate)
+		Expect(account.GetStatus().HasExternalBillingAccountId()).To(BeFalse(),
+			"PENDING must not invent an OSAC-side correlation")
 		persisted, err := client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(persisted.GetObject().GetStatus().GetConnectionState()).To(Equal(pending.GetStatus().GetConnectionState()))
@@ -570,12 +578,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(proto.Equal(retried.GetObject().GetStatus().GetEffectiveFromTimestamp(),
 			pending.GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 		Expect(retried.GetObject().GetStatus().GetEffectiveToTimestamp()).To(BeNil())
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeRetry)
-		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(account.GetStatus().GetExternalBillingAccountId()))
+		expectReadOnlyResolution(accounts[0].ID, "", beforeRetry)
+		Expect(findAccount(ctx, accounts[0].Name).GetStatus().HasExternalBillingAccountId()).To(BeFalse())
 
 		// Simulate the external provider admin, not an OSAC API write. Preserve every native ID, name and state;
 		// only this account's provider-side correlation changes. SetScenario keeps the HTTP request log intact.
-		accounts[0].ExternalID = account.GetStatus().GetExternalBillingAccountId()
+		remediated := "billing-correlation-remediated-" + uuid.New()
+		accounts[0].ExternalID = remediated
 		stub.SetScenario(accountScenario())
 		persisted, err = client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -593,8 +602,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(proto.Equal(updated.GetObject().GetStatus().GetEffectiveFromTimestamp(),
 			pending.GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 		Expect(updated.GetObject().GetStatus().GetEffectiveToTimestamp()).To(BeNil())
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeUpdate)
-		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(account.GetStatus().GetExternalBillingAccountId()))
+		expectReadOnlyResolution(accounts[0].ID, remediated, beforeUpdate)
+		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(remediated))
 		persisted, err = client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(persisted.GetObject().GetStatus().GetConnectionState()).To(Equal(
@@ -666,6 +675,67 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		// The pod sends the mounted credential to the configured API path.
 		Expect(stub.Requests()).To(ContainElement(SatisfyAll(HaveField("Op", "HealthCheck"),
 			HaveField("Path", HavePrefix("/api/v1/external/")), HaveField("Authorization", "Bearer "+billingStubToken))))
+		Expect(stub.Writes()).To(BeEmpty())
+		expectCleanLog(ctx)
+	})
+
+	It("lists provider rate-card items through the deployed M360 adapter", func(ctx context.Context) {
+		By("seeding a catalog item locked to a known instance type before the first rate-card read")
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
+		instanceType, err := privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
+			privatev1.InstanceTypesGetRequest_builder{Id: instanceTypeID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		instanceTypeName := instanceType.GetObject().GetMetadata().GetName()
+		Expect(instanceTypeName).ToNot(BeEmpty())
+		template := createComputeInstanceTemplateFixture(ctx, nil, nil)
+		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
+			publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "shared"}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
+						Locked: publicv1.InstanceTypeReference_builder{Name: instanceTypeName, Shared: true}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+		stub.SetScenario(billingRateCardScenario(instanceTypeName))
+
+		By("reading the private API through the real provider configuration, TLS and normalization path")
+		client := privatev1.NewProviderRateCardItemsClient(tool.InternalView().AdminConn())
+		var response *privatev1.ProviderRateCardItemsListResponse
+		Eventually(ctx, func(g Gomega) {
+			var err error
+			response, err = client.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+				Service: new("compute_instance"), CurrencyCode: new("USD"),
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+		}, time.Minute, time.Second).Should(Succeed())
+		Expect(response.GetTotal()).To(Equal(int32(1)))
+		Expect(response.GetItems()).To(HaveLen(1))
+		row := response.GetItems()[0]
+		Expect(row.GetService()).To(Equal("compute_instance"))
+		Expect(row.GetCurrencyCode()).To(Equal("USD"))
+		Expect(row.GetRate().GetAmount()).To(Equal("0.00125"))
+		Expect(row.GetRate().GetUnit()).To(Equal("second"))
+		Expect(row.GetResourceConditions()).To(HaveLen(1))
+		condition := row.GetResourceConditions()[0]
+		Expect(condition.GetDimension()).To(Equal("instance_type"))
+		Expect(condition.GetOperator()).To(Equal(privatev1.BillingRateMatchOperator_BILLING_RATE_MATCH_OPERATOR_EQUALS))
+		Expect(condition.GetValue()).To(Equal(instanceTypeName))
+		Expect(row.GetCatalogItemMatches()).To(ContainElement(item.GetMetadata().GetName()))
+
+		By("proving the pod made only the three expected provider GETs, never writes")
+		Expect(stub.Requests()).To(ConsistOf(
+			SatisfyAll(HaveField("Op", "FindServiceByName"),
+				HaveField("Path", "/api/v1/external/services")),
+			SatisfyAll(HaveField("Op", "ListPriceableAttributes"),
+				HaveField("Path", "/api/v1/external/services/billing-it-compute/priceable-attributes")),
+			SatisfyAll(HaveField("Op", "GetServiceRateCard"),
+				HaveField("Path", "/api/v1/external/services/billing-it-compute/rate-cards/USD")),
+		))
+		Expect(stub.Requests()).To(HaveEach(SatisfyAll(HaveField("Method", http.MethodGet),
+			HaveField("Failed", false), HaveField("Authorization", "Bearer "+billingStubToken))))
 		Expect(stub.Writes()).To(BeEmpty())
 		expectCleanLog(ctx)
 	})

@@ -1,17 +1,29 @@
 ---
+storage_provider_block_fstype: "{{ lookup('env', 'OSAC_STORAGE_BLOCK_FSTYPE', default='ext4') | string }}"
+
 # csi-backends Helm chart — deploys vendor CSI controllers on the hub cluster.
 # Shared across all storage providers. Each provider is enabled/disabled
 # based on the tier list passed to the storage_provider role.
 #
 # Default: OCI registry. For local development or CI, override via the
 # OSAC_CSI_BACKENDS_CHART_REF env var (e.g., path to the local chart).
-# Gated by storage_provider_csi_backends_enabled (default false; umbrella owns csi-backends).
+# Gated by storage_provider_csi_backends_enabled. It is off by default: the
+# deployment deploys csi-backends itself. A deployment turns it on for AAP to
+# manage the csi-backends release.
 storage_provider_csi_backends_enabled: false
 storage_provider_csi_backends_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_BACKENDS_CHART_REF')
      | default('oci://ghcr.io/osac-project/charts/csi-backends', true) }}
 # Leave unset to install the latest version. Set to pin (e.g., "0.1.0").
 storage_provider_csi_backends_chart_version: ""
+# VAST protocols ensure_csi_backends enables in addition to those already
+# deployed, e.g. {nfs: {enabled: true}}. Protocols are never disabled here.
+# Empty by default: the role enables a protocol only when its caller sets one.
+storage_provider_csi_backends_vast_protocols: {}
+# Wait for every enabled vendor controller Deployment to become available.
+storage_provider_csi_backends_wait_for_controllers: true
+# Lease that serializes updates of the shared csi-backends release.
+storage_provider_csi_backends_lease: csi-backends-install-lock
 storage_provider_csi_backends_release_name: "osac-csi-backends"
 storage_provider_csi_backends_namespace: "osac-csi-backends"
 
@@ -59,3 +71,26 @@ storage_provider_olm_subscription_spec:
   name: "{{ storage_provider_olm_subscription_package }}"
   source: "{{ storage_provider_olm_subscription_catalog_source }}"
   sourceNamespace: "{{ storage_provider_olm_subscription_catalog_namespace }}"
+
+# Target the job provisions for: vmaas (hub or VM-hosting cluster) or caas
+# (tenant guest cluster). See tasks/_resolve_provider_role.yaml.
+storage_provider_provisioning_target: vmaas
+# Providers that keep their own role on the caas target instead of the OSAC CSI
+# role. lvms is the dev/CI-only local tier: its driver (the LVMS operator and an
+# LVMCluster on the worker's second disk) has to be installed on the guest itself,
+# which the OSAC CSI driver cannot do.
+storage_provider_guest_native_providers:
+  - lvms
+# Providers the vmaas target can create and tear down StorageClasses for. On
+# vmaas, ensure_storage_class and teardown_cluster_storage fail for any other
+# provider before that provider's role runs.
+storage_provider_vmaas_supported_providers:
+  - vast
+  - lvms
+  - pure
+# Why vmaas refuses a provider, keyed by provider name. The refusal message
+# names this reason; a provider without one gets a generic reason.
+storage_provider_vmaas_provider_gaps:
+  netapp: >-
+    the API accepts a netapp StorageBackend only with cspManaged: true
+    (netapp_requires_csp_managed)

@@ -233,8 +233,11 @@ grep -q 'AAP_LICENSE_FILE' "${infra_static_plan}" \
 # Join make -n recipe continuation lines (trailing backslash) so a command
 # and its flag lines can be matched as one logical line.
 join_continuations() {
+  # SIGPIPE-tolerant: a caller's `grep -q` match closes the pipe early and
+  # awk dies with 141 before finishing; under `set -o pipefail` that turned
+  # a successful match into a failure. Real awk errors still propagate.
   awk '/\\$/ { sub(/\\$/, ""); acc = acc $0 " "; next }
-       { print acc $0; acc = "" }'
+       { print acc $0; acc = "" }' || [ $? -eq 141 ]
 }
 
 mc_plan="${TMP_DIR}/multicluster.plan"
@@ -1453,6 +1456,36 @@ render_success maas-with-vmaas-without-caas \
   --set global.services.bmaas.enabled=false \
   --set global.services.maas.enabled=true
 
+# CaaS base domains: both empty keeps the playbook defaults. The shipped
+# caas-ci and full-ci profiles rely on that and patch the real domain into
+# the cluster-fulfillment ConfigMap after install, so the gate must not
+# require the values. An equal pair renders; a mismatched or half-set pair
+# breaks HostedCluster certificates and endpoint DNS and is rejected.
+render_success caas-domains-unset \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true
+
+render_success caas-domains-equal \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
+  --set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=clusters.example.test
+
+render_failure_matching \
+  caas-domains-mismatch \
+  'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
+  --set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=other.example.test
+
+render_failure_matching \
+  caas-domains-half-set \
+  'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set global.services.caas.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.enabled=true \
+  --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test
+
 # Retry counts and POSIX IDs accept zero (no retries, root) but never
 # negative values. Minimum-constraint wording differs across Helm
 # versions: 3.18 prints "Must be greater than or equal to 0" while 3.22
@@ -1506,6 +1539,27 @@ render_failure_matching \
   fulfillment-trust-unknown-key \
   '(global\.fulfillmentTrust|/global/fulfillmentTrust).*additional propert(y|ies).*unknownKey.*(is )?not allowed' \
   --set global.fulfillmentTrust.unknownKey=1
+
+# Operand image overrides are complete pairs: the schema rejects either
+# half alone, at render time and in the chart template.
+for image in postgresImage redisImage; do
+  version="${image}Version"
+  render_failure_matching \
+    "aap-${image}-without-version" \
+    "(aap\.aap\.instance|/aap/aap/instance).*(allOf|minLength)" \
+    --set "aap.aap.instance.${image}=registry.example.com/osac-test"
+  render_failure_matching \
+    "aap-${version}-without-image" \
+    "(aap\.aap\.instance|/aap/aap/instance).*(allOf|minLength)" \
+    --set "aap.aap.instance.${version}=test@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+done
+
+render_success \
+  aap-operand-image-pairs \
+  --set aap.aap.instance.postgresImage=registry.example.com/osac-test/postgres \
+  --set aap.aap.instance.postgresImageVersion=15@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+  --set aap.aap.instance.redisImage=registry.example.com/osac-test/redis \
+  --set aap.aap.instance.redisImageVersion=6@sha256:0000000000000000000000000000000000000000000000000000000000000000
 
 # bmaas-netbox-ci is a valid profile the gate must not block: it relies on
 # the infra chart's netbox-token-seed hook to create the NetBox token Secret
@@ -1605,6 +1659,15 @@ gate_failure_matching fulfillment-trust-unknown-key-gate \
 gate_failure_matching fulfillment-trust-type-gate \
   '^(global\.fulfillmentTrust|global/fulfillmentTrust): violates the values schema: must be an object; unknown keys are not allowed$' \
   "${GATE_OSAC_ARGS[@]}" --set global.fulfillmentTrust=1
+
+# The pair rule fails at the instance path; Helm names the empty half only
+# on a nested line the gate does not echo, so the printed text carries the
+# static pair requirement. One half-pair case pins the instance-level text;
+# the raw renders above cover the other rules.
+gate_failure_matching aap-postgresImage-without-version-gate \
+  '^(aap\.aap\.instance|aap/aap/instance): violates the values schema: must be an object; unknown keys are not allowed; each image and version must be set as a pair$' \
+  "${GATE_OSAC_ARGS[@]}" \
+  --set aap.aap.instance.postgresImage=registry.example.com/osac-test
 
 netbox_gate_err="${TMP_DIR}/netbox-gate.err"
 # The render-only placeholder mirrors the Makefile's runtime-generated

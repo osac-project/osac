@@ -358,8 +358,13 @@ def test_catalog_vm_stop_start_restart_and_delete(
     assert network_ready.get("status") == "True" and network_ready.get("reason") == "ProvisioningDisabled"
     assert_no_network_attachment(k8s=k8s_hub_client, target_kind="ComputeInstance", target_id=ci_id)
 
+    def compute_instance_default_ip() -> str:
+        compute_instance = grpc.get_compute_instance(ci_id=ci_id)["object"]
+        interfaces = compute_instance.get("status", {}).get("interfaces", [])
+        return next((item.get("ipAddress") for item in interfaces if item.get("name") == "default"), None) or ""
+
     guest_ip = stack.poll_or_fail(
-        fn=lambda: grpc.get_compute_instance(ci_id=ci_id)["object"].get("status", {}).get("internalIpAddress", ""),
+        fn=compute_instance_default_ip,
         until=bool,
         description=f"ComputeInstance {ci_id} internal IP",
         hint="Check the VM guest agent and OSAC status feedback.",

@@ -229,11 +229,18 @@ var _ = Describe("Authenticator", func() {
 
 			mux := http.NewServeMux()
 			mux.HandleFunc("/v1/auth/jwt/login", newVaultHandler("kc-jwt-token", "lifecycle", "vault-result-token", 3600))
-			mux.HandleFunc("DELETE /v1/sys/namespaces/tenant-a", func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("/v1/sys/namespaces/tenant-a", func(w http.ResponseWriter, r *http.Request) {
 				defer GinkgoRecover()
 				Expect(r.Header.Get("X-Vault-Namespace")).To(Equal("osac"))
 				Expect(r.Header.Get("X-Vault-Token")).To(Equal("vault-result-token"))
-				w.WriteHeader(http.StatusNoContent)
+				switch r.Method {
+				case http.MethodDelete:
+					w.WriteHeader(http.StatusNoContent)
+				case http.MethodGet:
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
 			})
 			vaultServer := httptest.NewServer(mux)
 			DeferCleanup(vaultServer.Close)
@@ -422,7 +429,7 @@ var _ = Describe("Authenticator", func() {
 			var wg sync.WaitGroup
 			errs := make([]error, 10)
 			tokens := make([]string, 10)
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
@@ -431,7 +438,7 @@ var _ = Describe("Authenticator", func() {
 			}
 			wg.Wait()
 
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				Expect(errs[i]).ToNot(HaveOccurred())
 				Expect(tokens[i]).To(Equal("concurrent-token"))
 			}

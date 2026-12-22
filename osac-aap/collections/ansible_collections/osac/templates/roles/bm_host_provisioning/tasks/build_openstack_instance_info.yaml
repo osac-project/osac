@@ -1,0 +1,27 @@
+---
+- name: Build instance_info for disk image deploy
+  vars:
+    _checksum_type: "{{ template_params.get('checksumType', '') }}"
+    _checksum: "{{ template_params.get('imageChecksum', '') | default('auto', true) }}"
+  ansible.builtin.set_fact:
+    node_instance_info: >-
+      {{
+        {'image_source': template_params.imageURL}
+        | combine(
+            {'image_os_hash_algo': _checksum_type, 'image_os_hash_value': _checksum}
+            if (_checksum_type | length > 0 and _checksum != 'auto')
+            else {'image_checksum': _checksum}
+          )
+        | combine(
+            {'root_gb': template_params.rootGb | int}
+            if (template_params.get('rootGb', '') | string | length > 0)
+            else {}
+          )
+        | combine(
+            (secure_boot_requested | default(false) | bool)
+            | ternary(
+                {'capabilities': {'secure_boot': 'true'}},
+                {}
+              )
+          )
+      }}

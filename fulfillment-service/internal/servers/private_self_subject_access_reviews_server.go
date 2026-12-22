@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -156,74 +158,34 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 		s.logger.ErrorContext(ctx, "Failed to extract auth context", slog.Any("error", err))
 		return nil, status.Error(codes.Internal, "failed to process authentication")
 	}
-
-	// Determine the tenant that would be assigned, using the same logic as GenericServer.
-	// This ensures SelfSubjectAccessReview accurately reflects what would happen in a real operation.
-	requestedTenant := ""
-	if metadata := review.GetMetadata(); metadata != nil {
-		requestedTenant = metadata.GetTenant()
-	}
-
-	// For Get, List, and Delete methods, use the requested tenant directly without validation
-	// For other methods (Create, Update, etc.), use shared tenant determination logic
-	method := spec.GetMethod()
-	var determinedTenant string
-	if method == "Get" || method == "List" || method == "Delete" {
-		determinedTenant = requestedTenant
-	} else {
-		// Use shared tenant determination logic (same as GenericServer)
-		// Note: currentTenant is "" because SelfSubjectAccessReview is always a hypothetical "create" check
-		var err error
-		determinedTenant, err = auth.DetermineTenantForOperation(ctx, s.tenancyLogic, requestedTenant, "")
+	// Resolve a subject for the hypothetical RPC using the same authn resolver.
+	// Never reuse a wider scope granted to the access-review RPC itself.
+	if resolver, ok := s.evaluator.(auth.SubjectResolver); ok {
+		subject, err := resolver.ResolveSubject(ctx, authContext, methodPath)
 		if err != nil {
-			// Convert to gRPC error using shared mapper to ensure consistent error messages
-			grpcErr := convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
-
-			// For tenant denial errors (TenantInvisibleError and TenantUnassignableError),
-			// return an Allowed: false response. For other errors, return the gRPC error.
-			var tenantInvisibleErr *auth.TenantInvisibleError
-			var tenantUnassignableErr *auth.TenantUnassignableError
-			if errors.As(err, &tenantInvisibleErr) || errors.As(err, &tenantUnassignableErr) {
-				return &privatev1.SelfSubjectAccessReviewsCreateResponse{
-					Object: &privatev1.SelfSubjectAccessReview{
-						Metadata: review.Metadata,
-						Spec:     review.Spec,
-						Status: &privatev1.SelfSubjectAccessReviewStatus{
-							Allowed: false,
-							Reason:  status.Convert(grpcErr).Message(),
-						},
-					},
-				}, nil
-			}
-			// For other errors, return the gRPC error directly
-			return nil, grpcErr
+			s.logger.ErrorContext(ctx, "Failed to resolve review subject", slog.Any("error", err))
+			return nil, status.Error(codes.Internal, "failed to process authentication")
 		}
-
-		// For Create method, reject empty determinedTenant
-		if method == "Create" && determinedTenant == "" {
-			return &privatev1.SelfSubjectAccessReviewsCreateResponse{
-				Object: &privatev1.SelfSubjectAccessReview{
-					Metadata: review.Metadata,
-					Spec:     review.Spec,
-					Status: &privatev1.SelfSubjectAccessReviewStatus{
-						Allowed: false,
-						Reason:  "there is no default tenant",
-					},
-				},
-			}, nil
-		}
+		ctx = auth.ContextWithSubject(ctx, subject)
 	}
-	authContext.Tenant = determinedTenant
+
+	requestedTenant := review.GetMetadata().GetTenant()
+	authContext.Tenant = requestedTenant
 	if metadata := review.GetMetadata(); metadata != nil {
 		switch methodPath {
 		case "/osac.public.v1.Projects/Get",
 			"/osac.public.v1.Projects/Update",
 			"/osac.public.v1.Projects/Delete":
 			authContext.Name = auth.NormalizeProjectNameForAuthorization(metadata.GetName())
+		case "/osac.public.v1.ProjectMemberships/Create",
+			"/osac.public.v1.ProjectMemberships/Get",
+			"/osac.public.v1.ProjectMemberships/Update",
+			"/osac.public.v1.ProjectMemberships/Delete":
+			authContext.Project = metadata.GetProject()
 		}
 	}
 
-	// Evaluate authorization using the shared evaluator with the determined tenant
+	// Evaluate authorization using the authenticated subject and determined tenant.
 	decision, err := s.evaluator.Evaluate(ctx, authContext, methodPath)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "Failed to evaluate authorization", slog.Any("error", err))
@@ -232,6 +194,31 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 
 	if decision == nil {
 		decision = &auth.AuthzDecision{Allowed: false}
+	}
+	switch spec.GetMethod() {
+	case "Create", "Update":
+		if decision.Allowed {
+			tenants := collections.NewSet(decision.SubjectTenants...)
+			if slices.Contains(decision.SubjectTenants, "*") {
+				tenants = auth.AllTenants
+			}
+			reviewedContext := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: decision.SubjectUser, Tenant: decision.SubjectTenant, Tenants: tenants,
+			})
+			if requestedTenant == "" && tenants.Empty() {
+				decision.Allowed = false
+				decision.Reason = "there is no default tenant"
+			} else if _, err := auth.DetermineTenantForOperation(reviewedContext, s.tenancyLogic, requestedTenant, ""); err != nil {
+				grpcErr := convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
+				if !isTenantAssignmentDenial(err) {
+					return nil, grpcErr
+				}
+				decision.Allowed = false
+				decision.Reason = "permission denied"
+			}
+		} else if decision.Reason == "" {
+			decision.Reason = "permission denied"
+		}
 	}
 
 	// Build the response with the authorization decision
@@ -247,6 +234,13 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 	}
 
 	return response, nil
+}
+
+// isTenantAssignmentDenial reports whether a tenant error represents an authorization denial.
+func isTenantAssignmentDenial(err error) bool {
+	var invisible *auth.TenantInvisibleError
+	var unassignable *auth.TenantUnassignableError
+	return errors.As(err, &invisible) || errors.As(err, &unassignable)
 }
 
 // buildGRPCMethodPath validates that the service exists and supports the requested method,

@@ -97,6 +97,12 @@ func associateEstablishedAgent(agents []unstructured.Unstructured, co *v1alpha1.
 		if agent.GetLabels()[workerNameLabel] != workerName {
 			continue
 		}
+		if !agent.GetDeletionTimestamp().IsZero() {
+			// A terminating Agent is not a durable binding. It may retain the
+			// worker label while Assisted drains it; projecting it would record
+			// an identity that cleanup is already required to retire.
+			continue
+		}
 		matches = append(matches, agent)
 	}
 	switch unique := distinctAgents(matches); len(unique) {
@@ -134,7 +140,7 @@ func matchUnboundAgents(
 		if !eligibleForAgentObservation(*w) || w.Phase != workerPhaseWaitingForAgent {
 			continue
 		}
-		bmiMACs := hostMACs(ctx, w.BareMetalInstance.ID)
+		bmiMACs := hostMACs(ctx, w.Instance.ID)
 		if len(bmiMACs) == 0 {
 			continue
 		}
@@ -144,6 +150,9 @@ func matchUnboundAgents(
 			agent := &agents[j]
 			if agent.GetLabels()[workerNameLabel] != "" {
 				continue // already claimed by a worker; never a fallback candidate
+			}
+			if !agent.GetDeletionTimestamp().IsZero() {
+				continue // a terminating Agent cannot become a durable worker identity
 			}
 			if !macsIntersect(extractAgentMACs(agent), bmiMACs) {
 				continue
@@ -206,7 +215,7 @@ func extractAgentMACs(agent *unstructured.Unstructured) []string {
 	}
 	macs := make([]string, 0, len(interfaces))
 	for _, iface := range interfaces {
-		m, ok := iface.(map[string]interface{})
+		m, ok := iface.(map[string]any)
 		if !ok {
 			continue
 		}

@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -28,17 +29,21 @@ type bmiGetResult struct {
 // mutation: a create/delete/bind ends the invocation and a fresh observation
 // supplies the next one.
 type workerObservation struct {
-	byID   map[string]*privatev1.BareMetalInstance
-	byName map[string][]*privatev1.BareMetalInstance
-	gets   map[string]bmiGetResult
-	agents *unstructured.UnstructuredList
+	byID                   map[string]*privatev1.BareMetalInstance
+	byName                 map[string][]*privatev1.BareMetalInstance
+	gets                   map[string]bmiGetResult
+	agents                 *unstructured.UnstructuredList
+	networkAttachments     map[string]*v1alpha1.NetworkAttachment
+	networkAttachmentsByID map[string][]*v1alpha1.NetworkAttachment
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
 	o := &workerObservation{
-		byID:   make(map[string]*privatev1.BareMetalInstance),
-		byName: make(map[string][]*privatev1.BareMetalInstance),
-		gets:   make(map[string]bmiGetResult),
+		byID:                   make(map[string]*privatev1.BareMetalInstance),
+		byName:                 make(map[string][]*privatev1.BareMetalInstance),
+		gets:                   make(map[string]bmiGetResult),
+		networkAttachments:     make(map[string]*v1alpha1.NetworkAttachment),
+		networkAttachmentsByID: make(map[string][]*v1alpha1.NetworkAttachment),
 	}
 	for _, bmi := range bmis {
 		id, name := bmi.GetId(), bmi.GetMetadata().GetName()
@@ -60,6 +65,34 @@ func (o *workerObservation) getBMI(ctx context.Context, f FulfillmentClient, id 
 	return bmi, err
 }
 
+// observeWorkerNetworkAttachments indexes the OSAC NetworkAttachments that
+// target bare metal instances. The attachment CR is ours; the BMI it points at
+// is read through the fulfillment API.
+func (r *Reconciler) observeWorkerNetworkAttachments(ctx context.Context, o *workerObservation) error {
+	reader := r.apiReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if reader == nil {
+		return fmt.Errorf("worker observation reader is not configured")
+	}
+	attachments := &v1alpha1.NetworkAttachmentList{}
+	if err := reader.List(ctx, attachments, client.InNamespace(r.networkingNamespace)); err != nil {
+		return fmt.Errorf("observing worker NetworkAttachments: %w", err)
+	}
+	for i := range attachments.Items {
+		attachment := &attachments.Items[i]
+		if attachment.Spec.Target.Kind != v1alpha1.NetworkAttachmentTargetBareMetalInstance ||
+			attachment.Spec.Target.ID == "" {
+			continue
+		}
+		o.networkAttachments[attachment.Spec.Target.ID] = attachment
+		o.networkAttachmentsByID[attachment.Spec.Target.ID] = append(
+			o.networkAttachmentsByID[attachment.Spec.Target.ID], attachment)
+	}
+	return nil
+}
+
 func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, name string) (*privatev1.BareMetalInstance, error) {
 	candidates := o.byName[name]
 	if len(candidates) > 1 {
@@ -75,6 +108,8 @@ func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, na
 	return bmi, nil
 }
 
+// observeWorkerResources reads Fulfillment BareMetalInstances and Assisted
+// Installer Agents associated with the ClusterOrder.
 func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.ClusterOrder) (*workerObservation, ctrl.Result, error) {
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
 	bmis, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
@@ -82,8 +117,17 @@ func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.Cl
 		return nil, ctrl.Result{}, fmt.Errorf("observing worker BMIs: %w", err)
 	}
 	o := indexWorkerBMIs(bmis)
+	deleting := !co.DeletionTimestamp.IsZero()
+	if co.Spec.SupportsAutomaticCaaSEndpoints && !deleting && r.NetworkingProvisioningEnabled {
+		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
+			return nil, ctrl.Result{}, err
+		}
+	}
 	o.agents, err = r.listAgents(ctx, co)
-	return o, ctrl.Result{}, err
+	if err != nil {
+		return o, ctrl.Result{}, err
+	}
+	return o, ctrl.Result{}, nil
 }
 
 func (r *Reconciler) workerMACResolver(o *workerObservation) MACResolver {
@@ -94,6 +138,20 @@ func (r *Reconciler) workerMACResolver(o *workerObservation) MACResolver {
 		return r.resolveHostMACs
 	}
 	return func(ctx context.Context, id string) []string {
+		if r.NetworkingProvisioningEnabled {
+			// Initial discovery must not depend on which attachment the List
+			// returned last: a multi-interface worker is identified by any of its
+			// fabric-attached MACs. The lease proof still selects one interface.
+			var macs []string
+			for _, attachment := range o.networkAttachmentsByID[id] {
+				if mac := attachment.Spec.Interface.MACAddress; mac != "" {
+					macs = append(macs, mac)
+				}
+			}
+			if len(macs) > 0 {
+				return macs
+			}
+		}
 		bmi, err := o.getBMI(ctx, r.fulfillment, id)
 		if err != nil {
 			return nil
@@ -114,11 +172,11 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	for i := 0; i < len(workers); i++ {
 		w := workers[i]
-		if w.Kind != workerKindBMI {
+		if w.Kind != v1alpha1.WorkerKindBareMetalInstance {
 			continue
 		}
 		var state bmiState
-		if w.BareMetalInstance.ID != "" || eligibleForBMIRecovery(w) {
+		if w.Instance.ID != "" || eligibleForBMIRecovery(w) {
 			var err error
 			state, err = r.verifyRecordedBMI(ctx, co, tenant, w, o)
 			if err != nil {
@@ -183,15 +241,15 @@ func (r *Reconciler) observeDeletionWorkers(ctx context.Context, co *v1alpha1.Cl
 	}
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	for i := range workers {
-		if workers[i].Kind != workerKindBMI {
+		if workers[i].Kind != v1alpha1.WorkerKindBareMetalInstance {
 			continue
 		}
 		state, err := r.verifyRecordedBMI(ctx, co, tenant, workers[i], o)
 		if err != nil {
 			return nil, err
 		}
-		if workers[i].BareMetalInstance.ID == "" && state.bmi != nil {
-			workers[i].BareMetalInstance.ID = state.bmi.GetId()
+		if workers[i].Instance.ID == "" && state.bmi != nil {
+			workers[i].Instance.ID = state.bmi.GetId()
 		}
 	}
 	return workers, nil

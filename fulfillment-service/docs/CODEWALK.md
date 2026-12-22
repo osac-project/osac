@@ -101,8 +101,11 @@ by the type system. A handler that panics is rolled back before the panic propag
 Use `Tx.OnCommit` for work that must only happen once a change is stored, such as logging it. It
 never runs after a rollback or a failed commit.
 
-**Quota enforcement rides the same transaction.** Every create or update of a quota-annotated kind
-(except types) that a private server sends through the generic server passes one quota gate.
+**Quota enforcement rides the same transaction.** When quota enforcement is enabled
+(`global.quota.enabled=true`), every create or update of a quota-annotated kind (except types) that
+a private server sends through the generic server passes one quota gate. When enforcement is
+disabled, the generic server still takes the tenant lock but runs no quota check. The quota APIs
+stay registered.
 Opening the gate locks the tenant's row in `tenants` (`FOR NO KEY UPDATE`, before any other row),
 and closing it runs the quota check after the fill-in: it prices the request from the annotations,
 counts the tenant's usage from the database, and refuses with `QUOTA_EXCEEDED` when a scope would

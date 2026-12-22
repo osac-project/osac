@@ -18,6 +18,7 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/codes"
@@ -27,15 +28,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
-
-// Helper functions for creating pointers
-func stringPtr(s string) *string {
-	return &s
-}
-
-func int32Ptr(i int32) *int32 {
-	return &i
-}
 
 var _ = Describe("describe baremetalinstancetype command", func() {
 	var (
@@ -88,8 +80,8 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 							{
 								Type:     "GPU",
 								Model:    "NVIDIA A100",
-								Vendor:   stringPtr("NVIDIA"),
-								MemoryGb: int32Ptr(80),
+								Vendor:   new("NVIDIA"),
+								MemoryGb: new(int32(80)),
 							},
 						},
 						Disks: []*publicv1.BareMetalDiskSpec{
@@ -228,6 +220,33 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 			Expect(output).ToNot(ContainSubstring("Network Ports:"))
 			Expect(output).ToNot(ContainSubstring("Capabilities:"))
 		})
+
+		DescribeTable("should render the UEFI Secure Boot declaration distinctly for each state",
+			func(declaration *bool, expected string) {
+				// This test validates the declaration rendering contract:
+				// - Declared true, declared false, and absent are distinguishable
+				// - Absent is rendered as unsupported
+
+				bmiType := &publicv1.BareMetalInstanceType{
+					Id: "type-sb",
+					Metadata: &publicv1.Metadata{
+						Name: "secure-boot-type",
+					},
+					Spec: &publicv1.BareMetalInstanceTypeSpec{
+						Hardware: &publicv1.BareMetalHardwareSpec{
+							UefiSecureBootSupported: declaration,
+						},
+					},
+				}
+
+				renderBareMetalInstanceType(console, bmiType)
+
+				Expect(buffer.String()).To(MatchRegexp(expected))
+			},
+			Entry("declared true", new(true), `UEFI Secure Boot:\s+supported\n`),
+			Entry("declared false", new(false), `UEFI Secure Boot:\s+not supported\n`),
+			Entry("absent", nil, `UEFI Secure Boot:\s+undeclared \(unsupported\)\n`),
+		)
 	})
 
 	Context("hardware formatting functions", func() {
@@ -298,8 +317,8 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 					{
 						Type:     "GPU",
 						Model:    "NVIDIA V100",
-						Vendor:   stringPtr("NVIDIA"),
-						MemoryGb: int32Ptr(32),
+						Vendor:   new("NVIDIA"),
+						MemoryGb: new(int32(32)),
 					},
 					{
 						Type:  "FPGA",
@@ -387,6 +406,30 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 			It("should handle empty capabilities map", func() {
 				result := formatCapabilities(nil)
 				Expect(result).To(Equal("-"))
+			})
+		})
+
+		Describe("formatSecureBootDeclaration", func() {
+			It("should format a declared-true declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{
+					UefiSecureBootSupported: new(true),
+				}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("supported"))
+			})
+
+			It("should format a declared-false declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{
+					UefiSecureBootSupported: new(false),
+				}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("not supported"))
+			})
+
+			It("should format an absent declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("undeclared (unsupported)"))
 			})
 		})
 	})

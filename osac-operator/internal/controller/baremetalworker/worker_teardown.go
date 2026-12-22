@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -21,6 +22,7 @@ import (
 
 const (
 	agentUnbindingState              = "unbinding-pending-user-action"
+	agentStateKnownUnbound           = "known-unbound"
 	agentUnbindingTimeout            = 30 * time.Minute
 	eventReasonAgentUnbindingTimeout = "AgentUnbindingTimeout"
 	teardownRequeueInterval          = 30 * time.Second
@@ -55,14 +57,17 @@ func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.Clu
 	if !controllerutil.ContainsFinalizer(co, bmWorkerFinalizer) {
 		return ctrl.Result{}, nil
 	}
-
+	if co.Spec.SupportsAutomaticCaaSEndpoints && !apimeta.IsStatusConditionTrue(co.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
+	}
 	log := ctrllog.FromContext(ctx)
 	log.Info("handling cluster deletion", "clusterOrder", co.Name)
 
 	workers := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
 	changed := false
 	for i := range workers {
-		if workers[i].Kind != workerKindBMI || workers[i].Phase == workerPhaseUnbinding || workers[i].Phase == workerPhaseDeleting {
+		if workers[i].Kind != v1alpha1.WorkerKindBareMetalInstance || workers[i].Phase == workerPhaseUnbinding || workers[i].Phase == workerPhaseDeleting {
 			continue
 		}
 		workers[i].Phase = workerPhaseUnbinding
@@ -146,12 +151,16 @@ func (r *Reconciler) reconcileTeardownWorkers(ctx context.Context, co *v1alpha1.
 		gone, err := r.cleanupWorker(ctx, co, &w)
 		if err != nil {
 			ctrllog.FromContext(ctx).Error(err, "cleaning up worker", "worker", w.Name)
+			if r.recorder != nil {
+				r.recorder.Eventf(co, nil, corev1.EventTypeWarning, "WorkerCleanupBlocked", "CleanupWorker",
+					"worker %s cleanup is pending: %v", w.Name, err)
+			}
 		}
 		if !gone {
 			kept = append(kept, w)
 			continue
 		}
-		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerDeleted, "ConfirmDeletion", "worker %s removed after Agent and BMI %s deletion confirmed", w.Name, w.BareMetalInstance.ID)
+		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerDeleted, "ConfirmDeletion", "worker %s removed after Agent and BMI %s deletion confirmed", w.Name, w.Instance.ID)
 	}
 	return kept
 }
@@ -166,7 +175,7 @@ func hasTeardownWorkers(workers []v1alpha1.WorkerStatus) bool {
 }
 
 func isDetachedKnownUnbound(agent *unstructured.Unstructured, state string) bool {
-	if state != "known-unbound" {
+	if state != agentStateKnownUnbound {
 		return false
 	}
 	_, boundToCluster, err := unstructured.NestedFieldNoCopy(agent.Object, "spec", "clusterDeploymentName")

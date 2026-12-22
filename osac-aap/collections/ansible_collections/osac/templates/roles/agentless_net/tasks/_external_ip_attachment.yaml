@@ -7,19 +7,68 @@
         agentless_net_expected_kind: ExternalIPAttachment
         agentless_net_expected_tasks: [attach_external_ip, detach_external_ip]
 
-    - name: Validate controller-supplied ExternalIP and destination
+    - name: Validate the AgentlessNet ExternalIPAttachment snapshot
       ansible.builtin.assert:
         that:
           - osac_job_vars.external_ip is mapping
           - osac_job_vars.external_ip.id is string
+          - >-
+            osac_job_vars.external_ip.id is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
           - osac_job_vars.external_ip.address is string
           - osac_job_vars.destination is mapping
           - osac_job_vars.destination.address is string
           - osac_job_vars.destination.routing_domain is mapping
-          - osac_job_vars.destination.routing_domain.type == 'tenant_virtual_network'
+          - osac_job_vars.destination.routing_domain.type is string
+        fail_msg: AgentlessNet received invalid ExternalIPAttachment input.
+      no_log: true
+
+    - name: Select the AgentlessNet ExternalIPAttachment routing domain
+      ansible.builtin.set_fact:
+        _agentless_net_attachment_routing_domain: "{{ osac_job_vars.destination.routing_domain.type }}"
+      no_log: true
+
+    - name: Validate a tenant VirtualNetwork ExternalIPAttachment destination
+      when: _agentless_net_attachment_routing_domain == 'tenant_virtual_network'
+      ansible.builtin.assert:
+        that:
           - osac_job_vars.destination.routing_domain.virtual_network_id is string
           - osac_job_vars.destination.routing_domain.subnet_id is string
-        fail_msg: AgentlessNet requires a tenant VirtualNetwork destination snapshot.
+        fail_msg: AgentlessNet received invalid tenant_virtual_network ExternalIPAttachment input.
+      no_log: true
+
+    - name: Validate a provider_management ExternalIPAttachment destination
+      when: _agentless_net_attachment_routing_domain == 'provider_management'
+      ansible.builtin.assert:
+        that:
+          - osac_job_vars.destination.routing_domain.keys() | sort == ['type']
+          - item is ansible.utils.ipv4
+          - item is not ansible.utils.loopback
+          - item is not ansible.utils.multicast
+          - item is not ansible.utils.reserved
+          - item is not ansible.utils.unspecified
+          - not (item | ansible.utils.ipaddr('link-local'))
+          - item | ansible.utils.ipaddr('address') == item
+        fail_msg: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+      loop:
+        - "{{ osac_job_vars.external_ip.address }}"
+        - "{{ osac_job_vars.destination.address }}"
+      no_log: true
+
+    - name: Reject an unsupported AgentlessNet ExternalIPAttachment routing domain
+      when: >-
+        _agentless_net_attachment_routing_domain not in
+        ['tenant_virtual_network', 'provider_management']
+      ansible.builtin.fail:
+        msg: AgentlessNet received an unsupported ExternalIPAttachment routing domain.
+
+    - name: Select the AgentlessNet ExternalIPAttachment state action
+      ansible.builtin.set_fact:
+        _agentless_net_attachment_state_action: >-
+          {{ {'ensure_external_ip_attachment': 'ensure_management_external_ip_attachment',
+              'delete_external_ip_attachment': 'delete_management_external_ip_attachment'}
+             .get(agentless_net_attachment_action, agentless_net_attachment_action)
+             if _agentless_net_attachment_routing_domain == 'provider_management'
+             else agentless_net_attachment_action }}
       no_log: true
 
     - name: Classify provider failures as retryable
@@ -33,7 +82,7 @@
 
     - name: Apply the DNAT consumer by API ID
       osac.templates.agentless_net_state:
-        action: "{{ agentless_net_attachment_action }}"
+        action: "{{ _agentless_net_attachment_state_action }}"
         state_file: "{{ agentless_net_network_state_file }}"
         uid: "{{ osac_job_vars.resource.id }}"
         fulfillment_id: "{{ osac_job_vars.resource.id }}"
@@ -42,6 +91,7 @@
           external_ip: "{{ osac_job_vars.external_ip }}"
           destination: "{{ osac_job_vars.destination }}"
         external_interface: "{{ agentless_net_external_interface }}"
+        host_name: "{{ groups['agentless_net_vn_network_node'][0] }}"
       delegate_to: "{{ groups['agentless_net_vn_network_node'][0] }}"
       become: true
       no_log: true
@@ -49,7 +99,7 @@
 
     - name: Remove the DNAT consumer by API ID
       osac.templates.agentless_net_state:
-        action: "{{ agentless_net_attachment_action }}"
+        action: "{{ _agentless_net_attachment_state_action }}"
         state_file: "{{ agentless_net_network_state_file }}"
         uid: "{{ osac_job_vars.resource.id }}"
         fulfillment_id: "{{ osac_job_vars.resource.id }}"

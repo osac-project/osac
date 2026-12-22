@@ -12,8 +12,8 @@ language governing permissions and limitations under the License.
 */
 
 // SECURITY: this file is the only regression coverage for the public-filter-oracle boundary
-// (dao.FilterTranslator.SetDescriptor, see internal/database/dao/filter_translator.go). OPA authorization policies
-// (internal/auth/policies/authz.rego) authorize by gRPC method path and caller identity only — they have no
+// (dao.FilterTranslator.SetDescriptor, see internal/database/dao/filter_translator.go). Authorization grants
+// are checked by gRPC method path and caller identity and have no
 // visibility into CEL filter expression content — so this test must never be skipped, excluded from CI, or weakened
 // to cover only a fixed list of resources. It discovers every public/private message pair and their private-only
 // field paths via protoreflect, so a future resource that forgets to wire SetFilterDesc fails here automatically.
@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,9 +250,11 @@ type filterOracleCase struct {
 // UserStatus.keycloak_user_id field) is added separately in users_server_test.go as part of this same fix.
 // BillingAccount and TenantBillingAssignment are registered separately through registerBillingResourceServers,
 // sharing the configured provider between their public/private servers. Both use GenericDAO with public filter
-// descriptors; their targeted filter regressions live in the corresponding billing server suites.
+// descriptors; their targeted filter regressions live in the corresponding billing server suites. Document is
+// also covered by a targeted public-read test below because its public reads are intentionally disabled.
 var resourcesExcludedFromDiscovery = map[string]bool{
 	"User":                    true,
+	"Document":                true,
 	"BillingAccount":          true,
 	"TenantBillingAssignment": true,
 }
@@ -299,19 +302,23 @@ var _ = Describe("Registered billing scaffolds", func() {
 			groups   []any
 			admin    bool
 		}{
-			{"billing-admin", []any{"admins"}, true},
+			{"billing-admin", []any{"admins"}, false},
 			{"service-account-osac-admin", nil, true},
 			{"service-account-osac-controller", nil, true},
 			{"tenant-user", nil, false},
 		} {
 			token := itesting.MakeTokenObject(nil, jwt.MapClaims{
-				"username": persona.username, "groups": persona.groups, "organization": []any{"tenant-a"},
+				"username": persona.username, "azp": strings.TrimPrefix(persona.username, "service-account-"), "groups": persona.groups, "organization": []any{"tenant-a"},
 			})
-			client := newClient(func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-				return handler(auth.ContextWithToken(ctx, token), request)
-			}, authz.UnaryServer, referenceValidator.UnaryServer)
+			validator := auth.NewMockJwtValidator(ctrl)
+			validator.EXPECT().Validate(gomock.Any(), token.Raw).Return(token, nil).AnyTimes()
+			authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).
+				SetSubjectResolver(evaluator).Build()
+			Expect(err).ToNot(HaveOccurred())
+			client := newClient(authn.UnaryServer, authz.UnaryServer, referenceValidator.UnaryServer)
+			caller := metadata.NewOutgoingContext(ctx, metadata.Pairs(auth.Authorization, "Bearer "+token.Raw))
 			for _, method := range methods {
-				err := client.Invoke(ctx, method.method, method.request, method.response)
+				err := client.Invoke(caller, method.method, method.request, method.response)
 				if persona.admin {
 					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented), persona.username+" "+method.method)
 				} else {
@@ -319,7 +326,7 @@ var _ = Describe("Registered billing scaffolds", func() {
 				}
 			}
 			// Positive control: the reviewed Get path reaches the real handler's required-id check for admins.
-			_, err := privatev1.NewTenantBillingAssignmentsClient(client).Get(ctx, &privatev1.TenantBillingAssignmentsGetRequest{})
+			_, err = privatev1.NewTenantBillingAssignmentsClient(client).Get(caller, &privatev1.TenantBillingAssignmentsGetRequest{})
 			if persona.admin {
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 				Expect(grpcstatus.Convert(err).Message()).To(Equal("id is required"))
@@ -367,7 +374,7 @@ var _ = Describe("Production request transaction boundary", func() {
 		jwtValidator := auth.NewMockJwtValidator(localCtrl)
 		tokens := map[string]*jwt.Token{}
 		// Only JWT crypto/issuer validation is mocked. The real authn interceptor
-		// consumes Bearer metadata; OPA constructs the actual trusted subject.
+		// consumes Bearer metadata; the authorization evaluator constructs the trusted subject.
 		jwtValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, raw string) (*jwt.Token, error) {
 				token, ok := tokens[raw]
@@ -377,10 +384,10 @@ var _ = Describe("Production request transaction boundary", func() {
 				return token, nil
 			}).AnyTimes()
 		caller = func(username string, admin bool) context.Context {
-			claims := jwt.MapClaims{"username": username, "organization": []any{tenantID},
-				"realm_access": map[string]any{"roles": []any{"tenant-admin"}}}
+			claims := jwt.MapClaims{"iss": "https://broker.example", "sub": username, "username": username, "organization": []any{tenantID}}
 			if admin {
-				claims["groups"] = []any{"admins"}
+				claims["username"] = "service-account-osac-admin"
+				claims["azp"] = "osac-admin"
 			}
 			token := itesting.MakeTokenObject(nil, claims)
 			tokens[token.Raw] = token
@@ -402,7 +409,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			Expect(err).ToNot(HaveOccurred())
 			jit, err := auth.NewGrpcJitProvisioningInterceptor().SetLogger(logger).SetProvisioner(provisioner).Build()
 			Expect(err).ToNot(HaveOccurred())
-			evaluator, err := auth.NewEvaluator().SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).Build()
+			evaluator, err := auth.NewEvaluator().SetUserRoleBindings("https://broker.example", database.LoadUserRoleBindings).SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).Build()
 			Expect(err).ToNot(HaveOccurred())
 			projects, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("projects").Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -411,7 +418,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
 				SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).Build()
 			Expect(err).ToNot(HaveOccurred())
-			authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(jwtValidator).Build()
+			authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(jwtValidator).
+				SetSubjectResolver(evaluator).Build()
 			Expect(err).ToNot(HaveOccurred())
 			refs, err := newReferenceValidator(logger, realTenancy, registry)
 			Expect(err).ToNot(HaveOccurred())
@@ -449,38 +457,39 @@ var _ = Describe("Production request transaction boundary", func() {
 		}
 	})
 
-	assertUserEffects := func(username string, expected int) {
+	assertUserEffects := func(username, tenant string, expected int) {
 		GinkgoHelper()
 		var count int
-		Expect(observer.QueryRow(ctx, `select count(*) from users where name = $1 and tenant = $2`, username, tenantID).Scan(&count)).To(Succeed())
+		Expect(observer.QueryRow(ctx, `select count(*) from users where name = $1 and tenant = $2`, username, tenant).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(expected), "committed JIT User")
 		Expect(observer.QueryRow(ctx, `select count(*) from changes where "table" = 'users' and data->>'name' = $1`, username).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(expected), "transactional User changes row")
 	}
 
 	It("rolls back real eligible JIT writes after missing-reference and ordinary handler errors", func() {
-		client := publicv1.NewRoleBindingsClient(newClient(billing.NewProvider("", nil, nil)))
+		conn := newClient(billing.NewProvider("", nil, nil))
+		client := publicv1.NewRoleBindingsClient(conn)
 		for _, failure := range []string{"reference", "filter"} {
 			username := "jit-" + failure
 			identity := caller(username, false)
-			assertUserEffects(username, 0)
+			assertUserEffects(username, tenantID, 0)
 			var err error
 			if failure == "reference" {
-				_, err = client.Create(identity, publicv1.RoleBindingsCreateRequest_builder{Object: publicv1.RoleBinding_builder{
-					Metadata: publicv1.Metadata_builder{Name: "missing-role-binding", Tenant: tenantID}.Build(),
-					Spec:     publicv1.RoleBindingSpec_builder{Role: publicv1.RoleReference_builder{Name: "missing-role"}.Build()}.Build(),
+				_, err = publicv1.NewComputeInstancesClient(conn).Create(identity, publicv1.ComputeInstancesCreateRequest_builder{Object: publicv1.ComputeInstance_builder{
+					Metadata: publicv1.Metadata_builder{Name: "missing-template", Tenant: tenantID}.Build(),
+					Spec:     publicv1.ComputeInstanceSpec_builder{Template: publicv1.ComputeInstanceTemplateReference_builder{Name: "missing-template"}.Build()}.Build(),
 				}.Build()}.Build())
-				Expect(err).To(MatchError(ContainSubstring("role 'missing-role' not found")))
+				Expect(err).To(MatchError(ContainSubstring("missing-template")))
 			} else {
 				_, err = client.List(identity, publicv1.RoleBindingsListRequest_builder{Filter: new("this.spec.role ==")}.Build())
 			}
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			assertUserEffects(username, 0)
+			assertUserEffects(username, tenantID, 0)
 			// The same identity really is eligible: a successful ordinary RPC commits
 			// both the actual provisioner's User and the database trigger's change.
 			_, err = client.List(identity, &publicv1.RoleBindingsListRequest{})
 			Expect(err).ToNot(HaveOccurred())
-			assertUserEffects(username, 1)
+			assertUserEffects(username, tenantID, 1)
 		}
 	})
 
@@ -501,8 +510,8 @@ var _ = Describe("Production request transaction boundary", func() {
 		err := list(caller("billing-admin", true), off)
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 		Expect(fmt.Sprint(grpcstatus.Convert(err).Details())).To(ContainSubstring("BILLING_NOT_CONFIGURED"))
-		assertUserEffects("billing-admin", 0)
-		assertUserEffects("denied-billing", 0)
+		assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
+		assertUserEffects("denied-billing", tenantID, 0)
 		for _, table := range []string{"billing_accounts", "tenant_billing_assignments"} {
 			var count int
 			Expect(observer.QueryRow(ctx, "select count(*) from "+table).Scan(&count)).To(Succeed())
@@ -622,8 +631,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			err = update(admin, "current", tenantID, accountID, accountName(), nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			// These zero-effect assertions run before the authorized update.
-			assertUserEffects("billing-admin", 0)
-			assertUserEffects("tenant-admin", 0)
+			assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
+			assertUserEffects("tenant-admin", tenantID, 0)
 			err = update(admin, "current", foreignTenant, accountID, accountName(), &fieldmaskpb.FieldMask{})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fake.Calls()).To(BeEmpty())
@@ -719,7 +728,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			Expect(observer.QueryRow(ctx, `select count(*) from billing_accounts where data->'status'->>'external_billing_account_id' is not null`).Scan(&tokens)).To(Succeed())
 			Expect(tokens).To(BeZero())
 			Expect(fake.Count("GetAccount")).To(Equal(1), "the request reached the provider before the failed commit")
-			assertUserEffects("billing-admin", 0)
+			assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
 			// Removing only the deferred fault lets the same production chain commit.
 			_, err = observer.Exec(ctx, `drop trigger reject_assignment_commit on tenant_billing_assignments`)
 			Expect(err).ToNot(HaveOccurred())
@@ -947,6 +956,26 @@ func dedupeByResource(cases []filterOracleCase) []filterOracleCase {
 	return result
 }
 
+var _ = Describe("Documents public reads", func() {
+	It("returns Unimplemented until owner-based authorization is implemented", func(ctx context.Context) {
+		err := conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/List",
+			&publicv1.DocumentsListRequest{},
+			&publicv1.DocumentsListResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+
+		err = conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/Get",
+			&publicv1.DocumentsGetRequest{},
+			&publicv1.DocumentsGetResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+	})
+})
+
 // registerWithFlags creates a gRPC server, registers resource servers with the given service flags,
 // and returns the registered service names via GetServiceInfo.
 func registerWithFlags(svcFlags *services.Flags) (map[string]grpc.ServiceInfo, *ResourceServers, error) {
@@ -1020,6 +1049,9 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.public.v1.Roles",
 		"osac.public.v1.RoleBindings",
 		"osac.public.v1.ServiceAccounts",
+		"osac.public.v1.Notifications",
+		"osac.public.v1.NotificationSubscriptions",
+		"osac.public.v1.NotificationSubscriptionDeliveries",
 		"osac.public.v1.ProjectMemberships",
 		"osac.public.v1.ExternalIPPools",
 		"osac.public.v1.ExternalIPs",
@@ -1031,6 +1063,7 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.public.v1.Users",
 		"osac.public.v1.Secrets",
 		"osac.public.v1.StorageTiers",
+		"osac.public.v1.Documents",
 		"osac.private.v1.Hubs",
 		"osac.private.v1.VirtualNetworks",
 		"osac.private.v1.Subnets",
@@ -1039,6 +1072,9 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.Roles",
 		"osac.private.v1.RoleBindings",
 		"osac.private.v1.ServiceAccounts",
+		"osac.private.v1.Notifications",
+		"osac.private.v1.NotificationSubscriptions",
+		"osac.private.v1.NotificationSubscriptionDeliveries",
 		"osac.private.v1.ProjectMemberships",
 		"osac.private.v1.ExternalIPPools",
 		"osac.private.v1.ExternalIPs",
@@ -1051,6 +1087,17 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.StorageBackends",
 		"osac.private.v1.Secrets",
 		"osac.private.v1.StorageTiers",
+		"osac.private.v1.Documents",
+		"osac.public.v1.QuotaLimits",
+		"osac.public.v1.QuotaThresholds",
+		"osac.public.v1.QuotaLimitRequests",
+		"osac.public.v1.QuotaUsage",
+		"osac.public.v1.QuotaDefaultLimits",
+		"osac.private.v1.QuotaLimits",
+		"osac.private.v1.QuotaThresholds",
+		"osac.private.v1.QuotaLimitRequests",
+		"osac.private.v1.QuotaUsage",
+		"osac.private.v1.QuotaDefaultLimits",
 	}
 
 	It("registers all services when all flags are enabled", func() {

@@ -190,16 +190,50 @@ Two paths connect them:
 
 ### External billing account id
 
-A tenant can carry its account id from your billing system. Set it on the tenant
-as `spec.external_billing_id` through the Fulfillment API, OSAC's management
-API. The field takes at most 256 characters. The Fulfillment API shows it to
-cloud provider admins; tenant users do not see it.
+The event publisher stamps each event with the tenant's private
+`spec.external_billing_id` and billing state, and metering copies the token to
+the heartbeat's `external_billing_account_id` while the state is `CONNECTED`
+and the token is non-empty. `CONNECTED` means the tenant's current assignment
+was validated against an `ACTIVE` billing account. Metering also copies the
+token when billing is off, the state is `BILLING_NOT_CONFIGURED`, and the
+tenant carries an explicit `spec.external_billing_id`; that case needs no
+assignment. The field is omitted otherwise: when the tenant has no current
+assignment and billing is on (`NOT_ASSIGNED`), when its assignment is
+`PENDING` or `FAILED`, when the account is not active (inactive or unknown), when the token is empty,
+and when the tenant has no billing state. A manual `spec.external_billing_id`
+without an assignment is omitted when billing is on, because the state is then
+`NOT_ASSIGNED`.
 
-Metering copies the current value onto each new usage event as
-`external_billing_account_id`. Any reader granted the heartbeat topics can read
-the copied value. The field is absent when the tenant has no id. Treat the value
-as a routing label, a value the billing system uses to route the charge. Events
-already published keep the value they carried.
+A current assignment decides the state even when billing is turned off
+afterwards. If a tenant was linked while billing was configured, its
+`CONNECTED` assignment keeps sending the token until the assignment is
+replaced or closed.
+
+Roll out every fulfillment event-publisher pod before metering. An event from a
+pod that predates this change carries no billing state. Metering then clears the
+stored state and drops the token until the tenant's next event carries one.
+
+A manual `spec.external_billing_id` must be unique. The API rejects a value that
+another tenant or a billing account already uses, and an assignment is refused
+when its account's token is already set on another tenant.
+
+The value is the assignment's provider-agnostic attribution token, not the
+tenant id or a provider-native account id.
+
+The token is limited to 256 characters. An assignment create or update with a
+longer token fails with gRPC `INVALID_ARGUMENT`, and the error names the tenant
+external billing ID field and its limit. Discovery uses the same limit when it
+copies a linked account's provider token into the tenant. A tenant whose stored
+token fails this check is skipped with a warning and keeps its previous token,
+so one bad token does not stop discovery for other accounts or count as a
+provider outage. The billing provider stays the source of truth: the walk
+completes and stores every account it can, and only the affected tenant's token
+stays behind until the assignment or the provider value is fixed.
+
+Any reader granted the heartbeat topics can read the copied value. Treat it as
+a routing label the billing system uses to route the charge. Reassignment
+affects only heartbeats produced afterward; already published events keep the
+value they carried.
 
 ## Worked example
 
@@ -227,3 +261,105 @@ topics once at startup, so a tenant created after it starts is read on the next
 restart. It keeps its seen ids in memory, so a restart forgets them. It commits
 its offsets to the consumer group after the bill prints. A production reader
 stores its seen ids durably and re-lists or watches for new topics.
+
+## Billing provider
+
+The fulfillment service prices the catalog from one billing provider. Set
+`global.billing.provider` and `global.billing.tuning` in the installer
+values; the chart turns each value into a command-line flag of the
+fulfillment gRPC server:
+
+| Value | Flag | Default and bounds |
+|---|---|---|
+| `provider.key` | `--billing-provider` | Required; `m360` is the only key |
+| `provider.baseUrl` | `--billing-base-url` | Required; HTTPS for any host, HTTP only for a loopback host |
+| `provider.credentialSecret` | `--billing-credential-file` | Required; chart mounts the Secret key and passes its path |
+| `provider.caSecret` | `--billing-ca-file` | Optional; rendered only when set |
+| `tuning.retryCount` | `--billing-retry-count` | 3; 0 or more retries after the first attempt |
+| `tuning.pricingBreaker.failureThreshold` | `--billing-pricing-breaker-failure-threshold` | 5; 1 or more |
+| `tuning.pricingBreaker.failureWindowSeconds` | `--billing-pricing-breaker-failure-window-seconds` | 30; 1 to 9223372036 |
+| `tuning.pricingBreaker.openSeconds` | `--billing-pricing-breaker-open-seconds` | 30; 1 to 9223372036 |
+
+The schema enforces the required fields and bounds before rendering, so a
+missing `key`, `baseUrl`, or `credentialSecret`, a key other than `m360`, a
+credential in values, or an out-of-range tuning value fails the install. The
+breaker opens after `failureThreshold` failed pricing requests within
+`failureWindowSeconds`, stays open for `openSeconds`, then allows one probe.
+
+These variables render only when `global.billing.provider` is set. Leave the
+provider unset and the chart renders no billing configuration at all; the
+catalog-pricing cache settings below are separate and always render.
+
+Only `provider.key` also reaches the event publisher, set there as the
+`--billing-provider` flag and read for presence alone to choose the state a
+tenant without an assignment reports. The base URL, credential and tuning
+flags stay on the gRPC server.
+
+The credential never lives in values: name an existing Secret key in
+`credentialSecret`, and the chart mounts it into the gRPC server and passes
+only the file path. `caSecret` names an existing Secret holding PEM roots the
+service trusts on top of the system roots.
+
+If no `--billing-provider` is set, the provider state is `NOT_CONFIGURED`.
+A provider that is named but cannot be used, from incomplete settings to an
+empty or unreadable credential file or a CA bundle with no certificate, stays
+configured and reports `UNAVAILABLE`, as does one whose health check fails.
+
+## Catalog pricing cache
+
+The fulfillment service keeps two catalog answers in memory for a short time, so
+a busy deployment does not re-read its database or call the billing provider on
+every request. The first is the metered catalog inventory behind
+`CatalogPricingInputs.List`, the distinct service, dimension, and value rows
+derived from the VMaaS and CaaS catalog items. It is an administrator gap-check
+view and contains no prices. The second is provider rate card items, the prices
+your billing system publishes for one OSAC service. Both caches answer while no
+pricing provider is configured, so these settings apply to every installation,
+with or without billing.
+
+The two caches use fixed intervals in this release: 30 seconds for the catalog
+inventory and 300 seconds for provider rate card items. They are not set through
+the installer values.
+
+An interval bounds staleness. After you edit a catalog item, at most 30 seconds
+pass before a `CatalogPricingInputs.List` read reflects the edit. After a rate
+card changes in the billing system, at most 300 seconds pass before a provider
+rate-card read returns the new prices. The rate-card interval is longer because
+each miss calls the provider.
+
+The service bounds each detached refresh, not the caller's read. A request that
+misses starts a fill that keeps running even when every waiting request has
+gone away. That fill gets half the cache interval, capped at 15 seconds for the
+catalog inventory cache and 120 seconds for the provider rate card. A fill that
+needs longer fails, so the read that started it fails with it and the next read
+starts a new one. The service also bounds how many of these refreshes run at
+once: at most four detached refreshes are in flight at once in each fulfillment
+service process, however many distinct services and currencies requests ask
+for. A refresh that cannot take one of those slots before its budget runs out
+fails like one that ran too long, so the read that started it fails and the
+next read starts a new one.
+
+## Provider rate cards and the catalog
+
+`CatalogPricingInputs.List` reports the dimensions and values your catalog items
+offer. `ProviderRateCardItems.List` reports the provider's rate-card rows and,
+for each one, the dimension it prices. Compare the two to find billable
+dimensions the provider does not price, and provider rows that price nothing in
+your catalog.
+
+The dimension names are the pairing key, and they must match exactly: a row's
+`dimension` and its conditions use the same names your catalog uses, such as
+`instance_type`, and OSAC compares them verbatim, without translating one
+vocabulary into the other. A condition that names a dimension your catalog never
+reports matches nothing, so the row comes back with an empty
+`catalog_item_matches`. The dimension a row prices is reported separately and
+does not narrow that list: a row whose `dimension` is a name your catalog never
+uses still lists the catalog items its conditions accept, and comparing the two
+lists is what shows the mismatch. Aligning the provider's names with your
+catalog is part of configuring the provider.
+
+`catalog_item_matches` names the catalog items a row applies to. A row with
+several conditions on one repeated field, such as `additional_disk_size_gib` and
+`additional_storage_tier`, must have all of them on the same disk, and likewise
+on the same node set. An item whose policy lets a tenant add any disk or node set
+matches anyway, because every such combination is requestable.

@@ -24,7 +24,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -197,15 +196,13 @@ func (t *task) update(ctx context.Context) error {
 	// Create or update the Kubernetes object:
 	if object == nil {
 		newObject := &osacv1alpha1.ExternalIP{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: labels.MergeTrustedExternalIPLifecycleLabels(map[string]string{
-					labels.ExternalIPUuid: t.externalIP.GetId(),
-				}, metadata.GetLabels(), metadata.GetCreator() == "system"),
-				Annotations: controllers.AutomaticCRAnnotations(t.externalIP.GetMetadata()),
-			},
-			Spec: spec,
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: labels.MergeTrustedExternalIPLifecycleLabels(map[string]string{
+				labels.ExternalIPUuid: t.externalIP.GetId(),
+			}, metadata.GetLabels(), metadata.GetCreator() == "system"),
+			Annotations: controllers.AutomaticCRAnnotations(t.externalIP.GetMetadata()),
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, newObject)
 		if err != nil {

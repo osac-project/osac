@@ -86,10 +86,7 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -116,6 +113,7 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 
 func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 	request *publicv1.ComputeInstanceCatalogItemsListRequest) (response *publicv1.ComputeInstanceCatalogItemsListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateRequest := &privatev1.ComputeInstanceCatalogItemsListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
 	if request.HasLimit() {
@@ -130,6 +128,10 @@ func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 	}
 
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog items")
+	}
 	publicItems := make([]*publicv1.ComputeInstanceCatalogItem, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ComputeInstanceCatalogItem{}
@@ -172,6 +174,7 @@ func (s *ComputeInstanceCatalogItemsServer) Get(ctx context.Context,
 
 func (s *ComputeInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstanceCatalogItemsCreateRequest) (response *publicv1.ComputeInstanceCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
@@ -272,11 +275,20 @@ func (s *ComputeInstanceCatalogItemsServer) Delete(ctx context.Context,
 	privateRequest := &privatev1.ComputeInstanceCatalogItemsDeleteRequest{}
 	privateRequest.SetId(request.GetId())
 
-	_, err = s.delegate.Delete(ctx, privateRequest)
+	privateResponse, err := s.delegate.Delete(ctx, privateRequest)
 	if err != nil {
 		return nil, err
 	}
 
+	publicCatalogItem := &publicv1.ComputeInstanceCatalogItem{}
+	err = s.outMapper.Copy(ctx, privateResponse.GetObject(), publicCatalogItem)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to map private compute instance catalog item to public", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog item")
+	}
+
+	// Create the public response:
 	response = &publicv1.ComputeInstanceCatalogItemsDeleteResponse{}
+	response.SetObject(publicCatalogItem)
 	return
 }

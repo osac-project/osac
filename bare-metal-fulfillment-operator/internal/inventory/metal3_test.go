@@ -27,7 +27,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -244,12 +243,10 @@ func (b *bmhBuilder) Build() *metal3api.BareMetalHost {
 		labels = map[string]string{}
 	}
 	bmh := &metal3api.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        b.name,
-			Namespace:   testNamespace,
-			Labels:      labels,
-			Annotations: b.annotations,
-		},
+		Name:        b.name,
+		Namespace:   testNamespace,
+		Labels:      labels,
+		Annotations: b.annotations,
 		Spec: metal3api.BareMetalHostSpec{
 			ConsumerRef:    b.consumerRef,
 			InspectionMode: b.inspectionMode,
@@ -281,10 +278,8 @@ func (b *bmhBuilder) BuildObjects() []client.Object {
 
 func hardwareDataFor(name string, nics []metal3api.NIC) *metal3api.HardwareData {
 	return &metal3api.HardwareData{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: testNamespace,
-		},
+		Name:      name,
+		Namespace: testNamespace,
 		Spec: metal3api.HardwareDataSpec{
 			HardwareDetails: &metal3api.HardwareDetails{NIC: nics},
 		},
@@ -576,6 +571,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -635,6 +631,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -818,6 +815,7 @@ func TestFindFreeHost(t *testing.T) {
 		host, err := m.FindFreeHost(ctx, map[string]string{
 			"osac.openshift.io/hardware-profile": "gpu-large",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -853,6 +851,7 @@ func TestFindFreeHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -973,6 +972,7 @@ func TestAssignHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error during FindFreeHost: %v", err)
 		}
@@ -1235,23 +1235,29 @@ func TestGetHostNICs(t *testing.T) {
 		}
 	})
 
-	t.Run("returns error when neither source has NICs", func(t *testing.T) {
+	t.Run("returns nil when neither source has NICs", func(t *testing.T) {
 		bmh := newBMHBuilder("host-no-hw").Build()
 
 		m := newMetal3ClientForTest(bmh)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
-		if err == nil {
-			t.Fatal("expected error when no NIC data in either source, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 
-	t.Run("returns error when HardwareData is present but empty and status is empty", func(t *testing.T) {
+	t.Run("returns nil when HardwareData is present but empty and status is empty", func(t *testing.T) {
 		objs := newBMHBuilder("host-empty-hw").WithHardwareDataNICs().BuildObjects()
 
 		m := newMetal3ClientForTest(objs...)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
-		if err == nil {
-			t.Fatal("expected error for empty HardwareData and empty status, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 

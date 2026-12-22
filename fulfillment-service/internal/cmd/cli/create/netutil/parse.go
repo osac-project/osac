@@ -35,7 +35,7 @@ func ExtractSecurityGroupListSuffix(s string) (prefix string, groups []string, o
 		if i := strings.Index(lower, marker); i >= 0 {
 			prefix = strings.TrimSpace(strings.TrimSuffix(s[:i], ","))
 			rest := strings.TrimSpace(s[i+len(marker):])
-			for _, id := range strings.Split(rest, ",") {
+			for id := range strings.SplitSeq(rest, ",") {
 				id = strings.TrimSpace(id)
 				if id != "" {
 					groups = append(groups, id)
@@ -83,7 +83,7 @@ func ParseNetworkAttachmentFlag(value string, allowInterface bool) (result Netwo
 	if allowInterface {
 		keys = "subnet, interface"
 	}
-	for _, fragment := range strings.Split(prefix, ",") {
+	for fragment := range strings.SplitSeq(prefix, ",") {
 		fragment = strings.TrimSpace(fragment)
 		if fragment == "" {
 			continue
@@ -118,7 +118,7 @@ func ResolveNetworkAttachment(ctx context.Context, conn grpc.ClientConnInterface
 	if flag.Subnet != "" {
 		subnets := publicv1.NewSubnetsClient(conn)
 		var found *publicv1.Subnet
-		found, err = lookup.Find(flag.Subnet, "subnet", func(filter string, limit int32) ([]*publicv1.Subnet, error) {
+		found, err = lookup.FindScoped(ctx, flag.Subnet, "subnet", func(filter string, limit int32) ([]*publicv1.Subnet, error) {
 			response, err := subnets.List(ctx, publicv1.SubnetsListRequest_builder{
 				Filter: &filter,
 				Limit:  &limit,
@@ -137,7 +137,7 @@ func ResolveNetworkAttachment(ctx context.Context, conn grpc.ClientConnInterface
 		securityGroups := publicv1.NewSecurityGroupsClient(conn)
 		for _, ref := range flag.SecurityGroups {
 			var found *publicv1.SecurityGroup
-			found, err = lookup.Find(ref, "security group",
+			found, err = lookup.FindScoped(ctx, ref, "security group",
 				func(filter string, limit int32) ([]*publicv1.SecurityGroup, error) {
 					response, err := securityGroups.List(ctx, publicv1.SecurityGroupsListRequest_builder{
 						Filter: &filter,

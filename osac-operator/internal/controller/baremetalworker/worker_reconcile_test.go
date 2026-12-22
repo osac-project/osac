@@ -37,9 +37,8 @@ import (
 
 var _ = Describe("Worker ClusterOrder event filtering", func() {
 	DescribeTable("admits worker inputs and ignores unrelated updates", func(change func(*v1alpha1.ClusterOrder), want bool) {
-		old := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
-			Namespace: "workers", Labels: map[string]string{}, Annotations: map[string]string{},
-		}}
+		old := &v1alpha1.ClusterOrder{
+			Namespace: "workers", Labels: map[string]string{}, Annotations: map[string]string{}}
 		current := old.DeepCopy()
 		change(current)
 		filter := predicate.And(namespacePredicate("workers"), workerClusterOrderChangedPredicate())
@@ -59,6 +58,16 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 		Entry("Cluster UUID", func(co *v1alpha1.ClusterOrder) {
 			co.Labels[clusterOrderIDLabel] = "cluster"
 		}, true),
+		Entry("API DNS records published", func(co *v1alpha1.ClusterOrder) {
+			published := metav1.Now()
+			co.Status.APIDNSRecordsPublishedTime = &published
+		}, true),
+		Entry("network jobs", func(co *v1alpha1.ClusterOrder) {
+			co.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+				Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
+				State: v1alpha1.NetworkJobStateSucceeded,
+			}}
+		}, true),
 		Entry("tenant", func(co *v1alpha1.ClusterOrder) {
 			co.Annotations[tenantAnnotationKey] = "tenant"
 		}, true),
@@ -67,6 +76,10 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 		}, true),
 		Entry("InfraEnv UID", func(co *v1alpha1.ClusterOrder) {
 			co.Annotations[infraEnvUIDAnnotation] = "uid"
+		}, true),
+		Entry("management publication condition", func(co *v1alpha1.ClusterOrder) {
+			co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+				metav1.ConditionTrue, "published", "Published")
 		}, true),
 		Entry("cluster reference", func(co *v1alpha1.ClusterOrder) {
 			co.Status.ClusterReference = &v1alpha1.ClusterOrderClusterReferenceType{Namespace: "workload", HostedClusterName: "cluster"}
@@ -100,7 +113,7 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 	)
 
 	DescribeTable("preserves lifecycle events within the configured namespace", func(namespace string, want bool) {
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Namespace: namespace}}
+		co := &v1alpha1.ClusterOrder{Namespace: namespace}
 		filter := predicate.And(namespacePredicate("workers"), workerClusterOrderChangedPredicate())
 		Expect(filter.Create(event.CreateEvent{Object: co})).To(Equal(want))
 		Expect(filter.Delete(event.DeleteEvent{Object: co})).To(Equal(want))
@@ -157,7 +170,7 @@ var _ = It("returns after persisting the finalizer before observing resources", 
 
 var _ = It("returns after persisting identity repair before resolving prerequisites", func() {
 	r, fc, co := workerReadHarness()
-	co.Status.Workers[0].BareMetalInstance.ID = ""
+	co.Status.Workers[0].Instance.ID = ""
 	co.Status.Workers[0].Phase = workerPhaseProvisioning
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	fc.listed = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "created-id")}
@@ -165,7 +178,7 @@ var _ = It("returns after persisting identity repair before resolving prerequisi
 	Expect(err).NotTo(HaveOccurred(), "repair entered missing pull-secret gate: result=%+v err=%v", res, err)
 	Expect(res.IsZero()).To(BeFalse(), "repair entered missing pull-secret gate: result=%+v err=%v", res, err)
 	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal("created-id"), "repair not persisted before returning")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal("created-id"), "repair not persisted before returning")
 	Expect(fc.names).To(BeEmpty(), "repair not persisted before returning")
 })
 
@@ -182,7 +195,7 @@ var _ = Describe("Worker observation read budget", func() {
 			a := agentPhaseFixture("", false)
 			a.SetNamespace(co.Namespace)
 			a.SetLabels(map[string]string{infraEnvAgentLabel: co.Name + infraEnvNameSuffix})
-			_ = unstructured.SetNestedSlice(a.Object, []interface{}{map[string]interface{}{"macAddress": "aa"}}, "status", "inventory", "interfaces")
+			_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
 			Expect(r.Create(context.Background(), a)).To(Succeed())
 			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
 			Expect(err).NotTo(HaveOccurred())
@@ -225,7 +238,7 @@ var _ = It("BMI recovery rejects ambiguous names", func() {
 		Fail("adopted ambiguous name")
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(""), "persisted ambiguous identity")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(""), "persisted ambiguous identity")
 })
 var _ = Describe("Early Agent observation rejects concurrent worker state changes", func() {
 	for _, mutation := range []string{"appended", "failed", "history"} {
@@ -458,7 +471,7 @@ var _ = It("binds an Agent while another worker waits for its retry", func() {
 	agent := agentPhaseFixture("binding-bmi", true)
 	agent.SetNamespace(co.Namespace)
 	agent.SetLabels(map[string]string{workerNameLabel: "binding-bmi", clusterOrderLabel: co.Name})
-	Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{"macAddress": "aa:bb:cc:dd:ee:01"}}, "status", "inventory", "interfaces")).To(Succeed())
+	Expect(unstructured.SetNestedSlice(agent.Object, []any{map[string]any{"macAddress": "aa:bb:cc:dd:ee:01"}}, "status", "inventory", "interfaces")).To(Succeed())
 	Expect(r.Create(ctx, agent)).To(Succeed())
 	// The first invocation projects the labeled Agent to Ready while the other
 	// worker still waits for its retry; the second performs its pending cleanup.
@@ -474,7 +487,7 @@ var _ = It("binds an Agent while another worker waits for its retry", func() {
 	if got := workerByName(co.Status.Workers, "binding-bmi"); got == nil || got.Phase != workerPhaseReady {
 		Fail(fmt.Sprintf("binding did not converge past the pending retry: %+v", co.Status.Workers))
 	}
-	if got := workerByName(co.Status.Workers, "failed-bmi"); got == nil || got.Phase != workerPhaseFailed || got.BareMetalInstance.ID != "failed-id" {
+	if got := workerByName(co.Status.Workers, "failed-bmi"); got == nil || got.Phase != workerPhaseFailed || got.Instance.ID != "failed-id" {
 		Fail(fmt.Sprintf("pending retry lost its recorded incarnation: %+v", co.Status.Workers))
 	}
 	Expect(fc.deletes).To(Equal([]string{"failed-id"}), "pending cleanup deletes=%v, want the failed incarnation only", fc.deletes)
@@ -515,9 +528,10 @@ var _ = It("makes independent progress across mixed worker states", func() {
 		agent := agentPhaseFixture(name, true)
 		agent.SetName(name + "-agent")
 		agent.SetNamespace(co.Namespace)
+		agent.SetUID(types.UID(name + "-agent-uid"))
 		agent.SetLabels(map[string]string{workerNameLabel: name, clusterOrderLabel: co.Name})
 		mac := "aa:bb:cc:dd:ee:0" + string(rune('2'+i))
-		Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{"macAddress": mac}}, "status", "inventory", "interfaces")).To(Succeed())
+		Expect(unstructured.SetNestedSlice(agent.Object, []any{map[string]any{"macAddress": mac}}, "status", "inventory", "interfaces")).To(Succeed())
 		Expect(r.Create(ctx, agent)).To(Succeed())
 	}
 	for range 4 {
@@ -538,7 +552,7 @@ var _ = It("makes independent progress across mixed worker states", func() {
 	delayed := workerByName(co.Status.Workers, "pending-bmi")
 	Expect(delayed).NotTo(BeNil(), "delayed worker lost its recorded incarnation: %+v", delayed)
 	Expect(delayed.Phase).To(Equal(workerPhaseFailed), "delayed worker lost its recorded incarnation: %+v", delayed)
-	Expect(delayed.BareMetalInstance.ID).To(Equal("pending-id"), "delayed worker lost its recorded incarnation: %+v", delayed)
+	Expect(delayed.Instance.ID).To(Equal("pending-id"), "delayed worker lost its recorded incarnation: %+v", delayed)
 	Expect(fc.deletes).ToNot(BeEmpty(), "pending cleanup was starved by unrelated progress")
 	if deadline := r.workerRecheckDeadline(co.Status.Workers, time.Now()); deadline.RequeueAfter <= 0 {
 		Fail(fmt.Sprintf("no bounded recheck for the delayed worker: %+v", deadline))
@@ -774,7 +788,7 @@ var _ = It("rejects an existing InfraEnv owned by another cluster", func() {
 			return infra
 		},
 		"other ClusterOrder": func(r *Reconciler, co *v1alpha1.ClusterOrder) *unstructured.Unstructured {
-			foreign := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}}
+			foreign := &v1alpha1.ClusterOrder{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}
 			return namedWorkerInfraEnvFixture(r, foreign, co.Name+infraEnvNameSuffix, "foreign-uid", "http://ignition.test")
 		},
 	} {
@@ -803,7 +817,7 @@ var _ = It("rejects an existing InfraEnv owned by another cluster", func() {
 // validates namespace, controller kind, name and (when recorded) the ClusterOrder
 // incarnation UID, so only this order's own object is consumed as evidence.
 var _ = It("rejects foreign InfraEnv owner references", func() {
-	order := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "ns", UID: "order-uid"}}
+	order := &v1alpha1.ClusterOrder{Name: "order", Namespace: "ns", UID: "order-uid"}
 	controller := true
 	infraEnv := func(kind, name string, uid types.UID, namespace string) *unstructured.Unstructured {
 		infra := assistedservice.NewInfraEnvObject()
@@ -1029,7 +1043,7 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 		Expect(res).To(Equal(workerBoundaryRequeue()))
 		Expect(r.Get(ctx, request.NamespacedName, co)).To(Succeed())
 		Expect(co.Status.Workers).To(HaveLen(1))
-		Expect(co.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved))
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved))
 		Expect(apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)).To(BeTrue())
 
 		_, err = r.Reconcile(ctx, request)
@@ -1054,7 +1068,7 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 var _ = It("does not create a BMI from a foreign InfraEnv", func() {
 	ctx := context.Background()
 	r, fc, co := workerCreationHarness()
-	foreign := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}}
+	foreign := &v1alpha1.ClusterOrder{Name: "other-order", Namespace: co.Namespace, UID: "other-uid"}
 	createWorkerInfraEnv(r, namedWorkerInfraEnvFixture(r, foreign, co.Name+infraEnvNameSuffix, "foreign-uid", "http://ignition.test"))
 	ignition := &ignitionFetcherStub{body: []byte(`{}`)}
 	r.ignition = ignition

@@ -37,6 +37,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/netutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/templateutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/exit"
@@ -282,11 +283,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	if c.args.catalogItem != "" {
 		// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
-		catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
+		catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "compute instance catalog item",
 			func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
 				response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
+					Filter: new(filter),
+					Limit:  new(limit),
 				}.Build())
 				if err != nil {
 					return nil, fmt.Errorf("failed to list catalog items: %w", err)
@@ -296,7 +297,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		specResult, specErr := c.buildSpecFromCatalogItem(catalogItem.GetId())
+		specResult, specErr := c.buildSpecFromCatalogItem(
+			catalogItem.GetId(), catalogItem.GetMetadata().GetTenant(),
+		)
 		if specErr != nil {
 			return specErr
 		}
@@ -352,7 +355,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Build the spec:
-	spec, err := c.buildSpec(template.GetId(), templateParameterValues)
+	spec, err := c.buildSpec(template.GetId(), template.GetMetadata().GetTenant(), templateParameterValues)
 	if err != nil {
 		return err
 	}
@@ -401,56 +404,37 @@ func (c *runnerContext) sshKeyReference() (*publicv1.SecretReference, error) {
 	return ref, nil
 }
 
-// findTemplate finds a compute instance template by identifier or name. It tries to find by identifier or name using a
-// server-side filter. If there is exactly one match it returns it. If there are multiple matches it displays them to
-// the user and returns an error. If there are no matches it displays available templates and returns an error.
-func (c *runnerContext) findTemplate(ctx context.Context) (result *publicv1.ComputeInstanceTemplate, err error) {
-	// Try to find the template by identifier or name using a filter:
-	filter := fmt.Sprintf(
-		"this.id == %[1]q || this.metadata.name == %[1]q",
+// findTemplate finds a compute instance template by identifier or name. It
+// shares the selected-tenant-or-shared lookup, conflict, and suggestion
+// behavior with the cluster template path.
+func (c *runnerContext) findTemplate(ctx context.Context) (*publicv1.ComputeInstanceTemplate, error) {
+	return templateutil.FindScopedOrShared(
+		ctx,
 		c.args.template,
+		func(filter string, limit int32) ([]*publicv1.ComputeInstanceTemplate, int32, error) {
+			response, err := c.templatesClient.List(ctx, publicv1.ComputeInstanceTemplatesListRequest_builder{
+				Filter: new(filter),
+				Limit:  new(limit),
+			}.Build())
+			if err != nil {
+				return nil, 0, err
+			}
+			return response.GetItems(), response.GetTotal(), nil
+		},
+		func(ctx context.Context, matches []*publicv1.ComputeInstanceTemplate, total int32) {
+			c.console.Render(ctx, "template_conflict.txt", map[string]any{
+				"Matches": matches,
+				"Ref":     c.args.template,
+				"Total":   total,
+			})
+		},
+		func(ctx context.Context, examples []*publicv1.ComputeInstanceTemplate) {
+			c.console.Render(ctx, "template_not_found.txt", map[string]any{
+				"Examples": examples,
+				"Ref":      c.args.template,
+			})
+		},
 	)
-	response, err := c.templatesClient.List(ctx, publicv1.ComputeInstanceTemplatesListRequest_builder{
-		Filter: proto.String(filter),
-		Limit:  proto.Int32(10),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list templates: %w", err)
-	}
-	total := response.GetTotal()
-	matches := response.GetItems()
-
-	// If there is exactly one match, use it:
-	if len(matches) == 1 {
-		result = matches[0]
-		return
-	}
-
-	// If there are multiple matches, display them and advise to use the identifier:
-	if len(matches) > 1 {
-		c.console.Render(ctx, "template_conflict.txt", map[string]any{
-			"Matches": matches,
-			"Ref":     c.args.template,
-			"Total":   total,
-		})
-		err = exit.Error(1)
-		return
-	}
-
-	// If we are here then no matches were found, we will show to the user some of the available templates:
-	response, err = c.templatesClient.List(ctx, publicv1.ComputeInstanceTemplatesListRequest_builder{
-		Limit: proto.Int32(10),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list templates: %w", err)
-	}
-	examples := response.GetItems()
-	c.console.Render(ctx, "template_not_found.txt", map[string]any{
-		"Examples": examples,
-		"Ref":      c.args.template,
-	})
-	err = exit.Error(1)
-	return
 }
 
 // parseTemplateParameters parses the '--template-parameter' and '--template-parameter-file' flags into a map of
@@ -769,10 +753,10 @@ func (c *runnerContext) convertTextToTemplateParameterValue(ctx context.Context,
 }
 
 // buildSpec constructs the ComputeInstanceSpec from template info and CLI flags.
-func (c *runnerContext) buildSpec(templateID string,
+func (c *runnerContext) buildSpec(templateID, templateTenant string,
 	templateParams map[string]*anypb.Any) (*publicv1.ComputeInstanceSpec, error) {
 	spec := publicv1.ComputeInstanceSpec_builder{
-		Template:           &publicv1.ComputeInstanceTemplateReference{Id: templateID},
+		Template:           &publicv1.ComputeInstanceTemplateReference{Id: templateID, Tenant: templateTenant},
 		TemplateParameters: templateParams,
 	}
 	if c.args.diskImage != "" {
@@ -808,7 +792,7 @@ func (c *runnerContext) buildSpec(templateID string,
 		spec.RunStrategy = &rs
 	}
 	if c.args.userData != "" {
-		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: proto.String(c.args.userData)}.Build()
+		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: new(c.args.userData)}.Build()
 	}
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
@@ -830,7 +814,7 @@ func (c *runnerContext) buildBootDisk() (*publicv1.ComputeInstanceDisk, error) {
 		return nil, fmt.Errorf("--boot-disk-size must be greater than zero")
 	}
 	if c.args.bootDiskSizeGiB > 0 {
-		builder.SizeGib = proto.Int32(c.args.bootDiskSizeGiB)
+		builder.SizeGib = new(c.args.bootDiskSizeGiB)
 	}
 	if c.args.bootDiskStorageTier != "" {
 		builder.StorageTier = publicv1.StorageTierReference_builder{
@@ -872,9 +856,11 @@ func (c *runnerContext) applyNetworkingFlags(spec *publicv1.ComputeInstanceSpec_
 }
 
 // buildSpecFromCatalogItem builds the spec for catalog-item-based creation.
-func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID string) (*publicv1.ComputeInstanceSpec, error) {
+func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID, catalogItemTenant string) (*publicv1.ComputeInstanceSpec, error) {
 	spec := publicv1.ComputeInstanceSpec_builder{
-		CatalogItem: &publicv1.ComputeInstanceCatalogItemReference{Id: catalogItemID},
+		CatalogItem: &publicv1.ComputeInstanceCatalogItemReference{
+			Id: catalogItemID, Tenant: catalogItemTenant,
+		},
 	}
 	if c.args.diskImage != "" {
 		spec.DiskImage = &publicv1.DiskImageReference{Name: c.args.diskImage}
@@ -909,7 +895,7 @@ func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID string) (*publicv
 		spec.RunStrategy = &rs
 	}
 	if c.args.userData != "" {
-		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: proto.String(c.args.userData)}.Build()
+		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: new(c.args.userData)}.Build()
 	}
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
@@ -944,7 +930,7 @@ func parseAdditionalDisks(diskArgs []string) (*publicv1.ComputeInstanceDiskList,
 		var hasSize bool
 		var storageTier string
 
-		for _, fragment := range strings.Split(arg, ",") {
+		for fragment := range strings.SplitSeq(arg, ",") {
 			fragment = strings.TrimSpace(fragment)
 			if fragment == "" {
 				continue
@@ -968,7 +954,7 @@ func parseAdditionalDisks(diskArgs []string) (*publicv1.ComputeInstanceDiskList,
 				if err != nil {
 					return nil, fmt.Errorf("invalid size value %q: expected an integer number of GiB", value)
 				}
-				disk.SizeGib = proto.Int32(int32(sizeGiB))
+				disk.SizeGib = new(int32(sizeGiB))
 				hasSize = true
 			case "storage-tier":
 				disk.StorageTier = publicv1.StorageTierReference_builder{
@@ -1126,8 +1112,9 @@ const userDataSecretFlagHelp = `
 _NAME_ - Name of a Secret resource containing user data for the compute
 instance. For Linux DiskImages, content is cloud-init or ignition configuration.
 For Windows DiskImages, the content is treated as an Unattend.xml answer file
-and must be well-formed XML. The Secret must have type {{ bt }}user-data{{ bt }},
-including for Windows, and must exist in the same tenant. See also
+and must be well-formed XML. The Secret must have type {{ bt }}windows-user-data{{ bt }}
+for Windows or {{ bt }}user-data{{ bt }} for Linux or unspecified OS families, and
+must exist in the same tenant and project as the instance. See also
 {{ bt }}osac create secret{{ bt }}. Mutually exclusive with
 {{ bt }}--user-data{{ bt }}.
 `

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { AUTH_FILE } from './src/auth-file';
+import '../../libs/test-utils/src/general/suppress_sensitive_snapshots';
 import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
@@ -199,6 +200,8 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceTestMatch,
       fullyParallel: false,
+      // In delete mode, catalog items must be removed before their disk images.
+      workers: flowMode === 'delete' ? 1 : undefined,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: flowMode === 'delete' ? ['vm-flow'] : ['vmaas-full-flow-pre-resource-base'],
       teardown:
@@ -238,6 +241,27 @@ export default defineConfig({
       dependencies: ['vm-flow'],
     },
     {
+      // Delete-during-provisioning test, selected by the
+      // full_vm_delete_provisioning flow tag. The spec creates and deletes its
+      // own VM, so it only needs the tenant and catalog resources.
+      name: 'vm-flow-delete-provisioning',
+      testDir: vmaasDir,
+      testMatch: /delete-provisioning\.vm\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      dependencies: ['vmaas-full-flow-pre-resource'],
+      teardown: 'vm-flow-delete-provisioning-teardown',
+    },
+    {
+      // Removes a VM the delete-during-provisioning flow leaves behind when it
+      // fails or times out. Idempotent: a green run leaves nothing to delete,
+      // and the shared resource teardown never removes compute instances.
+      name: 'vm-flow-delete-provisioning-teardown',
+      testDir: vmaasDir,
+      testMatch: /delete-provisioning-teardown\.vm\.spec\.ts/,
+      fullyParallel: false,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+    },
+    {
       name: 'vmaas_full_happy_basic',
       testDir: vmaasDir,
       testMatch: /delete\.vm\.spec\.ts/,
@@ -248,7 +272,7 @@ export default defineConfig({
     {
       name: 'vmaas-resize',
       testDir: vmaasDir,
-      testMatch: /resize\/resize\.vm\.spec\.ts/,
+      testMatch: /resize\/resize\.(?:vm|gpu)\.spec\.ts/,
       fullyParallel: false,
       workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
@@ -274,6 +298,9 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceDeleteTestMatch,
       fullyParallel: false,
+      // Playwright schedules separate files concurrently unless workers is set.
+      // Delete the catalog item first so it no longer references the disk image.
+      workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
     {

@@ -42,7 +42,7 @@ import (
 
 // Exercise the actual Root command graph and native gRPC transport. Only the
 // OS-console/config pre-run is overridden for stdout capture: these are NOT
-// login, saved-setting resolution, JWT, OPA or server-authorization tests.
+// login, saved-setting resolution, JWT or server-authorization tests.
 func executeRootWithRPC(private bool, invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
 	server := itesting.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		defer GinkgoRecover()

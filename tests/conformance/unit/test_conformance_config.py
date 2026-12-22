@@ -24,7 +24,6 @@ def _write(path: Path, data: dict[str, object]) -> Path:
 
 def _valid_data() -> dict[str, object]:
     return {
-        "osacRelease": "1.4.0",
         "profiles": ["vm", "netris"],
         "target": {
             "namespace": "osac-devel",
@@ -38,7 +37,6 @@ def _valid_data() -> dict[str, object]:
 def test_loads_common_keys(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path / "conformance.yaml", _valid_data()))
 
-    assert cfg.osac_release == "1.4.0"
     assert cfg.profiles == ("vm", "netris")
     assert cfg.target_namespace == "osac-devel"
     assert cfg.target_api_url == "https://fulfillment.example.test"
@@ -125,7 +123,6 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
         )
     )
     config = Config(
-        osac_release="1.4.0",
         path=tmp_path / "conformance.yaml",
         profiles=("generic",),
         target_namespace="osac",
@@ -173,3 +170,12 @@ def test_target_api_url_must_parse(tmp_path: Path, url: str) -> None:
         load_config(_write(tmp_path / "conformance.yaml", data))
 
     assert "target.apiURL must be an absolute URL with a host" in "\n".join(exc.value.checks)
+
+
+def test_a_declared_release_is_ignored(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["osacRelease"] = "9.9.9"
+
+    cfg = load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert not hasattr(cfg, "osac_release")

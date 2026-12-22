@@ -122,6 +122,20 @@ var _ = Describe("Service flags", func() {
 			Expect(flags.VMaaS).To(BeFalse())
 			Expect(flags.BMaaS).To(BeFalse())
 			Expect(flags.MaaS).To(BeFalse())
+			Expect(flags.Quota).To(BeFalse())
+		})
+
+		It("enables quota independently of the service tiers", func() {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			flags := RegisterFlags(fs)
+
+			Expect(fs.Parse([]string{
+				"--enable-caas=false", "--enable-vmaas=true", "--enable-bmaas=false",
+				"--enable-maas=false", "--enable-quota",
+			})).To(Succeed())
+			Expect(flags.Quota).To(BeTrue())
+			Expect(flags.VMaaS).To(BeTrue())
+			Expect(flags.EnabledServices()).To(Equal([]string{"vmaas"}))
 		})
 
 		It("allows all flags to be set", func() {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -59,14 +60,11 @@ type infraEnvEvidence struct {
 	err    error
 }
 
-// observeInfraEnvEvidence observes the cluster InfraEnv once per invocation and
-// records its UID so stale waiting workers are classified before a replacement
-// UID is acknowledged. It never resolves creation inputs: discovery ignition and
-// the disk image belong to the stage that needs them. A durable write made here
-// (creating the object, replacing stale Ready evidence, or persisting a
-// stale-worker classification) reports mutated=true and ends the invocation; a
-// missing creation prerequisite returns a wait, while an unknown lookup or
-// foreign object is held in evidence.err. Neither gates existing-worker work.
+// observeInfraEnvEvidence checks the ClusterOrder's InfraEnv. It creates a
+// missing InfraEnv when the pull secret and any configured SSH public key are
+// available. If the InfraEnv was replaced, it marks workers in WaitingForAgent
+// as Failed because their boot configuration came from the old InfraEnv. It
+// records the InfraEnv UID in the ClusterOrder annotation osac.openshift.io/infraenv-uid.
 func (r *Reconciler) observeInfraEnvEvidence(
 	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
 ) (infraEnvEvidence, ctrl.Result, bool, error) {
@@ -306,7 +304,7 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, co *v1alpha1.ClusterO
 
 	pullSecret := co.Spec.PullSecret
 	if pullSecret == "" && co.Spec.TemplateParameters != "" {
-		var params map[string]interface{}
+		var params map[string]any
 		if err := json.Unmarshal([]byte(co.Spec.TemplateParameters), &params); err == nil {
 			if ps, ok := params["pull_secret"].(string); ok {
 				pullSecret = ps
@@ -318,11 +316,9 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, co *v1alpha1.ClusterO
 	}
 
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      secretName,
-			Namespace: co.Namespace,
-		},
-		Type: corev1.SecretTypeDockerConfigJson,
+		Name:      secretName,
+		Namespace: co.Namespace,
+		Type:      corev1.SecretTypeDockerConfigJson,
 		Data: map[string][]byte{
 			corev1.DockerConfigJsonKey: []byte(pullSecret),
 		},
@@ -361,7 +357,7 @@ func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 	if err != nil {
 		return "", err
 	}
-	key := string(response.GetObject().GetData()["public_key"])
+	key := strings.TrimSpace(string(response.GetObject().GetData()["public_key"]))
 	if key == "" {
 		return "", fmt.Errorf("SSH key Secret %q: %w", id, errSSHKeyDataMissing)
 	}
@@ -378,8 +374,8 @@ func (r *Reconciler) buildInfraEnv(co *v1alpha1.ClusterOrder, name, sshAuthorize
 	// The pull-secret Secret is ensured by ensurePullSecret before InfraEnv creation.
 	// Leave clusterRef unset so Agents register unbound and CAP-Agent can
 	// claim them after OSAC matches their MACs.
-	spec := map[string]interface{}{
-		"pullSecretRef": map[string]interface{}{"name": co.Name + pullSecretNameSuffix},
+	spec := map[string]any{
+		"pullSecretRef": map[string]any{jsonNameField: co.Name + pullSecretNameSuffix},
 	}
 	if sshAuthorizedKey != "" {
 		spec["sshAuthorizedKey"] = sshAuthorizedKey

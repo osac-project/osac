@@ -253,7 +253,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 		var stream runtime.ServerTransportStream
 		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates"))
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -273,7 +273,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 		var stream runtime.ServerTransportStream
 		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{id}"))
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -293,7 +293,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 		var stream runtime.ServerTransportStream
 		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates"))
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -313,7 +313,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 		var stream runtime.ServerTransportStream
 		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{object.id}"))
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{object.id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -333,7 +333,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 		var stream runtime.ServerTransportStream
 		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{id}"))
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -345,7 +345,7 @@ func RegisterBareMetalInstanceTemplatesHandlerServer(ctx context.Context, mux *r
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstanceTemplates_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstanceTemplates_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstanceTemplates_Delete_0{resp.(*BareMetalInstanceTemplatesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 
 	return nil
@@ -391,7 +391,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates"))
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/List", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -408,7 +408,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{id}"))
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Get", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -425,7 +425,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates"))
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Create", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -442,7 +442,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{object.id}"))
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Update", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{object.id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -459,7 +459,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
-		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/baremetal_instance_templates/{id}"))
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/osac.public.v1.BareMetalInstanceTemplates/Delete", runtime.WithHTTPPathPattern("/api/fulfillment/v1/bare_metal_instance_templates/{id}"))
 		if err != nil {
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
@@ -470,7 +470,7 @@ func RegisterBareMetalInstanceTemplatesHandlerClient(ctx context.Context, mux *r
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstanceTemplates_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstanceTemplates_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstanceTemplates_Delete_0{resp.(*BareMetalInstanceTemplatesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	return nil
 }
@@ -499,12 +499,20 @@ func (m response_BareMetalInstanceTemplates_Update_0) XXX_ResponseBody() interfa
 	return m.Object
 }
 
+type response_BareMetalInstanceTemplates_Delete_0 struct {
+	*BareMetalInstanceTemplatesDeleteResponse
+}
+
+func (m response_BareMetalInstanceTemplates_Delete_0) XXX_ResponseBody() interface{} {
+	return m.Object
+}
+
 var (
-	pattern_BareMetalInstanceTemplates_List_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "baremetal_instance_templates"}, ""))
-	pattern_BareMetalInstanceTemplates_Get_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instance_templates", "id"}, ""))
-	pattern_BareMetalInstanceTemplates_Create_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "baremetal_instance_templates"}, ""))
-	pattern_BareMetalInstanceTemplates_Update_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instance_templates", "object.id"}, ""))
-	pattern_BareMetalInstanceTemplates_Delete_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "baremetal_instance_templates", "id"}, ""))
+	pattern_BareMetalInstanceTemplates_List_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "bare_metal_instance_templates"}, ""))
+	pattern_BareMetalInstanceTemplates_Get_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instance_templates", "id"}, ""))
+	pattern_BareMetalInstanceTemplates_Create_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "fulfillment", "v1", "bare_metal_instance_templates"}, ""))
+	pattern_BareMetalInstanceTemplates_Update_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instance_templates", "object.id"}, ""))
+	pattern_BareMetalInstanceTemplates_Delete_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "fulfillment", "v1", "bare_metal_instance_templates", "id"}, ""))
 )
 
 var (

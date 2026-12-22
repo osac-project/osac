@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
@@ -37,11 +38,14 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"k8s.io/klog/v2"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -151,11 +155,25 @@ func Cmd() *cobra.Command {
 		grpcAuthnTrustedTokenIssuersFlagHelp,
 	)
 	flags.StringVar(
+		&runner.args.bootstrapAdminIssuer,
+		"bootstrap-admin-issuer",
+		"",
+		"Trusted Keycloak issuer for User RoleBindings and cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, User RoleBinding authorization requires an explicit selection.",
+	)
+	flags.StringVar(
 		&runner.args.aapSecretReaderIssuer,
 		"aap-secret-reader-issuer",
 		"",
 		"Trusted OIDC issuer for the AAP Secret reader grant. Defaults to the sole trusted issuer. "+
 			"With multiple trusted issuers, the grant requires an explicit selection.",
+	)
+	flags.StringVar(
+		&runner.args.controllerOAuthIssuer,
+		"controller-oauth-issuer",
+		"",
+		"Trusted OIDC issuer for the osac-controller OAuth client. Defaults to the sole trusted issuer; "+
+			"with multiple trusted issuers, set it explicitly. With no external trusted issuer, the grant is disabled.",
 	)
 	flags.StringVar(
 		&runner.args.tenancyLogic,
@@ -220,10 +238,17 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	billing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
 	runner.args.services = services.RegisterFlags(flags)
 	return command
+}
+
+// flagValue returns the value of the named flag, or the empty string when the flag is not set.
+func (c *runnerContext) flagValue(name string) string {
+	value, _ := c.flags.GetString(name)
+	return value
 }
 
 // runnerContext contains the data and logic needed to run the `start grpc-server` command.
@@ -237,6 +262,8 @@ type runnerContext struct {
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
 		aapSecretReaderIssuer    string
+		controllerOAuthIssuer    string
+		bootstrapAdminIssuer     string
 		tenancyLogic             string
 		tokenSignerCrt           string
 		tokenSignerKey           string
@@ -264,6 +291,16 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to resolve AAP Secret reader issuer: %w", err)
 	}
+	controllerOAuthIssuer, err := auth.ResolveControllerOAuthIssuer(
+		c.args.trustedTokenIssuers, c.args.controllerOAuthIssuer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to resolve controller OAuth issuer: %w", err)
+	}
+	bootstrapAdminIssuer, err := auth.ResolveBootstrapAdminIssuer(c.args.trustedTokenIssuers, c.args.bootstrapAdminIssuer)
+	if err != nil {
+		return fmt.Errorf("invalid --bootstrap-admin-issuer configuration: %w", err)
+	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
@@ -272,6 +309,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
 		ExcludedIPv4CIDRs:   excludedIPv4CIDRs,
 		BareMetalEnabled:    c.args.services.BMaaS,
+		QuotaEnabled:        c.args.services.Quota,
 	}
 
 	// Publish the installation's networking settings before building any server. The quota
@@ -285,8 +323,13 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Get the dependencies from the context:
 	c.logger = logging.LoggerFromContext(ctx)
+	if bootstrapAdminIssuer == "" {
+		c.logger.WarnContext(ctx, "User RoleBinding authorization and cloud provider admin bootstrap are disabled because no trusted issuer was selected",
+			slog.String("issuer_flag", "--bootstrap-admin-issuer"))
+	}
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Configure the Kubernetes libraries to use the logger:
@@ -501,15 +544,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to create JWT validator: %w", err)
 	}
-	c.logger.InfoContext(ctx, "Creating authentication interceptor")
-	authnInterceptor, err := auth.NewGrpcAuthnInterceptor().
-		SetLogger(c.logger).
-		SetJwtValidator(jwtValidator).
-		AddAnonymousMethodRegex(anonymousMethodsRegex).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create authentication interceptor: %w", err)
-	}
 
 	// Create the tenancy logic (needed by both authz interceptor and DAO):
 	c.logger.InfoContext(
@@ -525,27 +559,57 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create default tenancy logic: %w", err)
 	}
 
+	// Prepare the transactions manager:
+	c.logger.InfoContext(ctx, "Creating transactions manager")
+	txManager, err := database.NewTxManager().
+		SetLogger(c.logger).
+		SetPool(dbPool).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create transactions manager: %w", err)
+	}
+
+	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+	if err != nil {
+		return fmt.Errorf("failed to create permission catalog: %w", err)
+	}
+
 	// Create the authorization evaluator:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
+		SetUserRoleBindings(bootstrapAdminIssuer, database.LoadUserRoleBindings).
+		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create authorization evaluator: %w", err)
 	}
 
+	// Prepare the authentication interceptor with the shared subject resolver:
+	c.logger.InfoContext(ctx, "Creating authentication interceptor")
+	authnInterceptor, err := auth.NewGrpcAuthnInterceptor().
+		SetLogger(c.logger).
+		SetJwtValidator(jwtValidator).
+		SetSubjectResolver(evaluator).
+		SetStreamTxManager(txManager).
+		AddAnonymousMethodRegex(anonymousMethodsRegex).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create authentication interceptor: %w", err)
+	}
+
 	// Prepare the authorization interceptor:
-	c.logger.InfoContext(ctx, "Creating Rego authorization interceptor")
+	c.logger.InfoContext(ctx, "Creating authorization interceptor")
 	authzInterceptor, err := auth.NewGrpcAuthzInterceptor().
 		SetLogger(c.logger).
-		AddAnonymousMethodRegex(anonymousMethodsRegex).
 		SetMetadataFetcher(metadataFetcher).
 		SetProjectMembershipMetadataFetcher(pmMetadataFetcher).
 		SetEvaluator(evaluator).
+		SetStreamTxManager(txManager).
 		Build()
 	if err != nil {
-		return fmt.Errorf("failed to create Rego authorization interceptor: %w", err)
+		return fmt.Errorf("failed to create authorization interceptor: %w", err)
 	}
 
 	// Create the private attribution logic:
@@ -569,11 +633,20 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create private users server: %w", err)
 	}
 
+	privateRoleBindingsServer, err := newPrivateRoleBindingsServer(ResourceServerDeps{
+		Logger: c.logger, PrivateAttributionLogic: privateAttributionLogic,
+		TenancyLogic: tenancyLogic, MetricsRegisterer: metricsRegisterer,
+	}, permissionCatalog)
+	if err != nil {
+		return err
+	}
+
 	// Create the user provisioner:
 	c.logger.InfoContext(ctx, "Creating user provisioner for JIT provisioning")
 	userProvisioner, err := provisioners.NewUserProvisioner().
 		SetLogger(c.logger).
 		SetUsersServer(privateUsersServer).
+		SetBootstrapAdmin(bootstrapAdminIssuer, privateRoleBindingsServer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create user provisioner: %w", err)
@@ -583,6 +656,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	jitProvisioningInterceptor, err := auth.NewGrpcJitProvisioningInterceptor().
 		SetLogger(c.logger).
 		SetProvisioner(userProvisioner).
+		SetBootstrapAdminIssuer(bootstrapAdminIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create JIT provisioning interceptor: %w", err)
@@ -590,7 +664,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Resolve the billing provider once; this makes no provider call. It is resolved before the
 	// interceptor chain so that billing availability can be reported ahead of request validation:
-	billingProvider := newBillingProvider(os.Getenv, os.ReadFile, c.logger)
+	billingProvider := newBillingProvider(c.flagValue, os.ReadFile, c.logger)
 
 	// Prepare the reference validation interceptor:
 	c.logger.InfoContext(ctx, "Creating reference validation interceptor")
@@ -619,16 +693,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		billingProvider,
 		billingAssignmentMethods()...,
 	)
-
-	// Prepare the transactions manager:
-	c.logger.InfoContext(ctx, "Creating transactions manager")
-	txManager, err := database.NewTxManager().
-		SetLogger(c.logger).
-		SetPool(dbPool).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create transactions manager: %w", err)
-	}
 
 	// Prepare the panic interceptor:
 	c.logger.InfoContext(ctx, "Creating panic interceptor")
@@ -693,6 +757,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			validationInterceptor.UnaryServer,
 			txInterceptor.UnaryServer,
 			authnInterceptor.UnaryServer,
+			jitProvisioningInterceptor.BootstrapUnaryServer,
 			authzInterceptor.UnaryServer,
 			jitProvisioningInterceptor.UnaryServer,
 			billingAvailabilityInterceptor,
@@ -759,6 +824,38 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err := registerBillingResourceServers(ctx, grpcServer, c.logger, billingProvider); err != nil {
 		return err
 	}
+	// Create the catalog pricing inputs servers:
+	c.logger.InfoContext(ctx, "Creating catalog pricing inputs servers")
+	privateCatalogPricingInputsServer, err := servers.NewPrivateCatalogPricingInputsServer().
+		SetLogger(c.logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private catalog pricing inputs server: %w", err)
+	}
+	// filterable-resource-exempt: derived aggregation over two existing catalog-item DAOs; the List RPC does have a
+	// CEL filter field, but it's evaluated in-memory against the aggregated rows (see
+	// filterCatalogPricingInputs in private_catalog_pricing_inputs_server.go), not through a DAO-backed
+	// GenericServer.List(), so it doesn't fit RegisterResourceServers's shared code path.
+	privatev1.RegisterCatalogPricingInputsServer(grpcServer, privateCatalogPricingInputsServer)
+
+	// Create the provider rate card items servers
+	c.logger.InfoContext(ctx, "Creating provider rate card items servers")
+	privateProviderRateCardItemsServer, err := servers.NewPrivateProviderRateCardItemsServer().
+		SetLogger(c.logger).
+		SetProvider(billingProvider).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private provider rate card items server: %w", err)
+	}
+	// filterable-resource-exempt: derived, provider-computed rows, not DB-backed; the List RPC does have a CEL
+	// filter field, but it's evaluated in-memory against the normalized rows (see filterProviderRateCardItems in
+	// private_provider_rate_card_items_server.go), not through a DAO-backed GenericServer.List(), so it doesn't
+	// fit RegisterResourceServers's shared code path.
+	privatev1.RegisterProviderRateCardItemsServer(grpcServer, privateProviderRateCardItemsServer)
 
 	// Create the capabilities servers:
 	c.logger.InfoContext(ctx, "Creating capabilities servers")
@@ -810,9 +907,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	tierResolver := newDAOTierResolver(storageTiersDAO, storageBackendsDAO)
 
-	// Create the worker that writes the warnings of default limit changes. Both default limits
-	// servers share it, so one serialized worker scans every change, and it stops with the
-	// process:
+	// Create the worker that writes default-limit warnings. It runs with enforcement on or off.
 	c.logger.InfoContext(ctx, "Creating quota default limit scanner")
 	quotaDefaultLimitScanner, err := servers.NewQuotaDefaultLimitScanner().
 		SetLogger(c.logger).
@@ -827,18 +922,21 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Register all filterable resources' public and private servers:
 	resourceServers, err := RegisterResourceServers(ctx, grpcServer, ResourceServerDeps{
-		Logger:                   c.logger,
-		PrivateAttributionLogic:  privateAttributionLogic,
-		PublicAttributionLogic:   publicAttributionLogic,
-		TenancyLogic:             tenancyLogic,
-		MetricsRegisterer:        metricsRegisterer,
-		HubScheme:                hubScheme,
-		SecretStore:              secretStore,
-		TierResolver:             tierResolver,
-		PrivateUsersServer:       privateUsersServer,
-		Services:                 c.args.services,
-		NetworkingSettings:       networkingSettings,
-		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,
+		Logger:                    c.logger,
+		PrivateAttributionLogic:   privateAttributionLogic,
+		PublicAttributionLogic:    publicAttributionLogic,
+		TenancyLogic:              tenancyLogic,
+		ControllerOAuthIssuer:     controllerOAuthIssuer,
+		MetricsRegisterer:         metricsRegisterer,
+		HubScheme:                 hubScheme,
+		SecretStore:               secretStore,
+		TierResolver:              tierResolver,
+		PrivateUsersServer:        privateUsersServer,
+		PrivateRoleBindingsServer: privateRoleBindingsServer,
+		PermissionCatalog:         permissionCatalog,
+		Services:                  c.args.services,
+		NetworkingSettings:        networkingSettings,
+		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
 	})
 	if err != nil {
 		return err
@@ -937,6 +1035,16 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// filterable-resource-exempt: create-only permission check API, no List RPC or CEL filter field
 	privatev1.RegisterSelfSubjectAccessReviewsServer(grpcServer, privateSelfSubjectAccessReviewsServer)
 
+	privateSelfSubjectRulesReviewsServer := &servers.PrivateSelfSubjectRulesReviewsServer{}
+	selfSubjectRulesReviewsServer, err := servers.NewSelfSubjectRulesReviewsServer(c.logger, privateSelfSubjectRulesReviewsServer)
+	if err != nil {
+		return fmt.Errorf("failed to create self subject rules reviews server: %w", err)
+	}
+	// filterable-resource-exempt: create-only permission review API, no List RPC or CEL filter field
+	publicv1.RegisterSelfSubjectRulesReviewsServer(grpcServer, selfSubjectRulesReviewsServer)
+	// filterable-resource-exempt: create-only permission review API, no List RPC or CEL filter field
+	privatev1.RegisterSelfSubjectRulesReviewsServer(grpcServer, privateSelfSubjectRulesReviewsServer)
+
 	// Create the events server:
 	c.logger.InfoContext(ctx, "Creating events server")
 	eventsServer, err := servers.NewEventsServer().
@@ -1030,10 +1138,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	return shutdown.Wait()
 }
 
-// anonymousMethodsRegex is regular expression for the methods that are considered public, including the capabilities,
-// JWKS, and health methods. These will skip authentication and authorization. gRPC reflection requires a valid JWT
-// and is authorized separately in authz.rego.
-const anonymousMethodsRegex = `^/(osac\.public\.v1\.(Capabilities/|JsonWebKeySet/)|grpc\.health\.).*$`
+var anonymousMethodsRegex = catalog.AnonymousMethodRegex()
 
 const shortHelp = `Starts the gRPC server`
 
@@ -1043,7 +1148,7 @@ Starts the gRPC server.
 
 const grpcAuthnTypeFlagHelp = `
 _TYPE_ - **Deprecated and ignored.** The service now always uses
-the built-in JWKS authentication and Rego authorization. This flag
+the built-in JWKS authentication and Role authorization. This flag
 is accepted for backward compatibility but has no effect.
  auth service.`
 
@@ -1093,6 +1198,24 @@ _URL_ - Issuer URL for JWT tokens. Used as the iss claim. Token
 consumers derive the JWKS endpoint as <issuer>/.well-known/jwks.json.
 `
 
+// storageTierNotFoundReason is the ErrorInfo reason, in the "osac" domain, of a
+// Volume create that names a storage tier that does not exist. The OSAC CSI
+// driver matches it (osac-csi-driver/pkg/driver/controller.go) to tell the PVC
+// which tier is missing.
+const storageTierNotFoundReason = "STORAGE_TIER_NOT_FOUND"
+
+// storageTierNotFound returns the NotFound error for a missing storage tier,
+// with storageTierNotFoundReason attached so that callers do not have to parse
+// the message.
+func storageTierNotFound(tierName string) error {
+	status := grpcstatus.Newf(grpccodes.NotFound, "storage tier %q not found", tierName)
+	detailed, err := status.WithDetails(&errdetails.ErrorInfo{Reason: storageTierNotFoundReason, Domain: "osac"})
+	if err != nil {
+		return status.Err()
+	}
+	return detailed.Err()
+}
+
 func newDAOTierResolver(
 	tiersDAO *dao.GenericDAO[*privatev1.StorageTier],
 	backendsDAO *dao.GenericDAO[*privatev1.StorageBackend],
@@ -1108,7 +1231,7 @@ func newDAOTierResolver(
 		}
 		items := listResp.GetItems()
 		if len(items) == 0 {
-			return nil, grpcstatus.Errorf(grpccodes.NotFound, "storage tier %q not found", tierName)
+			return nil, storageTierNotFound(tierName)
 		}
 		// Hold a shared tier lock through Volume insertion in the same request
 		// transaction. Concurrent creates can share it, while deletion must wait
@@ -1117,7 +1240,7 @@ func newDAOTierResolver(
 		if err != nil {
 			var notFound *dao.ErrNotFound
 			if errors.As(err, &notFound) {
-				return nil, grpcstatus.Errorf(grpccodes.NotFound, "storage tier %q not found", tierName)
+				return nil, storageTierNotFound(tierName)
 			}
 			return nil, fmt.Errorf("failed to lock storage tier %q: %w", tierName, err)
 		}

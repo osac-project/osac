@@ -48,7 +48,15 @@ const clusterCatalogItem = create(ClusterCatalogItemSchema, {
         case: 'locked',
         value: {
           items: {
-            worker: { size: 3, baremetalInstanceType: { id: 'bm-1', name: 'standard' } },
+            worker: {
+              size: 3,
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: 'bm-1', name: 'standard' },
+                },
+              },
+            },
           },
         },
       },

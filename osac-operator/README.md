@@ -13,10 +13,11 @@ custom resources and reconciles them to their desired state:
   Planes](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/hosted_control_planes/hosted-control-planes-overview).
 - **ComputeInstance** (`ci`) — provisions virtual machines via
   [KubeVirt](https://kubevirt.io/).
-- **Tenant** — tracks the tenant lifecycle without requiring a tenant namespace
-  on the workload cluster; leaves `status.namespace` unset rather than reporting
-  a namespace that may not exist. VMs with a subnet use the subnet namespace;
-  VMs without one fall back to the tenant name when locating a VM.
+- **Tenant** — tracks the tenant lifecycle and leaves `status.namespace` unset.
+  In remote-cluster mode with provider networking disabled, it creates the
+  Tenant-named namespace on the workload cluster and repairs or removes it only
+  if its owner UID matches the Tenant. VMs with a subnet
+  use the subnet namespace; VMs without one fall back to the tenant name.
 - **VirtualNetwork** (`vnet`) — represents a cloud virtual network / VPC with
   an IPv4 CIDR block.
 - **Subnet** (`subnet`) — represents a subnet within a VirtualNetwork.
@@ -26,7 +27,7 @@ custom resources and reconciles them to their desired state:
   **ExternalIPAttachment**, **NATGateway**, **FabricDomain** — the other
   networking resources. Networking CRs report the `Ready` condition and their
   network manager jobs in `status.jobs` (see `internal/networktask/doc.go`).
-- **Volume** (`vol`) — provisions block storage on vendor arrays via the
+- **Volume** (`vol`) — provisions block and NFS storage on vendor arrays via the
   VendorProvisioner interface (vendor CSI controllers).
 
 ## ComputeInstance provisioning status
@@ -75,9 +76,10 @@ and networking resources) integrate with Ansible Automation Platform over the RE
 API. The operator launches job/workflow templates and polls AAP for job status.
 
 Tenant storage provisioning is optional when AAP credentials or templates are not
-configured; the Tenant reconciler tracks tenant lifecycle without checking for a
-workload-cluster tenant namespace. Feedback controllers sync state to the
-fulfillment service over gRPC only (no AAP integration).
+configured. In remote-cluster mode with provider networking disabled, the Tenant
+reconciler ensures the Tenant-named workload-cluster namespace exists; it does
+not set `status.namespace`. Feedback controllers sync state to the fulfillment
+service over gRPC only (no AAP integration).
 
 - `OSAC_AAP_URL` — AAP server URL (required).
 - `OSAC_AAP_TOKEN` — AAP authentication token (required).
@@ -104,6 +106,18 @@ defaults):
 - `OSAC_CLUSTER_AAP_PROVISION_TEMPLATE` /
   `OSAC_CLUSTER_AAP_DEPROVISION_TEMPLATE` — override for ClusterOrder.
 
+**Per-ClusterOrder CSI install job** (optional):
+
+- `OSAC_CSI_INSTALL_ENABLED` — when `true`, launch one job per Ready
+  ClusterOrder that installs the OSAC CSI driver for that cluster, and report
+  its outcome in the ClusterOrder's `CSIDriverReady` condition (default:
+  `false`). The Helm value `csiInstall.enabled` sets it. Upgrade the
+  ClusterOrder CRD (operator-crds chart) before enabling it; an older CRD
+  drops `status.csiInstallJobs`, so the job would be launched again.
+- `OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE` — template of that job (default:
+  `{prefix}-install-cluster-csi`). The template must exist in AAP before the
+  job is enabled; otherwise every launch fails and `CSIDriverReady` reports it.
+
 Networking controllers launch one job template per network manager task:
 `{prefix}-{task with dashes}` (e.g. `osac-create-subnet`,
 `osac-apply-network-attachment`), all running the generic playbook
@@ -122,6 +136,45 @@ Networking controllers launch one job template per network manager task:
   controller startup rather than disabling TLS verification. Restart the
   operator after an ingress CA rotation so it loads the new bundle.
 
+### Vendor CSI controller routes
+
+`OSAC_VENDOR_CONTROLLERS` maps a provider route to a vendor CSI controller's
+gRPC endpoint. VAST uses separate controller processes for block and NFS, so
+each has its own route:
+
+```text
+OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller:50051,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051
+```
+
+The Volume status selects provider `vast`; the provisioner then selects the
+protocol-specific endpoint. The Helm value is `vendorControllers`, with keys
+`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. With
+`csiInstall.enabled`, the chart routes `vast/nfs` to the `csi-backends` chart's
+NFS controller unless the value is set; `null` turns that default off.
+
+Any route from the chart, including this default, replaces an
+`OSAC_VENDOR_CONTROLLERS` value in the config Secret. Before enabling
+`csiInstall`, move the routes from the Secret to `vendorControllers`.
+
+The operator requires verified TLS for `vast/nfs`. Use the DNS name in the
+Service certificate. On OpenShift, the operator chart requests a public service
+CA bundle in its namespace when `vast/nfs` is configured. For a separately
+issued certificate, provide a ConfigMap in the operator namespace containing
+the issuing CA PEM, then set `vendorCSI.tls.caBundle.configMap` and
+`vendorCSI.tls.caBundle.key` to its name and data key.
+
+Deployments outside the operator Helm chart must mount the issuing CA and set
+`OSAC_VENDOR_CSI_CA_FILE` to its file path. Mount the containing directory so the
+operator can read the current bundle on every NFS operation. Add the
+`osac.openshift.io/vast-nfs-client: "true"` label to the operator's Pod template
+so the NFS NetworkPolicy allows ingress from it. If the operator runs outside
+the `osac` namespace, set `vast.protocols.nfs.networkPolicy.operatorNamespace`
+in the `csi-backends` chart to the operator's namespace.
+
+If NFS create or delete waits for trust, check the mounted CA file and make sure
+the Service certificate matches the configured route. The operator retries once
+trust is available.
+
 ### Namespaces
 
 - `OSAC_CLUSTER_ORDER_NAMESPACE` — namespace for ClusterOrder resources
@@ -129,6 +182,8 @@ Networking controllers launch one job template per network manager task:
 - `OSAC_COMPUTE_INSTANCE_NAMESPACE` — namespace for ComputeInstance resources
   (optional).
 - `OSAC_TENANT_NAMESPACE` — namespace for Tenant resources (optional).
+- `OSAC_WORKLOAD_CLUSTER_NAMESPACE` — namespace of projected WorkloadCluster CRs.
+  Helm sets this to the operator's release namespace.
 - `OSAC_NETWORKING_NAMESPACE` — namespace for networking resources
   (VirtualNetwork, Subnet, SecurityGroup) (optional).
 

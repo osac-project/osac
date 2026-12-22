@@ -131,10 +131,10 @@ func (r *AgentClusterReconciler) ensureDeployment(
 		return current, r.ownDeployment(ctx, infra, current)
 	}
 
-	current = &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{
+	current = &hivev1.ClusterDeployment{
 		Namespace: infra.Namespace, Name: infra.Name,
 		Labels: map[string]string{"agentClusterRef": infra.Name},
-	}}
+	}
 	if err := controllerutil.SetOwnerReference(infra, current, r.Client.Scheme()); err != nil {
 		return nil, err
 	}
@@ -207,9 +207,9 @@ func (r *AgentClusterReconciler) ensureInstallation(
 		return err
 	}
 
-	current = &installv1.AgentClusterInstall{ObjectMeta: metav1.ObjectMeta{
+	current = &installv1.AgentClusterInstall{
 		Namespace: deployment.Namespace, Name: deployment.Name,
-	}}
+	}
 	current.Spec.ClusterDeploymentRef = corev1.LocalObjectReference{Name: deployment.Name}
 
 	current.Spec.ProvisionRequirements.ControlPlaneAgents = 3

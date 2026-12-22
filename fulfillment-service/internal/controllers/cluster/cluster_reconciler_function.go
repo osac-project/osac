@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -32,7 +33,6 @@ import (
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -47,9 +47,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
-
-// objectPrefix is the prefix that will be used in the `generateName` field of the resources created in the hub.
-const objectPrefix = "order-"
 
 // dockerConfigJSONKey is the Secret data key that holds a Kubernetes dockerconfigjson payload.
 const dockerConfigJSONKey = ".dockerconfigjson"
@@ -81,12 +78,19 @@ type function struct {
 	logger                *slog.Logger
 	hubCache              controllers.HubCache
 	networkingHubReader   controllers.NetworkingHubReader
-	networkingCleanup     controllers.WorkloadNetworkingCleanup
+	networkingCleanup     controllers.ClusterNetworkingCleanup
 	clustersClient        privatev1.ClustersClient
+	recordOrderActivity   func(context.Context, string, string) error
+	orderNameInventory    *orderNameInventory
 	hubsClient            privatev1.HubsClient
 	clusterVersionsClient privatev1.ClusterVersionsClient
+	securityGroupsClient  securityGroupsLister
 	secretsClient         privatev1.SecretsClient
 	maskCalculator        *masks.Calculator
+}
+
+type securityGroupsLister interface {
+	List(context.Context, *privatev1.SecurityGroupsListRequest, ...grpc.CallOption) (*privatev1.SecurityGroupsListResponse, error)
 }
 
 type task struct {
@@ -139,13 +143,29 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 	// Create and populate the object:
 	object := &function{
 		logger:                b.logger,
-		networkingCleanup:     controllers.NewWorkloadNetworkingCleanup(b.connection),
+		networkingCleanup:     controllers.NewClusterNetworkingCleanup(b.connection),
 		clustersClient:        privatev1.NewClustersClient(b.connection),
 		hubsClient:            privatev1.NewHubsClient(b.connection),
 		clusterVersionsClient: privatev1.NewClusterVersionsClient(b.connection),
+		securityGroupsClient:  privatev1.NewSecurityGroupsClient(b.connection),
 		secretsClient:         privatev1.NewSecretsClient(b.connection),
 		hubCache:              b.hubCache,
 		maskCalculator:        masks.NewCalculator().Build(),
+	}
+	object.recordOrderActivity = func(ctx context.Context, clusterID, name string) error {
+		_, err := object.clustersClient.SyncOrderNameActivity(ctx, privatev1.ClustersSyncOrderNameActivityRequest_builder{
+			ClusterId:  clusterID,
+			ActiveName: name,
+		}.Build())
+		return err
+	}
+	object.orderNameInventory = &orderNameInventory{
+		hubs: object.hubsClient, hubCache: b.hubCache, record: object.recordOrderActivity,
+		checkpoint: func(ctx context.Context, markComplete bool) (bool, error) {
+			reply, err := object.clustersClient.OrderNameInventory(ctx,
+				privatev1.ClustersOrderNameInventoryRequest_builder{MarkComplete: markComplete}.Build())
+			return reply.GetComplete(), err
+		},
 	}
 	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
 		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
@@ -185,7 +205,8 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 	}
 	// Calculate which fields the reconciler actually modified and use a field mask
 	// to update only those fields. This prevents overwriting concurrent user changes
-	// to fields like spec.node_sets.
+	// to fields like spec.node_sets. The mask can't merge list fields such as
+	// status.conditions, so the lock rejects the update instead of losing a concurrent change.
 	updateMask := r.maskCalculator.Calculate(oldCluster, cluster)
 
 	// Only send an update if there are actual changes
@@ -193,6 +214,7 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 		_, err = r.clustersClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 			Object:     cluster,
 			UpdateMask: updateMask,
+			Lock:       true,
 		}.Build())
 	}
 	if err != nil {
@@ -216,10 +238,12 @@ func (t *task) update(ctx context.Context) error {
 		return err
 	}
 
-	// Do nothing if the cluster is in a terminal failure state. For both progressing and ready
-	// clusters we need to sync the spec to the ClusterOrder, as the user may update node set
-	// sizes on a ready cluster.
+	// Failed clusters can still repair name activity, but must not create or
+	// update an order. Only progressing and ready clusters sync the spec.
 	state := t.cluster.GetStatus().GetState()
+	if state == privatev1.ClusterState_CLUSTER_STATE_FAILED {
+		return t.syncFailedClusterOrderNameActivity(ctx)
+	}
 	if state != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING &&
 		state != privatev1.ClusterState_CLUSTER_STATE_READY {
 		return nil
@@ -257,9 +281,12 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
+		return err
+	}
 
 	// Prepare the changes to the spec:
-	spec, err := t.buildSpec(ctx)
+	spec, err := t.buildSpec(ctx, object == nil)
 	if err != nil {
 		if errors.Is(err, errClusterVersionNotFound) {
 			t.r.logger.ErrorContext(
@@ -300,24 +327,37 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create or update the Kubernetes object:
 	if object == nil {
+		reservation, reserveErr := t.r.reserveOrderName(ctx, t.cluster.GetId())
+		if status.Code(reserveErr) == codes.ResourceExhausted {
+			t.setFailed(reserveErr)
+			return nil
+		}
+		if reserveErr != nil {
+			return fmt.Errorf("reserve ClusterOrder name: %w", reserveErr)
+		}
+		name := reservation.GetName()
+		if name == "" {
+			return errors.New("ClusterOrder name reservation returned an empty name")
+		}
 		orderAnnotations := map[string]string{
 			annotations.Tenant: t.cluster.GetMetadata().GetTenant(),
 		}
 		setUpgradeAttemptAnnotations(orderAnnotations, t.cluster.GetStatus())
 		object := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: t.cluster.GetId(),
-				},
-				Annotations: orderAnnotations,
+			Namespace: t.hubNamespace,
+			Name:      name,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: t.cluster.GetId(),
 			},
-			Spec: spec,
+			Annotations: orderAnnotations,
+			Spec:        spec,
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
 			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+		}
+		if err := t.syncOrderNameActivity(ctx, object); err != nil {
+			return err
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -326,11 +366,30 @@ func (t *task) update(ctx context.Context) error {
 			slog.String("name", object.GetName()),
 		)
 	} else {
-		if !equalNetworkAttachment(object.Spec.NetworkAttachment, spec.NetworkAttachment) {
+		automaticSecurityGroupID := ""
+		automaticSecurityGroupLookupOK := true
+		if t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() {
+			// The automatic group is deliberately omitted from buildSpec on an
+			// existing order. Resolve its canonical ID only for the diagnostic;
+			// lookup failure must not make an otherwise valid update fail.
+			var lookupErr error
+			automaticSecurityGroupID, lookupErr = t.automaticClusterSecurityGroupID(ctx)
+			if lookupErr != nil {
+				automaticSecurityGroupLookupOK = false
+				t.r.logger.WarnContext(ctx, "Skipping automatic SecurityGroup drift diagnostic",
+					slog.Any("error", lookupErr))
+			}
+		}
+		if automaticSecurityGroupLookupOK &&
+			!equivalentNetworkAttachment(object.Spec.NetworkAttachment, spec.NetworkAttachment, automaticSecurityGroupID) {
 			t.r.logger.WarnContext(ctx, "Private and stored network attachments differ; preserving stored network attachment on existing ClusterOrder",
 				slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
 		}
-		spec.NetworkAttachment = object.Spec.NetworkAttachment
+		if object.Spec.NetworkAttachment != nil {
+			spec.NetworkAttachment = object.Spec.NetworkAttachment.DeepCopy()
+		} else {
+			spec.NetworkAttachment = nil
+		}
 		update := object.DeepCopy()
 		update.Spec = spec
 		if update.Annotations == nil {
@@ -359,6 +418,33 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	return err
+}
+
+func (r *function) reserveOrderName(ctx context.Context, clusterID string) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	if r.orderNameInventory != nil {
+		if err := r.orderNameInventory.ensure(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return r.clustersClient.ReserveOrderName(ctx, privatev1.ClustersReserveOrderNameRequest_builder{ClusterId: clusterID}.Build())
+}
+
+func (t *task) syncFailedClusterOrderNameActivity(ctx context.Context) error {
+	if t.r.recordOrderActivity == nil || t.cluster.GetStatus().GetHub() == "" {
+		return nil
+	}
+	if err := t.getHub(ctx); err != nil {
+		if errors.Is(err, controllers.ErrHubNotFound) {
+			// A decommissioned hub is not proof that its order was deleted.
+			return nil
+		}
+		return err
+	}
+	order, err := t.getKubeObject(ctx)
+	if err != nil {
+		return err
+	}
+	return t.syncOrderNameActivity(ctx, order)
 }
 
 func setUpgradeAttemptAnnotations(values map[string]string, status *privatev1.ClusterStatus) {
@@ -410,7 +496,7 @@ func (t *task) validateTenant() error {
 
 // buildSpec constructs the spec for the Kubernetes ClusterOrder object based on the
 // cluster from the database.
-func (t *task) buildSpec(ctx context.Context) (osacv1alpha1.ClusterOrderSpec, error) {
+func (t *task) buildSpec(ctx context.Context, includeAutomaticSecurityGroup bool) (osacv1alpha1.ClusterOrderSpec, error) {
 	templateParameters, err := utils.ConvertTemplateParametersToJSON(t.cluster.GetSpec().GetTemplateParameters())
 	if err != nil {
 		return osacv1alpha1.ClusterOrderSpec{}, err
@@ -425,10 +511,11 @@ func (t *task) buildSpec(ctx context.Context) (osacv1alpha1.ClusterOrderSpec, er
 		NodeRequests:                   t.prepareNodeRequests(),
 		AddOnOperators:                 operatorNames,
 		SupportsAutomaticCaaSEndpoints: t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints(),
+		IngressAllocatedAddress:        t.cluster.GetSpec().GetIngressAllocatedAddress(),
 	}
 
 	// Add explicit spec fields if present:
-	if err = t.addExplicitFields(ctx, &spec); err != nil {
+	if err = t.addExplicitFields(ctx, &spec, includeAutomaticSecurityGroup); err != nil {
 		return osacv1alpha1.ClusterOrderSpec{}, err
 	}
 	if err = t.addNodeReleaseImages(ctx, &spec); err != nil {
@@ -465,7 +552,30 @@ func equalNetworkAttachment(left, right *osacv1alpha1.ClusterNetworkAttachment) 
 	return apiequality.Semantic.DeepEqual(left, right)
 }
 
-func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.ClusterOrderSpec) error {
+// equivalentNetworkAttachment treats an automatically persisted Cluster
+// SecurityGroup as equivalent when buildSpec omits it on a later update. The
+// stored attachment is still preserved below; this comparison only controls
+// the drift warning.
+func equivalentNetworkAttachment(left, right *osacv1alpha1.ClusterNetworkAttachment, automaticSecurityGroupID string) bool {
+	if equalNetworkAttachment(left, right) {
+		return true
+	}
+	if left == nil || right == nil || left.SubnetRef != right.SubnetRef {
+		return false
+	}
+	if automaticSecurityGroupID == "" || len(left.SecurityGroupRefs) != len(right.SecurityGroupRefs)+1 {
+		return false
+	}
+	for i, ref := range right.SecurityGroupRefs {
+		if left.SecurityGroupRefs[i] != ref {
+			return false
+		}
+	}
+	// The automatic group is appended after the caller-supplied groups.
+	return left.SecurityGroupRefs[len(left.SecurityGroupRefs)-1] == automaticSecurityGroupID
+}
+
+func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.ClusterOrderSpec, includeAutomaticSecurityGroup bool) error {
 	clusterSpec := t.cluster.GetSpec()
 	if clusterSpec.HasPullSecretSecret() {
 		pullSecret, err := t.resolvePullSecret(ctx, clusterSpec.GetPullSecretSecret())
@@ -506,16 +616,54 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Cluster
 		na := clusterSpec.GetNetworkAttachment()
 		cna := &osacv1alpha1.ClusterNetworkAttachment{}
 		if subnet := na.GetSubnet(); subnet != nil {
-			cna.SubnetRef = subnet.GetName()
+			cna.SubnetRef = controllers.RefKeyStr(subnet)
 		}
 		for _, sg := range na.GetSecurityGroups() {
-			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, sg.GetName())
+			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, controllers.RefKeyStr(sg))
 		}
 		if cna.SubnetRef != "" {
+			if clusterSpec.GetSupportsAutomaticCaasEndpoints() && includeAutomaticSecurityGroup {
+				securityGroupID, err := t.automaticClusterSecurityGroupID(ctx)
+				if err != nil {
+					return fmt.Errorf("resolving automatic Cluster SecurityGroup: %w", err)
+				}
+				cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, securityGroupID)
+			}
 			spec.NetworkAttachment = cna
 		}
 	}
 	return nil
+}
+
+func (t *task) automaticClusterSecurityGroupID(ctx context.Context) (string, error) {
+	if t.r.securityGroupsClient == nil {
+		return "", errors.New("SecurityGroups client is not configured")
+	}
+	name := "auto-sg-" + t.cluster.GetId()
+	filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.tenant == %q", name,
+		t.cluster.GetMetadata().GetTenant())
+	response, err := t.r.securityGroupsClient.List(ctx, privatev1.SecurityGroupsListRequest_builder{
+		Filter: &filter,
+	}.Build())
+	if err != nil {
+		switch status.Code(err) {
+		case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+			return "", controllers.RequeueAfter(err, time.Second)
+		}
+		return "", err
+	}
+	if len(response.GetItems()) != 1 {
+		return "", fmt.Errorf("expected one automatic SecurityGroup named %q, found %d",
+			name, len(response.GetItems()))
+	}
+	group := response.GetItems()[0]
+	labels := group.GetMetadata().GetLabels()
+	if group.GetMetadata().GetCreator() != systemCreator || labels["osac.openshift.io/auto-created"] != "true" ||
+		labels["osac.openshift.io/auto-created-for"] != t.cluster.GetId() ||
+		labels["osac.openshift.io/auto-created-kind"] != "cluster" {
+		return "", fmt.Errorf("SecurityGroup %q does not have the expected Cluster ownership metadata", group.GetId())
+	}
+	return group.GetId(), nil
 }
 
 // resolvePullSecret fetches the referenced Secret via the private API and returns the
@@ -605,7 +753,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	// No hub was assigned, so no ClusterOrder or hub secrets could have been created.
 	t.hubId = t.cluster.GetStatus().GetHub()
 	if t.hubId == "" {
-		if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
+		if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 			return err
 		}
 		t.removeFinalizer()
@@ -616,7 +764,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err != nil {
 		// Check if the hub has been decommissioned (deleted from database)
 		if errors.Is(err, controllers.ErrHubNotFound) {
-			if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
+			if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 				return err
 			}
 			if err = t.deleteClusterSecrets(ctx); err != nil {
@@ -628,11 +776,57 @@ func (t *task) delete(ctx context.Context) (err error) {
 		// For transient errors (network, timeout, etc.), continue retrying
 		return
 	}
-
-	// Delete the K8S object:
+	// Fulfillment owns deletion ordering. An unmanaged ClusterOrder is not
+	// reconciled by osac-operator, so its DNS hold cannot be released while
+	// CleanupExternalAccess waits for the attachment/IP finalizers. Reclaim
+	// management on the deletion path and let the next pass perform the normal
+	// DNS-before-ExternalIP ordering.
 	object, err := t.getKubeObject(ctx)
 	if err != nil {
+		return err
+	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
+		return err
+	}
+	initialOrderName := observedClusterOrderName(object)
+	if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
+		object.GetAnnotations()["osac.openshift.io/management-state"] == "unmanaged" &&
+		object.GetDeletionTimestamp() == nil {
+		base := object.DeepCopy()
+		annotations := object.GetAnnotations()
+		delete(annotations, "osac.openshift.io/management-state")
+		object.SetAnnotations(annotations)
+		if patchErr := t.hubClient.Patch(ctx, object,
+			clnt.MergeFromWithOptions(base, clnt.MergeFromWithOptimisticLock{})); patchErr != nil {
+			if apierrors.IsConflict(patchErr) {
+				return controllers.RequeueAtInterval(patchErr, time.Second)
+			}
+			return patchErr
+		}
+		return controllers.RequeueAtInterval(errors.New("reclaimed unmanaged ClusterOrder for deletion cleanup"), time.Second)
+	}
+
+	// Fulfillment owns automatic ExternalIPAttachment and ExternalIP records.
+	// Delete them before the ClusterOrder so its controller can remove DNS holds
+	// while the order still exists. The automatic Cluster SecurityGroup remains
+	// for the post-ClusterOrder cleanup below.
+	externalAccessComplete, cleanupErr := t.r.networkingCleanup.CleanupExternalAccess(ctx, t.cluster.GetId())
+	if cleanupErr != nil {
+		return controllers.RequeueAfter(cleanupErr, time.Second)
+	}
+	if !externalAccessComplete {
+		return controllers.RequeueAfterNetworkingCleanup()
+	}
+
+	// Delete the K8S object:
+	object, err = t.getKubeObject(ctx)
+	if err != nil {
 		return
+	}
+	if observedClusterOrderName(object) != initialOrderName {
+		if err = t.syncOrderNameActivity(ctx, object); err != nil {
+			return
+		}
 	}
 	if object == nil {
 		t.r.logger.DebugContext(
@@ -640,7 +834,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 			"Cluster order doesn't exist",
 			slog.String("id", t.cluster.GetId()),
 		)
-		if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
+		if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 			return err
 		}
 		if err = t.deleteClusterSecrets(ctx); err != nil {
@@ -667,8 +861,11 @@ func (t *task) delete(ctx context.Context) (err error) {
 			slog.String("name", object.GetName()))
 		return nil
 	}
+	if err = t.syncOrderNameActivity(ctx, nil); err != nil {
+		return err
+	}
 
-	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
+	if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 		return err
 	}
 	if err = t.deleteClusterSecrets(ctx); err != nil {
@@ -676,6 +873,23 @@ func (t *task) delete(ctx context.Context) (err error) {
 	}
 	t.removeFinalizer()
 	return
+}
+
+func (t *task) syncOrderNameActivity(ctx context.Context, order *osacv1alpha1.ClusterOrder) error {
+	if t.r.recordOrderActivity == nil {
+		return nil
+	}
+	if err := t.r.recordOrderActivity(ctx, t.cluster.GetId(), observedClusterOrderName(order)); err != nil {
+		return fmt.Errorf("sync ClusterOrder name activity: %w", err)
+	}
+	return nil
+}
+
+func observedClusterOrderName(order *osacv1alpha1.ClusterOrder) string {
+	if order == nil {
+		return ""
+	}
+	return order.Name
 }
 
 func (t *task) selectHub(ctx context.Context) error {

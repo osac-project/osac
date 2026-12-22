@@ -243,14 +243,99 @@ var _ = Describe("run SSH-key failure handling", func() {
 	})
 })
 
+var _ = Describe("run user-data failure handling", func() {
+	newRunner := func(ctrl *gomock.Controller, secretsErr error) (*function, *privatev1.BareMetalInstance, *MockBareMetalInstancesClient) {
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, secretsErr).AnyTimes()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{
+			Namespace: "hub-ns",
+			Client:    fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+		}, nil).AnyTimes()
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		f := &function{
+			logger:                       logger,
+			hubCache:                     hubCache,
+			secretsClient:                secrets,
+			bareMetalInstancesClient:     instances,
+			bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			maskCalculator:               masks.NewCalculator().Build(),
+		}
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: "bmi-user-data-test",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		return f, bmi, instances
+	}
+
+	It("persists only the failure status for a permanent user-data resolution failure", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.NotFound, "secret not found"))
+
+		var updated *privatev1.BareMetalInstancesUpdateRequest
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request *privatev1.BareMetalInstancesUpdateRequest, _ ...grpc.CallOption) (
+				*privatev1.BareMetalInstancesUpdateResponse, error) {
+				updated = request
+				return privatev1.BareMetalInstancesUpdateResponse_builder{}.Build(), nil
+			})
+
+		Expect(f.run(context.Background(), bmi)).To(Succeed())
+
+		Expect(updated).ToNot(BeNil())
+		object := updated.GetObject()
+		Expect(object.GetStatus().GetState()).To(
+			Equal(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED))
+		provisioned := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+		Expect(provisioned).ToNot(BeNil())
+		Expect(provisioned.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(provisioned.GetReason()).To(Equal(controllers.UserDataResolutionReasonSecretNotFound))
+		Expect(provisioned.GetMessage()).To(Equal(messageFailureUserData))
+		ready := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY)
+		Expect(ready).ToNot(BeNil())
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		// The failed reconcile's partial changes are discarded: only the failure
+		// status is set, and the reset input keeps its finalizer and hub.
+		Expect(object.GetStatus().GetConditions()).To(HaveLen(2))
+		Expect(hasFinalizer(object)).To(BeTrue())
+		Expect(object.GetStatus().GetHub()).To(Equal("hub-1"))
+	})
+
+	It("returns transient user-data resolution failures without persisting status", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.Unavailable, "api unavailable"))
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+		err := f.run(context.Background(), bmi)
+		Expect(err).To(HaveOccurred())
+		var resolutionErr *controllers.UserDataResolutionError
+		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
+		Expect(resolutionErr.Permanent()).To(BeFalse())
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+})
+
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.BareMetalInstanceUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -315,6 +400,81 @@ var _ = Describe("mutateBMI", func() {
 		ctx = context.Background()
 	})
 
+	DescribeTable("projects stored Secure Boot policy",
+		func(policy privatev1.BareMetalInstanceSecureBootIntention, expected bmfov1alpha1.BareMetalInstanceSecureBoot) {
+			var storedPolicy *privatev1.BareMetalInstanceSecureBootIntention
+			if policy != privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED {
+				storedPolicy = policy.Enum()
+			}
+
+			t := &task{
+				r: &function{
+					logger:                       logger,
+					bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+				},
+				bareMetalInstance: privatev1.BareMetalInstance_builder{
+					Id: "bmi-test",
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+						InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+						SecureBootPolicy: storedPolicy,
+					}.Build(),
+				}.Build(),
+			}
+			obj := bmfov1alpha1.BareMetalInstance{
+				Spec: bmfov1alpha1.BareMetalInstanceSpec{SecureBoot: bmfov1alpha1.SecureBootRequired},
+			}
+
+			Expect(t.mutateBMI(ctx, &obj)).To(Succeed())
+			Expect(obj.Spec.SecureBoot).To(Equal(expected))
+		},
+		Entry("legacy absence", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED, bmfov1alpha1.SecureBootUnspecified),
+		Entry("disabled", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED, bmfov1alpha1.SecureBootDisabled),
+		Entry("preferred", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED, bmfov1alpha1.SecureBootPreferred),
+		Entry("required", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED, bmfov1alpha1.SecureBootRequired),
+	)
+
+	It("does not recalculate stored policy when declarations change", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		instanceType := privatev1.BareMetalInstanceType_builder{
+			Spec: privatev1.BareMetalInstanceTypeSpec_builder{
+				Hardware: privatev1.BareMetalHardwareSpec_builder{UefiSecureBootSupported: new(true)}.Build(),
+				HostLabelSelector: privatev1.BareMetalLabelSelector_builder{
+					MatchLabels: map[string]string{"resourceClass": "compute"},
+				}.Build(),
+			}.Build(),
+		}.Build()
+		client := &fakeBareMetalInstanceTypesClient{
+			getResponse: privatev1.BareMetalInstanceTypesGetResponse_builder{Object: instanceType}.Build(),
+		}
+		t := &task{
+			r: &function{logger: logger, bareMetalInstanceTypesClient: client},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-test",
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+					SecureBootPolicy: policy.Enum(),
+				}.Build(),
+			}.Build(),
+		}
+		first := bmfov1alpha1.BareMetalInstance{}
+		Expect(t.mutateBMI(ctx, &first)).To(Succeed())
+
+		instanceType.GetSpec().GetHardware().SetUefiSecureBootSupported(false)
+		second := bmfov1alpha1.BareMetalInstance{}
+		Expect(t.mutateBMI(ctx, &second)).To(Succeed())
+
+		Expect(first.Spec.SecureBoot).To(Equal(bmfov1alpha1.SecureBootPreferred))
+		Expect(second.Spec.SecureBoot).To(Equal(bmfov1alpha1.SecureBootPreferred))
+	})
+
+	It("rejects an unknown stored policy", func() {
+		mapped, err := mapSecureBootPolicy(privatev1.BareMetalInstanceSecureBootIntention(99))
+		Expect(mapped).To(Equal(bmfov1alpha1.SecureBootUnspecified))
+		Expect(err).To(MatchError(ContainSubstring("unknown stored Secure Boot policy")))
+	})
+
 	It("should use the materialized Template without fetching catalog provenance", func() {
 		catalogItemID := "catalog-item-1"
 		templateID := "osac.templates.gpu_host"
@@ -331,7 +491,7 @@ var _ = Describe("mutateBMI", func() {
 						Id: catalogItemID,
 					}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -357,7 +517,7 @@ var _ = Describe("mutateBMI", func() {
 					}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					RunStrategy:  new(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -391,7 +551,7 @@ var _ = Describe("mutateBMI", func() {
 						Id: "catalog-1",
 					}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					SshKey:       privatev1.SecretReference_builder{Id: "registered-key"}.Build(),
 				}.Build(),
 			}.Build(),
@@ -423,7 +583,7 @@ var _ = Describe("mutateBMI", func() {
 					}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					RunStrategy:  new(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -446,7 +606,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -470,7 +630,7 @@ var _ = Describe("mutateBMI", func() {
 					CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:       privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					RestartTrigger: 42,
-					InstanceType:   privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:   privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -493,7 +653,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -516,7 +676,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey:       "ssh-ed25519 AAAA... test@example.com",
@@ -546,7 +706,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: sshPublicKey,
@@ -575,7 +735,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -601,7 +761,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{"os_version": osParam},
 				}.Build(),
 			}.Build(),
@@ -632,7 +792,7 @@ var _ = Describe("mutateBMI", func() {
 					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{"os_version": osParam},
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey:       "ssh-ed25519 AAAA... test@example.com",
@@ -666,7 +826,7 @@ var _ = Describe("mutateBMI", func() {
 					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{"sshPublicKey": userSshParam},
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: "ssh-ed25519 AAAA... real@example.com",
@@ -729,7 +889,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					DiskImage:    privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
@@ -764,7 +924,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					DiskImage:    privatev1.DiskImageReference_builder{Id: "missing-disk-image"}.Build(),
 				}.Build(),
 			}.Build(),
@@ -804,7 +964,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					DiskImage:    privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
@@ -828,7 +988,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: "ssh-ed25519 AAAA... test@example.com",
@@ -843,7 +1003,9 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params).ToNot(HaveKey("imageURL"))
 	})
 
-	It("should let system imageURL override user-provided template_parameters value", func() {
+	It("should let selected HTTP image parameters override user-provided values", func() {
+		const sourceRef = "https://example.com/image.qcow2"
+		const digest = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -853,12 +1015,16 @@ var _ = Describe("mutateBMI", func() {
 				Object: privatev1.DiskImage_builder{
 					Id: "disk-image-1",
 					Spec: privatev1.DiskImageSpec_builder{
-						SourceRef: "quay.io/org/rhel9:latest",
+						SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
+						SourceRef:    sourceRef,
+						Sha256Digest: new(digest),
 					}.Build(),
 				}.Build(),
 			}.Build(), nil)
 
 		userImageParam, err := anypb.New(wrapperspb.String("user-provided-image"))
+		Expect(err).ToNot(HaveOccurred())
+		userSourceTypeParam, err := anypb.New(wrapperspb.String("registry"))
 		Expect(err).ToNot(HaveOccurred())
 
 		t := &task{
@@ -870,11 +1036,16 @@ var _ = Describe("mutateBMI", func() {
 			bareMetalInstance: privatev1.BareMetalInstance_builder{
 				Id: "bmi-test",
 				Spec: privatev1.BareMetalInstanceSpec_builder{
-					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
-					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"imageURL": userImageParam},
-					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
+					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
+					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+					TemplateParameters: map[string]*anypb.Any{
+						"imageURL":        userImageParam,
+						"imageChecksum":   userImageParam,
+						"checksumType":    userImageParam,
+						"imageSourceType": userSourceTypeParam,
+					},
+					DiskImage: privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: "ssh-ed25519 AAAA... test@example.com",
@@ -886,11 +1057,63 @@ var _ = Describe("mutateBMI", func() {
 
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
-		Expect(params["imageURL"]).To(Equal("quay.io/org/rhel9:latest"),
-			"system imageURL must override user-provided template_parameters value")
+		Expect(params["imageURL"]).To(Equal(sourceRef))
+		Expect(params["imageChecksum"]).To(Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"))
+		Expect(params["checksumType"]).To(Equal("sha256"))
+		Expect(params["imageSourceType"]).To(Equal("http-url"))
 	})
 
-	It("should never include imageSourceType in templateParameters when disk_image is set", func() {
+	It("should set imageSourceType to registry for registry disk images", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		diskImagesClient := NewMockDiskImagesClient(ctrl)
+		diskImagesClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.DiskImagesGetResponse_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: "disk-image-1",
+					Spec: privatev1.DiskImageSpec_builder{
+						SourceType: privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+						SourceRef:  "quay.io/containerdisks/fedora:latest",
+					}.Build(),
+				}.Build(),
+			}.Build(), nil)
+
+		userSourceTypeParam, err := anypb.New(wrapperspb.String("user-provided-type"))
+		Expect(err).ToNot(HaveOccurred())
+
+		t := &task{
+			r: &function{
+				logger:                       logger,
+				bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+				diskImagesClient:             diskImagesClient,
+			},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-test",
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					CatalogItem:        &privatev1.BareMetalInstanceCatalogItemReference{Id: "catalog-1"},
+					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam},
+					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		var obj bmfov1alpha1.BareMetalInstance
+		err = t.mutateBMI(ctx, &obj)
+		Expect(err).ToNot(HaveOccurred())
+
+		var params map[string]any
+		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
+		Expect(params["imageURL"]).To(Equal("quay.io/containerdisks/fedora:latest"))
+		Expect(params["imageSourceType"]).To(Equal("registry"),
+			"registry disk images must announce their source type so the AAP role normalizes the oci:// prefix and skips the checksum branch (OSAC-8743)")
+		Expect(params).ToNot(HaveKey("imageChecksum"))
+		Expect(params).ToNot(HaveKey("checksumType"))
+	})
+
+	It("should preserve user-provided imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -921,7 +1144,7 @@ var _ = Describe("mutateBMI", func() {
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam},
 					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -933,7 +1156,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["imageSourceType"]).To(Equal("user-provided-type"),
-			"the reconciler never touches imageSourceType; only user-provided template_parameters can set it")
+			"non-HTTP disk images preserve user-provided imageSourceType")
 	})
 
 	It("should include imageURL alongside sshPublicKey in templateParameters", func() {
@@ -963,7 +1186,7 @@ var _ = Describe("mutateBMI", func() {
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					DiskImage:    privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey:       "ssh-ed25519 AAAA... test@example.com",
@@ -993,7 +1216,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 						privatev1.BareMetalNetworkAttachment_builder{
 							Subnet: privatev1.SubnetLocalReference_builder{
@@ -1037,7 +1260,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 						privatev1.BareMetalNetworkAttachment_builder{
 							Subnet: privatev1.SubnetLocalReference_builder{
@@ -1071,7 +1294,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1094,7 +1317,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 						privatev1.BareMetalNetworkAttachment_builder{
 							Subnet: privatev1.SubnetLocalReference_builder{
@@ -1116,7 +1339,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 
-	It("should not include imageSourceType when disk_image is set and no user override is provided", func() {
+	It("should not add imageSourceType for unspecified disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -1142,7 +1365,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  &privatev1.BareMetalInstanceCatalogItemReference{Id: "catalog-1"},
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					DiskImage:    privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
@@ -1185,7 +1408,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "gpu-large", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "gpu-large", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1218,7 +1441,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "empty-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "empty-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1244,7 +1467,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "missing-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "missing-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1280,7 +1503,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "basic-type", Shared: true}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "basic-type", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1324,14 +1547,12 @@ var _ = Describe("update", func() {
 		)
 
 		existingCR := &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "bmi-existing",
-				Labels: map[string]string{
-					labels.BareMetalInstanceUuid: bmiID,
-				},
-				Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels: map[string]string{
+				labels.BareMetalInstanceUuid: bmiID,
 			},
+			Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
 			Spec: bmfov1alpha1.BareMetalInstanceSpec{
 				TemplateID:     "osac.templates.default",
 				ExternalHostID: "host-42",
@@ -1380,7 +1601,7 @@ var _ = Describe("update", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 					Template:       privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:   privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:   privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					RestartTrigger: 42,
 					NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 						privatev1.BareMetalNetworkAttachment_builder{
@@ -1747,6 +1968,55 @@ var _ = Describe("delete", func() {
 		Expect(condition.GetMessage()).ToNot(ContainSubstring("private provider diagnostic"))
 	})
 
+	DescribeTable("should retain only completed provisioning outcomes while deprovisioning is failing",
+		func(status privatev1.ConditionStatus, reason, message, expectedReason, expectedMessage string) {
+			cr := newBareMetalInstanceCR(bmiID, hubNamespace, crName, nil)
+			cr.Status.Phase = bmfov1alpha1.BareMetalInstancePhaseDeleting
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(bmfov1alpha1.HostConditionDeprovisionTemplateComplete),
+				Status:  metav1.ConditionFalse,
+				Reason:  bmfov1alpha1.HostConditionReasonTemplateFailed,
+				Message: "private provider diagnostic",
+			}}
+			fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(cr).Build()
+			hubCache := controllers.NewMockHubCache(ctrl)
+			hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+				Namespace: hubNamespace, Client: fakeClient,
+			}, nil)
+
+			t := newTaskForDelete(bmiID, hubID, hubCache)
+			t.updateCondition(
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				status, reason, message)
+
+			Expect(t.delete(ctx)).To(MatchError("kubernetes bare metal instance deletion is still in progress"))
+
+			condition := findProtoCondition(t.bareMetalInstance,
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+			Expect(condition).ToNot(BeNil())
+			Expect(condition.GetStatus()).To(Equal(status))
+			Expect(condition.GetReason()).To(Equal(expectedReason))
+			Expect(condition.GetMessage()).To(Equal(expectedMessage))
+		},
+		Entry("clears host allocation progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageHostAllocation), messageStepHostAllocation, "", ""),
+		Entry("clears retrying provisioning progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageProvisioning), messageStepProvisioningRetrying, "", ""),
+		Entry("clears network setup progress",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.StageNetworkSetup), messageStepNetworkSetupAttachment, "", ""),
+		Entry("preserves a terminal provisioning failure",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob,
+			string(bmfov1alpha1.FailureProvisionJob), messageFailureProvisionJob),
+		Entry("preserves successful provisioning",
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned,
+			string(bmfov1alpha1.StateProvisioned), messageProvisioned),
+	)
+
 	It("should remove finalizer when no hub is assigned", func() {
 		bmi := privatev1.BareMetalInstance_builder{
 			Id: bmiID,
@@ -1784,11 +2054,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		owner = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      crName,
-				UID:       crUID,
-			},
+			Namespace: hubNamespace,
+			Name:      crName,
+			UID:       crUID,
 		}
 	})
 
@@ -1825,7 +2093,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		stringData, found, err := unstructured.NestedMap(secret.Object, "stringData")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(found).To(BeTrue())
-		Expect(stringData[userDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
+		Expect(stringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
 
 		Expect(secret.GetLabels()[labels.BareMetalInstanceUuid]).To(Equal(bmiID))
 
@@ -1843,7 +2111,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 			func(_ context.Context, request *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
 				Expect(request.GetId()).To(Equal("source-secret-id"))
 				return privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
-					Data: map[string][]byte{userDataSecretKey: []byte("referenced-data")},
+					Data: map[string][]byte{controllers.UserDataSecretKey: []byte("referenced-data")},
 				}.Build()}.Build(), nil
 			},
 		)
@@ -1858,7 +2126,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(Succeed())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("referenced-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("referenced-data"))
 	})
 
 	It("should propagate referenced OSAC Secret fetch errors", func() {
@@ -1868,14 +2136,16 @@ var _ = Describe("ensureUserDataSecret", func() {
 		t := &task{r: &function{logger: logger, secretsClient: secretsClient},
 			bareMetalInstance: privatev1.BareMetalInstance_builder{Spec: privatev1.BareMetalInstanceSpec_builder{
 				UserDataSource: privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build()}.Build(),
-			}.Build()}.Build(), userDataSecretName: bmiID + userDataSecretSuffix}
+			}.Build()}.Build(),
+			hubNamespace: hubNamespace, hubClient: fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+			userDataSecretName: bmiID + userDataSecretSuffix}
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(MatchError(ContainSubstring("fetch failed")))
 	})
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
-			StringData: map[string]string{userDataSecretKey: "old-data"},
+			Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix,
+			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
 		scheme := newFakeScheme()
@@ -1901,7 +2171,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("old-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("old-data"))
 	})
 
 	It("should propagate error when Secret creation fails", func() {
@@ -1965,6 +2235,7 @@ func findProtoCondition(bmi *privatev1.BareMetalInstance, condType privatev1.Bar
 
 var _ = Describe("syncStatus", func() {
 	networkReadyType := privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY
+	boolPtr := func(value bool) *bool { return &value }
 	networkCondition := func(conditionType bmfov1alpha1.BareMetalInstanceConditionType,
 		status metav1.ConditionStatus, reason, message string) metav1.Condition {
 		return metav1.Condition{Type: string(conditionType), Status: status, Reason: reason, Message: message}
@@ -1986,6 +2257,125 @@ var _ = Describe("syncStatus", func() {
 			}.Build(),
 		}
 	}
+
+	DescribeTable("synchronizes the Secure Boot provider decision",
+		func(bmfoDecision *bool, initiallySet bool, expectedSet bool, expected bool) {
+			t := newTask(0)
+			if initiallySet {
+				t.bareMetalInstance.GetStatus().SetSecureBootRequested(true)
+			}
+			t.syncStatus(&bmfov1alpha1.BareMetalInstance{
+				Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: bmfoDecision},
+			})
+			Expect(t.bareMetalInstance.GetStatus().HasSecureBootRequested()).To(Equal(expectedSet))
+			if expectedSet {
+				Expect(t.bareMetalInstance.GetStatus().GetSecureBootRequested()).To(Equal(expected))
+			}
+		},
+		Entry("true", boolPtr(true), false, true, true),
+		Entry("false", boolPtr(false), false, true, false),
+		Entry("absence clears a prior decision", nil, true, false, false),
+	)
+
+	It("preserves private policy and unrelated status while synchronizing the decision", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		t := newTask(0)
+		t.bareMetalInstance.GetSpec().SetSecureBootPolicy(policy)
+		t.bareMetalInstance.GetStatus().SetHub("hub-1")
+		t.bareMetalInstance.GetStatus().SetSecureBootRequested(false)
+
+		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+		})
+
+		Expect(t.bareMetalInstance.GetSpec().GetSecureBootPolicy()).To(Equal(policy))
+		Expect(t.bareMetalInstance.GetStatus().GetHub()).To(Equal("hub-1"))
+		Expect(t.bareMetalInstance.GetStatus().GetSecureBootRequested()).To(BeTrue())
+	})
+
+	It("includes only the boolean decision in the status update mask", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		before := privatev1.BareMetalInstance_builder{
+			Spec: privatev1.BareMetalInstanceSpec_builder{SecureBootPolicy: policy.Enum()}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				SecureBootRequested: boolPtr(false),
+			}.Build(),
+		}.Build()
+		after := privatev1.BareMetalInstance_builder{
+			Spec: privatev1.BareMetalInstanceSpec_builder{SecureBootPolicy: policy.Enum()}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				SecureBootRequested: boolPtr(true),
+			}.Build(),
+		}.Build()
+
+		mask := masks.NewCalculator().Build().Calculate(before, after)
+		Expect(mask.GetPaths()).To(ContainElement("status.secure_boot_requested"))
+		Expect(mask.GetPaths()).ToNot(ContainElement("spec.secure_boot_policy"))
+	})
+
+	It("captures the decision in the real reconciliation update mask", func() {
+		const (
+			bmiID        = "bmi-secure-boot-mask"
+			hubID        = "hub-1"
+			hubNamespace = "hub-ns"
+		)
+		operatorObject := &bmfov1alpha1.BareMetalInstance{
+			Namespace: hubNamespace,
+			Name:      "bmi-existing",
+			Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
+			Spec:      bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
+			Status:    bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+		}
+		fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(operatorObject).Build()
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+			Namespace: hubNamespace,
+			Client:    fakeClient,
+		}, nil)
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		var updated *privatev1.BareMetalInstancesUpdateRequest
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request *privatev1.BareMetalInstancesUpdateRequest, _ ...grpc.CallOption) (
+				*privatev1.BareMetalInstancesUpdateResponse, error) {
+				updated = request
+				return privatev1.BareMetalInstancesUpdateResponse_builder{}.Build(), nil
+			})
+
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: bmiID,
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+				SecureBootPolicy: policy.Enum(),
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				Hub:                 hubID,
+				State:               privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_PROVISIONING,
+				SecureBootRequested: boolPtr(false),
+			}.Build(),
+		}.Build()
+		f := &function{
+			logger:                       logger,
+			hubCache:                     hubCache,
+			bareMetalInstancesClient:     instances,
+			bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			maskCalculator:               masks.NewCalculator().Build(),
+		}
+
+		Expect(f.run(context.Background(), bmi)).To(Succeed())
+		Expect(updated).ToNot(BeNil())
+		Expect(updated.GetUpdateMask().GetPaths()).To(ContainElement("status.secure_boot_requested"))
+		Expect(updated.GetUpdateMask().GetPaths()).ToNot(ContainElement("spec.secure_boot_policy"))
+		Expect(updated.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(policy))
+		Expect(updated.GetObject().GetStatus().GetSecureBootRequested()).To(BeTrue())
+	})
 
 	It("selects the first incomplete network phase in design order, regardless of slice order", func() {
 		t := newTask(0)
@@ -2182,7 +2572,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{
@@ -2206,7 +2596,7 @@ var _ = Describe("syncStatus", func() {
 		t := newTask(0)
 		deletionTimestamp := metav1.NewTime(time.Now())
 		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deletionTimestamp},
+			DeletionTimestamp: &deletionTimestamp,
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				Phase: bmfov1alpha1.BareMetalInstancePhaseReady,
 				Conditions: []metav1.Condition{
@@ -2940,10 +3330,11 @@ var _ = Describe("syncStatus", func() {
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				NetworkAttachmentStatuses: []bmfov1alpha1.BareMetalNetworkAttachmentStatus{
 					{
-						Interface: "data-0",
-						SubnetRef: "subnet-abc",
-						IPAddress: "10.0.1.5",
-						Primary:   true,
+						Interface:  "data-0",
+						SubnetRef:  "subnet-abc",
+						IPAddress:  "10.0.1.5",
+						MACAddress: "AA:BB:CC:DD:EE:FF",
+						Primary:    true,
 					},
 				},
 			},
@@ -2954,7 +3345,91 @@ var _ = Describe("syncStatus", func() {
 		Expect(statuses[0].GetInterface()).To(Equal("data-0"))
 		Expect(statuses[0].GetSubnetRef()).To(Equal("subnet-abc"))
 		Expect(statuses[0].GetIpAddress()).To(Equal("10.0.1.5"))
+		Expect(statuses[0].GetMacAddress()).To(Equal("aa:bb:cc:dd:ee:ff"))
 		Expect(statuses[0].GetPrimary()).To(BeTrue())
+	})
+
+	It("should project networking stage completion times from K8s CR conditions", func() {
+		t := newTask(0)
+		handoff := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
+		discovered := metav1.NewTime(handoff.Add(2 * time.Minute))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{
+					{
+						Type:               string(bmfov1alpha1.HostConditionNetworkHandoffComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: handoff,
+					},
+					{
+						Type:               string(bmfov1alpha1.HostConditionIPDiscoveryComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: discovered,
+					},
+				},
+			},
+		}
+		t.syncStatus(object)
+		status := t.bareMetalInstance.GetStatus()
+		Expect(status.GetNetworkHandoffCompleteAt()).NotTo(BeNil())
+		Expect(status.GetNetworkHandoffCompleteAt().AsTime()).To(Equal(handoff.Time))
+		Expect(status.GetIpDiscoveryCompleteAt()).NotTo(BeNil())
+		Expect(status.GetIpDiscoveryCompleteAt().AsTime()).To(Equal(discovered.Time))
+	})
+
+	It("should keep the reported transition time on a mirrored condition", func() {
+		t := newTask(0)
+		transition := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: transition,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(transition.Time))
+	})
+
+	It("should take a newer source transition time while the mirrored status is unchanged", func() {
+		stale := timestamppb.New(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+		reprovisioned := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		t := &task{
+			r: &function{logger: logger},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-sync-test",
+				Status: privatev1.BareMetalInstanceStatus_builder{
+					Conditions: []*privatev1.BareMetalInstanceCondition{
+						privatev1.BareMetalInstanceCondition_builder{
+							Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+							Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+							LastTransitionTime: stale,
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: reprovisioned,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(reprovisioned.Time))
 	})
 
 	It("should sync multiple network attachment statuses preserving order", func() {
@@ -3220,6 +3695,14 @@ var _ = Describe("syncStatus", func() {
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: "SomeAllocationError"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			string(bmfov1alpha1.FailureHostAllocation), "Host allocation failed."),
+		Entry("SecureBootEnforcementUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonSecureBootEnforcementUnsupported}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureSecureBootEnforcement), messageFailureSecureBootEnforcement),
+		Entry("SecureBootUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonSecureBootUnsupported}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureSecureBootEnforcement), messageFailureSecureBootEnforcement),
 		Entry("ProvisionJobFailed → PROVISIONED",
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: "ProvisionFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -3437,6 +3920,7 @@ var _ = Describe("failureMessage", func() {
 		},
 		Entry("NoMatchingHosts", bmfov1alpha1.FailureNoMatchingHosts, "No bare metal host matched the requested profile."),
 		Entry("HostAllocationFailed", bmfov1alpha1.FailureHostAllocation, "Host allocation failed."),
+		Entry("SecureBootEnforcementFailed", bmfov1alpha1.FailureSecureBootEnforcement, "The provider cannot satisfy the requested Secure Boot policy."),
 		Entry("ProvisionJobFailed", bmfov1alpha1.FailureProvisionJob, "OS installation and configuration did not complete; the provisioning job failed."),
 		Entry("NetworkAttachmentFailed", bmfov1alpha1.FailureNetworkAttachment, "Network attachment did not complete."),
 		Entry("NetworkHandoffFailed", bmfov1alpha1.FailureNetworkHandoff, "Network handoff (reboot) did not complete."),
@@ -3498,7 +3982,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Spec: privatev1.BareMetalInstanceSpec_builder{
 				CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
 				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 			}.Build(),
 			Status: privatev1.BareMetalInstanceStatus_builder{
 				Hub: hubID,
@@ -3554,4 +4038,13 @@ type fakeBareMetalInstanceTypesClient struct {
 
 func (c *fakeBareMetalInstanceTypesClient) Get(ctx context.Context, req *privatev1.BareMetalInstanceTypesGetRequest, opts ...grpc.CallOption) (*privatev1.BareMetalInstanceTypesGetResponse, error) {
 	return c.getResponse, c.getError
+}
+
+func conditionOf(t *task, conditionType privatev1.BareMetalInstanceConditionType) *privatev1.BareMetalInstanceCondition {
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() == conditionType {
+			return condition
+		}
+	}
+	return nil
 }

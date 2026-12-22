@@ -18,7 +18,6 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -68,13 +67,13 @@ func (c *deleteRunner) run(cmd *cobra.Command, args []string) (err error) {
 	client := publicv1.NewVolumesClient(conn)
 
 	// Resolve volume by name or ID:
-	volume, err := lookup.Find(ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
+	volume, err := lookup.FindScoped(ctx, ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
 		if project := config.ProjectFromContext(ctx); project != "" {
 			filter = fmt.Sprintf("(%s) && this.metadata.project == %s", filter, strconv.Quote(project))
 		}
 		resp, err := client.List(ctx, publicv1.VolumesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list volumes: %w", err)

@@ -14,7 +14,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -81,6 +80,19 @@ var _ = Describe("Invocation-local fallback Get caching", func() {
 	}
 })
 
+// Initial discovery must consider every fabric attachment of a worker, not only
+// the attachment the List returned last.
+var _ = It("resolves every attachment MAC for initial Agent discovery", func() {
+	r := &Reconciler{NetworkingProvisioningEnabled: true}
+	observed := indexWorkerBMIs(nil)
+	observed.networkAttachmentsByID["bmi-1"] = []*v1alpha1.NetworkAttachment{
+		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "aa:bb:cc:dd:ee:01"}}},
+		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "aa:bb:cc:dd:ee:02"}}},
+	}
+	Expect(r.workerMACResolver(observed)(context.Background(), "bmi-1")).To(
+		Equal([]string{"aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"}))
+})
+
 // R05-U3: a mutation ends the invocation. A successful BMI Create is not written
 // back into the observation, and no synthetic NotFound repairs a Delete.
 var _ = It("discards the observation snapshot after a mutation", func() {
@@ -104,7 +116,7 @@ var _ = It("discards the observation snapshot after a mutation", func() {
 var _ = It("keeps concurrent observations isolated and honors the configured MAC resolver", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
-	order := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order"}}
+	order := &v1alpha1.ClusterOrder{Name: "order"}
 	first := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "a", "id-a")})
 	second := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "b", "id-b")})
 

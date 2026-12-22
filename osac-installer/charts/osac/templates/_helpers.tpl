@@ -99,12 +99,20 @@ namespace) used by the fulfillment service.
 fulfillment-service
 {{- end }}
 
+{{- define "osac.auditKafkaUserName" -}}
+fulfillment-audit-consumer
+{{- end }}
+
 {{/*
 Name of the Secret in the release namespace that holds the fulfillment Kafka
 connection properties (brokers, user, and password).
 */}}
 {{- define "osac.fulfillmentKafkaSecretName" -}}
 fulfillment-service-kafka
+{{- end }}
+
+{{- define "osac.auditKafkaSecretName" -}}
+fulfillment-audit-consumer-kafka
 {{- end }}
 
 {{/*
@@ -154,6 +162,32 @@ Uses .Values.cliImage for the container image.
       key: {{ $clientID.key | quote }}
 - name: FULFILLMENT_CLIENT_SECRET_FILE
   value: /var/run/secrets/fulfillment-client-secret/client-secret
+{{- end -}}
+
+{{- define "osac.fulfillmentAuthEnvOptional" -}}
+{{- $clientID := include "osac.fulfillmentAuthCredential" (list . "client-id") | fromJson -}}
+- name: FULFILLMENT_ISSUER_URL
+  value: {{ tpl .Values.service.auth.issuerUrl . | quote }}
+- name: FULFILLMENT_CLIENT_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ $clientID.name | quote }}
+      key: {{ $clientID.key | quote }}
+      optional: true
+- name: FULFILLMENT_CLIENT_SECRET_FILE
+  value: /var/run/secrets/fulfillment-client-secret/client-secret
+{{- end -}}
+
+{{- define "osac.fulfillmentAuthVolumeOptional" -}}
+{{- $clientSecret := include "osac.fulfillmentAuthCredential" (list . "client-secret") | fromJson -}}
+- name: fulfillment-client-secret
+  secret:
+    secretName: {{ $clientSecret.name | quote }}
+    defaultMode: 0440
+    optional: true
+    items:
+    - key: {{ $clientSecret.key | quote }}
+      path: client-secret
 {{- end -}}
 
 {{- define "osac.fulfillmentAuthVolumeMount" -}}

@@ -109,15 +109,30 @@ describe('buildClusterCatalogItemCreatePayload', () => {
           items: {
             workers: {
               size: 3,
-              baremetalInstanceType: { id: 'bmit-worker', name: 'worker', tenant: 'shared' },
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: 'bmit-worker', name: 'worker', tenant: 'shared' },
+                },
+              },
             },
             infra: {
               size: 1,
-              baremetalInstanceType: { id: 'bmit-infra', name: 'infra', tenant: 'shared' },
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: 'bmit-infra', name: 'infra', tenant: 'shared' },
+                },
+              },
             },
             legacy: {
               size: 1,
-              baremetalInstanceType: { id: 'bmit-legacy', name: 'legacy', tenant: 'shared' },
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: 'bmit-legacy', name: 'legacy', tenant: 'shared' },
+                },
+              },
             },
           },
         },

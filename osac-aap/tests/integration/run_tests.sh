@@ -37,6 +37,17 @@ run_ansible_playbook() {
     "$@"
 }
 
+run_storage_provider_test() {
+  local storage_test="$1"
+  local diagnostics_file="$2"
+  if [[ "$storage_test" == netapp_storage_provider ]]; then
+    local -x ANSIBLE_STRATEGY_PLUGINS="${SCRIPT_DIR}/strategy_plugins"
+    local -x ANSIBLE_STRATEGY=netapp_tbc_diagnostics
+    local -x OSAC_NETAPP_TBC_DIAGNOSTICS="$diagnostics_file"
+  fi
+  run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v
+}
+
 run_config_as_code_playbook() {
   ANSIBLE_CONFIG="${SCRIPT_DIR}/ansible.cfg" \
   ANSIBLE_JINJA2_NATIVE=true \
@@ -86,15 +97,19 @@ ROLE_TESTS=(
   "netris_fabric"
   "cudn_evpn"
   "network_task_playbook"
+  "osac_csi_storage_class"
+  "cluster_csi_install"
 )
 
 ROLE_SCENARIO_TESTS=(
   "cluster_working_namespace:test_not_found"
+  "compute_instance_create:missing_target_namespace"
   "cluster_working_namespace:test_predefined"
   "cluster_working_namespace:test_found"
   "caas_core_lifecycle:install"
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
+  "compute_instance_create:user_data_sources"
   "compute_instance_create:volume_id_validation"
   "compute_instance_create:volume_id_annotations"
   "compute_instance_create:storage_tier_mapping"
@@ -196,7 +211,11 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
     if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
-    run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    if [ "$entry" = "compute_instance_create:user_data_sources" ]; then
+      "${ANSIBLE_PYTHON_INTERPRETER}" targets/compute_instance_create/files/user_data_api.py
+    else
+      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    fi
   ); then
     echo "  ✓ Passed"
     PASSED+=("$role:$scenario")
@@ -215,7 +234,8 @@ OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templ
 
 for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
     test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
-    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs; do
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs \
+    test_root_disk_image_url; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")
@@ -236,6 +256,21 @@ for scenario in test_happy_path test_tier_not_available test_empty_list test_dup
     PASSED+=("tenant_storage_class:${scenario}")
   else
     FAILED+=("tenant_storage_class:${scenario}")
+  fi
+done
+echo ""
+
+echo "=== Running OSAC CSI Storage Role Tests ==="
+echo ""
+
+OSAC_CSI_STORAGE_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/osac_csi_storage/tests/test.yml"
+
+for scenario in test_hub_path_rejected test_input_validation test_install_driver_values; do
+  echo "Testing osac_csi_storage: ${scenario}"
+  if run_ansible_playbook "${OSAC_CSI_STORAGE_TEST}" -e "${scenario}=true"; then
+    PASSED+=("osac_csi_storage:${scenario}")
+  else
+    FAILED+=("osac_csi_storage:${scenario}")
   fi
 done
 echo ""
@@ -278,13 +313,13 @@ else
   FAILED+=("storage_provider_namespace_defaults")
 fi
 
-# Validation-only tests for the storage_provider role's dispatcher logic -- no kind cluster
-# or mock VMS server required, so these run unconditionally (not gated behind
-# STORAGE_TESTS_ENABLED). Requires two separate invocations: ansible-core raises a
-# runner-level ERROR! when include_role targets a genuinely-missing role name (the "invalid
-# provider" scenario), which aborts the whole process even though that scenario's own rescue
-# block already passed. The second invocation resumes at the next scenario to cover
-# everything after it.
+# Dispatcher tests for the storage_provider role. They need no mock VMS server and run
+# unconditionally (not gated behind STORAGE_TESTS_ENABLED); the tenant-credentials-only
+# setup plays read the hub Secret, so they need the Kind cluster. Requires two separate
+# invocations: ansible-core raises a runner-level ERROR! when include_role targets a
+# genuinely-missing role name (the "invalid provider" scenario), which aborts the whole
+# process even though that scenario's own rescue block already passed. The second
+# invocation resumes at the next scenario to cover everything after it.
 STORAGE_PROVIDER_UNIT_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/service/roles/storage_provider/tests/test.yml"
 
 if run_ansible_playbook "${STORAGE_PROVIDER_UNIT_TEST}" -v -e storage_provider_csi_backends_enabled=false; then
@@ -354,6 +389,13 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "storage_provider_teardown_retry_state"
     "storage_provider_teardown_same_endpoint"
     "netapp_storage_provider"
+    # Pure FlashBlade setup target: runs tasks/main.yml (not the ROLE_TESTS
+    # baseline.yml entrypoint) and needs the mock FlashBlade server that
+    # setup_test_env.sh starts under this same STORAGE_TESTS_ENABLED gate.
+    "pure_storage_setup"
+    "pure_storage_ensure_sc"
+    "pure_storage_multi_tenant"
+    "pure_storage_controller_lifecycle"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since
@@ -376,8 +418,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
 
   for storage_test in "${STORAGE_TESTS[@]}"; do
     echo "  Running: $storage_test"
-    log_file="/tmp/osac_storage_test_${storage_test}.log"
-    if run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v > "${log_file}" 2>&1; then
+    log_file="${TMPDIR:-/tmp}/osac_storage_test_${storage_test}.log"
+    diagnostics_file=""
+    if [[ "$storage_test" == netapp_storage_provider ]]; then
+      diagnostics_file=$(mktemp) || echo "  Could not create NetApp TBC diagnostics file"
+    fi
+    if run_storage_provider_test "$storage_test" "$diagnostics_file" > "${log_file}" 2>&1; then
       echo "  ✓ ${storage_test} passed"
       PASSED+=("$storage_test:baseline")
     else
@@ -386,6 +432,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
       tail -60 "${log_file}" 2>/dev/null || true
       echo "  --- end ${storage_test} failure log ---"
       FAILED+=("$storage_test:baseline")
+    fi
+    if [[ -n "$diagnostics_file" ]]; then
+      # The strategy writes only allowlisted fields here. Read the complete
+      # sidecar independently of the bounded Ansible log excerpt above.
+      cat -- "$diagnostics_file" || true
+      rm -f -- "$diagnostics_file" || true
     fi
   done
 fi

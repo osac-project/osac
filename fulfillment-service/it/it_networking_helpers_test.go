@@ -70,7 +70,7 @@ func cleanupNetworkFixtureResource(
 		}
 		if metadata.HasDeletionTimestamp() && len(metadata.GetFinalizers()) > 0 {
 			var clearErr error
-			for attempt := 0; attempt < maxFinalizerUpdateAttempts; attempt++ {
+			for attempt := range maxFinalizerUpdateAttempts {
 				clearErr = clearFinalizers(ctx)
 				if grpcstatus.Code(clearErr) == grpccodes.NotFound {
 					clearErr = nil
@@ -132,6 +132,12 @@ func sharedNetworkClass(ctx context.Context,
 					EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 						SupportsEastWestEthernet: true,
 					}.Build(),
+					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     22,
+						}.Build(),
+					},
 					AddressPlan: privatev1.AddressPlan_builder{
 						Overlay: 0.75,
 						Fabric:  0.125,
@@ -254,7 +260,7 @@ func setExternalIPFixtureState(
 	state privatev1.ExternalIPState,
 ) error {
 	const maxAttempts = 5
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		response, err := client.Get(ctx, privatev1.ExternalIPsGetRequest_builder{Id: id}.Build())
 		if err != nil {
 			return err
@@ -294,7 +300,7 @@ func setNATGatewayFixtureState(
 	state privatev1.NATGatewayState,
 ) error {
 	const maxAttempts = 5
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		response, err := client.Get(ctx, privatev1.NATGatewaysGetRequest_builder{Id: id}.Build())
 		if err != nil {
 			return err
@@ -377,7 +383,7 @@ func mutateExternalIPAttachmentFinalizersWithRetry(
 ) error {
 	const maxAttempts = 5
 	var err error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		response, getErr := client.Get(ctx, privatev1.ExternalIPAttachmentsGetRequest_builder{Id: id}.Build())
 		if getErr != nil {
 			return getErr
@@ -556,7 +562,7 @@ func setClusterFixtureReadiness(ctx context.Context, client privatev1.ClustersCl
 		apiEndpoint = "198.51.100.10"
 		ingressEndpoint = "198.51.100.11"
 	}
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		response, getErr := client.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
 		if getErr != nil {
 			return getErr
@@ -722,7 +728,7 @@ func updateNetworkClassStatusWithRetry(
 ) error {
 	const maxAttempts = 5
 	var err error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		response, getErr := client.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
 		if getErr != nil {
 			return getErr

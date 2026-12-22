@@ -30,6 +30,10 @@ type OpenStackClient struct {
 	newServiceClient func(ctx context.Context) (*gophercloud.ServiceClient, error)
 }
 
+func (c *OpenStackClient) Capabilities() ProviderCapabilities {
+	return ProviderCapabilities{SecureBoot: SecureBootSupportRequestOnly}
+}
+
 func NewOpenStackClient(ctx context.Context, cfg *Config) (Client, error) {
 	var cloud clientconfig.Cloud
 	if cfg != nil && cfg.Options != nil {
@@ -87,8 +91,7 @@ func isAuthError(err error) bool {
 	if gophercloud.ResponseCodeIs(err, http.StatusUnauthorized) {
 		return true
 	}
-	var errReauth *gophercloud.ErrUnableToReauthenticate
-	if errors.As(err, &errReauth) {
+	if _, ok := errors.AsType[*gophercloud.ErrUnableToReauthenticate](err); ok {
 		return true
 	}
 	var errAfterReauth *gophercloud.ErrErrorAfterReauthentication

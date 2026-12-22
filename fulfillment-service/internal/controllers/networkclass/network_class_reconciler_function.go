@@ -24,7 +24,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -172,12 +171,10 @@ func (r *function) ensureCR(ctx context.Context, networkClass *privatev1.Network
 	}
 	if object == nil {
 		object = &osacv1alpha1.NetworkClass{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    namespace,
-				GenerateName: "networkclass-",
-				Labels:       map[string]string{labels.NetworkClassUuid: networkClass.GetId()},
-			},
-			Spec: spec,
+			Namespace:    namespace,
+			GenerateName: "networkclass-",
+			Labels:       map[string]string{labels.NetworkClassUuid: networkClass.GetId()},
+			Spec:         spec,
 		}
 		if err := client.Create(ctx, object); err != nil {
 			return fmt.Errorf("failed to create the NetworkClass CR: %w", err)
@@ -265,6 +262,10 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 	if err != nil {
 		return osacv1alpha1.NetworkClassSpec{}, err
 	}
+	ports, err := externalIPProtocolPorts(networkClass.GetSpec().GetExternalIpProtocolPorts())
+	if err != nil {
+		return osacv1alpha1.NetworkClassSpec{}, err
+	}
 	spec := osacv1alpha1.NetworkClassSpec{
 		FabricManager: networkClass.GetFabricManager(),
 		K8sManager:    networkClass.GetK8SManager(),
@@ -274,7 +275,8 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 			IngressRules:           ingress,
 			EgressRules:            egress,
 		},
-		AddressPlan: controllers.AddressPlanSixteenths(networkClass.GetSpec().GetAddressPlan()),
+		AddressPlan:             controllers.AddressPlanSixteenths(networkClass.GetSpec().GetAddressPlan()),
+		ExternalIPProtocolPorts: ports,
 	}
 	if capabilities := networkClass.GetSpec().GetEastWestCapabilities(); capabilities != nil {
 		spec.EastWestCapabilities = &osacv1alpha1.NetworkClassEastWestCapabilities{
@@ -282,6 +284,35 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 		}
 	}
 	return spec, nil
+}
+
+func externalIPProtocolPorts(
+	ports []*privatev1.ExternalIPProtocolPort,
+) ([]osacv1alpha1.NetworkClassExternalIPProtocolPort, error) {
+	if len(ports) == 0 {
+		return nil, nil
+	}
+	result := make([]osacv1alpha1.NetworkClassExternalIPProtocolPort, 0, len(ports))
+	for _, item := range ports {
+		protocol := ""
+		switch item.GetProtocol() {
+		case privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP:
+			protocol = "TCP"
+		case privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP:
+			protocol = "UDP"
+		default:
+			return nil, fmt.Errorf("unsupported ExternalIP protocol '%s'", item.GetProtocol())
+		}
+		port := item.GetPort()
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("ExternalIP port %d is outside the valid range 1..65535", port)
+		}
+		result = append(result, osacv1alpha1.NetworkClassExternalIPProtocolPort{
+			Protocol: protocol,
+			Port:     int32(port),
+		})
+	}
+	return result, nil
 }
 
 func (r *function) updateStatus(

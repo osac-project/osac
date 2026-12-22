@@ -1,8 +1,6 @@
 module github.com/osac-project/osac-metering/adapters
 
-go 1.26.10
-
-require github.com/osac-project/osac-metering/schema v0.0.0
+go 1.27.4
 
 require (
 	github.com/IBM/sarama v1.62.0
@@ -11,6 +9,7 @@ require (
 	github.com/go-logr/stdr v1.2.2
 	github.com/onsi/ginkgo/v2 v2.33.1
 	github.com/onsi/gomega v1.42.1
+	github.com/osac-project/osac-metering/schema v0.0.0
 	github.com/prometheus/client_golang v1.24.1
 	github.com/xdg-go/scram v1.2.0
 )

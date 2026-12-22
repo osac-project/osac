@@ -1,0 +1,18 @@
+.osac-vm-detail-table-container {
+  align-items: stretch;
+  display: flex;
+  flex-direction: column;
+  max-width: 64rem;
+  width: 100%;
+}
+
+.osac-vm-detail-table {
+  max-width: 64rem;
+  width: 100%;
+}
+
+.osac-vm-detail-table-pagination {
+  flex-wrap: nowrap;
+  margin-block-start: var(--pf-t--global--spacer--md);
+  width: 100%;
+}

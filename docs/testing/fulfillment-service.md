@@ -12,6 +12,7 @@ Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md
 |---|---|---|---|
 | Unit | Go suites under `internal/` | Local logic and controlled-client reconcilers | External clients are doubles where the suite declares them; some packages also start PostgreSQL. |
 | Component integration (server/database) | `internal/servers` | In-process servers and a real PostgreSQL testcontainer | Not a deployed service; tenancy, attribution, and external clients may be doubles. |
+| Contract (shipped machine identities) | `it/realmauth` | Seven real Keycloak client/import contracts from fresh imports, exact claims, generated public/private RPCs and v1 reflection through production JWT verification and PostgreSQL role permissions from shipped migrations | Existing realms are not migrated. Prerequisites/UI positive remains missing (OSAC-8052), with real rejection evidence. Empty resource handlers; no resource persistence, tenant filtering, Kubernetes or storage provisioning. |
 | Component integration (deployed) | The deployed `it/` suite, run through the installer integration target with the fulfillment suite selected | Deployed Fulfillment Service, PostgreSQL, authenticated APIs, Kubernetes, and the CLI from this checkout | Provider networking is disabled. Only the `networking-operator` and `compute-storage` phases deploy the current operator; other cases do not establish operator/provider behavior. |
 | Component integration (identity) ([DEV] [OSAC-6553](https://redhat.atlassian.net/browse/OSAC-6553), [OSAC-6554](https://redhat.atlassian.net/browse/OSAC-6554), [OSAC-6555](https://redhat.atlassian.net/browse/OSAC-6555), [OSAC-6556](https://redhat.atlassian.net/browse/OSAC-6556)) | Service-account, RoleBinding, and service-account CLI suites in `it/`, via the deployed target above | Fulfillment, PostgreSQL, Keycloak, and the configured runtime identities | Failure-injection cases run the service and reconciler in process against PostgreSQL and Keycloak; they do not exercise the deployed controller loop, and external provider provisioning is out of scope. |
 | E2E | `../tests/e2e/` | Deployed cross-component user journeys | Requires the corresponding operators, AAP, and providers. |
@@ -30,10 +31,15 @@ a recording double; no provider, CSI, or VM execution. The operator-side
 boundary is in the [osac-operator guide](osac-operator.md); deployed disk
 identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
 
+The capture-only AAP recorder is written in Go. Run its protocol and race tests
+from `fulfillment-service/` with
+`go test -race ./it/testdata/computestorageaap`. The deployed suite builds it
+for the scheduled node and stages it in an unprivileged test Pod.
+
 ### ComputeInstance retry-status projection
 
-The combined `compute-storage` suite extends the existing AAP HTTP recorder
-to report a retryable failure, hold the next job running, and then complete it.
+The combined `compute-storage` suite uses the Go AAP HTTP recorder to report a
+retryable failure, hold the next job running, and then complete it.
 Public Get assertions cover `RetryScheduled`, `RetryRunning`, failure retention
 with the original timestamp, and explicit removal after success. The fixture
 then writes VM status to exercise `ProvisioningStorage` and
@@ -92,6 +98,11 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   Fulfillment and PostgreSQL; the network provider is omitted, so that
   coverage does not imply a provisioned VM or provider execution. Read the
   fixtures before extending those cases.
+- MCP normalized outcomes ([OSAC-5844](https://redhat.atlassian.net/browse/OSAC-5844))
+  are covered by unit table tests for every registered family and by a
+  deployed integration test that reads the same Project outcome from an
+  in-process MCP server and a separately started MCP process with fresh client
+  sessions.
 - MCP write safety ([OSAC-5851](https://redhat.atlassian.net/browse/OSAC-5851))
   uses typed client failure injection, a pass-through token exchanger, deployed
   Fulfillment, and PostgreSQL. Its unit suite also uses the generated public
@@ -118,8 +129,12 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   `SUITE=fulfillment` deployment, which disables that feature; this run does
   not establish provider lifecycle coverage. Its ExternalIPAttachment request
   uses missing dependencies and verifies rejection without persistence. Real
-  address
-  reachability and NAT behavior belong to [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+  address reachability and NAT behavior belong to
+  [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+- MCP network replacement is covered only at the DEV boundary in
+  [OSAC-5855](https://redhat.atlassian.net/browse/OSAC-5855); provider-backed
+  replacement and cleanup remain QE coverage in
+  [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
 - VM power and restart coverage
   ([OSAC-5850](https://redhat.atlassian.net/browse/OSAC-5850)) uses
   `it_mcp_server_test.go` through the deployed Fulfillment and PostgreSQL
@@ -179,8 +194,9 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   denied. No CLI journey covers the quota APIs.
 - Quota enforcement in the request path
   ([DEV] [OSAC-7614](https://redhat.atlassian.net/browse/OSAC-7614)):
-  `internal/servers/quota_enforcement_test.go` covers the
-  generic server's check against real PostgreSQL: a create or update over a
+  these specs run with enforcement enabled; the CI profiles and the integration suite opt in.
+  `internal/servers/quota_enforcement_test.go` covers the generic server's check against real
+  PostgreSQL: a create or update over a
   project, ancestor-project or tenant limit fails with `FAILED_PRECONDITION`,
   ErrorInfo reason `QUOTA_EXCEEDED` and a `QuotaFailure` detail naming the
   scope, dimension, limit, usage, added amount and the field paths that add
@@ -241,7 +257,8 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   second cluster of the same size is refused upfront. The E2E suite sets
   generous default limits at session start (tests/e2e/conftest.py) and
   where it creates types, tiers and GPU resources, because a dimension
-  with no default has limit 0. Not exercised: the quota publisher (the
+  with no default has limit 0 when enforcement is enabled. The deployment
+  must set `global.quota.enabled=true`. Not exercised: the quota publisher (the
   notifications API, [OSAC-75](https://redhat.atlassian.net/browse/OSAC-75),
   does not exist; warnings accumulate in the outbox by design), and the
   host-retry journey, whose retrying count is not implemented
@@ -261,6 +278,16 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   serially restart and restore the grpc-server. Secret mounts are patched by
   the fixture, not rendered by the installer, so this does not verify chart
   wiring. Real-provider and cross-component E2E are outside this boundary.
+- Catalog pricing inventory, rate resolution, and provider rate cards
+  ([OSAC-6873](https://redhat.atlassian.net/browse/OSAC-6873),
+  [OSAC-6889](https://redhat.atlassian.net/browse/OSAC-6889),
+  [OSAC-6890](https://redhat.atlassian.net/browse/OSAC-6890),
+  [OSAC-6891](https://redhat.atlassian.net/browse/OSAC-6891)): pricing and
+  rate-card handlers run in process with `internal/testing/billingfake` and
+  real PostgreSQL, and regular-user denials run against the deployed public
+  and private APIs. The configured-provider read paths use
+  `internal/testing/billingstub` over HTTPS in the existing fulfillment CI
+  leg. No real M360 provider is contacted.
 
 - **StorageTier/Volume reference guard ([OSAC-7049](https://redhat.atlassian.net/browse/OSAC-7049), DEV):** `internal/cmd/service/start/grpcserver`, `internal/servers` and `internal/database/migrations` exercise production DAOs and in-process handlers against temporary PostgreSQL, including concurrent access. Tenancy and attribution are controlled; deployed service, operator and provider behavior is not covered.
 
@@ -306,9 +333,11 @@ The same make targets also emit Ginkgo JUnit reports, gated on the
 `JUNIT_REPORT_DIR` variable (empty by default, in both the installer and the
 CaaS integration Makefiles): one `<phase>.xml` file per phase, with the same
 stale-report clearing as the JSON reports. CI sets the variable and merges the
-phase files into the single `junit.xml` at the root of the run's
-`osac-logs-it-<suite>-<run_id>` log bundle, which the ci-observe monitoring
-reads; the phases of one suite share Ginkgo's suite description, so each
-merged `<testsuite>` name carries the phase file's stem.
+phase files into the single `junit.xml` at the root of each
+`osac-logs-it-<suite>-<run_id>` log bundle. Fulfillment bundles append
+`-group-<number>`; repeated runs also append their repetition suffix. The
+ci-observe readers must collect all Fulfillment group bundles. The phases of
+one suite share Ginkgo's suite description, so each merged `<testsuite>` name
+carries the phase file's stem.
 
 BMaaS validation and public network-status coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

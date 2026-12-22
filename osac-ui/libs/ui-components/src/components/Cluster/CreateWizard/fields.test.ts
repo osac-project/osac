@@ -37,7 +37,12 @@ describe('getInitialFormValues — node sets', () => {
                 items: {
                   workers: {
                     size: 2,
-                    baremetalInstanceType: { id: 'bmit-worker', name: 'worker', tenant: 'shared' },
+                    worker: {
+                      case: 'bareMetal',
+                      value: {
+                        instanceType: { id: 'bmit-worker', name: 'worker', tenant: 'shared' },
+                      },
+                    },
                   },
                 },
               },
@@ -69,11 +74,21 @@ describe('getInitialFormValues — node sets', () => {
                   items: {
                     workers: {
                       size: 3,
-                      baremetalInstanceType: { id: 'bmit-gpu', name: 'gpu-host' },
+                      worker: {
+                        case: 'bareMetal',
+                        value: {
+                          instanceType: { id: 'bmit-gpu', name: 'gpu-host' },
+                        },
+                      },
                     },
                     infra: {
                       size: 1,
-                      baremetalInstanceType: { id: 'bmit-worker', name: 'worker' },
+                      worker: {
+                        case: 'bareMetal',
+                        value: {
+                          instanceType: { id: 'bmit-worker', name: 'worker' },
+                        },
+                      },
                     },
                   },
                 },

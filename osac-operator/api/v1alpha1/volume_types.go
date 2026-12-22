@@ -27,7 +27,44 @@ type VolumeTopology struct {
 	Segments map[string]string `json:"segments,omitempty"`
 }
 
-// VolumeSpec defines the desired state of Volume.
+// ComputeInstanceLocalReference identifies the ComputeInstance that owns a
+// volume. It follows the OSAC localReference standard and is carried
+// verbatim from the ComputeInstance reference.
+type ComputeInstanceLocalReference struct {
+	// ID is the ComputeInstance API identifier.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+
+	// Name is the ComputeInstance name, carried for observability.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name,omitempty"`
+}
+
+// ClusterLocalReference identifies the Cluster that owns a volume. It
+// follows the OSAC localReference standard.
+type ClusterLocalReference struct {
+	// ID is the Cluster API identifier.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+
+	// Name is the Cluster name, carried for observability.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name,omitempty"`
+}
+
+// VolumeSpec defines the desired state of Volume. The type-level rules keep
+// the optional immutable fields' presence stable across updates: a field-level
+// self == oldSelf rule alone is skipped by the API server when the field is
+// absent from the old or the new object, so removing and re-adding the field
+// would bypass the value check.
+// +kubebuilder:validation:XValidation:rule="has(self.topology) == has(oldSelf.topology) && (!has(self.topology) || self.topology == oldSelf.topology)",message="topology is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance) || self.computeInstance == oldSelf.computeInstance)",message="computeInstance owner is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster) || self.cluster == oldSelf.cluster)",message="cluster owner is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) <= 1",message="at most one owner may be set"
 type VolumeSpec struct {
 	// StorageTier is the name of the StorageTier that determines which provider
 	// and protocol serve this volume.
@@ -58,8 +95,18 @@ type VolumeSpec struct {
 	// advertise VOLUME_ACCESSIBILITY_CONSTRAINTS for topology to take
 	// effect. Immutable after creation.
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="topology is immutable"
 	Topology *VolumeTopology `json:"topology,omitempty"`
+
+	// Owner: the workload that owns this volume's lifecycle. At most one
+	// owner field may be set; unset means a standalone volume. Once set,
+	// the owner is immutable — no owner-to-owner moves and no un-adopting.
+	// CaaS volumes are owned by their CaaS cluster, for which a dedicated
+	// owner arm is future work.
+	ComputeInstance *ComputeInstanceLocalReference `json:"computeInstance,omitempty"`
+
+	// Cluster that owns this volume. See the computeInstance field for
+	// owner semantics.
+	Cluster *ClusterLocalReference `json:"cluster,omitempty"`
 }
 
 // VolumeAccessMode defines valid Kubernetes PersistentVolume access modes.
@@ -105,6 +152,9 @@ const (
 	// VolumeConditionVendorProvisioned indicates whether the volume has been
 	// provisioned on the vendor storage array.
 	VolumeConditionVendorProvisioned VolumeConditionType = "VendorProvisioned"
+	// VolumeConditionVASTNFSPreparationReady indicates whether the tenant's
+	// VAST NFS preparation is available and valid for the selected backend.
+	VolumeConditionVASTNFSPreparationReady VolumeConditionType = "VASTNFSPreparationReady"
 )
 
 // VolumeStatus defines the observed state of Volume.

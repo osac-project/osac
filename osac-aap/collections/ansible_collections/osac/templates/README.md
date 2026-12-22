@@ -93,8 +93,21 @@ The following are read from the `ComputeInstance` spec:
 | `spec.diskImage` | DiskImage reference (name or id) |
 | `spec.runStrategy` | VM run strategy (Always, Halted, etc.) |
 | `spec.sshKey` | SSH public key for VM access |
-| `spec.userDataSecretRef.name` | Secret containing cloud-init user data |
+| `spec.userDataSecretRef.name` | Management-cluster staging Secret for inline user data |
+| `spec.userDataFulfillmentSecretRef.id` | Canonical OSAC Secret ID for a direct Fulfillment read |
 | `spec.additionalDisks` | Additional data disks |
+
+The ComputeInstance create job reuses the Secret in the VM namespace when it
+matches the ComputeInstance and its `spec.userDataFulfillmentSecretRef.id`.
+When the job needs to create that copy, it uses the protected Fulfillment
+Secret reader credential and checks that the source belongs to the
+ComputeInstance tenant. Deleting the Fulfillment Secret leaves the local copy
+available. If the job needs a fresh copy after deletion, provisioning fails.
+Inline user data uses the staging Secret named in `spec.userDataSecretRef.name`.
+Submit ComputeInstances through Fulfillment so it validates tenant access and
+canonicalizes the reference before projection to Kubernetes. After rotating the
+reader credential, verify a fresh operator-driven ComputeInstance create with
+Secret-backed user data.
 
 **Windows-specific behavior** (when guest OS resolves to `windows`): hostname via sysprep unattend.xml (15-character NetBIOS limit), enhanced Hyper-V enlightenments and clock policy, SATA sysprep CD-ROM, optional CloudBase-Init user-data secret, 900s ready wait.
 
@@ -199,9 +212,10 @@ extra_var, each tier declares its provider, and the service-layer dispatcher
 template role with the filtered tier subset.
 
 1. Create role structure. The role **MUST** be named `{provider}_storage` (e.g.,
-   `vast_storage`, `netapp_storage`). This naming convention is enforced by the
-   dispatcher at `osac.service.storage_provider`, which constructs the role name
-   dynamically: `osac.templates.{{ provider }}_storage`. Using a different naming
+   `vast_storage`, `lvms_storage`). The dispatcher at `osac.service.storage_provider`
+   resolves the role name in `tasks/_resolve_provider_role.yaml`, which falls back to
+   `osac.templates.{{ provider }}_storage` (see "Dispatcher pattern" for the full order,
+   including the `caas` target and the `netapp` mapping). Using a different naming
    pattern will cause a runtime role-not-found error.
    ```bash
    mkdir -p roles/my_provider_storage/{tasks,defaults,meta}
@@ -233,7 +247,10 @@ template role with the filtered tier subset.
    - `tasks/ensure_storage_class.yaml` — K8s StorageClass provisioning per tier.
      Must set `storage_provider_storage_class_names` (list of SC entries, one per tier).
      Must apply `osac.openshift.io/tenant`, `osac.openshift.io/storage-tier`, and
-     `osac.openshift.io/storage-provider` labels.
+     `osac.openshift.io/storage-provider` labels. Exception: `osac_csi_storage`
+     StorageClasses on CaaS guest clusters carry only the
+     `osac.openshift.io/managed-by: osac-csi-driver` label and the `osac.tier`
+     parameter (see the OSAC CSI provider specifics below).
    - `tasks/teardown_cluster_storage.yaml` — remove cluster-side K8s resources
      (StorageClasses, VolumeSnapshotClasses, CSI Secrets/configs).
    - `tasks/teardown_backend.yaml` — remove or release backend resources and hub
@@ -247,13 +264,17 @@ template role with the filtered tier subset.
    env-var or K8s Secret fallback for admin credentials.
 
 5. **Provisioning targets:** Each provider declares only the targets it implements
-   via `meta/osac.yaml`. `caas` is currently supported by the `lvms_storage`
-   provider (installs LVMS on the guest cluster, creates per-tenant StorageClasses).
+   via `meta/osac.yaml`. On `caas`, `lvms_storage` installs LVMS on the guest cluster and
+   creates per-tenant StorageClasses; every other provider is served by `osac_csi_storage`
+   unless it is listed in `storage_provider_guest_native_providers` (see "Dispatcher
+   pattern"). A new provider that runs its own CSI driver on guest clusters must be added to
+   that list to keep its own role on `caas`.
    HCP-level targets (`hcp_control_plane`, `hcp_worker_root`, `hcp_data_plane`)
    are defined but not yet implemented by any provider.
 
-**CaaS provisioning targets:** `caas` is supported by the `lvms_storage` provider
-(OSAC-3234). `hcp_control_plane`, `hcp_worker_root`, and `hcp_data_plane` remain
+**CaaS provisioning targets:** `caas` is served by the `lvms_storage` provider
+(OSAC-3234) and, for all other providers, by `osac_csi_storage`.
+`hcp_control_plane`, `hcp_worker_root`, and `hcp_data_plane` remain
 unimplemented — they are defined in the provisioning target enum for future
 network-attached storage providers that serve HCP worker nodes directly.
 
@@ -291,8 +312,35 @@ enforcement.
 
 **Dispatcher pattern:** `osac.service.storage_provider` validates inputs (tier list,
 provider allowlist, protocol allowlist, provisioning target enum, max tier count) then
-dispatches to `osac.templates.{provider}_storage` via a `_dispatch_provider.yaml`
-wrapper (Ansible does not support `loop:` on `include_role`).
+dispatches each provider to the role chosen by `tasks/_resolve_provider_role.yaml`, via a
+`_dispatch_provider.yaml` wrapper (Ansible does not support `loop:` on `include_role`).
+
+The resolver reads the provider name (hyphens read as underscores) and the
+`storage_provider_provisioning_target` input (`vmaas` or `caas`, default `vmaas`; any other
+value is refused). It picks the role in this order:
+
+1. Target `caas`, action `ensure_storage_class` or `teardown_cluster_storage`, and the
+   provider is not in `storage_provider_guest_native_providers` (default `[lvms]`):
+   `osac_csi_storage`. The list is compared after hyphens are read as underscores and a
+   trailing `_storage` is removed, so `lvms`, `lvms_storage` and `lvms-storage` all count
+   as guest-native. Backend `setup` and `teardown_backend` fall through to rules 2 to 4.
+2. Provider `netapp`, for every action: `osac_csi_storage`.
+3. Provider name already ends in `_storage`: that role.
+4. Otherwise: `{provider}_storage`.
+
+On `vmaas` only rules 2 to 4 apply, so existing VMaaS routing is unchanged. Before the
+resolver runs, a `vmaas` `ensure_storage_class` or `teardown_cluster_storage` dispatch fails
+for a provider outside `storage_provider_vmaas_supported_providers` (default
+`[vast, lvms, pure]`), naming the provider and its gap (netapp: the API accepts it only
+with `cspManaged: true`). Backend `setup` and
+`teardown_backend` are not affected. On `caas`, every
+tier (nfs or block) of a non-guest-native provider routes to `osac_csi_storage`. On `caas`,
+VAST block tiers are refused after all other StorageClasses are created (reason
+`vast_block_unsupported_on_caas`, no StorageClass for them). VAST NFS tiers are refused the
+same way when the tenant cluster has no VAST NFS node plugin (reason
+`vast_nfs_plugin_not_installed`). Every other tier, including those on other VAST backends,
+still gets its StorageClass, and netapp and pure block tiers are unaffected. This covers
+CLaaS (ClusterOrder) storage only.
 
 **VAST provider specifics:** The `vast_storage` role creates per-tenant VMS managers
 (TENANT_ADMIN user type) with random passwords via REST API (`POST /api/managers/`).
@@ -300,6 +348,49 @@ The vendored `vastdata.vms` collection has no module for managers, roles, QoS po
 or API tokens — these 4 resources use `ansible.builtin.uri` directly. Per-tenant
 credentials are stored in a hub-cluster Secret and used in CSI Secrets. Password
 rotation requires teardown + re-provisioning.
+
+**VAST without admin credentials (tenant-credentials-only mode):** A backend runs in
+this mode only when its entry in `storage_backend_connections` is a mapping with a
+non-blank `endpoint` and a blank `username` and a blank `password`. Blank means missing,
+null or an empty string; there is no trimming, so whitespace counts as present. Any other
+incomplete shape, such as only one of the two credentials, a null or string entry, `{}` or a blank
+endpoint, is not this mode and fails the "missing one or more of endpoint,
+username, password" validation. In this mode `setup` and `teardown_backend` make no VAST
+calls, do not run the OLM-based vendor CSI operator install (`ensure_csi_operator.yaml`)
+and write no hub Secret. `setup` reports `tenant_credentials_only: true` in its tenant
+config. `ensure_storage_class` is not supported in this mode: it creates VMS views,
+policies and QoS with admin credentials. It fails with "VAST backend '<id>' has no admin
+credentials (tenant-credentials-only mode); StorageClass provisioning is not supported
+without admin credentials." before any hub Secret read or VAST call, and records reason
+`storage_class_unsupported_without_admin_credentials` in `osac_storage_provider_failures`.
+The dispatcher's hub vendor CSI controller step (`ensure_csi_backends.yaml`, off by
+default) is not affected by this mode: the hub VAST CSI controller is what the OSAC CSI
+volume path uses.
+
+- The mode is selected by missing credentials, so credentials that resolve empty (or
+  renamed keys) imitate it. Check what the operator passes if a backend unexpectedly
+  skips VAST work.
+- Limitation: this mode is not reachable through the API today: fulfillment-service
+  refuses a non-CSP storage backend without admin credentials ("credentials are required
+  for OSAC-managed storage backends"). It stays dormant until the API accepts a non-CSP
+  backend without admin credentials, which is expected under OSAC-7839. When it becomes
+  reachable, readiness for these backends has to come from the per-tenant record, because
+  a backend in this mode writes no hub Secret.
+- `setup` and `teardown_backend` first read the hub Secret
+  (`<prefix><tenant>-<backend_id>`) through the Kubernetes API, so the role needs hub
+  access even without admin credentials. They refuse, and fail the job, when an
+  admin-flow hub Secret exists (the VAST objects it records need admin credentials) or
+  when it cannot be read. Both record a failure in `osac_storage_provider_failures`
+  (reasons `admin_flow_leftovers_without_credentials` and `hub_secret_unreadable`).
+  The dispatcher's `ignore_errors` does not catch failures raised inside the included
+  role files, so a refusal in `teardown_backend` fails the teardown job and stops that
+  tenant's remaining backends. A refusal in `setup` also stops the tenant's remaining
+  backends, because the dispatcher's setup loop has no rescue.
+- The leftovers check relies on the hub Secret. VAST objects left without a Secret are
+  not detected: a failed admin-flow rollback (which deletes the Secret before the VAST
+  cleanup) or a job killed before the Secret write.
+- `teardown_backend` must not be dispatched with a guest kubeconfig: the hub Secret
+  lookup would miss and the teardown would report nothing to remove.
 
 **NetApp provider specifics (`netapp_storage`):** The `netapp_storage` role serves
 OSAC-managed NetApp ONTAP block tiers on VMaaS through NetApp Trident (`ontap-san`
@@ -388,15 +479,77 @@ Each dispatched `backend_id` uses exactly one of two modes, selected by its
   customer TBCs or Secrets. Bandwidth QoS belongs to the customer's virtual pools, so
   tiers with non-zero `qos_limits.static_limits` are rejected.
 
+In both modes, the direct `netapp_storage` role looks up each requested
+StorageClass by name and provisions only the missing classes. It leaves classes
+found by that lookup as they are, regardless of their labels or parameters.
+After backend provisioning, the role reads every requested name again
+before publishing `storage_provider_storage_class_names`. If any are absent,
+the role fails and lists their names. The service dispatcher's `netapp` route
+uses `osac_csi_storage`.
+
 `teardown_cluster_storage` removes only OSAC-managed resources
 (`app.kubernetes.io/managed-by=osac-aap`) and refuses to remove anything while a
 PersistentVolume or PersistentVolumeClaim still uses one of the tenant's
 StorageClasses. `teardown_backend` leaves the prepared SVM, accounts, and QoS policy
 groups untouched.
 
-**Block encryption:** When `spec.blockEncryptionPassphrase` is provided in the Tenant CR
+**OSAC CSI provider specifics (`osac_csi_storage`):** The role creates and deletes
+per-tier StorageClasses on a CaaS tenant cluster and nothing else. It requires the
+OSAC CSI driver to be registered there already (a `CSIDriver` named
+`osac_csi_driver_name`); without it `ensure_storage_class` fails and records the
+reason `csi_driver_not_registered` in `osac_storage_provider_failures`. It places no
+credentials on the cluster, and its StorageClasses do not allow volume expansion.
+`ensure_storage_class` creates no StorageClass, and does not fail, for two kinds of VAST
+tier:
+
+- VAST block tiers, reason `vast_block_unsupported_on_caas`.
+- VAST NFS tiers when the tenant cluster has no VAST NFS node plugin, that is, no
+  DaemonSet labelled `osac_csi_vast_nfs_node_label` in `osac_csi_driver_namespace`, reason
+  `vast_nfs_plugin_not_installed`. Only the DaemonSet's existence is checked, not its
+  readiness.
+
+The `storage_provider` dispatcher fails once after every provider backend pair was handled.
+The message names the refused tiers, and `osac_storage_provider_failures` gets one entry per
+reason with its tiers and backend IDs.
+Each StorageClass carries only the label `osac.openshift.io/managed-by: osac-csi-driver`
+and only the parameter `osac.tier: <tier>`. The guest cluster belongs to one tenant,
+so the CSI controller serving it must be started with `--tenant` (the `hubController`
+mode that `osac.service.cluster_csi_install` installs). A controller without
+`--tenant` refuses to create volumes from these classes rather than guess a tenant.
+`ensure_storage_class` leaves an existing StorageClass of the same name untouched and
+logs that it skipped it, so classes created with the older label and parameter set
+keep working without a patch to their immutable parameters.
+`teardown_cluster_storage` deletes every StorageClass on the guest cluster labeled
+`osac.openshift.io/managed-by=osac-csi-driver` and leaves other StorageClasses alone.
+Installing the driver is a separate entry point, `tasks_from: install_driver`, with
+`uninstall_driver` as its counterpart; the StorageClass actions do not call either.
+Callers map `osac_job_vars.fulfillment_endpoint` and
+`osac_job_vars.fulfillment_issuer_url` to the top-level vars `fulfillment_endpoint`
+and `fulfillment_issuer_url` that `install_driver` reads.
+`install_driver` accepts `osac_csi_driver_extra_values`, a dict merged recursively
+over the computed Helm values. The caller's values win, and a list replaces the
+computed list instead of merging. The caller fills it only from playbook or operator
+job vars, never from tenant-controlled input and never with a VAST credential.
+The caller's values win except for four keys, which change only through their own
+role variables: `driverName` (`osac_csi_driver_name`), `namespace`
+(`osac_csi_driver_namespace`), `controller.fulfillment.credentials.secretName`
+(`osac_csi_driver_credentials_secret_name`) and
+`controller.fulfillment.tls.insecureSkipVerify`
+(`osac_csi_driver_fulfillment_tls_insecure`). Extra values that change one of them
+fail the render with a message naming the key path, not the value.
+The per-cluster install job (`osac.service.cluster_csi_install`, enabled with the
+operator's `OSAC_CSI_INSTALL_ENABLED`) calls `install_driver` with `mode: guestNode`
+for the guest node release; it installs the controller on the hub in `hubController`
+mode with the tenant set. `uninstall_driver` has
+no caller, and none is needed today: fulfillment-service refuses to delete a tenant
+while it still has clusters (`rejectDeleteWhileResourcesExist` in
+`fulfillment-service/internal/servers/private_tenants_server.go`), and deleting a
+cluster removes its guest cluster.
+
+**Block encryption (`vast_storage` only; `osac_csi_storage` has no block-encryption
+handling):** When `spec.blockEncryptionPassphrase` is provided in the Tenant CR
 event payload, the passphrase is persisted to the hub Secret during `setup` and used by
-`ensure_storage_class` to populate the CSI Secret's `passphrase` field and set
+the `vast_storage` `ensure_storage_class` to populate the CSI Secret's `passphrase` field and set
 `hostEncryption: "true"` on block-protocol StorageClasses. On CSI Secret recreation,
 `ensure_storage_class` reads the passphrase from the hub Secret so it survives the
 original event. NFS encryption is managed at the VAST cluster level and is not
@@ -436,6 +589,14 @@ Templates integrate with OSAC through a well-defined interface:
 7. If absent, reads per-tenant creds from hub Secret, creates CSI Secret with tenant creds + per-tier StorageClasses
 8. On tenant deletion (`{{ aap_prefix }}-delete-org`), `teardown` reads stored config, deletes per-tier resources + per-tenant user
 9. Teardown validates provider type, handles legacy single-tier Secrets, gates hub Secret deletion on cleanup success
+
+The steps above describe the VAST provider on the hub (`vmaas`). For a ClusterOrder, the
+cluster-storage playbooks pass `storage_provider_provisioning_target: caas`, so the dispatcher
+resolves each tier's provider with the order in "Dispatcher pattern" above. A `vast` tier on a
+ClusterOrder is therefore served by `osac_csi_storage`: `ensure_storage_class` creates an OSAC CSI
+StorageClass on the guest cluster, reads no hub Secret and makes no VAST calls, and
+`teardown_cluster_storage` removes that StorageClass. The OSAC CSI driver must already be
+installed on the guest.
 
 ## Dependencies
 

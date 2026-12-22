@@ -24,7 +24,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -204,15 +203,13 @@ func (t *task) update(ctx context.Context) error {
 			return err
 		}
 		object := &osacv1alpha1.Subnet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.SubnetUuid: t.subnet.GetId(),
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: t.subnet.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.SubnetUuid: t.subnet.GetId(),
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: t.subnet.GetMetadata().GetTenant(),
 			},
 			Spec: spec,
 		}

@@ -43,7 +43,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Service-account infrastructure", Serial, func() {
+var _ = Describe("Service-account infrastructure", Serial, Label("area:core"), func() {
 	It("manages credentials without changing an unrelated Keycloak client", func(ctx context.Context) {
 		tenant, conn := createCatalogItemTenantAdminFixture(ctx)
 		api := publicv1.NewServiceAccountsClient(conn)
@@ -102,7 +102,7 @@ var _ = Describe("Service-account infrastructure", Serial, func() {
 			Metadata: publicv1.Metadata_builder{Labels: map[string]string{"purpose": "automation"}}.Build(),
 			Status: publicv1.ServiceAccountStatus_builder{
 				State:   publicv1.ServiceAccountState_SERVICE_ACCOUNT_STATE_FAILED,
-				Message: proto.String("forged"),
+				Message: new("forged"),
 			}.Build(),
 		}.Build()}.Build())
 		Expect(err).ToNot(HaveOccurred())

@@ -167,7 +167,7 @@ func handleCreateComputeInstance(
 		if err != nil {
 			return nil, CreateComputeInstanceOutput{}, err
 		}
-		project, err := preflightCreateComputeInstancePrerequisites(ctx, clients, input)
+		project, err := preflightCreateComputeInstancePrerequisites(ctx, clients, input, spec)
 		if err != nil {
 			return nil, CreateComputeInstanceOutput{}, err
 		}
@@ -235,8 +235,13 @@ func isDefiniteComputeInstanceCreateError(err error) bool {
 	}
 }
 
+// preflightCreateComputeInstancePrerequisites verifies the caller-visible resources and copies
+// their stored tenants into full references so ID lookups resolve in the selected scopes.
 func preflightCreateComputeInstancePrerequisites(
-	ctx context.Context, clients computeInstanceClients, input CreateComputeInstanceInput,
+	ctx context.Context,
+	clients computeInstanceClients,
+	input CreateComputeInstanceInput,
+	spec *publicv1.ComputeInstanceSpec,
 ) (*publicv1.Project, error) {
 	catalogResponse, err := clients.catalogItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{
 		Id: input.CatalogItem,
@@ -249,6 +254,7 @@ func preflightCreateComputeInstancePrerequisites(
 			"catalog item %s is not published", input.CatalogItem,
 		))
 	}
+	spec.GetCatalogItem().SetTenant(catalogResponse.GetObject().GetMetadata().GetTenant())
 
 	if input.DiskImageID != "" {
 		imageResponse, imageErr := clients.diskImages.Get(ctx, publicv1.DiskImagesGetRequest_builder{
@@ -262,6 +268,7 @@ func preflightCreateComputeInstancePrerequisites(
 				"disk image %s is obsolete", input.DiskImageID,
 			))
 		}
+		spec.GetDiskImage().SetTenant(imageResponse.GetObject().GetMetadata().GetTenant())
 	}
 
 	var selectedProject *publicv1.Project
@@ -288,12 +295,13 @@ func preflightCreateComputeInstancePrerequisites(
 	}
 
 	if input.InstanceTypeID != "" {
-		_, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+		instanceTypeResponse, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: input.InstanceTypeID,
 		}.Build())
 		if instanceTypeErr != nil {
 			return nil, safePrerequisiteError("instance type", input.InstanceTypeID, instanceTypeErr)
 		}
+		spec.GetInstanceType().SetTenant(instanceTypeResponse.GetObject().GetMetadata().GetTenant())
 	}
 	if input.BootDisk != nil && input.BootDisk.StorageTierID != "" {
 		_, storageTierErr := clients.storageTiers.Get(ctx, publicv1.StorageTiersGetRequest_builder{
@@ -505,8 +513,9 @@ func handleUpdateComputeInstance(
 			}
 		}
 
+		var instanceTypeTenant string
 		if input.InstanceTypeID != "" {
-			_, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+			instanceTypeResponse, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 				Id: input.InstanceTypeID,
 			}.Build())
 			if instanceTypeErr != nil {
@@ -514,13 +523,16 @@ func handleUpdateComputeInstance(
 					"instance type", input.InstanceTypeID, instanceTypeErr,
 				)
 			}
+			instanceTypeTenant = instanceTypeResponse.GetObject().GetMetadata().GetTenant()
 		}
 		paths := make([]string, 0, 2)
 		metadata := publicv1.Metadata_builder{Version: input.Version}
 		spec := publicv1.ComputeInstanceSpec_builder{}
 		if input.InstanceTypeID != "" {
 			paths = append(paths, "spec.instance_type")
-			spec.InstanceType = publicv1.InstanceTypeReference_builder{Id: input.InstanceTypeID}.Build()
+			spec.InstanceType = publicv1.InstanceTypeReference_builder{
+				Id: input.InstanceTypeID, Tenant: instanceTypeTenant,
+			}.Build()
 		}
 		if input.RunStrategy != "" {
 			paths = append(paths, "spec.run_strategy")
@@ -586,15 +598,15 @@ func getComputeInstanceAtVersion(
 	return current, nil
 }
 
-// nextComputeInstanceRestartRequestedAt creates a restart signal later than the persisted signal.
+// nextComputeInstanceRestartRequestedAt advances past both the request and its acknowledgment,
+// which can still exist after Stop withdraws the request.
 func nextComputeInstanceRestartRequestedAt(
-	now time.Time, previous *timestamppb.Timestamp,
+	now time.Time, requested, acknowledged *timestamppb.Timestamp,
 ) *timestamppb.Timestamp {
 	next := now.UTC().Truncate(time.Second)
-	if previous != nil {
-		previousSecond := previous.AsTime().UTC().Truncate(time.Second)
-		if !next.After(previousSecond) {
-			next = previousSecond.Add(time.Second)
+	for _, previous := range []*timestamppb.Timestamp{requested, acknowledged} {
+		if previous != nil && !next.After(previous.AsTime()) {
+			next = previous.AsTime().UTC().Truncate(time.Second).Add(time.Second)
 		}
 	}
 	return timestamppb.New(next)
@@ -706,7 +718,7 @@ func handleRestartComputeInstance(
 		}
 
 		restartRequestedAt := nextComputeInstanceRestartRequestedAt(
-			time.Now().UTC(), current.GetSpec().GetRestartRequestedAt(),
+			time.Now(), current.GetSpec().GetRestartRequestedAt(), current.GetStatus().GetLastRestartedAt(),
 		)
 		response, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
 			Object: publicv1.ComputeInstance_builder{
@@ -720,6 +732,14 @@ func handleRestartComputeInstance(
 			Lock:       true,
 		}.Build())
 		if err != nil {
+			if status.Code(err) == codes.FailedPrecondition {
+				envelope := newToolError("conflict", "FailedPrecondition",
+					"The restart conflicts with the current compute instance state.", false)
+				envelope.Details = []string{
+					"If the desired run strategy is HALTED, start the instance before requesting a restart.",
+				}
+				return nil, RestartComputeInstanceOutput{}, envelope
+			}
 			return nil, RestartComputeInstanceOutput{}, safeComputeInstanceUpdateError(err)
 		}
 		updated := response.GetObject()

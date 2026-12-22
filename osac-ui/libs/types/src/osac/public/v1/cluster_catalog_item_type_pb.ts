@@ -19,8 +19,8 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
-import type { BareMetalInstanceTypeReference } from "./baremetal_instance_type_type_pb";
-import { file_osac_public_v1_baremetal_instance_type_type } from "./baremetal_instance_type_type_pb";
+import type { ClusterBareMetalWorkers, ClusterVirtualMachineWorkers } from "./cluster_worker_type_pb";
+import { file_osac_public_v1_cluster_worker_type } from "./cluster_worker_type_pb";
 import type { ClusterTemplateReference } from "./cluster_template_type_pb";
 import { file_osac_public_v1_cluster_template_type } from "./cluster_template_type_pb";
 import type { AddOnOperatorReferenceListFieldPolicy, BoolFieldPolicy, ClusterNetworkAttachmentFieldPolicy, ClusterVersionReferenceFieldPolicy, FullSecretReferenceFieldPolicy, SecretReferenceFieldPolicy, StringFieldPolicy, TemplateParameterPolicy } from "./field_policy_type_pb";
@@ -33,11 +33,11 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/cluster_catalog_item_type.proto.
  */
 export const file_osac_public_v1_cluster_catalog_item_type: GenFile = /*@__PURE__*/
-  fileDesc("Ci5vc2FjL3B1YmxpYy92MS9jbHVzdGVyX2NhdGFsb2dfaXRlbV90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSLqAwoSQ2x1c3RlckNhdGFsb2dJdGVtEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESDQoFdGl0bGUYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSRwoIdGVtcGxhdGUYBSABKAsyKC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyVGVtcGxhdGVSZWZlcmVuY2VCC+JBAgIFukgDyAEBEhEKCXB1Ymxpc2hlZBgGIAEoCBJXChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAkgAygLMjoub3NhYy5wdWJsaWMudjEuQ2x1c3RlckNhdGFsb2dJdGVtLlRlbXBsYXRlUGFyYW1ldGVyc0VudHJ5EjgKBmZpZWxkcxgKIAEoCzIoLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nSXRlbUZpZWxkcxpiChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSNgoFdmFsdWUYAiABKAsyJy5vc2FjLnB1YmxpYy52MS5UZW1wbGF0ZVBhcmFtZXRlclBvbGljeToCOAFKBAgHEAhKBAgIEAlSBnRlbmFudFIRZmllbGRfZGVmaW5pdGlvbnMi4AQKGENsdXN0ZXJDYXRhbG9nSXRlbUZpZWxkcxJDCgd2ZXJzaW9uGAEgASgLMjIub3NhYy5wdWJsaWMudjEuQ2x1c3RlclZlcnNpb25SZWZlcmVuY2VGaWVsZFBvbGljeRJGChJwdWxsX3NlY3JldF9zZWNyZXQYAyABKAsyKi5vc2FjLnB1YmxpYy52MS5TZWNyZXRSZWZlcmVuY2VGaWVsZFBvbGljeRI8CgduZXR3b3JrGAQgASgLMisub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5ldHdvcmtGaWVsZFBvbGljaWVzEjoKCW5vZGVfc2V0cxgFIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJOb2RlU2V0TWFwUG9saWN5EkQKG2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudBgGIAEoCzIfLm9zYWMucHVibGljLnYxLkJvb2xGaWVsZFBvbGljeRJPChJuZXR3b3JrX2F0dGFjaG1lbnQYByABKAsyMy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0F0dGFjaG1lbnRGaWVsZFBvbGljeRJPChBhZGRfb25fb3BlcmF0b3JzGAggASgLMjUub3NhYy5wdWJsaWMudjEuQWRkT25PcGVyYXRvclJlZmVyZW5jZUxpc3RGaWVsZFBvbGljeRI/Cgdzc2hfa2V5GAkgASgLMi4ub3NhYy5wdWJsaWMudjEuRnVsbFNlY3JldFJlZmVyZW5jZUZpZWxkUG9saWN5SgQIAhADUg5zc2hfcHVibGljX2tleSKgAQoXQ2x1c3Rlck5vZGVTZXRNYXBQb2xpY3kSMwoGbG9ja2VkGAEgASgLMiEub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5vZGVTZXRNYXBIABI9CghlZGl0YWJsZRgCIAEoCzIpLm9zYWMucHVibGljLnYxLkVkaXRhYmxlQ2x1c3Rlck5vZGVTZXRNYXBIAEIRCghiZWhhdmlvchIFukgCCAEi2wEKEUNsdXN0ZXJOb2RlU2V0TWFwEnEKBWl0ZW1zGAEgAygLMiwub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5vZGVTZXRNYXAuSXRlbXNFbnRyeUI0ukgxmgEuIixyKhABGD8yJF5bYS16MC05XShbYS16MC05LV17MCw2MX1bYS16MC05XSk/JBpTCgpJdGVtc0VudHJ5EgsKA2tleRgBIAEoCRI0CgV2YWx1ZRgCIAEoCzIlLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nTm9kZVNldDoCOAEidgoVQ2x1c3RlckNhdGFsb2dOb2RlU2V0EgwKBHNpemUYAiABKAUSTwoXYmFyZW1ldGFsX2luc3RhbmNlX3R5cGUYAyABKAsyLi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVR5cGVSZWZlcmVuY2UiVQoZRWRpdGFibGVDbHVzdGVyTm9kZVNldE1hcBI4Cg1kZWZhdWx0X3ZhbHVlGAEgASgLMiEub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5vZGVTZXRNYXAiiwEKG0NsdXN0ZXJOZXR3b3JrRmllbGRQb2xpY2llcxIzCghwb2RfY2lkchgBIAEoCzIhLm9zYWMucHVibGljLnYxLlN0cmluZ0ZpZWxkUG9saWN5EjcKDHNlcnZpY2VfY2lkchgCIAEoCzIhLm9zYWMucHVibGljLnYxLlN0cmluZ0ZpZWxkUG9saWN5ImgKG0NsdXN0ZXJDYXRhbG9nSXRlbVJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCWIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_baremetal_instance_type_type, file_osac_public_v1_cluster_template_type, file_osac_public_v1_field_policy_type, file_osac_public_v1_metadata_type]);
+  fileDesc("Ci5vc2FjL3B1YmxpYy92MS9jbHVzdGVyX2NhdGFsb2dfaXRlbV90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSLqAwoSQ2x1c3RlckNhdGFsb2dJdGVtEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESDQoFdGl0bGUYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSRwoIdGVtcGxhdGUYBSABKAsyKC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyVGVtcGxhdGVSZWZlcmVuY2VCC+JBAgIFukgDyAEBEhEKCXB1Ymxpc2hlZBgGIAEoCBJXChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAkgAygLMjoub3NhYy5wdWJsaWMudjEuQ2x1c3RlckNhdGFsb2dJdGVtLlRlbXBsYXRlUGFyYW1ldGVyc0VudHJ5EjgKBmZpZWxkcxgKIAEoCzIoLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nSXRlbUZpZWxkcxpiChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSNgoFdmFsdWUYAiABKAsyJy5vc2FjLnB1YmxpYy52MS5UZW1wbGF0ZVBhcmFtZXRlclBvbGljeToCOAFKBAgHEAhKBAgIEAlSBnRlbmFudFIRZmllbGRfZGVmaW5pdGlvbnMi4AQKGENsdXN0ZXJDYXRhbG9nSXRlbUZpZWxkcxJDCgd2ZXJzaW9uGAEgASgLMjIub3NhYy5wdWJsaWMudjEuQ2x1c3RlclZlcnNpb25SZWZlcmVuY2VGaWVsZFBvbGljeRJGChJwdWxsX3NlY3JldF9zZWNyZXQYAyABKAsyKi5vc2FjLnB1YmxpYy52MS5TZWNyZXRSZWZlcmVuY2VGaWVsZFBvbGljeRI8CgduZXR3b3JrGAQgASgLMisub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5ldHdvcmtGaWVsZFBvbGljaWVzEjoKCW5vZGVfc2V0cxgFIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJOb2RlU2V0TWFwUG9saWN5EkQKG2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudBgGIAEoCzIfLm9zYWMucHVibGljLnYxLkJvb2xGaWVsZFBvbGljeRJPChJuZXR3b3JrX2F0dGFjaG1lbnQYByABKAsyMy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0F0dGFjaG1lbnRGaWVsZFBvbGljeRJPChBhZGRfb25fb3BlcmF0b3JzGAggASgLMjUub3NhYy5wdWJsaWMudjEuQWRkT25PcGVyYXRvclJlZmVyZW5jZUxpc3RGaWVsZFBvbGljeRI/Cgdzc2hfa2V5GAkgASgLMi4ub3NhYy5wdWJsaWMudjEuRnVsbFNlY3JldFJlZmVyZW5jZUZpZWxkUG9saWN5SgQIAhADUg5zc2hfcHVibGljX2tleSKgAQoXQ2x1c3Rlck5vZGVTZXRNYXBQb2xpY3kSMwoGbG9ja2VkGAEgASgLMiEub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5vZGVTZXRNYXBIABI9CghlZGl0YWJsZRgCIAEoCzIpLm9zYWMucHVibGljLnYxLkVkaXRhYmxlQ2x1c3Rlck5vZGVTZXRNYXBIAEIRCghiZWhhdmlvchIFukgCCAEi2wEKEUNsdXN0ZXJOb2RlU2V0TWFwEnEKBWl0ZW1zGAEgAygLMiwub3NhYy5wdWJsaWMudjEuQ2x1c3Rlck5vZGVTZXRNYXAuSXRlbXNFbnRyeUI0ukgxmgEuIixyKhABGD8yJF5bYS16MC05XShbYS16MC05LV17MCw2MX1bYS16MC05XSk/JBpTCgpJdGVtc0VudHJ5EgsKA2tleRgBIAEoCRI0CgV2YWx1ZRgCIAEoCzIlLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nTm9kZVNldDoCOAEi3QEKFUNsdXN0ZXJDYXRhbG9nTm9kZVNldBIMCgRzaXplGAIgASgFEj0KCmJhcmVfbWV0YWwYBCABKAsyJy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyQmFyZU1ldGFsV29ya2Vyc0gAEkcKD3ZpcnR1YWxfbWFjaGluZRgFIAEoCzIsLm9zYWMucHVibGljLnYxLkNsdXN0ZXJWaXJ0dWFsTWFjaGluZVdvcmtlcnNIAEIPCgZ3b3JrZXISBbpIAggBSgQIAxAEUhdiYXJlbWV0YWxfaW5zdGFuY2VfdHlwZSJVChlFZGl0YWJsZUNsdXN0ZXJOb2RlU2V0TWFwEjgKDWRlZmF1bHRfdmFsdWUYASABKAsyIS5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTm9kZVNldE1hcCKLAQobQ2x1c3Rlck5ldHdvcmtGaWVsZFBvbGljaWVzEjMKCHBvZF9jaWRyGAEgASgLMiEub3NhYy5wdWJsaWMudjEuU3RyaW5nRmllbGRQb2xpY3kSNwoMc2VydmljZV9jaWRyGAIgASgLMiEub3NhYy5wdWJsaWMudjEuU3RyaW5nRmllbGRQb2xpY3kiaAobQ2x1c3RlckNhdGFsb2dJdGVtUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_cluster_worker_type, file_osac_public_v1_cluster_template_type, file_osac_public_v1_field_policy_type, file_osac_public_v1_metadata_type]);
 
 /**
- * A cluster catalog item defines a curated infrastructure offering that references an underlying cluster template.
- * Admins control typed resource-field and template-parameter policies, including locked values and defaults.
+ * A Cluster Catalog Item selects a cluster template and defines locked values
+ * and defaults for cluster fields and template parameters.
  *
  * buf:lint:ignore OSAC_OBJECT_SHAPE
  *
@@ -45,47 +45,50 @@ export const file_osac_public_v1_cluster_catalog_item_type: GenFile = /*@__PURE_
  */
 export type ClusterCatalogItem = Message<"osac.public.v1.ClusterCatalogItem"> & {
   /**
-   * Unique identifier of the catalog item.
+   * Unique identifier of the Cluster Catalog Item.
    *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * Name, ownership and lifecycle metadata.
+   *
    * @generated from field: osac.public.v1.Metadata metadata = 2;
    */
   metadata?: Metadata | undefined;
 
   /**
-   * Human friendly short description of the catalog item, suitable for displaying in one single line on a UI or CLI.
+   * Human friendly short description of the Cluster Catalog Item, suitable for displaying in one single line on a UI or CLI.
    *
    * @generated from field: string title = 3;
    */
   title: string;
 
   /**
-   * Human friendly long description of the catalog item, using Markdown format.
+   * Human friendly long description of the Cluster Catalog Item, using Markdown format.
    *
    * @generated from field: string description = 4;
    */
   description: string;
 
   /**
-   * Reference to the underlying cluster template that this catalog item references.
+   * Cluster template used to create clusters from this Cluster Catalog Item.
+   * Immutable after creation.
    *
    * @generated from field: osac.public.v1.ClusterTemplateReference template = 5;
    */
   template?: ClusterTemplateReference | undefined;
 
   /**
-   * Whether this catalog item is published.
+   * Whether this Cluster Catalog Item is published.
    *
    * @generated from field: bool published = 6;
    */
   published: boolean;
 
   /**
-   * Policies that govern template parameters during resource creation.
+   * Policies for template parameters during cluster creation.
    *
    * @generated from field: map<string, osac.public.v1.TemplateParameterPolicy> template_parameters = 9;
    */
@@ -113,26 +116,41 @@ export const ClusterCatalogItemSchema: GenMessage<ClusterCatalogItem> = /*@__PUR
  */
 export type ClusterCatalogItemFields = Message<"osac.public.v1.ClusterCatalogItemFields"> & {
   /**
+   * Policy for `ClusterSpec.version` during cluster creation.
+   *
+   * A locked policy supplies the version and rejects a caller-supplied version.
+   * An editable policy allows a caller-supplied version and can supply a default.
+   * If neither the caller nor this policy supplies a version, creation uses the
+   * template default, then the system default (`is_default = true`).
+   *
    * @generated from field: osac.public.v1.ClusterVersionReferenceFieldPolicy version = 1;
    */
   version?: ClusterVersionReferenceFieldPolicy | undefined;
 
   /**
+   * Policy for the Secret containing container registry credentials.
+   *
    * @generated from field: osac.public.v1.SecretReferenceFieldPolicy pull_secret_secret = 3;
    */
   pullSecretSecret?: SecretReferenceFieldPolicy | undefined;
 
   /**
+   * Policies for the pod and service networks.
+   *
    * @generated from field: osac.public.v1.ClusterNetworkFieldPolicies network = 4;
    */
   network?: ClusterNetworkFieldPolicies | undefined;
 
   /**
+   * Policy for the complete `ClusterSpec.node_sets` map.
+   *
    * @generated from field: osac.public.v1.ClusterNodeSetMapPolicy node_sets = 5;
    */
   nodeSets?: ClusterNodeSetMapPolicy | undefined;
 
   /**
+   * Policy for automatic external access to the cluster API and application ingress.
+   *
    * @generated from field: osac.public.v1.BoolFieldPolicy auto_external_ip_attachment = 6;
    */
   autoExternalIpAttachment?: BoolFieldPolicy | undefined;
@@ -153,7 +171,7 @@ export type ClusterCatalogItemFields = Message<"osac.public.v1.ClusterCatalogIte
 
   /**
    * Policy for the SecretReference selecting the cluster's registered SSH
-   * public key. A shared catalog item may leave the field editable (making it
+   * public key. A shared Cluster Catalog Item may leave the field editable (making it
    * caller-supplied) but cannot lock or default a tenant-owned reference.
    *
    * @generated from field: osac.public.v1.FullSecretReferenceFieldPolicy ssh_key = 9;
@@ -179,12 +197,16 @@ export type ClusterNodeSetMapPolicy = Message<"osac.public.v1.ClusterNodeSetMapP
    */
   behavior: {
     /**
+     * Fixed map used at cluster creation. A nonempty caller-supplied map is rejected.
+     *
      * @generated from field: osac.public.v1.ClusterNodeSetMap locked = 1;
      */
     value: ClusterNodeSetMap;
     case: "locked";
   } | {
     /**
+     * Allow callers to supply their own complete map, with an optional default.
+     *
      * @generated from field: osac.public.v1.EditableClusterNodeSetMap editable = 2;
      */
     value: EditableClusterNodeSetMap;
@@ -200,12 +222,14 @@ export const ClusterNodeSetMapPolicySchema: GenMessage<ClusterNodeSetMapPolicy> 
   messageDesc(file_osac_public_v1_cluster_catalog_item_type, 2);
 
 /**
- * Wraps the cluster node-set map for use in a field policy.
+ * Complete node-set map supplied by a catalog policy.
  *
  * @generated from message osac.public.v1.ClusterNodeSetMap
  */
 export type ClusterNodeSetMap = Message<"osac.public.v1.ClusterNodeSetMap"> & {
   /**
+   * Node sets keyed by name. At least one entry is required.
+   *
    * @generated from field: map<string, osac.public.v1.ClusterCatalogNodeSet> items = 1;
    */
   items: { [key: string]: ClusterCatalogNodeSet };
@@ -219,24 +243,34 @@ export const ClusterNodeSetMapSchema: GenMessage<ClusterNodeSetMap> = /*@__PURE_
   messageDesc(file_osac_public_v1_cluster_catalog_item_type, 3);
 
 /**
- * Defines one node set in a cluster catalog item's locked or default policy.
+ * Defines one node set in a Cluster Catalog Item's locked or default policy.
  *
  * @generated from message osac.public.v1.ClusterCatalogNodeSet
  */
 export type ClusterCatalogNodeSet = Message<"osac.public.v1.ClusterCatalogNodeSet"> & {
   /**
-   * Number of nodes in the set.
+   * Number of worker nodes. Must be greater than zero.
    *
    * @generated from field: int32 size = 2;
    */
   size: number;
 
   /**
-   * Bare metal instance type selected by this catalog policy.
-   *
-   * @generated from field: osac.public.v1.BareMetalInstanceTypeReference baremetal_instance_type = 3;
+   * @generated from oneof osac.public.v1.ClusterCatalogNodeSet.worker
    */
-  baremetalInstanceType?: BareMetalInstanceTypeReference | undefined;
+  worker: {
+    /**
+     * @generated from field: osac.public.v1.ClusterBareMetalWorkers bare_metal = 4;
+     */
+    value: ClusterBareMetalWorkers;
+    case: "bareMetal";
+  } | {
+    /**
+     * @generated from field: osac.public.v1.ClusterVirtualMachineWorkers virtual_machine = 5;
+     */
+    value: ClusterVirtualMachineWorkers;
+    case: "virtualMachine";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -253,6 +287,9 @@ export const ClusterCatalogNodeSetSchema: GenMessage<ClusterCatalogNodeSet> = /*
  */
 export type EditableClusterNodeSetMap = Message<"osac.public.v1.EditableClusterNodeSetMap"> & {
   /**
+   * Map used when the caller omits node sets or supplies an empty map.
+   * A nonempty caller-supplied map replaces this default in full; entries are not merged.
+   *
    * @generated from field: osac.public.v1.ClusterNodeSetMap default_value = 1;
    */
   defaultValue?: ClusterNodeSetMap | undefined;
@@ -272,11 +309,15 @@ export const EditableClusterNodeSetMapSchema: GenMessage<EditableClusterNodeSetM
  */
 export type ClusterNetworkFieldPolicies = Message<"osac.public.v1.ClusterNetworkFieldPolicies"> & {
   /**
+   * Policy for the pod network CIDR.
+   *
    * @generated from field: osac.public.v1.StringFieldPolicy pod_cidr = 1;
    */
   podCidr?: StringFieldPolicy | undefined;
 
   /**
+   * Policy for the service network CIDR.
+   *
    * @generated from field: osac.public.v1.StringFieldPolicy service_cidr = 2;
    */
   serviceCidr?: StringFieldPolicy | undefined;
@@ -290,34 +331,42 @@ export const ClusterNetworkFieldPoliciesSchema: GenMessage<ClusterNetworkFieldPo
   messageDesc(file_osac_public_v1_cluster_catalog_item_type, 6);
 
 /**
- * Reference to a ClusterCatalogItem resource.
+ * Reference to a Cluster Catalog Item. Supply its ID, name or both.
  *
  * @generated from message osac.public.v1.ClusterCatalogItemReference
  */
 export type ClusterCatalogItemReference = Message<"osac.public.v1.ClusterCatalogItemReference"> & {
   /**
+   * Unique identifier of the Cluster Catalog Item.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * Name of the Cluster Catalog Item.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
 
   /**
+   * Project containing the Cluster Catalog Item.
+   *
    * @generated from field: string project = 3;
    */
   project: string;
 
   /**
+   * Resolve the reference in the shared tenant when true.
+   *
    * @generated from field: bool shared = 4;
    */
   shared: boolean;
 
   /**
-   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
-   * the legacy shared selector can select the shared tenant.
+   * Tenant containing the Cluster Catalog Item. Defaults to the referring object's tenant unless
+   * `shared` is true. Set to `shared` to select a shared Cluster Catalog Item.
    *
    * @generated from field: string tenant = 5;
    */

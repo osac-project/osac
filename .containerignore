@@ -11,6 +11,7 @@
 !osac-operator/
 !osac-csi-driver/
 !osac-metering/
+!osac-notifications/
 !osac-ui/
 
 # osac-aap: ansible-builder execution-environment component, built from a
@@ -28,6 +29,7 @@ tests/*
 !tests/integration/
 tests/integration/*
 !tests/integration/caas/
+tests/integration/caas/.tmp/
 tests/integration/caas/go.work.sum
 
 # Conformance suite image: setuptools reads the root build metadata and the
@@ -38,3 +40,16 @@ tests/integration/caas/go.work.sum
 # The conformance harness's own unit tests: they run in CI, not inside the
 # shipped suite image.
 tests/conformance/unit
+
+# Never send local osac-ui state into an image: installed dependencies,
+# Playwright login sessions, run output, and local scratch specs.
+osac-ui/**/node_modules
+osac-ui/.env
+osac-ui/.env.*
+osac-ui/**/.env
+osac-ui/**/.env.*
+osac-ui/apps/playwright/.auth
+osac-ui/apps/playwright/test-results
+osac-ui/apps/playwright/playwright-report
+osac-ui/apps/playwright/blob-report
+osac-ui/apps/playwright/scratch

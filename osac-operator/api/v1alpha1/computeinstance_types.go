@@ -25,25 +25,33 @@ import (
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // ImageSourceType defines valid image source types
-// +kubebuilder:validation:Enum=registry
+// +kubebuilder:validation:Enum=registry;http-url
 type ImageSourceType string
 
 const (
-	// ImageSourceTypeRegistry indicates the image is from an OCI registry
+	// ImageSourceTypeRegistry indicates the image is from an OCI registry.
 	ImageSourceTypeRegistry ImageSourceType = "registry"
+	// ImageSourceTypeHTTPURL indicates a standalone disk image at an HTTP(S) URL.
+	ImageSourceTypeHTTPURL ImageSourceType = "http-url"
 )
 
-// ImageSpec defines the VM image configuration
+// ImageSpec defines the VM image configuration.
+// +kubebuilder:validation:XValidation:rule="self.sourceType != 'http-url' || has(self.sha256Digest)",message="sha256Digest is required for HTTP images"
 type ImageSpec struct {
-	// SourceType specifies the type of image source (currently only "registry" supported)
+	// SourceType specifies the type of image source.
 	// +kubebuilder:validation:Required
 	SourceType ImageSourceType `json:"sourceType"`
 
-	// SourceRef is the OCI image reference for the VM
+	// SourceRef is the OCI image reference or HTTP(S) URL for the VM.
 	// Example: "quay.io/fedora/fedora-coreos:stable"
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	SourceRef string `json:"sourceRef"`
+
+	// SHA256Digest is the expected digest of the downloaded image.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{64}$`
+	SHA256Digest string `json:"sha256Digest,omitempty"`
 }
 
 // DiskSpec defines disk configuration
@@ -108,6 +116,8 @@ type ComputeNetworkAttachment struct {
 // ComputeInstanceSpec defines the desired state of ComputeInstance
 // +kubebuilder:validation:XValidation:rule="has(self.gpu) == has(oldSelf.gpu) && (!has(self.gpu) || self.gpu == oldSelf.gpu)",message="gpu is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.networkAttachments) == has(oldSelf.networkAttachments) && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)",message="networkAttachments are immutable after creation"
+// +kubebuilder:validation:XValidation:rule="!(has(self.userDataSecretRef) && has(self.userDataFulfillmentSecretRef))",message="user data Secret references are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.userDataFulfillmentSecretRef) || (has(self.userDataFulfillmentSecretRef) && self.userDataFulfillmentSecretRef == oldSelf.userDataFulfillmentSecretRef)",message="userDataFulfillmentSecretRef is immutable once set"
 type ComputeInstanceSpec struct {
 	// TemplateID is the unique identifier of the compute instance template to use when creating this compute instance
 	// +kubebuilder:validation:Required
@@ -172,6 +182,10 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="userDataSecretRef is immutable"
 	UserDataSecretRef *corev1.LocalObjectReference `json:"userDataSecretRef,omitempty"`
+
+	// UserDataFulfillmentSecretRef references user data fetched by the provisioning job.
+	// +kubebuilder:validation:Optional
+	UserDataFulfillmentSecretRef *FulfillmentSecretReference `json:"userDataFulfillmentSecretRef,omitempty"`
 
 	// SSHKey is the SSH public key
 	// +kubebuilder:validation:Optional

@@ -80,7 +80,7 @@ var _ = Describe("BMI deletion recovery preserves phase and history", func() {
 			co.Status.Workers[0].LastFailureReason = "previous"
 			Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 			want := co.Status.Workers[0]
-			want.BareMetalInstance.ID = "owned-id"
+			want.Instance.ID = "owned-id"
 			fc.bmis = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "owned-id")}
 			if err := runDeletionBMIStage(context.Background(), r, co); !errors.Is(err, errWorkerObservationChanged) {
 				Fail(fmt.Sprintf("first deletion observation error=%v, want boundary", err))
@@ -96,7 +96,7 @@ var _ = Describe("BMI deletion recovery preserves phase and history", func() {
 
 var _ = Describe("BMI recovery does not overwrite newer reservation", func() {
 	for _, deletion := range []bool{false, true} {
-		for _, field := range []string{"ID", "name", "phase", "retry", "kind"} {
+		for _, field := range []string{"ID", jsonNameField, "phase", "retry", "kind"} {
 			It(map[bool]string{true: "deletion", false: "normal"}[deletion]+"/"+field, func() {
 				r, fc, co := bmiStageHarness(workerPhaseProvisioning, "")
 				kube := r.Client
@@ -108,16 +108,16 @@ var _ = Describe("BMI recovery does not overwrite newer reservation", func() {
 					w := &latest.Status.Workers[0]
 					switch field {
 					case "ID":
-						w.BareMetalInstance.ID = "new-id"
-					case "name":
-						w.BareMetalInstance.Name = "new-name"
+						w.Instance.ID = "new-id"
+					case jsonNameField:
+						w.Instance.Name = "new-name"
 					case "phase":
 						w.Phase = workerPhaseDeleting
 					case "retry":
 						next := metav1.NewTime(time.Now().Add(time.Hour))
 						w.NextRetryTime = &next
 					case "kind":
-						w.Kind = "Other"
+						w.Kind = v1alpha1.WorkerKindComputeInstance
 					}
 					Expect(kube.Status().Update(context.Background(), latest)).To(Succeed())
 				}}
@@ -146,7 +146,7 @@ var _ = It("recovers an authoritative reservation before provisioning a BMI", fu
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	Expect(co.Status.Workers).To(HaveLen(1), "did not recover authoritative reservation: %+v creates=%v", co.Status.Workers, fc.names)
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal("created-id"), "did not recover authoritative reservation: %+v creates=%v", co.Status.Workers, fc.names)
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal("created-id"), "did not recover authoritative reservation: %+v creates=%v", co.Status.Workers, fc.names)
 	Expect(fc.names).To(BeEmpty(), "did not recover authoritative reservation: %+v creates=%v", co.Status.Workers, fc.names)
 })
 
@@ -162,7 +162,7 @@ var _ = It("replaces a confirmed-missing BMI slot with a new reservation", func(
 	}
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	Expect(co.Status.Workers).To(HaveLen(1), "workers=%+v", co.Status.Workers)
-	Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(""), "reservation did not return before create")
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(""), "reservation did not return before create")
 	Expect(fc.names).To(BeEmpty(), "reservation did not return before create")
 	if _, err := runWorkerCapacityStage(r, co); err != nil {
 		Expect(err).NotTo(HaveOccurred())
@@ -170,8 +170,8 @@ var _ = It("replaces a confirmed-missing BMI slot with a new reservation", func(
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	w := co.Status.Workers[0]
 	Expect(w.Name).NotTo(Equal(old.Name), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
-	Expect(w.BareMetalInstance.Name).NotTo(Equal(old.BareMetalInstance.Name), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
-	Expect(w.BareMetalInstance.ID).NotTo(Equal(""), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
+	Expect(w.Instance.Name).NotTo(Equal(old.Instance.Name), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
+	Expect(w.Instance.ID).NotTo(Equal(""), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
 	Expect(fc.names).To(HaveLen(1), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
 	Expect(fc.reservationMissing).To(BeFalse(), "replacement lost durable identity boundary: %+v creates=%v", w, fc.names)
 })

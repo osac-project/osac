@@ -21,7 +21,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -34,8 +33,8 @@ func ClusterCmd() *cobra.Command {
 
 func fetchCluster(ctx context.Context, conn *grpc.ClientConn, ref string) (view, error) {
 	client := publicv1.NewClusterCatalogItemsClient(conn)
-	matched, err := lookup.Find(ref, "cluster catalog item", func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
-		response, err := client.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: proto.String(filter), Limit: proto.Int32(limit)}.Build())
+	matched, err := lookup.FindScoped(ctx, ref, "cluster catalog item", func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
+		response, err := client.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: new(filter), Limit: new(limit)}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list cluster catalog items: %w", err)
 		}

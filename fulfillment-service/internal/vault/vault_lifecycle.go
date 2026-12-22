@@ -21,8 +21,10 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
+	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
@@ -33,7 +35,13 @@ const (
 	TenantAuthMountPath  = "jwt"
 	ServiceAuthRole      = "service-access"
 	TenantKVAccessPolicy = "tenant-kv-access"
+
+	namespaceCleanupPollInterval = 250 * time.Millisecond
+	namespaceCleanupPollTimeout  = 2 * time.Second
 )
+
+// ErrNamespaceCleanupPending indicates that the polling deadline elapsed before removal was confirmed.
+var ErrNamespaceCleanupPending = errors.New("vault namespace cleanup is still pending")
 
 // LifecycleClient manages tenant namespace lifecycle in a Vault-compatible secret store.
 // Implementations handle creating and configuring per-tenant namespaces with KV v2
@@ -45,8 +53,8 @@ type LifecycleClient interface {
 	// Each step is idempotent — "already exists" errors are tolerated.
 	EnsureTenantNamespace(ctx context.Context, tenantName string) error
 
-	// DeleteTenantNamespace deletes a tenant namespace and all resources within it.
-	// Deletion is idempotent — "not found" errors are tolerated.
+	// DeleteTenantNamespace requests deletion and returns success when the tenant namespace no longer exists.
+	// The operation is idempotent. An error wrapping ErrNamespaceCleanupPending means another check is needed.
 	DeleteTenantNamespace(ctx context.Context, tenantName string) error
 }
 
@@ -282,10 +290,31 @@ func (c *VaultLifecycleClient) DeleteTenantNamespace(ctx context.Context, tenant
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
 	}
 
-	_, err = parentClient.Logical().DeleteWithContext(ctx,
-		fmt.Sprintf("sys/namespaces/%s", tenantName))
+	logical := parentClient.Logical()
+	namespacePath := "sys/namespaces/" + tenantName
+	_, err = logical.DeleteWithContext(ctx, namespacePath)
 	if err != nil && !isNotFoundError(err) {
 		return fmt.Errorf("failed to delete namespace %q: %w", tenantName, err)
+	}
+
+	// OpenBao can acknowledge DELETE while namespace cleanup is still running.
+	pollCtx, cancel := context.WithTimeoutCause(ctx, namespaceCleanupPollTimeout, ErrNamespaceCleanupPending)
+	defer cancel()
+	err = wait.PollUntilContextCancel(pollCtx, namespaceCleanupPollInterval, true,
+		func(ctx context.Context) (bool, error) {
+			response, err := logical.ReadRawWithContext(ctx, namespacePath)
+			remaining, err := logical.ParseRawResponseAndCloseBody(response, err)
+			if err != nil {
+				return false, err
+			}
+			return response.StatusCode == http.StatusNotFound && remaining == nil, nil
+		},
+	)
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(pollCtx), ErrNamespaceCleanupPending) {
+		return fmt.Errorf("namespace %q: %w", tenantName, ErrNamespaceCleanupPending)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to verify deletion of namespace %q: %w", tenantName, err)
 	}
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace deleted",
@@ -348,8 +377,7 @@ func (c *VaultLifecycleClient) mountEngine(ctx context.Context, client *vaultapi
 // Provider response bodies can contain sensitive data. Report the operation and
 // HTTP status without including the body or request credentials.
 func mountProvisioningError(operation, engine, tenantName string, err error) error {
-	var response *vaultapi.ResponseError
-	if errors.As(err, &response) {
+	if response, ok := errors.AsType[*vaultapi.ResponseError](err); ok {
 		return fmt.Errorf("failed to %s %s for tenant %q (HTTP %d); verify lifecycle mount permissions and backend availability", operation, engine, tenantName, response.StatusCode)
 	}
 	return fmt.Errorf("failed to %s %s for tenant %q; verify backend connectivity and TLS configuration", operation, engine, tenantName)

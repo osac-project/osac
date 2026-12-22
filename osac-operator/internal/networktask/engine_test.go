@@ -39,10 +39,32 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 )
 
+func TestPreWriteRejectionObserverRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifact string
+		want           bool
+	}{
+		{name: "absent"},
+		{name: "null", artifact: `,"osac_dns_rejection":null`},
+		{name: "present", artifact: `,"osac_dns_rejection":{"status":"pre_write_rejected"}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			observePreWriteRejection(Request{AcceptPreWriteRejection: func(json.RawMessage) { called = true }},
+				&aap.Job{Status: aapFailed, Artifacts: json.RawMessage(
+					`{"osac_error":{"message":"rejected","retryable":false}` + tc.artifact + `}`)})
+			if called != tc.want {
+				t.Fatalf("observer called = %v, want %v", called, tc.want)
+			}
+		})
+	}
+}
+
 // fakeAAP is an in-memory AAP.
 type fakeAAP struct {
 	mu        sync.Mutex
 	nextID    int
+	tick      int
 	jobs      map[int]*aap.Job
 	jobLabel  map[int]string
 	labels    map[string]int
@@ -83,19 +105,47 @@ func (f *fakeAAP) LaunchJobTemplate(_ context.Context, req aap.LaunchJobTemplate
 		return nil, f.launchErr
 	}
 	f.nextID++
-	f.jobs[f.nextID] = &aap.Job{ID: f.nextID, Status: "pending"}
+	f.jobs[f.nextID] = &aap.Job{
+		ID: f.nextID, Status: "pending",
+		Created: f.stamp(), Started: f.stamp(), ExtraVars: jobExtraVars(req.ExtraVars),
+	}
 	if len(req.Labels) > 0 {
 		f.jobLabel[f.nextID] = f.labelName(req.Labels[0])
 	}
 	return &aap.LaunchJobTemplateResponse{JobID: f.nextID}, nil
 }
 
+// stamp returns the next second of the fake's job clock, so that launch and
+// finish times keep the order in which the test performed them.
+func (f *fakeAAP) stamp() time.Time {
+	f.tick++
+	return time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(f.tick) * time.Second)
+}
+
+func jobExtraVars(vars map[string]any) string {
+	data, err := json.Marshal(vars)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // addJob creates a job with a label as AAP would after a failed launch call.
 func (f *fakeAAP) addJob(label, status string) int {
+	return f.addJobWithVars(label, status, nil)
+}
+
+// addJobWithVars creates a late-visible job with the launch variables AAP
+// recorded for it.
+func (f *fakeAAP) addJobWithVars(label, status string, osacJobVars map[string]any) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
-	f.jobs[f.nextID] = &aap.Job{ID: f.nextID, Status: status}
+	f.jobs[f.nextID] = &aap.Job{
+		ID: f.nextID, Status: status,
+		Created: f.stamp(), Started: f.stamp(),
+		ExtraVars: jobExtraVars(map[string]any{"osac_job_vars": osacJobVars}),
+	}
 	f.jobLabel[f.nextID] = label
 	return f.nextID
 }
@@ -137,6 +187,7 @@ func (f *fakeAAP) finish(id string, status string, artifacts string, explanation
 	n, _ := strconv.Atoi(id)
 	job := f.jobs[n]
 	job.Status = status
+	job.Finished = f.stamp()
 	job.JobExplanation = explanation
 	if artifacts != "" {
 		job.Artifacts = json.RawMessage(artifacts)
@@ -183,11 +234,9 @@ var fabricRef = &v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "a
 
 func subnetObj(name, id, vn string) *v1alpha1.Subnet {
 	return &v1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
-			Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
-			Annotations: map[string]string{TenantAnnotation: "tenant-a"},
-		},
+		Name: name, Namespace: "osac-networking", UID: types.UID("uid-" + name),
+		Labels:      map[string]string{"osac.openshift.io/subnet-uuid": id, VirtualNetworkIDLabel: vn},
+		Annotations: map[string]string{TenantAnnotation: "tenant-a"},
 		Spec: v1alpha1.SubnetSpec{VirtualNetwork: vn, IPv4CIDR: "10.0.1.0/24",
 			AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4}},
 	}
@@ -574,11 +623,16 @@ func TestEmptyJobIDResolution(t *testing.T) {
 		low := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		high := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		out := h.run("s1", fabricReq(CreateSubnet))
-		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+		if out.Entry.JobID != "" || len(h.aap.launches) != 1 {
 			t.Fatalf("got %+v", out.Entry)
 		}
 		if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(high) {
 			t.Fatalf("cancelled %v", h.aap.cancelled)
+		}
+		h.aap.finish(strconv.Itoa(high), "canceled", "", "")
+		out = h.run("s1", fabricReq(CreateSubnet))
+		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+			t.Fatalf("got %+v after duplicate cancellation", out.Entry)
 		}
 	})
 	t.Run("absent while deleting: Cancelled", func(t *testing.T) {
@@ -593,6 +647,49 @@ func TestEmptyJobIDResolution(t *testing.T) {
 			t.Fatalf("got %+v", out.Entry)
 		}
 	})
+}
+
+func TestAdoptionRecordsTheInputAddressOfTheAdoptedJob(t *testing.T) {
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	const task = "publish_public_dns_ingress"
+	storedAddress := ""
+	req := func(address string) Request {
+		return Request{
+			Task: task, Manager: v1alpha1.NetworkJobManagerNone, Kind: "Subnet",
+			Template: "osac-cluster-endpoints",
+			Vars:     map[string]any{"external_ip": map[string]any{"address": address}},
+			BeforeLaunch: func() error {
+				storedAddress = address
+				return nil
+			},
+			SetInputAddress: func(adopted string) {
+				storedAddress = adopted
+			},
+		}
+	}
+
+	// The first launch loses its response: AAP creates the job with the old
+	// address, but the entry records no job ID.
+	h.aap.launchErr = fmt.Errorf("timeout")
+	h.runKeep("s1", req("198.51.100.10"))
+	// The address changes while the earlier job is still invisible under its
+	// label. The resubmission stores the new address and loses its response too.
+	h.clock.Step(LostLaunchTimeout)
+	h.runKeep("s1", req("198.51.100.20"))
+	if storedAddress != "198.51.100.20" {
+		t.Fatalf("stored input %q", storedAddress)
+	}
+
+	// The earlier job becomes visible. The entry adopts it and must record the
+	// address that job publishes, not the one written for the failed launch.
+	oldJob := h.aap.addJobWithVars("osac-publish_public_dns_ingress-none-s1-1", "running",
+		map[string]any{"external_ip": map[string]any{"address": "198.51.100.10"}})
+	h.aap.launchErr = nil
+	out := h.runKeep("s1", req("198.51.100.20"))
+	if out.Entry.JobID != strconv.Itoa(oldJob) || storedAddress != "198.51.100.10" {
+		t.Fatalf("adopted entry %+v, want job %d with its own address (stored %q)",
+			out.Entry, oldJob, storedAddress)
+	}
 }
 
 func TestCancelForDelete(t *testing.T) {
@@ -1064,9 +1161,9 @@ func TestForgetDropsTheObjectState(t *testing.T) {
 
 func computeInstanceObj(name string) *v1alpha1.ComputeInstance {
 	return &v1alpha1.ComputeInstance{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name)},
-		Spec:       v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
+		APIVersion: v1alpha1.GroupVersion.String(), Kind: "ComputeInstance",
+		Name: name, Namespace: "osac-vmaas", UID: types.UID("uid-" + name),
+		Spec: v1alpha1.ComputeInstanceSpec{TemplateID: "test"},
 	}
 }
 

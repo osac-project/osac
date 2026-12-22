@@ -64,17 +64,16 @@ func sshFlowHarness(clusterSSHKey *privatev1.SecretReference, orderSSHKey *v1alp
 	scheme := runtime.NewScheme()
 	Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(corev1.AddToScheme(scheme)).To(Succeed())
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+	co := &v1alpha1.ClusterOrder{
 		Name:      "ssh-flow",
 		Namespace: "test",
 		Labels:    map[string]string{clusterOrderIDLabel: "ssh-flow-cluster"},
 		Annotations: map[string]string{
 			"osac.openshift.io/tenant": "tenant",
-		},
-	}, Spec: v1alpha1.ClusterOrderSpec{
-		NodeRequests: []v1alpha1.NodeRequest{nodeRequest("standard", 1)},
-		SSHKey:       orderSSHKey,
-	}}
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			NodeRequests: []v1alpha1.NodeRequest{nodeRequest("standard", 1)},
+			SSHKey:       orderSSHKey,
+		}}
 	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(co).WithObjects(co).Build()
 	fc := &nodeSetClient{kube: kube, order: client.ObjectKeyFromObject(co)}
 	cluster := privatev1.Cluster_builder{
@@ -102,6 +101,18 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(secrets.requests).To(ConsistOf("key-id"))
 		})
 
+		It("trims whitespace from the registered public key", func() {
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{key: "\n  " + sshFlowKeyMaterial + " \r\n"}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(key).To(Equal(sshFlowKeyMaterial))
+		})
+
 		It("returns an empty key when the Cluster has no reference", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 			r.SetSecretsClient(&stubWorkerSecretsClient{})
@@ -126,7 +137,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "empty-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{})
+			r.SetSecretsClient(&stubWorkerSecretsClient{key: " \r\n\t"})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("empty-key")))
@@ -180,6 +191,9 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(request.GetSpec().GetSshKey().GetProject()).To(Equal("proj"))
 			Expect(request.GetSpec().GetSshKey()).NotTo(BeIdenticalTo(cluster.GetSpec().GetSshKey()),
 				"the reference must be cloned, not aliased")
+			Expect(request.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+				clusterAPIIDAnnotation, cluster.GetId()),
+				"the worker create must identify its owning Cluster so Fulfillment validates it")
 		})
 
 		It("omits the reference when the Cluster has none", func() {
@@ -200,6 +214,51 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(request.GetSpec().GetSshKey().GetId()).To(Equal("rotated-key"))
+		})
+
+		It("canonicalizes legacy name-valued order network references", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-id", Name: "sg-name"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-name"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-id"))
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-id"))
+		})
+
+		It("prefers a security group id over a group named like it", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "shadow-id", Name: "sg-real-id"}.Build(),
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-real-id", Name: "sg-real"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-real-id"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-real-id"),
+				"a group named like another group's id must not shadow it")
 		})
 	})
 
@@ -260,7 +319,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 
 })
 
-func unstructuredString(obj map[string]interface{}, fields ...string) (string, bool, error) {
+func unstructuredString(obj map[string]any, fields ...string) (string, bool, error) {
 	current := obj
 	for i, field := range fields {
 		if i == len(fields)-1 {
@@ -274,7 +333,7 @@ func unstructuredString(obj map[string]interface{}, fields ...string) (string, b
 			}
 			return str, true, nil
 		}
-		next, ok := current[field].(map[string]interface{})
+		next, ok := current[field].(map[string]any)
 		if !ok {
 			return "", false, nil
 		}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -637,7 +638,7 @@ func metadataIdentityForExistingUser(
 // cleanup so Ginkgo removes the dependent object first.
 func createMetadataUserFixture(ctx context.Context) string {
 	GinkgoHelper()
-	username := catalogItemFixtureName()
+	username := resourceFixtureName()
 	statusCode, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPost, "/users", map[string]any{
 		"username": username,
 		"enabled":  true,
@@ -699,12 +700,12 @@ func newComputeInstanceMetadataFixture(ctx context.Context, accounts metadataTes
 		return nil, fmt.Errorf("tenant administrator and tenant user must belong to the same tenant")
 	}
 
-	network := createCatalogItemNetworkFixture(ctx, accounts.tenantUser.TenantID, "")
+	network := createNetworkFixture(ctx, accounts.tenantUser.TenantID, "")
 	templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 	catalogItem := createComputeInstanceCatalogItemFixture(ctx, accounts.tenantAdmin.Conn,
 		publicv1.ComputeInstanceCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 			Published: true,
 			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 				RunStrategy: publicv1.ComputeInstanceRunStrategyFieldPolicy_builder{
@@ -713,7 +714,7 @@ func newComputeInstanceMetadataFixture(ctx context.Context, accounts metadataTes
 			}.Build(),
 		}.Build())
 	instance, err := createComputeInstanceFixture(ctx, accounts.tenantUser.Conn, publicv1.ComputeInstanceSpec_builder{
-		CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: catalogItem.GetId()}.Build(),
+		CatalogItem:        publicv1.ComputeInstanceCatalogItemReference_builder{Id: catalogItem.GetId(), Tenant: catalogItem.GetMetadata().GetTenant()}.Build(),
 		NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 	}.Build())
 	if err != nil {
@@ -798,11 +799,7 @@ func (f *computeInstanceMetadataFixture) updateMetadata(
 
 func mergeMetadataValues(existing, updates map[string]string) map[string]string {
 	result := make(map[string]string, len(existing)+len(updates))
-	for key, value := range existing {
-		result[key] = value
-	}
-	for key, value := range updates {
-		result[key] = value
-	}
+	maps.Copy(result, existing)
+	maps.Copy(result, updates)
 	return result
 }

@@ -434,7 +434,7 @@ func checkCurrentPayload(versions []Version, now time.Time) error {
 	if err := compareShape(current.Version, "the CloudEvent envelope", envelope, current.Envelope); err != nil {
 		return err
 	}
-	expected, err := payloadShape(reflect.TypeOf(HeartbeatData{}))
+	expected, err := payloadShape(reflect.TypeFor[HeartbeatData]())
 	if err != nil {
 		return err
 	}
@@ -572,8 +572,7 @@ func currentEnvelope() []Field {
 // when it is empty and may be published as optional.
 func payloadShape(typ reflect.Type) ([]Field, error) {
 	fields := make([]Field, 0, typ.NumField())
-	for i := range typ.NumField() {
-		structField := typ.Field(i)
+	for structField := range typ.Fields() {
 		tag := structField.Tag.Get("json")
 		name, options, _ := strings.Cut(tag, ",")
 		if name == "" || name == "-" {

@@ -20,7 +20,7 @@ package netboxclient
 
 import (
 	"context"
-	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,7 +48,7 @@ type Device struct {
 	ID           string
 	Name         string
 	Status       string
-	CustomFields map[string]interface{}
+	CustomFields map[string]any
 }
 
 // DeviceInterface contains the native interface fields used for MAC lookup.
@@ -77,7 +77,7 @@ type DeviceSnapshot struct {
 // already-sanitized NetBox changelog message.
 type DevicePatch struct {
 	Status           *string
-	CustomFields     map[string]interface{}
+	CustomFields     map[string]any
 	ChangelogMessage string
 }
 
@@ -90,7 +90,7 @@ type Client struct {
 // New validates configuration and creates a client without making a network
 // request. Connectivity and schema checks remain the responsibility of callers.
 func New(config Config) (*Client, error) {
-	endpoint, err := normalizeEndpoint(config.Endpoint, config.ClientAllowInsecureHTTP)
+	endpoint, err := normalizeEndpoint(config.Endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +103,7 @@ func New(config Config) (*Client, error) {
 		return nil, err
 	}
 
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("unsupported default HTTP transport for NetBox")
-	}
-	transport := defaultTransport.Clone()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 
 	httpClient := &http.Client{
@@ -119,6 +115,21 @@ func New(config Config) (*Client, error) {
 	}
 
 	return &Client{api: newAPIClient(endpoint, token, httpClient)}, nil
+}
+
+// NewClientForTest creates a Client with an injected HTTP client and API token.
+func NewClientForTest(httpClient *http.Client, endpoint, token string) *Client {
+	testClient := *httpClient
+	transport := testClient.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	testClient.Transport = &requestExtensionTransport{base: transport}
+	testClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	return &Client{api: newAPIClient(strings.TrimRight(endpoint, "/"), token, &testClient)}
 }
 
 // newAPIClient builds the generated SDK client shared by production and tests.
@@ -388,7 +399,7 @@ func (c *Client) PatchDevice(ctx context.Context, id string, patch DevicePatch, 
 
 func retryGET[T any](ctx context.Context, request func(context.Context) (T, *http.Response, error)) (T, *http.Response, error) {
 	var zero T
-	for attempt := 0; attempt < maxGETAttempts; attempt++ {
+	for attempt := range maxGETAttempts {
 		if err := ctx.Err(); err != nil {
 			return zero, nil, err
 		}
@@ -492,7 +503,7 @@ func toSDKPatch(patch DevicePatch) (*netbox.PatchedWritableDeviceWithConfigConte
 	}
 	if patch.ChangelogMessage != "" {
 		if request.AdditionalProperties == nil {
-			request.AdditionalProperties = make(map[string]interface{})
+			request.AdditionalProperties = make(map[string]any)
 		}
 		request.AdditionalProperties["changelog_message"] = patch.ChangelogMessage
 		hasChanges = true
@@ -541,14 +552,12 @@ func fromSDKInterface(value netbox.Interface) DeviceInterface {
 	return result
 }
 
-func cloneCustomFields(fields map[string]interface{}) map[string]interface{} {
+func cloneCustomFields(fields map[string]any) map[string]any {
 	if fields == nil {
 		return nil
 	}
-	cloned := make(map[string]interface{}, len(fields))
-	for key, value := range fields {
-		cloned[key] = value
-	}
+	cloned := make(map[string]any, len(fields))
+	maps.Copy(cloned, fields)
 	return cloned
 }
 

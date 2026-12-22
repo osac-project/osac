@@ -35,6 +35,7 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
 	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -63,6 +64,56 @@ func newInstanceType(name string, fabricPort string, extraPorts ...*privatev1.Ba
 		}.Build(),
 	}.Build()
 }
+
+var _ = Describe("Worker instance status", Label("baremetalworker"), func() {
+	var co *osacv1alpha1.ClusterOrder
+
+	BeforeEach(func() {
+		co = &osacv1alpha1.ClusterOrder{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "vm-worker-status-", Namespace: testNamespace},
+			Spec: osacv1alpha1.ClusterOrderSpec{
+				TemplateID: "test",
+				NodeRequests: []osacv1alpha1.NodeRequest{{
+					NodeSet: "vm-workers", NumberOfNodes: 1,
+					VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-large"},
+				}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, co)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, co)).To(Succeed()) })
+		co.Status.Workers = []osacv1alpha1.WorkerStatus{{
+			Name: "worker-slot", NodeSet: "vm-workers", Kind: osacv1alpha1.WorkerKindComputeInstance,
+			Instance: osacv1alpha1.WorkerInstanceReference{
+				Name: "worker-slot", ID: "compute-id",
+			},
+			CreateState: osacv1alpha1.WorkerCreateStateAttempted,
+			Phase:       "Provisioning", CreationTimestamp: metav1.Now(),
+		}}
+	})
+
+	DescribeTable("persists the instance kind, identity and Create state", func(kind osacv1alpha1.WorkerKind) {
+		co.Status.Workers[0].Kind = kind
+		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+		stored := &osacv1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), stored)).To(Succeed())
+		Expect(stored.Status.Workers).To(HaveLen(1))
+		Expect(stored.Status.Workers[0].Kind).To(Equal(kind))
+		Expect(stored.Status.Workers[0].Instance).To(Equal(co.Status.Workers[0].Instance))
+		Expect(stored.Status.Workers[0].CreateState).To(Equal(osacv1alpha1.WorkerCreateStateAttempted))
+	},
+		Entry("bare metal", osacv1alpha1.WorkerKindBareMetalInstance),
+		Entry("compute", osacv1alpha1.WorkerKindComputeInstance),
+	)
+
+	DescribeTable("rejects invalid worker enums", func(kind osacv1alpha1.WorkerKind, state osacv1alpha1.WorkerCreateState) {
+		co.Status.Workers[0].Kind = kind
+		co.Status.Workers[0].CreateState = state
+		Expect(apierrors.IsInvalid(k8sClient.Status().Update(ctx, co))).To(BeTrue())
+	},
+		Entry("kind", osacv1alpha1.WorkerKind("Other"), osacv1alpha1.WorkerCreateStateAttempted),
+		Entry("Create state", osacv1alpha1.WorkerKindComputeInstance, osacv1alpha1.WorkerCreateState("Rejected")),
+	)
+})
 
 var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalworker"), func() {
 	var (
@@ -133,8 +184,8 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -278,7 +329,7 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 		}
 		co = getClusterOrder("bmw-r07-e1")
 		Expect(co.Status.Workers).To(HaveLen(1))
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).NotTo(BeEmpty())
+		Expect(co.Status.Workers[0].Instance.ID).NotTo(BeEmpty())
 		Expect(apimeta.IsStatusConditionTrue(
 			co.Status.Conditions, osacv1alpha1.ConditionInfraEnvReady)).To(BeTrue())
 		storedUID := co.Annotations["osac.openshift.io/infraenv-uid"]
@@ -533,9 +584,8 @@ var _ = Describe("BareMetalWorkerReconciler direct shared worker template", Labe
 		Expect(fc.CreateCalls()).To(HaveLen(1))
 		Expect(fc.CreateCalls()[0].GetMetadata().GetTenant()).To(Equal("tenant1"))
 		Expect(fc.CreateCalls()[0].GetSpec().GetCatalogItem()).To(BeNil())
-		Expect(fc.CreateCalls()[0].GetSpec().GetTemplate().GetId()).To(Equal("osac.templates.bm_host_provisioning"))
+		Expect(fc.CreateCalls()[0].GetSpec().GetTemplate().GetId()).To(Equal(aap.BareMetalHostProvisioningTemplateID))
 		Expect(fc.CreateCalls()[0].GetSpec().GetTemplate().GetTenant()).To(Equal("shared"))
-		Expect(fc.CreateCalls()[0].GetSpec().GetTemplate().GetShared()).To(BeTrue())
 	})
 
 	It("ignores a pre-existing system catalog item", func() {
@@ -618,8 +668,8 @@ var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalw
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -878,8 +928,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -958,11 +1008,9 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		Expect(bmi.GetStatus().GetCluster().GetId()).To(Equal(clusterUUID))
 		Expect(bmi.GetStatus().GetNodeSet()).To(Equal("bm-standard"))
 		Expect(bmi.GetSpec().GetCatalogItem()).To(BeNil())
-		Expect(bmi.GetSpec().GetTemplate().GetId()).To(Equal("osac.templates.bm_host_provisioning"))
+		Expect(bmi.GetSpec().GetTemplate().GetId()).To(Equal(aap.BareMetalHostProvisioningTemplateID))
 		Expect(bmi.GetSpec().GetTemplate().GetTenant()).To(Equal("shared"))
-		Expect(bmi.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 		Expect(bmi.GetSpec().GetInstanceType().GetTenant()).To(Equal("shared"))
-		Expect(bmi.GetSpec().GetInstanceType().GetShared()).To(BeTrue())
 		Expect(fc.CreateCatalogItemCalls()).To(BeEmpty())
 	})
 
@@ -980,7 +1028,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 
 		bmi := calls[0]
 		Expect(bmi.GetMetadata().GetTenant()).To(Equal("tenant1"))
-		Expect(bmi.GetMetadata().GetName()).To(Equal(getClusterOrder("bmw-create").Status.Workers[0].BareMetalInstance.Name))
+		Expect(bmi.GetMetadata().GetName()).To(Equal(getClusterOrder("bmw-create").Status.Workers[0].Instance.Name))
 		Expect(bmi.GetMetadata().GetLabels()).To(HaveKeyWithValue("osac.openshift.io/cluster-order", "bmw-create"))
 		Expect(bmi.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
 			"osac.openshift.io/owner-reference", "ClusterOrder/bmw-create"))
@@ -988,9 +1036,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		Expect(bmi.GetStatus().GetNodeSet()).To(Equal("bm-standard"))
 		Expect(bmi.GetSpec().GetCatalogItem()).To(BeNil())
 		Expect(bmi.GetSpec().GetTemplate().GetTenant()).To(Equal("shared"))
-		Expect(bmi.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 		Expect(bmi.GetSpec().GetInstanceType().GetTenant()).To(Equal("shared"))
-		Expect(bmi.GetSpec().GetInstanceType().GetShared()).To(BeTrue())
 		Expect(bmi.GetSpec().GetDiskImage().GetId()).To(Equal(diskImageID))
 		Expect(bmi.GetSpec().GetInstanceType().GetName()).To(Equal("bm-standard"))
 
@@ -1000,9 +1046,9 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 
 		netAttachments := bmi.GetSpec().GetNetworkAttachments()
 		Expect(netAttachments).To(HaveLen(1))
-		Expect(netAttachments[0].GetSubnet().GetName()).To(Equal("my-subnet"))
+		Expect(netAttachments[0].GetSubnet().GetId()).To(Equal("subnet-id"))
 		Expect(netAttachments[0].GetSecurityGroups()).To(HaveLen(1))
-		Expect(netAttachments[0].GetSecurityGroups()[0].GetName()).To(Equal("sg-default"))
+		Expect(netAttachments[0].GetSecurityGroups()[0].GetId()).To(Equal("sg-id"))
 	})
 
 	It("does not create catalog item or BMI when the requested BMIT is not found", func() {
@@ -1046,7 +1092,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		Expect(fc.CreateCalls()).To(BeEmpty())
 		pending := getClusterOrder("bmw-bmit-missing").Status.Workers
 		Expect(pending).To(HaveLen(1))
-		Expect(pending[0].BareMetalInstance.ID).To(BeEmpty())
+		Expect(pending[0].Instance.ID).To(BeEmpty())
 		Expect(pending[0].Phase).To(Equal("Provisioning"))
 	})
 
@@ -1122,7 +1168,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		}
 		Expect(events).To(ContainElement(SatisfyAll(
 			ContainSubstring("WorkerCreated"),
-			ContainSubstring(getClusterOrder("bmw-event").Status.Workers[0].BareMetalInstance.Name))))
+			ContainSubstring(getClusterOrder("bmw-event").Status.Workers[0].Instance.Name))))
 	})
 
 	It("creates N BMIs for a multi-worker node set", func() {
@@ -1137,7 +1183,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		calls := fc.CreateCalls()
 		Expect(calls).To(HaveLen(3))
 		for i, call := range calls {
-			Expect(call.GetMetadata().GetName()).To(Equal(getClusterOrder("bmw-multi").Status.Workers[i].BareMetalInstance.Name))
+			Expect(call.GetMetadata().GetName()).To(Equal(getClusterOrder("bmw-multi").Status.Workers[i].Instance.Name))
 		}
 
 		co = getClusterOrder("bmw-multi")
@@ -1224,7 +1270,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 
 		co = getClusterOrder("bmw-exists")
 		Expect(co.Status.Workers).To(HaveLen(1))
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).ToNot(BeEmpty())
+		Expect(co.Status.Workers[0].Instance.ID).ToNot(BeEmpty())
 	})
 
 	It("persists opaque BMI references and resumes an interrupted create", func() {
@@ -1239,7 +1285,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		Expect(err).To(HaveOccurred())
 		co = getClusterOrder(co.Name)
 		Expect(co.Status.Workers).To(HaveLen(1))
-		reserved := co.Status.Workers[0].BareMetalInstance
+		reserved := co.Status.Workers[0].Instance
 		Expect(reserved.Name).To(HaveLen(36))
 		Expect(reserved.Name).ToNot(ContainSubstring(co.Name))
 		Expect(reserved.ID).To(BeEmpty())
@@ -1248,8 +1294,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		_, err = runReconcile(co.Name)
 		Expect(err).ToNot(HaveOccurred())
 		co = getClusterOrder(co.Name)
-		Expect(co.Status.Workers[0].BareMetalInstance.Name).To(Equal(reserved.Name))
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).ToNot(BeEmpty())
+		Expect(co.Status.Workers[0].Instance.Name).To(Equal(reserved.Name))
+		Expect(co.Status.Workers[0].Instance.ID).ToNot(BeEmpty())
 		for _, call := range fc.CreateCalls() {
 			Expect(call.GetMetadata().GetName()).To(Equal(reserved.Name))
 		}
@@ -1325,12 +1371,12 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		Expect(co.Status.Workers).To(HaveLen(2))
 		for _, w := range co.Status.Workers {
 			Expect(w.Phase).To(Equal("WaitingForAgent"))
-			Expect(w.Kind).To(Equal("BareMetalInstance"))
-			Expect(w.BareMetalInstance.ID).ToNot(BeEmpty())
+			Expect(w.Kind).To(Equal(osacv1alpha1.WorkerKindBareMetalInstance))
+			Expect(w.Instance.ID).ToNot(BeEmpty())
 			Expect(w.NodeSet).To(Equal("bm-standard"))
 		}
-		Expect(co.Status.Workers[0].BareMetalInstance.Name).To(Equal(co.Status.Workers[0].Name))
-		Expect(co.Status.Workers[1].BareMetalInstance.Name).To(Equal(co.Status.Workers[1].Name))
+		Expect(co.Status.Workers[0].Instance.Name).To(Equal(co.Status.Workers[0].Name))
+		Expect(co.Status.Workers[1].Instance.Name).To(Equal(co.Status.Workers[1].Name))
 		Expect(co.Status.Workers[0].Name).ToNot(Equal(co.Status.Workers[1].Name))
 	})
 
@@ -1349,9 +1395,9 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 
 		netAttachments := calls[0].GetSpec().GetNetworkAttachments()
 		Expect(netAttachments).To(HaveLen(1))
-		Expect(netAttachments[0].GetSubnet().GetName()).To(Equal("my-subnet"))
+		Expect(netAttachments[0].GetSubnet().GetId()).To(Equal("subnet-id"))
 		Expect(netAttachments[0].GetSecurityGroups()).To(HaveLen(1))
-		Expect(netAttachments[0].GetSecurityGroups()[0].GetName()).To(Equal("sg-default"))
+		Expect(netAttachments[0].GetSecurityGroups()[0].GetId()).To(Equal("sg-id"))
 		Expect(netAttachments[0].GetInterface()).To(Equal("data-0"), "BMI must use the Create-time NodeRequest interface")
 		Expect(netAttachments[0].GetPrimary()).To(BeTrue())
 	})
@@ -1396,8 +1442,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 					},
 				},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -1519,8 +1565,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -1579,11 +1625,11 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		Expect(co.Status.Workers).To(HaveLen(numWorkers))
 		for _, w := range co.Status.Workers {
 			Expect(w.Phase).To(Equal("WaitingForAgent"))
-			fc.SetHostMAC(w.BareMetalInstance.ID, fmt.Sprintf("aa:bb:cc:dd:ee:%02d", w.AttemptCount))
+			fc.SetHostMAC(w.Instance.ID, fmt.Sprintf("aa:bb:cc:dd:ee:%02d", w.AttemptCount))
 		}
 		// Set unique MACs for each worker based on their index.
 		for i, w := range co.Status.Workers {
-			fc.SetHostMAC(w.BareMetalInstance.ID, fmt.Sprintf("aa:bb:cc:dd:ee:%02d", i))
+			fc.SetHostMAC(w.Instance.ID, fmt.Sprintf("aa:bb:cc:dd:ee:%02d", i))
 		}
 	}
 
@@ -1725,7 +1771,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 			Expect(co.Status.Workers).To(HaveLen(1))
 			Expect(co.Status.Workers[0].Phase).To(Equal(wantPhase))
 			Expect(co.Status.Workers[0].Name).To(Equal(before.Name))
-			Expect(co.Status.Workers[0].BareMetalInstance).To(Equal(before.BareMetalInstance))
+			Expect(co.Status.Workers[0].Instance).To(Equal(before.Instance))
 			Expect(co.Status.CurrentWorkers).To(Equal(ptrInt32(1)))
 			ready := int32(0)
 			if installed {
@@ -1784,7 +1830,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		step()
 		co = getClusterOrder(name)
 		Expect(co.Status.Workers[0].Phase).To(Equal("Ready"))
-		Expect(co.Status.Workers[0].BareMetalInstance).To(Equal(before.BareMetalInstance))
+		Expect(co.Status.Workers[0].Instance).To(Equal(before.Instance))
 		Expect(co.Status.CurrentWorkers).To(Equal(ptrInt32(1)))
 		Expect(co.Status.ReadyWorkers).To(Equal(ptrInt32(1)))
 		Expect(fc.CreateCalls()).To(HaveLen(createCount))
@@ -1821,7 +1867,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(agent), agent))).To(BeTrue())
 		Expect(fc.DeleteCalls()).To(BeEmpty())
 		step() // Authoritative Agent absence permits the BMI delete request.
-		Expect(fc.DeleteCalls()).To(Equal([]string{before.BareMetalInstance.ID}))
+		Expect(fc.DeleteCalls()).To(Equal([]string{before.Instance.ID}))
 		step() // Confirm BMI absence and finalize.
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), co))).To(BeTrue())
 		Expect(fc.CreateCalls()).To(HaveLen(createCount))
@@ -1892,7 +1938,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		Expect(co.Status.Workers).To(HaveLen(1))
 		Expect(co.Status.Workers[0].Phase).To(Equal("Binding"))
 
-		// OSAC labels and approves the Agent without claiming it for the ClusterDeployment.
+		// OSAC approves and labels; CAP-Agent owns the ClusterDeployment binding.
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "bmw-corr-agent-0", Namespace: testNamespace}, agentObj)).To(Succeed())
 		Expect(agentObj.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", co.Status.Workers[0].Name))
 		Expect(agentObj.GetLabels()).To(HaveKeyWithValue("agentBareMetal", "true"))
@@ -1901,7 +1947,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		Expect(approved).To(BeTrue())
 		_, hasDeployment, err := unstructured.NestedFieldNoCopy(agentObj.Object, "spec", "clusterDeploymentName")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(hasDeployment).To(BeFalse())
+		Expect(hasDeployment).To(BeFalse(), "OSAC must leave the ClusterDeployment binding to CAP-Agent")
 
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agentObj) })
 	})
@@ -1929,8 +1975,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 
 		// Set both BMIs to the same MAC so the agent's MAC matches ambiguously.
 		co = getClusterOrder("bmw-ambig")
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "aa:bb:cc:dd:ee:99")
-		fc.SetHostMAC(co.Status.Workers[1].BareMetalInstance.ID, "aa:bb:cc:dd:ee:99")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "aa:bb:cc:dd:ee:99")
+		fc.SetHostMAC(co.Status.Workers[1].Instance.ID, "aa:bb:cc:dd:ee:99")
 
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: "bmw-ambig-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:dd:ee:99",
@@ -1991,7 +2037,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		Expect(co.Status.Workers[0].Phase).To(Equal("Binding"))
 
 		// Clear the host MAC to prove correlation doesn't re-run (cached).
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "")
 
 		// Second reconcile: uses cached label, doesn't re-correlate.
 		_, err = runReconcile("bmw-cache")
@@ -2134,7 +2180,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		co = getClusterOrder(name)
 		Expect(co.Status.Workers).To(HaveLen(1))
 		Expect(co.Status.Workers[0].Phase).ToNot(Equal("Ready"), "duplicate claims must not promote readiness")
-		Expect(co.Status.Workers[0].BareMetalInstance).To(Equal(worker.BareMetalInstance))
+		Expect(co.Status.Workers[0].Instance).To(Equal(worker.Instance))
 		Expect(*co.Status.ReadyWorkers).To(Equal(int32(0)))
 		Expect(co.Finalizers).To(ContainElement(finalizer))
 		Expect(getAgentByName(first.GetName())).ToNot(BeNil())
@@ -2212,8 +2258,8 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -2290,16 +2336,16 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		co = getClusterOrder("bmw-retry-del")
 		Expect(co.Status.Workers).To(HaveLen(1))
 		Expect(co.Status.Workers[0].Phase).To(Equal("WaitingForAgent"))
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).ToNot(BeEmpty())
+		Expect(co.Status.Workers[0].Instance.ID).ToNot(BeEmpty())
 
 		// Simulate failure.
 		setWorkerFailed("bmw-retry-del", co.Status.Workers[0].Name, "InfrastructureError", "host allocation failed")
 
 		// Accepted Delete retains identity; only the next Get confirms absence.
-		oldID := co.Status.Workers[0].BareMetalInstance.ID
+		oldID := co.Status.Workers[0].Instance.ID
 		_, err = runReconcile("bmw-retry-del")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getClusterOrder("bmw-retry-del").Status.Workers[0].BareMetalInstance.ID).To(Equal(oldID))
+		Expect(getClusterOrder("bmw-retry-del").Status.Workers[0].Instance.ID).To(Equal(oldID))
 		_, err = runReconcile("bmw-retry-del")
 		Expect(err).ToNot(HaveOccurred())
 
@@ -2309,7 +2355,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal("Failed"))
 		Expect(w.AttemptCount).To(Equal(int32(1)))
-		Expect(w.BareMetalInstance.ID).To(BeEmpty())
+		Expect(w.Instance.ID).To(BeEmpty())
 		Expect(w.NextRetryTime).ToNot(BeNil())
 	})
 
@@ -2334,7 +2380,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		// Confirm old-incarnation absence and persist the retry checkpoint.
 		_, err = runReconcile("bmw-retry-repl")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getClusterOrder("bmw-retry-repl").Status.Workers[0].BareMetalInstance.ID).To(BeEmpty())
+		Expect(getClusterOrder("bmw-retry-repl").Status.Workers[0].Instance.ID).To(BeEmpty())
 		// Move NextRetryTime to the past so retry is due.
 		co = getClusterOrder("bmw-retry-repl")
 		pastTime := metav1.NewTime(time.Now().Add(-1 * time.Minute))
@@ -2350,7 +2396,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		co = getClusterOrder("bmw-retry-repl")
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal("WaitingForAgent"))
-		Expect(w.BareMetalInstance.ID).ToNot(BeEmpty())
+		Expect(w.Instance.ID).ToNot(BeEmpty())
 		Expect(w.NextRetryTime).To(BeNil())
 		Expect(w.AttemptCount).To(Equal(int32(1)))
 	})
@@ -2374,7 +2420,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 
 		_, err = runReconcile("bmw-retry-clear") // Confirm absence before scheduling.
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getClusterOrder("bmw-retry-clear").Status.Workers[0].BareMetalInstance.ID).To(BeEmpty())
+		Expect(getClusterOrder("bmw-retry-clear").Status.Workers[0].Instance.ID).To(BeEmpty())
 		// Set NextRetryTime to past.
 		co = getClusterOrder("bmw-retry-clear")
 		pastTime := metav1.NewTime(time.Now().Add(-1 * time.Minute))
@@ -2387,7 +2433,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 
 		// Now simulate the replacement reaching Ready: register an agent, correlate, install.
 		co = getClusterOrder("bmw-retry-clear")
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "aa:bb:cc:dd:ee:42")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "aa:bb:cc:dd:ee:42")
 
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: "bmw-retry-clear-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:dd:ee:42",
@@ -2502,8 +2548,8 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -2602,7 +2648,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 
 		co = getClusterOrder("bmw-preserve")
 		bindingName, otherName := co.Status.Workers[0].Name, co.Status.Workers[1].Name
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "aa:bb:cc:dd:ee:00")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "aa:bb:cc:dd:ee:00")
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: "bmw-preserve-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:dd:ee:00",
 		})).To(Succeed())
@@ -2670,7 +2716,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		co = getClusterOrder("bmw-scalefail")
 		Expect(co.Status.Workers).To(HaveLen(3))
 		Expect(co.Status.Workers[1].Name).To(Equal(failed.Name))
-		Expect(co.Status.Workers[1].BareMetalInstance.Name).To(Equal(failed.BareMetalInstance.Name))
+		Expect(co.Status.Workers[1].Instance.Name).To(Equal(failed.Instance.Name))
 		Expect(co.Status.Workers[1].Phase).To(Equal("Failed"))
 		Expect(co.Status.Workers[1].NextRetryTime).ToNot(BeNil())
 		_, err = runReconcile("bmw-scalefail") // The independent reservation still converges.
@@ -2683,14 +2729,14 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		Expect(co.Status.Workers).To(ContainElement(healthy))
 		Expect(co.Status.Workers).To(ContainElement(SatisfyAll(
 			HaveField("Name", failed.Name),
-			HaveField("BareMetalInstance.Name", failed.BareMetalInstance.Name),
+			HaveField("Instance.Name", failed.Instance.Name),
 			HaveField("Phase", "Failed"),
 		)))
 		for _, w := range co.Status.Workers {
 			if w.Name == healthy.Name || w.Name == failed.Name {
 				continue
 			}
-			Expect(w.BareMetalInstance.Name).To(Equal(w.Name))
+			Expect(w.Instance.Name).To(Equal(w.Name))
 			Expect(w.Phase).To(Equal("WaitingForAgent"))
 		}
 	})
@@ -2702,7 +2748,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		provisionWorkers("bmw-partial", 3)
 
 		co = getClusterOrder("bmw-partial")
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "aa:bb:cc:dd:ee:00")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "aa:bb:cc:dd:ee:00")
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: "bmw-partial-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:dd:ee:00",
 		})).To(Succeed())
@@ -2812,8 +2858,8 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -2912,14 +2958,14 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 
 		Expect(setWorkerIgnitionURL(ctx, "bmw-stale-infraenv", testNamespace, ign.URL())).To(Succeed())
 
-		originalID := co.Status.Workers[0].BareMetalInstance.ID
+		originalID := co.Status.Workers[0].Instance.ID
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "bmw-stale", Namespace: testNamespace}})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(time.Second), "stale-ignition repair is a durable boundary")
 
 		co = getClusterOrder("bmw-stale")
 		Expect(co.Annotations["osac.openshift.io/infraenv-uid"]).To(Equal(oldUID), "must not advance past the worker repair")
-		Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(originalID))
+		Expect(co.Status.Workers[0].Instance.ID).To(Equal(originalID))
 		Expect(fc.DeleteCalls()).To(BeEmpty(), "must not delete the newly failed worker in the same invocation")
 		Expect(co.Status.Workers).To(HaveLen(1))
 		Expect(co.Status.Workers[0].Phase).To(Equal("Failed"))
@@ -2949,7 +2995,7 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 
 		co = getClusterOrder("bmw-stale-safe")
 		Expect(co.Status.Workers).To(HaveLen(2))
-		fc.SetHostMAC(co.Status.Workers[0].BareMetalInstance.ID, "aa:bb:cc:dd:ee:00")
+		fc.SetHostMAC(co.Status.Workers[0].Instance.ID, "aa:bb:cc:dd:ee:00")
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: "bmw-stale-safe-agent-0", Namespace: testNamespace, MAC: "aa:bb:cc:dd:ee:00",
 		})).To(Succeed())
@@ -3034,7 +3080,7 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 		Expect(co.Annotations["osac.openshift.io/infraenv-uid"]).To(Equal(oldUID), "must not advance past the worker repair")
 		Expect(co.Status.Workers[0].Phase).To(Equal("Failed"))
 		Expect(co.Status.Workers[0].LastFailureReason).To(Equal("AgentRegistrationTimeout"))
-		Expect(co.Status.Workers[0].BareMetalInstance).To(Equal(original.BareMetalInstance))
+		Expect(co.Status.Workers[0].Instance).To(Equal(original.Instance))
 		Expect(fc.CreateCalls()).To(HaveLen(creates), "no create is possible while the image input is blocked")
 	})
 })
@@ -3108,8 +3154,8 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -3176,7 +3222,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 		GinkgoHelper()
 		co := getClusterOrder(coName)
 		mac := fmt.Sprintf("aa:bb:cc:dd:ee:%02d", workerIndex)
-		fc.SetHostMAC(co.Status.Workers[workerIndex].BareMetalInstance.ID, mac)
+		fc.SetHostMAC(co.Status.Workers[workerIndex].Instance.ID, mac)
 
 		Expect(createWorkerAgent(ctx, workerAgentFixture{
 			Name: agentName, Namespace: testNamespace, MAC: mac,
@@ -3538,8 +3584,8 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
-					SubnetRef:         "my-subnet",
-					SecurityGroupRefs: []string{"sg-default"},
+					SubnetRef:         "subnet-id",
+					SecurityGroupRefs: []string{"sg-id"},
 				},
 			},
 		}
@@ -3622,7 +3668,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		co := getClusterOrder("bmw-del-all")
 		workerIDs := make([]string, len(co.Status.Workers))
 		for i, w := range co.Status.Workers {
-			workerIDs[i] = w.BareMetalInstance.ID
+			workerIDs[i] = w.Instance.ID
 		}
 
 		// Delete the ClusterOrder — envtest doesn't enforce finalizers, so we delete directly.
@@ -3680,7 +3726,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, agent))).To(BeTrue())
 		_, err = runReconcile(co.Name) // Authoritative old Agent absence.
 		Expect(err).ToNot(HaveOccurred())
-		Expect(fc.DeleteCalls()).To(ContainElement(worker.BareMetalInstance.ID))
+		Expect(fc.DeleteCalls()).To(ContainElement(worker.Instance.ID))
 	})
 
 	It("releases a known-unbound worker only after reclaim and detachment", func() {
@@ -3740,7 +3786,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		Expect(fc.DeleteCalls()).To(BeEmpty())
 		_, err = runReconcile(co.Name) // Confirm Agent absence before BMI deletion.
 		Expect(err).ToNot(HaveOccurred())
-		Expect(fc.DeleteCalls()).To(ContainElement(worker.BareMetalInstance.ID))
+		Expect(fc.DeleteCalls()).To(ContainElement(worker.Instance.ID))
 		_, err = runReconcile(co.Name)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), co))).To(BeTrue(),
@@ -3809,7 +3855,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		provisionWorkers("bmw-del-hold", 1)
 
 		co := getClusterOrder("bmw-del-hold")
-		bmiID := co.Status.Workers[0].BareMetalInstance.ID
+		bmiID := co.Status.Workers[0].Instance.ID
 
 		// Re-add the BMI to the fake so Get doesn't return NotFound after Delete.
 		fc.SetDeleteError(fmt.Errorf("transient API error"))
@@ -3858,8 +3904,8 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 	It("recovers a created BMI with an unrecorded ID before cluster deletion", func() {
 		provisionWorkers("bmw-del-pending-reference", 1)
 		co := getClusterOrder("bmw-del-pending-reference")
-		bmiID := co.Status.Workers[0].BareMetalInstance.ID
-		co.Status.Workers[0].BareMetalInstance.ID = ""
+		bmiID := co.Status.Workers[0].Instance.ID
+		co.Status.Workers[0].Instance.ID = ""
 		co.Status.Workers[0].Phase = "Provisioning"
 		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
 		Expect(k8sClient.Delete(ctx, co)).To(Succeed())
@@ -3871,21 +3917,21 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 	It("holds finalization rather than inferring a missing BMI name", func() {
 		provisionWorkers("bmw-del-missing-name", 1)
 		co := getClusterOrder("bmw-del-missing-name")
-		recorded := co.Status.Workers[0].BareMetalInstance
-		co.Status.Workers[0].BareMetalInstance = osacv1alpha1.BareMetalInstanceReference{}
+		recorded := co.Status.Workers[0].Instance
+		co.Status.Workers[0].Instance = osacv1alpha1.WorkerInstanceReference{}
 		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
 		Expect(k8sClient.Delete(ctx, co)).To(Succeed())
 
 		_, err := runReconcile(co.Name)
-		Expect(err).To(MatchError(ContainSubstring("bareMetalInstance.name is required")))
+		Expect(err).To(MatchError(ContainSubstring("instance.name is required")))
 		co = getClusterOrder(co.Name)
 		Expect(co.Status.Workers).To(HaveLen(1))
-		Expect(co.Status.Workers[0].BareMetalInstance).To(BeZero())
+		Expect(co.Status.Workers[0].Instance).To(BeZero())
 		Expect(controllerutil.ContainsFinalizer(co, bmWorkerFinalizer)).To(BeTrue())
 		Expect(fc.DeleteCalls()).To(BeEmpty())
 
 		// Repair with the recorded reference, not a guess, so normal teardown can finish.
-		co.Status.Workers[0].BareMetalInstance = recorded
+		co.Status.Workers[0].Instance = recorded
 		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
 		_, err = runReconcile(co.Name)
 		Expect(err).ToNot(HaveOccurred())
@@ -3898,7 +3944,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		co := getClusterOrder("bmw-del-noid")
 		co.Status.Workers = append(co.Status.Workers, osacv1alpha1.WorkerStatus{
 			Name:              "bmw-del-noid-orphan",
-			BareMetalInstance: osacv1alpha1.BareMetalInstanceReference{Name: "never-created-bmi"},
+			Instance:          osacv1alpha1.WorkerInstanceReference{Name: "never-created-bmi"},
 			Kind:              "BareMetalInstance",
 			Phase:             "WaitingForAgent",
 			CreationTimestamp: metav1.Now(),

@@ -35,7 +35,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/external_ip_type.proto.
  */
 export const file_osac_private_v1_external_ip_type: GenFile = /*@__PURE__*/
-  fileDesc("CiZvc2FjL3ByaXZhdGUvdjEvZXh0ZXJuYWxfaXBfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpQCCgpFeHRlcm5hbElQEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEi0KBHNwZWMYAyABKAsyHy5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUFNwZWMSNwoGc3RhdHVzGAQgASgLMiEub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBTdGF0dXNCBOJBAQM6ZZq1GGEKFG5ldHdvcmsuZXh0ZXJuYWxfaXBzEkkaIm9zYWMub3BlbnNoaWZ0LmlvL2F1dG8tY3JlYXRlZC1mb3IiI29zYWMub3BlbnNoaWZ0LmlvL2F1dG8tY3JlYXRlZC1raW5kIlUKDkV4dGVybmFsSVBTcGVjEkMKBHBvb2wYASABKAsyKC5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUFBvb2xSZWZlcmVuY2VCC+JBAgIFkrUYAggCIsAEChBFeHRlcm5hbElQU3RhdHVzElUKBXN0YXRlGAEgASgOMiAub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBTdGF0ZUIkkrUYIAgBEhxzdGF0dXMuc3RhdGVfdHJhbnNpdGlvbl90aW1lEhQKB21lc3NhZ2UYAiABKAlIAIgBARIXCgdhZGRyZXNzGAMgASgJQgaStRgCCAMSDAoEcG9vbBgEIAEoCRI7CghhdHRhY2hlZBgFIAEoCEIpkrUYJQgBEiFzdGF0dXMuYXR0YWNobWVudF90cmFuc2l0aW9uX3RpbWUSEwoDaHViGAYgASgJQgaKtRgCCAESbAoLYXR0cmlidXRpb24YByABKAsyJi5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUEF0dHJpYnV0aW9uQi+KtRgCCAGStRglCAESIXN0YXR1cy5hdHRhY2htZW50X3RyYW5zaXRpb25fdGltZRJLChphdHRhY2htZW50X3RyYW5zaXRpb25fdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgBiAEBEkYKFXN0YXRlX3RyYW5zaXRpb25fdGltZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgCiAEBQgoKCF9tZXNzYWdlQh0KG19hdHRhY2htZW50X3RyYW5zaXRpb25fdGltZUIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lIjQKGEV4dGVybmFsSVBMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKrIBCg9FeHRlcm5hbElQU3RhdGUSIQodRVhURVJOQUxfSVBfU1RBVEVfVU5TUEVDSUZJRUQQABIdChlFWFRFUk5BTF9JUF9TVEFURV9QRU5ESU5HEAESHwobRVhURVJOQUxfSVBfU1RBVEVfQUxMT0NBVEVEEAISHAoYRVhURVJOQUxfSVBfU1RBVEVfRkFJTEVEEAMSHgoaRVhURVJOQUxfSVBfU1RBVEVfREVMRVRJTkcQBEIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_metadata_type, file_osac_private_v1_external_ip_pool_type, file_osac_private_v1_external_ip_attribution_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type]);
+  fileDesc("CiZvc2FjL3ByaXZhdGUvdjEvZXh0ZXJuYWxfaXBfdHlwZS5wcm90bxIPb3NhYy5wcml2YXRlLnYxIpQCCgpFeHRlcm5hbElQEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEi0KBHNwZWMYAyABKAsyHy5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUFNwZWMSNwoGc3RhdHVzGAQgASgLMiEub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBTdGF0dXNCBOJBAQM6ZZq1GGEKFG5ldHdvcmsuZXh0ZXJuYWxfaXBzEkkaIm9zYWMub3BlbnNoaWZ0LmlvL2F1dG8tY3JlYXRlZC1mb3IiI29zYWMub3BlbnNoaWZ0LmlvL2F1dG8tY3JlYXRlZC1raW5kIlUKDkV4dGVybmFsSVBTcGVjEkMKBHBvb2wYASABKAsyKC5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUFBvb2xSZWZlcmVuY2VCC+JBAgIFkrUYAggCIoUFChBFeHRlcm5hbElQU3RhdHVzElUKBXN0YXRlGAEgASgOMiAub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBTdGF0ZUIkkrUYIAgBEhxzdGF0dXMuc3RhdGVfdHJhbnNpdGlvbl90aW1lEhQKB21lc3NhZ2UYAiABKAlIAIgBARIXCgdhZGRyZXNzGAMgASgJQgaStRgCCAMSDAoEcG9vbBgEIAEoCRI7CghhdHRhY2hlZBgFIAEoCEIpkrUYJQgBEiFzdGF0dXMuYXR0YWNobWVudF90cmFuc2l0aW9uX3RpbWUSEwoDaHViGAYgASgJQgaKtRgCCAESbAoLYXR0cmlidXRpb24YByABKAsyJi5vc2FjLnByaXZhdGUudjEuRXh0ZXJuYWxJUEF0dHJpYnV0aW9uQi+KtRgCCAGStRglCAESIXN0YXR1cy5hdHRhY2htZW50X3RyYW5zaXRpb25fdGltZRJLChphdHRhY2htZW50X3RyYW5zaXRpb25fdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgBiAEBEkYKFXN0YXRlX3RyYW5zaXRpb25fdGltZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgCiAEBEkMKDGRuc19hdHRlbXB0cxgKIAMoCzIlLm9zYWMucHJpdmF0ZS52MS5FeHRlcm5hbElQRE5TQXR0ZW1wdEIGirUYAggBQgoKCF9tZXNzYWdlQh0KG19hdHRhY2htZW50X3RyYW5zaXRpb25fdGltZUIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lIqQFChRFeHRlcm5hbElQRE5TQXR0ZW1wdBIbChNkbnNfaW50ZW50X3JldmlzaW9uGAEgASgEEg4KBnRlbmFudBgCIAEoCRIPCgdhZGRyZXNzGAMgASgJEg4KBmRvbWFpbhgEIAEoCRIPCgdiYWNrZW5kGAUgASgJEhEKCWF1dGhvcml0eRgGIAEoCRIMCgR6b25lGAcgASgJEg4KBndyaXRlchgIIAEoCRILCgNodWIYCSABKAkSDAoEZnFkbhgKIAEoCRIXCg9sZWdhY3lfdHh0X25hbWUYCyABKAkSFgoOdHlwZWRfdHh0X25hbWUYDCABKAkSGQoRc2VydmljZV9uYW1lc3BhY2UYDSABKAkSFAoMc2VydmljZV9uYW1lGA4gASgJEhgKC3NlcnZpY2VfdWlkGA8gASgJSACIAQESNAoLY29tbWl0X3RpbWUYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESNQoMb2JzZXJ2ZV90aW1lGBEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCiAEBEjUKDG91dGNvbWVfdGltZRgSIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIA4gBARI9CgdvdXRjb21lGBMgASgOMiwub3NhYy5wcml2YXRlLnYxLkV4dGVybmFsSVBETlNBdHRlbXB0T3V0Y29tZRITCgtzYWZlX3JlYXNvbhgUIAEoCRIVCg1hbGxvY2F0aW9uX2lkGBUgASgJEgwKBHZpZXcYFiABKAk6Boq1GAIIAUIOCgxfc2VydmljZV91aWRCDgoMX2NvbW1pdF90aW1lQg8KDV9vYnNlcnZlX3RpbWVCDwoNX291dGNvbWVfdGltZSJgChNFeHRlcm5hbElQUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjQKGEV4dGVybmFsSVBMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKtwBChtFeHRlcm5hbElQRE5TQXR0ZW1wdE91dGNvbWUSLgoqRVhURVJOQUxfSVBETlNfQVRURU1QVF9PVVRDT01FX1VOU1BFQ0lGSUVEEAASLAooRVhURVJOQUxfSVBETlNfQVRURU1QVF9PVVRDT01FX1JFUVVFU1RFRBABEiwKKEVYVEVSTkFMX0lQRE5TX0FUVEVNUFRfT1VUQ09NRV9XSVRIRFJBV04QAhIpCiVFWFRFUk5BTF9JUEROU19BVFRFTVBUX09VVENPTUVfRkFJTEVEEAMaBoq1GAIIASqyAQoPRXh0ZXJuYWxJUFN0YXRlEiEKHUVYVEVSTkFMX0lQX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZRVhURVJOQUxfSVBfU1RBVEVfUEVORElORxABEh8KG0VYVEVSTkFMX0lQX1NUQVRFX0FMTE9DQVRFRBACEhwKGEVYVEVSTkFMX0lQX1NUQVRFX0ZBSUxFRBADEh4KGkVYVEVSTkFMX0lQX1NUQVRFX0RFTEVUSU5HEARCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_metadata_type, file_osac_private_v1_external_ip_pool_type, file_osac_private_v1_external_ip_attribution_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type]);
 
 /**
  * Represents an external IP address allocated from an ExternalIPPool.
@@ -204,6 +204,17 @@ export type ExternalIPStatus = Message<"osac.private.v1.ExternalIPStatus"> & {
    * @generated from field: optional google.protobuf.Timestamp state_transition_time = 9;
    */
   stateTransitionTime?: Timestamp | undefined;
+
+  /**
+   * Revisioned DNS publication attempt history, one snapshot per publication
+   * revision. Each entry records the destination and owning revision committed
+   * before the source Service is submitted. History survives release and
+   * archival. Maintained through the fulfillment service's internal
+   * persistence path; never writable through the lifecycle update mask.
+   *
+   * @generated from field: repeated osac.private.v1.ExternalIPDNSAttempt dns_attempts = 10;
+   */
+  dnsAttempts: ExternalIPDNSAttempt[];
 };
 
 /**
@@ -212,6 +223,225 @@ export type ExternalIPStatus = Message<"osac.private.v1.ExternalIPStatus"> & {
  */
 export const ExternalIPStatusSchema: GenMessage<ExternalIPStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_external_ip_type, 2);
+
+/**
+ * Snapshot of one DNS publication attempt for an ExternalIP allocation.
+ *
+ * The entry is committed evidence: it preserves the destination and exact
+ * ownership marker names used at commit time, even after the allocation moves
+ * to another domain or the naming convention changes. Never rebuilt from the
+ * current domain, publisher or naming configuration.
+ *
+ * @generated from message osac.private.v1.ExternalIPDNSAttempt
+ */
+export type ExternalIPDNSAttempt = Message<"osac.private.v1.ExternalIPDNSAttempt"> & {
+  /**
+   * Monotonically increasing DNS intent revision this attempt records.
+   *
+   * @generated from field: uint64 dns_intent_revision = 1;
+   */
+  dnsIntentRevision: bigint;
+
+  /**
+   * Tenant that owned the allocation when the attempt was committed.
+   *
+   * @generated from field: string tenant = 2;
+   */
+  tenant: string;
+
+  /**
+   * Allocated IPv4 address at commit time.
+   *
+   * @generated from field: string address = 3;
+   */
+  address: string;
+
+  /**
+   * ID of the DNSPublicationDomain selected at commit time.
+   *
+   * @generated from field: string domain = 4;
+   */
+  domain: string;
+
+  /**
+   * ID of the DNSBackend used for publication.
+   *
+   * @generated from field: string backend = 5;
+   */
+  backend: string;
+
+  /**
+   * Authority identifier of the destination.
+   *
+   * @generated from field: string authority = 6;
+   */
+  authority: string;
+
+  /**
+   * Zone within the backend.
+   *
+   * @generated from field: string zone = 7;
+   */
+  zone: string;
+
+  /**
+   * Writer ID of the publisher that owns the records.
+   *
+   * @generated from field: string writer = 8;
+   */
+  writer: string;
+
+  /**
+   * Hub cluster the source Service is projected to.
+   *
+   * @generated from field: string hub = 9;
+   */
+  hub: string;
+
+  /**
+   * Full claimed FQDN.
+   *
+   * @generated from field: string fqdn = 10;
+   */
+  fqdn: string;
+
+  /**
+   * Expected legacy ownership TXT wire name.
+   *
+   * @generated from field: string legacy_txt_name = 11;
+   */
+  legacyTxtName: string;
+
+  /**
+   * Expected typed ownership TXT wire name.
+   *
+   * @generated from field: string typed_txt_name = 12;
+   */
+  typedTxtName: string;
+
+  /**
+   * Namespace of the expected source Service, derived from the allocation ID.
+   *
+   * @generated from field: string service_namespace = 13;
+   */
+  serviceNamespace: string;
+
+  /**
+   * Name of the expected source Service, derived from the allocation ID.
+   *
+   * @generated from field: string service_name = 14;
+   */
+  serviceName: string;
+
+  /**
+   * Observed Service UID, once hub feedback reports it. Absent means no
+   * observation yet.
+   *
+   * @generated from field: optional string service_uid = 15;
+   */
+  serviceUid?: string | undefined;
+
+  /**
+   * Time the claim and attempt were committed.
+   *
+   * @generated from field: optional google.protobuf.Timestamp commit_time = 16;
+   */
+  commitTime?: Timestamp | undefined;
+
+  /**
+   * Time of the latest hub observation.
+   *
+   * @generated from field: optional google.protobuf.Timestamp observe_time = 17;
+   */
+  observeTime?: Timestamp | undefined;
+
+  /**
+   * Time the recorded outcome was set.
+   *
+   * @generated from field: optional google.protobuf.Timestamp outcome_time = 18;
+   */
+  outcomeTime?: Timestamp | undefined;
+
+  /**
+   * Outcome of the attempt.
+   *
+   * @generated from field: osac.private.v1.ExternalIPDNSAttemptOutcome outcome = 19;
+   */
+  outcome: ExternalIPDNSAttemptOutcome;
+
+  /**
+   * Tenant-safe reason describing the outcome. Never contains raw provider
+   * errors or credentials.
+   *
+   * @generated from field: string safe_reason = 20;
+   */
+  safeReason: string;
+
+  /**
+   * ID of the allocation this attempt belongs to. Must match the parent
+   * ExternalIP.
+   *
+   * @generated from field: string allocation_id = 21;
+   */
+  allocationId: string;
+
+  /**
+   * View identifier of the destination, saved separately from the authority
+   * to avoid ambiguous concatenation.
+   *
+   * @generated from field: string view = 22;
+   */
+  view: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ExternalIPDNSAttempt.
+ * Use `create(ExternalIPDNSAttemptSchema)` to create a new message.
+ */
+export const ExternalIPDNSAttemptSchema: GenMessage<ExternalIPDNSAttempt> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_external_ip_type, 3);
+
+/**
+ * Reference to an ExternalIP resource.
+ *
+ * @generated from message osac.private.v1.ExternalIPReference
+ */
+export type ExternalIPReference = Message<"osac.private.v1.ExternalIPReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ExternalIPReference.
+ * Use `create(ExternalIPReferenceSchema)` to create a new message.
+ */
+export const ExternalIPReferenceSchema: GenMessage<ExternalIPReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_external_ip_type, 4);
 
 /**
  * Local reference to an ExternalIP resource.
@@ -235,7 +465,51 @@ export type ExternalIPLocalReference = Message<"osac.private.v1.ExternalIPLocalR
  * Use `create(ExternalIPLocalReferenceSchema)` to create a new message.
  */
 export const ExternalIPLocalReferenceSchema: GenMessage<ExternalIPLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_external_ip_type, 3);
+  messageDesc(file_osac_private_v1_external_ip_type, 5);
+
+/**
+ * Outcome of a DNS publication attempt.
+ *
+ * @generated from enum osac.private.v1.ExternalIPDNSAttemptOutcome
+ */
+export enum ExternalIPDNSAttemptOutcome {
+  /**
+   * Outcome is unknown or has not been recorded. A committed attempt that
+   * has not been observed yet persists with this outcome, without an
+   * observed UID or timestamp. It cannot prove cleanup.
+   *
+   * @generated from enum value: EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED = 0;
+   */
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED = 0,
+
+  /**
+   * The claim and intent are committed and the source was submitted locally.
+   * Describes local submission only, not authoritative publication.
+   *
+   * @generated from enum value: EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED = 1;
+   */
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED = 1,
+
+  /**
+   * The source was withdrawn for this revision.
+   *
+   * @generated from enum value: EXTERNAL_IPDNS_ATTEMPT_OUTCOME_WITHDRAWN = 2;
+   */
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_WITHDRAWN = 2,
+
+  /**
+   * The attempt failed terminally. Check safe_reason for details.
+   *
+   * @generated from enum value: EXTERNAL_IPDNS_ATTEMPT_OUTCOME_FAILED = 3;
+   */
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_FAILED = 3,
+}
+
+/**
+ * Describes the enum osac.private.v1.ExternalIPDNSAttemptOutcome.
+ */
+export const ExternalIPDNSAttemptOutcomeSchema: GenEnum<ExternalIPDNSAttemptOutcome> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_external_ip_type, 0);
 
 /**
  * Lifecycle states for ExternalIP resources.
@@ -301,5 +575,5 @@ export enum ExternalIPState {
  * Describes the enum osac.private.v1.ExternalIPState.
  */
 export const ExternalIPStateSchema: GenEnum<ExternalIPState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_external_ip_type, 0);
+  enumDesc(file_osac_private_v1_external_ip_type, 1);
 

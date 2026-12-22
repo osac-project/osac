@@ -188,6 +188,9 @@ func (s *PrivateBareMetalInstanceTemplatesServer) validateArchitectureUpdate(
 func (s *PrivateBareMetalInstanceTemplatesServer) Delete(ctx context.Context,
 	request *privatev1.BareMetalInstanceTemplatesDeleteRequest) (response *privatev1.BareMetalInstanceTemplatesDeleteResponse, err error) {
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

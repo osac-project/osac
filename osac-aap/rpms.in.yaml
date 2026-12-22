@@ -6,7 +6,7 @@
 #
 #   podman run --rm -v "${PWD}:/work:Z" \
 #     localhost/rpm-lockfile-prototype:latest \
-#     --image registry.access.redhat.com/ubi10:10.2 \
+#     --image registry.access.redhat.com/ubi10:10.3 \
 #     --outfile=rpms.lock.yaml rpms.in.yaml
 #
 # (build localhost/rpm-lockfile-prototype from
@@ -15,20 +15,20 @@ contentOrigin:
   repofiles:
     - ubi.repo
 packages:
-  # From execution-environment.yaml's additional_build_steps: glibc/
-  # glibc-minimal-langpack updated before system packages are installed
-  # (UBI base image glibc lags behind glibc-devel), git needed to pull
-  # non-versioned git collections, python3.12 is the EE's own interpreter.
+  # glibc packages are included for consistent resolution against the UBI
+  # 10.3 base image; git is needed to pull non-versioned git collections,
+  # and python3.14 is the EE's own interpreter.
+  # python3.14 requires python3.14-pip-wheel for the offline ensurepip step.
   - glibc
   - glibc-minimal-langpack
-  - python3.12
+  - python3.14
   - git
   # From execution-environment.yaml's dependencies.system (same list,
   # kept in sync manually -- update both if that list changes).
   - systemd-libs
   - systemd-devel
   - gcc
-  - python3.12-devel
+  - python3.14-devel
   - git-core
   - bind-utils
   - krb5-devel

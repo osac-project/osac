@@ -22,6 +22,7 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_state
 )
 
 CONTRACT_VIRTUAL_NETWORK_ID = "a0000000-0000-4000-8000-000000000001"
+TRANSIT_POOL = "100.64.0.0/16"
 CONTRACT_SUBNET_ID = "a0000000-0000-4000-8000-000000000002"
 FIXTURE_MARKER = ".agentless-net-awx-fixture"
 FIXTURE_MARKER_VERSION = 1
@@ -67,9 +68,14 @@ def _inventory() -> dict[str, object]:
             "children": {
                 "net_nodes": {
                     "hosts": {
-                        "network-node": {
+                        # AWX's checked-in inventory defines localhost with
+                        # ansible_connection=local. Reuse that host so the
+                        # state module runs in the worker against the mounted
+                        # fixture path; fake SSH remains for switch commands.
+                        "localhost": {
                             "ansible_host": "127.0.0.1",
                             "ansible_user": "contract-test",
+                            "ansible_become": False,
                         }
                     }
                 },
@@ -112,6 +118,7 @@ def prepare_agentless_net_contract_state(
         CONTRACT_VIRTUAL_NETWORK_ID,
         "10.20.0.0/16",
         tenant,
+        TRANSIT_POOL,
         reconcile=False,
     )
     subnet, _ = store.reserve_subnet(
@@ -150,6 +157,9 @@ def _record_owned_files(workspace: Path) -> None:
             "network.sqlite3-shm",
             "network.sqlite3-wal",
             "switch-failed-once",
+            "mgmt-reconcile-failed",
+            "mgmt-delete-failed",
+            "mgmt-preflight-failed",
         }
     )
     files.update(
@@ -209,6 +219,7 @@ def prepare_agentless_net_awx_fixture(
             inventory, sort_keys=True, separators=(",", ":")
         ),
         "AGENTLESS_NET_STATE_FILE": str(job_state_file),
+        "AGENTLESS_NET_TRANSIT_POOL": TRANSIT_POOL,
         "AGENTLESS_NET_SSH_PRIVATE_KEY": "",
         "ANSIBLE_SSH_EXECUTABLE": str(fake_ssh_directory / "ssh"),
         "OSAC_AGENTLESS_SWITCH_STATE_FILE": str(job_switch_state),

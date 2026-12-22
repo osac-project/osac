@@ -189,7 +189,7 @@ func (s *PrivateVirtualNetworksServer) Delete(ctx context.Context,
 		return nil, err
 	}
 	if deleteAlreadyAccepted(virtualNetwork.GetMetadata()) {
-		return &privatev1.VirtualNetworksDeleteResponse{}, nil
+		return &privatev1.VirtualNetworksDeleteResponse{Object: virtualNetwork}, nil
 	}
 	if err = validateNotDefault(ctx, virtualNetwork.GetMetadata().GetLabels(), "virtual network"); err != nil {
 		return
@@ -223,6 +223,9 @@ func (s *PrivateVirtualNetworksServer) Delete(ctx context.Context,
 		return
 	}
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

@@ -1,20 +1,21 @@
 import { test } from '@playwright/test';
 
 import { createTenantSshKey } from '../../../../libs/osac-cli/src/secret';
-import { createTenantAdminRoleBinding } from '../../../../libs/osac-cli/src/tenant_admin';
 import { logout, openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openTenantsPage } from '../../../../libs/test-utils/src/main.page';
+import { createTenantAdminRoleBinding } from '../../../../libs/test-utils/src/role_bindings.page';
 import {
   createTenant,
   expectDefaultTenants,
   expectTenantNotToExist,
   expectTenantToBeSynced,
   expectTenantToExist,
+  loginWithStagedTenantPassword,
   openCreateTenantPage,
   readTenantCredentials,
   tenantCredentialsFilePath,
-  updateTenantCredentialsPassword,
+  tenantReplacementPassword,
 } from '../../../../libs/test-utils/src/tenants.page';
 import { readTenantRunState, writeTenantRunState } from '../shared/run_state';
 import {
@@ -99,26 +100,25 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     () => readTenantCredentials(credentialsFile),
   );
 
-  const replacementPassword = tenantPassword?.trim() || configuredTenantName;
+  const replacementPassword = tenantReplacementPassword(tenantPassword);
   await testStep('tenant-create', 'Log in with the generated tenant credentials', async () => {
     await logout(page);
     logProgress(
       'tenant-create',
       tenantPassword?.trim()
         ? 'Using the configured replacement password for the tenant login.'
-        : `Using tenant "${configuredTenantName}" as the replacement password.`,
+        : 'Using a generated replacement password for the tenant login.',
     );
-    const passwordUpdated = await openAndLogin(
-      page,
-      '/',
-      tenantCredentials.username,
-      tenantCredentials.password,
-      'tenant_type',
-      replacementPassword,
+    await loginWithStagedTenantPassword(credentialsFile, replacementPassword, () =>
+      openAndLogin(
+        page,
+        '/',
+        tenantCredentials.username,
+        tenantCredentials.password,
+        'tenant_type',
+        replacementPassword,
+      ),
     );
-    if (passwordUpdated) {
-      await updateTenantCredentialsPassword(credentialsFile, replacementPassword);
-    }
   });
 
   const tenantAdminCredentials = await testStep(
@@ -129,7 +129,7 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
 
   await testStep(
     'tenant-create',
-    'Log in as the admin test user to grant tenant-admin permissions',
+    'Log in as the provider admin to grant tenant access',
     async () => {
       await logout(page);
       await openAndLogin(
@@ -144,8 +144,8 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
 
   await testStep(
     'tenant-create',
-    `Grant tenant-admin permissions to "${tenantAdminCredentials.username}"`,
-    () => createTenantAdminRoleBinding(configuredTenantName, tenantAdminCredentials.username),
+    `Grant tenant-admin permissions to "${tenantAdminCredentials.username}" through the UI`,
+    () => createTenantAdminRoleBinding(page, configuredTenantName, tenantAdminCredentials.username),
   );
 
   await testStep(

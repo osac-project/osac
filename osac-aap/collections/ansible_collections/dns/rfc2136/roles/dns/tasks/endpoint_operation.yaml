@@ -31,6 +31,7 @@
         key_name: "{{ dns_rfc2136_key_name }}"
         key_algorithm: "{{ dns_rfc2136_key_algorithm }}"
         key_secret: "{{ dns_rfc2136_key_secret }}"
+      register: _dns_rfc2136_result
       no_log: true
   rescue:
     - name: Report the RFC 2136 failure without request data
@@ -61,6 +62,10 @@
           publication_verification: >-
             Could not verify the published A RRset.
             Check the endpoint address and the primary's TTL policy.
+          cleanup_verification: >-
+            Could not verify DNS cleanup.
+            Check the marker, managed A RRsets and authoritative query policy
+            on the primary.
           transport: >-
             Check DNS_RFC2136_SERVER reachability with the configured transport.
           invalid_response: >-

@@ -30,7 +30,20 @@ const (
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
+	jsonNameField            = "name"
+	literalTrue              = "true"
+	conditionStatusTrue      = "True"
+	v1beta1APIVersion        = "v1beta1"
 )
+
+// nodeRequestFabricInterface returns the host NIC stored on a bare-metal node
+// request, or empty when the request has no bare-metal spec.
+func nodeRequestFabricInterface(nr *v1alpha1.NodeRequest) string {
+	if nr == nil || nr.BareMetal == nil {
+		return ""
+	}
+	return nr.BareMetal.FabricInterface
+}
 
 // authoritativeCluster loads the fulfillment Cluster that owns this order's workers. Neither the
 // label nor the order annotation is a source of BMI ownership; the loaded Cluster is.
@@ -98,18 +111,18 @@ func checkWorkerBMI(co *v1alpha1.ClusterOrder, tenant, name string, bmi *private
 // Worker names identify status slots and are not a source of external identity.
 func validateWorkerBMIReferences(co *v1alpha1.ClusterOrder) error {
 	for _, w := range co.Status.Workers {
-		if w.Kind == workerKindBMI && w.BareMetalInstance.Name == "" {
-			return fmt.Errorf("worker %q: bareMetalInstance.name is required", w.Name)
+		if w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.Name == "" {
+			return fmt.Errorf("worker %q: instance.name is required", w.Name)
 		}
 	}
 	return nil
 }
 
 func checkRecordedWorkerBMI(co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) error {
-	if err := checkWorkerBMI(co, tenant, w.BareMetalInstance.Name, bmi); err != nil {
+	if err := checkWorkerBMI(co, tenant, w.Instance.Name, bmi); err != nil {
 		return err
 	}
-	if bmi.GetId() != w.BareMetalInstance.ID {
+	if bmi.GetId() != w.Instance.ID {
 		return fmt.Errorf("BMI ID does not match the recorded reference")
 	}
 	return nil

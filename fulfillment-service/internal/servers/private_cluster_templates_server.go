@@ -242,6 +242,9 @@ func (s *PrivateClusterTemplatesServer) validateSpecDefaultsVersion(
 func (s *PrivateClusterTemplatesServer) Delete(ctx context.Context,
 	request *privatev1.ClusterTemplatesDeleteRequest) (response *privatev1.ClusterTemplatesDeleteResponse, err error) {
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

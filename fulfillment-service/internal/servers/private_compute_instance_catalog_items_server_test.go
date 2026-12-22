@@ -469,10 +469,15 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(deleted.GetMetadata().GetFinalizers()).To(Equal([]string{"a"}))
 
 			getResponse, err := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -515,10 +520,14 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Rejects duplicate name within same tenant", func() {
@@ -930,6 +939,179 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Entry("defers content without an image policy", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, false, true, "not XML", false, false),
 			Entry("rejects invalid Windows content on update", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, false, "not XML", true, true),
 			Entry("accepts Windows XML on update", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, false, "<unattend/>", true, false),
+		)
+
+		DescribeTable("validates catalog user-data Secret types on Create and Update", func(
+			imageMode string, family privatev1.GuestOSFamily, sourceLocked bool, secretType privatev1.SecretType, invalid bool,
+		) {
+			var imagePolicy *privatev1.DiskImageReferenceFieldPolicy
+			if imageMode != "omitted" {
+				image, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Metadata: privatev1.Metadata_builder{Name: "secret-policy-image", Tenant: testTenant}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle: privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, GuestOsFamily: family,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				ref := privatev1.DiskImageReference_builder{Id: image.GetObject().GetId()}.Build()
+				imagePolicy = privatev1.DiskImageReferenceFieldPolicy_builder{Locked: ref}.Build()
+				if imageMode == "editable" {
+					imagePolicy = privatev1.DiskImageReferenceFieldPolicy_builder{
+						Editable: privatev1.EditableDiskImageReferenceField_builder{DefaultValue: ref}.Build(),
+					}.Build()
+				}
+			}
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{Name: "catalog-userdata", Tenant: testTenant}.Build(),
+				Type:     secretType, Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			for _, operation := range []string{"create", "update-source", "update-image"} {
+				if operation == "update-image" && imageMode != "locked" {
+					continue
+				}
+				By("saving the policy with " + operation)
+				source := privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{
+					Name: secret.GetObject().GetMetadata().GetName(),
+				}.Build()}.Build()
+				sourcePolicy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
+				if !sourceLocked {
+					sourcePolicy = privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build(),
+					}.Build()
+				}
+				fields := privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: cloneMessage(imagePolicy), UserDataSource: sourcePolicy,
+				}.Build()
+				item := privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "secret-policy-" + operation, Tenant: testTenant}.Build(),
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+				}.Build()
+				var saved *privatev1.ComputeInstanceCatalogItem
+				if operation != "create" {
+					// Keep the other field in storage to check the merged item for either mask.
+					mask := "fields.user_data_source"
+					initial := privatev1.ComputeInstanceCatalogItemFields_builder{DiskImage: cloneMessage(imagePolicy)}.Build()
+					if operation == "update-image" {
+						initial = privatev1.ComputeInstanceCatalogItemFields_builder{UserDataSource: cloneMessage(sourcePolicy)}.Build()
+						mask = "fields.disk_image"
+					}
+					item.SetFields(initial)
+					created, createErr := server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: item}.Build())
+					Expect(createErr).NotTo(HaveOccurred())
+					before := proto.Clone(created.GetObject()).(*privatev1.ComputeInstanceCatalogItem)
+					item.SetId(before.GetId())
+					item.SetFields(fields)
+					if operation == "update-image" {
+						fields.ClearUserDataSource()
+					} else {
+						fields.ClearDiskImage()
+					}
+					response, updateErr := server.Update(ctx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+						Object: item, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{mask}},
+					}.Build())
+					err, saved = updateErr, response.GetObject()
+					if invalid {
+						stored, getErr := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: before.GetId()}.Build())
+						Expect(getErr).NotTo(HaveOccurred())
+						Expect(proto.Equal(stored.GetObject(), before)).To(BeTrue())
+					}
+				} else {
+					item.SetFields(fields)
+					response, createErr := server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: item}.Build())
+					err, saved = createErr, response.GetObject()
+				}
+				if invalid {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("fields.user_data_source.secret"))
+					continue
+				}
+				Expect(err).NotTo(HaveOccurred())
+				stored, getErr := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: saved.GetId()}.Build())
+				Expect(getErr).NotTo(HaveOccurred())
+				storedSource := stored.GetObject().GetFields().GetUserDataSource().GetLocked()
+				if !sourceLocked {
+					storedSource = stored.GetObject().GetFields().GetUserDataSource().GetEditable().GetDefaultValue()
+				}
+				Expect(storedSource.GetSecret().GetId()).To(Equal(secret.GetObject().GetId()))
+				Expect(storedSource.GetSecret().GetName()).To(Equal("catalog-userdata"))
+			}
+		},
+			Entry("Windows image and locked Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("Windows image and default Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("rejects regular Secret for Windows", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, true),
+			Entry("rejects regular default for Windows", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, true),
+			Entry("Linux image and regular Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("rejects Windows Secret for Linux", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true),
+			Entry("editable Windows image and regular Secret", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("editable Linux image and Windows Secret", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("omitted image and regular Secret", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("omitted image and Windows Secret", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("unspecified OS and regular Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("unspecified OS and Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("rejects opaque Secret without image", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_OPAQUE, true),
+			Entry("rejects SSH Secret with editable image", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, true),
+		)
+
+		DescribeTable("checks the retained boot disk on edits and publication changes", func(
+			size int32, lifecycle privatev1.DiskImageLifecycle, published bool, updateField string, wantCode grpccodes.Code,
+		) {
+			image, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+				Metadata: privatev1.Metadata_builder{Name: "minimum-image", Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.DiskImageSpec_builder{
+					Lifecycle:                lifecycle,
+					MinimumBootVolumeSizeGib: new(int32(30)),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			seeded, err := server.generic.dao.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{
+				Metadata:  privatev1.Metadata_builder{Name: "historical-item", Tenant: testTenant}.Build(),
+				Title:     "Original title",
+				Published: published,
+				Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+				Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+						Locked: canonicalDiskImageReference(image.GetObject()),
+					}.Build(),
+					BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: privatev1.Int32FieldPolicy_builder{Locked: &size}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			before := seeded.GetObject()
+			update := privatev1.ComputeInstanceCatalogItem_builder{Id: before.GetId()}.Build()
+			wantTitle, wantPublished := before.GetTitle(), before.GetPublished()
+			if updateField == "title" {
+				wantTitle = "Edited title"
+				update.SetTitle(wantTitle)
+			} else {
+				wantPublished = !published
+				update.SetPublished(wantPublished)
+			}
+			_, err = server.Update(ctx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+				Object: update, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{updateField}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(wantCode))
+			if wantCode == grpccodes.InvalidArgument {
+				Expect(grpcstatus.Convert(err).Message()).To(Equal(
+					"The catalog boot disk is set to 20 GiB. The image requires at least 30 GiB. Increase the size or choose a compatible image."))
+			}
+			after, err := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: before.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			if wantCode != grpccodes.OK {
+				Expect(proto.Equal(after.GetObject(), before)).To(BeTrue())
+			} else {
+				Expect(after.GetObject().GetTitle()).To(Equal(wantTitle))
+				Expect(after.GetObject().GetPublished()).To(Equal(wantPublished))
+				Expect(proto.Equal(after.GetObject().GetFields(), before.GetFields())).To(BeTrue())
+			}
+		},
+			Entry("rejects a descriptive edit to an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, true, "title", grpccodes.InvalidArgument),
+			Entry("allows a descriptive edit with a compatible obsolete image", int32(30), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_OBSOLETE, true, "title", grpccodes.OK),
+			Entry("allows unpublishing an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, true, "published", grpccodes.OK),
+			Entry("allows unpublishing an undersized item with an obsolete image", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_OBSOLETE, true, "published", grpccodes.OK),
+			Entry("rejects publishing an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, false, "published", grpccodes.InvalidArgument),
 		)
 
 		Describe("Disk image validation in fields", func() {
@@ -1353,6 +1535,25 @@ var _ = Describe("Catalog publication and references", func() {
 })
 
 var _ = Describe("Compute Instance Catalog Item policy application", func() {
+	DescribeTable("extracts the configured boot-disk size and preserves explicit zero", func(
+		policy *privatev1.Int32FieldPolicy, expectedSize int32, expectedConfigured bool, expectedCode grpccodes.Code,
+	) {
+		size, configured, err := configuredCatalogItemBootDiskSize(policy)
+		Expect(configured).To(Equal(expectedConfigured))
+		Expect(size).To(Equal(expectedSize))
+		Expect(grpcstatus.Code(err)).To(Equal(expectedCode))
+		if expectedCode == grpccodes.InvalidArgument {
+			Expect(err.Error()).To(ContainSubstring("must be greater than zero"))
+		}
+	},
+		Entry("absent policy", nil, int32(0), false, grpccodes.OK),
+		Entry("editable without a default", privatev1.Int32FieldPolicy_builder{Editable: &privatev1.EditableInt32Field{}}.Build(), int32(0), false, grpccodes.OK),
+		Entry("locked size", privatev1.Int32FieldPolicy_builder{Locked: new(int32(30))}.Build(), int32(30), true, grpccodes.OK),
+		Entry("editable default", privatev1.Int32FieldPolicy_builder{Editable: privatev1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build()}.Build(), int32(40), true, grpccodes.OK),
+		Entry("locked zero", privatev1.Int32FieldPolicy_builder{Locked: new(int32(0))}.Build(), int32(0), true, grpccodes.InvalidArgument),
+		Entry("editable zero default", privatev1.Int32FieldPolicy_builder{Editable: privatev1.EditableInt32Field_builder{DefaultValue: new(int32(0))}.Build()}.Build(), int32(0), true, grpccodes.InvalidArgument),
+	)
+
 	It("applies every Compute policy and deep-clones nested values", func() {
 		diskImage := privatev1.DiskImageReference_builder{Id: "image-id", Name: "image"}.Build()
 		instanceType := privatev1.InstanceTypeReference_builder{Id: "type-id", Name: "type"}.Build()

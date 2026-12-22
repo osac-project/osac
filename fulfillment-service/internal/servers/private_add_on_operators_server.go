@@ -257,6 +257,9 @@ func (s *PrivateAddOnOperatorsServer) Delete(ctx context.Context,
 		return
 	}
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

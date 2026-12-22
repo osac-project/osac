@@ -20,6 +20,7 @@ import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
 import "osac/private/v1/compute_instance_catalog_item_type.proto";
 import "osac/private/v1/compute_instance_common_type.proto";
 import "osac/private/v1/compute_instance_template_type.proto";
@@ -208,7 +209,9 @@ message ComputeInstanceSpec {
   SecretReference ssh_key = 21 [(google.api.field_behavior) = IMMUTABLE];
 
   // Inline user data or a Secret containing a non-empty `userdata` entry.
-  // Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+  // The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+  // or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+  // Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
   UserDataSource user_data_source = 22;
 }
 
@@ -329,6 +332,21 @@ message ComputeInstanceStatus {
   // Without a running VMI, only MACs configured in the VM template are reported.
   // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
+
+  // The cluster this worker belongs to. Absent for standalone compute instances.
+  ClusterLocalReference cluster = 15 [
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET, owner_resource: "Cluster"},
+    (osac.private.v1.quota) = {created_for: {parent: "Cluster"}}
+  ];
+
+  // Key of the worker's node set in the cluster spec. Absent for standalone instances.
+  optional string node_set = 16 [
+    (buf.validate.field).string = {
+      max_len: 63,
+      pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
+  ];
 }
 
 // Addresses for one guest-facing VM interface.
@@ -544,6 +562,17 @@ enum ComputeInstanceConditionType {
   // Reasons: NetworkAttachmentProgressing, NetworkAttachmentFailed, VMNotRunning, WaitingForIPAddress,
   // WaitingForFabricBinding, IPDiscovered, ProvisioningDisabled.
   COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY = 9;
+}
+
+// Reference to a ComputeInstance resource.
+message ComputeInstanceReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a ComputeInstance resource.

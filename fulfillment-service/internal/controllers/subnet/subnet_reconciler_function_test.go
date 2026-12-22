@@ -104,12 +104,10 @@ var _ = Describe("buildSpec", func() {
 // newSubnetCR creates a typed Subnet CR for use with the fake client.
 func newSubnetCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.Subnet {
 	obj := &osacv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.SubnetUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.SubnetUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {

@@ -31,8 +31,11 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Scoped VAST NFS preparation Secrets", Label("secrets", "vault"), func() {
-	It("reads the exact protected bundle with the controller identity", func(ctx context.Context) {
+var _ = Describe("Scoped VAST NFS preparation Secrets", Label("secrets", "vault", "area:storage"), func() {
+	// OSAC-8472: skipped until the OpenBao JWT login race is fixed upstream
+	// (openbao/openbao#4703). The Dec 15 CI campaign hit 4/100 failures
+	// across this and the public-visibility spec, two each.
+	XIt("reads the exact protected bundle with the controller identity", func(ctx context.Context) {
 		admin := tool.InternalView().AdminConn()
 		tenants := privatev1.NewTenantsClient(admin)
 		secrets := privatev1.NewSecretsClient(admin)

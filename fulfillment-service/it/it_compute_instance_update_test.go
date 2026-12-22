@@ -93,12 +93,12 @@ func setComputeInstanceTestFinalizer(ctx context.Context, client privatev1.Compu
 	}, timeout, 100*time.Millisecond).Should(BeTrue())
 }
 
-var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
+var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaas"), func() {
 	It("keeps provisioning failure feedback readable only to its tenant and output-only", func(ctx context.Context) {
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		tenant, _ := createCatalogItemTenantAdminFixture(ctx)
 		conn := createCatalogItemMemberFixture(ctx, tenant)
-		network := createCatalogItemNetworkFixture(ctx, tenant, "")
+		network := createNetworkFixture(ctx, tenant, "")
 		instance, err := createComputeInstanceFixture(ctx, conn, publicv1.ComputeInstanceSpec_builder{
 			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
@@ -218,7 +218,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 				privatev1.ComputeInstanceCondition_builder{
 					Type:   privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 					Status: privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-					Reason: proto.String("RetryScheduled"), Message: proto.String("A provisioning attempt failed; another attempt is scheduled."),
+					Reason: new("RetryScheduled"), Message: new("A provisioning attempt failed; another attempt is scheduled."),
 				}.Build(),
 			})
 			_, updateErr := privateClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
@@ -260,10 +260,10 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 
 	It("persists deletion feedback after a referenced Secret disappears", func(ctx context.Context) {
 		templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		secretID := createCatalogItemUserDataSecretFixture(ctx, usersGroup)
 		instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 			UserDataSource: publicv1.UserDataSource_builder{
 				Secret: publicv1.SecretLocalReference_builder{Id: secretID}.Build(),
@@ -330,10 +330,10 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 	})
 
 	It("rejects public updates that change network attachments", func(ctx context.Context) {
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -360,18 +360,32 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("allows run_strategy updates through the public API", func(ctx context.Context) {
+	It("withdraws a pending restart on Stop and does not replay it on Start", func(ctx context.Context) {
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		conn := tool.ExternalView().UserConn()
 		instance, err := createComputeInstanceFixture(ctx, conn, publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(instance.GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
 
 		client := publicv1.NewComputeInstancesClient(conn)
+
+		By("requesting a restart while ALWAYS is stored")
+		restart := timestamppb.New(time.Now().Truncate(time.Second))
+		requested, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+			Object: publicv1.ComputeInstance_builder{
+				Id: instance.GetId(),
+				Spec: publicv1.ComputeInstanceSpec_builder{
+					RestartRequestedAt: restart,
+				}.Build(),
+			}.Build(),
+			UpdateMask: catalogItemUpdateMask("spec.restart_requested_at"),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(requested.GetObject().GetSpec().GetRestartRequestedAt().AsTime()).To(Equal(restart.AsTime()))
 
 		By("updating run_strategy from ALWAYS to HALTED")
 		updateResponse, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
@@ -387,6 +401,8 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 		persisted, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(persisted.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED))
+		Expect(persisted.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+		Expect(persisted.GetObject().GetStatus().GetLastRestartedAt()).To(BeNil())
 
 		By("updating run_strategy back to ALWAYS")
 		updateResponse, err = client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
@@ -402,17 +418,18 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 		persisted, err = client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(persisted.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+		Expect(persisted.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
 	})
 
 	It("allows instance_type updates through the public API", func(ctx context.Context) {
-		firstInstanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
-		secondInstanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
+		firstInstanceType := createComputeInstanceTypeFixture(ctx)
+		secondInstanceType := createComputeInstanceTypeFixture(ctx)
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		conn := tool.ExternalView().UserConn()
 		instance, err := createComputeInstanceFixture(ctx, conn, publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
-			InstanceType:       publicv1.InstanceTypeReference_builder{Id: firstInstanceType}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
+			InstanceType:       publicv1.InstanceTypeReference_builder{Id: firstInstanceType, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -421,7 +438,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 
 		By("updating instance_type to the second type")
 		candidate := proto.Clone(instance).(*publicv1.ComputeInstance)
-		candidate.GetSpec().SetInstanceType(publicv1.InstanceTypeReference_builder{Id: secondInstanceType}.Build())
+		candidate.GetSpec().SetInstanceType(publicv1.InstanceTypeReference_builder{Id: secondInstanceType, Tenant: "shared"}.Build())
 		updateResponse, err := client.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
 			Object:     candidate,
 			UpdateMask: catalogItemUpdateMask("spec.instance_type"),
@@ -435,10 +452,10 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 	})
 
 	DescribeTable("validates networking against persisted deletion state", func(ctx context.Context, deleteFirst, maskDeletionTimestamp bool) {
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		resource, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())

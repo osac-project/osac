@@ -19,10 +19,10 @@ const ReservedMetadataDomain = "admin.osac.openshift.io"
 
 // IsReservedMetadataKey reports whether key belongs to a system-owned metadata domain.
 func IsReservedMetadataKey(key string) bool {
-	separator := strings.IndexByte(key, '/')
-	if separator < 0 {
+	before, _, ok := strings.Cut(key, "/")
+	if !ok {
 		return false
 	}
-	domain := key[:separator]
+	domain := before
 	return domain == ReservedMetadataDomain || strings.HasSuffix(domain, "."+ReservedMetadataDomain)
 }

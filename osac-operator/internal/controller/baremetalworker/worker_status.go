@@ -46,6 +46,7 @@ const (
 
 var errWorkerObservationChanged = errors.New("worker observation changed; reconcile again")
 var errWorkerRecoveryPending = errors.New("worker recovery pending")
+var errWorkerStatusUpdateFailed = errors.New("worker status update failed")
 
 // patchStatusFromBase applies a single optimistic status patch. The caller must
 // have obtained base from an authoritative read before making its observation or
@@ -56,7 +57,10 @@ func (r *Reconciler) patchStatusFromBase(
 	if reflect.DeepEqual(base.Status, next.Status) {
 		return nil
 	}
-	return r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
+	}
+	return nil
 }
 
 // patchStatus reads the authoritative order before applying a status-only
@@ -67,10 +71,10 @@ func (r *Reconciler) patchStatus(
 ) error {
 	latest := co.DeepCopy()
 	if err := r.readAuthoritativeOrder(ctx, latest); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
 	}
 	if !sameWorkerOrder(co, latest) {
-		return errWorkerObservationChanged
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, errWorkerObservationChanged)
 	}
 	base := latest.DeepCopy()
 	mutate(latest)

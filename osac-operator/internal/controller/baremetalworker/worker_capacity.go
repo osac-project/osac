@@ -33,24 +33,16 @@ const eventReasonBMICreateRejected = "BMICreateRejected"
 // reconcileWorkerLifecycle saves worker retirement before external actions.
 // A status change ends the pass so later stages read the saved worker plan.
 func (r *Reconciler) reconcileWorkerLifecycle(
-	ctx context.Context, co *v1alpha1.ClusterOrder, tenant string,
+	ctx context.Context, co *v1alpha1.ClusterOrder,
 ) (ctrl.Result, error) {
-	// The observation belongs to the original snapshot and must not absorb new
-	// slots. First reject changes to the worker plan, then refresh the object
-	// itself so status-only patches made earlier in this invocation (for example,
-	// the InfraEnv UID annotation) do not leave the next optimistic patch stale.
+	// Refresh the resource version for the status patch. A changed worker plan
+	// requires a new pass.
 	expected := co.DeepCopy()
-	if err := r.checkCurrentCapacityPlan(ctx, expected); err != nil {
-		return ctrl.Result{}, err
-	}
 	if err := r.readAuthoritativeOrder(ctx, co); err != nil {
 		return ctrl.Result{}, err
 	}
 	if !sameCapacityPlan(expected, co) {
 		return ctrl.Result{}, errWorkerObservationChanged
-	}
-	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
-		return ctrl.Result{}, err
 	}
 	// Persist retirement before retry cleanup, so failed excess slots cannot
 	// schedule replacements and every destructive action has durable intent.
@@ -100,8 +92,8 @@ func (r *Reconciler) resolveWorkerCreationInputs(
 }
 
 // reconcileWorkerCreation reserves, creates or retries the next due worker.
-// Its boolean tells the caller when a fresh pass is required. Prerequisite
-// waits and isolated input errors leave cleanup eligible to run.
+// A true first result ends the pass. A false result permits cleanup of
+// other workers, even when an error is returned.
 func (r *Reconciler) reconcileWorkerCreation(
 	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster, observed *workerObservation, infra infraEnvEvidence, infraWait ctrl.Result,
 ) (bool, ctrl.Result, error) {
@@ -119,11 +111,11 @@ func (r *Reconciler) reconcileWorkerCreation(
 	if initialNodeSet == "" && !workerCreationDue(co) {
 		res, err := r.refreshWorkerReadiness(ctx, co, infra)
 		if err != nil || !res.IsZero() {
-			return false, res, err
+			return errors.Is(err, errWorkerStatusUpdateFailed), res, err
 		}
 		// A retry becoming due during refresh needs a fresh pass to resolve its inputs.
 		if err := r.reconcileIdleWorkerCapacity(ctx, co); err != nil {
-			return false, ctrl.Result{}, err
+			return true, ctrl.Result{}, err
 		}
 		return false, infraWait, nil
 	}
@@ -142,7 +134,7 @@ func (r *Reconciler) reconcileWorkerCreation(
 		return true, ctrl.Result{}, errWorkerObservationChanged
 	}
 	if err != nil || !res.IsZero() {
-		return false, res, err
+		return errors.Is(err, errWorkerStatusUpdateFailed), res, err
 	}
 	if current, due := selectDueSlot(co, time.Now()); due != nil &&
 		initialNodeSet != "" && current.NodeSet != initialNodeSet {
@@ -193,14 +185,15 @@ func (r *Reconciler) reconcileDueWorkerCapacity(
 ) (bool, ctrl.Result, error) {
 	added, err := r.reserveWorkerSlots(ctx, co)
 	if err != nil {
-		return false, ctrl.Result{}, err
+		return true, ctrl.Result{}, err
 	}
 	if added {
 		return true, workerBoundaryRequeue(), nil
 	}
 	nr, prev := selectDueSlot(co, time.Now())
 	if prev == nil {
-		return false, ctrl.Result{}, r.reconcileIdleWorkerCapacity(ctx, co)
+		err := r.reconcileIdleWorkerCapacity(ctx, co)
+		return err != nil, ctrl.Result{}, err
 	}
 	return r.createSelectedWorker(ctx, co, cluster, nr, prev, inputs, observed)
 }
@@ -260,8 +253,7 @@ func (r *Reconciler) createSelectedWorker(
 	if instances == nil {
 		return true, ctrl.Result{}, errWorkerObservationChanged
 	}
-	// Recover an accepted Create by the saved instance name before checking
-	// instance-type availability or the disk image and discovery Ignition.
+	// Recover an accepted Create even if the next request would fail validation.
 	recovered, err := r.recoverSelectedWorker(ctx, co, cluster, prev, instances)
 	if err != nil {
 		return true, ctrl.Result{}, err
@@ -338,7 +330,8 @@ func (r *Reconciler) createSelectedWorker(
 		return true, workerBoundaryRequeue(), nil
 	}
 	if err != nil {
-		return true, ctrl.Result{}, err
+		stop := !errors.Is(err, errInstanceCreateFailed) && !errors.Is(err, errInstanceCreateRejected)
+		return stop, ctrl.Result{}, err
 	}
 	if err := r.writeSelectedWorker(ctx, co, prev); err != nil {
 		return true, ctrl.Result{}, err

@@ -35,6 +35,17 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+var _ = It("permits terminal cleanup only for isolated worker read errors", func() {
+	readErr := status.Error(codes.Unavailable, "dependency read failed")
+	isolated := workerReadError{readErr}
+	Expect(isWorkerReadError(isolated)).To(BeTrue())
+	Expect(errors.Is(isolated, readErr)).To(BeTrue())
+	Expect(status.Code(isolated)).To(Equal(codes.Unavailable))
+	Expect(isWorkerReadError(readErr)).To(BeFalse())
+	Expect(isWorkerReadError(errors.Join(isolated, errWorkerObservationChanged))).To(BeFalse())
+	Expect(isWorkerReadError(errors.Join(isolated, errWorkerStatusUpdateFailed))).To(BeFalse())
+})
+
 var _ = Describe("Worker ClusterOrder event filtering", func() {
 	DescribeTable("admits worker inputs and ignores unrelated updates", func(change func(*v1alpha1.ClusterOrder), want bool) {
 		old := &v1alpha1.ClusterOrder{
@@ -348,7 +359,17 @@ var _ = It("projects worker phases once per invocation", func() {
 		Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	}
 	projected := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
-	observed.agents.Items = []unstructured.Unstructured{*agentPhaseFixture(projected[0].Name, true)}
+	Expect(projected).To(HaveLen(1))
+	Expect(projected[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+	agent := agentPhaseFixture(projected[0].Name, true)
+	agent.SetNamespace(co.Namespace)
+	labels := agent.GetLabels()
+	labels[clusterOrderLabel] = co.Name
+	agent.SetLabels(labels)
+	observed.agents.Items = []unstructured.Unstructured{*agent}
+	reprojected, err := projectAgentWorkerPhases(co, projected, observed.agents)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(reprojected[0].Phase).To(Equal(workerPhaseReady))
 	converged, _, err := r.reconcileObservedAgents(context.Background(), co, co.Status.Workers, observed)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(converged).To(Equal(projected), "the action stage re-derived worker phases")

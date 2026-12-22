@@ -444,6 +444,43 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	Expect(secondAgent.GetLabels()).To(HaveKeyWithValue(agentBareMetalRoleLabel, literalTrue))
 })
 
+var _ = It("keeps an Agent identity error ahead of an earlier read failure", func() {
+	ctx := context.Background()
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
+	workers := []v1alpha1.WorkerStatus{
+		newWorkerStatus("standard", "standard", "worker-a", "bmi-a", workerPhaseWaitingForAgent),
+		newWorkerStatus("standard", "standard", "worker-b", "bmi-b", workerPhaseWaitingForAgent),
+	}
+	first := agentPhaseFixture("", false)
+	first.SetName("agent-a")
+	first.SetUID("agent-a-uid")
+	Expect(unstructured.SetNestedSlice(first.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")).To(Succeed())
+	second := agentPhaseFixture("", false)
+	second.SetName("agent-b")
+	second.SetUID("agent-b-uid")
+	Expect(unstructured.SetNestedSlice(second.Object, []any{map[string]any{"macAddress": "bb"}}, "status", "inventory", "interfaces")).To(Succeed())
+	Expect(unstructured.SetNestedMap(second.Object, map[string]any{"name": "another-cluster", "namespace": co.Namespace}, "spec", "clusterDeploymentName")).To(Succeed())
+	readErr := errors.New("Agent read failed")
+	c := clientfake.NewClientBuilder().WithObjects(first, second).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key.Name == first.GetName() {
+				return readErr
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	r := &Reconciler{Client: c, apiReader: c, recorder: events.NewFakeRecorder(10)}
+	observed := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*first, *second}}
+
+	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, map[string][]string{"worker-a": {"aa"}, "worker-b": {"bb"}}, nil)
+
+	Expect(bound).To(BeZero())
+	Expect(err).To(MatchError(ContainSubstring("bound to another cluster deployment")))
+	Expect(isWorkerReadError(err)).To(BeFalse())
+	Expect(workers[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+	Expect(workers[1].Phase).To(Equal(workerPhaseWaitingForAgent))
+})
+
 var _ = It("rejects ambiguous MAC associations in both directions", func() {
 	ctx := context.Background()
 	makeAgent := func(name, mac, assigned string) *unstructured.Unstructured {

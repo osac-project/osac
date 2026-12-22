@@ -92,13 +92,13 @@ func (r *Reconciler) observeInfraEnvEvidence(
 	}
 	changed, _, err := r.detectStaleIgnitionWorkers(ctx, co, uid)
 	if err != nil {
-		return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, err
 	}
 	if changed {
 		return infraEnvEvidence{object: infraEnv}, workerBoundaryRequeue(), true, nil
 	}
 	if err := r.trackInfraEnvUID(ctx, co, uid); err != nil {
-		return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, err
 	}
 	return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, nil
 }

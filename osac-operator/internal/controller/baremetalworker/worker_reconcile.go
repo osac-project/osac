@@ -5,6 +5,7 @@ package baremetalworker
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -12,6 +13,17 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// workerReadError allows cleanup of other workers after a failed read.
+// Cleanup proceeds only when this error is returned directly.
+type workerReadError struct{ error }
+
+func (e workerReadError) Unwrap() error { return e.error }
+
+func isWorkerReadError(err error) bool {
+	_, ok := err.(workerReadError)
+	return ok
+}
 
 // reconcileWorkers reconciles the requested bare-metal capacity for each
 // NodeSet in ClusterOrder.spec.nodeRequests. Each entry in
@@ -47,9 +59,12 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if infraBoundaryErr != nil || infraMutated {
 		return infraRes, infraBoundaryErr
 	}
+	if errors.Is(infra.err, errWorkerStatusUpdateFailed) {
+		return ctrl.Result{}, infra.err
+	}
 
 	// Persist retirement before Agent approval, creation or cleanup.
-	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co, tenant)
+	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co)
 	if err != nil || !lifecycleRes.IsZero() {
 		return lifecycleRes, err
 	}
@@ -57,12 +72,12 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	// Apply NodePool capacity before waiting for retiring Agents to detach.
 	npRes, err := r.reconcileNodePoolReplicas(ctx, co)
 	if err != nil {
-		return ctrl.Result{}, err
+		return r.finishWorkerReadError(ctx, co, err)
 	}
 	// Approve and label retained Agents so cleanup can exclude them.
 	workers, agentRes, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
 	if err != nil {
-		return ctrl.Result{}, err
+		return r.finishWorkerReadError(ctx, co, err)
 	}
 	// Save Agent progress before another action uses the updated workers.
 	if !workerSlicesEqual(co.Status.Workers, workers) {
@@ -123,6 +138,16 @@ func mergeWorkerWaits(results ...ctrl.Result) ctrl.Result {
 // A bounded wakeup does not depend on status-only events or cache freshness.
 func workerBoundaryRequeue() ctrl.Result {
 	return ctrl.Result{RequeueAfter: time.Second}
+}
+
+func (r *Reconciler) finishWorkerReadError(ctx context.Context, co *v1alpha1.ClusterOrder, err error) (ctrl.Result, error) {
+	if !isWorkerReadError(err) {
+		return ctrl.Result{}, err
+	}
+	if _, cleanupErr := r.finishWorkerConvergence(ctx, co); cleanupErr != nil {
+		return ctrl.Result{}, cleanupErr
+	}
+	return ctrl.Result{}, err
 }
 
 func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {

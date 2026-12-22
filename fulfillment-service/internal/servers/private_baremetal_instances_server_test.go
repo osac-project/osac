@@ -2513,7 +2513,11 @@ var _ = Describe("Private bare metal instances server", func() {
 		})
 
 		It("leaves automatic attachment creation to the ready BareMetalInstance reconciler and cleans up an unattached ExternalIP", func() {
-			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "baremetal-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			response, err := server.Create(actorContext, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-%s", uuid.NewString()[:8])}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
@@ -2537,6 +2541,17 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(eipList.GetItems()[0].GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 			Expect(eipList.GetItems()[0].GetMetadata().GetAnnotations()[ownerReferenceAnnotation]).To(Equal(bmiID))
 			Expect(eipList.GetItems()[0].GetMetadata().GetAnnotations()["osac.openshift.io/tenant"]).To(Equal(testTenant))
+			eip := eipList.GetItems()[0]
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"baremetal-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", eip.GetSpec().GetPool().GetId())
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"baremetal-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
 
 			eiaDao, err := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())

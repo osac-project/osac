@@ -92,8 +92,13 @@ const SecurityGroupEditRulesModal = ({
             <Stack hasGutter>
               <StackItem>
                 {/* A disabled fieldset freezes every rule control while a save is in
-                    flight, so the in-flight request cannot diverge from the editor. */}
-                <fieldset disabled={isSubmitting || updateSecurityGroup.isPending}>
+                    flight, so the in-flight request cannot diverge from the editor.
+                    The style resets the fieldset's default border and spacing so the
+                    form renders as if unwrapped. */}
+                <fieldset
+                  disabled={isSubmitting || updateSecurityGroup.isPending}
+                  style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}
+                >
                   <OsacForm>
                     <SecurityGroupRuleSections />
                   </OsacForm>

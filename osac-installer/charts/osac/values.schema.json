@@ -1095,6 +1095,30 @@
           "type": "object",
           "description": "Audit services configuration",
           "properties": {
+            "producer": {
+              "type": "object",
+              "description": "Dedicated Kafka identity for audit publication; separate from general Fulfillment and audit consumer credentials.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable API audit capture and Kafka publication. Disabling this does not stop the audit consumer."
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {
+                      "type": "array",
+                      "description": "ConfigMap and Secret projections containing brokers, user and password for the audit publisher."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "kafka"],
+              "additionalProperties": false
+            },
             "consumer": {
               "type": "object",
               "properties": {

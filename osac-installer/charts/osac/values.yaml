@@ -328,6 +328,19 @@ service:
     enabled: true
     topicRetention: "-1s"
   audit:
+    producer:
+      enabled: true
+      kafka:
+        connection:
+        - secret:
+            name: fulfillment-audit-producer-kafka
+            items:
+            - key: brokers
+              param: brokers
+            - key: user
+              param: user
+            - key: password
+              param: password
     consumer:
       enabled: true
       database:

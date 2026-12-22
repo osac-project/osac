@@ -133,6 +133,26 @@
     "audit": {
       "type": "object",
       "properties": {
+        "producer": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Enable audit publication inside the gRPC server."
+            },
+            "kafka": {
+              "type": "object",
+              "properties": {
+                "connection": {"type": "array"}
+              },
+              "required": ["connection"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["enabled", "kafka"],
+          "additionalProperties": false
+        },
         "consumer": {
           "type": "object",
           "properties": {

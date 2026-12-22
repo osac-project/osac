@@ -139,4 +139,29 @@ describe('SecurityGroupEditRulesModal', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(section('Inbound rules').getAllByLabelText(/^Protocol/)).toHaveLength(2);
   });
+
+  it('locks the editor while a save is pending', async () => {
+    let resolveUpdate:
+      | ((value: ReturnType<typeof create<typeof SecurityGroupsUpdateResponseSchema>>) => void)
+      | undefined;
+    const { user, onClose } = renderModal({
+      transportOverrides: {
+        onSecurityGroupUpdate: () =>
+          new Promise((resolve) => {
+            // Held until the assertions below ran, then the save completes.
+            resolveUpdate = resolve;
+          }),
+      },
+    });
+
+    const inbound = section('Inbound rules');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(inbound.getAllByRole('button', { name: 'Remove' })[0]).toBeDisabled();
+    expect(inbound.getByRole('button', { name: 'Add rule' })).toBeDisabled();
+    expect(inbound.getAllByLabelText(/IPv4 CIDR/)[0]).toBeDisabled();
+
+    resolveUpdate?.(create(SecurityGroupsUpdateResponseSchema, {}));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
 });

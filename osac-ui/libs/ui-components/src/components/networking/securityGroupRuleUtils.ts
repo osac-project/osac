@@ -118,11 +118,16 @@ export const buildRulesValidationSchema = (t: TFunction) =>
     egress: Yup.array().of(ruleValidationSchema(t)),
   });
 
-// The backend writes auto-created-for, auto-created-kind and the auto-sg- name
-// prefix together with the auto-created marker, so the origin label identifies
-// every automatic group.
-const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean =>
-  networkingResourceOrigin(securityGroup) === 'auto';
+// Mirrors the backend isAutomatic predicate: creator system and both auto-created
+// labels. Labels that a tenant sets never make a group automatic.
+const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean => {
+  const metadata = securityGroup.metadata;
+  return (
+    metadata?.creator === 'system' &&
+    metadata?.labels?.['osac.openshift.io/auto-created'] === 'true' &&
+    Boolean(metadata?.labels?.['osac.openshift.io/auto-created-for'])
+  );
+};
 
 /**
  * True while a rule update is being applied on a READY group. The Save

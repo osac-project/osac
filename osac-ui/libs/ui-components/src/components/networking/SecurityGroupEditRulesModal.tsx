@@ -91,9 +91,13 @@ const SecurityGroupEditRulesModal = ({
           <ModalBody>
             <Stack hasGutter>
               <StackItem>
-                <OsacForm>
-                  <SecurityGroupRuleSections />
-                </OsacForm>
+                {/* A disabled fieldset freezes every rule control while a save is in
+                    flight, so the in-flight request cannot diverge from the editor. */}
+                <fieldset disabled={isSubmitting || updateSecurityGroup.isPending}>
+                  <OsacForm>
+                    <SecurityGroupRuleSections />
+                  </OsacForm>
+                </fieldset>
               </StackItem>
               {!!updateErrorMessage && (
                 <StackItem>

@@ -47,7 +47,7 @@ const mockVirtualNetworks = [
 
 const mockSecurityGroup = {
   id: 'sg-1',
-  metadata: { name: 'sg-web', project: 'team-a' },
+  metadata: { name: 'sg-web', project: 'team-a', creator: 'system' },
   spec: {
     virtualNetwork: { id: 'vn-1' },
     ingress: [
@@ -106,9 +106,15 @@ describe('SecurityGroupDetailPage', () => {
     } as unknown as ReturnType<typeof resourceApi.useUpdateResource>);
   });
 
-  it('renders one page without tabs and the group name in the title', () => {
+  it('renders no Edit rules action while the group is loading', () => {
+    mockSecurityGroupResult(undefined);
     renderPage();
 
+    expect(screen.queryByRole('button', { name: 'Edit rules' })).not.toBeInTheDocument();
+  });
+
+  it('renders one page without tabs and the group name in the title', () => {
+    renderPage();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: /sg-web/ })).toBeInTheDocument();
   });
@@ -332,7 +338,12 @@ describe('SecurityGroupDetailPage', () => {
   });
 
   it('disables Edit rules for an automatic group with the reason as a tooltip', async () => {
-    mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
+    mockSecurityGroupResult(
+      withLabels({
+        'osac.openshift.io/auto-created': 'true',
+        'osac.openshift.io/auto-created-for': 'vm-1',
+      }),
+    );
     const { user } = renderPage();
 
     const editButton = screen.getByRole('button', { name: 'Edit rules' });
@@ -356,7 +367,12 @@ describe('SecurityGroupDetailPage', () => {
   });
 
   it('disables Delete for an auto-created group', async () => {
-    mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
+    mockSecurityGroupResult(
+      withLabels({
+        'osac.openshift.io/auto-created': 'true',
+        'osac.openshift.io/auto-created-for': 'vm-1',
+      }),
+    );
     const { user } = renderPage();
 
     const deleteButton = screen.getByRole('button', { name: /Delete/ });

@@ -44,7 +44,14 @@ describe('SecurityGroupActionsMenu', () => {
   it('disables Delete for an auto-created group with a deletion explanation', async () => {
     const { user } = renderMenu(
       securityGroup({
-        metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
+        metadata: {
+          name: 'sg-web',
+          creator: 'system',
+          labels: {
+            'osac.openshift.io/auto-created': 'true',
+            'osac.openshift.io/auto-created-for': 'vm-1',
+          },
+        },
       }),
     );
 

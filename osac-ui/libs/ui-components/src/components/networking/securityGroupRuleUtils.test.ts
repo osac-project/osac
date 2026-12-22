@@ -278,6 +278,7 @@ describe('securityGroupRuleUtils', () => {
         securityGroup({
           metadata: {
             name: 'auto-sg-vm-1',
+            creator: 'system',
             labels: {
               'osac.openshift.io/auto-created': 'true',
               'osac.openshift.io/auto-created-for': 'vm-1',
@@ -292,11 +293,37 @@ describe('securityGroupRuleUtils', () => {
         securityGroup({
           metadata: {
             name: 'auto-sg-vm-1',
-            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+            creator: 'system',
+            labels: {
+              'osac.openshift.io/auto-created': 'true',
+              'osac.openshift.io/auto-created-for': 'vm-1',
+            },
           },
           status: { state: SecurityGroupState.FAILED },
         }),
         'Automatic security group rules cannot be edited.',
+      ],
+      [
+        'tenant-created group that carries only the auto-created-for label',
+        securityGroup({
+          metadata: {
+            name: 'sg-web',
+            creator: 'web-team',
+            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+          },
+        }),
+        undefined,
+      ],
+      [
+        'system-created group without the auto-created marker',
+        securityGroup({
+          metadata: {
+            name: 'auto-sg-vm-1',
+            creator: 'system',
+            labels: { 'osac.openshift.io/auto-created-for': 'vm-1' },
+          },
+        }),
+        undefined,
       ],
     ])('reports the reason for %s', (_label, sg, expected) => {
       expect(securityGroupRulesEditingDisabledReason(sg, tIdentity)).toBe(expected);
@@ -371,7 +398,14 @@ describe('securityGroupRuleUtils', () => {
       expect(
         securityGroupDeleteDisabledReason(
           securityGroup({
-            metadata: { name: 'sg-web', labels: { 'osac.openshift.io/auto-created-for': 'vm-1' } },
+            metadata: {
+              name: 'sg-web',
+              creator: 'system',
+              labels: {
+                'osac.openshift.io/auto-created': 'true',
+                'osac.openshift.io/auto-created-for': 'vm-1',
+              },
+            },
           }),
           tIdentity,
         ),

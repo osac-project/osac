@@ -100,7 +100,11 @@ export const SecurityGroupDetailPage = () => {
                 </Button>
               </Tooltip>
             ) : (
-              <Button variant="primary" onClick={() => setShowEditModal(true)}>
+              <Button
+                variant="primary"
+                isDisabled={!canEditRules}
+                onClick={() => canEditRules && setShowEditModal(true)}
+              >
                 {t('Edit rules')}
               </Button>
             )}

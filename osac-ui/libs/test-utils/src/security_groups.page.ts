@@ -282,9 +282,14 @@ export const waitForRuleCards = async (page: Page): Promise<void> => {
 };
 
 export const expectRulesReadOnly = async (page: Page): Promise<void> => {
-  await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  for (const label of ['Inbound rules', 'Outbound rules']) {
+    const card = page
+      .locator('.pf-v6-c-card')
+      .filter({ has: page.getByRole('heading', { name: new RegExp(`^${label} `) }) });
+    await expect(card.getByRole('button', { name: 'Add rule', exact: true })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  }
 };
 
 /** Verify the rule headings show the expected counts. */

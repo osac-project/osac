@@ -23,6 +23,10 @@ global:
       name: ""
       namespace: ""
       serviceDns: ""
+    # Mirrors the umbrella's global.gatewayapi.internalSharedIngress: true
+    # keeps the public-Gateway dial target even when internalGateway is
+    # configured (shared mode renders no private Gateway).
+    internalSharedIngress: false
 
 # This defines the hostname for the OpenShift Route. When not set, the hostname is automatically assigned by OpenShift.
 externalHostname:

@@ -16,6 +16,10 @@ global:
       name: ""
       namespace: ""
       serviceDns: ""
+    # Mirrors the umbrella's global.gatewayapi.internalSharedIngress: true
+    # keeps the public-Gateway dial target even when internalGateway is
+    # configured (shared mode renders no private Gateway).
+    internalSharedIngress: false
 
 image:
   repository: ghcr.io/osac-project/osac-operator
@@ -70,6 +74,11 @@ fulfillment:
   # Empty derives the dial address from the ingress driver (gatewayapi:
   # the Gateway's own Service, the private one in split mode; other
   # drivers: fulfillment-internal-api:8001). An explicit value overrides.
+  # BEHAVIOR CHANGE: empty used to DISABLE the fulfillment client (no
+  # OSAC_FULFILLMENT_* env); it now always resolves to a derived address,
+  # so the client is enabled by default. To disable it, deploy the
+  # operator chart without fulfillment credentials and set an explicit
+  # sentinel only if a future chart release reintroduces an opt-out.
   serverAddress: ""
   credentials:
     secretName: fulfillment-controller-credentials

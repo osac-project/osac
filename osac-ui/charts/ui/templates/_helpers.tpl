@@ -27,7 +27,9 @@ OSAC-8612 split mode: the UI proxy needs both public and private RPCs, so
 it dials the PRIVATE Gateway's own Service instead -- the public Gateway
 serves no private method on any hostname in split mode. Split mode is
 selected by a non-empty global.gatewayapi.internalGateway.gatewayClassName
-(mirrored from the service chart by the installer); an explicit
+(mirrored from the service chart by the installer) UNLESS
+global.gatewayapi.internalSharedIngress is true (shared mode renders no
+private Gateway, so callers stay on the public dial); an explicit
 serviceDns overrides the derived <name>-<class>.<namespace>.svc:443 form
 for Gateway controllers that name their Service differently.
 */}}
@@ -36,7 +38,7 @@ for Gateway controllers that name their Service differently.
 {{- .Values.api.fulfillment.url -}}
 {{- else if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
-{{- if $igw.gatewayClassName -}}
+{{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
 {{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
 {{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
 {{- printf "https://%s" $dns -}}

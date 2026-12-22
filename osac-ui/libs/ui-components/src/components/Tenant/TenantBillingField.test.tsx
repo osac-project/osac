@@ -63,7 +63,7 @@ describe('TenantBillingField', () => {
       <TenantBillingField tenant={tenant('external-123')} billing={makeTenantBilling()} />,
     );
 
-    expect(screen.getByText('Billing not linked yet')).toBeInTheDocument();
+    expect(screen.getByText('Not configured')).toBeInTheDocument();
     expect(screen.getByText('external-123')).toBeInTheDocument();
   });
 

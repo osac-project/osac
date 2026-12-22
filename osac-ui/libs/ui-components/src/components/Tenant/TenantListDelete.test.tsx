@@ -58,6 +58,7 @@ describe('TenantListPage after deleting a tenant', () => {
     expect(await screen.findByRole('row', { name: /deleted-tenant/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Actions for deleted-tenant' }));
+    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
     await user.click(await screen.findByRole('button', { name: /^Delete$/i }));
 

@@ -60,7 +60,12 @@ const TenantListPage = () => {
     useArrayPageFilter<TenantSetupFilterValue>(SETUP_FILTER_PARAM, isTenantSetupFilterValue);
   const [viewType] = useViewType(TENANTS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const billing = useTenantBilling();
+  const hasBillingDependentFilters = setupFilters.some(
+    (value) => value === 'ready' || value === 'needs-billing',
+  );
+  const setupBilling = useTenantBilling(undefined, {
+    includeSetupFilterAssignments: hasBillingDependentFilters,
+  });
   const stateLabels = getTenantStateLabels(t);
   const setupLabels = getTenantSetupLabels(t);
   const activeFilterLabels = [
@@ -73,7 +78,7 @@ const TenantListPage = () => {
     stateFilters,
     setupFilters,
     nameSearch: search.trim(),
-    billing,
+    billing: setupBilling,
     t,
   });
 
@@ -85,13 +90,11 @@ const TenantListPage = () => {
   } = useListResource(Tenants, { filter });
 
   const items = data?.items ?? [];
-  const hasBillingDependentFilters = setupFilters.some(
-    (value) => value === 'ready' || value === 'needs-billing',
-  );
-  const isBillingLoading = billing.isLoading || billing.providerStatusIsLoading;
+  const billing = useTenantBilling(undefined, { tenantIds: items.map((tenant) => tenant.id) });
+  const isBillingLoading = setupBilling.isLoading || setupBilling.providerStatusIsLoading;
   const isLoading =
     dataLoading || isPlaceholderData || (hasBillingDependentFilters && isBillingLoading);
-  const pageError = error ?? (hasBillingDependentFilters ? billing.listError : undefined);
+  const pageError = error ?? (hasBillingDependentFilters ? setupBilling.listError : undefined);
 
   const isFiltered = Boolean(search || stateFilters.length || setupFilters.length);
 
@@ -153,8 +156,10 @@ const TenantListPage = () => {
                   setupFilters={setupFilters}
                   onToggle={toggleSetupFilter}
                   onClear={clearSetupFilter}
-                  showBillingOption={billing.configured}
-                  isBillingOptionDisabled={billing.providerStatusIsLoading || billing.isLoading}
+                  showBillingOption={setupBilling.configured}
+                  isBillingOptionDisabled={
+                    setupBilling.providerStatusIsLoading || setupBilling.isLoading
+                  }
                 />
                 <ToolbarFilter
                   categoryName={t('Search')}

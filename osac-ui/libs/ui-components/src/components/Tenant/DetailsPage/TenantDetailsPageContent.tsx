@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import {
   DescriptionList,
   DescriptionListDescription,
@@ -18,7 +19,7 @@ import {
 
 import type { Tenant } from '@osac/types/private';
 
-import { TENANTS_LIST_PATH } from '../routes';
+import { TENANTS_LIST_PATH, tenantBreakglassCredentialsPath } from '../routes';
 import TenantBillingCreationWarning, {
   type TenantBillingCreationWarningData,
 } from './TenantBillingCreationWarning';
@@ -67,7 +68,7 @@ const TenantDetailsPageContent = ({
                 />
               </FlexItem>
               <FlexItem>
-                <TenantActionsMenu tenant={tenant} />
+                <TenantActionsMenu tenant={tenant} isDetailsPage />
               </FlexItem>
             </Flex>
           </StackItem>
@@ -76,6 +77,12 @@ const TenantDetailsPageContent = ({
           </StackItem>
         </Stack>
       </PageSection>
+
+      {billingCreationWarning && (
+        <PageSection hasBodyWrapper={false}>
+          <TenantBillingCreationWarning warning={billingCreationWarning} tenantId={tenant.id} />
+        </PageSection>
+      )}
 
       <PageSection hasBodyWrapper={false}>
         <Grid hasGutter>
@@ -87,14 +94,6 @@ const TenantDetailsPageContent = ({
                     {t('Overview')}
                   </Title>
                 </StackItem>
-                {billingCreationWarning && (
-                  <StackItem>
-                    <TenantBillingCreationWarning
-                      warning={billingCreationWarning}
-                      tenantId={tenant.id}
-                    />
-                  </StackItem>
-                )}
                 <StackItem>
                   <DescriptionList isCompact aria-label={t('Tenant details')}>
                     <DescriptionListGroup>
@@ -120,6 +119,18 @@ const TenantDetailsPageContent = ({
                         </DescriptionListDescription>
                       </DescriptionListGroup>
                     )}
+                    <DescriptionListGroup>
+                      <DescriptionListTerm>{t('Breakglass credentials')}</DescriptionListTerm>
+                      <DescriptionListDescription>
+                        {tenant.spec?.breakGlassCredentialsSecret?.id ? (
+                          <Link to={tenantBreakglassCredentialsPath(tenant.id)}>
+                            {t('Credentials')}
+                          </Link>
+                        ) : (
+                          displayValue()
+                        )}
+                      </DescriptionListDescription>
+                    </DescriptionListGroup>
                     <DescriptionListGroup>
                       <DescriptionListTerm>{t('Registered')}</DescriptionListTerm>
                       <DescriptionListDescription>

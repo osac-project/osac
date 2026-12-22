@@ -26,7 +26,7 @@ import {
 
 import TenantDetailsPage from './TenantDetailsPage';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
-import { tenantDetailsPath } from '../routes';
+import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 
 const EXTERNAL_ID = 'ext-id-details-7f3a9c21';
 const LEGACY_ID = 'LEGACY-ID-456';
@@ -198,6 +198,7 @@ const renderDetails = (
     <Routes>
       <Route path="/admin/tenants/:id" element={detailsPage} />
       <Route path="/admin/tenants/:id/edit" element={<h1>Edit tenant route</h1>} />
+      <Route path={TENANTS_LIST_PATH} element={<h1>Tenants list route</h1>} />
     </Routes>,
     { transport, routerEntries: [{ pathname: tenantDetailsPath(tenantId), state: locationState }] },
   );
@@ -267,8 +268,11 @@ describe('TenantDetailsPage billing', () => {
     const user = userEvent.setup();
     renderDetails('tenant-connected');
 
-    await user.click(await screen.findByRole('button', { name: 'Actions for connected-tenant' }));
+    const actionsToggle = await screen.findByRole('button', { name: 'Actions' });
+    expect(actionsToggle).toHaveTextContent('Actions');
+    await user.click(actionsToggle);
 
+    expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Delete' })).not.toHaveAttribute(
       'aria-disabled',
@@ -288,10 +292,21 @@ describe('TenantDetailsPage billing', () => {
     const user = userEvent.setup();
     renderDetails('tenant-connected');
 
-    await user.click(await screen.findByRole('button', { name: 'Actions for connected-tenant' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
     await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
 
     expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
+  });
+
+  it('navigates to the tenant list after deleting a tenant from its details page', async () => {
+    const user = userEvent.setup();
+    renderDetails('tenant-connected');
+
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.click(await screen.findByRole('button', { name: /^Delete$/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Tenants list route' })).toBeInTheDocument();
   });
 
   it('shows the connected account and its interval without the external ID', async () => {
@@ -317,7 +332,7 @@ describe('TenantDetailsPage billing', () => {
     renderDetails('tenant-none');
 
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
-    expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
+    expect(within(setup).getByText('Not configured')).toBeInTheDocument();
     expect(
       setupStepLabels(setup).some((label) => label.includes('Billing account, In progress')),
     ).toBe(true);
@@ -338,7 +353,7 @@ describe('TenantDetailsPage billing', () => {
 
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Details unavailable')).toBeInTheDocument();
-    expect(within(setup).queryByText('Billing not linked yet')).not.toBeInTheDocument();
+    expect(within(setup).queryByText('Not configured')).not.toBeInTheDocument();
   });
 
   it('resets billing action feedback when the details route switches tenants', async () => {
@@ -389,7 +404,7 @@ describe('TenantDetailsPage billing', () => {
     expect(within(overview).queryByText('Setup status')).not.toBeInTheDocument();
     expect(screen.getByText('Synced')).toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'Tenant setup' });
-    expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
+    expect(within(setup).getByText('Not configured')).toBeInTheDocument();
     expect(
       setupStepLabels(setup).some((label) => label.includes('Billing account, In progress')),
     ).toBe(true);
@@ -532,17 +547,23 @@ describe('TenantDetailsPage billing', () => {
       },
     });
 
+    const warningTitle = await screen.findByText(
+      'Tenant saved, but its external billing ID was not restored',
+    );
     const overview = await screen.findByRole('region', { name: 'Overview' });
     expect(
-      within(overview).getByText('Tenant saved, but its external billing ID was not restored'),
-    ).toBeInTheDocument();
-    expect(within(overview).getByText(/restore refused/)).toBeInTheDocument();
-    expect(within(overview).getByRole('link', { name: 'Edit tenant billing' })).toHaveAttribute(
+      within(overview).queryByText('Tenant saved, but its external billing ID was not restored'),
+    ).not.toBeInTheDocument();
+    expect(warningTitle.closest('.pf-v6-l-grid')).toBeNull();
+    expect(warningTitle.compareDocumentPosition(overview)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText(/restore refused/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit tenant billing' })).toHaveAttribute(
       'href',
       '/admin/tenants/tenant-none/edit?step=billing',
     );
-    expect(
-      within(overview).getByRole('link', { name: 'Administration > Billing' }),
-    ).toHaveAttribute('href', '/admin/billing');
+    expect(screen.getByRole('link', { name: 'Administration > Billing' })).toHaveAttribute(
+      'href',
+      '/admin/billing',
+    );
   });
 });

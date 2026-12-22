@@ -169,7 +169,7 @@ describe('tenantBillingState', () => {
 
 describe('tenantBillingStateLabel', () => {
   it('uses text labels for every state', () => {
-    expect(tenantBillingStateLabel({ kind: 'not-linked' }, t)).toBe('Billing not linked yet');
+    expect(tenantBillingStateLabel({ kind: 'not-linked' }, t)).toBe('Not configured');
     expect(tenantBillingStateLabel({ kind: 'pending' }, t)).toBe('Billing pending');
     expect(tenantBillingStateLabel({ kind: 'failed' }, t)).toBe('Billing account not linked');
     expect(tenantBillingStateLabel({ kind: 'account-inactive' }, t)).toBe(

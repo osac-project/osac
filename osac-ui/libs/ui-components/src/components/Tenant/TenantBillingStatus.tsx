@@ -29,6 +29,9 @@ const TenantBillingStatus = ({ tenant, billing }: TenantBillingStatusProps) => {
     return <span className="pf-v6-u-text-break-word">{state.accountName}</span>;
   }
   const label = tenantBillingStateLabel(state, t);
+  if (state.kind === 'not-linked') {
+    return <>{label}</>;
+  }
   return <ResourceStatusLabel status={tenantBillingStatusKind(state.kind)} text={label} />;
 };
 

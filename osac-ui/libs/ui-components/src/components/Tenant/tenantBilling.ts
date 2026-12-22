@@ -106,7 +106,7 @@ export const tenantBillingStateLabel = (state: TenantBillingState, t: TFunction)
     case 'connected':
       return state.accountName;
     case 'not-linked':
-      return t('Billing not linked yet');
+      return t('Not configured');
   }
 };
 

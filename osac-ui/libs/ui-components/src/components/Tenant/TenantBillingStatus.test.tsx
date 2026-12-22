@@ -33,7 +33,7 @@ const expectStatusLabel = (text: string) =>
   expect(screen.getByText(text).closest('.pf-v6-c-label')).toBeInTheDocument();
 
 describe('TenantBillingStatus', () => {
-  it('reports a tenant with no current assignment as not linked yet', () => {
+  it('shows a tenant with no current assignment as plain not configured text', () => {
     renderWithProviders(
       <TenantBillingStatus
         tenant={tenant}
@@ -41,8 +41,8 @@ describe('TenantBillingStatus', () => {
       />,
     );
 
-    expect(screen.getByText('Billing not linked yet')).toBeInTheDocument();
-    expectStatusLabel('Billing not linked yet');
+    expect(screen.getByText('Not configured')).toBeInTheDocument();
+    expect(screen.getByText('Not configured').closest('.pf-v6-c-label')).toBeNull();
   });
 
   it('shows the linked account name as plain text when the assignment is connected', () => {

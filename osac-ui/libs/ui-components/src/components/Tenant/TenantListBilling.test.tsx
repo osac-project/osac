@@ -129,6 +129,7 @@ const renderTenantList = (
   accountsOverride?: MockTransportOverrides['onBillingAccountsList'],
 ) => {
   const calls = { accounts: 0, assignments: 0 };
+  const assignmentFilters: Array<string | undefined> = [];
   const tenantListFilters: Array<string | undefined> = [];
   const transport = createMockConnectTransport(
     { tenants: tenantFixtures },
@@ -142,15 +143,16 @@ const renderTenantList = (
         calls.accounts += 1;
         return accountsOverride?.(req) ?? { items: accounts };
       },
-      onTenantBillingAssignmentsList: () => {
+      onTenantBillingAssignmentsList: (req) => {
         calls.assignments += 1;
+        assignmentFilters.push(req.filter);
         return { items: assignmentFixtures };
       },
     },
   );
   const rpcSpy = vi.spyOn(transport, 'unary');
   const rendered = renderWithProviders(<TenantListPage />, { transport });
-  return { calls, rpcSpy, tenantListFilters, user: rendered.user };
+  return { calls, assignmentFilters, rpcSpy, tenantListFilters, user: rendered.user };
 };
 
 const billingRpcMethods = (
@@ -231,16 +233,14 @@ describe('TenantListPage with billing configured', () => {
   });
 
   it('shows each tenant billing state as text with one assignment and one account request', async () => {
-    const { calls, rpcSpy } = renderTenantList();
+    const { calls, assignmentFilters, rpcSpy } = renderTenantList();
 
     expect(await screen.findByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
     expect(
       within(rowFor('connected-tenant')).getByText(CONNECTED_ACCOUNT_NAME),
     ).toBeInTheDocument();
     expect(billingCellFor('pending-tenant')).toHaveTextContent('Billing pending');
-    expect(
-      within(rowFor('unlinked-tenant')).getByText('Billing not linked yet'),
-    ).toBeInTheDocument();
+    expect(within(rowFor('unlinked-tenant')).getByText('Not configured')).toBeInTheDocument();
     expect(
       within(rowFor('failed-tenant')).getByText('Billing account not linked'),
     ).toBeInTheDocument();
@@ -253,6 +253,9 @@ describe('TenantListPage with billing configured', () => {
       screen.queryByRole('columnheader', { name: 'External billing ID' }),
     ).not.toBeInTheDocument();
     expect(calls).toEqual({ accounts: 1, assignments: 1 });
+    expect(assignmentFilters).toEqual([
+      'this.metadata.tenant in ["tenant-connected", "tenant-pending", "tenant-none", "tenant-failed", "tenant-inactive"]',
+    ]);
     expect(
       billingRpcMethods(rpcSpy, [BillingAccounts, TenantBillingAssignments]).filter(
         (method) => method.endsWith('.get') || method.endsWith('.delete'),
@@ -260,9 +263,61 @@ describe('TenantListPage with billing configured', () => {
     ).toEqual([]);
   });
 
+  it('shows a checking state instead of not configured while page assignments load', async () => {
+    let releaseAssignments: () => void = () => {};
+    const assignmentsGate = new Promise<void>((resolve) => {
+      releaseAssignments = resolve;
+    });
+    const transport = createMockConnectTransport(
+      { tenants: tenantFixtures },
+      {
+        onTenantList: () => ({ items: tenantFixtures }),
+        onBillingProviderStatusGet: () => ({
+          object: providerStatus(BillingProviderState.AVAILABLE),
+        }),
+        onBillingAccountsList: () => ({ items: accounts }),
+        onTenantBillingAssignmentsList: async () => {
+          await assignmentsGate;
+          return { items: assignmentFixtures };
+        },
+      },
+    );
+    renderWithProviders(<TenantListPage />, { transport });
+
+    await waitFor(() => {
+      expect(billingCellFor('pending-tenant')).toHaveTextContent('Checking billing status…');
+    });
+    expect(screen.queryByText('Not configured')).not.toBeInTheDocument();
+
+    releaseAssignments();
+
+    expect(await screen.findByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
+    expect(screen.getByText('Not configured')).toBeInTheDocument();
+  });
+
+  it('reads unscoped current assignments only for billing-dependent setup filters', async () => {
+    const { assignmentFilters, tenantListFilters, user } = renderTenantList();
+
+    expect(await screen.findByText(CONNECTED_ACCOUNT_NAME)).toBeInTheDocument();
+    expect(assignmentFilters).toEqual([
+      'this.metadata.tenant in ["tenant-connected", "tenant-pending", "tenant-none", "tenant-failed", "tenant-inactive"]',
+    ]);
+
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ready for provisioning' }));
+
+    await waitFor(() => {
+      expect(assignmentFilters).toContain('!has(this.status.effective_to_timestamp)');
+      expect(tenantListFilters.at(-1)).toContain('this.id in');
+    });
+    expect(assignmentFilters).not.toContain(undefined);
+    expect(assignmentFilters).toContain(
+      'this.metadata.tenant in ["tenant-connected", "tenant-pending", "tenant-none", "tenant-failed", "tenant-inactive"]',
+    );
+  });
+
   it.each([
     ['pending-tenant', 'Billing pending'],
-    ['unlinked-tenant', 'Billing not linked yet'],
     ['failed-tenant', 'Billing account not linked'],
     ['inactive-tenant', 'Billing account inactive'],
   ])('renders the %s billing state as a resource status label', async (tenantName, label) => {
@@ -328,9 +383,7 @@ describe('TenantListPage with billing configured', () => {
     renderTenantList();
 
     expect(await screen.findByText(UNLINKED_ID)).toBeInTheDocument();
-    expect(
-      within(rowFor('unlinked-tenant')).getByText('Billing not linked yet'),
-    ).toBeInTheDocument();
+    expect(within(rowFor('unlinked-tenant')).getByText('Not configured')).toBeInTheDocument();
     expect(
       within(rowFor('unlinked-tenant')).getByRole('button', {
         name: 'Edit external billing ID for unlinked-tenant',
@@ -343,7 +396,7 @@ describe('TenantListPage with billing configured', () => {
     localStorage.setItem(getViewTypePrefKey('tenants'), 'cards');
     renderTenantList();
 
-    expect(await screen.findByText('Billing not linked yet')).toBeInTheDocument();
+    expect(await screen.findByText('Not configured')).toBeInTheDocument();
     expect(screen.getByText(UNLINKED_ID)).toBeInTheDocument();
     const connectedCard = screen
       .getByRole('link', { name: 'connected-tenant' })
@@ -387,9 +440,7 @@ describe('TenantListPage with billing configured', () => {
       editBillingIdButton,
     );
     expect(externalIdFooter?.previousElementSibling).toHaveClass('pf-v6-c-divider');
-    expect(
-      within(unlinkedCard as HTMLElement).getByText('Billing not linked yet'),
-    ).toBeInTheDocument();
+    expect(within(unlinkedCard as HTMLElement).getByText('Not configured')).toBeInTheDocument();
     expect(within(unlinkedCard as HTMLElement).getByText(UNLINKED_ID)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });

@@ -52,7 +52,10 @@ describe('useTenantBilling', () => {
         onTenantBillingAssignmentsList: () => ({ items: [assignment] }),
       },
     );
-    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+    const { result } = renderHook(
+      () => useTenantBilling(undefined, { includeSetupFilterAssignments: true }),
+      { wrapper: wrapperFor(transport) },
+    );
 
     await waitFor(() => expect(result.current.accounts).toEqual([account]));
     await waitFor(() => expect(result.current.assignments).toEqual([assignment]));
@@ -137,7 +140,7 @@ describe('useTenantBilling', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
-  it('reads assignments without a tenant scope for the list page', async () => {
+  it('scopes list display assignments to the supplied tenant IDs', async () => {
     const assignmentFilters: Array<string | undefined> = [];
     const transport = createMockConnectTransport(
       {},
@@ -151,11 +154,37 @@ describe('useTenantBilling', () => {
         },
       },
     );
-    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+    const { result } = renderHook(
+      () => useTenantBilling(undefined, { tenantIds: ['tenant-a', 'tenant-b'] }),
+      { wrapper: wrapperFor(transport) },
+    );
 
     await waitFor(() => expect(result.current.assignments).toEqual([assignment]));
 
-    expect(assignmentFilters).toEqual([undefined]);
+    expect(assignmentFilters).toEqual(['this.metadata.tenant in ["tenant-a", "tenant-b"]']);
+  });
+
+  it('does not read setup-filter assignments unless a billing-dependent filter is selected', async () => {
+    let assignmentCalls = 0;
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => ({
+          object: { state: BillingProviderState.AVAILABLE, providerKey: 'm360' },
+        }),
+        onTenantBillingAssignmentsList: () => {
+          assignmentCalls += 1;
+          return { items: [assignment] };
+        },
+      },
+    );
+    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+
+    await waitFor(() => expect(result.current.configured).toBe(true));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.assignments).toBeUndefined();
+    expect(assignmentCalls).toBe(0);
   });
 
   it('skips the billing reads when billing is not configured', async () => {
@@ -177,7 +206,10 @@ describe('useTenantBilling', () => {
         },
       },
     );
-    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+    const { result } = renderHook(
+      () => useTenantBilling(undefined, { includeSetupFilterAssignments: true }),
+      { wrapper: wrapperFor(transport) },
+    );
 
     await waitFor(() =>
       expect(result.current.providerState).toBe(BillingProviderState.NOT_CONFIGURED),
@@ -243,7 +275,10 @@ describe('useTenantBilling', () => {
         },
       },
     );
-    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+    const { result } = renderHook(
+      () => useTenantBilling(undefined, { includeSetupFilterAssignments: true }),
+      { wrapper: wrapperFor(transport) },
+    );
 
     await waitFor(() =>
       expect(result.current.listError).toMatchObject({

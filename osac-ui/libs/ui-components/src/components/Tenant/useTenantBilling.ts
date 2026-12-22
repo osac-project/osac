@@ -6,13 +6,19 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { cel } from '../../api/cel';
+import { type CelFilter, cel } from '../../api/cel';
 import { useGetResource, useListResource } from '../../api/use-resource';
 import { usePermissions } from '../../hooks/use-permissions';
 import { getErrorMessage } from '../../utils/error';
+import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from '../Billing/Assignments/billingAssignment';
 import { BILLING_ACCOUNT_LIST_FILTER } from '../Billing/billingAccount';
 
-export const useTenantBilling = (tenantId?: string) => {
+interface TenantBillingOptions {
+  tenantIds?: readonly string[];
+  includeSetupFilterAssignments?: boolean;
+}
+
+export const useTenantBilling = (tenantId?: string, options: TenantBillingOptions = {}) => {
   const { allowed } = usePermissions(BillingProviderStatuses, 'get');
   const status = useGetResource(BillingProviderStatuses, {}, { enabled: allowed });
   const providerStatus = allowed ? status.data?.object : undefined;
@@ -26,14 +32,27 @@ export const useTenantBilling = (tenantId?: string) => {
     { filter: BILLING_ACCOUNT_LIST_FILTER },
     { enabled: configured },
   );
-  // Details pages scope assignments; list pages use the first page for status and filtering.
-  const assignmentFilter = tenantId
-    ? cel<TenantBillingAssignment>((builder) => builder.field('metadata.tenant').equals(tenantId))
-    : undefined;
+  const scopedTenantIds = tenantId !== undefined ? [tenantId] : options.tenantIds;
+  let assignmentFilter: CelFilter<TenantBillingAssignment> | undefined =
+    BILLING_ASSIGNMENT_CURRENT_LIST_FILTER;
+  if (tenantId !== undefined) {
+    assignmentFilter = cel<TenantBillingAssignment>((builder) =>
+      builder.field('metadata.tenant').equals(tenantId),
+    );
+  } else if (scopedTenantIds !== undefined) {
+    assignmentFilter = cel<TenantBillingAssignment>((builder) =>
+      builder.field('metadata.tenant').isIn(scopedTenantIds),
+    );
+  }
+  const assignmentsEnabled =
+    configured &&
+    (scopedTenantIds === undefined
+      ? options.includeSetupFilterAssignments === true
+      : scopedTenantIds.length > 0);
   const assignments = useListResource(
     TenantBillingAssignments,
     { filter: assignmentFilter },
-    { enabled: configured },
+    { enabled: assignmentsEnabled },
   );
   // Details routes reuse one component instance across tenant ids, so the assignment query key
   // changes under a keepPreviousData query: it surfaces the previous tenant's items as placeholder
@@ -54,7 +73,7 @@ export const useTenantBilling = (tenantId?: string) => {
     providerStatusIsLoading: allowed && status.isLoading,
     providerStatusError: allowed ? status.error : null,
     accounts: allowed ? accounts.data?.items : undefined,
-    assignments: allowed ? assignments.data?.items : undefined,
+    assignments: allowed && assignmentsEnabled ? assignments.data?.items : undefined,
     accountsError,
     assignmentsError,
     accountsIsLoading: configured && accounts.isLoading,

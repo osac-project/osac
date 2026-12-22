@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    _is_grpcurl_not_found,
     wait_for_grpc_absence,
     wait_for_grpc_virtual_network_ready,
     wait_for_security_group_deletion,
@@ -162,7 +164,11 @@ def _delete_and_wait_for_network_resource(
     wait_for_cr_deletion: Callable[[], None] | None,
     get_resource: Callable[[], object],
 ) -> None:
-    delete()
+    try:
+        delete()
+    except subprocess.CalledProcessError as exc:
+        if not _is_grpcurl_not_found(exc):
+            raise
     if wait_for_cr_deletion is not None:
         wait_for_cr_deletion()
     wait_for_grpc_absence(

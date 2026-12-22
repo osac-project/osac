@@ -18,6 +18,7 @@ syntax = "proto3";
 
 package osac.public.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "osac/public/v1/metadata_type.proto";
 
@@ -32,6 +33,22 @@ message PlacementCluster {
 
   // Observed state of the placement cluster.
   PlacementClusterStatus status = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Reference to a placement cluster. Callers may supply the `id`, the `name`, or both; the server checks that they
+// identify the same placement cluster and populates the missing field.
+message PlacementClusterReference {
+  option (buf.validate.message).cel = {
+    id: "placement_cluster_reference_identity"
+    message: "specify an ID or name"
+    expression: "this.id != '' || this.name != ''"
+  };
+
+  // Identifier of the placement cluster.
+  string id = 1;
+
+  // Name of the placement cluster, the `metadata.name` returned by the `PlacementClusters.List` method.
+  string name = 2;
 }
 
 // Observed state of a placement cluster.

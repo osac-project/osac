@@ -209,7 +209,9 @@ func (s *PrivateModelsServer) Create(ctx context.Context, request *privatev1.Mod
 		if !slices.Contains(metadata.GetFinalizers(), modelcatalog.ModelGitFinalizer) {
 			metadata.SetFinalizers(append(metadata.GetFinalizers(), modelcatalog.ModelGitFinalizer))
 		}
-		candidate.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING})
+		candidate.SetStatus(privatev1.ModelStatus_builder{
+			Conditions: modelcatalog.PrivateModelConditions(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING, "", ""),
+		}.Build())
 		return nil
 	})
 	return response, err

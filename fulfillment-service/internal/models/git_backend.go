@@ -338,7 +338,7 @@ func setCatalogStatus(models []backendModel, reason, message string) {
 	for i := range models {
 		clusters := backendModelSelectedClusters(models[i])
 		models[i].Status = backendModelStatus{
-			Phase: "MODEL_PHASE_PENDING", Reason: reason, Message: message,
+			Phase: modelPhasePending, Reason: reason, Message: message,
 			Placement:  &backendPlacementStatus{NumberOfSelectedClusters: modelClusterCount(len(clusters)), SelectedClusters: clusters},
 			Deployment: "MODEL_DEPLOYMENT_STATE_UNSPECIFIED", Maas: "MODEL_MAAS_STATE_UNSPECIFIED",
 			State: "MODEL_STATE_SAVED_TO_GIT",
@@ -373,7 +373,7 @@ func applyBackendModelStatus(model *backendModel, inference, refs, externals Obj
 	placed := backendModelSelectedClusters(*model)
 	if len(placed) == 0 {
 		model.Status = backendModelStatus{
-			Phase: "MODEL_PHASE_PENDING", Reason: "Unplaced",
+			Phase: modelPhasePending, Reason: "Unplaced",
 			Message:    "No inference clusters selected; the model is in the catalog without deployments.",
 			Placement:  &backendPlacementStatus{},
 			Deployment: "MODEL_DEPLOYMENT_STATE_UNSPECIFIED", Maas: "MODEL_MAAS_STATE_UNSPECIFIED", State: "MODEL_STATE_SAVED_TO_GIT",
@@ -381,7 +381,7 @@ func applyBackendModelStatus(model *backendModel, inference, refs, externals Obj
 		return
 	}
 	statusValue := backendModelStatus{
-		Phase:     "MODEL_PHASE_PENDING",
+		Phase:     modelPhasePending,
 		Reason:    "NotReady",
 		Placement: &backendPlacementStatus{NumberOfSelectedClusters: modelClusterCount(len(placed)), SelectedClusters: slices.Clone(placed)},
 	}
@@ -413,7 +413,7 @@ func collectBackendModelDeployments(
 			continue
 		}
 		summary.reported = true
-		if projection.cluster.Phase == "MODEL_PHASE_READY" {
+		if projection.cluster.Phase == modelPhaseReady {
 			summary.ready++
 		}
 		summary.failed = summary.failed || projection.failed
@@ -442,7 +442,7 @@ func projectBackendModelCluster(cluster string, report ObjectReport, found bool)
 	projection := backendModelClusterProjection{
 		state: "MODEL_STATE_SYNCING",
 		cluster: backendModelCluster{
-			Cluster: cluster, Phase: "MODEL_PHASE_PENDING", Deployment: "MODEL_DEPLOYMENT_STATE_UNSPECIFIED",
+			Cluster: cluster, Phase: modelPhasePending, Deployment: "MODEL_DEPLOYMENT_STATE_UNSPECIFIED",
 			Reason: "NoReport", Sync: "MODEL_SYNC_STATE_UNSPECIFIED",
 		},
 	}
@@ -488,17 +488,17 @@ func backendModelLiveDeploymentState(liveState LiveState) string {
 }
 
 func backendModelReportedState(report ObjectReport, deployment string) (phase, state, reason string, failed bool) {
-	phase, state, reason = "MODEL_PHASE_PENDING", "MODEL_STATE_SYNCING", "NoReport"
+	phase, state, reason = modelPhasePending, "MODEL_STATE_SYNCING", "NoReport"
 	switch {
 	case report.Sync == SyncFailed:
-		phase, state, reason, failed = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed", true
+		phase, state, reason, failed = modelPhaseFailed, "MODEL_STATE_FAILED", "Failed", true
 	case report.State == StateFailed:
-		phase, state, reason = "MODEL_PHASE_FAILED", "MODEL_STATE_FAILED", "Failed"
+		phase, state, reason = modelPhaseFailed, "MODEL_STATE_FAILED", "Failed"
 		failed = true
 	case report.Sync != SyncSynced:
 		state, reason = "MODEL_STATE_SYNCING", "NotReady"
 	case report.State == StateReady:
-		phase, state, reason = "MODEL_PHASE_READY", "MODEL_STATE_READY", "Ready"
+		phase, state, reason = modelPhaseReady, "MODEL_STATE_READY", "Ready"
 	case deployment == "MODEL_DEPLOYMENT_STATE_RUNNING":
 		state, reason = "MODEL_STATE_READY", "Ready"
 	case deployment == "MODEL_DEPLOYMENT_STATE_STARTING":
@@ -560,11 +560,11 @@ func applyCombinedClusterIngress(statusValue *backendModelStatus) {
 			}
 			switch ingress.State {
 			case "MODEL_MAAS_STATE_FAILED":
-				cluster.Phase, cluster.Reason = "MODEL_PHASE_FAILED", "Failed"
+				cluster.Phase, cluster.Reason = modelPhaseFailed, "Failed"
 				cluster.Message = appendModelMessage(cluster.Message, firstNonEmpty(ingress.Message, "MaaS publication failed"))
 			case "MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND", "MODEL_MAAS_STATE_CONFIGURING_ROUTING":
-				if cluster.Phase != "MODEL_PHASE_FAILED" {
-					cluster.Phase, cluster.Reason = "MODEL_PHASE_PENDING", "NotReady"
+				if cluster.Phase != modelPhaseFailed {
+					cluster.Phase, cluster.Reason = modelPhasePending, "NotReady"
 				}
 				cluster.Message = appendModelMessage(cluster.Message, firstNonEmpty(ingress.Message, "MaaS publication is not ready"))
 			}
@@ -592,17 +592,17 @@ func setBackendModelDeploymentStatus(
 ) {
 	switch {
 	case deployment.ready == placedCount && ingressCount > 0 && ingress.ready == ingressCount:
-		statusValue.Phase = "MODEL_PHASE_READY"
+		statusValue.Phase = modelPhaseReady
 		statusValue.Reason = "Ready"
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_RUNNING"
 		statusValue.State = "MODEL_STATE_READY"
 	case deployment.ready > 0 && ingressCount > 0 && ingress.ready == ingressCount:
-		statusValue.Phase = "MODEL_PHASE_PARTIALLY_AVAILABLE"
+		statusValue.Phase = modelPhasePartiallyAvailable
 		statusValue.Reason = "PartiallyAvailable"
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_STARTING"
 		statusValue.State = "MODEL_STATE_PARTIALLY_READY"
 	case deployment.failed || ingress.failed:
-		statusValue.Phase = "MODEL_PHASE_FAILED"
+		statusValue.Phase = modelPhaseFailed
 		statusValue.Reason = "Failed"
 		// The deployment summary leaves MaaS out: an ingress failure alone
 		// fails the phase, not the deployment.
@@ -617,7 +617,7 @@ func setBackendModelDeploymentStatus(
 	}
 	if deployment.failed {
 		statusValue.Deployment = "MODEL_DEPLOYMENT_STATE_FAILED"
-		if statusValue.Phase != "MODEL_PHASE_PARTIALLY_AVAILABLE" {
+		if statusValue.Phase != modelPhasePartiallyAvailable {
 			statusValue.State = "MODEL_STATE_FAILED"
 		}
 	} else if deployment.reported && deployment.liveStopped == placedCount {
@@ -750,7 +750,7 @@ func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model b
 		}
 		model.Metadata.Name = id
 		model.Metadata.Version = 1
-		model.Status = backendModelStatus{Phase: "MODEL_PHASE_PENDING"}
+		model.Status = backendModelStatus{Phase: modelPhasePending}
 		if err := b.commitModel(ctx, head, "create", model, nil, clusters); err != nil {
 			return err
 		}
@@ -1043,7 +1043,7 @@ func readGitBackendModel(head gitops.Snapshot, id string) (backendModel, error) 
 		ID:       id,
 		Metadata: backendModelMetadata{Name: id, Labels: labels, Annotations: annotations},
 		Spec:     backendModelSpec{Main: backendModelContainer{}},
-		Status:   backendModelStatus{Phase: "MODEL_PHASE_PENDING", Message: "model desired state is committed; waiting for Argo CD status"},
+		Status:   backendModelStatus{Phase: modelPhasePending, Message: "model desired state is committed; waiting for Argo CD status"},
 	}
 	version, err := strconv.ParseInt(annotations[modelsGitVersionAnnotation], 10, 32)
 	if err != nil || version < 1 {
@@ -1056,7 +1056,7 @@ func readGitBackendModel(head gitops.Snapshot, id string) (backendModel, error) 
 	model.Metadata.Version = version32
 	clusters := strings.Split(annotations[modelsGitClustersAnnotation], ",")
 	clusters = slices.DeleteFunc(clusters, func(cluster string) bool { return cluster == "" })
-	model.Spec.Placement = backendModelPlacement{LabelSelector: &backendModelLabelSelector{MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: clusters}}}}
+	model.Spec.Placement = backendPlacementByNames(clusters)
 	if modelSpec, ok := spec["model"].(map[string]any); ok {
 		model.Spec.Model = backendModelSource{URI: anyString(modelSpec["uri"]), Name: anyString(modelSpec["name"])}
 	}

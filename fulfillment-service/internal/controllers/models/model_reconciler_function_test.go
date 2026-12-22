@@ -144,8 +144,12 @@ var _ = Describe("Model reconciler function", func() {
 		Expect(readCatalogIndex()).To(ContainSubstring("granite-3b"))
 		Expect(api.updates).To(HaveLen(1), "status updates")
 		Expect(api.updates[0].GetUpdateMask().GetPaths()).To(Equal([]string{"status"}))
-		Expect(api.updates[0].GetObject().GetStatus().GetReason()).To(Equal("HubUnavailable"),
+		progressing := api.updates[0].GetObject().GetStatus().GetConditions()[0]
+		Expect(progressing.GetType()).To(Equal(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING))
+		Expect(progressing.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+		Expect(progressing.GetReason()).To(Equal("HubUnavailable"),
 			"observed status = %v", api.updates[0].GetObject().GetStatus())
+		Expect(progressing.HasLastTransitionTime()).To(BeTrue(), "condition transition time")
 	})
 
 	It("removes the Git projection before releasing the finalizer", func() {
@@ -174,7 +178,7 @@ func testReconcileModel() *privatev1.Model {
 			Placement: privatev1.ModelPlacement_builder{}.Build(),
 		}.Build(),
 		Status: privatev1.ModelStatus_builder{
-			Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING,
+			Conditions: modelcatalog.PrivateModelConditions(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING, "", ""),
 		}.Build(),
 	}.Build()
 }

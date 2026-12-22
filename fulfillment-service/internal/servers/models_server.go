@@ -18,9 +18,11 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
@@ -220,9 +222,10 @@ func markModelCatalogStatusUnavailable(model *publicv1.Model) {
 	} else {
 		statusValue = proto.Clone(statusValue).(*publicv1.ModelStatus)
 	}
-	statusValue.SetPhase(publicv1.ModelPhase_MODEL_PHASE_PENDING)
-	statusValue.SetReason("StatusUnavailable")
-	statusValue.SetMessage("Catalog Application observations are unavailable or stale; deployment status is not current.")
+	conditions := modelcatalog.ModelConditions(publicv1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING,
+		"StatusUnavailable", "Catalog Application observations are unavailable or stale; deployment status is not current.")
+	modelcatalog.PreserveModelConditionTransitions(statusValue.GetConditions(), conditions, time.Now())
+	statusValue.SetConditions(conditions)
 	statusValue.SetClusters(nil)
 	statusValue.SetDeployment(publicv1.ModelDeploymentState_MODEL_DEPLOYMENT_STATE_UNSPECIFIED)
 	statusValue.SetMaas(publicv1.ModelMaasState_MODEL_MAAS_STATE_UNSPECIFIED)
@@ -241,11 +244,7 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 	if err := validateOSACModel(object); err != nil {
 		return nil, err
 	}
-	clusters, err := modelPlacementClusters(object.GetSpec())
-	if err != nil {
-		return nil, err
-	}
-	if err := s.validateEligibleClusters(ctx, clusters); err != nil {
+	if err := s.resolvePlacement(ctx, object.GetSpec(), nil); err != nil {
 		return nil, err
 	}
 	privateObject := &privatev1.Model{}
@@ -288,24 +287,10 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 		return nil, err
 	}
 	modelcatalog.DefaultModelResourceLimits(merged)
-	newClusters, err := modelPlacementClusters(merged.GetSpec())
-	if err != nil {
+	// Clusters already in the placement stay valid even if they are no longer eligible; only added clusters must be
+	// eligible now.
+	if err := s.resolvePlacement(ctx, merged.GetSpec(), current.GetSpec().GetPlacement().GetClusters()); err != nil {
 		return nil, err
-	}
-	oldClusters, err := modelPlacementClusters(current.GetSpec())
-	if err != nil {
-		return nil, err
-	}
-	var addedClusters []string
-	for _, cluster := range newClusters {
-		if !slices.Contains(oldClusters, cluster) {
-			addedClusters = append(addedClusters, cluster)
-		}
-	}
-	if len(addedClusters) > 0 {
-		if err := s.validateEligibleClusters(ctx, addedClusters); err != nil {
-			return nil, err
-		}
 	}
 	if err := validateOSACModel(merged); err != nil {
 		return nil, err
@@ -343,17 +328,76 @@ func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelcatalog
 	return modelcatalog.ListEligibleModelClusters(ctx, s.workloadClustersServer)
 }
 
-func (s *ModelsServer) validateEligibleClusters(ctx context.Context, names []string) error {
-	clusters, err := s.listEligibleClusters(ctx)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !slices.ContainsFunc(clusters, func(cluster modelcatalog.PlacementCluster) bool { return cluster.Name == name }) {
-			return status.Errorf(codes.InvalidArgument, "cluster %q is not currently an eligible AI Grid inference placement", name)
+// resolvePlacement resolves the cluster references of the placement of the spec, populating the missing `id` or
+// `name` of each one, and sorts them by name. A reference that matches one of the existing references keeps it;
+// any other reference must name a placement cluster that is currently eligible.
+func (s *ModelsServer) resolvePlacement(ctx context.Context, spec *publicv1.ModelSpec,
+	existing []*publicv1.PlacementClusterReference) error {
+	references := spec.GetPlacement().GetClusters()
+	var eligible []modelcatalog.PlacementCluster
+	loaded := false
+	resolved := make([]*publicv1.PlacementClusterReference, 0, len(references))
+	for _, reference := range references {
+		match := func(id, name string) bool {
+			return (reference.GetId() == "" || reference.GetId() == id) &&
+				(reference.GetName() == "" || reference.GetName() == name)
 		}
+		var result *publicv1.PlacementClusterReference
+		for _, old := range existing {
+			if old.GetId() != "" && old.GetName() != "" && match(old.GetId(), old.GetName()) {
+				result = publicv1.PlacementClusterReference_builder{Id: old.GetId(), Name: old.GetName()}.Build()
+				break
+			}
+		}
+		if result == nil {
+			if !loaded {
+				clusters, err := s.listEligibleClusters(ctx)
+				if err != nil {
+					return err
+				}
+				eligible, loaded = clusters, true
+			}
+			for _, cluster := range eligible {
+				if !match(cluster.ID, cluster.Name) {
+					continue
+				}
+				if result != nil {
+					// Several placement clusters can share a name.
+					return status.Errorf(codes.InvalidArgument,
+						"spec.placement cluster %q matches more than one placement cluster; specify its id",
+						reference.GetName())
+				}
+				result = publicv1.PlacementClusterReference_builder{Id: cluster.ID, Name: cluster.Name}.Build()
+			}
+		}
+		if result == nil {
+			return status.Errorf(codes.InvalidArgument,
+				"spec.placement cluster %s is not currently an eligible AI Grid inference placement",
+				describePlacementClusterReference(reference))
+		}
+		if slices.ContainsFunc(resolved, func(other *publicv1.PlacementClusterReference) bool {
+			return other.GetId() == result.GetId() || other.GetName() == result.GetName()
+		}) {
+			return status.Errorf(codes.InvalidArgument, "spec.placement cluster %q appears more than once", result.GetName())
+		}
+		resolved = append(resolved, result)
 	}
+	slices.SortFunc(resolved, func(a, b *publicv1.PlacementClusterReference) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	spec.GetPlacement().SetClusters(resolved)
 	return nil
+}
+
+func describePlacementClusterReference(reference *publicv1.PlacementClusterReference) string {
+	switch {
+	case reference.GetName() != "" && reference.GetId() != "":
+		return fmt.Sprintf("%q (id %q)", reference.GetName(), reference.GetId())
+	case reference.GetName() != "":
+		return fmt.Sprintf("%q", reference.GetName())
+	default:
+		return fmt.Sprintf("with id %q", reference.GetId())
+	}
 }
 
 func validateOSACModel(model *publicv1.Model) error {
@@ -389,7 +433,7 @@ func validateOSACModel(model *publicv1.Model) error {
 			return status.Error(codes.InvalidArgument, "spec.main.image must not contain whitespace")
 		}
 	}
-	if _, err := modelPlacementClusters(spec); err != nil {
+	if err := validateModelPlacement(spec); err != nil {
 		return err
 	}
 	if !defaultOSACModelRollout(spec.GetRollout()) {
@@ -398,45 +442,19 @@ func validateOSACModel(model *publicv1.Model) error {
 	return nil
 }
 
-func modelPlacementClusters(spec *publicv1.ModelSpec) ([]string, error) {
-	placement := spec.GetPlacement()
-	if placement == nil {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
+// validateModelPlacement checks that the placement names at least one cluster, and that every reference has an id
+// or a name.
+func validateModelPlacement(spec *publicv1.ModelSpec) error {
+	references := spec.GetPlacement().GetClusters()
+	if len(references) == 0 {
+		return status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
 	}
-	if len(placement.GetClusterSets()) > 0 || placement.NumberOfClusters != nil {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement supports only the cluster name label")
-	}
-	selector := placement.GetLabelSelector()
-	if selector == nil || len(selector.GetMatchLabels())+len(selector.GetMatchExpressions()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must name at least one cluster")
-	}
-	if len(selector.GetMatchLabels())+len(selector.GetMatchExpressions()) > 1 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must use one \"name\" requirement")
-	}
-	var clusters []string
-	for key, value := range selector.GetMatchLabels() {
-		if key != "name" {
-			return nil, status.Errorf(codes.InvalidArgument, "spec.placement label %q is not supported; use %q", key, "name")
-		}
-		clusters = append(clusters, value)
-	}
-	for _, requirement := range selector.GetMatchExpressions() {
-		if requirement.GetKey() != "name" || requirement.GetOperator() != publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN {
-			return nil, status.Error(codes.InvalidArgument, "spec.placement supports only \"name\" In [...]")
-		}
-		clusters = append(clusters, requirement.GetValues()...)
-	}
-	for _, cluster := range clusters {
-		if cluster == "" {
-			return nil, status.Error(codes.InvalidArgument, "spec.placement cluster names must not be empty")
+	for _, reference := range references {
+		if reference.GetId() == "" && reference.GetName() == "" {
+			return status.Error(codes.InvalidArgument, "spec.placement clusters must have an id or a name")
 		}
 	}
-	slices.Sort(clusters)
-	clusters = slices.Compact(clusters)
-	if len(clusters) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "spec.placement must resolve to at least one cluster")
-	}
-	return clusters, nil
+	return nil
 }
 
 // validateModelReplicaStrategy checks that exactly one of fixed replicas and

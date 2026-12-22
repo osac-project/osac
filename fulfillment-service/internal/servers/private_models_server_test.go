@@ -72,12 +72,12 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}.Build())
 		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.InvalidArgument))
 
-		model.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "SavedToGit"})
+		model.SetStatus(privatev1.ModelStatus_builder{Conditions: modelcatalog.PrivateModelConditions(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING, "SavedToGit", "")}.Build())
 		updated, err := server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
 			Object: model, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
-		gomega.Expect(updated.GetObject().GetStatus().GetReason()).To(gomega.Equal("SavedToGit"))
+		gomega.Expect(updated.GetObject().GetStatus().GetConditions()[0].GetReason()).To(gomega.Equal("SavedToGit"))
 	})
 
 	ginkgo.It("clears the opposing replica strategy for private single-path updates", func() {
@@ -208,7 +208,7 @@ var _ = ginkgo.Describe("Private models server", func() {
 
 		// Controller status writes do not revalidate desired state.
 		statusUpdate := proto.Clone(got.GetObject()).(*privatev1.Model)
-		statusUpdate.SetStatus(&privatev1.ModelStatus{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "SavedToGit"})
+		statusUpdate.SetStatus(privatev1.ModelStatus_builder{Conditions: modelcatalog.PrivateModelConditions(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING, "SavedToGit", "")}.Build())
 		_, err = server.Update(ctx, privatev1.ModelsUpdateRequest_builder{
 			Object: statusUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
 		}.Build())
@@ -440,7 +440,11 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
 		gomega.Expect(created.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(modelcatalog.ModelGitFinalizer))
-		gomega.Expect(created.GetObject().GetStatus().GetPhase()).To(gomega.Equal(privatev1.ModelPhase_MODEL_PHASE_PENDING))
+		gomega.Expect(created.GetObject().GetStatus().GetConditions()).To(gomega.HaveLen(4))
+		gomega.Expect(created.GetObject().GetStatus().GetConditions()[0].GetType()).To(
+			gomega.Equal(privatev1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING))
+		gomega.Expect(created.GetObject().GetStatus().GetConditions()[0].GetStatus()).To(
+			gomega.Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 
 		_, err = server.Signal(ctx, privatev1.ModelsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -470,19 +474,19 @@ var _ = ginkgo.Describe("Private models server", func() {
 				Id:       "granite-3b",
 				Metadata: publicv1.Metadata_builder{Name: "granite-3b"}.Build(),
 				Spec: publicv1.ModelSpec_builder{
-					Model:    publicv1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
-					Replicas: proto.Int32(1),
-					Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
-						MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-							Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
-						}.Build()},
-					}.Build()}.Build(),
+					Model:     publicv1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+					Replicas:  proto.Int32(1),
+					Placement: publicv1.ModelPlacement_builder{Clusters: []*publicv1.PlacementClusterReference{publicv1.PlacementClusterReference_builder{Name: "site-a"}.Build()}}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
-		gomega.Expect(created.GetObject().GetStatus().GetPhase()).To(gomega.Equal(publicv1.ModelPhase_MODEL_PHASE_PENDING))
+		gomega.Expect(created.GetObject().GetSpec().GetPlacement().GetClusters()).To(gomega.HaveLen(1))
+		gomega.Expect(created.GetObject().GetSpec().GetPlacement().GetClusters()[0].GetId()).To(gomega.Equal("site-a"),
+			"the server populates the id of a placement cluster referenced by name")
+		gomega.Expect(modelcatalog.ModelConditionTrue(created.GetObject().GetStatus().GetConditions()).GetType()).To(
+			gomega.Equal(publicv1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING))
 
 		listed, err := publicServer.List(ctx, publicv1.ModelsListRequest_builder{}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -502,10 +506,9 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(deleted.GetObject().GetId()).To(gomega.Equal("granite-3b"))
 		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
-		requirements := deleted.GetObject().GetSpec().GetPlacement().GetLabelSelector().GetMatchExpressions()
-		gomega.Expect(requirements).To(gomega.HaveLen(1))
-		gomega.Expect(requirements[0].GetOperator()).To(gomega.Equal(
-			publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN))
+		clusters := deleted.GetObject().GetSpec().GetPlacement().GetClusters()
+		gomega.Expect(clusters).To(gomega.HaveLen(1))
+		gomega.Expect(clusters[0].GetName()).To(gomega.Equal("site-a"))
 	})
 })
 

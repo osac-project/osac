@@ -77,14 +77,22 @@ var _ = Describe("Model commands", func() {
 			Spec: publicv1.ModelSpec_builder{
 				Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
 				BaseRefs: []string{"vllm-cuda"},
-				Placement: publicv1.ModelPlacement_builder{
-					LabelSelector: publicv1.ModelLabelSelector_builder{MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
-						publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a", "site-b"}}.Build(),
-					}}.Build(),
-				}.Build(),
+				Placement: publicv1.ModelPlacement_builder{Clusters: []*publicv1.PlacementClusterReference{
+					publicv1.PlacementClusterReference_builder{Id: "id-a", Name: "site-a"}.Build(),
+					publicv1.PlacementClusterReference_builder{Id: "id-b", Name: "site-b"}.Build(),
+				}}.Build(),
 			}.Build(),
 			Status: publicv1.ModelStatus_builder{
-				Phase: publicv1.ModelPhase_MODEL_PHASE_READY,
+				Conditions: []*publicv1.ModelCondition{
+					publicv1.ModelCondition_builder{
+						Type:   publicv1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING,
+						Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
+					}.Build(),
+					publicv1.ModelCondition_builder{
+						Type:   publicv1.ModelConditionType_MODEL_CONDITION_TYPE_READY,
+						Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
+					}.Build(),
+				},
 			}.Build(),
 		}.Build()
 
@@ -93,7 +101,7 @@ var _ = Describe("Model commands", func() {
 		normalized := strings.Join(strings.Fields(output.String()), " ")
 		Expect(normalized).To(ContainSubstring("ID NAME STATUS INFERENCE CLUSTERS SOURCE"))
 		Expect(normalized).To(ContainSubstring(
-			"granite-3b granite-3b MODEL_PHASE_READY site-a,site-b hf://ibm-granite/granite-3b",
+			"granite-3b granite-3b READY site-a,site-b hf://ibm-granite/granite-3b",
 		))
 	})
 

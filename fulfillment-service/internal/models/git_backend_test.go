@@ -310,15 +310,17 @@ var _ = Describe("Git Models backend", func() {
 		Expect(err).ToNot(HaveOccurred(), "create model")
 		backend.workloadClusters = failingWorkloadClustersLister{err: context.DeadlineExceeded}
 
-		var listed backendModelsListResponse
-		err = backend.call(ctx, "hub-id", "ai_grid.v1.Models/List", backendModelsListRequest{}, &listed)
+		listed, err := backend.list(ctx, "hub-id")
 		Expect(err).ToNot(HaveOccurred(), "List returned error while hub is unreachable")
 		// Git catalog model:
-		Expect(listed.Total).To(BeEquivalentTo(1))
-		Expect(listed.Items).To(HaveLen(1))
-		Expect(listed.Items[0].ID).To(Equal("granite-3b"))
-		Expect(listed.Items[0].Status.Reason).To(Equal("StatusUnavailable"))
-		Expect(listed.Items[0].Status.Message).To(ContainSubstring("could not be read"))
+		Expect(listed).To(HaveLen(1))
+		Expect(listed[0].ID).To(Equal("granite-3b"))
+		model, err := listed[0].toOSAC()
+		Expect(err).ToNot(HaveOccurred(), "convert listed model")
+		progressing := ModelConditionTrue(model.GetStatus().GetConditions())
+		Expect(progressing.GetType()).To(Equal(publicv1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING))
+		Expect(progressing.GetReason()).To(Equal("StatusUnavailable"))
+		Expect(progressing.GetMessage()).To(ContainSubstring("could not be read"))
 	})
 
 	It("supports create, list, get, update and delete", func(ctx SpecContext) {
@@ -334,9 +336,7 @@ var _ = Describe("Git Models backend", func() {
 					Requests: map[string]string{"nvidia.com/gpu": "1"},
 					Limits:   map[string]string{"nvidia.com/gpu": "1"},
 				},
-				Placement: backendModelPlacement{LabelSelector: &backendModelLabelSelector{
-					MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: []string{"site-a"}}},
-				}},
+				Placement: backendPlacementByNames([]string{"site-a"}),
 			},
 		}
 		var created backendModelResponse
@@ -527,11 +527,7 @@ var _ = Describe("Git Models backend", func() {
 						Name: current.Spec.Main.Env[0].Name, Value: current.Spec.Main.Env[0].Value,
 					}.Build()},
 				}.Build(),
-				Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
-					MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-						Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
-					}.Build()},
-				}.Build()}.Build(),
+				Placement: publicv1.ModelPlacement_builder{Clusters: []*publicv1.PlacementClusterReference{publicv1.PlacementClusterReference_builder{Name: "site-a"}.Build()}}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -672,10 +668,8 @@ func testBackendModel(id string) backendModel {
 	return backendModel{
 		ID: id, Metadata: backendModelMetadata{Name: id},
 		Spec: backendModelSpec{
-			Model: backendModelSource{URI: "hf://ibm-granite/granite-3b"},
-			Placement: backendModelPlacement{LabelSelector: &backendModelLabelSelector{
-				MatchExpressions: []backendModelSelectorRequirement{{Key: "name", Operator: backendModelOperatorIn, Values: []string{"site-a"}}},
-			}},
+			Model:     backendModelSource{URI: "hf://ibm-granite/granite-3b"},
+			Placement: backendPlacementByNames([]string{"site-a"}),
 		},
 	}
 }

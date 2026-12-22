@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -107,6 +108,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, mo
 		return nil, status.Errorf(codes.Internal, "convert observed Model status: %v", err)
 	}
 	observed := observedModel.GetStatus()
+	PreserveModelConditionTransitions(publicModel.GetStatus().GetConditions(), observed.GetConditions(), time.Now())
 	privateStatus := &privatev1.ModelStatus{}
 	if err := copyProtoMessage(observed, privateStatus); err != nil {
 		return nil, status.Errorf(codes.Internal, "map observed Model status: %v", err)

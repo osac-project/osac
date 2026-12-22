@@ -117,30 +117,32 @@ type backendModelScalingTrigger struct {
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 type backendModelPlacement struct {
-	ClusterSets      []string                   `json:"clusterSets,omitempty"`
-	LabelSelector    *backendModelLabelSelector `json:"labelSelector,omitempty"`
-	NumberOfClusters *int32                     `json:"numberOfClusters,omitempty"`
-}
-type backendModelLabelSelector struct {
-	MatchLabels      map[string]string                 `json:"matchLabels,omitempty"`
-	MatchExpressions []backendModelSelectorRequirement `json:"matchExpressions,omitempty"`
+	Clusters []backendPlacementCluster `json:"clusters,omitempty"`
 }
 
-// backendModelOperatorIn is the JSON name of the `In` label selector operator.
-const backendModelOperatorIn = "MODEL_LABEL_SELECTOR_OPERATOR_IN"
-
-type backendModelSelectorRequirement struct {
-	Key      string   `json:"key"`
-	Operator string   `json:"operator"`
-	Values   []string `json:"values,omitempty"`
+// backendPlacementCluster is a reference to a placement cluster. The Git catalog stores only the names.
+type backendPlacementCluster struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
+
+// backendPlacementByNames returns the placement of the clusters with the given names.
+func backendPlacementByNames(names []string) backendModelPlacement {
+	placement := backendModelPlacement{}
+	for _, name := range names {
+		placement.Clusters = append(placement.Clusters, backendPlacementCluster{Name: name})
+	}
+	return placement
+}
+
 type backendModelRollout struct {
 	Strategy string `json:"strategy,omitempty"`
 }
 type backendModelStatus struct {
-	Phase       string                  `json:"phase,omitempty"`
-	Reason      string                  `json:"reason,omitempty"`
-	Message     string                  `json:"message,omitempty"`
+	// Phase, Reason and Message decide the conditions of the model: see modelConditionsFromPhase.
+	Phase       string                  `json:"-"`
+	Reason      string                  `json:"-"`
+	Message     string                  `json:"-"`
 	Placement   *backendPlacementStatus `json:"placement,omitempty"`
 	Clusters    []backendModelCluster   `json:"clusters,omitempty"`
 	Deployment  string                  `json:"deployment,omitempty"`
@@ -154,8 +156,9 @@ type backendPlacementStatus struct {
 	SelectedClusters         []string `json:"selectedClusters,omitempty"`
 }
 type backendModelCluster struct {
-	Cluster           string `json:"cluster"`
-	Phase             string `json:"phase,omitempty"`
+	Cluster string `json:"cluster"`
+	// Phase is the internal phase of the model on the cluster, used to calculate the phase of the model.
+	Phase             string `json:"-"`
 	Reason            string `json:"reason,omitempty"`
 	Message           string `json:"message,omitempty"`
 	Deployment        string `json:"deployment,omitempty"`
@@ -210,6 +213,12 @@ func (m backendModel) toOSAC() (*publicv1.Model, error) {
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(data, result); err != nil {
 		return nil, err
 	}
+	if conditions := modelConditionsFromPhase(m.Status.Phase, m.Status.Reason, m.Status.Message); conditions != nil {
+		if result.GetStatus() == nil {
+			result.SetStatus(&publicv1.ModelStatus{})
+		}
+		result.GetStatus().SetConditions(conditions)
+	}
 	return result, nil
 }
 
@@ -217,13 +226,10 @@ func backendModelSelectedClusters(model backendModel) []string {
 	var clusters []string
 	if model.Status.Placement != nil && len(model.Status.Placement.SelectedClusters) > 0 {
 		clusters = slices.Clone(model.Status.Placement.SelectedClusters)
-	} else if model.Spec.Placement.LabelSelector != nil {
-		if name := model.Spec.Placement.LabelSelector.MatchLabels["name"]; name != "" {
-			clusters = append(clusters, name)
-		}
-		for _, expression := range model.Spec.Placement.LabelSelector.MatchExpressions {
-			if expression.Key == "name" && expression.Operator == backendModelOperatorIn {
-				clusters = append(clusters, expression.Values...)
+	} else {
+		for _, cluster := range model.Spec.Placement.Clusters {
+			if cluster.Name != "" {
+				clusters = append(clusters, cluster.Name)
 			}
 		}
 	}

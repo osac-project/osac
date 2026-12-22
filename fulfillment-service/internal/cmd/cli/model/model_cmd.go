@@ -307,18 +307,17 @@ func renderList(w io.Writer, models []*publicv1.Model) error {
 	}
 	for _, model := range models {
 		var clusters []string
-		placement := model.GetSpec().GetPlacement()
-		if selector := placement.GetLabelSelector(); selector != nil {
-			if name := selector.GetMatchLabels()["name"]; name != "" {
-				clusters = append(clusters, name)
-			}
-			for _, expression := range selector.GetMatchExpressions() {
-				if expression.GetKey() == "name" && expression.GetOperator() == publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN {
-					clusters = append(clusters, expression.GetValues()...)
-				}
+		for _, cluster := range model.GetSpec().GetPlacement().GetClusters() {
+			clusters = append(clusters, cluster.GetName())
+		}
+		state := ""
+		for _, condition := range model.GetStatus().GetConditions() {
+			if condition.GetStatus() == publicv1.ConditionStatus_CONDITION_STATUS_TRUE {
+				state = strings.TrimPrefix(condition.GetType().String(), "MODEL_CONDITION_TYPE_")
+				break
 			}
 		}
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", model.GetId(), model.GetMetadata().GetName(), model.GetStatus().GetPhase().String(), strings.Join(clusters, ","), model.GetSpec().GetModel().GetUri()); err != nil {
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", model.GetId(), model.GetMetadata().GetName(), state, strings.Join(clusters, ","), model.GetSpec().GetModel().GetUri()); err != nil {
 			return err
 		}
 	}

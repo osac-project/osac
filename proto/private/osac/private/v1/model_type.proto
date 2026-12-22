@@ -14,7 +14,6 @@
 // limitations under the License.
 //
 
-
 syntax = "proto3";
 
 package osac.private.v1;
@@ -22,7 +21,10 @@ package osac.private.v1;
 import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/private/v1/condition_status_type.proto";
 import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/placement_cluster_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
@@ -47,8 +49,11 @@ message ModelSpec {
   // Where the model artifact comes from.
   ModelSource model = 1;
 
-  // Fixed number of replicas. Can't be used together with `scaling`.
-  optional int32 replicas = 2;
+  // Fixed number of replicas, from 0 to 99. Can't be used together with `scaling`.
+  optional int32 replicas = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 99
+  }];
 
   // Names of the inference service configuration presets applied to the deployment, in order. Each name must be
   // non-empty and contain no whitespace.
@@ -159,17 +164,23 @@ message ModelEnvVar {
 
 // Autoscaling configuration of a model.
 message ModelScaling {
-  // Minimum number of replicas. When zero or not set the minimum is one.
-  int32 min_replicas = 1;
+  option (buf.validate.message).cel = {
+    id: "model_scaling.min_replicas_not_above_max"
+    message: "min_replicas cannot exceed max_replicas"
+    expression: "this.min_replicas <= this.max_replicas"
+  };
 
-  // Maximum number of replicas. It is required.
-  int32 max_replicas = 2;
+  // Minimum number of replicas. When zero or not set the minimum is one.
+  int32 min_replicas = 1 [(buf.validate.field).int32.gte = 0];
+
+  // Maximum number of replicas. It is required and must be at least one.
+  int32 max_replicas = 2 [(buf.validate.field).int32.gte = 1];
 
   // Enables event driven autoscaling. It must be true.
-  bool keda = 3;
+  bool keda = 3 [(buf.validate.field).bool.const = true];
 
   // Triggers that drive the scaling. At least one is required.
-  repeated ModelKedaTrigger triggers = 4;
+  repeated ModelKedaTrigger triggers = 4 [(buf.validate.field).repeated.min_items = 1];
 }
 
 // Trigger of event driven autoscaling.
@@ -183,54 +194,9 @@ message ModelKedaTrigger {
 
 // Placement of a model.
 message ModelPlacement {
-  // Cluster sets to select clusters from. Not supported yet: it must be empty.
-  repeated string cluster_sets = 1;
-
-  // Selector of the clusters by label. The only supported label is `name`, and its values are the `metadata.name` of
-  // placement clusters returned by the `PlacementClusters.List` method.
-  ModelLabelSelector label_selector = 2;
-
-  // Maximum number of clusters to select. Not supported yet: it must not be set.
-  optional int32 number_of_clusters = 3;
-}
-
-// Selector of clusters by label.
-message ModelLabelSelector {
-  // Labels that the selected clusters must have, with the given values.
-  map<string, string> match_labels = 1;
-
-  // Requirements that the labels of the selected clusters must satisfy.
-  repeated ModelLabelSelectorRequirement match_expressions = 2;
-}
-
-// Requirement on a cluster label.
-message ModelLabelSelectorRequirement {
-  // Name of the label.
-  string key = 1;
-
-  // How the label is compared with the values.
-  ModelLabelSelectorOperator operator = 2 [(buf.validate.field).enum.defined_only = true];
-
-  // Values to compare with. Required by `MODEL_LABEL_SELECTOR_OPERATOR_IN` and `MODEL_LABEL_SELECTOR_OPERATOR_NOT_IN`.
-  repeated string values = 3;
-}
-
-// Operator of a label requirement.
-enum ModelLabelSelectorOperator {
-  // Not specified.
-  MODEL_LABEL_SELECTOR_OPERATOR_UNSPECIFIED = 0;
-
-  // The label has one of the values.
-  MODEL_LABEL_SELECTOR_OPERATOR_IN = 1;
-
-  // The label doesn't have any of the values.
-  MODEL_LABEL_SELECTOR_OPERATOR_NOT_IN = 2;
-
-  // The label exists.
-  MODEL_LABEL_SELECTOR_OPERATOR_EXISTS = 3;
-
-  // The label doesn't exist.
-  MODEL_LABEL_SELECTOR_OPERATOR_DOES_NOT_EXIST = 4;
+  // Clusters to deploy the model to, from the placement clusters returned by the `PlacementClusters.List` method.
+  // Each cluster may appear only once.
+  repeated PlacementClusterReference clusters = 1;
 }
 
 // Rollout configuration of a model.
@@ -250,30 +216,28 @@ enum ModelRolloutStrategy {
 
 // Observed state of a model.
 message ModelStatus {
-  reserved 1, 2, 7, 8;
-  reserved "url", "conditions", "rollout", "observed_generation";
-
-  // Overall phase of the model, including its publication in MaaS. See `ModelPhase` for how it is calculated.
-  ModelPhase phase = 3;
-
-  // Reason of the phase, in CamelCase:
+  // Rollout state of the model, summarized over the clusters of its placement. It doesn't consider MaaS: see the
+  // conditions and `maas` for that.
   //
-  // - `SavedToGit`: the desired state is saved; no cluster has reported the model yet.
-  // - `Ready`, `PartiallyAvailable` or `Failed`: as the phase with the same name.
-  // - `NotReady`: the model is pending on a cluster, or MaaS hasn't published it yet.
-  // - `Unplaced`: the placement doesn't name any cluster.
-  // - `StatusUnavailable`, `HubUnreachable` or `HubUnavailable`: the deployment status can't be read now.
-  string reason = 4;
+  // - `MODEL_STATE_SAVED_TO_GIT` while no cluster has reported the model.
+  // - `MODEL_STATE_READY` when it is ready on all the clusters.
+  // - `MODEL_STATE_PARTIALLY_READY` when it is ready on some clusters but not all.
+  // - Otherwise `MODEL_STATE_FAILED` when it failed on any cluster, `MODEL_STATE_STOPPED` when it is stopped on all
+  //   of them, `MODEL_STATE_STARTING` when it is starting on any of them, `MODEL_STATE_SYNCING` while any of them
+  //   hasn't received the latest desired state, and `MODEL_STATE_SYNCED` when all of them have it but none reports
+  //   the deployment yet.
+  ModelState state = 1 [(buf.validate.field).enum.defined_only = true];
 
-  // Human readable description of the phase, for example the clusters where the model is ready, not ready or failed.
-  string message = 5;
+  // Conditions of the model, including its publication in MaaS. See `ModelConditionType` for how they are
+  // calculated.
+  repeated ModelCondition conditions = 2;
 
   // Clusters selected by the placement.
-  ModelPlacementStatus placement = 6;
+  ModelPlacementStatus placement = 3;
 
   // State of the model on each cluster of its placement, sorted by cluster name. A cluster that hasn't reported the
   // model yet has the reason `NoReport`.
-  repeated ModelClusterStatus clusters = 9;
+  repeated ModelClusterStatus clusters = 4;
 
   // Deployment state of the model, summarized over the clusters of its placement:
   //
@@ -284,7 +248,7 @@ message ModelStatus {
   // - `MODEL_DEPLOYMENT_STATE_UNSPECIFIED` while no cluster has reported it.
   //
   // It doesn't consider MaaS: see `maas`.
-  ModelDeploymentState deployment = 10 [(buf.validate.field).enum.defined_only = true];
+  ModelDeploymentState deployment = 5 [(buf.validate.field).enum.defined_only = true];
 
   // State of the model in MaaS, summarized over the ingress clusters, worst first: `MODEL_MAAS_STATE_FAILED`,
   // `MODEL_MAAS_STATE_AWAITING_SUBSCRIPTION_AND_BACKEND`, `MODEL_MAAS_STATE_CONFIGURING_ROUTING` (also while a cluster
@@ -292,27 +256,15 @@ message ModelStatus {
   // `MODEL_MAAS_STATE_UNAVAILABLE` instead of available or configuring routing when the model isn't running on any
   // cluster of its placement; `maas_message` explains why. `MODEL_MAAS_STATE_UNSPECIFIED` while no cluster has
   // reported.
-  ModelMaasState maas = 11 [(buf.validate.field).enum.defined_only = true];
+  ModelMaasState maas = 6 [(buf.validate.field).enum.defined_only = true];
 
   // State of the model in MaaS on each ingress cluster, sorted by cluster name. A `combined` cluster appears both
   // here and in `clusters`.
-  repeated ModelIngressStatus ingress = 12;
-
-  // Rollout state of the model, summarized over the clusters of its placement. Unlike `phase` it doesn't consider
-  // MaaS:
-  //
-  // - `MODEL_STATE_SAVED_TO_GIT` while no cluster has reported the model.
-  // - `MODEL_STATE_READY` when it is ready on all the clusters.
-  // - `MODEL_STATE_PARTIALLY_READY` when it is ready on some clusters but not all.
-  // - Otherwise `MODEL_STATE_FAILED` when it failed on any cluster, `MODEL_STATE_STOPPED` when it is stopped on all
-  //   of them, `MODEL_STATE_STARTING` when it is starting on any of them, `MODEL_STATE_SYNCING` while any of them
-  //   hasn't received the latest desired state, and `MODEL_STATE_SYNCED` when all of them have it but none reports
-  //   the deployment yet.
-  ModelState state = 13 [(buf.validate.field).enum.defined_only = true];
+  repeated ModelIngressStatus ingress = 7;
 
   // Explanation of why `maas` is `MODEL_MAAS_STATE_UNAVAILABLE`, for example "The model isn't running on any cluster
   // it's placed on. It's starting on site-a.". Empty for other values of `maas`.
-  string maas_message = 14;
+  string maas_message = 8;
 }
 
 // Deployment state of a model.
@@ -437,35 +389,63 @@ message ModelIngressStatus {
   string message = 3;
 }
 
-// Overall phase of a model, including its publication in MaaS.
+// Condition of a model.
+message ModelCondition {
+  // Type of the condition.
+  ModelConditionType type = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  // Status of the condition.
+  ConditionStatus status = 2;
+
+  // Time of the last transition of the condition.
+  google.protobuf.Timestamp last_transition_time = 3;
+
+  // Machine readable reason of the status of the condition, in CamelCase. See `ModelConditionType` for the values.
+  optional string reason = 4;
+
+  // Human readable description of the status, for example the clusters where the model is ready, not ready or
+  // failed.
+  optional string message = 5;
+}
+
+// Type of a model condition. The status always contains the four conditions, and exactly one of them is true. Before
+// any cluster has reported the model, `MODEL_CONDITION_TYPE_PROGRESSING` is true with the reason `SavedToGit`. Once a
+// cluster has, the true condition is, in this order of precedence:
 //
-// While no cluster has reported the model the phase is `MODEL_PHASE_PENDING`, with the reason `SavedToGit`. Once a
-// cluster has, the phase is, in this order of precedence:
-//
-// - `MODEL_PHASE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its placement.
-// - `MODEL_PHASE_PARTIALLY_AVAILABLE`: every ingress cluster publishes the model and it is ready on some clusters of
+// - `MODEL_CONDITION_TYPE_READY`: every ingress cluster publishes the model and it is ready on every cluster of its
+//   placement.
+// - `MODEL_CONDITION_TYPE_DEGRADED`: every ingress cluster publishes the model and it is ready on some clusters of
 //   its placement but not all.
-// - `MODEL_PHASE_FAILED`: the model, or its publication, failed on a cluster.
-// - `MODEL_PHASE_PENDING`: otherwise, including when the model is stopped and while an ingress cluster hasn't
-//   published it yet.
+// - `MODEL_CONDITION_TYPE_FAILED`: the model, or its publication, failed on a cluster.
+// - `MODEL_CONDITION_TYPE_PROGRESSING`: otherwise, including when the model is stopped and while an ingress cluster
+//   hasn't published it yet.
 //
 // A model that only waits for a subscription counts as published: `maas` tells the difference. At least one ingress
-// cluster must publish the model for it to be ready or partially available.
-enum ModelPhase {
-  // Not specified.
-  MODEL_PHASE_UNSPECIFIED = 0;
+// cluster must publish the model for it to be ready or degraded. The reason of the true condition is one of:
+//
+// - `SavedToGit`: the desired state is saved; no cluster has reported the model yet.
+// - `Ready`, `PartiallyAvailable` or `Failed`: the model is ready, degraded or failed.
+// - `NotReady`: the model is pending on a cluster, or MaaS hasn't published it yet.
+// - `Unplaced`: the placement doesn't name any cluster.
+// - `StatusUnavailable`, `HubUnreachable` or `HubUnavailable`: the deployment status can't be read now.
+enum ModelConditionType {
+  // Not specified. This value doesn't appear in `status.conditions`.
+  MODEL_CONDITION_TYPE_UNSPECIFIED = 0;
 
-  // No cluster has reported the model yet, or it isn't ready yet, or it is stopped.
-  MODEL_PHASE_PENDING = 1;
+  // The model isn't ready yet, isn't published yet, or is stopped.
+  MODEL_CONDITION_TYPE_PROGRESSING = 1;
 
-  // The model is ready on all the clusters of its placement.
-  MODEL_PHASE_READY = 2;
+  // The model is ready on all the clusters of its placement and published.
+  MODEL_CONDITION_TYPE_READY = 2;
 
-  // The model failed.
-  MODEL_PHASE_FAILED = 3;
+  // The model, or its publication, failed.
+  MODEL_CONDITION_TYPE_FAILED = 3;
 
-  // The model is ready on some of the clusters of its placement, but not all. Only used in `ModelStatus.phase`.
-  MODEL_PHASE_PARTIALLY_AVAILABLE = 4;
+  // The model is published and ready on some of the clusters of its placement, but not all.
+  MODEL_CONDITION_TYPE_DEGRADED = 4;
 }
 
 // State of a model on one cluster of its placement.
@@ -483,18 +463,14 @@ message ModelClusterStatus {
     pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
   }];
 
-  // Phase of the model on this cluster: `MODEL_PHASE_READY` when everything the cluster reports is ready,
-  // `MODEL_PHASE_FAILED` when something failed, and `MODEL_PHASE_PENDING` otherwise.
-  ModelPhase phase = 2 [(buf.validate.field).enum = {
+  // Rollout state of the model on this cluster.
+  ModelState state = 2 [(buf.validate.field).enum = {
     defined_only: true
-    not_in: [
-      0,
-      4
-    ]
+    not_in: [6]
   }];
 
-  // Reason of the phase, in CamelCase: `Ready`, `Failed`, `NotReady`, `Stopped`, or `NoReport` when the cluster
-  // hasn't reported the model yet.
+  // Reason of the state of the model on this cluster, in CamelCase: `Ready`, `Failed`, `NotReady`, `Stopped`, or
+  // `NoReport` when the cluster hasn't reported the model yet.
   string reason = 3 [(buf.validate.field).string.min_len = 1];
 
   // Human readable description of what the cluster reported.
@@ -513,15 +489,9 @@ message ModelClusterStatus {
   // Message about applying the desired state, while it failed or is being retried.
   string sync_message = 8;
 
-  // Rollout state of the model on this cluster.
-  ModelState state = 9 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: [6]
-  }];
-
   // Link to the model on this cluster, in the OpenShift AI dashboard or the OpenShift console. Empty when the
   // cluster doesn't advertise a console URL.
-  string view_url = 10 [(buf.validate.field) = {
+  string view_url = 9 [(buf.validate.field) = {
     ignore: IGNORE_IF_ZERO_VALUE
     string: {
       uri: true
@@ -530,14 +500,11 @@ message ModelClusterStatus {
   }];
 
   // Kind of page opened by `view_url`.
-  ModelViewTarget view_target = 11 [(buf.validate.field).enum.defined_only = true];
+  ModelViewTarget view_target = 10 [(buf.validate.field).enum.defined_only = true];
 }
 
 // Clusters selected by the placement of a model.
 message ModelPlacementStatus {
-  reserved 3, 4;
-  reserved "conditions", "locations";
-
   // Number of selected clusters.
   int32 number_of_selected_clusters = 1;
 

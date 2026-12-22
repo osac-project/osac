@@ -17,6 +17,7 @@ limitations under the License.
 package servers
 
 import (
+	"buf.build/go/protovalidate"
 	"fmt"
 	"strings"
 
@@ -28,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -35,13 +37,9 @@ func validOSACModelForTest() *publicv1.Model {
 	return publicv1.Model_builder{
 		Id: "granite-3b", Metadata: publicv1.Metadata_builder{Name: "granite-3b"}.Build(),
 		Spec: publicv1.ModelSpec_builder{
-			Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
-			Replicas: proto.Int32(2),
-			Placement: publicv1.ModelPlacement_builder{LabelSelector: publicv1.ModelLabelSelector_builder{
-				MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{publicv1.ModelLabelSelectorRequirement_builder{
-					Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a"},
-				}.Build()},
-			}.Build()}.Build(),
+			Model:     publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
+			Replicas:  proto.Int32(2),
+			Placement: publicv1.ModelPlacement_builder{Clusters: []*publicv1.PlacementClusterReference{publicv1.PlacementClusterReference_builder{Name: "site-a"}.Build()}}.Build(),
 		}.Build(),
 	}.Build()
 }
@@ -76,12 +74,14 @@ var _ = Describe("Models server behavior", func() {
 			Entry("replicas out of bounds",
 				func(m *publicv1.Model) { m.GetSpec().SetReplicas(100) },
 				"spec.replicas must be between 0 and 99"),
-			Entry("unsupported placement label",
+			Entry("empty placement",
+				func(m *publicv1.Model) { m.GetSpec().GetPlacement().SetClusters(nil) },
+				"spec.placement must name at least one cluster"),
+			Entry("placement cluster without id or name",
 				func(m *publicv1.Model) {
-					m.GetSpec().GetPlacement().GetLabelSelector().SetMatchExpressions(nil)
-					m.GetSpec().GetPlacement().GetLabelSelector().SetMatchLabels(map[string]string{"region": "west"})
+					m.GetSpec().GetPlacement().SetClusters([]*publicv1.PlacementClusterReference{{}})
 				},
-				"is not supported"),
+				"spec.placement clusters must have an id or a name"),
 			Entry("unsupported rollout",
 				func(m *publicv1.Model) {
 					m.GetSpec().SetRollout(publicv1.ModelRollout_builder{Strategy: publicv1.ModelRolloutStrategy(2)}.Build())
@@ -177,12 +177,14 @@ var _ = Describe("Models server behavior", func() {
 	It("does not claim Git projection when marking catalog status unavailable", func() {
 		model := validOSACModelForTest()
 		model.SetStatus(publicv1.ModelStatus_builder{
-			State: publicv1.ModelState_MODEL_STATE_READY,
-			Phase: publicv1.ModelPhase_MODEL_PHASE_READY,
+			State:      publicv1.ModelState_MODEL_STATE_READY,
+			Conditions: modelcatalog.ModelConditions(publicv1.ModelConditionType_MODEL_CONDITION_TYPE_READY, "Ready", ""),
 		}.Build())
 		markModelCatalogStatusUnavailable(model)
 		Expect(model.GetStatus().GetState()).To(Equal(publicv1.ModelState_MODEL_STATE_UNSPECIFIED))
-		Expect(model.GetStatus().GetPhase()).To(Equal(publicv1.ModelPhase_MODEL_PHASE_PENDING))
+		progressing := modelcatalog.ModelConditionTrue(model.GetStatus().GetConditions())
+		Expect(progressing.GetType()).To(Equal(publicv1.ModelConditionType_MODEL_CONDITION_TYPE_PROGRESSING))
+		Expect(progressing.GetReason()).To(Equal("StatusUnavailable"))
 		Expect(model.GetStatus().GetClusters()).To(BeEmpty())
 	})
 
@@ -224,4 +226,107 @@ var _ = Describe("Models server behavior", func() {
 		Entry(nil, "-id desc", false, true),
 		Entry(nil, "id desc extra", false, true),
 	)
+
+	Describe("resolvePlacement", func() {
+		var server *ModelsServer
+
+		BeforeEach(func() {
+			server = &ModelsServer{workloadClustersServer: &placementWorkloadClustersServer{
+				items: []*privatev1.WorkloadCluster{
+					placementWorkloadClusterForServer("id-b", "site-b"),
+					placementWorkloadClusterForServer("id-a", "site-a"),
+					placementWorkloadClusterForServer("id-x1", "shared"),
+					placementWorkloadClusterForServer("id-x2", "shared"),
+				},
+			}}
+		})
+
+		reference := func(id, name string) *publicv1.PlacementClusterReference {
+			return publicv1.PlacementClusterReference_builder{Id: id, Name: name}.Build()
+		}
+
+		specWith := func(references ...*publicv1.PlacementClusterReference) *publicv1.ModelSpec {
+			return publicv1.ModelSpec_builder{
+				Placement: publicv1.ModelPlacement_builder{Clusters: references}.Build(),
+			}.Build()
+		}
+
+		pairs := func(spec *publicv1.ModelSpec) []string {
+			var result []string
+			for _, cluster := range spec.GetPlacement().GetClusters() {
+				result = append(result, cluster.GetId()+"/"+cluster.GetName())
+			}
+			return result
+		}
+
+		It("fills the missing id or name and sorts by name", func(ctx SpecContext) {
+			spec := specWith(reference("", "site-b"), reference("id-a", ""))
+			Expect(server.resolvePlacement(ctx, spec, nil)).To(Succeed())
+			Expect(pairs(spec)).To(Equal([]string{"id-a/site-a", "id-b/site-b"}))
+		})
+
+		DescribeTable("rejects invalid references",
+			func(ctx SpecContext, message string, references ...*publicv1.PlacementClusterReference) {
+				err := server.resolvePlacement(ctx, specWith(references...), nil)
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring(message))
+			},
+			Entry("id and name of different clusters", "not currently an eligible", reference("id-a", "site-b")),
+			Entry("unknown name", "not currently an eligible", reference("", "site-z")),
+			Entry("ambiguous name", "specify its id", reference("", "shared")),
+			Entry("duplicate", "appears more than once", reference("id-a", ""), reference("", "site-a")),
+		)
+
+		It("resolves a shared name when the id is given", func(ctx SpecContext) {
+			spec := specWith(reference("id-x2", "shared"))
+			Expect(server.resolvePlacement(ctx, spec, nil)).To(Succeed())
+			Expect(pairs(spec)).To(Equal([]string{"id-x2/shared"}))
+		})
+
+		It("keeps an existing reference that is no longer eligible", func(ctx SpecContext) {
+			spec := specWith(reference("", "retired"), reference("", "site-a"))
+			existing := []*publicv1.PlacementClusterReference{reference("id-r", "retired")}
+			Expect(server.resolvePlacement(ctx, spec, existing)).To(Succeed())
+			Expect(pairs(spec)).To(Equal([]string{"id-r/retired", "id-a/site-a"}))
+		})
+	})
+
+	Describe("schema constraints", func() {
+		scaling := func(minReplicas, maxReplicas int32, triggers int) *publicv1.ModelScaling {
+			value := publicv1.ModelScaling_builder{
+				MinReplicas: minReplicas, MaxReplicas: maxReplicas, Keda: true,
+			}.Build()
+			for range triggers {
+				value.SetTriggers(append(value.GetTriggers(), publicv1.ModelKedaTrigger_builder{Type: "prometheus"}.Build()))
+			}
+			return value
+		}
+
+		DescribeTable("validates the spec",
+			func(mutate func(*publicv1.ModelSpec), valid bool) {
+				model := validOSACModelForTest()
+				mutate(model.GetSpec())
+				err := protovalidate.Validate(model)
+				if valid {
+					Expect(err).ToNot(HaveOccurred())
+				} else {
+					Expect(err).To(HaveOccurred())
+				}
+			},
+			Entry("valid", func(*publicv1.ModelSpec) {}, true),
+			Entry("zero replicas", func(spec *publicv1.ModelSpec) { spec.SetReplicas(0) }, true),
+			Entry("99 replicas", func(spec *publicv1.ModelSpec) { spec.SetReplicas(99) }, true),
+			Entry("100 replicas", func(spec *publicv1.ModelSpec) { spec.SetReplicas(100) }, false),
+			Entry("negative replicas", func(spec *publicv1.ModelSpec) { spec.SetReplicas(-1) }, false),
+			Entry("valid scaling", func(spec *publicv1.ModelSpec) { spec.SetScaling(scaling(0, 3, 1)) }, true),
+			Entry("zero max_replicas", func(spec *publicv1.ModelSpec) { spec.SetScaling(scaling(0, 0, 1)) }, false),
+			Entry("min above max", func(spec *publicv1.ModelSpec) { spec.SetScaling(scaling(4, 3, 1)) }, false),
+			Entry("no triggers", func(spec *publicv1.ModelSpec) { spec.SetScaling(scaling(0, 3, 0)) }, false),
+			Entry("placement reference without id or name", func(spec *publicv1.ModelSpec) {
+				spec.GetPlacement().SetClusters([]*publicv1.PlacementClusterReference{
+					publicv1.PlacementClusterReference_builder{}.Build(),
+				})
+			}, false),
+		)
+	})
 })

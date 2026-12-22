@@ -202,15 +202,9 @@ func finalizerPlatformCases() []finalizerCase {
 						// The public update validates the whole merged model, so it needs a placement on
 						// the cluster that eligibleModelsWorkloadClustersServer reports.
 						Placement: privatev1.ModelPlacement_builder{
-							LabelSelector: privatev1.ModelLabelSelector_builder{
-								MatchExpressions: []*privatev1.ModelLabelSelectorRequirement{
-									privatev1.ModelLabelSelectorRequirement_builder{
-										Key:      "name",
-										Operator: privatev1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN,
-										Values:   []string{"site-a"},
-									}.Build(),
-								},
-							}.Build(),
+							Clusters: []*privatev1.PlacementClusterReference{
+								privatev1.PlacementClusterReference_builder{Id: "site-a", Name: "site-a"}.Build(),
+							},
 						}.Build(),
 					}.Build(),
 				}.Build()

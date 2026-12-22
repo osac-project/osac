@@ -183,7 +183,7 @@ export const SecurityGroupDetailPage = () => {
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                     <DescriptionListDescription>
-                      <SecurityGroupStatusLabel state={sg?.status?.state} />
+                      <SecurityGroupStatusLabel securityGroup={sg} />
                     </DescriptionListDescription>
                   </DescriptionListGroup>
 

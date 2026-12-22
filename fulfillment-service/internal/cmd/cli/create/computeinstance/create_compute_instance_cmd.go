@@ -286,8 +286,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "compute instance catalog item",
 			func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
 				response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
+					Filter: new(filter),
+					Limit:  new(limit),
 				}.Build())
 				if err != nil {
 					return nil, fmt.Errorf("failed to list catalog items: %w", err)
@@ -413,8 +413,8 @@ func (c *runnerContext) findTemplate(ctx context.Context) (*publicv1.ComputeInst
 		c.args.template,
 		func(filter string, limit int32) ([]*publicv1.ComputeInstanceTemplate, int32, error) {
 			response, err := c.templatesClient.List(ctx, publicv1.ComputeInstanceTemplatesListRequest_builder{
-				Filter: proto.String(filter),
-				Limit:  proto.Int32(limit),
+				Filter: new(filter),
+				Limit:  new(limit),
 			}.Build())
 			if err != nil {
 				return nil, 0, err
@@ -792,7 +792,7 @@ func (c *runnerContext) buildSpec(templateID, templateTenant string,
 		spec.RunStrategy = &rs
 	}
 	if c.args.userData != "" {
-		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: proto.String(c.args.userData)}.Build()
+		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: new(c.args.userData)}.Build()
 	}
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
@@ -814,7 +814,7 @@ func (c *runnerContext) buildBootDisk() (*publicv1.ComputeInstanceDisk, error) {
 		return nil, fmt.Errorf("--boot-disk-size must be greater than zero")
 	}
 	if c.args.bootDiskSizeGiB > 0 {
-		builder.SizeGib = proto.Int32(c.args.bootDiskSizeGiB)
+		builder.SizeGib = new(c.args.bootDiskSizeGiB)
 	}
 	if c.args.bootDiskStorageTier != "" {
 		builder.StorageTier = publicv1.StorageTierReference_builder{
@@ -895,7 +895,7 @@ func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID, catalogItemTenan
 		spec.RunStrategy = &rs
 	}
 	if c.args.userData != "" {
-		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: proto.String(c.args.userData)}.Build()
+		spec.UserDataSource = publicv1.UserDataSource_builder{Inline: new(c.args.userData)}.Build()
 	}
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
@@ -930,7 +930,7 @@ func parseAdditionalDisks(diskArgs []string) (*publicv1.ComputeInstanceDiskList,
 		var hasSize bool
 		var storageTier string
 
-		for _, fragment := range strings.Split(arg, ",") {
+		for fragment := range strings.SplitSeq(arg, ",") {
 			fragment = strings.TrimSpace(fragment)
 			if fragment == "" {
 				continue
@@ -954,7 +954,7 @@ func parseAdditionalDisks(diskArgs []string) (*publicv1.ComputeInstanceDiskList,
 				if err != nil {
 					return nil, fmt.Errorf("invalid size value %q: expected an integer number of GiB", value)
 				}
-				disk.SizeGib = proto.Int32(int32(sizeGiB))
+				disk.SizeGib = new(int32(sizeGiB))
 				hasSize = true
 			case "storage-tier":
 				disk.StorageTier = publicv1.StorageTierReference_builder{

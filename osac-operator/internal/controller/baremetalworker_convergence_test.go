@@ -178,6 +178,24 @@ func (c *agentPatchFaultClient) Patch(ctx context.Context, obj client.Object, p 
 	return c.Client.Patch(ctx, obj, p, opts...)
 }
 
+type workerDiskImageRaceClient struct {
+	baremetalworker.FulfillmentClient
+	beforeRead func()
+	readErr    error
+}
+
+func (f *workerDiskImageRaceClient) GetDiskImage(ctx context.Context, id string) (*privatev1.DiskImage, error) {
+	if f.beforeRead != nil {
+		before := f.beforeRead
+		f.beforeRead = nil
+		before()
+	}
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	return f.FulfillmentClient.GetDiskImage(ctx, id)
+}
+
 var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func() {
 	const tenant = "unified-tenant"
 	var co *api.ClusterOrder
@@ -1427,6 +1445,373 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		return getAgent(name)
 	}
 
+	It("cleans a failed worker while another worker waits for its instance type", func() {
+		failed := provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.NodeRequests = append(latest.Spec.NodeRequests, api.NodeRequest{
+			NodeSet: "pending", NumberOfNodes: 1,
+			BareMetal: &api.BareMetalNodeSpec{InstanceType: "missing-type"},
+		})
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step()
+		reserved := getOrder().Status.Workers[1]
+		Expect(reserved.Instance.ID).To(BeEmpty())
+		creates := len(fc.CreateCalls())
+
+		for range 3 {
+			Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+		}
+
+		Expect(fc.GetInstanceTypeCalls()).To(ContainElement("missing-type"))
+		Expect(fc.DeleteCalls()).To(ContainElement(failed.Instance.ID))
+		retrying, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retrying.Instance.ID).To(BeEmpty())
+		Expect(retrying.NextRetryTime).NotTo(BeNil())
+		pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+		Expect(ok).To(BeTrue())
+		Expect(pending).To(Equal(reserved))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+	})
+
+	It("cleans a failed worker when another worker's instance-type lookup is denied", func() {
+		failed := provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.NodeRequests = append(latest.Spec.NodeRequests, api.NodeRequest{
+			NodeSet: "pending", NumberOfNodes: 1,
+			BareMetal: &api.BareMetalNodeSpec{InstanceType: "standard"},
+		})
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step()
+		reserved := getOrder().Status.Workers[1]
+		denied := status.Error(codes.PermissionDenied, "instance-type lookup denied")
+		fc.SetInstanceTypeError(denied)
+		creates := len(fc.CreateCalls())
+
+		_, err := run()
+		Expect(errors.Is(err, denied)).To(BeTrue())
+		Expect(fc.DeleteCalls()).To(ContainElement(failed.Instance.ID))
+		retained, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retained.Instance).To(Equal(failed.Instance))
+
+		_, err = run()
+		Expect(errors.Is(err, denied)).To(BeTrue())
+		retrying, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retrying.Instance.ID).To(BeEmpty())
+		Expect(retrying.NextRetryTime).NotTo(BeNil())
+		pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+		Expect(ok).To(BeTrue())
+		Expect(pending).To(Equal(reserved))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+	})
+
+	It("cleans a failed worker when another worker has no stored fabric interface", func() {
+		// Create the fixture with its immutable attachment and a valid first node set.
+		Expect(k8sClient.Delete(ctx, co)).To(Succeed())
+		co.ObjectMeta = metav1.ObjectMeta{
+			Name: co.Name, Namespace: co.Namespace, Labels: co.Labels, Annotations: co.Annotations,
+		}
+		co.Spec.NetworkAttachment = &api.ClusterNetworkAttachment{SubnetRef: "subnet"}
+		co.Spec.NodeRequests[0].BareMetal.FabricInterface = "data-0"
+		Expect(k8sClient.Create(ctx, co)).To(Succeed())
+		failed := provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.NodeRequests = append(latest.Spec.NodeRequests, api.NodeRequest{
+			NodeSet: "pending", NumberOfNodes: 1,
+			BareMetal: &api.BareMetalNodeSpec{InstanceType: "standard"},
+		})
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step()
+		reserved := getOrder().Status.Workers[1]
+		creates := len(fc.CreateCalls())
+
+		_, err := run()
+		Expect(err).To(MatchError(ContainSubstring("no stored fabric interface")))
+		Expect(fc.DeleteCalls()).To(ContainElement(failed.Instance.ID))
+		retained, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retained.Instance).To(Equal(failed.Instance))
+
+		_, err = run()
+		Expect(err).To(MatchError(ContainSubstring("no stored fabric interface")))
+		retrying, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retrying.Instance.ID).To(BeEmpty())
+		Expect(retrying.NextRetryTime).NotTo(BeNil())
+		pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+		Expect(ok).To(BeTrue())
+		Expect(pending).To(Equal(reserved))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+	})
+
+	It("defers cleanup when the worker plan changes during an image wait", func() {
+		provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.NodeRequests[0].NumberOfNodes = 2
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step()
+		before := getOrder()
+		Expect(before.Status.Workers).To(HaveLen(2))
+		provider = &workerDiskImageRaceClient{
+			FulfillmentClient: fc,
+			beforeRead: func() {
+				latest := getOrder()
+				latest.Spec.NodeRequests[0].NumberOfNodes = 3
+				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			},
+			readErr: status.Error(codes.NotFound, "disk image not found"),
+		}
+		r = buildReconciler(k8sClient)
+		creates := len(fc.CreateCalls())
+
+		result, err := run()
+
+		latest = getOrder()
+		Expect(latest.Spec.NodeRequests[0].NumberOfNodes).To(Equal(3))
+		Expect(fc.DeleteCalls()).To(BeEmpty())
+		Expect(latest.Status.Workers).To(Equal(before.Status.Workers))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
+	})
+
+	It("defers cleanup when the worker plan changes during an image error", func() {
+		provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.NodeRequests[0].NumberOfNodes = 2
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step()
+		before := getOrder()
+		Expect(before.Status.Workers).To(HaveLen(2))
+		provider = &workerDiskImageRaceClient{
+			FulfillmentClient: fc,
+			beforeRead: func() {
+				latest := getOrder()
+				latest.Spec.NodeRequests[0].NumberOfNodes = 3
+				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			},
+			readErr: status.Error(codes.PermissionDenied, "disk image lookup denied"),
+		}
+		r = buildReconciler(k8sClient)
+		creates := len(fc.CreateCalls())
+
+		result, err := run()
+
+		latest = getOrder()
+		Expect(latest.Spec.NodeRequests[0].NumberOfNodes).To(Equal(3))
+		Expect(fc.DeleteCalls()).To(BeEmpty())
+		Expect(latest.Status.Workers).To(Equal(before.Status.Workers))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
+	})
+
+	It("defers cleanup when cluster deletion starts during creation input reads", func() {
+		failed := provision()
+		markFailed()
+		step() // Persist the cleared readiness interval before testing cleanup.
+		latest := getOrder()
+		latest.Spec.SupportsAutomaticCaaSEndpoints = true
+		latest.Spec.NodeRequests[0].NumberOfNodes = 2
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		r.NetworkingProvisioningEnabled = false
+		step()
+		Expect(getOrder().Status.Workers).To(HaveLen(2))
+		provider = &workerDiskImageRaceClient{FulfillmentClient: fc, beforeRead: func() {
+			Expect(k8sClient.Delete(ctx, getOrder())).To(Succeed())
+		}}
+		r = buildReconciler(k8sClient)
+		r.NetworkingProvisioningEnabled = false
+		creates := len(fc.CreateCalls())
+
+		Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+
+		deleting := getOrder()
+		Expect(deleting.DeletionTimestamp.IsZero()).To(BeFalse())
+		Expect(apimeta.IsStatusConditionTrue(deleting.Status.Conditions, string(api.ClusterOrderConditionClusterTeardownReady))).To(BeFalse())
+		Expect(fc.DeleteCalls()).To(BeEmpty())
+		Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+		Expect(fc.DeleteCalls()).To(BeEmpty())
+		retained, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+		Expect(ok).To(BeTrue())
+		Expect(retained.Instance).To(Equal(failed.Instance))
+		Expect(fc.CreateCalls()).To(HaveLen(creates))
+	})
+
+	provisionTwoWorkers := func() (api.WorkerStatus, api.WorkerStatus) {
+		GinkgoHelper()
+		first := provision()
+		latest := getOrder()
+		latest.Spec.NodeRequests[0].NumberOfNodes = 2
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		step() // Save the second worker's reservation.
+		step() // Create its instance.
+		workers := getOrder().Status.Workers
+		Expect(workers).To(HaveLen(2))
+		Expect(workers[0].Name).To(Equal(first.Name))
+		Expect(workers[1].Instance.ID).NotTo(BeEmpty())
+		return workers[0], workers[1]
+	}
+
+	Context("independent worker retirement", func() {
+		var retained, retiring api.WorkerStatus
+		var agent, np *unstructured.Unstructured
+		var creates int
+
+		BeforeEach(func() {
+			retained, retiring = provisionTwoWorkers()
+			latest := getOrder()
+			latest.Spec.NodeRequests[0].NumberOfNodes = 1
+			Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			step()
+			latest = getOrder()
+			Expect(latest.Status.Workers[1].Name).To(Equal(retiring.Name))
+			retiring = latest.Status.Workers[1]
+			Expect(retiring.Phase).To(Equal("Unbinding"))
+			latest.Status.ClusterReference = &api.ClusterOrderClusterReferenceType{Namespace: co.Namespace, HostedClusterName: co.Name}
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+
+			fc.SetHostMAC(retained.Instance.ID, "aa:bb:cc:dd:ee:81")
+			agent = registerUnboundAgent(co.Name+"-retained-agent", "aa:bb:cc:dd:ee:81")
+			Expect(unstructured.SetNestedField(agent.Object, false, "spec", "approved")).To(Succeed())
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			np = &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "hypershift.openshift.io/v1beta1", "kind": "NodePool",
+				"metadata": map[string]interface{}{
+					"name": co.Name + "-workers", "namespace": co.Namespace,
+					"labels": map[string]interface{}{"osac.openshift.io/cluster-order": co.Name, "osac.openshift.io/node-set": "standard"},
+				},
+				"spec": map[string]interface{}{"clusterName": co.Name, "replicas": int64(2)},
+			}}
+			Expect(k8sClient.Create(ctx, np)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, np))).To(Succeed())
+			})
+			creates = len(fc.CreateCalls())
+		})
+
+		AfterEach(func() {
+			worker, ok := workerStatusByName(getOrder().Status.Workers, retained.Name)
+			Expect(ok).To(BeTrue())
+			Expect(worker.Instance).To(Equal(retained.Instance))
+			Expect(getAgent(agent.GetName()).GetUID()).To(Equal(agent.GetUID()))
+			Expect(fc.DeleteCalls()).NotTo(ContainElement(retained.Instance.ID))
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+		})
+
+		It("approves the retained Agent when the retiring BMI is absent", func() {
+			fc.CompleteDeletion(retiring.Instance.ID)
+
+			for range 8 {
+				step()
+			}
+
+			worker, ok := workerStatusByName(getOrder().Status.Workers, retained.Name)
+			Expect(ok).To(BeTrue())
+			Expect(worker.Phase).To(Equal("Binding"))
+			approved := getAgent(agent.GetName())
+			Expect(approved.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", retained.Name))
+			Expect(approved.Object["spec"]).To(HaveKeyWithValue("approved", true))
+			_, retiringPresent := workerStatusByName(getOrder().Status.Workers, retiring.Name)
+			Expect(retiringPresent).To(BeFalse())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(np), np)).To(Succeed())
+			Expect(np.Object["spec"]).To(HaveKeyWithValue("replicas", int64(1)))
+		})
+
+		It("updates capacity and approves the retained Agent while detach is pending", func() {
+			bound := cleanupAgent(retiring, "bound")
+			Expect(unstructured.SetNestedField(bound.Object, map[string]interface{}{"name": co.Name, "namespace": co.Namespace}, "spec", "clusterDeploymentName")).To(Succeed())
+			Expect(k8sClient.Update(ctx, bound)).To(Succeed())
+			latest := getOrder()
+			Expect(latest.Status.Workers[1].Name).To(Equal(retiring.Name))
+			latest.Status.Workers[1].Agent = &api.WorkerAgentReference{Name: bound.GetName(), UID: string(bound.GetUID())}
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+
+			for range 8 {
+				step()
+			}
+
+			approved := getAgent(agent.GetName())
+			Expect(approved.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", retained.Name))
+			Expect(approved.Object["spec"]).To(HaveKeyWithValue("approved", true))
+			pending, ok := workerStatusByName(getOrder().Status.Workers, retiring.Name)
+			Expect(ok).To(BeTrue())
+			Expect(pending.Phase).To(Equal("Unbinding"))
+			Expect(getAgent(bound.GetName()).GetUID()).To(Equal(bound.GetUID()))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(np), np)).To(Succeed())
+			Expect(np.Object["spec"]).To(HaveKeyWithValue("replicas", int64(1)))
+		})
+
+		It("keeps cleanup pending for an unknown Agent while approving the retained Agent", func() {
+			fc.CompleteDeletion(retiring.Instance.ID)
+			unknown := registerUnboundAgent(co.Name+"-unknown-agent", "aa:bb:cc:dd:ee:83")
+
+			for range 8 {
+				step()
+			}
+
+			approved := getAgent(agent.GetName())
+			Expect(approved.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", retained.Name))
+			Expect(approved.Object["spec"]).To(HaveKeyWithValue("approved", true))
+			_, retiringPresent := workerStatusByName(getOrder().Status.Workers, retiring.Name)
+			Expect(retiringPresent).To(BeTrue())
+			Expect(getAgent(unknown.GetName()).GetUID()).To(Equal(unknown.GetUID()))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(np), np)).To(Succeed())
+			Expect(np.Object["spec"]).To(HaveKeyWithValue("replicas", int64(1)))
+		})
+
+		It("approves the retained Agent and finishes cleanup while the NodePool is missing", func() {
+			fc.CompleteDeletion(retiring.Instance.ID)
+			Expect(k8sClient.Delete(ctx, np)).To(Succeed())
+
+			for range 8 {
+				Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+			}
+
+			approved := getAgent(agent.GetName())
+			Expect(approved.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", retained.Name))
+			Expect(approved.Object["spec"]).To(HaveKeyWithValue("approved", true))
+			_, retiringPresent := workerStatusByName(getOrder().Status.Workers, retiring.Name)
+			Expect(retiringPresent).To(BeFalse())
+		})
+
+		It("requests deletion while the retained Agent awaits instance MACs", func() {
+			fc.SetHostMAC(retained.Instance.ID, "")
+			fc.SetHostMAC(retiring.Instance.ID, "aa:bb:cc:dd:ee:82")
+
+			for range 8 {
+				step()
+			}
+
+			worker, ok := workerStatusByName(getOrder().Status.Workers, retained.Name)
+			Expect(ok).To(BeTrue())
+			Expect(worker.Phase).To(Equal("WaitingForAgent"))
+			unapproved := getAgent(agent.GetName())
+			Expect(unapproved.GetLabels()).NotTo(HaveKey("osac.openshift.io/worker-name"))
+			Expect(unapproved.Object["spec"]).To(HaveKeyWithValue("approved", false))
+			pending, ok := workerStatusByName(getOrder().Status.Workers, retiring.Name)
+			Expect(ok).To(BeTrue())
+			Expect(pending.Phase).To(Equal("Deleting"))
+			Expect(fc.DeleteCalls()).To(ContainElement(retiring.Instance.ID))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(np), np)).To(Succeed())
+			Expect(np.Object["spec"]).To(HaveKeyWithValue("replicas", int64(1)))
+		})
+	})
+
 	It("recovers interrupted binding from the Agent without a second patch or Create", func() {
 		old := provision()
 		const mac = "aa:bb:cc:dd:ee:71"
@@ -1756,53 +2141,88 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(fc.CreateCalls()).To(HaveLen(creates))
 	})
 
-	It("converges Agent binding while another worker waits for its retry", func() {
-		first := provision()
-		latest := getOrder()
-		latest.Spec.NodeRequests[0].NumberOfNodes = 2
-		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
-		step() // Reserve the independent second slot.
-		step() // Create it.
-		workers := getOrder().Status.Workers
-		Expect(workers).To(HaveLen(2))
-		second := workers[1]
-		Expect(second.Instance.ID).NotTo(BeEmpty())
-		// The second worker fails and is not due for its retry yet.
-		failing := getOrder()
-		failing.Status.Workers[1].Phase = "Failed"
-		failing.Status.Workers[1].LastFailureReason = "InfrastructureError"
-		failure := metav1.NewTime(time.Now().Add(-time.Hour))
-		future := metav1.NewTime(time.Now().Add(time.Hour))
-		failing.Status.Workers[1].LastFailureTime = &failure
-		failing.Status.Workers[1].NextRetryTime = &future
-		Expect(k8sClient.Status().Update(ctx, failing)).To(Succeed())
-		// A MAC-correlated Agent makes the first worker bindable in this invocation.
-		const mac = "aa:bb:cc:dd:ee:74"
-		fc.SetHostMAC(first.Instance.ID, mac)
-		agent := registerUnboundAgent(co.Name+"-r04-e1b-agent", mac)
-		creates := len(fc.CreateCalls())
+	Context("Agent binding alongside failed-worker cleanup", func() {
+		var first, second api.WorkerStatus
+		var agent *unstructured.Unstructured
+		var creates int
 
-		result, err := run()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.RequeueAfter).To(BeNumerically(">", 0))
-		Expect(fc.DeleteCalls()).To(ContainElement(second.Instance.ID))
-		bound, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
-		Expect(ok).To(BeTrue())
-		Expect(bound.Phase).To(Equal("Binding"))
-		pending, ok := workerStatusByName(getOrder().Status.Workers, second.Name)
-		Expect(ok).To(BeTrue())
-		Expect(pending.Phase).To(Equal("Failed"))
-		Expect(pending.Instance.ID).To(Equal(second.Instance.ID))
-		Expect(fc.CreateCalls()).To(HaveLen(creates))
+		BeforeEach(func() {
+			first, second = provisionTwoWorkers()
+			latest := getOrder()
+			latest.Status.Workers[1].Phase = "Failed"
+			latest.Status.Workers[1].LastFailureReason = "InfrastructureError"
+			failure := metav1.NewTime(time.Now().Add(-time.Hour))
+			future := metav1.NewTime(time.Now().Add(time.Hour))
+			latest.Status.Workers[1].LastFailureTime = &failure
+			latest.Status.Workers[1].NextRetryTime = &future
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			fc.SetHostMAC(first.Instance.ID, "aa:bb:cc:dd:ee:74")
+			fc.SetHostMAC(second.Instance.ID, "aa:bb:cc:dd:ee:75")
+			agent = registerUnboundAgent(co.Name+"-healthy-agent", "aa:bb:cc:dd:ee:74")
+			creates = len(fc.CreateCalls())
+		})
 
-		// The binding completes once the Agent reports installed.
-		installed := getAgent(agent.GetName())
-		Expect(unstructured.SetNestedField(installed.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
-		Expect(k8sClient.Update(ctx, installed)).To(Succeed())
-		step()
-		reached, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
-		Expect(ok).To(BeTrue())
-		Expect(reached.Phase).To(Equal("Ready"))
+		AfterEach(func() {
+			worker, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
+			Expect(ok).To(BeTrue())
+			Expect(worker.Instance).To(Equal(first.Instance))
+			Expect(worker.Phase).To(Equal("Ready"))
+			Expect(fc.DeleteCalls()).NotTo(ContainElement(first.Instance.ID))
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+		})
+
+		It("binds and installs the healthy worker before deleting the failed instance", func() {
+			Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+			bound, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
+			Expect(ok).To(BeTrue())
+			Expect(bound.Phase).To(Equal("Binding"))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			pending, ok := workerStatusByName(getOrder().Status.Workers, second.Name)
+			Expect(ok).To(BeTrue())
+			Expect(pending.Phase).To(Equal("Failed"))
+			Expect(pending.Instance.ID).To(Equal(second.Instance.ID))
+
+			installed := getAgent(agent.GetName())
+			Expect(unstructured.SetNestedField(installed.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
+			Expect(k8sClient.Update(ctx, installed)).To(Succeed())
+			step()
+			ready, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
+			Expect(ok).To(BeTrue())
+			Expect(ready.Phase).To(Equal("Ready"))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+
+			step()
+			Expect(fc.DeleteCalls()).To(ContainElement(second.Instance.ID))
+		})
+
+		It("binds and installs the healthy worker when the failed instance is absent", func() {
+			fc.CompleteDeletion(second.Instance.ID)
+
+			Expect(step().RequeueAfter).To(BeNumerically(">", 0))
+			bound, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
+			Expect(ok).To(BeTrue())
+			Expect(bound.Phase).To(Equal("Binding"))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			pending, ok := workerStatusByName(getOrder().Status.Workers, second.Name)
+			Expect(ok).To(BeTrue())
+			Expect(pending.Instance.ID).To(Equal(second.Instance.ID))
+
+			installed := getAgent(agent.GetName())
+			Expect(unstructured.SetNestedField(installed.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
+			Expect(k8sClient.Update(ctx, installed)).To(Succeed())
+			step()
+			ready, ok := workerStatusByName(getOrder().Status.Workers, first.Name)
+			Expect(ok).To(BeTrue())
+			Expect(ready.Phase).To(Equal("Ready"))
+			Expect(getOrder().Status.Workers[1].Instance.ID).To(Equal(second.Instance.ID))
+
+			step()
+			retrying, ok := workerStatusByName(getOrder().Status.Workers, second.Name)
+			Expect(ok).To(BeTrue())
+			Expect(retrying.Instance.ID).To(BeEmpty())
+			Expect(retrying.NextRetryTime).NotTo(BeNil())
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+		})
 	})
 
 	It("rechecks pending states without Agent or NodePool watch events", func() {

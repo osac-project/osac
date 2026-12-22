@@ -27,7 +27,7 @@ import (
 func TableRows(output string) [][]string {
 	separator := regexp.MustCompile(`\s{2,}|\t`)
 	var rows [][]string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

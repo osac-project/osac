@@ -260,8 +260,7 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 			}
 		}
 	} else if reconcileErr != nil {
-		var secretErr *controllers.SSHKeyResolutionError
-		if errors.As(reconcileErr, &secretErr) {
+		if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](reconcileErr); ok {
 			if secretErr.Permanent() {
 				t.setReconciliationFailedWithReason(secretErr.Err, secretErr.Reason)
 			} else {
@@ -366,13 +365,11 @@ func (t *task) update(ctx context.Context) error {
 			objectLabels[labels.InstanceTypeName] = instanceTypeName.GetName()
 		}
 		object = &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels:       objectLabels,
-				Annotations: map[string]string{
-					annotations.Tenant: t.computeInstance.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels:       objectLabels,
+			Annotations: map[string]string{
+				annotations.Tenant: t.computeInstance.GetMetadata().GetTenant(),
 			},
 			Spec: spec,
 		}

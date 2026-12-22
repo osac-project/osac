@@ -87,6 +87,7 @@ func TestKinds(t *testing.T) {
 					},
 				}},
 				{Path: "spec.instance_type", Through: "InstanceType", LargerOf: "status.instance_type"},
+				{Path: "status.cluster", CreatedFor: &CreatedFor{Parent: "Cluster"}},
 			},
 		},
 		{

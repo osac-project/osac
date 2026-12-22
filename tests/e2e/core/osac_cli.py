@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from typing import Any
 
+from tests.e2e.core.conformance import child_cleaner, finish, grpc_status, track_create
+from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.runner import run, run_unchecked
 
 
@@ -27,6 +29,7 @@ class OsacCLI:
         self._address: str = address
         self._token_script: str = token_script
         self._private: bool = private
+        self._created_secrets: dict[str, str] = {}
         self.default_instance_type: str | None = default_instance_type
         self.default_disk_image: str | None = default_disk_image
         self.default_storage_tier: str | None = default_storage_tier
@@ -185,7 +188,9 @@ class OsacCLI:
         if external_ip_attachment:
             args.append("--external-ip-attachment")
 
-        return self._parse_uuid(self._run(*args))
+        return track_create(
+            "ComputeInstance", name or "ComputeInstance", lambda: self._parse_uuid(self._run(*args)), str
+        )
 
     def delete_compute_instance(self, *, uuid: str) -> None:
         self._run("delete", "computeinstance", uuid)
@@ -290,7 +295,18 @@ class OsacCLI:
             args.extend(["--type", secret_type])
         for key, path in from_files.items():
             args.extend(["--from-file", f"{key}={path}"])
-        self._run(*args)
+        if child_cleaner() is None:
+            self._run(*args)
+            return
+
+        def create() -> str:
+            response = self._run(*args)
+            match = re.search(r"\(ID: ([^\s)]+)\)", response)
+            if match is None:
+                raise RuntimeError("could not determine the created Secret ID")
+            return match[1]
+
+        self._created_secrets[name] = track_create("Secret", name, create, str)
 
     def create_workloadcluster(
         self,
@@ -319,8 +335,23 @@ class OsacCLI:
             args.extend(["--managed-cluster-label", label])
         self._run(*args)
 
-    def delete_secret(self, *, name: str) -> None:
-        self._run("delete", "secret", name)
+    def delete_secret(self, *, name: str, grpc: GRPCClient | None = None) -> None:
+        if child_cleaner() is None:
+            self._run("delete", "secret", name)
+            return
+        identity = self._created_secrets.get(name)
+        if identity is not None:
+            if grpc is None:
+                raise ValueError("conformance Secret cleanup requires the owning tenant's gRPC client")
+            # The generic CLI resolves both IDs and names. Delete this ID
+            # directly and use the public RPC, which redacts the response.
+            try:
+                grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": identity})
+            except subprocess.CalledProcessError as exc:
+                if not grpc_status(exc, "NotFound"):
+                    raise
+            finish("Secret", identity)
+            self._created_secrets.pop(name, None)
 
     def get(self, resource: str, *, output: str | None = None) -> str:
         args: list[str] = ["get", resource]
@@ -408,13 +439,21 @@ class OsacCLI:
             args.extend(["--external-ip-attachment"])
         for na in network_attachments or []:
             args.extend(["--network-attachment", na])
-        result = subprocess.run(
-            [self.binary, "--config", self._config_dir, *args], capture_output=True, text=True, timeout=300, check=True
-        )
-        warnings = [
-            line.removeprefix("Warning: ") for line in result.stderr.splitlines() if line.startswith("Warning: ")
-        ]
-        return self._parse_uuid(result.stdout.strip()), warnings
+
+        def create() -> tuple[str, list[str]]:
+            result = subprocess.run(
+                [self.binary, "--config", self._config_dir, *args],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=True,
+            )
+            warnings = [
+                line.removeprefix("Warning: ") for line in result.stderr.splitlines() if line.startswith("Warning: ")
+            ]
+            return self._parse_uuid(result.stdout.strip()), warnings
+
+        return track_create("BareMetalInstance", name, create, lambda result: result[0])
 
     def describe_baremetal_instance(self, *, name: str) -> str:
         return self._run("describe", "baremetalinstance", name)

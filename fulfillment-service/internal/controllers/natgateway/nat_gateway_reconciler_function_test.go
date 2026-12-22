@@ -62,12 +62,10 @@ func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNet
 // newNATGatewayCR creates a typed NATGateway CR for use with the fake client.
 func newNATGatewayCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.NATGateway {
 	obj := &osacv1alpha1.NATGateway{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.NATGatewayUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.NATGatewayUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {

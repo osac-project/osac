@@ -525,11 +525,13 @@ var _ = Describe("ClusterOrder management publication", func() {
 		}
 	})
 
-	It("uses the HostedControlPlane Konnectivity signer CA", func() {
-		secretName, caKey, ok := managementRouteServingCA(hypershiftv1beta1.Konnectivity)
+	It("uses the HostedControlPlane Konnectivity signer CAs in preference order", func() {
+		candidates, ok := managementRouteServingCAs(hypershiftv1beta1.Konnectivity)
 		Expect(ok).To(BeTrue())
-		Expect(secretName).To(Equal("konnectivity-cluster-serving-signer"))
-		Expect(caKey).To(Equal("ca.crt"))
+		Expect(candidates).To(Equal([]managementServingCA{
+			{secretName: hcpKonnectivityServingCAName, caKey: "ca.crt"},
+			{secretName: hcpKonnectivityLegacyServingCAName, caKey: "ca.crt"},
+		}))
 	})
 
 	It("waits for the HostedControlPlane serving CA before probing a passthrough Route", func() {
@@ -550,6 +552,138 @@ var _ = Describe("ClusterOrder management publication", func() {
 		Expect(check.ready).To(BeFalse())
 		Expect(check.reason).To(Equal(managementPublicationPending))
 		Expect(check.message).To(ContainSubstring(hcpKonnectivityServingCAName))
+		Expect(check.message).To(ContainSubstring(hcpKonnectivityLegacyServingCAName))
+	})
+
+	It("falls back to the legacy Konnectivity signer CA on older HyperShift", func() {
+		const (
+			clusterNamespace = "caas-management-test"
+			clusterName      = "cluster-a"
+		)
+		hcpNamespace := clusterNamespace + "-" + clusterName
+		legacyCA, legacyCAPEM := managementTestCA("legacy-konnectivity-signer")
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		reconciler := &ClusterOrderReconciler{
+			Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityLegacyServingCAName, Namespace: hcpNamespace},
+				Data:       map[string][]byte{"ca.crt": legacyCAPEM},
+			}).Build(),
+		}
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: clusterName, Namespace: clusterNamespace,
+		}}
+
+		roots, check, err := reconciler.managementRouteRootCAs(context.Background(), hc,
+			managementRouteEndpoint{service: hypershiftv1beta1.Konnectivity,
+				termination: routev1.TLSTerminationPassthrough})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(check.ready).To(BeTrue())
+		Expect(managementRootPoolIncludes(roots, legacyCA)).To(BeTrue())
+	})
+
+	It("prefers the dedicated Konnectivity signer CA when both Secrets exist", func() {
+		const (
+			clusterNamespace = "caas-management-test"
+			clusterName      = "cluster-a"
+		)
+		hcpNamespace := clusterNamespace + "-" + clusterName
+		dedicatedCA, dedicatedCAPEM := managementTestCA("dedicated-konnectivity-signer")
+		legacyCA, legacyCAPEM := managementTestCA("legacy-konnectivity-signer")
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		reconciler := &ClusterOrderReconciler{
+			Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityServingCAName, Namespace: hcpNamespace},
+					Data:       map[string][]byte{"ca.crt": dedicatedCAPEM},
+				},
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityLegacyServingCAName, Namespace: hcpNamespace},
+					Data:       map[string][]byte{"ca.crt": legacyCAPEM},
+				},
+			).Build(),
+		}
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: clusterName, Namespace: clusterNamespace,
+		}}
+
+		roots, check, err := reconciler.managementRouteRootCAs(context.Background(), hc,
+			managementRouteEndpoint{service: hypershiftv1beta1.Konnectivity,
+				termination: routev1.TLSTerminationPassthrough})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(check.ready).To(BeTrue())
+		Expect(managementRootPoolIncludes(roots, dedicatedCA)).To(BeTrue())
+		Expect(managementRootPoolIncludes(roots, legacyCA)).To(BeFalse())
+	})
+
+	DescribeTable("does not fall back when the dedicated Konnectivity signer Secret is unusable",
+		func(data map[string][]byte) {
+			const (
+				clusterNamespace = "caas-management-test"
+				clusterName      = "cluster-a"
+			)
+			hcpNamespace := clusterNamespace + "-" + clusterName
+			_, legacyCAPEM := managementTestCA("legacy-konnectivity-signer")
+			scheme := runtime.NewScheme()
+			Expect(corev1.AddToScheme(scheme)).To(Succeed())
+			reconciler := &ClusterOrderReconciler{
+				Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+					&corev1.Secret{
+						ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityServingCAName, Namespace: hcpNamespace},
+						Data:       data,
+					},
+					&corev1.Secret{
+						ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityLegacyServingCAName, Namespace: hcpNamespace},
+						Data:       map[string][]byte{"ca.crt": legacyCAPEM},
+					},
+				).Build(),
+			}
+			hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+				Name: clusterName, Namespace: clusterNamespace,
+			}}
+
+			roots, check, err := reconciler.managementRouteRootCAs(context.Background(), hc,
+				managementRouteEndpoint{service: hypershiftv1beta1.Konnectivity,
+					termination: routev1.TLSTerminationPassthrough})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(roots).To(BeNil())
+			Expect(check.ready).To(BeFalse())
+			Expect(check.reason).To(Equal(managementPublicationFailed))
+			Expect(check.message).To(ContainSubstring(hcpKonnectivityServingCAName))
+		},
+		Entry("missing ca.crt", map[string][]byte{}),
+		Entry("invalid PEM", map[string][]byte{"ca.crt": []byte("not PEM")}),
+	)
+
+	It("does not use the legacy Konnectivity Secret for other passthrough services", func() {
+		const (
+			clusterNamespace = "caas-management-test"
+			clusterName      = "cluster-a"
+		)
+		hcpNamespace := clusterNamespace + "-" + clusterName
+		_, legacyCAPEM := managementTestCA("legacy-konnectivity-signer")
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		reconciler := &ClusterOrderReconciler{
+			Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: hcpKonnectivityLegacyServingCAName, Namespace: hcpNamespace},
+				Data:       map[string][]byte{"ca.crt": legacyCAPEM},
+			}).Build(),
+		}
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: clusterName, Namespace: clusterNamespace,
+		}}
+
+		roots, check, err := reconciler.managementRouteRootCAs(context.Background(), hc,
+			managementRouteEndpoint{service: hypershiftv1beta1.OAuthServer,
+				termination: routev1.TLSTerminationPassthrough})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(roots).To(BeNil())
+		Expect(check.ready).To(BeFalse())
+		Expect(check.reason).To(Equal(managementPublicationPending))
+		Expect(check.message).To(ContainSubstring(hcpRootCASecretName))
+		Expect(check.message).NotTo(ContainSubstring(hcpKonnectivityLegacyServingCAName))
 	})
 
 	It("matches management Routes with generated and partially configured hostnames", func() {

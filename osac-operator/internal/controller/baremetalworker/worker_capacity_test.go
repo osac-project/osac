@@ -43,7 +43,7 @@ func TestRetryBecomingDueDuringReadinessRefresh(t *testing.T) {
 		worker := newWorkerStatus("standard", "standard", "retry", "", workerPhaseFailed)
 		due := metav1.NewTime(time.Now().Add(time.Second))
 		worker.NextRetryTime = &due
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "test"}}
+		co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "test"}
 		co.Spec.NodeRequests = []v1alpha1.NodeRequest{nodeRequest("standard", 1)}
 		co.Status.Workers = []v1alpha1.WorkerStatus{worker}
 		scheme := runtime.NewScheme()

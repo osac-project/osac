@@ -270,8 +270,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "cluster catalog item",
 			func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
 				response, err := c.catalogItemsClient.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
+					Filter: new(filter),
+					Limit:  new(limit),
 				}.Build())
 				if err != nil {
 					return nil, fmt.Errorf("failed to list catalog items: %w", err)
@@ -290,7 +290,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if cmd.Flags().Changed("external-ip-attachment") {
-			specBuilder.AutoExternalIpAttachment = proto.Bool(c.args.externalIPAttachment)
+			specBuilder.AutoExternalIpAttachment = new(c.args.externalIPAttachment)
 		}
 		if err := c.applyNetworkingFlags(&specBuilder); err != nil {
 			return err
@@ -334,7 +334,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if cmd.Flags().Changed("external-ip-attachment") {
-		specBuilder.AutoExternalIpAttachment = proto.Bool(c.args.externalIPAttachment)
+		specBuilder.AutoExternalIpAttachment = new(c.args.externalIPAttachment)
 	}
 	if err := c.applyNetworkingFlags(&specBuilder); err != nil {
 		return err
@@ -423,8 +423,8 @@ func (c *runnerContext) findTemplate(ctx context.Context) (*publicv1.ClusterTemp
 		c.args.template,
 		func(filter string, limit int32) ([]*publicv1.ClusterTemplate, int32, error) {
 			response, err := c.templatesClient.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
-				Filter: proto.String(filter),
-				Limit:  proto.Int32(limit),
+				Filter: new(filter),
+				Limit:  new(limit),
 			}.Build())
 			if err != nil {
 				return nil, 0, err
@@ -877,7 +877,7 @@ func parseClusterSubnetRef(s string) (string, error) {
 	}
 	// Reject unrecognised key=value fragments so users get a clear error
 	// instead of silently treating "foo=bar" as a subnet name.
-	for _, fragment := range strings.Split(s, ",") {
+	for fragment := range strings.SplitSeq(s, ",") {
 		if strings.Contains(fragment, "=") {
 			return "", fmt.Errorf("--network-attachment: unknown key in %q (expected subnet=<name>)", strings.TrimSpace(fragment))
 		}
@@ -893,7 +893,7 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 	}
 
 	values := make(map[string]string)
-	for _, pair := range strings.Split(s, ",") {
+	for pair := range strings.SplitSeq(s, ",") {
 		key, value, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		key = strings.ToLower(strings.TrimSpace(key))
 		value = strings.TrimSpace(value)
@@ -919,7 +919,7 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 		if err != nil {
 			return "", nil, fmt.Errorf("node set size must be a 32-bit integer in %q", s)
 		}
-		builder.Size = proto.Int32(int32(size))
+		builder.Size = new(int32(size))
 	}
 
 	if bmitName := values["baremetal-instance-type"]; bmitName != "" {

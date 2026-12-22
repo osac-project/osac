@@ -266,8 +266,6 @@ func (r *DeleteResponse[O]) GetObject() O {
 // Delete creates and returns a new delete request.
 func (d *GenericDAO[O]) Delete() *DeleteRequest[O] {
 	return &DeleteRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

@@ -45,14 +45,14 @@ var _ = DescribeMigration("Convert version_name to version reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		spec := parsed["spec"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
 		_, hasVersionName := spec["version_name"]
 		Expect(hasVersionName).To(BeFalse(), "version_name should be removed")
 
-		version := spec["version"].(map[string]interface{})
+		version := spec["version"].(map[string]any)
 		Expect(version["name"]).To(Equal("4-17-0"))
 	})
 
@@ -73,14 +73,14 @@ var _ = DescribeMigration("Convert version_name to version reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		specDefaults := parsed["spec_defaults"].(map[string]interface{})
+		specDefaults := parsed["spec_defaults"].(map[string]any)
 		_, hasVersionName := specDefaults["version_name"]
 		Expect(hasVersionName).To(BeFalse(), "version_name should be removed")
 
-		version := specDefaults["version"].(map[string]interface{})
+		version := specDefaults["version"].(map[string]any)
 		Expect(version["name"]).To(Equal("4-16-0"))
 	})
 
@@ -101,18 +101,18 @@ var _ = DescribeMigration("Convert version_name to version reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		fieldDefs := parsed["field_definitions"].([]interface{})
+		fieldDefs := parsed["field_definitions"].([]any)
 		Expect(fieldDefs).To(HaveLen(2))
 
-		versionFd := fieldDefs[0].(map[string]interface{})
+		versionFd := fieldDefs[0].(map[string]any)
 		Expect(versionFd["path"]).To(Equal("version"))
-		versionDefault := versionFd["default"].(map[string]interface{})
+		versionDefault := versionFd["default"].(map[string]any)
 		Expect(versionDefault["name"]).To(Equal("4-17-0"))
 
-		pullSecretFd := fieldDefs[1].(map[string]interface{})
+		pullSecretFd := fieldDefs[1].(map[string]any)
 		Expect(pullSecretFd["path"]).To(Equal("pull_secret"))
 		Expect(pullSecretFd["default"]).To(Equal("secret"))
 	})
@@ -140,10 +140,10 @@ var _ = DescribeMigration("Convert version_name to version reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		spec := parsed["spec"].(map[string]interface{})
+		spec := parsed["spec"].(map[string]any)
 		_, hasVersion := spec["version"]
 		Expect(hasVersion).To(BeFalse())
 		Expect(spec["pull_secret"]).To(Equal("my-secret"))
@@ -166,12 +166,12 @@ var _ = DescribeMigration("Convert version_name to version reference", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		fieldDefs := parsed["field_definitions"].([]interface{})
+		fieldDefs := parsed["field_definitions"].([]any)
 		Expect(fieldDefs).To(HaveLen(1))
-		fd := fieldDefs[0].(map[string]interface{})
+		fd := fieldDefs[0].(map[string]any)
 		Expect(fd["path"]).To(Equal("pull_secret"))
 	})
 })

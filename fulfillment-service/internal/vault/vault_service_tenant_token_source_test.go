@@ -403,7 +403,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 			var wg sync.WaitGroup
 			errs := make([]error, 10)
 			tokens := make([]string, 10)
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
@@ -412,7 +412,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 			}
 			wg.Wait()
 
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				Expect(errs[i]).ToNot(HaveOccurred())
 				Expect(tokens[i]).To(Equal("concurrent-token"))
 			}

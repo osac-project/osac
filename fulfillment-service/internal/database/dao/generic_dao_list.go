@@ -250,9 +250,7 @@ func (r *ListResponse[O]) GetItems() []O {
 // List creates and returns a new list request.
 func (d *GenericDAO[O]) List() *ListRequest[O] {
 	return &ListRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }
 

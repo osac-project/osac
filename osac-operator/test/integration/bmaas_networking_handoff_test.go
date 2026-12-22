@@ -605,7 +605,7 @@ func patchBMAASInstance(id, patch string) {
 
 func backdateBMAASCondition(id, conditionType string, age time.Duration) {
 	GinkgoHelper()
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		bmi := getBMAASObject("BareMetalInstance", id)
 		resourceVersion, found, err := unstructured.NestedString(bmi.Object, "metadata", "resourceVersion")
 		Expect(err).NotTo(HaveOccurred())

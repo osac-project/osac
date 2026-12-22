@@ -510,7 +510,7 @@ func findDiskRegistrationVolume(
 		strconv.Quote(metadata.GetProject()))
 	response, err := client.List(ctx, privatev1.VolumesListRequest_builder{
 		Limit:  proto.Int32(1),
-		Filter: proto.String(filter),
+		Filter: new(filter),
 	}.Build())
 	if err != nil {
 		return nil, false, err

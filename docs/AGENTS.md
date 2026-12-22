@@ -2,9 +2,9 @@
 
 Never edit this file except for minor corrections. Do not append new content.
 
-Architecture, feature and developer guides live alongside executable dashboard
-code in `pr-dashboard/`. Read [README.md](README.md) for navigation; API contract
-sources live in [`../proto/`](../proto/), implementations in the owning component.
+Architecture, feature and developer guides live under `docs/`. Read
+[README.md](README.md) for navigation; API contract sources live in
+[`../proto/`](../proto/), implementations in the owning component.
 
 <a id="editing-documentation"></a>
 
@@ -80,23 +80,6 @@ Do not disable host security controls to troubleshoot generation.
 
 - Review facts, relative links, heading anchors and code examples against their
   actual consumers. Distinguish documented commands from checks executed.
-- Markdown-only changes do not require live deployments, diagram regeneration
-  or unrelated dashboard tests.
-
-### Dashboard and publication inputs
-
-Dashboard/publication changes follow
-[pr-dashboard-verify.yml](../.github/workflows/pr-dashboard-verify.yml).
-Its repository-root checks include:
-
-```bash
-python3 -m unittest discover -s tools/pr-notify -p 'test_*.py'
-python3 tools/test_generate_site_index.py
-node tools/test_pr_dashboard.js
-```
-
-For presentation or publication-input changes, use the same workflow's render,
-site-index and example-config/manifest validation steps. These use Python and
-Node; presentation rendering also requires `npm ci --prefix presentations`
-from the repository root. Do not treat an isolated generator invocation as
-the publication build without checking its workflow inputs.
+- Markdown-only changes do not require live deployments or diagram
+  regeneration. PR dashboards and presentations live in
+  `osac-project/osac-dashboards`.

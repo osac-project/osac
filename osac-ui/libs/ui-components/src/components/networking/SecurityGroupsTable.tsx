@@ -73,7 +73,7 @@ export const SecurityGroupsTable = ({
                 />
               </Td>
               <Td dataLabel={columnLabels.status}>
-                <SecurityGroupStatusLabel state={securityGroup.status?.state} />
+                <SecurityGroupStatusLabel securityGroup={securityGroup} />
               </Td>
               <Td dataLabel={columnLabels.project}>
                 {securityGroup.metadata?.project || t('Default')}

@@ -37,7 +37,6 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -125,8 +124,8 @@ var _ = Describe("discovery ignition TLS", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "true")).To(Succeed())
 		bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": string(bundle)},
 		}).Build()
 
 		fetcher, err := newDiscoveryIgnitionFetcher(reader)
@@ -144,8 +143,8 @@ var _ = Describe("discovery ignition TLS", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "false")).To(Succeed())
 		bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": string(bundle)},
 		}).Build()
 
 		roots, err := newManagementTrustRootCAs(reader)
@@ -173,8 +172,8 @@ var _ = Describe("discovery ignition TLS", func() {
 	It("fails closed when the ingress CA bundle has no valid certificate", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "true")).To(Succeed())
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": "invalid"},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": "invalid"},
 		}).Build()
 		_, err := newDiscoveryIgnitionFetcher(reader)
 		Expect(err).To(HaveOccurred())
@@ -299,7 +298,6 @@ var _ = Describe("cluster upgrade timeouts", func() {
 var _ = Describe("tenant CSI fulfillment configuration", func() {
 	BeforeEach(func() {
 		for _, variable := range []string{envFulfillmentEndpoint, envFulfillmentIssuerURL} {
-			variable := variable
 			originalValue, wasSet := os.LookupEnv(variable)
 			DeferCleanup(func() {
 				if wasSet {

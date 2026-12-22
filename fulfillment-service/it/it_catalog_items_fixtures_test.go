@@ -437,7 +437,7 @@ func createCatalogItemAddOnOperatorFixture(ctx context.Context, name string) *pr
 		Object: privatev1.AddOnOperator_builder{
 			Metadata:  resourceFixtureMetadata("shared", ""),
 			Title:     name,
-			Published: proto.Bool(true),
+			Published: new(true),
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())

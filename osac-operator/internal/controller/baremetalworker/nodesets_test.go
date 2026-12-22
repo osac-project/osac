@@ -97,12 +97,11 @@ func nodeSetHarness(name string, requests ...v1alpha1.NodeRequest) (*Reconciler,
 	GinkgoHelper()
 	scheme := runtime.NewScheme()
 	Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+	co := &v1alpha1.ClusterOrder{
 		Name:      name,
 		UID:       types.UID(uuid.NewString()),
 		Namespace: "test",
-		Labels:    map[string]string{clusterOrderIDLabel: name + "-cluster"},
-	}, Spec: v1alpha1.ClusterOrderSpec{NodeRequests: requests}}
+		Labels:    map[string]string{clusterOrderIDLabel: name + "-cluster"}, Spec: v1alpha1.ClusterOrderSpec{NodeRequests: requests}}
 	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(co).WithObjects(co).Build()
 	fc := &nodeSetClient{kube: kube, order: client.ObjectKeyFromObject(co)}
 	r := &Reconciler{Client: kube, apiReader: kube, scheme: scheme, fulfillment: fc, recorder: events.NewFakeRecorder(100)}
@@ -123,27 +122,32 @@ func authoritativeTestCluster(ctx context.Context, r *Reconciler, co *v1alpha1.C
 
 // capacityObservation lists the provider's current BMIs into the invocation-local
 // observation that production lifecycle/creation stages receive explicitly.
-func capacityObservation(fc FulfillmentClient) *workerObservation {
+func capacityObservation(r *Reconciler) *workerObservation {
 	GinkgoHelper()
-	bmis, err := fc.ListBareMetalInstances(context.Background(), "")
+	bmis, err := r.fulfillment.ListBareMetalInstances(context.Background(), "")
 	Expect(err).NotTo(HaveOccurred())
-	return indexWorkerBMIs(bmis)
+	return indexWorkerBMIs(r, bmis)
 }
 
-// runWorkerCapacityStage runs the production lifecycle stage and then the
-// reservation/create stage with unit-test inputs (no resolved image or
-// ignition). Prerequisite resolution and its deferral are covered by the public
-// Reconcile specs; unit fixtures keep asserting durable checkpoints.
+// runWorkerCapacityStage runs retirement, creation and terminal cleanup with
+// unit-test inputs. Controller tests cover prerequisite reads and Agent binding.
 func runWorkerCapacityStage(r *Reconciler, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	GinkgoHelper()
-	observed := capacityObservation(r.fulfillment)
+	observed := capacityObservation(r)
 	res, err := r.reconcileWorkerLifecycle(context.Background(), co, "tenant")
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
-	_, res, err = r.reconcileDueWorkerCapacity(context.Background(), co,
+	stop, res, err := r.reconcileDueWorkerCapacity(context.Background(), co,
 		authoritativeTestCluster(context.Background(), r, co), workerCreationInputs{}, observed)
-	return res, err
+	if err != nil || stop {
+		return res, err
+	}
+	cleanupRes, err := r.finishWorkerConvergence(context.Background(), co)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return mergeWorkerWaits(res, cleanupRes), nil
 }
 
 func reconcileNodeSetTest(r *Reconciler, co *v1alpha1.ClusterOrder) {

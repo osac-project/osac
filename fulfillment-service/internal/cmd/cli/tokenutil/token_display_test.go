@@ -161,7 +161,7 @@ var _ = Describe("DisplayTokenClaims", func() {
 		claims := jwt.MapClaims{
 			"username": "testuser",
 			"sub":      "1234567890",
-			"roles":    []interface{}{"admin", "user"},
+			"roles":    []any{"admin", "user"},
 		}
 
 		DisplayTokenClaims(ctx, console, claims, true, true)
@@ -191,7 +191,7 @@ var _ = Describe("DisplayTokenClaims", func() {
 			"exp":      float64(1609545600),
 			"username": "testuser",
 			"sub":      "1234567890",
-			"roles":    []interface{}{"admin"},
+			"roles":    []any{"admin"},
 		}
 
 		DisplayTokenClaims(ctx, console, claims, true, true)

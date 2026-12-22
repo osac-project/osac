@@ -22,7 +22,6 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 )
 
 var _ = DescribeMigration("Reject metering change times without a later time", func() {
@@ -112,7 +111,7 @@ var _ = DescribeMigration("Reject metering change times without a later time", f
 					"instance_type_transition_time": "2026-01-01T10:00:00Z"
 				}
 			}`,
-			proto.String("2026-01-01T10:00:00Z")),
+			new("2026-01-01T10:00:00Z")),
 		Entry("same time",
 			"compute_instances", "vm-1", "status.state_transition_time", runningVM,
 			`{
@@ -123,7 +122,7 @@ var _ = DescribeMigration("Reject metering change times without a later time", f
 					"instance_type_transition_time": "2026-01-01T10:00:00Z"
 				}
 			}`,
-			proto.String("2026-01-01T10:00:00Z")),
+			new("2026-01-01T10:00:00Z")),
 		Entry("missing time on the first change of a value",
 			"compute_instances", "vm-1", "status.state_transition_time",
 			`{"status": {"state": "COMPUTE_INSTANCE_STATE_STARTING"}}`,
@@ -147,7 +146,7 @@ var _ = DescribeMigration("Reject metering change times without a later time", f
 					"attachment_transition_time": "2026-01-01T10:00:00Z"
 				}
 			}`,
-			proto.String("2026-01-01T10:00:00Z")),
+			new("2026-01-01T10:00:00Z")),
 	)
 
 	It("clamps a changed varying field with an earlier time", func(ctx context.Context) {

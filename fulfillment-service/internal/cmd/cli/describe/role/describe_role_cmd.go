@@ -20,7 +20,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -64,8 +63,8 @@ func run(cmd *cobra.Command, args []string) error {
 	client := publicv1.NewRolesClient(conn)
 	role, err := lookup.FindScoped(ctx, args[0], "role", func(filter string, limit int32) ([]*publicv1.Role, error) {
 		response, err := client.List(ctx, publicv1.RolesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe role: %w", err)

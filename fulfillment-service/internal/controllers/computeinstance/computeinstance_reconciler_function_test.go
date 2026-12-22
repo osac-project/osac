@@ -73,11 +73,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -143,11 +141,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -269,11 +265,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -358,11 +352,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -423,11 +415,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -492,11 +482,9 @@ var _ = Describe("buildSpec", func() {
 			hubNamespace := "test-hub"
 			subnetID := "test-subnet"
 			subnetCR := &osacv1alpha1.Subnet{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hubNamespace,
-					Name:      "test-sn",
-					Labels:    map[string]string{labels.SubnetUuid: subnetID},
-				},
+				Namespace: hubNamespace,
+				Name:      "test-sn",
+				Labels:    map[string]string{labels.SubnetUuid: subnetID},
 			}
 			scheme := runtime.NewScheme()
 			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
@@ -611,12 +599,10 @@ var _ = Describe("registered SSH key resolution", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		existingCR := &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "running-vm",
-				Labels: map[string]string{
-					labels.ComputeInstanceUuid: instanceID,
-				},
+			Namespace: hubNamespace,
+			Name:      "running-vm",
+			Labels: map[string]string{
+				labels.ComputeInstanceUuid: instanceID,
 			},
 			Spec: osacv1alpha1.ComputeInstanceSpec{
 				TemplateID:  "osac.templates.ocp_virt_vm",
@@ -961,7 +947,7 @@ var _ = Describe("disk Volume ID handoff", func() {
 		additionalDisks := make([]*privatev1.ComputeInstanceDisk, additionalDiskCount)
 		for index := range additionalDisks {
 			additionalDisks[index] = privatev1.ComputeInstanceDisk_builder{
-				SizeGib: proto.Int32(int32(40 + index*20)),
+				SizeGib: new(int32(40 + index*20)),
 			}.Build()
 		}
 		instanceTypesClient := NewMockInstanceTypesClient(ctrl)
@@ -1576,7 +1562,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 						Type:    privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 						Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 						Reason:  proto.String(retryScheduledReason),
-						Message: proto.String("Provisioning failed; retry scheduled."),
+						Message: new("Provisioning failed; retry scheduled."),
 					}.Build(),
 				})
 				_, err = computeClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
@@ -1629,7 +1615,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 				privatev1.ComputeInstanceCondition_builder{
 					Type:   privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
 					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-					Reason: proto.String(reason),
+					Reason: new(reason),
 				}.Build(),
 			})
 			computeClient.object.GetMetadata().SetVersion(computeClient.object.GetMetadata().GetVersion() + 1)
@@ -1648,7 +1634,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			// Hub selection has not been persisted yet.
 			instance.GetStatus().SetHub("")
 			instance.GetSpec().SetAdditionalDisks(nil)
-			instance.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Inline: proto.String("#cloud-config")}.Build())
+			instance.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build())
 			volumesClient := &registrationVolumesClient{}
 			volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
 				return privatev1.VolumesCreateResponse_builder{
@@ -2087,12 +2073,10 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 // newComputeInstanceCR creates a typed ComputeInstance CR for use with the fake client.
 func newComputeInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.ComputeInstance {
 	obj := &osacv1alpha1.ComputeInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.ComputeInstanceUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.ComputeInstanceUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -3105,11 +3089,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		owner = &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      crName,
-				UID:       crUID,
-			},
+			Namespace: hubNamespace,
+			Name:      crName,
+			UID:       crUID,
 		}
 	})
 
@@ -3206,7 +3188,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix},
+			Namespace: hubNamespace, Name: ciID + userDataSecretSuffix,
 			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
@@ -3769,11 +3751,9 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 		DeferCleanup(ctrl.Finish)
 
 		subnetCR := &osacv1alpha1.Subnet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "test-sn",
-				Labels:    map[string]string{labels.SubnetUuid: subnetID},
-			},
+			Namespace: hubNamespace,
+			Name:      "test-sn",
+			Labels:    map[string]string{labels.SubnetUuid: subnetID},
 		}
 
 		scheme := runtime.NewScheme()
@@ -4093,13 +4073,11 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		// Seed an existing CR reconciled toward the previous type:
 		existingCR := &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "existing-vm",
-				Labels: map[string]string{
-					labels.ComputeInstanceUuid: "test-instance-label-update",
-					labels.InstanceTypeName:    "old-type",
-				},
+			Namespace: hubNamespace,
+			Name:      "existing-vm",
+			Labels: map[string]string{
+				labels.ComputeInstanceUuid: "test-instance-label-update",
+				labels.InstanceTypeName:    "old-type",
 			},
 			Spec: osacv1alpha1.ComputeInstanceSpec{
 				TemplateID: "osac.templates.ocp_virt_vm",
@@ -4308,11 +4286,9 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 
 		subnetCR = &osacv1alpha1.Subnet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "test-sn",
-				Labels:    map[string]string{labels.SubnetUuid: subnetID},
-			},
+			Namespace: hubNamespace,
+			Name:      "test-sn",
+			Labels:    map[string]string{labels.SubnetUuid: subnetID},
 		}
 
 		hubsClient = controllers.NewMockHubsClient(ctrl)
@@ -4441,12 +4417,10 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			}.Build(), nil)
 
 		existingCR := &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "vm-existing",
-				Labels: map[string]string{
-					labels.ComputeInstanceUuid: computeInstanceID,
-				},
+			Namespace: hubNamespace,
+			Name:      "vm-existing",
+			Labels: map[string]string{
+				labels.ComputeInstanceUuid: computeInstanceID,
 			},
 		}
 
@@ -4492,13 +4466,11 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			SecurityGroupRefs: []string{"stored-security-group-private"},
 		}}
 		existingCR := &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   hubNamespace,
-				Name:        "vm-existing-network",
-				Labels:      map[string]string{labels.ComputeInstanceUuid: computeInstanceID},
-				Annotations: map[string]string{"osac.openshift.io/tenant": tenantName},
-			},
-			Spec: osacv1alpha1.ComputeInstanceSpec{NetworkAttachments: existingAttachments},
+			Namespace:   hubNamespace,
+			Name:        "vm-existing-network",
+			Labels:      map[string]string{labels.ComputeInstanceUuid: computeInstanceID},
+			Annotations: map[string]string{"osac.openshift.io/tenant": tenantName},
+			Spec:        osacv1alpha1.ComputeInstanceSpec{NetworkAttachments: existingAttachments},
 		}
 
 		f, hubClient := newTestHarness(interceptor.Funcs{}, existingCR)

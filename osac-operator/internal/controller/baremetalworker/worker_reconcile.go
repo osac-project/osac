@@ -48,25 +48,42 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 		return infraRes, infraBoundaryErr
 	}
 
-	// Mark workers for scale-down and clean up failed workers before checking
-	// the inputs needed to create a BareMetalInstance.
+	// Persist retirement before Agent approval, creation or cleanup.
 	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co, tenant)
 	if err != nil || !lifecycleRes.IsZero() {
 		return lifecycleRes, err
+	}
+
+	// Apply NodePool capacity before waiting for retiring Agents to detach.
+	npRes, err := r.reconcileNodePoolReplicas(ctx, co)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// Approve and label retained Agents so cleanup can exclude them.
+	workers, agentRes, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// Save Agent progress before another action uses the updated workers.
+	if !workerSlicesEqual(co.Status.Workers, workers) {
+		if err := r.updateWorkerStatusWithAgent(ctx, co, workers); err != nil {
+			return ctrl.Result{}, err
+		}
+		return workerBoundaryRequeue(), nil
 	}
 
 	// Send at most one BareMetalInstance Create request per pass. For a new
 	// worker, save the name in status.workers[].instance.name and
 	// return before sending the request.
 	creationStart := time.Now()
-	created, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
-	if created {
+	stop, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
+	if stop {
 		return creationRes, creationErr
 	}
 
-	// Continue worker removal, Agent binding, NodePool updates, and status
-	// updates when a new worker must wait for boot data or a disk image.
-	finishRes, err := r.finishWorkerConvergence(ctx, co, observed)
+	// Continue cleanup while creation waits for prerequisites.
+	// Cleanup runs last because it can delete Agents or instances.
+	finishRes, err := r.finishWorkerConvergence(ctx, co)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -78,7 +95,7 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if creationErr != nil {
 		return ctrl.Result{}, creationErr
 	}
-	return mergeWorkerWaits(infraRes, creationRes, finishRes, r.workerRecheckDeadline(co.Status.Workers, creationStart)), nil
+	return mergeWorkerWaits(npRes, agentRes, infraRes, creationRes, finishRes, r.workerRecheckDeadline(co.Status.Workers, creationStart)), nil
 }
 
 // mergeWorkerWaits keeps the earliest positive recheck delay, clamped so a
@@ -108,14 +125,35 @@ func workerBoundaryRequeue() ctrl.Result {
 	return ctrl.Result{RequeueAfter: time.Second}
 }
 
-func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.ClusterOrder, observed *workerObservation) (ctrl.Result, error) {
-	// Earlier stages may have persisted status or annotations; patch from the
-	// successful writes' resource version instead of a stale snapshot.
+func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
+	// Refresh status and annotations written by earlier stages.
+	// Deletion must enter the endpoint teardown gate on the next pass;
+	// a changed worker plan also requires a fresh observation before cleanup.
+	expected := co.DeepCopy()
 	if err := r.readAuthoritativeOrder(ctx, co); err != nil {
 		return ctrl.Result{}, err
 	}
-	// Teardown mutates Agent/BMI state, so it ends the invocation and the next
-	// observation supplies fresh evidence; never project from a mutated snapshot.
+	if !co.DeletionTimestamp.IsZero() || !sameCapacityPlan(expected, co) {
+		return ctrl.Result{}, errWorkerObservationChanged
+	}
+	// Keep cleanup changes separate until their status checkpoint is saved.
+	failed := co.DeepCopy()
+	cleanupErr := r.handleFailedWorkers(ctx, failed)
+	workersChanged := !workerSlicesEqual(co.Status.Workers, failed.Status.Workers)
+	// Save cleanup progress and summaries even when cleanup returns an error.
+	if cleanupErr != nil || workersChanged {
+		if err := r.updateWorkerStatusWithAgent(ctx, co, failed.Status.Workers); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if cleanupErr != nil {
+		return ctrl.Result{}, cleanupErr
+	}
+	if workersChanged {
+		return workerBoundaryRequeue(), nil
+	}
+	// Teardown can delete Agents or instances. The next pass observes those
+	// changes before Agent convergence resumes.
 	stop, err := r.reconcileWorkerTeardown(ctx, co)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -123,25 +161,9 @@ func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.C
 	if stop {
 		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
 	}
-	workers, res, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
-	if err != nil {
+	// Refresh counts and clear retry history after sustained readiness.
+	if err := r.updateWorkerStatusWithAgent(ctx, co, co.Status.Workers); err != nil {
 		return ctrl.Result{}, err
 	}
-
-	npRes, npErr := r.reconcileNodePoolReplicas(ctx, co)
-	if npErr != nil {
-		return ctrl.Result{}, npErr
-	}
-
-	if err := r.updateWorkerStatusWithAgent(ctx, co, workers); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if !res.IsZero() {
-		return res, nil
-	}
-	if hasTeardownWorkers(workers) {
-		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
-	}
-	return npRes, nil
+	return ctrl.Result{}, nil
 }

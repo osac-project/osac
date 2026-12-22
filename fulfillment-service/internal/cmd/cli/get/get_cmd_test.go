@@ -468,8 +468,8 @@ var _ = Describe("Get command", func() {
 						publicv1.ComputeInstanceCondition_builder{
 							Type:    publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 							Status:  publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason:  proto.String("VolumeRegistrationPending"),
-							Message: proto.String("Disk Volume IDs persisted: 1/2; blocked disks: disk-1; recovery pending."),
+							Reason:  new("VolumeRegistrationPending"),
+							Message: new("Disk Volume IDs persisted: 1/2; blocked disks: disk-1; recovery pending."),
 						}.Build(),
 					},
 				}.Build(),
@@ -504,7 +504,7 @@ var _ = Describe("Compute instance status formats", func() {
 						publicv1.ComputeInstanceCondition_builder{
 							Type:   publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 							Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason: proto.String("RetryScheduled"),
+							Reason: new("RetryScheduled"),
 						}.Build(),
 					},
 					LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{

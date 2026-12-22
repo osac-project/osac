@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -36,12 +35,11 @@ var _ = Describe("ControlHandler", func() {
 		var err error
 		name, err = trustadmission.PublisherServiceAccountName(clusterOrderUID)
 		Expect(err).NotTo(HaveOccurred())
-		client = fake.NewSimpleClientset(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
+		client = fake.NewSimpleClientset(&corev1.ServiceAccount{
 			Name: name, Namespace: tenantNamespace, UID: "publisher-sa-uid",
 			Annotations: map[string]string{
 				trustadmission.TenantAnnotation: tenantName, trustadmission.OwnerReferenceAnnotation: clusterOrderUID,
-			},
-		}})
+			}})
 		client.PrependReactor("create", "tokenreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			return true, &authenticationv1.TokenReview{Status: authenticationv1.TokenReviewStatus{
 				Authenticated: true,

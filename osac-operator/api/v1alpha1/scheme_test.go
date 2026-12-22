@@ -67,7 +67,6 @@ var _ = Describe("Scheme Registration", func() {
 		}
 
 		for _, e := range entries {
-			e := e // capture range variable
 
 			It("should register "+e.kind, func() {
 				gvk := v1alpha1.GroupVersion.WithKind(e.kind)

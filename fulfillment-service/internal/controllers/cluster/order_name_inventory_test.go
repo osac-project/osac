@@ -8,7 +8,6 @@ import (
 
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -106,9 +105,8 @@ func orderInventoryHub(t *testing.T, name, clusterID string) *controllers.HubEnt
 	if err := osacv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	order := &osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "orders", Name: name, UID: types.UID(clusterID), Labels: map[string]string{labels.ClusterOrderUuid: clusterID},
-	}}
+	order := &osacv1alpha1.ClusterOrder{
+		Namespace: "orders", Name: name, UID: types.UID(clusterID), Labels: map[string]string{labels.ClusterOrderUuid: clusterID}}
 	return &controllers.HubEntry{Namespace: order.Namespace, Client: fake.NewClientBuilder().
 		WithScheme(scheme).WithObjects(order).Build()}
 }

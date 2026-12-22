@@ -88,6 +88,18 @@ var _ = Describe("Client conflict handling", func() {
 				linked.Store(true)
 				w.WriteHeader(http.StatusCreated)
 			})
+			mux.HandleFunc("PUT /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				defer GinkgoRecover()
+				var settings map[string]any
+				Expect(json.NewDecoder(r.Body).Decode(&settings)).To(Succeed())
+				Expect(settings).To(Equal(map[string]any{
+					"autoMembership": true,
+					"membershipType": "MANAGED",
+				}))
+				w.WriteHeader(http.StatusNoContent)
+			})
 			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
 				w http.ResponseWriter, _ *http.Request,
 			) {

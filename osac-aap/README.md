@@ -333,19 +333,18 @@ Plus MetalLB-based ExternalIPPool / ExternalIP management (`metallb_l2`).
   backends (Netris, agentless_net).
 - Multi-step workflow playbooks for hosted cluster create / delete / post-install.
 
-### Local LVMS CSI StorageClasses
+### Tenant-tier OSAC CSI StorageClasses
 
-Single-node VMaaS development/CI deployments can opt in with
-`csi_driver_install_lvms_storage_class_enabled: true`. Tenant Stage 2 creates
-`osac-<tenant>-<tier>` using the OSAC CSI provisioner. The default remains
-`false`, preserving direct TopoLVM classes; ClusterOrder/CaaS stays on its
-legacy storage path.
+Whenever a Tenant storage-dispatch job installs the OSAC CSI driver
+(`csi_driver_install_enabled: true`, passed by the operator when
+`operator.vmaasCsiDriverInstall.enabled` is set — VMaaS CI profiles enable
+it), the same dispatch also creates an `osac-<tenant>-<tier>` StorageClass
+with the `csi.osac.openshift.io` provisioner for every dispatched tier, so
+DataVolumes provision through the driver. There is no separate opt-in: an
+installed driver is never left idle. Install-disabled dispatches create no
+classes and leave provisioning to the direct provider classes.
 
-This flag creates StorageClasses; it does not install the driver.
-`csi_driver_install_enabled` separately controls the AAP Helm installation and
-also defaults to `false`. The operator passes it to the Tenant storage-dispatch
-jobs when `operator.vmaasCsiDriverInstall.enabled` is set (VMaaS CI profiles enable
-it). The role installs the driver for every provider it serves — `vast`,
+The role installs the driver for every provider it serves — `vast`,
 `netapp`, `pure` and `lvms`. An LVMS-only dispatch installs the bare driver
 core: the `lvms=none` attach no-op, the platform's TopoLVM node socket through
 the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
@@ -353,14 +352,22 @@ the chart defaults, real fulfillment wiring (endpoint, issuer, and the shared
 copied into `osac-csi`), and no vendor plugins. The infrastructure LVMS settings are described in the
 [Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
 
-The selector does not migrate existing classes or volumes. If a same-name
+Stage 1 (backend setup) defers class creation to Stage 2 through
+`csi_driver_install_skip_storage_class`, so classes appear only after the
+tenant's storage backend is ready. Provider dispatches that follow the CSI
+step skip tiers whose class already exists — matched by the
+`osac.openshift.io/tenant` and `osac.openshift.io/storage-tier` labels — and
+publish the existing class name instead of creating a provider class, so each
+tier keeps exactly one class.
+
+Class creation does not migrate existing classes or volumes. If a same-name
 class already exists with incompatible provisioner, parameters, reclaim policy
 or binding mode, the role fails before modifying any local classes and explains
 the prerequisite. Kubernetes makes these fields immutable. For an existing
 development installation, check its PVC/PV dependencies and explicitly remove
-and recreate the class before opting in, or keep the legacy selector setting.
-The role never deletes a class automatically; existing compatible CSI classes
-remain idempotent.
+and recreate the class before enabling the install, or keep the install
+disabled. The role never deletes a class automatically; existing compatible
+CSI classes remain idempotent.
 
 ## Architecture
 

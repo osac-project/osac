@@ -341,8 +341,8 @@ TopoLVM storage class is not the cluster default.
 
 Here, `lvms.enabled` controls infrastructure installation and configuration.
 The separate Phase 2 `osac` chart value registers the local backend and tier;
-the AAP opt-in for OSAC CSI StorageClasses on SNO VMaaS is described in
-[Local LVMS CSI StorageClasses](../../../osac-aap/README.md#local-lvms-csi-storageclasses).
+the tenant-tier OSAC CSI StorageClasses on SNO VMaaS are described in
+[Tenant-tier OSAC CSI StorageClasses](../../../osac-aap/README.md#tenant-tier-osac-csi-storageclasses).
 
 ### Phase 1a: install prerequisite Operators
 

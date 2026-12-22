@@ -246,6 +246,12 @@ template role with the filtered tier subset.
      Must set `storage_provider_tenant_config` output fact (dict).
    - `tasks/ensure_storage_class.yaml` — K8s StorageClass provisioning per tier.
      Must set `storage_provider_storage_class_names` (list of SC entries, one per tier).
+     Tiers already served by an existing class carrying the `osac.openshift.io/tenant`
+     and `osac.openshift.io/storage-tier` labels (for example the hub CSI install's
+     `osac-<tenant>-<tier>` class) must be skipped: publish the existing class name
+     instead of creating a provider class, so each tier keeps exactly one class.
+     (`netapp_storage` adopts this rule when OSAC-managed NetApp tiers become
+     dispatchable; it only serves CSP-managed tiers today.)
      Must apply `osac.openshift.io/tenant`, `osac.openshift.io/storage-tier`, and
      `osac.openshift.io/storage-provider` labels. Exception: `osac_csi_storage`
      StorageClasses on CaaS guest clusters carry only the

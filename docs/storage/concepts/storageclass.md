@@ -39,6 +39,36 @@ provisioner: csi.trident.netapp.io
 # ...driver-specific parameters
 ```
 
+## OSAC-managed hub classes
+
+For OSAC-managed tiers on the VMaaS target cluster, tenant onboarding creates
+one class per tier with the OSAC CSI provisioner, so DataVolumes provision
+through the [OSAC CSI driver](../../../osac-csi-driver/README.md):
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: osac-acme-gold
+  labels:
+    osac.openshift.io/tenant: acme
+    osac.openshift.io/storage-tier: gold
+    app.kubernetes.io/managed-by: osac-aap
+provisioner: csi.osac.openshift.io
+parameters:
+  osac.tier: gold
+  tenant: acme
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+```
+
+The class is created in the same storage dispatch that installs the driver,
+after the tenant's storage backend is ready. Provider dispatches that follow
+skip tiers whose class already exists — matched by the tenant and storage-tier
+labels — and publish the existing class name instead of creating a second
+class, so each tier keeps exactly one class and resolution never becomes
+ambiguous.
+
 ## Resolution rules
 
 During tenant onboarding and workload provisioning, OSAC lists the

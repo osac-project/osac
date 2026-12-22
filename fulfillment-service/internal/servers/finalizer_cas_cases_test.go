@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
@@ -186,6 +187,35 @@ func finalizerPlatformCases() []finalizerCase {
 				}.Build()
 			},
 			func(b *GenericServerBuilder[*privatev1.NetworkClass]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.Models_ServiceDesc,
+			func() *privatev1.Model {
+				name := finalizerName("model")
+				return privatev1.Model_builder{
+					Id:       name,
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec: privatev1.ModelSpec_builder{
+						Model:    privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+						Replicas: proto.Int32(1),
+						// The public update validates the whole merged model, so it needs a placement on
+						// the cluster that eligibleModelsWorkloadClustersServer reports.
+						Placement: privatev1.ModelPlacement_builder{
+							LabelSelector: privatev1.ModelLabelSelector_builder{
+								MatchExpressions: []*privatev1.ModelLabelSelectorRequirement{
+									privatev1.ModelLabelSelectorRequirement_builder{
+										Key:      "name",
+										Operator: privatev1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN,
+										Values:   []string{"site-a"},
+									}.Build(),
+								},
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.Model]) {
 				b.AddAllowedTenants(auth.SharedTenant)
 			},
 		),

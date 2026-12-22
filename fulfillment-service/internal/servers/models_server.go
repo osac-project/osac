@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 
@@ -139,18 +138,14 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 }
 
 func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListRequest) (*publicv1.ModelsListResponse, error) {
-	descending, err := parseModelListOrder(request.GetOrder())
-	if err != nil {
-		return nil, err
+	privateRequest := privatev1.ModelsListRequest_builder{
+		Offset: proto.Int32(request.GetOffset()),
+		Filter: proto.String(request.GetFilter()),
+		Order:  proto.String(request.GetOrder()),
+	}.Build()
+	if request.HasLimit() {
+		privateRequest.SetLimit(request.GetLimit())
 	}
-	if request.GetOffset() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "offset must be non-negative")
-	}
-	if request.HasLimit() && request.GetLimit() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "limit must be non-negative")
-	}
-	privateRequest := &privatev1.ModelsListRequest{}
-	privateRequest.SetFilter(request.GetFilter())
 	privateResponse, err := s.delegate.List(withPublicAPIView(ctx), privateRequest)
 	if err != nil {
 		return nil, err
@@ -166,42 +161,11 @@ func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListReq
 			markModelCatalogStatusUnavailable(items[i])
 		}
 	}
-	slices.SortFunc(items, func(a, b *publicv1.Model) int {
-		if a.GetId() < b.GetId() {
-			return -1
-		}
-		if a.GetId() > b.GetId() {
-			return 1
-		}
-		return 0
-	})
-	if descending {
-		slices.Reverse(items)
-	}
-	total := len(items)
-	totalCount, ok := int32FromInt64(int64(total))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "model collection is too large for an int32 response")
-	}
-	start := min(int(request.GetOffset()), total)
-	end := total
-	if request.HasLimit() {
-		end = min(start+int(request.GetLimit()), total)
-	}
-	items = items[start:end]
-	size, ok := int32FromInt64(int64(len(items)))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "model page is too large for an int32 response")
-	}
 	return publicv1.ModelsListResponse_builder{
-		Size: size, Total: totalCount, Items: items,
+		Size: privateResponse.GetSize(), Total: privateResponse.GetTotal(), Items: items,
 	}.Build(), nil
 }
 
-// parseModelListOrder parses the order of a Model list: `id` or
-// `metadata.name`, optionally followed by `asc` or `desc`. Both keys sort the
-// same way, because the id equals the name. The `-id` and `-metadata.name`
-// forms are also accepted for descending order.
 func parseModelListOrder(order string) (descending bool, err error) {
 	fields := strings.Fields(order)
 	if len(fields) == 0 {
@@ -582,11 +546,4 @@ func normalizePrivateModelUpdateMask(mask *fieldmaskpb.FieldMask) ([]string, err
 		}
 	}
 	return paths, nil
-}
-
-func int32FromInt64(value int64) (int32, bool) {
-	if value < math.MinInt32 || value > math.MaxInt32 {
-		return 0, false
-	}
-	return int32(value), true // #nosec G115 -- checked against the int32 bounds above
 }

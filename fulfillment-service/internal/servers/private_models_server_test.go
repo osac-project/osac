@@ -315,10 +315,9 @@ var _ = ginkgo.Describe("Private models server", func() {
 		}))
 	})
 
-	ginkgo.It("lists Models across keyset pages without repeating IDs", func() {
-		const modelCount = privateModelsListPageSize + 1
-		for i := 0; i < modelCount; i++ {
-			id := fmt.Sprintf("page-model-%04d", i)
+	ginkgo.It("applies offset, limit and order when listing Models", func() {
+		for i := range 5 {
+			id := fmt.Sprintf("page-model-%d", i)
 			_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 				Object: privatev1.Model_builder{
 					Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
@@ -327,14 +326,42 @@ var _ = ginkgo.Describe("Private models server", func() {
 			}.Build())
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		}
-		response, err := server.List(ctx, privatev1.ModelsListRequest_builder{
-			Offset: proto.Int32(privateModelsListPageSize - 1), Limit: proto.Int32(2),
+		ids := func(response *privatev1.ModelsListResponse) []string {
+			var result []string
+			for _, item := range response.GetItems() {
+				result = append(result, item.GetId())
+			}
+			return result
+		}
+
+		ascending, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(1), Limit: proto.Int32(2),
 		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
-		gomega.Expect(response.GetTotal()).To(gomega.Equal(int32(modelCount)))
-		gomega.Expect(response.GetSize()).To(gomega.Equal(int32(2)))
-		gomega.Expect(response.GetItems()[0].GetId()).To(gomega.Equal("page-model-0999"))
-		gomega.Expect(response.GetItems()[1].GetId()).To(gomega.Equal("page-model-1000"))
+		gomega.Expect(ascending.GetTotal()).To(gomega.Equal(int32(5)))
+		gomega.Expect(ascending.GetSize()).To(gomega.Equal(int32(2)))
+		gomega.Expect(ids(ascending)).To(gomega.Equal([]string{"page-model-1", "page-model-2"}))
+
+		descending, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(1), Limit: proto.Int32(2), Order: proto.String("metadata.name desc"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(descending.GetTotal()).To(gomega.Equal(int32(5)))
+		gomega.Expect(descending.GetSize()).To(gomega.Equal(int32(2)))
+		gomega.Expect(ids(descending)).To(gomega.Equal([]string{"page-model-3", "page-model-2"}))
+
+		tail, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(4), Order: proto.String("-id"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(ids(tail)).To(gomega.Equal([]string{"page-model-0"}))
+
+		beyond, err := server.List(ctx, privatev1.ModelsListRequest_builder{
+			Offset: proto.Int32(10), Order: proto.String("id desc"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(beyond.GetTotal()).To(gomega.Equal(int32(5)))
+		gomega.Expect(beyond.GetItems()).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("rejects new models without Git projection while preserving deletion cleanup", func() {

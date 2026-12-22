@@ -1547,7 +1547,8 @@ type ModelPlacement struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Cluster sets to select clusters from. Not supported yet: it must be empty.
 	ClusterSets []string `protobuf:"bytes,1,rep,name=cluster_sets,json=clusterSets,proto3" json:"cluster_sets,omitempty"`
-	// Selector of the clusters by label. The only supported label is `name`, the name of the cluster.
+	// Selector of the clusters by label. The only supported label is `name`, and its values are the `metadata.name` of
+	// placement clusters returned by the `PlacementClusters.List` method.
 	LabelSelector *ModelLabelSelector `protobuf:"bytes,2,opt,name=label_selector,json=labelSelector,proto3" json:"label_selector,omitempty"`
 	// Maximum number of clusters to select. Not supported yet: it must not be set.
 	NumberOfClusters *int32 `protobuf:"varint,3,opt,name=number_of_clusters,json=numberOfClusters,proto3,oneof" json:"number_of_clusters,omitempty"`
@@ -1640,7 +1641,8 @@ type ModelPlacement_builder struct {
 
 	// Cluster sets to select clusters from. Not supported yet: it must be empty.
 	ClusterSets []string
-	// Selector of the clusters by label. The only supported label is `name`, the name of the cluster.
+	// Selector of the clusters by label. The only supported label is `name`, and its values are the `metadata.name` of
+	// placement clusters returned by the `PlacementClusters.List` method.
 	LabelSelector *ModelLabelSelector
 	// Maximum number of clusters to select. Not supported yet: it must not be set.
 	NumberOfClusters *int32

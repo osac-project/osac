@@ -1614,7 +1614,8 @@ type ModelPlacement_builder struct {
 
 	// Cluster sets to select clusters from. Not supported yet: it must be empty.
 	ClusterSets []string
-	// Selector of the clusters by label. The only supported label is `name`, the name of the cluster.
+	// Selector of the clusters by label. The only supported label is `name`, and its values are the `metadata.name` of
+	// placement clusters returned by the `PlacementClusters.List` method.
 	LabelSelector *ModelLabelSelector
 	// Maximum number of clusters to select. Not supported yet: it must not be set.
 	NumberOfClusters *int32

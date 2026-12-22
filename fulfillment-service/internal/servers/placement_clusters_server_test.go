@@ -18,10 +18,9 @@ package servers
 
 import (
 	"context"
-	"log/slog"
-	"slices"
-	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -67,21 +66,16 @@ func placementWorkloadClusterForServer(id, managedName string) *privatev1.Worklo
 	}.Build()
 }
 
-func newTestPlacementClustersServers(t *testing.T, items ...*privatev1.WorkloadCluster) (
+func newTestPlacementClustersServers(items ...*privatev1.WorkloadCluster) (
 	*PrivatePlacementClustersServer, *PlacementClustersServer) {
-	t.Helper()
-	logger := slog.New(slog.DiscardHandler)
+	GinkgoHelper()
 	private, err := NewPrivatePlacementClustersServer().
 		SetLogger(logger).
 		SetWorkloadClustersServer(&placementWorkloadClustersServer{items: items}).
 		Build()
-	if err != nil {
-		t.Fatalf("build private server: %v", err)
-	}
+	Expect(err).ToNot(HaveOccurred(), "build private server")
 	public, err := NewPlacementClustersServer().SetLogger(logger).SetDelegate(private).Build()
-	if err != nil {
-		t.Fatalf("build public server: %v", err)
-	}
+	Expect(err).ToNot(HaveOccurred(), "build public server")
 	return private, public
 }
 
@@ -93,121 +87,125 @@ func placementClusterKeys(items []*publicv1.PlacementCluster) []string {
 	return keys
 }
 
-func TestPlacementClustersListReturnsEligibleSpokesSortedByName(t *testing.T) {
-	notReady := placementWorkloadClusterForServer("spoke-d", "beta")
-	notReady.GetStatus().GetConditions()[0].SetStatus("False")
-	combined := placementWorkloadClusterForServer("spoke-c", "alpha")
-	combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
-	combined.GetStatus().GetMaasSpoke().SetLocation("west")
-	combined.GetStatus().GetMaasSpoke().SetSite("site-1")
-	_, server := newTestPlacementClustersServers(t,
-		placementWorkloadClusterForServer("spoke-b", "shared"),
-		placementWorkloadClusterForServer("spoke-a", "shared"),
-		combined,
-		notReady,
-	)
+var _ = Describe("Placement clusters server", func() {
+	It("lists eligible spokes sorted by name", func() {
+		notReady := placementWorkloadClusterForServer("spoke-d", "beta")
+		notReady.GetStatus().GetConditions()[0].SetStatus("False")
+		combined := placementWorkloadClusterForServer("spoke-c", "alpha")
+		combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
+		combined.GetStatus().GetMaasSpoke().SetLocation("west")
+		combined.GetStatus().GetMaasSpoke().SetSite("site-1")
+		_, public := newTestPlacementClustersServers(
+			placementWorkloadClusterForServer("spoke-b", "shared"),
+			placementWorkloadClusterForServer("spoke-a", "shared"),
+			combined,
+			notReady,
+		)
 
-	response, err := server.List(context.Background(), &publicv1.PlacementClustersListRequest{})
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	want := []string{"alpha/spoke-c", "shared/spoke-a", "shared/spoke-b"}
-	if got := placementClusterKeys(response.GetItems()); !slices.Equal(got, want) {
-		t.Fatalf("items=%v, want %v", got, want)
-	}
-	if response.GetSize() != 3 || response.GetTotal() != 3 {
-		t.Errorf("size=%d total=%d, want 3 and 3", response.GetSize(), response.GetTotal())
-	}
-	status := response.GetItems()[0].GetStatus()
-	if status.GetRole() != publicv1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_COMBINED ||
-		status.GetLocation() != "west" || status.GetSite() != "site-1" {
-		t.Errorf("status=%v, want combined role, west location and site-1 site", status)
-	}
-	if role := response.GetItems()[1].GetStatus().GetRole(); role != publicv1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_INFERENCE {
-		t.Errorf("role=%v, want inference", role)
-	}
-}
+		response, err := public.List(ctx, &publicv1.PlacementClustersListRequest{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(placementClusterKeys(response.GetItems())).To(Equal(
+			[]string{"alpha/spoke-c", "shared/spoke-a", "shared/spoke-b"}))
+		Expect(response.GetSize()).To(BeNumerically("==", 3))
+		Expect(response.GetTotal()).To(BeNumerically("==", 3))
+		status := response.GetItems()[0].GetStatus()
+		Expect(status.GetRole()).To(Equal(publicv1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_COMBINED))
+		Expect(status.GetLocation()).To(Equal("west"))
+		Expect(status.GetSite()).To(Equal("site-1"))
+		Expect(response.GetItems()[1].GetStatus().GetRole()).To(
+			Equal(publicv1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_INFERENCE))
+	})
 
-func TestPlacementClustersListFiltersOrdersAndPaginates(t *testing.T) {
-	combined := placementWorkloadClusterForServer("spoke-c", "alpha")
-	combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
-	private, server := newTestPlacementClustersServers(t,
-		placementWorkloadClusterForServer("spoke-a", "shared"),
-		placementWorkloadClusterForServer("spoke-b", "shared"),
-		combined,
-	)
-	ctx := context.Background()
+	Describe("List filtering, ordering and pagination", func() {
+		var (
+			private *PrivatePlacementClustersServer
+			public  *PlacementClustersServer
+		)
 
-	filtered, err := server.List(ctx, publicv1.PlacementClustersListRequest_builder{
-		Filter: proto.String("this.status.role == osac.public.v1.PlacementClusterRole.PLACEMENT_CLUSTER_ROLE_INFERENCE"),
-	}.Build())
-	if err != nil {
-		t.Fatalf("List with filter: %v", err)
-	}
-	if got, want := placementClusterKeys(filtered.GetItems()), []string{"shared/spoke-a", "shared/spoke-b"}; !slices.Equal(got, want) {
-		t.Errorf("filtered=%v, want %v", got, want)
-	}
+		BeforeEach(func() {
+			combined := placementWorkloadClusterForServer("spoke-c", "alpha")
+			combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
+			private, public = newTestPlacementClustersServers(
+				placementWorkloadClusterForServer("spoke-a", "shared"),
+				placementWorkloadClusterForServer("spoke-b", "shared"),
+				combined,
+			)
+		})
 
-	privateFiltered, err := private.List(ctx, privatev1.PlacementClustersListRequest_builder{
-		Filter: proto.String("this.status.role == osac.private.v1.PlacementClusterRole.PLACEMENT_CLUSTER_ROLE_COMBINED"),
-	}.Build())
-	if err != nil {
-		t.Fatalf("private List with filter: %v", err)
-	}
-	if len(privateFiltered.GetItems()) != 1 || privateFiltered.GetItems()[0].GetId() != "spoke-c" {
-		t.Errorf("private filtered=%v, want spoke-c", privateFiltered.GetItems())
-	}
+		It("filters the public list by role", func() {
+			filtered, err := public.List(ctx, publicv1.PlacementClustersListRequest_builder{
+				Filter: proto.String("this.status.role == osac.public.v1.PlacementClusterRole.PLACEMENT_CLUSTER_ROLE_INFERENCE"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(placementClusterKeys(filtered.GetItems())).To(Equal([]string{"shared/spoke-a", "shared/spoke-b"}))
+		})
 
-	page, err := server.List(ctx, publicv1.PlacementClustersListRequest_builder{
-		Order: proto.String("id desc"), Offset: proto.Int32(1), Limit: proto.Int32(1),
-	}.Build())
-	if err != nil {
-		t.Fatalf("List with order and page: %v", err)
-	}
-	if got, want := placementClusterKeys(page.GetItems()), []string{"shared/spoke-b"}; !slices.Equal(got, want) {
-		t.Errorf("page=%v, want %v", got, want)
-	}
-	if page.GetSize() != 1 || page.GetTotal() != 3 {
-		t.Errorf("size=%d total=%d, want 1 and 3", page.GetSize(), page.GetTotal())
-	}
+		It("filters the private list by role", func() {
+			privateFiltered, err := private.List(ctx, privatev1.PlacementClustersListRequest_builder{
+				Filter: proto.String("this.status.role == osac.private.v1.PlacementClusterRole.PLACEMENT_CLUSTER_ROLE_COMBINED"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(privateFiltered.GetItems()).To(HaveLen(1))
+			Expect(privateFiltered.GetItems()[0].GetId()).To(Equal("spoke-c"))
+		})
 
-	descending, err := server.List(ctx, publicv1.PlacementClustersListRequest_builder{
-		Order: proto.String("metadata.name desc"),
-	}.Build())
-	if err != nil {
-		t.Fatalf("List by name desc: %v", err)
-	}
-	if got, want := placementClusterKeys(descending.GetItems()), []string{"shared/spoke-b", "shared/spoke-a", "alpha/spoke-c"}; !slices.Equal(got, want) {
-		t.Errorf("descending=%v, want %v", got, want)
-	}
+		It("orders by id descending and paginates", func() {
+			page, err := public.List(ctx, publicv1.PlacementClustersListRequest_builder{
+				Order: proto.String("id desc"), Offset: proto.Int32(1), Limit: proto.Int32(1),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(placementClusterKeys(page.GetItems())).To(Equal([]string{"shared/spoke-b"}))
+			Expect(page.GetSize()).To(BeNumerically("==", 1))
+			Expect(page.GetTotal()).To(BeNumerically("==", 3))
+		})
 
-	for _, request := range []*publicv1.PlacementClustersListRequest{
-		publicv1.PlacementClustersListRequest_builder{Order: proto.String("location")}.Build(),
-		publicv1.PlacementClustersListRequest_builder{Filter: proto.String("this.status.")}.Build(),
-		publicv1.PlacementClustersListRequest_builder{Limit: proto.Int32(-1)}.Build(),
-	} {
-		if _, err := server.List(ctx, request); grpcstatus.Code(err) != codes.InvalidArgument {
-			t.Errorf("List(%v) error=%v, want InvalidArgument", request, err)
-		}
-	}
-}
+		It("orders by name descending", func() {
+			descending, err := public.List(ctx, publicv1.PlacementClustersListRequest_builder{
+				Order: proto.String("metadata.name desc"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(placementClusterKeys(descending.GetItems())).To(Equal(
+				[]string{"shared/spoke-b", "shared/spoke-a", "alpha/spoke-c"}))
+		})
 
-func TestPlacementClustersGet(t *testing.T) {
-	notReady := placementWorkloadClusterForServer("spoke-b", "beta")
-	notReady.GetStatus().GetConditions()[0].SetStatus("False")
-	_, server := newTestPlacementClustersServers(t, placementWorkloadClusterForServer("spoke-a", "alpha"), notReady)
-	ctx := context.Background()
+		DescribeTable("rejects invalid requests with InvalidArgument",
+			func(request *publicv1.PlacementClustersListRequest) {
+				_, err := public.List(ctx, request)
+				Expect(grpcstatus.Code(err)).To(Equal(codes.InvalidArgument))
+			},
+			Entry("unsupported order field",
+				publicv1.PlacementClustersListRequest_builder{Order: proto.String("location")}.Build()),
+			Entry("malformed filter",
+				publicv1.PlacementClustersListRequest_builder{Filter: proto.String("this.status.")}.Build()),
+			Entry("negative limit",
+				publicv1.PlacementClustersListRequest_builder{Limit: proto.Int32(-1)}.Build()),
+		)
+	})
 
-	response, err := server.Get(ctx, publicv1.PlacementClustersGetRequest_builder{Id: "spoke-a"}.Build())
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if response.GetObject().GetMetadata().GetName() != "alpha" {
-		t.Errorf("name=%q, want alpha", response.GetObject().GetMetadata().GetName())
-	}
-	for id, code := range map[string]codes.Code{"spoke-b": codes.NotFound, "missing": codes.NotFound, "": codes.InvalidArgument} {
-		if _, err := server.Get(ctx, publicv1.PlacementClustersGetRequest_builder{Id: id}.Build()); grpcstatus.Code(err) != code {
-			t.Errorf("Get(%q) error=%v, want %v", id, err, code)
-		}
-	}
-}
+	Describe("Get", func() {
+		var public *PlacementClustersServer
+
+		BeforeEach(func() {
+			notReady := placementWorkloadClusterForServer("spoke-b", "beta")
+			notReady.GetStatus().GetConditions()[0].SetStatus("False")
+			_, public = newTestPlacementClustersServers(
+				placementWorkloadClusterForServer("spoke-a", "alpha"), notReady)
+		})
+
+		It("returns an eligible cluster", func() {
+			response, err := public.Get(ctx, publicv1.PlacementClustersGetRequest_builder{Id: "spoke-a"}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetMetadata().GetName()).To(Equal("alpha"))
+		})
+
+		DescribeTable("returns errors for ineligible, missing or empty ids",
+			func(id string, code codes.Code) {
+				_, err := public.Get(ctx, publicv1.PlacementClustersGetRequest_builder{Id: id}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(code))
+			},
+			Entry("ineligible cluster", "spoke-b", codes.NotFound),
+			Entry("missing cluster", "missing", codes.NotFound),
+			Entry("empty id", "", codes.InvalidArgument),
+		)
+	})
+})

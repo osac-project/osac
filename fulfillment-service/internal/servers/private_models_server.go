@@ -21,7 +21,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -50,8 +49,6 @@ type PrivateModelsServer struct {
 	privatev1.UnimplementedModelsServer
 	generic *GenericServer[*privatev1.Model]
 }
-
-const privateModelsListPageSize = 1000
 
 func NewPrivateModelsServer() *PrivateModelsServerBuilder {
 	return &PrivateModelsServerBuilder{}
@@ -118,83 +115,55 @@ func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.Model
 	if err != nil {
 		return nil, err
 	}
-	var items []*privatev1.Model
-	var total int32
-	cursor := ""
-	firstPage := true
-	for {
+	// The database returns models sorted by id, and the id of a model is always its name, so ascending order is
+	// handled entirely by the database.
+	if !descending {
 		pageRequest := privatev1.ModelsListRequest_builder{
-			Limit:  proto.Int32(privateModelsListPageSize),
-			Filter: proto.String(modelListCursorFilter(request.GetFilter(), cursor)),
+			Offset: proto.Int32(request.GetOffset()),
+			Filter: proto.String(request.GetFilter()),
 		}.Build()
-		var page *privatev1.ModelsListResponse
-		if err := s.generic.List(ctx, pageRequest, &page); err != nil {
+		if request.HasLimit() {
+			pageRequest.SetLimit(request.GetLimit())
+		}
+		var response *privatev1.ModelsListResponse
+		if err := s.generic.List(ctx, pageRequest, &response); err != nil {
 			return nil, err
 		}
-		if firstPage {
-			total = page.GetTotal()
-			firstPage = false
-		} else {
-			countRequest := privatev1.ModelsListRequest_builder{
-				Limit: proto.Int32(0), Filter: proto.String(request.GetFilter()),
-			}.Build()
-			var count *privatev1.ModelsListResponse
-			if err := s.generic.List(ctx, countRequest, &count); err != nil {
-				return nil, err
-			}
-			if count.GetTotal() != total {
-				return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
-			}
-		}
-		items = append(items, page.GetItems()...)
-		if int64(len(items)) > int64(total) {
-			// Rows were deleted and inserted between pages, so the unchanged
-			// count no longer describes the accumulated result.
-			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
-		}
-		if int64(len(items)) == int64(total) {
-			break
-		}
-		if page.GetSize() == 0 || len(page.GetItems()) == 0 {
-			return nil, status.Error(codes.Aborted, "Model collection changed while it was being read; retry the request")
-		}
-		cursor = page.GetItems()[len(page.GetItems())-1].GetId()
+		return response, nil
 	}
-	slices.SortFunc(items, func(a, b *privatev1.Model) int {
-		if a.GetId() < b.GetId() {
-			return -1
-		}
-		if a.GetId() > b.GetId() {
-			return 1
-		}
-		return 0
-	})
-	if descending {
-		slices.Reverse(items)
-	}
-	start := min(int(request.GetOffset()), len(items))
-	end := len(items)
-	if request.HasLimit() {
-		end = min(start+int(request.GetLimit()), len(items))
-	}
-	size, ok := int32FromInt64(int64(end - start))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "model page is too large for an int32 response")
-	}
-	return privatev1.ModelsListResponse_builder{
-		Size: size, Total: total, Items: items[start:end],
-	}.Build(), nil
-}
 
-func modelListCursorFilter(filter, cursor string) string {
-	if cursor == "" {
-		return filter
+	// For descending order count the matching models once, then read the mirrored ascending window and reverse it.
+	countRequest := privatev1.ModelsListRequest_builder{
+		Limit:  proto.Int32(0),
+		Filter: proto.String(request.GetFilter()),
+	}.Build()
+	var count *privatev1.ModelsListResponse
+	if err := s.generic.List(ctx, countRequest, &count); err != nil {
+		return nil, err
 	}
-	afterCursor := "this.id > " + strconv.Quote(cursor)
-	if strings.TrimSpace(filter) == "" {
-		return afterCursor
+	total := count.GetTotal()
+	end := max(total-request.GetOffset(), 0)
+	start := int32(0)
+	if request.HasLimit() {
+		start = max(end-request.GetLimit(), 0)
 	}
-	return "(" + filter + ") && (" + afterCursor + ")"
+	if end == start {
+		return privatev1.ModelsListResponse_builder{Total: total}.Build(), nil
+	}
+	pageRequest := privatev1.ModelsListRequest_builder{
+		Offset: proto.Int32(start),
+		Limit:  proto.Int32(end - start),
+		Filter: proto.String(request.GetFilter()),
+	}.Build()
+	var page *privatev1.ModelsListResponse
+	if err := s.generic.List(ctx, pageRequest, &page); err != nil {
+		return nil, err
+	}
+	items := page.GetItems()
+	slices.Reverse(items)
+	return privatev1.ModelsListResponse_builder{
+		Size: page.GetSize(), Total: total, Items: items,
+	}.Build(), nil
 }
 
 func (s *PrivateModelsServer) Get(ctx context.Context, request *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {

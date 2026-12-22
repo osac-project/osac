@@ -1,3 +1,16 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/
+
 package model
 
 import (
@@ -5,108 +18,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"testing"
+
+	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
-	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
 )
-
-func TestCommandRegistersModelOperations(t *testing.T) {
-	commands := []struct {
-		command *cobra.Command
-		want    string
-	}{
-		{ListCmd(), "models"},
-		{GetCmd(), "model"},
-		{CreateCmd(), "model"},
-		{EditCmd(), "model"},
-		{DeleteCmd(), "model"},
-		{PlacementClustersCmd(), "model-placement-clusters"},
-	}
-	for _, tt := range commands {
-		if got := tt.command.Name(); got != tt.want {
-			t.Errorf("command name = %q, want %q", got, tt.want)
-		}
-	}
-}
-
-func TestRenderList(t *testing.T) {
-	model := publicv1.Model_builder{
-		Id: "granite-3b",
-		Metadata: publicv1.Metadata_builder{
-			Name: "granite-3b",
-		}.Build(),
-		Spec: publicv1.ModelSpec_builder{
-			Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
-			BaseRefs: []string{"vllm-cuda"},
-			Placement: publicv1.ModelPlacement_builder{
-				LabelSelector: publicv1.ModelLabelSelector_builder{MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
-					publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a", "site-b"}}.Build(),
-				}}.Build(),
-			}.Build(),
-		}.Build(),
-		Status: publicv1.ModelStatus_builder{
-			Phase: publicv1.ModelPhase_MODEL_PHASE_READY,
-		}.Build(),
-	}.Build()
-
-	var output strings.Builder
-	if err := renderList(&output, []*publicv1.Model{model}); err != nil {
-		t.Fatalf("renderList: %v", err)
-	}
-	normalized := strings.Join(strings.Fields(output.String()), " ")
-	for _, value := range []string{
-		"ID NAME STATUS INFERENCE CLUSTERS SOURCE",
-		"granite-3b granite-3b MODEL_PHASE_READY site-a,site-b hf://ibm-granite/granite-3b",
-	} {
-		if !strings.Contains(normalized, value) {
-			t.Errorf("renderList output %q does not contain %q", normalized, value)
-		}
-	}
-}
-
-func TestEditAcceptsServerSupportedMaskPaths(t *testing.T) {
-	filename := filepath.Join(t.TempDir(), "model.json")
-	if err := os.WriteFile(filename, []byte(`{"id":"granite-3b"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := EditCmd()
-	cmd.SilenceErrors = true
-	cmd.SilenceUsage = true
-	cmd.SetContext(config.SettingsIntoContext(context.Background(), &config.Settings{}))
-	cmd.SetArgs([]string{"-f", filename, "--update-mask", " object.spec.replicas, metadata.labels.team "})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "there is no configuration") {
-		t.Fatalf("Edit error = %v, want connection setup after accepting both API mask paths", err)
-	}
-}
-
-func TestFinishConnectionPreservesCommandError(t *testing.T) {
-	commandErr := errors.New("update failed")
-	closeErr := errors.New("close failed")
-	for _, test := range []struct {
-		name    string
-		initial error
-	}{
-		{name: "successful command"},
-		{name: "failed command", initial: commandErr},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			result := test.initial
-			finishConnection(func() error { return closeErr }, &result)
-			if !errors.Is(result, closeErr) {
-				t.Errorf("result = %v, want close error", result)
-			}
-			if test.initial != nil && !errors.Is(result, test.initial) {
-				t.Errorf("result = %v, want original command error", result)
-			}
-		})
-	}
-}
 
 type pagedPlacementClustersClient struct {
 	publicv1.PlacementClustersClient
@@ -132,16 +54,88 @@ func (c *pagedPlacementClustersClient) List(
 	}.Build(), nil
 }
 
-func TestListPlacementClusterNamesReadsEveryPageAndReturnsUniqueSortedNames(t *testing.T) {
-	client := &pagedPlacementClustersClient{names: []string{"shared", "alpha", "shared", "beta", "alpha"}, pages: 2}
-	names, err := listPlacementClusterNames(context.Background(), client)
-	if err != nil {
-		t.Fatalf("listPlacementClusterNames: %v", err)
-	}
-	if want := []string{"alpha", "beta", "shared"}; !slices.Equal(names, want) {
-		t.Errorf("names=%v, want %v", names, want)
-	}
-	if want := []int32{0, 2, 4}; !slices.Equal(client.offsets, want) {
-		t.Errorf("offsets=%v, want %v", client.offsets, want)
-	}
-}
+var _ = Describe("Model commands", func() {
+	DescribeTable(
+		"registers model operations",
+		func(command *cobra.Command, expected string) {
+			Expect(command.Name()).To(Equal(expected))
+		},
+		Entry("list", ListCmd(), "models"),
+		Entry("get", GetCmd(), "model"),
+		Entry("create", CreateCmd(), "model"),
+		Entry("edit", EditCmd(), "model"),
+		Entry("delete", DeleteCmd(), "model"),
+		Entry("placement clusters", PlacementClustersCmd(), "model-placement-clusters"),
+	)
+
+	It("renders the model list", func() {
+		model := publicv1.Model_builder{
+			Id: "granite-3b",
+			Metadata: publicv1.Metadata_builder{
+				Name: "granite-3b",
+			}.Build(),
+			Spec: publicv1.ModelSpec_builder{
+				Model:    publicv1.ModelSource_builder{Uri: "hf://ibm-granite/granite-3b"}.Build(),
+				BaseRefs: []string{"vllm-cuda"},
+				Placement: publicv1.ModelPlacement_builder{
+					LabelSelector: publicv1.ModelLabelSelector_builder{MatchExpressions: []*publicv1.ModelLabelSelectorRequirement{
+						publicv1.ModelLabelSelectorRequirement_builder{Key: "name", Operator: publicv1.ModelLabelSelectorOperator_MODEL_LABEL_SELECTOR_OPERATOR_IN, Values: []string{"site-a", "site-b"}}.Build(),
+					}}.Build(),
+				}.Build(),
+			}.Build(),
+			Status: publicv1.ModelStatus_builder{
+				Phase: publicv1.ModelPhase_MODEL_PHASE_READY,
+			}.Build(),
+		}.Build()
+
+		var output strings.Builder
+		Expect(renderList(&output, []*publicv1.Model{model})).To(Succeed())
+		normalized := strings.Join(strings.Fields(output.String()), " ")
+		Expect(normalized).To(ContainSubstring("ID NAME STATUS INFERENCE CLUSTERS SOURCE"))
+		Expect(normalized).To(ContainSubstring(
+			"granite-3b granite-3b MODEL_PHASE_READY site-a,site-b hf://ibm-granite/granite-3b",
+		))
+	})
+
+	It("edit accepts server supported mask paths", func() {
+		filename := filepath.Join(GinkgoT().TempDir(), "model.json")
+		Expect(os.WriteFile(filename, []byte(`{"id":"granite-3b"}`), 0o600)).To(Succeed())
+
+		cmd := EditCmd()
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetContext(config.SettingsIntoContext(context.Background(), &config.Settings{}))
+		cmd.SetArgs([]string{"-f", filename, "--update-mask", " object.spec.replicas, metadata.labels.team "})
+
+		// Reaching connection setup means both API mask paths were accepted:
+		err := cmd.Execute()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("there is no configuration"))
+	})
+
+	DescribeTable(
+		"finishing the connection preserves the command error",
+		func(initial error) {
+			closeErr := errors.New("close failed")
+			result := initial
+			finishConnection(func() error { return closeErr }, &result)
+			Expect(errors.Is(result, closeErr)).To(BeTrue(), "result = %v, want close error", result)
+			if initial != nil {
+				Expect(errors.Is(result, initial)).To(BeTrue(), "result = %v, want original command error", result)
+			}
+		},
+		Entry("successful command", nil),
+		Entry("failed command", errors.New("update failed")),
+	)
+
+	It("lists placement cluster names reading every page and returns unique sorted names", func() {
+		client := &pagedPlacementClustersClient{
+			names: []string{"shared", "alpha", "shared", "beta", "alpha"},
+			pages: 2,
+		}
+		names, err := listPlacementClusterNames(context.Background(), client)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(names).To(Equal([]string{"alpha", "beta", "shared"}))
+		Expect(client.offsets).To(Equal([]int32{0, 2, 4}))
+	})
+})

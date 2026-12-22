@@ -17,7 +17,8 @@ export const toSpokeView = (object: WorkloadCluster): ClusterView => {
   const spec = object.spec?.maasSpokeConfig;
   const managed = object.status?.maasSpokeStatus?.managedCluster;
   const location = managed?.location;
-  const gpuCapacity = managed?.capacity['nvidia.com/gpu'];
+  const capacity = nonEmpty(managed?.capacity);
+  const gpuCapacity = capacity ? (capacity['nvidia.com/gpu'] ?? '0') : undefined;
   const aiGridEnabled = managed?.aiGridMember ?? false;
   const observed =
     managed && (managed.state || aiGridEnabled || managed.role || managed.locationLabel) ? managed : undefined;
@@ -82,7 +83,7 @@ export const toSpokeView = (object: WorkloadCluster): ClusterView => {
     kubernetesVersion: managed?.kubernetesVersion || undefined,
     platform: managed?.platform || undefined,
     product: managed?.product || undefined,
-    capacity: nonEmpty(managed?.capacity),
+    capacity,
     allocatable: nonEmpty(managed?.allocatable),
     gpuCapacity: gpuCapacity && /^\d+$/.test(gpuCapacity) ? Number(gpuCapacity) : undefined,
     gpus:

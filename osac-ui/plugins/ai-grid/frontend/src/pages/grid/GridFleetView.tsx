@@ -447,7 +447,7 @@ export const GridFleetView: React.FC<Props> = ({ clusters, clustersByName, model
       <DetailsSection
         title="Clusters"
         headingLevel="h3"
-        count={clustersOf(model).length}
+        count={model.selectedClusters.length}
         help="The AI grid clusters selected for this model. Being listed here does not confirm that the model is serving on the cluster."
       >
         {clusterLinks(model)}

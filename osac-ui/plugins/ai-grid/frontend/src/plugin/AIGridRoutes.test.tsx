@@ -1058,6 +1058,7 @@ it('lists registered spokes by Fulfillment ID and opens the matching details', a
       clusterTypes: ['CLUSTER_TYPE_MAAS_SPOKE'],
       maasSpokeConfig: { maasHub: { id: 'hub-a' }, managedCluster: { name: 'registered-cluster' } },
     },
+    status: { maasSpokeStatus: { managedCluster: { capacity: { cpu: '8' } } } },
   };
   const requests = setup('/extensions/ai-grid/clusters', true, async (path, init, search) => {
     if (path === `${rpc}/List`) {
@@ -1079,6 +1080,7 @@ it('lists registered spokes by Fulfillment ID and opens the matching details', a
 
   expect(await screen.findByText(/Use the provider cluster source for first enrollment/)).toBeVisible();
   const link = await screen.findByRole('link', { name: 'registered-cluster' });
+  expect(within(link.closest('tr')!).getByText('No GPUs')).toBeVisible();
   expect(link).toHaveAttribute('href', '/extensions/ai-grid/clusters/spoke-123?clusterSource=fulfillment');
   await userEvent.click(link);
   expect(await screen.findByRole('heading', { name: 'registered-cluster' })).toBeVisible();

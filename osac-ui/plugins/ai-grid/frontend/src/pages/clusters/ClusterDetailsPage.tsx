@@ -529,7 +529,7 @@ export const ClusterDetailsPage: React.FC = () => {
         loadingLabel="Loading cluster"
         notFound={{
           what: 'Cluster',
-          name: cluster?.name,
+          name: cluster?.name ?? name,
           listPath,
           listLabel: title,
         }}

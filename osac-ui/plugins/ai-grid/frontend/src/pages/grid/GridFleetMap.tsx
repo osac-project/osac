@@ -235,7 +235,7 @@ export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, ti
           if (focused && map.current?.hasLayer(marker)) marker.openTooltip();
         });
       } else {
-        marker.on('click', () => select.current(first.name));
+        marker.on('click', () => select.current(clusterId(first)));
       }
       bounds.extend(latLng);
     });

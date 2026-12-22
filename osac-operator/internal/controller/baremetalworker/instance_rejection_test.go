@@ -60,7 +60,7 @@ var _ = Describe("Definitive BMI create rejection classification", func() {
 	})
 })
 
-var _ = Describe("ensureInstance marks definitive Create rejections", func() {
+var _ = Describe("ensureInstance classifies Create errors", func() {
 	rejectedCreate := func(code codes.Code, message string) (*nodeSetClient, error) {
 		r, fc, co := nodeSetHarness("rejection-mark", nodeRequest("standard", 1))
 		fc.createErr = status.Error(code, message)
@@ -72,6 +72,7 @@ var _ = Describe("ensureInstance marks definitive Create rejections", func() {
 		fc, err := rejectedCreate(code, "targets a deleting cluster")
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeTrue(), "sentinel missing from %v", err)
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeFalse())
 		Expect(status.Code(err)).To(Equal(code), "underlying code lost from %v", err)
 		Expect(fc.names).To(Equal([]string{"slot"}), "create was not issued for the selected slot")
 	},
@@ -83,12 +84,21 @@ var _ = Describe("ensureInstance marks definitive Create rejections", func() {
 		Entry("OutOfRange", codes.OutOfRange),
 		Entry("Unimplemented", codes.Unimplemented),
 	)
-	It("does not wrap transport-class Create failures", func() {
-		_, err := rejectedCreate(codes.Unavailable, "outage")
+	DescribeTable("marks transport and unknown Create failures for independent cleanup", func(code codes.Code) {
+		_, err := rejectedCreate(code, "unknown outcome")
 		Expect(err).To(HaveOccurred())
-		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse(), "transport failure marked as rejection: %v", err)
-		Expect(status.Code(err)).To(Equal(codes.Unavailable))
-	})
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeTrue())
+		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse())
+		Expect(status.Code(err)).To(Equal(code))
+	},
+		Entry("Unavailable", codes.Unavailable),
+		Entry("DeadlineExceeded", codes.DeadlineExceeded),
+		Entry("Canceled", codes.Canceled),
+		Entry("Unauthenticated", codes.Unauthenticated),
+		Entry("Unknown", codes.Unknown),
+		Entry("Internal", codes.Internal),
+		Entry("DataLoss", codes.DataLoss),
+	)
 	It("does not wrap the AlreadyExists recovery path", func() {
 		r, fc, co := nodeSetHarness("rejection-already-exists", nodeRequest("standard", 1))
 		fc.createErr = status.Error(codes.AlreadyExists, "exists")
@@ -96,14 +106,29 @@ var _ = Describe("ensureInstance marks definitive Create rejections", func() {
 		_, err := r.ensureInstance(context.Background(), bareMetalWorkerClient{fulfillment: fc}, workerCreateParams{Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "slot"}, "")
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse(), "AlreadyExists recovery marked as rejection: %v", err)
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeFalse())
 	})
-	It("keeps non-status Create failures unwrapped", func() {
+	It("marks non-status Create failures for independent cleanup", func() {
 		r, fc, co := nodeSetHarness("rejection-plain", nodeRequest("standard", 1))
-		fc.failCreate = true
+		createErr := errors.New("interrupted create")
+		fc.createErr = createErr
 		cluster := authoritativeTestCluster(context.Background(), r, co)
 		_, err := r.ensureInstance(context.Background(), bareMetalWorkerClient{fulfillment: fc}, workerCreateParams{Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "slot"}, "")
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse(), "interrupted create marked as rejection: %v", err)
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeTrue())
+		Expect(errors.Is(err, createErr)).To(BeTrue())
+	})
+	It("preserves availability errors while marking a failed Create", func() {
+		r, fc, co := nodeSetHarness("rejection-availability", nodeRequest("standard", 1))
+		createErr := status.Error(codes.Unavailable, "outage")
+		fc.createErr = fmt.Errorf("%w: %w", ErrFulfillmentServiceUnavailable, createErr)
+		cluster := authoritativeTestCluster(context.Background(), r, co)
+		_, err := r.ensureInstance(context.Background(), bareMetalWorkerClient{fulfillment: fc}, workerCreateParams{Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "slot"}, "")
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeTrue())
+		Expect(errors.Is(err, ErrFulfillmentServiceUnavailable)).To(BeTrue())
+		Expect(errors.Is(err, createErr)).To(BeTrue())
+		Expect(status.Code(err)).To(Equal(codes.Unavailable))
 	})
 })
 
@@ -391,13 +416,13 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		Entry("legacy omitted journal", true),
 	)
 
-	It("keeps an unavailable create a raw error with the attempt journal intact", func() {
+	It("preserves the attempt journal after an unavailable Create", func() {
 		r, fc, co := rejectionStageHarness("rejection-unavailable")
 		fc.createErr = status.Error(codes.Unavailable, "outage")
 		res, err := stepStage(r, co)
 		Expect(err).NotTo(HaveOccurred(), "reservation: result=%+v err=%v", res, err)
 		res, err = stepStage(r, co)
-		Expect(err).To(HaveOccurred(), "unavailability must stay a raw error: result=%+v err=%v", res, err)
+		Expect(err).To(HaveOccurred(), "unavailability must be returned: result=%+v err=%v", res, err)
 		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse(), "transport failure recorded as rejection: %v", err)
 		Expect(status.Code(err)).To(Equal(codes.Unavailable), "underlying code lost: %v", err)
 		w := co.Status.Workers[0]
@@ -422,15 +447,42 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		obs := &bmiObservationClient{nodeSetClient: fc, listErr: status.Error(codes.PermissionDenied, "list denied")}
 		r.fulfillment = obs
 		prev := co.Status.Workers[0]
-		_, _, err = r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
 			&co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, indexWorkerBMIs(r, nil))
 		Expect(err).To(HaveOccurred())
+		Expect(stop).To(BeTrue())
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeFalse())
 		Expect(errors.Is(err, errInstanceCreateRejected)).To(BeFalse(), "recovery failure marked as rejection: %v", err)
 		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		w := co.Status.Workers[0]
 		Expect(w.Phase).To(Equal(workerPhaseProvisioning), "recovery failure recorded a rejection: %+v", w)
 		Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "recovery failure recorded a rejection: %+v", w)
 		Expect(w.LastFailureReason).To(BeEmpty(), "recovery failure recorded a rejection: %+v", w)
+	})
+
+	It("ends the pass when AlreadyExists recovery finds another tenant's instance", func() {
+		r, fc, co := rejectionStageHarness("rejection-already-owner")
+		fc.createErr = status.Error(codes.AlreadyExists, "exists")
+		ctx := context.Background()
+		added, err := r.reserveWorkerSlots(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(added).To(BeTrue())
+		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		prev := co.Status.Workers[0]
+		foreign := ownedBMIFixture(co, prev.Instance.Name, "foreign-id")
+		foreign.GetMetadata().SetTenant("another-tenant")
+		fc.bmis = append(fc.bmis, foreign)
+
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
+			&co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, indexWorkerBMIs(r, nil))
+
+		Expect(err).To(MatchError(ContainSubstring("worker ownership")))
+		Expect(stop).To(BeTrue())
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeFalse())
+		Expect(fc.names).To(Equal([]string{prev.Instance.Name}))
+		Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted))
+		Expect(co.Status.Workers[0].Instance.ID).To(BeEmpty())
 	})
 
 	It("surfaces a recording failure instead of swallowing it into the boundary", func() {
@@ -445,9 +497,11 @@ var _ = Describe("createSelectedWorker records rejected creates", func() {
 		// Corrupt the returned checkpoint after the status patch succeeds.
 		r.Client = &rejectionStatusClient{Client: r.Client, stripRejection: true}
 		prev := co.Status.Workers[0]
-		_, _, err = r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co),
 			&co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, indexWorkerBMIs(r, nil))
 		Expect(err).To(HaveOccurred(), "recording failure swallowed into the boundary requeue")
+		Expect(stop).To(BeTrue())
+		Expect(errors.Is(err, errInstanceCreateFailed)).To(BeFalse())
 		Expect(co.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "unverified response copied back")
 		Expect(r.recorder.(*events.FakeRecorder).Events).To(BeEmpty())
 	})

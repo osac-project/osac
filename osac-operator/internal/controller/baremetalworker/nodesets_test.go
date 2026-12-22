@@ -134,18 +134,21 @@ func capacityObservation(r *Reconciler) *workerObservation {
 func runWorkerCapacityStage(r *Reconciler, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	GinkgoHelper()
 	observed := capacityObservation(r)
-	res, err := r.reconcileWorkerLifecycle(context.Background(), co, "tenant")
+	res, err := r.reconcileWorkerLifecycle(context.Background(), co)
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
-	stop, res, err := r.reconcileDueWorkerCapacity(context.Background(), co,
+	stop, res, creationErr := r.reconcileDueWorkerCapacity(context.Background(), co,
 		authoritativeTestCluster(context.Background(), r, co), workerCreationInputs{}, observed)
-	if err != nil || stop {
-		return res, err
+	if stop {
+		return res, creationErr
 	}
 	cleanupRes, err := r.finishWorkerConvergence(context.Background(), co)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if creationErr != nil {
+		return ctrl.Result{}, creationErr
 	}
 	return mergeWorkerWaits(res, cleanupRes), nil
 }

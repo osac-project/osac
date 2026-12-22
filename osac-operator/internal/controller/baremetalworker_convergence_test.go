@@ -22,6 +22,7 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -178,6 +179,38 @@ func (c *agentPatchFaultClient) Patch(ctx context.Context, obj client.Object, p 
 	return c.Client.Patch(ctx, obj, p, opts...)
 }
 
+type infraEnvUIDPatchFaultClient struct {
+	client.Client
+	err error
+}
+
+func (c *infraEnvUIDPatchFaultClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if co, ok := obj.(*api.ClusterOrder); ok && co.Annotations["osac.openshift.io/infraenv-uid"] != "" {
+		return c.err
+	}
+	return c.Client.Patch(ctx, obj, patch, opts...)
+}
+
+type workerReadFaultClient struct {
+	client.Client
+	agentErr    error
+	nodePoolErr error
+}
+
+func (c *workerReadFaultClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if obj.GetObjectKind().GroupVersionKind() == agentGVK && c.agentErr != nil {
+		return c.agentErr
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func (c *workerReadFaultClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if list.GetObjectKind().GroupVersionKind().Kind == "NodePoolList" && c.nodePoolErr != nil {
+		return c.nodePoolErr
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
 type workerDiskImageRaceClient struct {
 	baremetalworker.FulfillmentClient
 	beforeRead func()
@@ -194,6 +227,20 @@ func (f *workerDiskImageRaceClient) GetDiskImage(ctx context.Context, id string)
 		return nil, f.readErr
 	}
 	return f.FulfillmentClient.GetDiskImage(ctx, id)
+}
+
+type workerCreateRaceClient struct {
+	baremetalworker.FulfillmentClient
+	beforeCreate func()
+}
+
+func (f *workerCreateRaceClient) CreateBareMetalInstance(ctx context.Context, obj *privatev1.BareMetalInstance) (*privatev1.BareMetalInstance, error) {
+	if f.beforeCreate != nil {
+		before := f.beforeCreate
+		f.beforeCreate = nil
+		before()
+	}
+	return f.FulfillmentClient.CreateBareMetalInstance(ctx, obj)
 }
 
 var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func() {
@@ -1444,6 +1491,320 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agent) })
 		return getAgent(name)
 	}
+
+	Context("independent worker cleanup", func() {
+		var failed, reserved api.WorkerStatus
+		var createErr error
+		var creates int
+
+		BeforeEach(func() {
+			failed = provision()
+			markFailed()
+			step()
+			latest := getOrder()
+			latest.Spec.NodeRequests = append(latest.Spec.NodeRequests, api.NodeRequest{
+				NodeSet: "pending", NumberOfNodes: 1,
+				BareMetal: &api.BareMetalNodeSpec{InstanceType: "standard"},
+			})
+			Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			step()
+			Expect(getOrder().Status.Workers).To(HaveLen(2))
+			reserved = getOrder().Status.Workers[1]
+			Expect(reserved.CreateState).To(Equal(api.WorkerCreateStateReserved))
+			createErr = status.Error(codes.Internal, "Create failed")
+			fc.SetCreateError(createErr)
+			creates = len(fc.CreateCalls())
+		})
+
+		DescribeTable("cleans a failed worker when recording the InfraEnv UID is rejected", func(rejection error) {
+			const uidKey = "osac.openshift.io/infraenv-uid"
+
+			latest := getOrder()
+			delete(latest.Annotations, uidKey)
+			Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+
+			r = buildReconciler(&infraEnvUIDPatchFaultClient{Client: k8sClient, err: rejection})
+
+			_, err := run()
+
+			Expect(errors.Is(err, rejection)).To(BeTrue())
+			Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+			Expect(getOrder().Annotations).NotTo(HaveKey(uidKey))
+		},
+			Entry("Forbidden", apierrors.NewForbidden(
+				api.GroupVersion.WithResource("clusterorders").GroupResource(),
+				"order", errors.New("UID annotation denied"),
+			)),
+			Entry("Invalid", apierrors.NewInvalid(
+				api.GroupVersion.WithKind("ClusterOrder").GroupKind(),
+				"order", field.ErrorList{field.TooLong(field.NewPath("metadata", "annotations"), "", 256*1024)},
+			)),
+		)
+
+		It("cleans a failed worker while another worker's initial Create keeps failing", func() {
+			expected := reserved
+			expected.CreateState = api.WorkerCreateStateAttempted
+			for attempt := range 3 {
+				_, err := run()
+				Expect(errors.Is(err, createErr)).To(BeTrue())
+				Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+				calls := fc.CreateCalls()
+				Expect(calls).To(HaveLen(creates + attempt + 1))
+				Expect(calls[len(calls)-1].GetMetadata().GetName()).To(Equal(reserved.Instance.Name))
+				pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+				Expect(ok).To(BeTrue())
+				Expect(pending).To(Equal(expected))
+			}
+			retrying, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(retrying.Instance.ID).To(BeEmpty())
+			Expect(retrying.NextRetryTime).NotTo(BeNil())
+		})
+
+		It("cleans a failed worker while another worker's retry Create keeps failing", func() {
+			latest := getOrder()
+			retry := &latest.Status.Workers[1]
+			retry.Phase = "Failed"
+			retry.AttemptCount = 2
+			retry.RetryCount = 2
+			retry.LastFailureReason = "AgentRegistrationTimeout"
+			past := metav1.NewTime(time.Now().Add(-time.Minute))
+			retry.NextRetryTime = &past
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			expected := getOrder().Status.Workers[1]
+			expected.CreateState = api.WorkerCreateStateAttempted
+
+			for attempt := range 3 {
+				_, err := run()
+				Expect(errors.Is(err, createErr)).To(BeTrue())
+				Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+				calls := fc.CreateCalls()
+				Expect(calls).To(HaveLen(creates + attempt + 1))
+				Expect(calls[len(calls)-1].GetMetadata().GetName()).To(Equal(reserved.Instance.Name))
+				pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+				Expect(ok).To(BeTrue())
+				Expect(pending).To(Equal(expected))
+			}
+			retrying, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(retrying.Instance.ID).To(BeEmpty())
+			Expect(retrying.NextRetryTime).NotTo(BeNil())
+		})
+
+		It("cleans a failed worker when another worker's later Create is rejected", func() {
+			expected := reserved
+			expected.CreateState = api.WorkerCreateStateAttempted
+			latest := getOrder()
+			latest.Status.Workers[1] = expected
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			rejected := status.Error(codes.ResourceExhausted, "quota exhausted")
+			fc.SetCreateError(rejected)
+
+			for attempt := range 2 {
+				_, err := run()
+
+				Expect(errors.Is(err, rejected)).To(BeTrue())
+				Expect(status.Code(err)).To(Equal(codes.ResourceExhausted))
+				Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+				calls := fc.CreateCalls()
+				Expect(calls).To(HaveLen(creates + attempt + 1))
+				Expect(calls[len(calls)-1].GetMetadata().GetName()).To(Equal(expected.Instance.Name))
+				pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+				Expect(ok).To(BeTrue())
+				Expect(pending).To(Equal(expected))
+			}
+			cleaned, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(cleaned.Instance.ID).To(BeEmpty())
+			Expect(cleaned.NextRetryTime).NotTo(BeNil())
+		})
+
+		It("cleans a failed worker while NodePool listing fails", func() {
+			latest := getOrder()
+			latest.Status.ClusterReference = &api.ClusterOrderClusterReferenceType{Namespace: co.Namespace, HostedClusterName: co.Name}
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			readErr := apierrors.NewServiceUnavailable("NodePool listing failed")
+			r = buildReconciler(&workerReadFaultClient{Client: k8sClient, nodePoolErr: readErr})
+
+			for range 2 {
+				_, err := run()
+
+				Expect(errors.Is(err, readErr)).To(BeTrue())
+				Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+				Expect(fc.CreateCalls()).To(HaveLen(creates))
+				pending, ok := workerStatusByName(getOrder().Status.Workers, reserved.Name)
+				Expect(ok).To(BeTrue())
+				Expect(pending).To(Equal(reserved))
+			}
+			cleaned, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(cleaned.Instance.ID).To(BeEmpty())
+			Expect(cleaned.NextRetryTime).NotTo(BeNil())
+		})
+
+		It("requests failed-worker deletion while another worker's fresh Agent read fails", func() {
+			fc.SetCreateError(nil)
+			fc.SetPendingDeletion(true)
+			step()
+			pending := getOrder().Status.Workers[1]
+			Expect(pending.Instance.ID).NotTo(BeEmpty())
+			fc.SetHostMAC(failed.Instance.ID, "aa:bb:cc:dd:ee:91")
+			fc.SetHostMAC(pending.Instance.ID, "aa:bb:cc:dd:ee:92")
+			agent := registerUnboundAgent(co.Name+"-pending-agent", "aa:bb:cc:dd:ee:92")
+			Expect(unstructured.SetNestedField(agent.Object, false, "spec", "approved")).To(Succeed())
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			readErr := apierrors.NewServiceUnavailable("Agent read failed")
+			c := &workerReadFaultClient{Client: k8sClient, agentErr: readErr}
+			r = baremetalworker.NewReconciler(c, c, scheme.Scheme, provider, baremetalworker.NewIgnitionFetcher(nil), recorder, testNamespace)
+
+			for range 2 {
+				_, err := run()
+
+				Expect(errors.Is(err, readErr)).To(BeTrue())
+				Expect(fc.DeleteCalls()).To(Equal([]string{failed.Instance.ID}))
+				Expect(fc.CreateCalls()).To(HaveLen(creates + 1))
+				worker, ok := workerStatusByName(getOrder().Status.Workers, pending.Name)
+				Expect(ok).To(BeTrue())
+				Expect(worker).To(Equal(pending))
+				unchanged := getAgent(agent.GetName())
+				Expect(unchanged.GetLabels()).NotTo(HaveKey("osac.openshift.io/worker-name"))
+				Expect(unchanged.Object["spec"]).To(HaveKeyWithValue("approved", false))
+			}
+			waiting, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(waiting.Instance).To(Equal(failed.Instance))
+			Expect(waiting.NextRetryTime).To(BeNil())
+
+			c.agentErr = nil
+			step()
+			Expect(getAgent(agent.GetName()).GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", pending.Name))
+			fc.CompleteDeletion(failed.Instance.ID)
+			for range 3 {
+				step()
+			}
+			cleaned, ok := workerStatusByName(getOrder().Status.Workers, failed.Name)
+			Expect(ok).To(BeTrue())
+			Expect(cleaned.Instance.ID).To(BeEmpty())
+			Expect(cleaned.NextRetryTime).NotTo(BeNil())
+		})
+
+		It("stops cleanup after a real reservation conflict", func() {
+			latest := getOrder()
+			latest.Status.Workers = latest.Status.Workers[:1]
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			before := getOrder().Status.Workers
+			injected := false
+			r = buildReconciler(&workerStatusFaultClient{Client: k8sClient, fail: func(next *api.ClusterOrder) bool {
+				if !injected && len(next.Status.Workers) == 2 {
+					injected = true
+					latest := getOrder()
+					latest.SetStatusCondition("ConcurrentOwner", metav1.ConditionTrue, "preserved", "RaceFixture")
+					Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+				}
+				return false
+			}})
+
+			_, err := run()
+
+			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(injected).To(BeTrue())
+			Expect(getOrder().Status.Workers).To(Equal(before))
+			Expect(apimeta.IsStatusConditionTrue(getOrder().Status.Conditions, "ConcurrentOwner")).To(BeTrue())
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+		})
+
+		It("stops cleanup when a creation-input condition cannot be saved", func() {
+			fc.AddClusterVersion(privatev1.ClusterVersion_builder{Id: "version", Spec: privatev1.ClusterVersionSpec_builder{}.Build()}.Build())
+			writeErr := apierrors.NewServiceUnavailable("status write failed")
+			r = buildReconciler(&workerStatusFaultClient{Client: k8sClient, err: writeErr, fail: func(next *api.ClusterOrder) bool {
+				return apimeta.IsStatusConditionTrue(next.Status.Conditions, api.ConditionRHCOSImageNotFound)
+			}})
+			before := getOrder().Status.Workers
+
+			_, err := run()
+
+			Expect(errors.Is(err, writeErr)).To(BeTrue())
+			Expect(getOrder().Status.Workers).To(Equal(before))
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+		})
+
+		It("stops cleanup after a real idle-capacity condition conflict", func() {
+			latest := getOrder()
+			latest.Status.Workers[1].Phase = "Failed"
+			future := metav1.NewTime(time.Now().Add(time.Hour))
+			latest.Status.Workers[1].NextRetryTime = &future
+			latest.SetStatusCondition(api.ConditionFulfillmentServiceUnavailable, metav1.ConditionTrue, "unavailable", "Unavailable")
+			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+			before := getOrder().Status.Workers
+			injected := false
+			r = buildReconciler(&workerStatusFaultClient{Client: k8sClient, fail: func(next *api.ClusterOrder) bool {
+				if !injected && apimeta.IsStatusConditionFalse(next.Status.Conditions, api.ConditionFulfillmentServiceUnavailable) {
+					injected = true
+					latest := getOrder()
+					latest.SetStatusCondition("ConcurrentOwner", metav1.ConditionTrue, "preserved", "RaceFixture")
+					Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+				}
+				return false
+			}})
+
+			_, err := run()
+
+			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(injected).To(BeTrue())
+			Expect(getOrder().Status.Workers).To(Equal(before))
+			Expect(apimeta.IsStatusConditionTrue(getOrder().Status.Conditions, "ConcurrentOwner")).To(BeTrue())
+			Expect(fc.CreateCalls()).To(HaveLen(creates))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+		})
+
+		It("defers cleanup when the worker plan changes during a failed Create", func() {
+			provider = &workerCreateRaceClient{FulfillmentClient: fc, beforeCreate: func() {
+				latest := getOrder()
+				latest.Spec.NodeRequests[1].NumberOfNodes = 2
+				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			}}
+			r = buildReconciler(k8sClient)
+
+			result, err := run()
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(time.Second))
+			latest := getOrder()
+			Expect(latest.Spec.NodeRequests[1].NumberOfNodes).To(Equal(2))
+			Expect(latest.Status.Workers).To(HaveLen(2))
+			Expect(latest.Status.Workers[0].Instance).To(Equal(failed.Instance))
+			Expect(latest.Status.Workers[1].CreateState).To(Equal(api.WorkerCreateStateAttempted))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			Expect(fc.CreateCalls()).To(HaveLen(creates + 1))
+		})
+
+		It("defers cleanup to the teardown gate when deletion starts during a failed Create", func() {
+			latest := getOrder()
+			latest.Spec.SupportsAutomaticCaaSEndpoints = true
+			Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+			provider = &workerCreateRaceClient{FulfillmentClient: fc, beforeCreate: func() {
+				Expect(k8sClient.Delete(ctx, getOrder())).To(Succeed())
+			}}
+			r = buildReconciler(k8sClient)
+			r.NetworkingProvisioningEnabled = false
+
+			result, err := run()
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(time.Second))
+			latest = getOrder()
+			Expect(latest.DeletionTimestamp.IsZero()).To(BeFalse())
+			Expect(apimeta.IsStatusConditionTrue(latest.Status.Conditions,
+				string(api.ClusterOrderConditionClusterTeardownReady))).To(BeFalse())
+			Expect(latest.Status.Workers[0].Instance).To(Equal(failed.Instance))
+			Expect(latest.Status.Workers[1].CreateState).To(Equal(api.WorkerCreateStateAttempted))
+			Expect(fc.DeleteCalls()).To(BeEmpty())
+			Expect(fc.CreateCalls()).To(HaveLen(creates + 1))
+		})
+	})
 
 	It("cleans a failed worker while another worker waits for its instance type", func() {
 		failed := provision()

@@ -127,12 +127,13 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		r, fc, co, inputs := computeStageHarness()
 		fc.responseErr = status.Error(codes.DeadlineExceeded, "lost acknowledgement")
 		prev := co.Status.Workers[0]
-		_, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
+		stop, _, err := r.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, r, co), &co.Spec.NodeRequests[0], &prev, inputs, &workerObservation{
 			instances: map[v1alpha1.WorkerKind]*instanceObservation{
 				v1alpha1.WorkerKindComputeInstance: indexWorkerInstances(computeWorkerClient{fulfillment: fc}, nil),
 			},
 		})
 		Expect(err).To(HaveOccurred())
+		Expect(stop).To(BeFalse())
 		Expect(fc.reservationMissing).To(BeFalse())
 		Expect(fc.created).To(HaveLen(1))
 		spec := fc.created[0].GetSpec()
@@ -147,8 +148,9 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		observed, _, err := restarted.observeWorkerResources(ctx, co)
 		Expect(err).NotTo(HaveOccurred())
 		prev = co.Status.Workers[0]
-		_, _, err = restarted.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, restarted, co), &co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, observed)
+		stop, _, err = restarted.createSelectedWorker(ctx, co, authoritativeTestCluster(ctx, restarted, co), &co.Spec.NodeRequests[0], &prev, workerCreationInputs{}, observed)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(stop).To(BeTrue())
 		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 		Expect(co.Status.Workers[0].Instance.ID).To(Equal("compute-1"))
 		Expect(fc.created).To(HaveLen(1))

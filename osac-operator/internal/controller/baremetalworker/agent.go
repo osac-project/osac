@@ -218,7 +218,8 @@ func (r *Reconciler) matchAndBindAgents(
 	bound := 0
 	var firstErr error
 	recordError := func(worker string, err error) {
-		if firstErr == nil {
+		// Identity and write errors must stop cleanup, even after a read error.
+		if firstErr == nil || (isWorkerReadError(firstErr) && !isWorkerReadError(err)) {
 			firstErr = err
 		}
 		log.Info("skipping worker after Agent binding error; continuing with other workers",
@@ -265,7 +266,7 @@ func (r *Reconciler) matchAndBindAgents(
 				}
 				// One candidate's read failure must not stop other workers from
 				// recording their Agent identity in this pass.
-				recordError(w.Name, err)
+				recordError(w.Name, workerReadError{err})
 				continue
 			}
 			if latest.GetUID() != association.agent.GetUID() || !latest.GetDeletionTimestamp().IsZero() {
@@ -343,7 +344,7 @@ func (r *Reconciler) bindAgent(
 	latest := &unstructured.Unstructured{}
 	latest.SetGroupVersionKind(agentGVK)
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(agent), latest); err != nil {
-		return err
+		return workerReadError{err}
 	}
 	// The unstructured client may not preserve the GVK on the object returned
 	// by an authoritative read. Restore it before Patch so clients and tests

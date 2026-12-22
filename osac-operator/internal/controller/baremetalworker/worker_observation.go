@@ -81,7 +81,7 @@ func (r *Reconciler) observeWorkerNetworkAttachments(ctx context.Context, o *wor
 	}
 	attachments := &v1alpha1.NetworkAttachmentList{}
 	if err := reader.List(ctx, attachments, client.InNamespace(r.networkingNamespace)); err != nil {
-		return fmt.Errorf("observing worker NetworkAttachments: %w", err)
+		return workerReadError{fmt.Errorf("observing worker NetworkAttachments: %w", err)}
 	}
 	for i := range attachments.Items {
 		attachment := &attachments.Items[i]

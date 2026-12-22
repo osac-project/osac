@@ -71,7 +71,7 @@ func (r *Reconciler) bareMetalWorkerNetworkConfigReady(
 		if meta.IsNoMatchError(err) {
 			return true, nil
 		}
-		return false, err
+		return false, workerReadError{err}
 	}
 	wanted := co.Name + "-" + agent.GetName() + "-network"
 	if agent.GetUID() == "" {

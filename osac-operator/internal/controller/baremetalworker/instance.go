@@ -82,6 +82,9 @@ type instanceState struct {
 // a new instance.
 var errInstanceCreateRejected = errors.New("instance create rejected")
 
+// errInstanceCreateFailed means Create failed and the instance may exist.
+var errInstanceCreateFailed = errors.New("instance create failed")
+
 // isDefinitiveCreateRejection reports whether err is a terminal fulfillment
 // rejection of a BMI Create: the server refused the request and rolled back its
 // transaction, so no BMI can exist for the attempt. Transport-class failures
@@ -113,7 +116,7 @@ func (r *Reconciler) ensureInstance(
 		if ok && isDefinitiveCreateRejection(err) {
 			return nil, fmt.Errorf("%w: creating instance %s: %w", errInstanceCreateRejected, params.Name, err)
 		}
-		return nil, fmt.Errorf("creating instance %s: %w", params.Name, err)
+		return nil, fmt.Errorf("%w: creating instance %s: %w", errInstanceCreateFailed, params.Name, err)
 	}
 	if created == nil || created.GetId() == "" {
 		return nil, fmt.Errorf("%w: instance %s Create returned no identity", errWorkerRecoveryPending, params.Name)

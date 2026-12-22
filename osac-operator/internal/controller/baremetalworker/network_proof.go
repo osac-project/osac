@@ -89,7 +89,7 @@ func (r *Reconciler) readFreshWorkerBinding(
 	}
 	instance, err := instanceClient.Get(ctx, worker.Instance.ID)
 	if err != nil {
-		return workerBindingStatus{}, err
+		return workerBindingStatus{}, workerReadError{err}
 	}
 	if instance == nil {
 		return workerBindingStatus{}, nil

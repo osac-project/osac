@@ -22,11 +22,7 @@ FULFILLMENT_AUTH_HOOKS = {
     "seed-cluster-versions": "osac/templates/hooks/seed-cluster-versions.yaml",
     "register-local-storage": "osac/templates/hooks/register-local-storage.yaml",
 }
-PLATFORM_IDENTITY_HOOKS = {
-    "create-network-class",
-    "seed-cluster-versions",
-    "register-local-storage",
-}
+PLATFORM_IDENTITY_HOOKS = {"create-network-class", "seed-cluster-versions", "register-local-storage"}
 
 
 def render(
@@ -89,9 +85,7 @@ def select(docs: list[str], source: str, name: str | None = None) -> str:
 
 
 def trust_reconciler_enabled(operator: str) -> bool:
-    match = re.search(
-        r'- name: OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER\n\s+value: "(true|false)"', operator
-    )
+    match = re.search(r'- name: OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER\n\s+value: "(true|false)"', operator)
     if match is None:
         raise AssertionError("rendered operator deployment is missing the trust reconciler setting")
     return match.group(1) == "true"
@@ -116,9 +110,7 @@ def check_main_container_tls(job: str, name: str) -> None:
 def check_openshift_restricted_scc(job: str, name: str) -> None:
     template = job.split("  template:\n", 1)[1]
     pod_metadata, pod_spec = template.split("    spec:\n", 1)
-    assert re.search(
-        r"(?m)^      annotations:\n        openshift.io/required-scc: restricted-v2$", pod_metadata
-    ), name
+    assert re.search(r"(?m)^      annotations:\n        openshift.io/required-scc: restricted-v2$", pod_metadata), name
     assert not re.search(r"(?m)^      hostUsers: false$", pod_spec), name
     assert re.search(r"(?m)^        runAsNonRoot: true$", pod_spec), name
     assert not re.search(r"(?m)^        (?:runAsUser|runAsGroup|fsGroup):", pod_spec), name
@@ -127,11 +119,7 @@ def check_openshift_restricted_scc(job: str, name: str) -> None:
 def check_kind_non_root_identity(job: str, name: str) -> None:
     template = job.split("  template:\n", 1)[1]
     pod_spec = template.split("    spec:\n", 1)[1]
-    for field, value in (
-        ("runAsNonRoot", "true"),
-        ("runAsUser", "1000"),
-        ("fsGroup", "1000"),
-    ):
+    for field, value in (("runAsNonRoot", "true"), ("runAsUser", "1000"), ("fsGroup", "1000")):
         assert re.search(rf"(?m)^        {field}: {value}$", pod_spec), name
 
 
@@ -262,34 +250,12 @@ def check_custom_auth_credentials() -> None:
 
 def check_profile_emergency_service_accounts() -> None:
     expected_profiles = {
-        "caas-ci/instance.yaml": {
-            "admin",
-            "template-publisher",
-            "osac-metering",
-        },
-        "vmaas-ci/instance.yaml": {
-            "admin",
-            "template-publisher",
-            "osac-metering",
-        },
-        "dev/instance.yaml": {
-            "admin",
-            "template-publisher",
-            "osac-metering",
-        },
-        "bmaas-ci/instance.yaml": {
-            "admin",
-            "template-publisher",
-            "osac-metering",
-        },
-        "dev/kind-instance.yaml": {
-            "admin",
-        },
-        "full-ci/instance.yaml": {
-            "admin",
-            "template-publisher",
-            "osac-metering",
-        },
+        "caas-ci/instance.yaml": {"admin", "template-publisher", "osac-metering"},
+        "vmaas-ci/instance.yaml": {"admin", "template-publisher", "osac-metering"},
+        "dev/instance.yaml": {"admin", "template-publisher", "osac-metering"},
+        "bmaas-ci/instance.yaml": {"admin", "template-publisher", "osac-metering"},
+        "dev/kind-instance.yaml": {"admin"},
+        "full-ci/instance.yaml": {"admin", "template-publisher", "osac-metering"},
     }
     for profile, expected_accounts in expected_profiles.items():
         cmd = [
@@ -316,10 +282,7 @@ def check_profile_emergency_service_accounts() -> None:
         ]
         manifest = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
         docs = [doc for doc in manifest.split("\n---\n") if doc.strip()]
-        deployment = select(
-            docs,
-            "osac/charts/service/templates/grpc-server/deployment.yaml",
-        )
+        deployment = select(docs, "osac/charts/service/templates/grpc-server/deployment.yaml")
         match = re.search(r"--emergency-service-accounts=([^\s]+)", deployment)
         assert match, profile
         accounts = set(match.group(1).split(","))
@@ -353,9 +316,7 @@ def check_trust_gate(enabled: bool) -> None:
 
 def check_infra_ca_bundle_targets() -> None:
     script = (CHART.parents[1] / "charts/osac-infra/files/hooks/apply-ca-bundle.sh").read_text(encoding="utf-8")
-    template = (CHART.parents[1] / "charts/osac-infra/templates/hooks/apply-ca-bundle.yaml").read_text(
-        encoding="utf-8"
-    )
+    template = (CHART.parents[1] / "charts/osac-infra/templates/hooks/apply-ca-bundle.yaml").read_text(encoding="utf-8")
     assert '- "${RELEASE_NAMESPACE}"' in script
     assert '- "${OSAC_NAMESPACE}"' in script
     assert "CSI_NAMESPACE" not in script

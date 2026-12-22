@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Flex, FlexItem } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { SecurityGroup, VirtualNetwork } from '@osac/types';
@@ -8,8 +7,6 @@ import { resourceDisplayName } from '@osac/ui-components/components/networking/n
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
-import { networkingResourceOrigin } from './networking-resource-origin';
-import NetworkingResourceOriginBadge from './NetworkingResourceOriginBadge';
 import { securityGroupDetailsPath } from './security-group-list-utils';
 import SecurityGroupActionsMenu from './SecurityGroupActionsMenu';
 import { SecurityGroupStatusLabel } from './SecurityGroupStatusLabel';
@@ -70,22 +67,10 @@ export const SecurityGroupsTable = ({
           return (
             <Tr key={securityGroup.id}>
               <Td dataLabel={columnLabels.name}>
-                <Flex alignItems={{ default: 'alignItemsCenter' }} flexWrap={{ default: 'nowrap' }}>
-                  <FlexItem>
-                    <ResourceNameField
-                      resource={securityGroup}
-                      detailsUrl={securityGroupDetailsPath(securityGroup.id)}
-                    />
-                  </FlexItem>
-                  {networkingResourceOrigin(securityGroup) === 'auto' && (
-                    <FlexItem>
-                      <NetworkingResourceOriginBadge
-                        origin="auto"
-                        labels={securityGroup.metadata?.labels}
-                      />
-                    </FlexItem>
-                  )}
-                </Flex>
+                <ResourceNameField
+                  resource={securityGroup}
+                  detailsUrl={securityGroupDetailsPath(securityGroup.id)}
+                />
               </Td>
               <Td dataLabel={columnLabels.status}>
                 <SecurityGroupStatusLabel securityGroup={securityGroup} />

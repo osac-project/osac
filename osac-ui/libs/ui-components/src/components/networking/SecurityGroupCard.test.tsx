@@ -1,5 +1,4 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -46,8 +45,7 @@ describe('SecurityGroupCard', () => {
     expect(screen.getByText('app-net')).toBeInTheDocument();
   });
 
-  it('marks an auto-created group with an Auto label next to the name', async () => {
-    const user = userEvent.setup();
+  it('shows no origin label for an auto-created group', () => {
     renderCard(
       makeGroup({
         metadata: {
@@ -60,12 +58,7 @@ describe('SecurityGroupCard', () => {
       }),
     );
 
-    expect(screen.getByText('Auto')).toBeInTheDocument();
-
-    await user.hover(screen.getByText('Auto'));
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'Created automatically for virtual machine vm-1. It is deleted with it.',
-    );
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument();
   });
 
   it('shows no origin label for ordinary and system-managed groups', () => {

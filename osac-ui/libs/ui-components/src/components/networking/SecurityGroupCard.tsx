@@ -7,8 +7,6 @@ import {
   DescriptionListGroup,
   DescriptionListTerm,
   Divider,
-  Flex,
-  FlexItem,
 } from '@patternfly/react-core';
 import { RhUiLockFillIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-lock-fill-icon';
 
@@ -19,8 +17,6 @@ import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCar
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
-import { networkingResourceOrigin } from './networking-resource-origin';
-import NetworkingResourceOriginBadge from './NetworkingResourceOriginBadge';
 import { securityGroupDetailsPath } from './security-group-list-utils';
 import SecurityGroupActionsMenu from './SecurityGroupActionsMenu';
 import { SecurityGroupStatusLabel } from './SecurityGroupStatusLabel';
@@ -43,22 +39,10 @@ const SecurityGroupCard = ({ securityGroup, virtualNetworksById }: SecurityGroup
   return (
     <ListPageCard
       title={
-        <Flex alignItems={{ default: 'alignItemsCenter' }} flexWrap={{ default: 'nowrap' }}>
-          <FlexItem>
-            <ResourceNameField
-              resource={securityGroup}
-              detailsUrl={securityGroupDetailsPath(securityGroup.id)}
-            />
-          </FlexItem>
-          {networkingResourceOrigin(securityGroup) === 'auto' && (
-            <FlexItem>
-              <NetworkingResourceOriginBadge
-                origin="auto"
-                labels={securityGroup.metadata?.labels}
-              />
-            </FlexItem>
-          )}
-        </Flex>
+        <ResourceNameField
+          resource={securityGroup}
+          detailsUrl={securityGroupDetailsPath(securityGroup.id)}
+        />
       }
       icon={<RhUiLockFillIcon />}
       statusLabel={<SecurityGroupStatusLabel securityGroup={securityGroup} />}

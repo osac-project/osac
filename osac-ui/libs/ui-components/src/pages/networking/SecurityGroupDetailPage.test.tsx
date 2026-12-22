@@ -169,14 +169,14 @@ describe('SecurityGroupDetailPage', () => {
     expect(outboundCard).toHaveClass('pf-m-full-height');
   });
 
-  it('labels a system-managed group and explains it', () => {
+  it('explains a system-managed group without an origin label', () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/default': 'true' }));
 
     renderPage();
 
     const heading = screen.getByRole('heading', { level: 1, name: 'sg-web' });
     expect(heading).toBeInTheDocument();
-    expect(screen.getByText('System managed')).toBeInTheDocument();
+    expect(screen.queryByText('System managed')).not.toBeInTheDocument();
     expect(
       screen.getByText(
         'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
@@ -184,13 +184,13 @@ describe('SecurityGroupDetailPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('labels an auto-created group and explains it', () => {
+  it('explains an auto-created group without an origin label', () => {
     mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
 
     renderPage();
 
     expect(screen.getByRole('heading', { level: 1, name: 'sg-web' })).toBeInTheDocument();
-    expect(screen.getAllByText('Auto').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument();
     expect(
       screen.getByText(
         'This security group was created automatically for the workload that uses it. Its rules cannot be edited, and it is deleted together with that workload.',

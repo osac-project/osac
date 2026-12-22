@@ -27,7 +27,6 @@ import { SecurityGroupState, SecurityGroups, VirtualNetworks } from '@osac/types
 import { useGetResource, useListResource } from '../../api/use-resource';
 import { resourceDisplayName } from '../../components/networking/networking';
 import { networkingResourceOrigin } from '../../components/networking/networking-resource-origin';
-import NetworkingResourceOriginBadge from '../../components/networking/NetworkingResourceOriginBadge';
 import SecurityGroupDeleteConfirmModal from '../../components/networking/SecurityGroupDeleteConfirmModal';
 import SecurityGroupEditRulesModal from '../../components/networking/SecurityGroupEditRulesModal';
 import SecurityGroupOriginInfoAlert from '../../components/networking/SecurityGroupOriginInfoAlert';
@@ -80,11 +79,6 @@ export const SecurityGroupDetailPage = () => {
   return (
     <ListPage
       title={sgName}
-      titleAddon={
-        origin ? (
-          <NetworkingResourceOriginBadge origin={origin} labels={sg?.metadata?.labels} />
-        ) : undefined
-      }
       breadcrumb={
         <Breadcrumb>
           <BreadcrumbItem>

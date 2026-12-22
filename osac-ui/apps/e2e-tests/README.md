@@ -148,7 +148,7 @@ nearest existing page helper and locator for the feature being tested.
 ## External IP (networking) suite
 
 `src/networking/` covers the tenant External IP management UI: list columns,
-create wizard validation, create and delete, tenant scoping, cross-tenant denial
+create page validation, create and delete, tenant scoping, cross-tenant denial
 (when a second tenant admin is configured), and the list error state. Its inputs
 are environment variables, not `extravars.yaml`, so it can never pick up a VMaaS
 value by accident.

@@ -99,14 +99,7 @@ export const SecurityGroupDetailPage = () => {
                 </Button>
               </Tooltip>
             ) : (
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (canEditRules) {
-                    setShowEditModal(true);
-                  }
-                }}
-              >
+              <Button variant="primary" onClick={() => setShowEditModal(true)}>
                 {t('Edit rules')}
               </Button>
             )}
@@ -192,35 +185,27 @@ export const SecurityGroupDetailPage = () => {
 
           <StackItem>
             <Grid hasGutter>
-              <GridItem md={6}>
-                <Card isFullHeight>
-                  <CardTitle component="h2">
-                    {t('Inbound rules')} ({ingressRules.length})
-                  </CardTitle>
-                  <CardBody style={RULES_CARD_BODY_STYLE}>
-                    <SecurityGroupRulesTable
-                      rules={ingressRules}
-                      direction="ingress"
-                      onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
-                    />
-                  </CardBody>
-                </Card>
-              </GridItem>
-
-              <GridItem md={6}>
-                <Card isFullHeight>
-                  <CardTitle component="h2">
-                    {t('Outbound rules')} ({egressRules.length})
-                  </CardTitle>
-                  <CardBody style={RULES_CARD_BODY_STYLE}>
-                    <SecurityGroupRulesTable
-                      rules={egressRules}
-                      direction="egress"
-                      onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
-                    />
-                  </CardBody>
-                </Card>
-              </GridItem>
+              {(
+                [
+                  { label: t('Inbound rules'), rules: ingressRules, direction: 'ingress' },
+                  { label: t('Outbound rules'), rules: egressRules, direction: 'egress' },
+                ] as const
+              ).map(({ label, rules, direction }) => (
+                <GridItem key={direction} md={6}>
+                  <Card isFullHeight>
+                    <CardTitle component="h2">
+                      {label} ({rules.length})
+                    </CardTitle>
+                    <CardBody style={RULES_CARD_BODY_STYLE}>
+                      <SecurityGroupRulesTable
+                        rules={rules}
+                        direction={direction}
+                        onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
+                      />
+                    </CardBody>
+                  </Card>
+                </GridItem>
+              ))}
             </Grid>
           </StackItem>
         </Stack>

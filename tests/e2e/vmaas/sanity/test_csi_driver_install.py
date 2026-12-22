@@ -364,11 +364,22 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
     assert any("--fulfillment-endpoint=" in arg for arg in args), (
         "hub csi-driver must be configured with a fulfillment endpoint"
     )
-    secret_names = [
-        volume["secret"]["secretName"]
+    secret_volumes = [
+        volume
         for volume in deployment["spec"]["template"]["spec"].get("volumes", [])
         if volume.get("secret") is not None and volume["secret"].get("secretName")
     ]
-    assert "fulfillment-controller-credentials" in secret_names, (
-        "hub csi-driver must mount the copied fulfillment credential Secret"
+    credential_volume = next(
+        (v for v in secret_volumes if v["secret"]["secretName"] == "fulfillment-controller-credentials"), None
+    )
+    assert credential_volume is not None, "hub csi-driver must declare the fulfillment credential Secret volume"
+    # The volume must also be mounted into the controller container: a
+    # declared-but-unmounted volume would pass the volume check while the
+    # driver cannot read the credential at runtime.
+    credential_mount = next(
+        (m for m in controller.get("volumeMounts", []) if m.get("name") == credential_volume["name"]), None
+    )
+    assert credential_mount is not None, (
+        f"hub csi-driver must mount the '{credential_volume['name']}' volume in the "
+        f"controller container; the Secret is declared as a volume but not mounted"
     )

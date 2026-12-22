@@ -422,6 +422,7 @@
 - name: Treat a missing controller Deployment as not converged
   ansible.builtin.set_fact:
     _csi_driver_install_converged: false
+    _csi_driver_install_force_upgrade: true
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0
@@ -666,6 +667,11 @@
         reuse_values: true
         reset_values: false
         values: "{{ _csi_driver_install_driver_values }}"
+        # Force the upgrade when the controller Deployment is missing: Helm
+        # compares only the release metadata (chart version + values), so an
+        # unchanged release would skip the upgrade and never recreate the
+        # deleted Deployment. force bypasses the change detection.
+        force: "{{ _csi_driver_install_force_upgrade | default(false) | bool }}"
       register: _csi_driver_install_driver_result
 
   rescue:

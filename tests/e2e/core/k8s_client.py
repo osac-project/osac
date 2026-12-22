@@ -27,6 +27,9 @@ _RESOURCE_NOT_FOUND_ALIASES = {
     "configmap": {"configmaps"},
     "namespace": {"namespaces"},
     "tenant": {"tenants", "tenants.osac.openshift.io"},
+    "csidriver": {"csidrivers", "csidrivers.storage.k8s.io"},
+    "deployment": {"deployments", "deployments.apps"},
+    "daemonset": {"daemonsets", "daemonsets.apps"},
 }
 
 

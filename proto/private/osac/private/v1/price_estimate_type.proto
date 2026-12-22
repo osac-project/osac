@@ -54,8 +54,9 @@ message ComputeInstancePriceEstimate {
   // Explicit selected instance type when the catalog policy allows a choice.
   InstanceTypeReference instance_type = 2;
 
-  // Explicit additional disks. Each entry carries the values used to resolve the item's billable dimensions.
-  repeated ComputeInstanceDisk additional_disks = 3;
+  // Additional disks selected for the estimate. Omit to use the catalog item's locked value or default; set `items`
+  // to an empty list to select no additional disks.
+  ComputeInstanceDiskList additional_disks = 3;
 }
 
 // A CaaS catalog item and the node sets the caller chose for it.
@@ -63,8 +64,9 @@ message ClusterPriceEstimate {
   // Visible CaaS catalog item used for the estimate.
   ClusterCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
 
-  // Explicit selected node sets, keyed by the same names used in the cluster configuration.
-  map<string, ClusterNodeSet> node_sets = 2 [(buf.validate.field).map.min_pairs = 1];
+  // Selected node sets, keyed by the same names used in the cluster configuration. Omit when the catalog item locks
+  // the complete map; editable node sets must be explicit.
+  map<string, ClusterNodeSet> node_sets = 2;
 }
 
 // One metered component's prospective recurring rate.

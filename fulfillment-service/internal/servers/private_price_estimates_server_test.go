@@ -72,8 +72,18 @@ func priceEstimateService(provider *billing.Provider) *PrivatePriceEstimatesServ
 	return server
 }
 
-func createEstimateCatalogItem(tenant string, published bool) *privatev1.ComputeInstanceCatalogItem {
+func createEstimateCatalogItem(
+	tenant string, published bool, customFields ...*privatev1.ComputeInstanceCatalogItemFields,
+) *privatev1.ComputeInstanceCatalogItem {
 	var item *privatev1.ComputeInstanceCatalogItem
+	fields := privatev1.ComputeInstanceCatalogItemFields_builder{
+		InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+			Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+		}.Build(),
+	}.Build()
+	if len(customFields) > 0 {
+		fields = customFields[0]
+	}
 	err := tm.Run(context.Background(), func(tx database.Tx) error {
 		seedCtx := database.TxIntoContext(context.Background(), tx)
 		items, err := dao.NewGenericDAO[*privatev1.ComputeInstanceCatalogItem]().
@@ -86,11 +96,7 @@ func createEstimateCatalogItem(tenant string, published bool) *privatev1.Compute
 		created, err := items.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{
 			Metadata:  privatev1.Metadata_builder{Name: fmt.Sprintf("estimate-%s", uuid.New())[:18], Tenant: tenant}.Build(),
 			Published: published,
-			Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
-				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
-					Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
-				}.Build(),
-			}.Build(),
+			Fields:    fields,
 		}.Build()).Do(seedCtx)
 		if err == nil {
 			item = created.GetObject()
@@ -101,12 +107,32 @@ func createEstimateCatalogItem(tenant string, published bool) *privatev1.Compute
 	return item
 }
 
-func createEstimateClusterCatalogItem(tenant string) *privatev1.ClusterCatalogItem {
+func createEstimateClusterCatalogItem(
+	tenant string, customFields ...*privatev1.ClusterCatalogItemFields,
+) *privatev1.ClusterCatalogItem {
 	var item *privatev1.ClusterCatalogItem
+	var fields *privatev1.ClusterCatalogItemFields
+	if len(customFields) > 0 {
+		fields = customFields[0]
+	}
 	err := tm.Run(context.Background(), func(tx database.Tx) error {
 		seedCtx := database.TxIntoContext(context.Background(), tx)
 		templateID := uuid.New()
-		if err := seedClusterCatalogItemTemplate(seedCtx, tenant, "", templateID); err != nil {
+		templates, err := dao.NewGenericDAO[*privatev1.ClusterTemplate]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		if err != nil {
+			return err
+		}
+		_, err = templates.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: templateID,
+			Metadata: privatev1.Metadata_builder{
+				Name: fmt.Sprintf("estimate-template-%s", uuid.New())[:32], Tenant: tenant,
+			}.Build(),
+			Title: "Price estimate test template",
+		}.Build()).Do(seedCtx)
+		if err != nil {
 			return err
 		}
 		items, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
@@ -117,9 +143,10 @@ func createEstimateClusterCatalogItem(tenant string) *privatev1.ClusterCatalogIt
 			return err
 		}
 		created, err := items.Create().SetObject(privatev1.ClusterCatalogItem_builder{
-			Metadata:  privatev1.Metadata_builder{Name: "estimate-cluster", Tenant: tenant}.Build(),
+			Metadata:  privatev1.Metadata_builder{Name: fmt.Sprintf("estimate-cluster-%s", uuid.New())[:32], Tenant: tenant}.Build(),
 			Template:  privatev1.ClusterTemplateReference_builder{Id: templateID}.Build(),
 			Published: true,
+			Fields:    fields,
 		}.Build()).Do(seedCtx)
 		if err == nil {
 			item = created.GetObject()
@@ -260,6 +287,122 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(estimate.GetComponents()[3].GetRateAmount()).To(Equal("0.000002"))
 		Expect(estimate.GetHourlyAmount()).To(Equal("0.0252"))
 		Expect(estimate.GetMonthlyAmount()).To(Equal("18.396"))
+	})
+
+	It("uses locked node sets when omitted and requires editable node sets explicitly", func() {
+		tenant := "estimate-locked-cluster-" + uuid.New()
+		Expect(ensurePriceEstimateTenant(tenant)).To(Succeed())
+		lockedNodeSets := privatev1.ClusterNodeSetMap_builder{
+			Items: map[string]*privatev1.ClusterCatalogNodeSet{
+				"workers": privatev1.ClusterCatalogNodeSet_builder{
+					Size: 2,
+					VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+						InstanceType: privatev1.InstanceTypeReference_builder{Name: "worker"}.Build(),
+					}.Build(),
+				}.Build(),
+			},
+		}.Build()
+		lockedItem := createEstimateClusterCatalogItem(tenant, privatev1.ClusterCatalogItemFields_builder{
+			NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{Locked: lockedNodeSets}.Build(),
+		}.Build())
+		editableItem := createEstimateClusterCatalogItem(tenant, privatev1.ClusterCatalogItemFields_builder{
+			NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+				Editable: privatev1.EditableClusterNodeSetMap_builder{}.Build(),
+			}.Build(),
+		}.Build())
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "cluster-service", Name: serviceCluster,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "node-count", Name: dimensionNodeCount},
+				{ID: "instance-type", Name: dimensionInstanceType},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "node-count", PriceMethod: "QUANTITY", UnitRate: "0.000001"},
+				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000002",
+					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "worker"}}},
+			}}},
+		}}})
+		server = priceEstimateService(fake.Provider())
+		var account string
+		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
+			seedCtx := database.TxIntoContext(context.Background(), tx)
+			account = seedTenantBillingAccount(seedCtx)
+			seedTenantBillingInterval(seedCtx, tenant, account, "locked-cluster-estimate", false)
+			return nil
+		})).To(Succeed())
+
+		request := privatev1.PriceEstimatesCreateRequest_builder{
+			TenantId: tenant,
+			Configuration: privatev1.PriceEstimateConfiguration_builder{
+				Cluster: privatev1.ClusterPriceEstimate_builder{
+					CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: lockedItem.GetId()}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		response, err := billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
+		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("workers (2 nodes)"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("workers (worker)"))
+
+		request.GetConfiguration().GetCluster().SetCatalogItem(
+			privatev1.ClusterCatalogItemReference_builder{Id: editableItem.GetId()}.Build())
+		response, err = billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
+		Expect(response).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(Equal("cluster.node_sets must be explicit"))
+	})
+
+	It("uses default additional disks only when the list wrapper is omitted", func() {
+		tenant := "estimate-default-disks-" + uuid.New()
+		Expect(ensurePriceEstimateTenant(tenant)).To(Succeed())
+		fields := privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+			}.Build(),
+			AdditionalDisks: privatev1.ComputeInstanceDiskListFieldPolicy_builder{
+				Editable: privatev1.EditableComputeInstanceDiskList_builder{
+					DefaultValue: privatev1.ComputeInstanceDiskList_builder{
+						Items: []*privatev1.ComputeInstanceDisk{{SizeGib: proto.Int32(50)}},
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		item = createEstimateCatalogItem(tenant, true, fields)
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "compute-service", Name: serviceComputeInstance,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "disk-size", Name: dimensionAdditionalDiskSize},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000123",
+					AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "small"}}},
+				{DimensionID: "disk-size", PriceMethod: "QUANTITY", UnitRate: "0.000234",
+					AttributeValues: []billing.AttributeValue{{Name: dimensionAdditionalDiskSize, Value: "50"}}},
+			}}},
+		}}})
+		server = priceEstimateService(fake.Provider())
+		var account string
+		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
+			seedCtx := database.TxIntoContext(context.Background(), tx)
+			account = seedTenantBillingAccount(seedCtx)
+			seedTenantBillingInterval(seedCtx, tenant, account, "default-disks-estimate", false)
+			return nil
+		})).To(Succeed())
+
+		request := privatePriceEstimateRequest(tenant, "", item)
+		response, err := billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("additional disk 50 GiB"))
+
+		request.GetConfiguration().GetComputeInstance().SetAdditionalDisks(
+			privatev1.ComputeInstanceDiskList_builder{Items: []*privatev1.ComputeInstanceDisk{}}.Build())
+		response, err = billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 	})
 
 	It("rejects BMaaS before contacting the provider", func() {

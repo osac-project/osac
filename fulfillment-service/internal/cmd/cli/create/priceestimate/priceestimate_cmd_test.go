@@ -92,6 +92,21 @@ var _ = Describe("estimate command", func() {
 		Expect(request.GetConfiguration().GetProject()).To(Equal("demo"))
 	})
 
+	DescribeTable("preserves additional disk list presence", func(disks string, present bool) {
+		command := Cmd()
+		command.SetIn(strings.NewReader("tenant_id: tenant-a\nconfiguration:\n  compute_instance:\n    catalog_item:\n      name: offer\n" + disks))
+		request, err := readRequest(command, "-")
+		Expect(err).NotTo(HaveOccurred())
+		selection := request.GetConfiguration().GetComputeInstance()
+		Expect(selection.HasAdditionalDisks()).To(Equal(present))
+		if present {
+			Expect(selection.GetAdditionalDisks().GetItems()).To(BeEmpty())
+		}
+	},
+		Entry("omitted uses the catalog default", "", false),
+		Entry("explicit empty list opts out of the default", "    additional_disks:\n      items: []\n", true),
+	)
+
 	It("reads a valid request from a file", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "estimate.yaml")
 		Expect(os.WriteFile(path, []byte(validRequest), 0o600)).To(Succeed())

@@ -349,9 +349,8 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 	if selection.GetInstanceType() != nil {
 		spec.SetInstanceType(proto.Clone(selection.GetInstanceType()).(*privatev1.InstanceTypeReference))
 	}
-	if len(selection.GetAdditionalDisks()) > 0 ||
-		(fields != nil && fields.GetAdditionalDisks() != nil && fields.GetAdditionalDisks().HasEditable()) {
-		spec.SetAdditionalDisks(privatev1.ComputeInstanceDiskList_builder{Items: selection.GetAdditionalDisks()}.Build())
+	if selection.HasAdditionalDisks() {
+		spec.SetAdditionalDisks(proto.Clone(selection.GetAdditionalDisks()).(*privatev1.ComputeInstanceDiskList))
 	}
 	if err := applyComputeInstanceCatalogItemPolicies(spec, fields); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "billable values do not match the catalog item")

@@ -42,8 +42,9 @@ var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"
 		request := publicv1.PriceEstimatesCreateRequest_builder{
 			Configuration: publicv1.PriceEstimateConfiguration_builder{
 				ComputeInstance: publicv1.ComputeInstancePriceEstimate_builder{
-					CatalogItem:  publicv1.ComputeInstanceCatalogItemReference_builder{Id: "catalog-item"}.Build(),
-					InstanceType: publicv1.InstanceTypeReference_builder{Name: "small"}.Build(),
+					CatalogItem:     publicv1.ComputeInstanceCatalogItemReference_builder{Id: "catalog-item"}.Build(),
+					InstanceType:    publicv1.InstanceTypeReference_builder{Name: "small"}.Build(),
+					AdditionalDisks: publicv1.ComputeInstanceDiskList_builder{Items: []*publicv1.ComputeInstanceDisk{}}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build()
@@ -53,7 +54,7 @@ var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"
 
 		body, statusCode, err := postBillingPricingREST(ctx, tool.ExternalView().UserClient(),
 			"/api/fulfillment/v1/billing/price_estimates",
-			[]byte(`{"configuration":{"compute_instance":{"catalog_item":{"id":"catalog-item"},"instance_type":{"name":"small"}}}}`))
+			[]byte(`{"configuration":{"compute_instance":{"catalog_item":{"id":"catalog-item"},"instance_type":{"name":"small"},"additional_disks":{"items":[]}}}}`))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statusCode).To(Equal(http.StatusBadRequest))
 		var rejection struct {
@@ -76,7 +77,7 @@ var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"
 		Expect(exitCode).To(Equal(0), "login: %s", stderr)
 
 		requestFile := filepath.Join(GinkgoT().TempDir(), "estimate.yaml")
-		request := []byte("configuration:\n  compute_instance:\n    catalog_item:\n      id: catalog-item\n    instance_type:\n      name: small\n")
+		request := []byte("configuration:\n  compute_instance:\n    catalog_item:\n      id: catalog-item\n    instance_type:\n      name: small\n    additional_disks:\n      items: []\n")
 		Expect(os.WriteFile(requestFile, request, 0o600)).To(Succeed())
 		_, stderr, exitCode = tool.RunCLI(ctx, homeDir, "create", "priceestimate", "--filename", requestFile)
 		Expect(exitCode).NotTo(Equal(0))

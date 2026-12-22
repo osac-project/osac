@@ -384,6 +384,8 @@ var _ = Describe("User data secret validation", func() {
 	},
 		Entry("VM explicit none", privatev1.ComputeInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build()),
 		Entry("public VM explicit none", publicv1.ComputeInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build()),
+		Entry("bare metal explicit none", privatev1.BareMetalInstanceSpec_builder{UserDataSource: &privatev1.UserDataSource{}}.Build()),
+		Entry("public bare metal explicit none", publicv1.BareMetalInstanceSpec_builder{UserDataSource: &publicv1.UserDataSource{}}.Build()),
 		Entry("empty locked catalog source", privatev1.UserDataSourceFieldPolicy_builder{Locked: &privatev1.UserDataSource{}}.Build()),
 		Entry("public empty locked catalog source", publicv1.UserDataSourceFieldPolicy_builder{Locked: &publicv1.UserDataSource{}}.Build()),
 		Entry("empty catalog default", privatev1.EditableUserDataSourceField_builder{DefaultValue: &privatev1.UserDataSource{}}.Build()),

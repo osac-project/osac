@@ -1539,6 +1539,67 @@ var _ = Describe("mutateBMI", func() {
 })
 
 var _ = Describe("update", func() {
+	It("projects the SSH key without staging explicitly empty user data", func() {
+		ctx := context.Background()
+		ctrl := gomock.NewController(GinkgoT())
+		const (
+			hubID        = "hub-1"
+			hubNamespace = "test-ns"
+			sshKeyID     = "ssh-key"
+		)
+
+		hubClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil)
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: sshKeyID}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:   sshKeyID,
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKeyMaterial)},
+			}.Build()}.Build(), nil)
+
+		t := &task{
+			r: &function{
+				logger:                       logger,
+				hubCache:                     hubCache,
+				secretsClient:                secrets,
+				bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-empty-user-data",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:     "test-tenant",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.BareMetalInstanceStatus_builder{Hub: hubID}.Build(),
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template:       privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType:   privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					SshKey:         privatev1.SecretReference_builder{Id: sshKeyID}.Build(),
+					UserDataSource: &privatev1.UserDataSource{},
+				}.Build(),
+			}.Build(),
+		}
+
+		By("reconciling an instance with a registered SSH key and no selected user data source")
+		Expect(t.update(ctx)).To(Succeed())
+
+		By("checking what was written to the hub")
+		var instances bmfov1alpha1.BareMetalInstanceList
+		Expect(hubClient.List(ctx, &instances, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(instances.Items).To(HaveLen(1))
+		var params map[string]any
+		Expect(json.Unmarshal([]byte(instances.Items[0].Spec.TemplateParameters), &params)).To(Succeed())
+		Expect(params).To(HaveKeyWithValue("sshPublicKey", testSSHPublicKeyMaterial))
+		Expect(params).NotTo(HaveKey("userDataSecret"))
+
+		var stagedSecrets corev1.SecretList
+		Expect(hubClient.List(ctx, &stagedSecrets, clnt.InNamespace(hubNamespace))).To(Succeed())
+		Expect(stagedSecrets.Items).To(BeEmpty())
+	})
+
 	It("should preserve operator-managed spec fields when patching an existing CR", func() {
 		ctx := context.Background()
 

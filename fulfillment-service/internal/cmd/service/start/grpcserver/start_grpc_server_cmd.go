@@ -454,7 +454,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Run the migrations:
 	c.logger.InfoContext(ctx, "Running database migrations")
-	err = dbTool.Migrate(ctx, math.MaxUint)
+	err = dbTool.Migrate(ctx, math.MaxInt64)
 	if err != nil {
 		return err
 	}

@@ -398,18 +398,30 @@
 
 # A converged release must have its controller Deployment present exactly
 # once. Anything else is an inconsistent state (manual deletion, mid-flight
-# teardown); report it rather than silently skipping the rotation patch, but
-# keep the dispatch flowing — the Helm upgrade on a later unconverged
-# dispatch recreates the Deployment, and blocking every storage dispatch on
-# it would be worse than a stale-credential window the next reconciliation
-# repairs.
+# teardown). Treat it as NOT converged so this dispatch's Helm upgrade
+# recreates the Deployment — the rotation check is skipped for this
+# dispatch, and the Helm upgrade restarts the pods regardless.
 - name: Warn when a converged dispatch cannot find the controller Deployment
   ansible.builtin.debug:
     msg: >-
       Converged csi-driver release in {{ csi_driver_install_namespace }} has
       {{ _csi_driver_install_controller_for_rotation.resources | default([]) | length }}
       controller Deployments named csi-driver-controller (expected exactly 1);
-      skipping the credential-rotation check for this dispatch.
+      treating the release as not converged so this dispatch's Helm upgrade
+      recreates it.
+  when:
+    - csi_driver_install_enabled | default(false) | bool
+    - _csi_driver_install_dispatched_servable | length > 0
+    - _csi_driver_install_converged | default(false)
+    - _csi_driver_install_controller_for_rotation.resources | default([]) | length != 1
+
+# Flip the convergence flag so the Helm install block below runs and
+# recreates the missing Deployment. Without this, every dispatch sees the
+# release as converged (the Helm values still match) and the Deployment
+# is never restored.
+- name: Treat a missing controller Deployment as not converged
+  ansible.builtin.set_fact:
+    _csi_driver_install_converged: false
   when:
     - csi_driver_install_enabled | default(false) | bool
     - _csi_driver_install_dispatched_servable | length > 0

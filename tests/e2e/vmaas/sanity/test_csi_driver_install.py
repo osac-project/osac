@@ -167,6 +167,23 @@ def csi_install_tenant(k8s_hub_client: K8sClient) -> Iterator[str]:
     tenant_name = f"e2e-csi-install-{uuid4().hex[:8]}"
     tenant_created = False
     try:
+        # The test proves that THIS tenant's onboarding triggers the driver
+        # install; a pre-existing driver (from an earlier test or an
+        # unrelated deploy) would make the assertions pass without the
+        # install path ever running. Fail fast when the driver is already
+        # present so the test's isolation is explicit.
+        for resource, name, namespace in (
+            ("csidriver", CSI_DRIVER_NAME, None),
+            ("deployment", "csi-driver-controller", CSI_NAMESPACE),
+        ):
+            preexisting = k8s_hub_client.get_json_optional(resource=resource, name=name, namespace=namespace)
+            if preexisting is not None:
+                pytest.fail(
+                    f"{resource}/{name} already exists before tenant onboarding; "
+                    f"the driver must be absent to prove this tenant's install path. "
+                    f"Check test ordering or clean up the pre-existing driver."
+                )
+
         k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
         k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=k8s_hub_client.namespace))
         # Record creation before the confirmation wait: once the CR exists it

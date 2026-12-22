@@ -744,7 +744,7 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | trust-manager | `v0.20.0` (fixed) | `v0.20.0` |
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` (not deployed with `ingress.driver: gatewayapi`) |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
-| Keycloak | Not applicable | `26.6.4` |
+| Keycloak | Not applicable | `26.8.4` |
 | Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.6.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |

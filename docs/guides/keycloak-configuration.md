@@ -47,6 +47,11 @@ authentication. All OSAC services authenticate against a single realm named
 - **Organizations** that map to OSAC tenants for multi-tenant isolation
 - **Realm roles** for authorization (e.g., `tenant-admin`)
 
+The `osac` realm sets `allowedProtocolMapperTypesForClientAdministrators` to
+`oidc-hardcoded-claim-mapper,oidc-audience-mapper`. This allows the OSAC
+service-account registration flow to use only the reviewed mapper types; it
+does not enable unrestricted mapper creation.
+
 The authoritative realm definition lives in the
 [fulfillment-service](https://github.com/osac-project/osac)
 repository at `fulfillment-service/it/charts/keycloak/files/realm.json`. The
@@ -56,16 +61,26 @@ deployment-ready copy at `osac-installer/charts/osac-prereqs/files/realm.json`.
 ### Keycloak Version Requirement
 
 When OSAC manages tenant identity providers linked to Keycloak Organizations,
-use **Keycloak 26.6.0 or later**. The fulfillment service sets
+use **Keycloak 26.8.0 or later**. The fulfillment service sets
 `kc.org.broker.login.hide-when-org-unknown` on managed identity providers so
 Keycloak hides them when the submitted email does not resolve to an
-organization. Keycloak versions before 26.6.0, including 26.5.0, do not apply
+organization. Keycloak versions before 26.8.0, including 26.7.0, do not apply
 this setting and may show those providers for unmatched email domains.
 
-The bundled installer currently uses Keycloak 26.6.4, as set in the
+The bundled installer currently uses Keycloak 26.8.4, as set in the
 [infra chart values](../../osac-installer/charts/osac-infra/values.yaml). If you
 disable bundled Keycloak or use a BYO Keycloak deployment, ensure the external
-server meets the 26.6.0 minimum.
+server meets the 26.8.0 minimum.
+
+### Identity-provider ownership
+
+Keycloak 26.8 supports linking one identity provider to multiple Organizations.
+OSAC intentionally uses a narrower one-to-one model: each tenant-owned identity
+provider has a tenant-specific alias and belongs to one Organization. OSAC
+creates the provider at realm level, links it through the organization-scoped
+endpoint, and removes the realm-level provider when the tenant deletes it. This
+is safe only while aliases are not shared across Organizations; changing that
+invariant requires organization-scoped unlinking instead of realm-level deletion.
 
 ---
 
@@ -99,7 +114,7 @@ OSAC defines three application-specific clients. Standard Keycloak clients
 - **Service account username:** `service-account-osac-controller`
 - **Client roles (realm-management):** `manage-realm`, `manage-users`, `view-realm`,
   `view-users`, `manage-identity-providers`, `view-identity-providers`
-- **Default scopes:** standard Keycloak scopes (web-origins, profile, roles, email)
+- **Default scopes:** standard Keycloak scopes plus `kc-admin-api` and `osac-api`
 
 The controller's client secret is extracted from `realm.json` and stored in a
 Kubernetes Secret (`fulfillment-controller-credentials`). The OPA authorization
@@ -270,7 +285,7 @@ keycloak:
   defaultUserPassword: ""    # Set on all test/demo users
   realmOverwrite: false      # Set to true to force-overwrite realm on restart
   images:
-    keycloak: quay.io/keycloak/keycloak:26.6.4
+    keycloak: quay.io/keycloak/keycloak:26.8.4
     postgres: quay.io/sclorg/postgresql-18-c10s:c10s
   route:
     hostname: ""             # External route hostname (optional)
@@ -352,7 +367,7 @@ oc wait csv/${KC_CSV} -n keycloak \
 ```
 
 The Subscription pins to a specific operator version via `startingCSV`
-(e.g. `keycloak-operator.v26.6.4`, matching Keycloak server `26.6.4`) with
+(e.g. `keycloak-operator.v26.8.4`, matching Keycloak server `26.8.4`) with
 `installPlanApproval: Manual` for controlled upgrades.
 
 ### Keycloak Instance

@@ -44,7 +44,6 @@
         vast_storage_vip_pool_subnet_cidr: "24"
         vast_storage_config_namespace: "osac-system"
         csi_driver_install_enabled: true
-        csi_driver_install_lvms_storage_class_enabled: true
     - name: Delete any pre-existing hub Secret (clean slate)
       kubernetes.core.k8s:
         state: absent

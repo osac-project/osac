@@ -117,7 +117,8 @@ LOCAL = ProviderCase("lvms", "csi_driver_install", "local")
 
 
 def run_provider(directory, case, *, protocols=None, names=None, existing=(),
-                 environment=None, overrides=None, action="ensure_storage_class", expected=None):
+                 environment=None, overrides=None, action="ensure_storage_class", expected=None,
+                 include_csi_driver=True):
     protocols = case.protocols if protocols is None else protocols
     tiers = [dict(name=name, protocol=protocol, provider=case.provider, backend_id="fixture")
              for name, protocol in zip(names or protocols, protocols, strict=True)]
@@ -156,7 +157,7 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
             "kind": "Secret", "metadata": {"name": "pure-tenant-config-fstype-test", "namespace": "osac-system"},
             "data": {key: base64.b64encode(value.encode()).decode() for key, value in realm.items()},
         })
-    if case.role in ("pure_storage", "osac_csi_storage"):
+    if case.role in ("pure_storage", "osac_csi_storage") and include_csi_driver:
         objects.append({"kind": "CSIDriver", "metadata": {"name": CONTRACTS[case.role]["provisioner"]}})
     if case.role == "osac_csi_storage":
         # The VAST NFS node plugin a CLaaS cluster needs for VAST NFS tiers.

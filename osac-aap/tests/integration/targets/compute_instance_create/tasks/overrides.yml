@@ -145,7 +145,6 @@
           tasks_from: install.yaml
 
         csi_driver_install_enabled: false
-        csi_driver_install_lvms_storage_class_enabled: false
 
         # Override 3 workflow extension points
         hook_workflow_start:

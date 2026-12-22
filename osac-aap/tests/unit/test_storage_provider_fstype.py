@@ -412,6 +412,42 @@ def file_policy_class(case, protocol):
     return definition
 
 
+def served_csi_class(tier_name):
+    return {
+        "apiVersion": "storage.k8s.io/v1", "kind": "StorageClass",
+        "metadata": {"name": f"osac-fstype-test-{tier_name}", "labels": {
+            "app.kubernetes.io/managed-by": "osac-aap",
+            "osac.openshift.io/tenant": "fstype-test",
+            "osac.openshift.io/storage-tier": tier_name}},
+        "provisioner": "csi.osac.openshift.io",
+        "parameters": {"osac.tier": tier_name, "tenant": "fstype-test"},
+        "reclaimPolicy": "Delete", "volumeBindingMode": "WaitForFirstConsumer",
+    }
+
+
+@pytest.mark.parametrize("case", [case for case in CREATORS if case.role in ("vast_storage", "pure_storage")],
+                         ids=lambda case: case.id)
+def test_served_tiers_skip_provider_class_creation(tmp_path, case):
+    served = [served_csi_class(protocol) for protocol in case.protocols]
+    expected = [f"osac-fstype-test-{protocol}" for protocol in case.protocols]
+    result, calls = run_provider(tmp_path, case, existing=served, expected=expected)
+    assert_success(result)
+    assert not created_classes(calls)
+    assert not [call for call in calls if call.get("state") == "absent"]
+    if case.role == "vast_storage":
+        assert not [call for call in calls if call["module"] in ("viewpolicies", "views", "tenants")]
+
+
+def test_served_pure_tiers_do_not_require_the_pure_driver(tmp_path):
+    case = next(case for case in CREATORS if case.role == "pure_storage")
+    served = [served_csi_class(protocol) for protocol in case.protocols]
+    expected = [f"osac-fstype-test-{protocol}" for protocol in case.protocols]
+    result, calls = run_provider(tmp_path, case, existing=served, expected=expected,
+                                 include_csi_driver=False)
+    assert_success(result)
+    assert not created_classes(calls)
+
+
 @pytest.mark.parametrize("case", [case for case in CASES if "driver_chart" in CONTRACTS[case.role]] + [LOCAL],
                          ids=lambda case: case.id)
 def test_file_policy_routes_preserve_baseline_reapplication(tmp_path, case, file_policy_driver):

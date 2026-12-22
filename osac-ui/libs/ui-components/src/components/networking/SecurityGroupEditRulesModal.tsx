@@ -78,7 +78,7 @@ const SecurityGroupEditRulesModal = ({
     >
       {({ submitForm, isSubmitting, isValid }) => (
         <Modal
-          variant="medium"
+          variant="large"
           isOpen
           onClose={isSubmitting ? undefined : onClose}
           aria-labelledby={TITLE_ID}

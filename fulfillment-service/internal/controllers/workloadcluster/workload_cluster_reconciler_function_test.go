@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,18 +41,72 @@ func TestWorkloadClusterSpecProjectsAutoDiscovered(t *testing.T) {
 	spec := privatev1.WorkloadClusterSpec_builder{
 		MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
 			AutoDiscovered: true,
-			ManagedClusterLabels: map[string]string{
-				"ai-grid/enabled": "true",
-				"location":        "west",
-			},
+			ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+				Name: proto.String("site-a"),
+				Labels: map[string]string{
+					"ai-grid/enabled": "true",
+					"ai-grid/role":    "inference",
+					"location":        "west",
+				},
+				Annotations: map[string]string{"ai-grid/site-name": "west"},
+			}.Build(),
 		}.Build(),
 	}.Build()
+	spec.GetMaasSpokeConfig().GetManagedCluster().SetHubAcceptsClient(false)
 
-	projected := workloadClusterSpec(spec)
+	projected := workloadClusterSpec(spec, "spoke-registration")
 	if projected.MaasSpokeConfig == nil || !projected.MaasSpokeConfig.AutoDiscovered {
 		t.Fatal("auto-discovered setting was not projected to the WorkloadCluster CR")
 	}
-	require.Equal(t, map[string]string{"ai-grid/enabled": "true", "location": "west"}, projected.MaasSpokeConfig.ManagedClusterLabels)
+	require.Equal(t, "site-a", projected.MaasSpokeConfig.ManagedCluster.Name)
+	require.Equal(t, map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west"}, projected.MaasSpokeConfig.ManagedCluster.Labels)
+	require.Equal(t, map[string]string{"ai-grid/site-name": "west"}, projected.MaasSpokeConfig.ManagedCluster.Annotations)
+	require.NotNil(t, projected.MaasSpokeConfig.ManagedCluster.HubAcceptsClient)
+	require.False(t, *projected.MaasSpokeConfig.ManagedCluster.HubAcceptsClient)
+
+	unset := workloadClusterSpec(privatev1.WorkloadClusterSpec_builder{
+		MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{}.Build(),
+	}.Build(), "spoke-registration")
+	require.Nil(t, unset.MaasSpokeConfig.ManagedCluster, "empty ManagedCluster configuration is not projected")
+}
+
+func TestManualPreIdentityAcceptanceProjectsRegistrationNameAsSelection(t *testing.T) {
+	spec := privatev1.WorkloadClusterSpec_builder{
+		MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+			ManagedCluster: privatev1.MaasManagedClusterConfig_builder{}.Build(),
+		}.Build(),
+	}.Build()
+	spec.GetMaasSpokeConfig().GetManagedCluster().SetHubAcceptsClient(true)
+
+	projected := workloadClusterSpec(spec, "spoke-registration")
+	require.Equal(t, "spoke-registration", projected.MaasSpokeConfig.ManagedCluster.Name)
+	require.True(t, *projected.MaasSpokeConfig.ManagedCluster.HubAcceptsClient)
+}
+
+func TestAutoDiscoveredSpokeProjectsRegistrationNameWithoutChangingSelection(t *testing.T) {
+	spec := privatev1.WorkloadClusterSpec_builder{
+		MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+			AutoDiscovered: true,
+			ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+				Labels: map[string]string{"ai-grid/enabled": "true"},
+			}.Build(),
+		}.Build(),
+	}.Build()
+
+	projected := workloadClusterSpec(spec, "discovered-site")
+	require.True(t, projected.MaasSpokeConfig.AutoDiscovered)
+	require.Equal(t, "discovered-site", projected.MaasSpokeConfig.ManagedCluster.Name,
+		"the fallback matches the operator's existing registration-name selection for discovered spokes")
+}
+
+func TestWorkloadClusterSpecProjectsMaaSHubConfigMarker(t *testing.T) {
+	spec := privatev1.WorkloadClusterSpec_builder{
+		ClusterTypes:  []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+		MaasHubConfig: privatev1.MaasHubConfig_builder{}.Build(),
+	}.Build()
+
+	projected := workloadClusterSpec(spec, "hub-registration")
+	require.NotNil(t, projected.MaasHubConfig)
 }
 
 func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
@@ -62,9 +117,13 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 		Id:       "registration-id",
 		Metadata: privatev1.Metadata_builder{Name: "registration"}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{
-			SourceHub:       privatev1.HubLocalReference_builder{Id: "source-hub-id"}.Build(),
-			ClusterTypes:    []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
-			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{Role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE}.Build(),
+			SourceHub:    privatev1.HubLocalReference_builder{Id: "source-hub-id"}.Build(),
+			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+					Labels: map[string]string{"ai-grid/role": "inference"},
+				}.Build(),
+			}.Build(),
 		}.Build(),
 		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
 			{Type: "Available", Status: "Unknown", Reason: "ObservationPending"},
@@ -83,10 +142,10 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 		Type: "Available", Status: metav1.ConditionTrue, Reason: "Reachable", Message: "Observed by the Hub operator",
 	}}
 	require.NoError(t, client.Status().Update(ctx, projected))
-	registration.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
+	registration.GetSpec().GetMaasSpokeConfig().GetManagedCluster().SetLabels(map[string]string{"ai-grid/role": "ingress"})
 	require.NoError(t, reconciler.ensureCR(ctx, client, "osac", registration))
 	require.NoError(t, client.Get(ctx, types.NamespacedName{Name: registration.GetId(), Namespace: "osac"}, projected))
-	require.Equal(t, v1alpha1.AIGridRoleIngress, projected.Spec.MaasSpokeConfig.Role)
+	require.Equal(t, "ingress", projected.Spec.MaasSpokeConfig.ManagedCluster.Labels["ai-grid/role"])
 	require.Len(t, projected.Status.Conditions, 1)
 	require.Equal(t, "Available", projected.Status.Conditions[0].Type)
 	require.Equal(t, metav1.ConditionTrue, projected.Status.Conditions[0].Status)
@@ -98,7 +157,9 @@ func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
 		Id: "spoke", Metadata: privatev1.Metadata_builder{Version: 3}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{
 			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-				ManagedClusterLabels: map[string]string{"location": "west"},
+				ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+					Labels: map[string]string{"location": "west"},
+				}.Build(),
 			}.Build(),
 		}.Build(),
 		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
@@ -107,7 +168,7 @@ func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
 	}.Build()
 	cr := &v1alpha1.WorkloadCluster{
 		Name: reg.GetId(), Namespace: "osac", Generation: 2,
-		Spec:   workloadClusterSpec(reg.GetSpec()),
+		Spec:   workloadClusterSpec(reg.GetSpec(), reg.GetId()),
 		Status: v1alpha1.WorkloadClusterStatus{ObservedGeneration: 2},
 	}
 	scheme := runtime.NewScheme()

@@ -315,24 +315,26 @@ class OsacCLI:
         source_hub: str,
         types: str,
         secret: str | None = None,
-        namespace: str | None = None,
         maas_hub: str | None = None,
-        role: str | None = None,
         managed_cluster_name: str | None = None,
         managed_cluster_labels: list[str] | None = None,
+        managed_cluster_annotations: list[str] | None = None,
+        hub_accepts_client: bool | None = None,
     ) -> None:
         args = ["create", "workloadcluster", "--name", name, "--source-hub", source_hub, "--types", types]
         for flag, value in (
             ("--secret", secret),
-            ("--namespace", namespace),
             ("--maas-hub", maas_hub),
-            ("--role", role),
             ("--managed-cluster-name", managed_cluster_name),
         ):
             if value is not None:
                 args.extend([flag, value])
         for label in managed_cluster_labels or []:
             args.extend(["--managed-cluster-label", label])
+        for annotation in managed_cluster_annotations or []:
+            args.extend(["--managed-cluster-annotation", annotation])
+        if hub_accepts_client is not None:
+            args.extend(["--hub-accepts-client", str(hub_accepts_client).lower()])
         self._run(*args)
 
     def delete_secret(self, *, name: str, grpc: GRPCClient | None = None) -> None:

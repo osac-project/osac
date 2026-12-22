@@ -11,8 +11,10 @@ You may obtain a copy of the License at
 package workloadcluster
 
 import (
+	"strconv"
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -75,8 +77,8 @@ func TestMaaSOptionsApplyOnlyToMatchingWorkloadClusterTypes(t *testing.T) {
 		name      string
 		options   maasCLIOptions
 		types     []privatev1.ClusterType
-		wantHub   bool
 		wantSpoke bool
+		wantHub   bool
 		wantErr   string
 	}{
 		{
@@ -85,34 +87,37 @@ func TestMaaSOptionsApplyOnlyToMatchingWorkloadClusterTypes(t *testing.T) {
 			types:   []privatev1.ClusterType{vmaas},
 		},
 		{
-			name:    "hub-specific options with MaaS Hub and VMaaS types",
-			options: maasCLIOptions{secret: "credentials", namespace: "ai-grid"},
+			name:    "MaaS Hub with VMaaS type",
+			options: maasCLIOptions{secret: "credentials"},
 			types:   []privatev1.ClusterType{maasHub, vmaas},
 			wantHub: true,
 		},
 		{
-			name:      "spoke-specific options with MaaS spoke type",
-			options:   maasCLIOptions{maasHub: "hub", role: "inference", managedClusterLabels: []string{"ai-grid/enabled=true"}},
+			name: "spoke-specific options with MaaS spoke type",
+			options: maasCLIOptions{
+				maasHub: "hub", managedClusterLabels: []string{"ai-grid/enabled=true", "ai-grid/role=inference"},
+				managedClusterAnnotations: []string{"ai-grid/site-name=west"}, hubAcceptsClient: "false",
+			},
 			types:     []privatev1.ClusterType{maasSpoke},
 			wantSpoke: true,
 		},
 		{
 			name:    "MaaS flags without a MaaS type",
-			options: maasCLIOptions{role: "inference"},
+			options: maasCLIOptions{managedClusterLabels: []string{"ai-grid/role=inference"}},
 			types:   []privatev1.ClusterType{vmaas},
 			wantErr: "MaaS-specific flags require a maas-hub or maas-spoke type",
 		},
 		{
 			name:    "hub rejects spoke-specific flags",
-			options: maasCLIOptions{secret: "credentials", namespace: "ai-grid", role: "inference"},
+			options: maasCLIOptions{secret: "credentials", managedClusterLabels: []string{"ai-grid/role=inference"}},
 			types:   []privatev1.ClusterType{maasHub},
-			wantErr: "maas-hub, role, managed-cluster-name, and managed-cluster-label are only supported for maas-spoke",
+			wantErr: "ManagedCluster configuration flags are only supported for maas-spoke",
 		},
 		{
 			name:    "spoke rejects hub-specific flags",
-			options: maasCLIOptions{secret: "credentials", maasHub: "hub", role: "inference"},
+			options: maasCLIOptions{secret: "credentials", maasHub: "hub"},
 			types:   []privatev1.ClusterType{maasSpoke},
-			wantErr: "secret and namespace are only supported for maas-hub",
+			wantErr: "secret is only supported for maas-hub",
 		},
 		{
 			name:    "MaaS hub and spoke are mutually exclusive",
@@ -131,26 +136,36 @@ func TestMaaSOptionsApplyOnlyToMatchingWorkloadClusterTypes(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, test.wantHub, spec.GetMaasHubConfig() != nil)
 			assert.Equal(t, test.wantSpoke, spec.GetMaasSpokeConfig() != nil)
+			assert.Equal(t, test.wantHub, spec.GetMaasHubConfig() != nil)
+			if test.wantSpoke && test.options.hubAcceptsClient != "" {
+				managed := spec.GetMaasSpokeConfig().GetManagedCluster()
+				assert.Equal(t, map[string]string{"ai-grid/role": "inference", "ai-grid/enabled": "true"}, managed.GetLabels())
+				assert.Equal(t, map[string]string{"ai-grid/site-name": "west"}, managed.GetAnnotations())
+				assert.True(t, managed.HasHubAcceptsClient())
+				assert.False(t, managed.GetHubAcceptsClient())
+			}
 		})
 	}
 }
 
-func TestParseRole(t *testing.T) {
-	for input, want := range map[string]privatev1.AIGridRole{
-		"inference": privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
-		"ingress":   privatev1.AIGridRole_AI_GRID_ROLE_INGRESS,
-		"combined":  privatev1.AIGridRole_AI_GRID_ROLE_COMBINED,
-	} {
-		t.Run(input, func(t *testing.T) {
-			got, err := parseRole(input)
-			require.NoError(t, err)
-			require.Equal(t, want, got)
+func TestHubAcceptsClientFlagParsesExplicitBooleans(t *testing.T) {
+	for _, expected := range []bool{false, true} {
+		t.Run(strconv.FormatBool(expected), func(t *testing.T) {
+			options := maasCLIOptions{}
+			flags := pflag.NewFlagSet("workloadcluster", pflag.ContinueOnError)
+			options.addFlags(flags)
+			require.NoError(t, flags.Parse([]string{
+				"--maas-hub", "hub", "--hub-accepts-client", strconv.FormatBool(expected),
+			}))
+
+			spec := privatev1.WorkloadClusterSpec_builder{}.Build()
+			require.NoError(t, options.applyToSpec([]privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE}, spec))
+			managedCluster := spec.GetMaasSpokeConfig().GetManagedCluster()
+			require.True(t, managedCluster.HasHubAcceptsClient())
+			require.Equal(t, expected, managedCluster.GetHubAcceptsClient())
 		})
 	}
-	_, err := parseRole("hub")
-	require.EqualError(t, err, "role must be ingress, inference, or combined")
 }
 
 func TestParseManagedClusterLabels(t *testing.T) {
@@ -164,4 +179,14 @@ func TestParseManagedClusterLabels(t *testing.T) {
 	require.EqualError(t, err, "managed-cluster-label must use key=value format")
 	_, err = parseManagedClusterLabels([]string{"location=west", "location=east"})
 	require.EqualError(t, err, `managed-cluster-label "location" was specified more than once`)
+}
+
+func TestParseManagedClusterAnnotations(t *testing.T) {
+	annotations, err := parseManagedClusterAnnotations([]string{"ai-grid/site-name=Site A", "ai-grid/latitude=40.7"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"ai-grid/site-name": "Site A", "ai-grid/latitude": "40.7"}, annotations)
+	_, err = parseManagedClusterAnnotations([]string{"missing-value"})
+	require.EqualError(t, err, "managed-cluster-annotation must use key=value format")
+	_, err = parseManagedClusterAnnotations([]string{"ai-grid/site-name=one", "ai-grid/site-name=two"})
+	require.EqualError(t, err, `managed-cluster-annotation "ai-grid/site-name" was specified more than once`)
 }

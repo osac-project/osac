@@ -53,6 +53,21 @@ var _ = Describe("WorkloadCluster description", func() {
 		Expect(output.String()).NotTo(ContainSubstring("Role:"))
 	})
 
+	It("renders the MaaS Hub credential Secret", func() {
+		cluster := privatev1.WorkloadCluster_builder{
+			Metadata: privatev1.Metadata_builder{Name: "maas-hub"}.Build(),
+			Spec: privatev1.WorkloadClusterSpec_builder{
+				ClusterTypes:  []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+				Secret:        privatev1.SecretLocalReference_builder{Name: "hub-kubeconfig"}.Build(),
+				MaasHubConfig: privatev1.MaasHubConfig_builder{}.Build(),
+			}.Build(),
+		}.Build()
+		var output bytes.Buffer
+		Expect(renderWorkloadCluster(&output, cluster)).To(Succeed())
+		Expect(output.String()).To(MatchRegexp(`Credential Secret:\s+hub-kubeconfig`))
+		Expect(output.String()).NotTo(ContainSubstring("ACM Search Endpoint:"))
+	})
+
 	It("renders MaaS role, desired labels, and observed conditions clearly", func() {
 		cluster := privatev1.WorkloadCluster_builder{
 			Id:       "wc-id",
@@ -61,10 +76,17 @@ var _ = Describe("WorkloadCluster description", func() {
 				ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
 				SourceHub:    privatev1.HubLocalReference_builder{Name: "osac-hub"}.Build(),
 				MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-					MaasHub:              privatev1.WorkloadClusterLocalReference_builder{Name: "maas-hub"}.Build(),
-					Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
-					ManagedClusterName:   new("worker-one"),
-					ManagedClusterLabels: map[string]string{"location": "west", "ai-grid/enabled": "true"},
+					MaasHub: privatev1.WorkloadClusterLocalReference_builder{Name: "maas-hub"}.Build(),
+					ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+						Name: new("worker-one"),
+						Labels: map[string]string{
+							"location": "west", "ai-grid/enabled": "true", "ai-grid/role": "inference",
+						},
+						Annotations: map[string]string{
+							"example.com/control": "line one\nline two\t\x1b[31mred\x1b[0m",
+							"example.com/plain":   `ordinary text "stays" as-is`,
+						},
+					}.Build(),
 				}.Build(),
 			}.Build(),
 			Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{{
@@ -77,6 +99,8 @@ var _ = Describe("WorkloadCluster description", func() {
 		Expect(output.String()).To(MatchRegexp(`(?m)^Role:\s+Inference$`))
 		Expect(output.String()).To(ContainSubstring("Desired labels:"))
 		Expect(output.String()).To(MatchRegexp(`(?m)^\s+ai-grid/enabled:\s+true$`))
+		Expect(output.String()).To(MatchRegexp(`example\.com/control:\s+line one\\nline two\\t\\x1b\[31mred\\x1b\[0m`))
+		Expect(output.String()).To(MatchRegexp(`example\.com/plain:\s+ordinary text "stays" as-is`))
 		Expect(output.String()).To(ContainSubstring("Available: True (ManagedClusterAvailable) Cluster is reachable."))
 	})
 })

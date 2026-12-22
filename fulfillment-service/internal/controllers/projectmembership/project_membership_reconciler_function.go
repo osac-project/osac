@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"strings"
 	"time"
@@ -247,10 +248,8 @@ func (t *task) getProjectForGrant(ctx context.Context, nameOrID string) (*privat
 func (t *task) addFinalizer() bool {
 	metadata := t.membership.GetMetadata()
 	finalizerName := finalizers.ProjectMembershipFinalizer
-	for _, f := range metadata.GetFinalizers() {
-		if f == finalizerName {
-			return false
-		}
+	if slices.Contains(metadata.GetFinalizers(), finalizerName) {
+		return false
 	}
 	metadata.SetFinalizers(append(metadata.GetFinalizers(), finalizerName))
 	return true
@@ -593,7 +592,7 @@ func (t *task) buildProjectGroupPath(ctx context.Context, project *privatev1.Pro
 	var pathParts []string
 	currentProject := project
 
-	for i := 0; i < MaxProjectHierarchyDepth; i++ {
+	for range MaxProjectHierarchyDepth {
 		// Prepend the current project name
 		projectName := currentProject.GetMetadata().GetName()
 		pathParts = append([]string{projectName}, pathParts...)
@@ -631,11 +630,12 @@ func joinPath(parts ...string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	result := parts[0]
+	var result strings.Builder
+	result.WriteString(parts[0])
 	for i := 1; i < len(parts); i++ {
-		result += "/" + parts[i]
+		result.WriteString("/" + parts[i])
 	}
-	return result
+	return result.String()
 }
 
 func (t *task) delete(ctx context.Context) error {

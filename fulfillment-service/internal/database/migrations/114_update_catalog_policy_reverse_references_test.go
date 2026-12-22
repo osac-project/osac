@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -466,8 +467,8 @@ func bareMetalTemplateHostTypeData(id string) string {
 func jsonAt(path ...string) func(string) string {
 	return func(id string) string {
 		value := any(map[string]any{"id": id})
-		for i := len(path) - 1; i >= 0; i-- {
-			value = map[string]any{path[i]: value}
+		for _, p := range slices.Backward(path) {
+			value = map[string]any{p: value}
 		}
 		data, err := json.Marshal(value)
 		Expect(err).ToNot(HaveOccurred())
@@ -515,8 +516,8 @@ func jsonNodeSetAt(path ...string) func(string) string {
 		hostType := map[string]any{"id": id}
 		nodeSet := map[string]any{"host_type": hostType}
 		value := any(map[string]any{"worker": nodeSet})
-		for i := len(path) - 1; i >= 0; i-- {
-			value = map[string]any{path[i]: value}
+		for _, p := range slices.Backward(path) {
+			value = map[string]any{p: value}
 		}
 		data, err := json.Marshal(value)
 		Expect(err).ToNot(HaveOccurred())

@@ -76,8 +76,7 @@ func classifyRateCardLookup(err error) (State, string) {
 // classifyProviderError reports any other adapter failure (timeout, 5xx, 401/403, malformed response) as
 // UNAVAILABLE with the provider's own classified reason, never substituting another rate.
 func classifyProviderError(err error) (State, string) {
-	var be *billing.Error
-	if errors.As(err, &be) {
+	if be, ok := errors.AsType[*billing.Error](err); ok {
 		return StateUnavailable, string(be.Reason)
 	}
 	return StateUnavailable, ReasonProviderError

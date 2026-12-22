@@ -448,7 +448,7 @@ func (r *TableRenderer) renderCellEnumList(list traits.Lister, enumDesc protoref
 		return err
 	}
 	var parts []string
-	for i := types.Int(0); i < size; i++ {
+	for i := range size {
 		elem := list.Get(i)
 		intVal, ok := elem.(types.Int)
 		if !ok {

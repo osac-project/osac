@@ -122,11 +122,11 @@ var _ = Describe("Emergency TokenRequest source", Label("area:core"), func() {
 		},
 		Entry("API denial", func(int64) (int, any) {
 			return http.StatusForbidden, &metav1.Status{
-				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"},
-				Status:   metav1.StatusFailure,
-				Reason:   metav1.StatusReasonForbidden,
-				Code:     http.StatusForbidden,
-				Message:  "synthetic-server-message",
+				APIVersion: "v1", Kind: "Status",
+				Status:  metav1.StatusFailure,
+				Reason:  metav1.StatusReasonForbidden,
+				Code:    http.StatusForbidden,
+				Message: "synthetic-server-message",
 			}
 		}, "Kubernetes API status 403"),
 		Entry("missing expiry", func(call int64) (int, any) {
@@ -245,8 +245,8 @@ func tokenRequestTestTool(respond func(int64) (int, any)) (*Tool, *atomic.Int64)
 		}, nil
 	})}
 	clientSet, err := kubernetes.NewForConfigAndClient(&rest.Config{
-		Host:          "https://example.test",
-		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
+		Host:        "https://example.test",
+		ContentType: "application/json",
 	}, client)
 	Expect(err).NotTo(HaveOccurred())
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -255,7 +255,7 @@ func tokenRequestTestTool(respond func(int64) (int, any)) (*Tool, *atomic.Int64)
 
 func syntheticTokenRequest(call int64, expires time.Time) *authenticationv1.TokenRequest {
 	return &authenticationv1.TokenRequest{
-		TypeMeta: metav1.TypeMeta{APIVersion: "authentication.k8s.io/v1", Kind: "TokenRequest"},
+		APIVersion: "authentication.k8s.io/v1", Kind: "TokenRequest",
 		Status: authenticationv1.TokenRequestStatus{
 			Token:               fmt.Sprintf("synthetic-%d", call),
 			ExpirationTimestamp: metav1.NewTime(expires),

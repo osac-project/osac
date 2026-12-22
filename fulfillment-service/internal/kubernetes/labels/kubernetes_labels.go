@@ -15,6 +15,7 @@ package labels
 
 import (
 	"fmt"
+	"maps"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -103,9 +104,7 @@ var externalIPLifecycleLabels = []string{
 // fulfillment metadata labels. The caller must set trusted only for server-created resources.
 func MergeTrustedExternalIPLifecycleLabels(current, metadataLabels map[string]string, trusted bool) map[string]string {
 	merged := make(map[string]string, len(current)+len(externalIPLifecycleLabels))
-	for key, value := range current {
-		merged[key] = value
-	}
+	maps.Copy(merged, current)
 	for _, key := range externalIPLifecycleLabels {
 		delete(merged, key)
 	}

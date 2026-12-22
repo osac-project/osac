@@ -27,7 +27,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -138,11 +137,9 @@ var _ = Describe("FabricDomain fulfillment reconciler", func() {
 	}
 	newCR := func(name string) *osacv1alpha1.FabricDomain {
 		return &osacv1alpha1.FabricDomain{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: name, Namespace: namespace, Finalizers: []string{crFinalizer},
-				Labels:      map[string]string{labels.FabricDomainUuid: domainID},
-				Annotations: map[string]string{annotations.Tenant: tenant, ownerKey: "supplied-owner"},
-			},
+			Name: name, Namespace: namespace, Finalizers: []string{crFinalizer},
+			Labels:      map[string]string{labels.FabricDomainUuid: domainID},
+			Annotations: map[string]string{annotations.Tenant: tenant, ownerKey: "supplied-owner"},
 			Spec: osacv1alpha1.FabricDomainSpec{
 				Type: osacv1alpha1.FabricDomainTypeEthernetEW, Servers: []string{"server-a"}, VirtualNetwork: vnID,
 			},

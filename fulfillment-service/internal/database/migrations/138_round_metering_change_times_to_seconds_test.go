@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 )
 
 var _ = DescribeMigration("Round metering change times to seconds", func() {
@@ -194,7 +193,7 @@ var _ = DescribeMigration("Round metering change times to seconds", func() {
 				"instance_type": {"id": "type-small"},
 				"instance_type_transition_time": "2026-01-01T10:00:00Z"
 			}
-		}`, proto.String("2026-01-01T10:00:00Z"))
+		}`, new("2026-01-01T10:00:00Z"))
 	})
 
 	It("still rejects a changed varying field whose time is missing", func(ctx context.Context) {
@@ -206,7 +205,7 @@ var _ = DescribeMigration("Round metering change times to seconds", func() {
 				"instance_type": {"id": "type-small"},
 				"instance_type_transition_time": "2026-01-01T10:00:00Z"
 			}
-		}`, proto.String("2026-01-01T10:00:00Z"))
+		}`, new("2026-01-01T10:00:00Z"))
 	})
 
 	It("stores a first change time as supplied, with no creation clamp", func(ctx context.Context) {

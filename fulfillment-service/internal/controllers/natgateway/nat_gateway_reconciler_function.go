@@ -24,7 +24,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -186,15 +185,13 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		newObject := &osacv1alpha1.NATGateway{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.NATGatewayUuid: t.natGateway.GetId(),
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: t.natGateway.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.NATGatewayUuid: t.natGateway.GetId(),
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: t.natGateway.GetMetadata().GetTenant(),
 			},
 			Spec: spec,
 		}

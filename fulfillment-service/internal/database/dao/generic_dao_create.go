@@ -277,8 +277,6 @@ func (r *CreateResponse[O]) GetObject() O {
 // Create creates and returns a new create request.
 func (d *GenericDAO[O]) Create() *CreateRequest[O] {
 	return &CreateRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

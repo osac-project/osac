@@ -116,8 +116,6 @@ func (r *ExistsResponse) GetExists() bool {
 // Exists creates and returns a new exists request.
 func (d *GenericDAO[O]) Exists() *ExistsRequest[O] {
 	return &ExistsRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

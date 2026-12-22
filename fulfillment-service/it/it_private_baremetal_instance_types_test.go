@@ -219,8 +219,8 @@ var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func(
 							privatev1.BareMetalAcceleratorSpec_builder{
 								Type:     "GPU",
 								Model:    "A100",
-								Vendor:   stringPtr("NVIDIA"),
-								MemoryGb: int32Ptr(40),
+								Vendor:   new("NVIDIA"),
+								MemoryGb: new(int32(40)),
 							}.Build(),
 						},
 						NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
@@ -854,12 +854,3 @@ var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func(
 		Expect(status.Code()).To(Equal(grpccodes.NotFound))
 	})
 })
-
-// Helper functions for optional fields
-func stringPtr(s string) *string {
-	return &s
-}
-
-func int32Ptr(i int32) *int32 {
-	return &i
-}

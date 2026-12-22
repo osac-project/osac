@@ -102,13 +102,20 @@ func ResolveSSHKey(
 	ctx context.Context,
 	secretsClient privatev1.SecretsClient,
 	reference *privatev1.SecretReference,
-	ownerTenant string,
+	ownerTenants ...string,
 ) (string, error) {
 	if reference == nil {
 		return "", nil
 	}
 	fail := func(err error) (string, error) {
 		return "", classifySSHKeyResolutionError(err)
+	}
+	if len(ownerTenants) > 1 {
+		return fail(status.Error(codes.InvalidArgument, "SSH key owner tenant must be provided at most once"))
+	}
+	ownerTenant := ""
+	if len(ownerTenants) == 1 {
+		ownerTenant = ownerTenants[0]
 	}
 	project := reference.GetProject()
 	if (project == auth.SystemProjectName || strings.HasPrefix(project, auth.SystemProjectName+".")) && ownerTenant == "" {

@@ -181,9 +181,9 @@ var _ = DescribeMigration("Backfill resource names", func() {
 		).Scan(&name, &data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
-		metadata := parsed["metadata"].(map[string]interface{})
+		metadata := parsed["metadata"].(map[string]any)
 		Expect(metadata["name"]).To(Equal(name))
 	})
 

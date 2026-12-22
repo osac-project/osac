@@ -167,9 +167,9 @@ func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
 		}}.Build(),
 	}.Build()
 	cr := &v1alpha1.WorkloadCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: reg.GetId(), Namespace: "osac", Generation: 2},
-		Spec:       workloadClusterSpec(reg.GetSpec(), reg.GetId()),
-		Status:     v1alpha1.WorkloadClusterStatus{ObservedGeneration: 2},
+		Name: reg.GetId(), Namespace: "osac", Generation: 2,
+		Spec:   workloadClusterSpec(reg.GetSpec(), reg.GetId()),
+		Status: v1alpha1.WorkloadClusterStatus{ObservedGeneration: 2},
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -211,7 +211,7 @@ func TestProjectionErrorsRetryOnlyForTransientFailures(t *testing.T) {
 func TestCleanupRetriesTemporaryProjectionDeleteFailure(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
-	cr := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "osac", Name: "registration-id"}}
+	cr := &v1alpha1.WorkloadCluster{Namespace: "osac", Name: "registration-id"}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).WithInterceptorFuncs(interceptor.Funcs{
 		Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
 			return apierrors.NewServiceUnavailable("try again")

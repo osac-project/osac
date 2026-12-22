@@ -28,7 +28,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
@@ -161,13 +160,11 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 	err := client.Get(ctx, key, cr)
 	if apierrors.IsNotFound(err) {
 		cr = &osacv1alpha1.WorkloadCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        registration.GetId(),
-				Namespace:   namespace,
-				Labels:      workloadClusterLabels(registration),
-				Annotations: workloadClusterAnnotations(registration),
-			},
-			Spec: workloadClusterSpec(registration.GetSpec(), workloadClusterProjectionName(registration)),
+			Name:        registration.GetId(),
+			Namespace:   namespace,
+			Labels:      workloadClusterLabels(registration),
+			Annotations: workloadClusterAnnotations(registration),
+			Spec:        workloadClusterSpec(registration.GetSpec(), workloadClusterProjectionName(registration)),
 		}
 		if err := client.Create(ctx, cr); err != nil {
 			return fmt.Errorf("create WorkloadCluster CR: %w", err)
@@ -213,9 +210,7 @@ func workloadClusterAnnotations(registration *privatev1.WorkloadCluster) map[str
 	if result == nil {
 		result = map[string]string{}
 	}
-	for key, value := range controllers.AutomaticCRAnnotations(registration.GetMetadata()) {
-		result[key] = value
-	}
+	maps.Copy(result, controllers.AutomaticCRAnnotations(registration.GetMetadata()))
 	delete(result, labelFeedbackRequestAnnotation)
 	if registration.GetSpec().HasMaasSpokeConfig() {
 		for _, condition := range registration.GetStatus().GetConditions() {

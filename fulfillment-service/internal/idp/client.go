@@ -226,8 +226,7 @@ func (c *Client) DeleteTenant(ctx context.Context, tenantName string) error {
 
 	org, err := c.GetTenant(ctx, tenantName)
 	if err != nil {
-		var notFoundErr *ErrNotFound
-		if errors.As(err, &notFoundErr) {
+		if _, ok := errors.AsType[*ErrNotFound](err); ok {
 			return nil
 		}
 		return fmt.Errorf("failed to get organization: %w", err)

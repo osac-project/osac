@@ -195,9 +195,9 @@ var _ = Describe("Billing GenericDAO persistence", func() {
 		if token != nil {
 			Expect(second.GetObject().GetStatus().GetExternalBillingAccountId()).To(Equal(*token))
 		}
-	}, Entry("absent is SQL NULL", (*string)(nil)), Entry("present empty", proto.String("")),
-		Entry("whitespace", proto.String(" \t\n")), Entry("padded", proto.String("  attribution  ")),
-		Entry("verbatim", proto.String("Raw/東京'\\ID")))
+	}, Entry("absent is SQL NULL", (*string)(nil)), Entry("present empty", new("")),
+		Entry("whitespace", new(" \t\n")), Entry("padded", new("  attribution  ")),
+		Entry("verbatim", new("Raw/東京'\\ID")))
 
 	It("reports the actual native-key constraint and recovers the create savepoint", func() {
 		_, err := accounts.Create().SetObject(accountObject("first", nil)).Do(ctx)
@@ -219,7 +219,7 @@ var _ = Describe("Billing GenericDAO persistence", func() {
 	})
 
 	It("allows an account update to duplicate an existing attribution token", func() {
-		_, err := accounts.Create().SetObject(accountObject("carrier", proto.String("shared-raw"))).Do(ctx)
+		_, err := accounts.Create().SetObject(accountObject("carrier", new("shared-raw"))).Do(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		candidate, err := accounts.Create().SetObject(accountObject("candidate", nil)).Do(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -230,7 +230,7 @@ var _ = Describe("Billing GenericDAO persistence", func() {
 	})
 
 	It("rejects native identity changes and established token rotation without poisoning the transaction", func() {
-		created, err := accounts.Create().SetObject(accountObject("immutable", proto.String(" exact "))).Do(ctx)
+		created, err := accounts.Create().SetObject(accountObject("immutable", new(" exact "))).Do(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		for _, mutate := range []func(*privatev1.BillingAccount){
 			func(o *privatev1.BillingAccount) { o.GetStatus().SetProviderKey("another") },

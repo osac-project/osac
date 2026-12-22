@@ -311,8 +311,8 @@ func (t *Tool) EnsureKCTrustsClusterCA(ctx context.Context) error {
 	// Create the ConfigMap in the keycloak namespace (acts as both the CA source
 	// and the idempotency marker for future runs).
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: kcNamespace, Name: cmName},
-		Data:       map[string]string{caFilename: caPEM.String()},
+		Namespace: kcNamespace, Name: cmName,
+		Data: map[string]string{caFilename: caPEM.String()},
 	}
 	if err := t.kubeClient.Create(ctx, cm); err != nil {
 		return fmt.Errorf("create cluster-ca configmap in keycloak namespace: %w", err)
@@ -770,7 +770,7 @@ func (t *Tool) simulateOIDCLoginWithRequestParams(
 	next := hop{method: http.MethodGet, rawURL: authURL}
 	var redirectLog []string
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		var bodyReader io.Reader
 		if next.form != nil {
 			bodyReader = strings.NewReader(next.form.Encode())

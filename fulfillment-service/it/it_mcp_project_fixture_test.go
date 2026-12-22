@@ -44,7 +44,7 @@ func createMCPProjectFixture(
 			Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 			Spec: publicv1.ProjectSpec_builder{
 				Title:       title,
-				Description: proto.String(description),
+				Description: new(description),
 			}.Build(),
 		}.Build(),
 	}.Build())

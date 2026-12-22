@@ -39,16 +39,16 @@ var _ = DescribeMigration("Backfill template reference fields", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		nodeSets := parsed["node_sets"].(map[string]interface{})
-		fc430 := nodeSets["fc430"].(map[string]interface{})
-		hostType := fc430["host_type"].(map[string]interface{})
+		nodeSets := parsed["node_sets"].(map[string]any)
+		fc430 := nodeSets["fc430"].(map[string]any)
+		hostType := fc430["host_type"].(map[string]any)
 		Expect(hostType["id"]).To(Equal("fc430"))
 
-		g5 := nodeSets["g5"].(map[string]interface{})
-		hostTypeG5 := g5["host_type"].(map[string]interface{})
+		g5 := nodeSets["g5"].(map[string]any)
+		hostTypeG5 := g5["host_type"].(map[string]any)
 		Expect(hostTypeG5["id"]).To(Equal("g5"))
 	})
 
@@ -69,12 +69,12 @@ var _ = DescribeMigration("Backfill template reference fields", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		nodeSets := parsed["node_sets"].(map[string]interface{})
-		fc430 := nodeSets["fc430"].(map[string]interface{})
-		hostType := fc430["host_type"].(map[string]interface{})
+		nodeSets := parsed["node_sets"].(map[string]any)
+		fc430 := nodeSets["fc430"].(map[string]any)
+		hostType := fc430["host_type"].(map[string]any)
 		Expect(hostType["id"]).To(Equal("fc430"))
 	})
 
@@ -95,11 +95,11 @@ var _ = DescribeMigration("Backfill template reference fields", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		specDefaults := parsed["spec_defaults"].(map[string]interface{})
-		instanceType := specDefaults["instance_type"].(map[string]interface{})
+		specDefaults := parsed["spec_defaults"].(map[string]any)
+		instanceType := specDefaults["instance_type"].(map[string]any)
 		Expect(instanceType["id"]).To(Equal("standard-4vcpu"))
 	})
 
@@ -120,10 +120,10 @@ var _ = DescribeMigration("Backfill template reference fields", func() {
 		).Scan(&data)
 		Expect(err).ToNot(HaveOccurred())
 
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		Expect(json.Unmarshal(data, &parsed)).To(Succeed())
 
-		specDefaults := parsed["spec_defaults"].(map[string]interface{})
+		specDefaults := parsed["spec_defaults"].(map[string]any)
 		_, hasInstanceType := specDefaults["instance_type"]
 		Expect(hasInstanceType).To(BeFalse())
 	})

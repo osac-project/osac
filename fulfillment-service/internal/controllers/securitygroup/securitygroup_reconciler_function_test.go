@@ -24,7 +24,6 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -405,11 +404,9 @@ var _ = Describe("delete", func() {
 		oldHubClient := fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(&osacv1alpha1.SecurityGroup{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "securitygroup-old",
-					Namespace: "old-hub-ns",
-					Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
-				},
+				Name:      "securitygroup-old",
+				Namespace: "old-hub-ns",
+				Labels:    map[string]string{labels.SecurityGroupUuid: sgID},
 			}).
 			Build()
 		newHubClient := fake.NewClientBuilder().WithScheme(scheme).Build()

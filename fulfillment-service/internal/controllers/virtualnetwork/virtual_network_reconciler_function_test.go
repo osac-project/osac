@@ -97,12 +97,10 @@ var _ = Describe("buildSpec", func() {
 // newVirtualNetworkCR creates a typed VirtualNetwork CR for use with the fake client.
 func newVirtualNetworkCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.VirtualNetwork {
 	obj := &osacv1alpha1.VirtualNetwork{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.VirtualNetworkUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.VirtualNetworkUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {

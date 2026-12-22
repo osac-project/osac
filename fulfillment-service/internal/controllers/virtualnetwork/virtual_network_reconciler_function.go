@@ -25,7 +25,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -253,13 +252,11 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		kubeObj := &osacv1alpha1.VirtualNetwork{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels:       map[string]string{labels.VirtualNetworkUuid: id},
-				Annotations:  map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()},
-			},
-			Spec: spec,
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels:       map[string]string{labels.VirtualNetworkUuid: id},
+			Annotations:  map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()},
+			Spec:         spec,
 		}
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 — calling hubClient.Create",
 			slog.String("id", id), slog.Bool("is_default", isDefault),

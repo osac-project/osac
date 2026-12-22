@@ -232,13 +232,13 @@ var _ = DescribeMigration("Create project memberships tables", func() {
 		defer rows.Close()
 
 		// Build a map of column properties:
-		columns := make(map[string]map[string]interface{})
+		columns := make(map[string]map[string]any)
 		for rows.Next() {
 			var name, dataType, nullable string
 			var defaultValue *string
 			err = rows.Scan(&name, &dataType, &nullable, &defaultValue)
 			Expect(err).ToNot(HaveOccurred())
-			columns[name] = map[string]interface{}{
+			columns[name] = map[string]any{
 				"type":     dataType,
 				"nullable": nullable,
 				"default":  defaultValue,

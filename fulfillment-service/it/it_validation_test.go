@@ -120,7 +120,7 @@ var _ = Describe("Protovalidate validation", Label("area:core"), func() {
 	It("Rejects Tenant with label key that is too long", func() {
 		// Create a label key > 316 chars (253 prefix + 1 slash + 62 name):
 		longKey := ""
-		for i := 0; i < 320; i++ {
+		for range 320 {
 			longKey = longKey + "a"
 		}
 

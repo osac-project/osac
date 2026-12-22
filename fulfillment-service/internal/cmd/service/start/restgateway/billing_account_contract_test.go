@@ -52,7 +52,7 @@ func (c privateBillingAccountsClient) List(context.Context, *privatev1.BillingAc
 // Client doubles below omit authorization, persistence and provider discovery.
 func billingAccountContractMarshaler() *runtime.HTTPBodyMarshaler {
 	return &runtime.HTTPBodyMarshaler{Marshaler: &runtime.JSONPb{
-		MarshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+		UseProtoNames: true,
 	}}
 }
 

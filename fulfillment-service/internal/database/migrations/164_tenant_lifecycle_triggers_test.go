@@ -64,7 +64,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 		Expect(deletion).NotTo(BeNil())
 		Expect(effectiveTo).To(Equal(deletion))
 		Expect(message).To(Equal("TENANT_DELETED: tenant deleted; assignment retained as billing history"))
-		Expect(deletedBy).To(Equal(ptr("first-admin")))
+		Expect(deletedBy).To(Equal(new("first-admin")))
 		Expect(finalizedAt).To(BeNil(), "the tenant still has a finalizer")
 		Expect(billingRetained).To(BeTrue())
 
@@ -79,7 +79,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 			from deleted_tenant_identities where tenant_name = 'billed'`).
 			Scan(&finalizedAt, &deletedBy, &billingRetained)).To(Succeed())
 		Expect(finalizedAt).NotTo(BeNil())
-		Expect(deletedBy).To(Equal(ptr("first-admin")), "finalizer identity must not replace the original deleter")
+		Expect(deletedBy).To(Equal(new("first-admin")), "finalizer identity must not replace the original deleter")
 		Expect(billingRetained).To(BeTrue())
 	})
 
@@ -173,7 +173,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 			Scan(&deletion, &effectiveTo, &effectiveToTimestamp)).To(Succeed())
 		Expect(deletion).NotTo(BeNil())
 		Expect(effectiveTo).To(Equal(deletion), "the backfill must close the interval at the stored deletion boundary")
-		Expect(effectiveToTimestamp).To(Equal(ptr("2026-01-02T00:00:00.000000Z")),
+		Expect(effectiveToTimestamp).To(Equal(new("2026-01-02T00:00:00.000000Z")),
 			"the status must report the same instant in the migration timestamp format")
 
 		var liveEffectiveTo, liveEffectiveToTimestamp *string
@@ -207,5 +207,3 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 		Expect(tx.Rollback(ctx)).To(Succeed())
 	})
 })
-
-func ptr(value string) *string { return &value }

@@ -17,7 +17,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -79,7 +78,7 @@ var _ = Describe("WorkloadCluster description", func() {
 				MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
 					MaasHub: privatev1.WorkloadClusterLocalReference_builder{Name: "maas-hub"}.Build(),
 					ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
-						Name: proto.String("worker-one"),
+						Name: new("worker-one"),
 						Labels: map[string]string{
 							"location": "west", "ai-grid/enabled": "true", "ai-grid/role": "inference",
 						},

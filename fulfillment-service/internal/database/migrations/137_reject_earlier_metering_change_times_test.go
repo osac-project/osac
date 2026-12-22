@@ -22,7 +22,6 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 )
 
 var _ = DescribeMigration("Reject earlier metering change times", func() {
@@ -108,7 +107,7 @@ var _ = DescribeMigration("Reject earlier metering change times", func() {
 				"instance_type": {"id": "type-large"},
 				"instance_type_transition_time": "2026-01-01T09:00:00Z"
 			}
-		}`, proto.String("2026-01-01T10:00:00Z"))
+		}`, new("2026-01-01T10:00:00Z"))
 	})
 
 	It("rejects a changed varying field with an earlier state time", func(ctx context.Context) {
@@ -120,7 +119,7 @@ var _ = DescribeMigration("Reject earlier metering change times", func() {
 				"instance_type": {"id": "type-small"},
 				"instance_type_transition_time": "2026-01-01T10:00:00Z"
 			}
-		}`, proto.String("2026-01-01T10:00:00Z"))
+		}`, new("2026-01-01T10:00:00Z"))
 	})
 
 	DescribeTable("rejects a changed varying field whose time is missing",
@@ -140,7 +139,7 @@ var _ = DescribeMigration("Reject earlier metering change times", func() {
 					"instance_type_transition_time": "2026-01-01T10:00:00Z"
 				}
 			}`,
-			proto.String("2026-01-01T10:00:00Z")),
+			new("2026-01-01T10:00:00Z")),
 		Entry("missing time on the first change of a value",
 			"vm-1", "status.state_transition_time",
 			`{"status": {"state": "COMPUTE_INSTANCE_STATE_STARTING"}}`,
@@ -208,7 +207,7 @@ var _ = DescribeMigration("Reject earlier metering change times", func() {
 				"instance_type": {"id": "type-small"},
 				"instance_type_transition_time": "2026-01-01T10:00:00Z"
 			}
-		}`, proto.String("2026-01-01T10:00:00.500000Z"))
+		}`, new("2026-01-01T10:00:00.500000Z"))
 	})
 
 	It("keeps a supplied time that is later than the stored one", func(ctx context.Context) {

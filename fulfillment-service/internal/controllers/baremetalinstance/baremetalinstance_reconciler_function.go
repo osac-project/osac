@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -194,16 +195,14 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 		err = t.update(ctx)
 	}
 	var reconcileRetryErr error
-	var secretErr *controllers.SSHKeyResolutionError
-	var userDataErr *controllers.UserDataResolutionError
-	if errors.As(err, &secretErr) {
+	if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](err); ok {
 		if !secretErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.SSHKeyResolutionRetryDelay)
 		}
 		t.setSecretResolutionFailed(oldBareMetalInstance, secretErr.Reason, messageFailureSSHKey)
-	} else if errors.As(err, &userDataErr) {
+	} else if userDataErr, ok := errors.AsType[*controllers.UserDataResolutionError](err); ok {
 		if !userDataErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
@@ -265,10 +264,8 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		object = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: t.hubNamespace,
-				Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
-			},
+			Namespace: t.hubNamespace,
+			Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
 		}
 	}
 	storedNetworkAttachments := slices.Clone(object.Spec.NetworkAttachments)
@@ -1273,9 +1270,7 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 
 	instanceType := instanceTypeResp.GetObject()
 	if instanceType.GetSpec().HasHostLabelSelector() {
-		for key, value := range instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels() {
-			object.Spec.Selector.HostSelector[key] = value
-		}
+		maps.Copy(object.Spec.Selector.HostSelector, instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels())
 	}
 
 	// Validate that HostSelector is non-empty after resolving from instance type or template.

@@ -155,7 +155,7 @@ func (c *runnerContext) displayUserInfo(ctx context.Context, token *auth.Token) 
 	tenant := config.TenantFromContext(ctx)
 	if tenant != "" {
 		c.console.Infof(ctx, "Tenant: %s\n", tenant)
-	} else if orgMap, ok := claims["organization"].(map[string]interface{}); ok && len(orgMap) > 0 {
+	} else if orgMap, ok := claims["organization"].(map[string]any); ok && len(orgMap) > 0 {
 		// Organization in JWT is a map where keys are org names
 		// Collect and sort to ensure deterministic selection
 		var orgNames []string
@@ -169,8 +169,8 @@ func (c *runnerContext) displayUserInfo(ctx context.Context, token *auth.Token) 
 	}
 
 	// Show roles
-	if realmAccess, ok := claims["realm_access"].(map[string]interface{}); ok {
-		if rolesArray, ok := realmAccess["roles"].([]interface{}); ok && len(rolesArray) > 0 {
+	if realmAccess, ok := claims["realm_access"].(map[string]any); ok {
+		if rolesArray, ok := realmAccess["roles"].([]any); ok && len(rolesArray) > 0 {
 			var roles []string
 			for _, role := range rolesArray {
 				if roleStr, ok := role.(string); ok {

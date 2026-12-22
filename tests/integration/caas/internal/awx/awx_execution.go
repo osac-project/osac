@@ -39,12 +39,11 @@ type AWXExecutionEvidence struct {
 // execution environment and instance group IDs let each job check confirm
 // that it used the installed configuration.
 type Installation struct {
-	Client            *aap.Client       `json:"-"`
-	ProjectURL        string            `json:"projectURL"`
-	ProjectCommit     string            `json:"projectCommit"`
-	EEImage           string            `json:"eeImage"`
-	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
-	NetworkingEnabled bool              `json:"-"`
+	Client        *aap.Client       `json:"-"`
+	ProjectURL    string            `json:"projectURL"`
+	ProjectCommit string            `json:"projectCommit"`
+	EEImage       string            `json:"eeImage"`
+	EEPullPolicy  corev1.PullPolicy `json:"eePullPolicy"`
 
 	projectID              int
 	executionEnvironmentID int
@@ -364,10 +363,6 @@ func (selected *Installation) executionGroupID(playbook string) (int, error) {
 		"osac-aap/playbook_osac_delete_hosted_cluster.yml":
 		name = "osac-cluster-fulfillment-ig"
 	case "osac-aap/playbook_osac_network_task.yml":
-		if !selected.NetworkingEnabled {
-			return 0, fmt.Errorf("networking execution is disabled")
-		}
-
 		name = "osac-networking-operations-ig"
 	default:
 		return 0, fmt.Errorf("unsupported execution playbook %q", playbook)

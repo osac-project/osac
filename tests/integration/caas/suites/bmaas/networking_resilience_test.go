@@ -23,7 +23,7 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		if !executions.NetworkingEnabled || networkClass.Spec.FabricManager != "netris" {
+		if !environment.NetworkingEnabled || networkClass.Spec.FabricManager != "netris" {
 			Skip("delete-during-provision requires networking-enabled Netris configuration")
 		}
 
@@ -49,8 +49,11 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		})
 
 		hubSubnet := fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
+		var cleanupNetrisFixtures func(SpecContext)
+
 		if networkClass.Spec.FabricManager == "netris" {
-			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
+			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, defaultGroup.Inventory)
 		}
 
 		group := fixtures.CreateSecurityGroup(
@@ -83,6 +86,11 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
 		}, NodeTimeout(18*time.Minute))
 
+		hub := fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
+		fixtures.ExpectStartedJob(ctx, executions, hub, fixtures.BareMetalCreatePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.BareMetalCreatePlaybook, pods)
+		hostName := fixtures.WaitBareMetalInstanceHostName(ctx, environment, defaultGroup.Inventory, string(hub.GetUID()))
+
 		By("waiting for NetworkAttachment manager work to be in progress, then deleting the BMI")
 		Eventually(func(g Gomega) {
 			attachment, findErr := fixtures.FindNetworkAttachmentForBMI(ctx, environment, bmi.GetId())
@@ -113,13 +121,19 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
 		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.BareMetalDeletePlaybook, pods)
 
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+		fixtures.ExpectNetrisAttachmentPortReturned(ctx, environment, hostName)
+
+		if cleanupNetrisFixtures != nil {
+			cleanupNetrisFixtures(ctx)
+		}
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":                fixtures.ConsumerProfileName(networkClass, executions),
+			"profile":                fixtures.ConsumerProfileName(networkClass, environment),
 			"scenario_id":            "bmaas-standalone-lifecycle",
 			"entrypoints":            []string{"apply_network_attachment", "delete_network_attachment"},
 			"bare_metal_instance_id": bmi.GetId(),
@@ -133,7 +147,7 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		if executions.NetworkingEnabled {
+		if environment.NetworkingEnabled {
 			Skip("ProvisioningDisabled coverage requires networking to be disabled")
 		}
 
@@ -191,7 +205,10 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
 		}, NodeTimeout(18*time.Minute))
 
-		_ = fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
+		hub := fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
+		fixtures.ExpectStartedJob(ctx, executions, hub, fixtures.BareMetalCreatePlaybook, pods)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.BareMetalCreatePlaybook, pods)
+
 		instances := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 
 		var networkReady *publicv1.BareMetalInstanceCondition
@@ -225,12 +242,13 @@ var _ = Describe("Standalone BMaaS networking resilience", Label("caas-it"), fun
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
 
 		fixtures.CleanupBareMetalInstance(ctx, environment, tool, bmi.GetId())
+		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.BareMetalDeletePlaybook, pods)
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":                fixtures.ConsumerProfileName(networkClass, executions),
+			"profile":                fixtures.ConsumerProfileName(networkClass, environment),
 			"scenario_id":            "bmaas-networking-disabled",
 			"entrypoints":            []string{},
 			"bare_metal_instance_id": bmi.GetId(),

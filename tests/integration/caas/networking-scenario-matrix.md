@@ -9,11 +9,10 @@ by OSAC-7926; the full CI gate is OSAC-7927.
 Scenario identifiers are attached to test reports; the suites determine
 applicability from the installed NetworkClass and available service
 configuration. Success rows name production networking task entrypoints. The
-Netris CI job selects `networking bmaas`; the AgentlessNet CI job selects
-`networking shared bmaas`. Neither job selects `vmaas`, and the Netris job does
-not select `shared`. VMaaS and cross-service coverage therefore require
-explicit suite selection and a Netris profile with `cudn_evpn` plus the tenant
-StorageClass mapping described below.
+Netris CI job selects `networking bmaas shared vmaas`; the AgentlessNet CI job
+selects `networking shared bmaas`. VMaaS and cross-service coverage run on the
+Netris profile with `cudn_evpn` plus the tenant StorageClass mapping described
+below.
 
 Run after preparing the matching configuration:
 
@@ -34,8 +33,8 @@ make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TE
 | `bmaas-standalone-lifecycle` | bmaas | `netris` | success | apply/delete NetworkAttachment and DHCP lease | implemented; Netris CI coverage |
 | `bmaas-agentless-lifecycle` | bmaas | `agentless-net` | success | AgentlessNet attachment + fixture switch state | implemented; AgentlessNet CI coverage |
 | `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | implemented; default CaaS CI coverage |
-| `vmaas-lifecycle` | vmaas | `netris` + `cudn_evpn` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | opt-in via `TEST_SUITES` including `vmaas`; requires the tenant mapping for `caas-it-compute-tier`; current Netris CI does not select this suite |
-| `cross-service-isolation` | shared | `netris` + `cudn_evpn` | success | concurrent BMI + ComputeInstance | opt-in via `TEST_SUITES` including `shared`; requires the tenant mapping for `caas-it-compute-tier`; current Netris CI does not select this suite |
+| `vmaas-lifecycle` | vmaas | `netris` + `cudn_evpn` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | Netris CI; requires the tenant mapping for `caas-it-compute-tier` |
+| `cross-service-isolation` | shared | `netris` + `cudn_evpn` | success | concurrent BMI + ComputeInstance | Netris CI; requires the tenant mapping for `caas-it-compute-tier` |
 
 ## Entrypoint coverage (OSAC-7927 inventory)
 

@@ -26,10 +26,10 @@ var _ = Describe("Shared networking capability rejection", Label("caas-it"), fun
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(class, executions)
+		class := fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(class, environment)
 
-		if !executions.NetworkingEnabled || class.Spec.FabricManager != "agentless_net" {
+		if !environment.NetworkingEnabled || class.Spec.FabricManager != "agentless_net" {
 			Skip("FabricDomain rejection is specific to the AgentlessNet configuration")
 		}
 
@@ -73,7 +73,7 @@ var _ = Describe("Shared networking capability rejection", Label("caas-it"), fun
 		Expect(status.Code(tenantErr)).To(Equal(codes.PermissionDenied))
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":              fixtures.ConsumerProfileName(class, executions),
+			"profile":              fixtures.ConsumerProfileName(class, environment),
 			"scenario_id":          "shared-capability-rejection",
 			"entrypoints":          []string{"create_fabric_domain"},
 			"fabric":               class.Spec.FabricManager,

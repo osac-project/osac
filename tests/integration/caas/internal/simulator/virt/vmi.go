@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -99,14 +100,45 @@ func (r *VirtualMachineReconciler) overlayNetwork(
 		return "", "", nil
 	}
 
-	cudn := &kube.CUDN{}
-	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: vm.Namespace}, cudn); err != nil {
-		if apierrors.IsNotFound(err) {
-			return networkName, "", nil
+	namespace := &corev1.Namespace{}
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: vm.Namespace}, namespace); err != nil {
+		return "", "", fmt.Errorf("get namespace for VirtualMachine %s: %w", client.ObjectKeyFromObject(vm), err)
+	}
+
+	var cudns kube.CUDNList
+
+	if err := r.APIReader.List(ctx, &cudns); err != nil {
+		return "", "", fmt.Errorf("list ClusterUserDefinedNetworks for VirtualMachine %s: %w",
+			client.ObjectKeyFromObject(vm), err)
+	}
+
+	var selected *kube.CUDN
+
+	for index := range cudns.Items {
+		cudn := &cudns.Items[index]
+		if cudn.Spec.NamespaceSelector == nil {
+			continue
 		}
 
-		return "", "", err
+		selector, err := metav1.LabelSelectorAsSelector(cudn.Spec.NamespaceSelector)
+		if err != nil {
+			return "", "", fmt.Errorf("parse namespace selector for CUDN %s: %w", cudn.Name, err)
+		}
+
+		if selector.Matches(labels.Set(namespace.Labels)) {
+			if selected != nil {
+				return "", "", fmt.Errorf("multiple CUDNs select namespace %s", vm.Namespace)
+			}
+
+			selected = cudn
+		}
 	}
+
+	if selected == nil {
+		return networkName, "", nil
+	}
+
+	cudn := selected
 
 	if cudn.Spec.Network.Transport != "EVPN" || cudn.Spec.Network.Layer2 == nil {
 		return networkName, "", nil
@@ -165,7 +197,7 @@ func cudnIPv4Address(cudn *kube.CUDN) (string, bool, error) {
 // tenantPodNetwork finds a VM native pod network with an attached binding interface.
 func tenantPodNetwork(spec *kubevirtv1.VirtualMachineInstanceSpec) string {
 	for _, iface := range spec.Domain.Devices.Interfaces {
-		if iface.Binding == nil {
+		if iface.Bridge == nil && iface.Binding == nil {
 			continue
 		}
 

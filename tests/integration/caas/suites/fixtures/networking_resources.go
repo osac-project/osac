@@ -69,7 +69,7 @@ func WaitVirtualNetworkReady(
 		g.Expect(resources.Items).To(HaveLen(1), "VirtualNetwork must project into the networking hub")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
 
-	if executions.NetworkingEnabled {
+	if environment.NetworkingEnabled {
 		ExpectSuccessfulJobs(ctx, executions, &resources.Items[0], networkPlaybook, pods)
 	}
 
@@ -87,7 +87,7 @@ func WaitVirtualNetworkReady(
 	hub := &osacv1.VirtualNetwork{}
 	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
 
-	if !executions.NetworkingEnabled {
+	if !environment.NetworkingEnabled {
 		Expect(hub.Status.Jobs).To(BeEmpty(),
 			"networking-disabled must not launch VirtualNetwork manager jobs")
 	}
@@ -156,7 +156,7 @@ func WaitSubnetReady(
 		g.Expect(resources.Items).To(HaveLen(1), "Subnet must project into the networking hub")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
 
-	if executions.NetworkingEnabled {
+	if environment.NetworkingEnabled {
 		ExpectSuccessfulJobs(ctx, executions, &resources.Items[0], networkPlaybook, pods)
 	}
 
@@ -174,7 +174,7 @@ func WaitSubnetReady(
 	hub := &osacv1.Subnet{}
 	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
 
-	if !executions.NetworkingEnabled {
+	if !environment.NetworkingEnabled {
 		Expect(hub.Status.Jobs).To(BeEmpty(), "networking-disabled must not launch Subnet manager jobs")
 	}
 
@@ -243,7 +243,7 @@ func WaitSecurityGroupReady(
 		g.Expect(resources.Items).To(HaveLen(1), "SecurityGroup must project into the networking hub")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
 
-	if executions.NetworkingEnabled {
+	if environment.NetworkingEnabled {
 		ExpectSuccessfulJobs(ctx, executions, &resources.Items[0], networkPlaybook, pods)
 	}
 
@@ -261,7 +261,7 @@ func WaitSecurityGroupReady(
 	hub := &osacv1.SecurityGroup{}
 	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
 
-	if !executions.NetworkingEnabled {
+	if !environment.NetworkingEnabled {
 		Expect(hub.Status.Jobs).To(BeEmpty(), "networking-disabled must not launch SecurityGroup manager jobs")
 	}
 

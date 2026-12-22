@@ -12,6 +12,8 @@ import (
 	. "github.com/onsi/gomega"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -80,6 +82,40 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 		Expect(attachment.Spec.Interface.Type).To(Equal(osacv1.NetworkInterfaceOverlay))
 		Expect(attachment.Status.VMAttachment).NotTo(BeNil())
 
+		var attachmentReady metav1.Time
+
+		for _, condition := range attachment.Status.Conditions {
+			if condition.Type == "Ready" && condition.Status == metav1.ConditionTrue {
+				attachmentReady = condition.LastTransitionTime
+			}
+		}
+
+		Expect(attachmentReady).NotTo(BeZero(), "NetworkAttachment readiness must include its transition time")
+
+		var vm *kubevirtv1.VirtualMachine
+
+		Eventually(func() error {
+			freshHub := &osacv1.ComputeInstance{}
+			if err := environment.Client.Get(ctx, client.ObjectKeyFromObject(hub), freshHub); err != nil {
+				return err
+			}
+
+			vmKey := client.ObjectKey{
+				Namespace: freshHub.GetVirtualMachineReferenceNamespace(),
+				Name:      freshHub.GetVirtualMachineReferenceKubeVirtVirtualMachineName(),
+			}
+			if vmKey.Namespace == "" || vmKey.Name == "" {
+				return fmt.Errorf("ComputeInstance has not reported its VirtualMachine reference")
+			}
+
+			vm = &kubevirtv1.VirtualMachine{}
+
+			return environment.Client.Get(ctx, vmKey, vm)
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5*time.Minute).Should(Succeed(),
+			"the VM should be created after its NetworkAttachment becomes ready")
+		Expect(vm.CreationTimestamp.Time).NotTo(BeTemporally("<", attachmentReady.Time),
+			"VM creation must follow NetworkAttachment readiness")
+
 		By("advancing through address discovery when tenant storage mapping is ready")
 
 		var (
@@ -134,7 +170,7 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 		fixtures.ExpectSuccessfulJobs(ctx, executions, hub, fixtures.ComputeInstanceDeletePlaybook, pods)
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(networkClass, executions),
+			"profile":     fixtures.ConsumerProfileName(networkClass, environment),
 			"scenario_id": "vmaas-lifecycle",
 			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",

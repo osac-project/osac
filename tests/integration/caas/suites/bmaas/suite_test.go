@@ -54,8 +54,8 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-	fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
+	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
+	fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
 
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
@@ -70,7 +70,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 		ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID,
 	)
 
-	if executions.NetworkingEnabled && networkClass.Spec.FabricManager == "netris" {
+	if environment.NetworkingEnabled && networkClass.Spec.FabricManager == "netris" {
 		By("ensuring Netris has the BM provisioning V-Net used during attachment teardown")
 		fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
 	}
@@ -151,8 +151,8 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
-		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
+		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
 
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}

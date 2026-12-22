@@ -101,10 +101,10 @@
 - id: Integration test (CaaS networking / Netris)
   group: integration
   kind: it-caas
-  timeout: 240  # Networking smoke plus BMaaS consumer coverage.
+  timeout: 240  # Networking, BMaaS, VMaaS, and cross-service consumer coverage.
   artifact_suffix: -caas-netris
   extra_values: values/networking/netris.yaml
-  test_suites: networking bmaas
+  test_suites: networking bmaas shared vmaas
   filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / AgentlessNet)
   group: integration

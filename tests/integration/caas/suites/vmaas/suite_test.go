@@ -47,13 +47,13 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-	fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
+	networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
+	fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
 
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
-	vmaasSupported = fixtures.SupportsVMaaSNetworkProfile(networkClass, executions)
+	vmaasSupported = fixtures.SupportsVMaaSNetworkProfile(networkClass, environment)
 	if vmaasSupported {
 		By("preparing reusable ComputeInstance catalog entries")
 
@@ -63,7 +63,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 			tool.ExternalView().UserConn(),
 			tenantID,
 		)
-		_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass, executions)
+		_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass)
 		Expect(supportErr).NotTo(HaveOccurred())
 	}
 
@@ -83,12 +83,12 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
-		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(networkClass, executions)
+		networkClass = fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(networkClass, environment)
 
 		tool = fixtures.OpenFulfillment(ctx, environment)
 
-		profileSupported := fixtures.SupportsVMaaSNetworkProfile(networkClass, executions)
+		profileSupported := fixtures.SupportsVMaaSNetworkProfile(networkClass, environment)
 		Expect(profileSupported).To(Equal(vmaasSupported),
 			"all suite processes must select the same VMaaS profile")
 
@@ -99,7 +99,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 				tool.ExternalView().UserConn(),
 				tenantID,
 			)
-			_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass, executions)
+			_, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, networkClass)
 			Expect(supportErr).NotTo(HaveOccurred())
 		}
 	}

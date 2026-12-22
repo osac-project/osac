@@ -163,6 +163,10 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	  "$(abspath $(JUNIT_REPORT_DIR)/vmaas.xml)"
 endif
 	@set -euo pipefail; \
+	  provider="$$(kubectl --namespace $(NS) get networkclasses.osac.openshift.io -o json | jq -er '.items | if length == 1 then .[0].spec.fabricManager else error("expected exactly one NetworkClass") end')"; \
+	  if [[ "$$provider" == agentless_net ]] && ! [[ "$(PROCS)" =~ ^[1-4]$$ ]]; then \
+	    echo 'ERROR: AgentlessNet maps fixture inventory for PROCS=1 through 4; set PROCS to at most 4.' >&2; exit 2; \
+	  fi; \
 	  read -r -a suites <<<"$$TEST_SUITES"; \
 	if (( $${#suites[@]} == 0 )); then echo 'ERROR: TEST_SUITES must select at least one suite.' >&2; exit 2; fi; \
 	for suite in "$${suites[@]}"; do \
@@ -284,6 +288,8 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentles
 # The local CUDN, VTEP and VM API schemas are installed before OSAC starts.
 .PHONY: _networking-fixture-apis
 _networking-fixture-apis: prepare-crds
+	kubectl apply -f charts/bootstrap/crds/datavolumes.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/datavolumes.cdi.kubevirt.io
 	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
 	kubectl apply -f fixtures/ovn/vtep-crd.yaml

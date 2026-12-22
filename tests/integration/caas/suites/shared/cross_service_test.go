@@ -27,10 +27,10 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(class, executions)
+		class := fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(class, environment)
 
-		if !fixtures.SupportsVMaaSNetworkProfile(class, executions) {
+		if !fixtures.SupportsVMaaSNetworkProfile(class, environment) {
 			Skip("cross-service isolation requires the Netris cudn_evpn VMaaS profile")
 		}
 
@@ -42,7 +42,7 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 			tool.ExternalView().UserConn(),
 			tenantID,
 		)
-		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class, executions)
+		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class)
 		Expect(supportErr).NotTo(HaveOccurred())
 		Expect(supported).To(BeTrue(), "the compute catalog must expose the tier's StorageClass before workload creation")
 
@@ -86,9 +86,11 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 
 		owned := groups[0].Inventory
 
+		var cleanupNetrisFixtures func(SpecContext)
+
 		if class.Spec.FabricManager == "netris" {
 			fixtures.EnsureNetrisBMProvisioningVNet(ctx, environment)
-			fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
+			cleanupNetrisFixtures = fixtures.SeedNetrisAttachmentFixtures(ctx, environment, hubSubnet, owned)
 		}
 
 		var bmiID, computeID string
@@ -190,7 +192,12 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 
 		Expect(bmiAttachment.Spec.Subnet).To(Equal(subnet.GetId()))
 		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachment.GetName()))
-		fixtures.WaitComputeInstanceNetworkReady(ctx, tool, compute.GetId())
+
+		computeReady := fixtures.WaitComputeInstanceNetworkReady(ctx, tool, compute.GetId())
+		computeStatuses := computeReady.GetStatus().GetComputeNetworkAttachmentStatuses()
+		Expect(computeStatuses).To(HaveLen(1))
+		computeAddress := computeStatuses[0].GetIpAddress()
+		Expect(computeAddress).NotTo(BeEmpty())
 
 		bmiHostName := fixtures.WaitBareMetalInstanceHostName(ctx, environment, owned, string(bmiHub.GetUID()))
 		if class.Spec.FabricManager == "netris" {
@@ -222,23 +229,53 @@ var _ = Describe("Cross-service networking isolation", Label("caas-it"), func() 
 		fixtures.WaitBareMetalNetworkAttachmentTeardown(
 			ctx, environment, executions, pods, bmi.GetId(), bmiAttachment,
 		)
+		fixtures.ExpectSuccessfulJobs(ctx, executions, bmiHub, fixtures.BareMetalDeletePlaybook, pods)
+		Eventually(func() error {
+			return fixtures.CheckInventoryReleased(ctx, environment, owned)
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+
+		if cleanupNetrisFixtures != nil {
+			cleanupNetrisFixtures(ctx)
+		}
+
+		By("confirming BMI teardown left the VM network and shared resources intact")
+
+		survivingAttachment := fixtures.WaitNetworkAttachmentForCompute(ctx, environment, executions, pods, compute.GetId())
+		Expect(survivingAttachment.GetName()).To(Equal(computeAttachment.GetName()))
+		Expect(survivingAttachment.GetUID()).To(Equal(computeAttachment.GetUID()))
+
+		afterBMIReady := fixtures.WaitComputeInstanceNetworkReady(ctx, tool, compute.GetId())
+		afterBMIStatuses := afterBMIReady.GetStatus().GetComputeNetworkAttachmentStatuses()
+		Expect(afterBMIStatuses).To(HaveLen(1))
+		Expect(afterBMIStatuses[0].GetIpAddress()).To(Equal(computeAddress))
+		fixtures.ExpectCUDNManagerReady(ctx, environment, tenantID)
+
+		_, deleteErr = subnets.Delete(
+			ctx,
+			publicv1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build(),
+		)
+		Expect(grpcstatus.Code(deleteErr)).To(Equal(codes.FailedPrecondition),
+			"Subnet deletion must remain blocked while the ComputeInstance attachment exists")
+
+		afterBMIRejectedDelete, getErr := subnets.Get(
+			ctx,
+			publicv1.SubnetsGetRequest_builder{Id: subnet.GetId()}.Build(),
+		)
+		Expect(getErr).NotTo(HaveOccurred(), "the rejected Subnet delete must preserve the shared resource")
+		Expect(afterBMIRejectedDelete.GetObject().GetId()).To(Equal(subnet.GetId()))
+
 		fixtures.DeleteComputeInstance(ctx, tool, compute.GetId())
 		fixtures.WaitComputeNetworkAttachmentTeardown(
 			ctx, environment, executions, pods, compute.GetId(), computeAttachment,
 		)
-		fixtures.ExpectSuccessfulJobs(ctx, executions, bmiHub, fixtures.BareMetalDeletePlaybook, pods)
 		fixtures.ExpectSuccessfulJobs(ctx, executions, computeHub, fixtures.ComputeInstanceDeletePlaybook, pods)
-
-		if class.Spec.FabricManager == "netris" {
-			fixtures.ExpectNetrisAttachmentPortReturned(ctx, environment, bmiHostName)
-		}
 
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, owned)
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(class, executions),
+			"profile":     fixtures.ConsumerProfileName(class, environment),
 			"scenario_id": "cross-service-isolation",
 			"entrypoints": []string{
 				"apply_network_attachment", "delete_network_attachment",

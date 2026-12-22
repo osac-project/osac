@@ -32,21 +32,20 @@ installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
 as part of the environment; `run` exercises the selected configuration through
 the networking Ginkgo suite. The default run also checks that disabled
 provisioning creates tenant defaults without AWX manager jobs. The standard
-runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`; the
-Ginkgo label filter applies to the first two suites, while consumer packages
-run their full suite and select supported configurations from the installed
-NetworkClass.
+runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`;
+`make run` passes the Ginkgo label filter to every selected package. Consumer
+cases use the installed NetworkClass to skip profiles they do not support.
 
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
 default regression and for each networking override. The two enabled runs
 select the `networking-smoke` spec. The suite checks manager dispatch, AWX job
 execution, fake provider state, and natural resource cleanup. The Netris run
 also selects BMaaS consumer coverage; the AgentlessNet run selects shared and
-BMaaS consumer coverage. The Netris CI job does not select the VMaaS suite or
-the shared suite, so VMaaS and cross-service coverage require explicit suite
-selection. For the supported Netris + `cudn_evpn` profile, those specs wait up
-to two minutes for the tenant `caas-it-compute-tier` StorageClass mapping and
-fail with an actionable error if it is unavailable. The complete
+BMaaS consumer coverage. The Netris CI job selects `networking`, `bmaas`,
+`shared`, and `vmaas`, so VMaaS and cross-service coverage run on the supported
+Netris + `cudn_evpn` profile. Those specs wait up to two minutes for the tenant
+`caas-it-compute-tier` StorageClass mapping and fail with an actionable error
+if it is unavailable. The complete
 service-by-manager matrix gate is tracked by
 [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 

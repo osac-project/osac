@@ -20,3 +20,4 @@ bootstrap/crds/clusterdeployments.yaml 3556de360990eefdd2470a86b52d3257ec9c0f314
 bootstrap/crds/managedclusters.yaml 3bf402d0fb2c781315054ab2173d96327bdad494d4c6d805726beba8fd397f1b https://raw.githubusercontent.com/open-cluster-management-io/api/v0.16.0/cluster/v1/0000_00_clusters.open-cluster-management.io_managedclusters.crd.yaml
 providers/crds/kubevirt-virtualmachines.yaml 7a0e13672d29228b13ac0238a823ef849c3934758d32664710f9e8ab22463003 file:crds-sources/kubevirt-virtualmachines.yaml
 providers/crds/kubevirt-virtualmachineinstances.yaml 56a434a8ad54cdd983b414e379311a71615b004f44ba92811faa5837552148a2 file:crds-sources/kubevirt-virtualmachineinstances.yaml
+bootstrap/crds/datavolumes.yaml 949227332d602cabb47c7548e3631ad0e96228bb7ffc5cbd7a358bc95df1beb1 file:crds-sources/datavolumes.yaml

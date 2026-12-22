@@ -25,8 +25,8 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.ExpectSupportedConsumerProfile(class, executions)
+		class := fixtures.ExpectNetworkClassReady(ctx, environment)
+		fixtures.ExpectSupportedConsumerProfile(class, environment)
 
 		var (
 			providerResources []osacv1.NetworkResourceObject
@@ -92,16 +92,16 @@ var _ = Describe("Shared networking resource lifecycle", Label("caas-it"), func(
 		hubGroup := fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 		providerResources = append(providerResources, hubGroup)
 
-		if executions.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+		if environment.NetworkingEnabled && class.Spec.FabricManager == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx, environment, providerResources)
 		}
 
-		if executions.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
+		if environment.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
 			agentlessVLAN = fixtures.ExpectAgentlessFixtureState(ctx, providerResources)
 		}
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(class, executions),
+			"profile":     fixtures.ConsumerProfileName(class, environment),
 			"scenario_id": "shared-resource-lifecycle",
 			"entrypoints": []string{
 				"create_virtual_network", "create_subnet", "create_security_group",

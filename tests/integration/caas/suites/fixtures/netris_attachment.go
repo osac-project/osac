@@ -108,29 +108,48 @@ func SeedNetrisAttachmentFixtures(
 	environment *harness.Environment,
 	subnet *osacv1.Subnet,
 	inventory harness.Inventory,
-) {
+) func(SpecContext) {
 	GinkgoHelper()
 
 	fixture, err := newNetrisAttachmentFixture(ctx, environment, subnet, inventory)
 	Expect(err).NotTo(HaveOccurred(), "prepare Netris BMaaS simulator fixture data")
 
 	if err != nil {
-		return
+		return func(SpecContext) {}
 	}
 
-	DeferCleanup(func(cleanupCtx SpecContext) {
+	removed := false
+	cleanup := func(cleanupCtx SpecContext) {
+		if removed {
+			return
+		}
+
+		Eventually(func() error {
+			return CheckInventoryReleased(cleanupCtx, environment, inventory)
+		}).WithContext(cleanupCtx).WithPolling(time.Second).WithTimeout(3*time.Minute).Should(Succeed(),
+			"retain Netris host records until BMaaS releases the original inventory")
+
+		for _, host := range fixture.hosts {
+			ExpectNetrisAttachmentPortReturned(cleanupCtx, environment, host.name)
+		}
+
 		Eventually(func() error {
 			return removeNetrisAttachmentFixture(cleanupCtx, environment, fixture)
 		}).WithContext(cleanupCtx).WithPolling(time.Second).WithTimeout(time.Minute).Should(Succeed(),
 			"remove only this test's Netris host, port, and DHCP fixture data")
-	})
+
+		removed = true
+	}
+	DeferCleanup(cleanup)
 
 	if err := seedNetrisAttachmentFixture(ctx, environment, fixture); err != nil {
 		Expect(err).NotTo(HaveOccurred(), "seed Netris BMaaS simulator fixture data")
-		return
+		return cleanup
 	}
 
 	AddReportEntry("Netris BMaaS simulator hosts", fixture.hosts)
+
+	return cleanup
 }
 
 // ExpectNetrisAttachmentPortAttached checks the allocated port moved to the Subnet V-Net.

@@ -18,7 +18,8 @@ type CUDN struct {
 
 // CUDNSpec contains the network configuration used by the simulator.
 type CUDNSpec struct {
-	Network CUDNNetworkSpec `json:"network,omitzero"`
+	NamespaceSelector *metav1.LabelSelector `json:"namespaceSelector,omitempty"`
+	Network           CUDNNetworkSpec       `json:"network,omitzero"`
 }
 
 // CUDNNetworkSpec contains the EVPN transport and Layer2 address pools.
@@ -48,6 +49,10 @@ func (object *CUDN) DeepCopyObject() runtime.Object {
 
 	copy := *object
 	object.DeepCopyInto(&copy.ObjectMeta)
+
+	if object.Spec.NamespaceSelector != nil {
+		copy.Spec.NamespaceSelector = object.Spec.NamespaceSelector.DeepCopy()
+	}
 
 	if object.Spec.Network.Layer2 != nil {
 		layer2 := *object.Spec.Network.Layer2

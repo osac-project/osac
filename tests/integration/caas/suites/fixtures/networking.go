@@ -62,7 +62,6 @@ type cudnStatusList struct {
 func ExpectNetworkClassReady(
 	ctx SpecContext,
 	environment *harness.Environment,
-	executions *awx.Installation,
 ) *osacv1.NetworkClass {
 	GinkgoHelper()
 
@@ -106,26 +105,26 @@ func ExpectNetworkClassReady(
 			return
 		}
 
-		executions.NetworkingEnabled = provisioningEnabled
-		if executions.NetworkingEnabled {
+		environment.NetworkingEnabled = provisioningEnabled
+		if environment.NetworkingEnabled {
 			g.Expect(class.Status.NetworkManagers).NotTo(BeNil(), "the managers must be resolved when provisioning is enabled")
 			g.Expect(class.Status.NetworkManagers.Fabric).NotTo(BeNil(), "the Fabric Manager must be resolved")
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
 
-	if executions.NetworkingEnabled && selected != nil {
+	if environment.NetworkingEnabled && selected != nil {
 		expectResolvedNetworkManagers(selected)
 	}
 
-	reportNetworkClass(selected, executions)
+	reportNetworkClass(selected, environment)
 
 	return selected
 }
 
 // ConsumerProfileName names the CI values configuration selected by a NetworkClass.
-func ConsumerProfileName(class *osacv1.NetworkClass, executions *awx.Installation) string {
-	if executions == nil || !executions.NetworkingEnabled {
+func ConsumerProfileName(class *osacv1.NetworkClass, environment *harness.Environment) string {
+	if environment == nil || !environment.NetworkingEnabled {
 		return "networking-disabled"
 	}
 
@@ -145,7 +144,7 @@ func ConsumerProfileName(class *osacv1.NetworkClass, executions *awx.Installatio
 }
 
 // ExpectSupportedConsumerProfile fails when consumer tests would silently skip an unknown manager pair.
-func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.Installation) {
+func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, environment *harness.Environment) {
 	GinkgoHelper()
 
 	if class == nil {
@@ -153,7 +152,7 @@ func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.
 		return
 	}
 
-	if !executions.NetworkingEnabled {
+	if !environment.NetworkingEnabled {
 		return
 	}
 
@@ -168,8 +167,8 @@ func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.
 }
 
 // SupportsVMaaSNetworkProfile reports whether this manager pair has VMaaS coverage.
-func SupportsVMaaSNetworkProfile(class *osacv1.NetworkClass, executions *awx.Installation) bool {
-	return executions != nil && executions.NetworkingEnabled && class != nil &&
+func SupportsVMaaSNetworkProfile(class *osacv1.NetworkClass, environment *harness.Environment) bool {
+	return environment != nil && environment.NetworkingEnabled && class != nil &&
 		class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn"
 }
 
@@ -179,11 +178,10 @@ func SupportsVMaaSConsumer(
 	environment *harness.Environment,
 	tenantID string,
 	class *osacv1.NetworkClass,
-	executions *awx.Installation,
 ) (bool, error) {
 	GinkgoHelper()
 
-	if !SupportsVMaaSNetworkProfile(class, executions) {
+	if !SupportsVMaaSNetworkProfile(class, environment) {
 		return false, nil
 	}
 
@@ -307,8 +305,8 @@ func expectResolvedNetworkManagers(class *osacv1.NetworkClass) {
 }
 
 // reportNetworkClass records the installed manager choices in the test report.
-func reportNetworkClass(class *osacv1.NetworkClass, executions *awx.Installation) {
-	if executions.NetworkingEnabled && class != nil && class.Status.NetworkManagers != nil {
+func reportNetworkClass(class *osacv1.NetworkClass, environment *harness.Environment) {
+	if environment.NetworkingEnabled && class != nil && class.Status.NetworkManagers != nil {
 		resolved := map[string]string{}
 		if manager := class.Status.NetworkManagers.Fabric; manager != nil {
 			resolved["fabric"] = manager.Name
@@ -323,7 +321,7 @@ func reportNetworkClass(class *osacv1.NetworkClass, executions *awx.Installation
 }
 
 // ExpectServiceControllers checks controller availability against installed service settings.
-func ExpectServiceControllers(ctx SpecContext, environment *harness.Environment, executions *awx.Installation) {
+func ExpectServiceControllers(ctx SpecContext, environment *harness.Environment) {
 	GinkgoHelper()
 
 	var (
@@ -362,7 +360,8 @@ func ExpectServiceControllers(ctx SpecContext, environment *harness.Environment,
 		g.Expect(observedControllers["OSAC_ENABLE_COMPUTE_INSTANCE_CONTROLLER"]).To(Equal("true"),
 			"the ComputeInstance controller must be enabled in the common integration values")
 		g.Expect(observedControllers["OSAC_ENABLE_NETWORKING_CONTROLLER"]).To(Equal("true"))
-		g.Expect(observedControllers["OSAC_PROVISIONING_ENABLED"]).To(Equal(strconv.FormatBool(executions.NetworkingEnabled)))
+		g.Expect(observedControllers["OSAC_PROVISIONING_ENABLED"]).
+			To(Equal(strconv.FormatBool(environment.NetworkingEnabled)))
 
 		bmaasEnabled := observedControllers["OSAC_ENABLE_BAREMETAL_INSTANCE_CONTROLLER"] == "true"
 		if observedControllers["OSAC_ENABLE_CLUSTER_CONTROLLER"] == "true" {
@@ -442,11 +441,10 @@ func EnsureExternalIPPoolPrerequisite(
 	ctx SpecContext,
 	environment *harness.Environment,
 	tool *fulfillmentit.Tool,
-	executions *awx.Installation,
 ) {
 	GinkgoHelper()
 
-	if !executions.NetworkingEnabled {
+	if !environment.NetworkingEnabled {
 		return
 	}
 
@@ -524,16 +522,16 @@ func ExpectTenantNetworkJobs(
 
 		resources, err = DefaultNetworkResources(ctx, environment, tenantID)
 		g.Expect(err).NotTo(HaveOccurred())
-		expectTenantDefaultNetworkResourceKinds(g, resources, executions)
+		expectTenantDefaultNetworkResourceKinds(g, resources, environment)
 
-		if executions.NetworkingEnabled {
+		if environment.NetworkingEnabled {
 			expectTenantNetworkResourceManagers(g, resources, class)
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "tenant default networking resources must be created")
 
 	for _, resource := range resources {
-		if !executions.NetworkingEnabled {
+		if !environment.NetworkingEnabled {
 			expectNoNetworkJobs(ctx, executions, resource)
 			continue
 		}
@@ -544,11 +542,11 @@ func ExpectTenantNetworkJobs(
 
 	agentlessVLAN := 0
 
-	if executions.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+	if environment.NetworkingEnabled && class.Spec.FabricManager == "netris" {
 		ExpectNetrisFixtureState(ctx, environment, resources)
 	}
 
-	if executions.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
+	if environment.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
 		agentlessVLAN = ExpectAgentlessFixtureState(ctx, resources)
 	}
 
@@ -559,10 +557,10 @@ func ExpectTenantNetworkJobs(
 func expectTenantDefaultNetworkResourceKinds(
 	g Gomega,
 	resources []osacv1.NetworkResourceObject,
-	executions *awx.Installation,
+	environment *harness.Environment,
 ) {
 	expected := []string{"VirtualNetwork", "Subnet", "SecurityGroup"}
-	if executions.NetworkingEnabled {
+	if environment.NetworkingEnabled {
 		expected = append(expected, "ExternalIP", "NATGateway")
 	}
 
@@ -601,10 +599,10 @@ func ExpectNetworkingTenantCleanup(
 	agentlessVLAN int,
 ) {
 	GinkgoHelper()
-	expectTenantDefaultNetworkResourceKinds(Default, resources, executions)
+	expectTenantDefaultNetworkResourceKinds(Default, resources, environment)
 
 	for _, resource := range resources {
-		if !executions.NetworkingEnabled {
+		if !environment.NetworkingEnabled {
 			expectNoNetworkJobs(ctx, executions, resource)
 			continue
 		}
@@ -638,7 +636,7 @@ func ExpectNetworkProviderCleanup(
 ) {
 	GinkgoHelper()
 
-	if !executions.NetworkingEnabled || len(resources) == 0 {
+	if !environment.NetworkingEnabled || len(resources) == 0 {
 		return
 	}
 

@@ -28,7 +28,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 			scenarioID = "bmaas-agentless-lifecycle"
 		}
 
-		if !executions.NetworkingEnabled ||
+		if !environment.NetworkingEnabled ||
 			(networkClass.Spec.FabricManager != "netris" && networkClass.Spec.FabricManager != "agentless_net") {
 			Skip("standalone BMaaS lifecycle requires networking-enabled Netris or AgentlessNet")
 		}
@@ -190,7 +190,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", Label("caas-it"), func
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		AddReportEntry("networking consumer evidence", map[string]any{
-			"profile":     fixtures.ConsumerProfileName(networkClass, executions),
+			"profile":     fixtures.ConsumerProfileName(networkClass, environment),
 			"scenario_id": scenarioID,
 			"entrypoints": []string{
 				"apply_network_attachment", "query_dhcp_lease", "delete_network_attachment",

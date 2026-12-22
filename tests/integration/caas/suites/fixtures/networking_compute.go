@@ -328,7 +328,7 @@ func WaitNetworkAttachmentForCompute(
 		attachment = found
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
-	if executions.NetworkingEnabled {
+	if environment.NetworkingEnabled {
 		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
 
 		Eventually(func(g Gomega) {
@@ -412,7 +412,7 @@ func WaitComputeNetworkAttachmentTeardown(
 ) {
 	GinkgoHelper()
 
-	if executions.NetworkingEnabled && attachment != nil {
+	if environment.NetworkingEnabled && attachment != nil {
 		expectNetworkDeleteJobs(ctx, executions, attachment, pods)
 	}
 

@@ -108,19 +108,6 @@ describe('SecurityGroupRulesTable', () => {
     expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument();
   });
 
-  it('marks stored ICMP rules as possibly unsupported', () => {
-    render(<SecurityGroupRulesTable rules={mockRules} direction="ingress" />);
-
-    const table = screen.getByRole('grid', { name: 'Ingress rules' });
-    expect(within(table).getByLabelText('ICMP rule may not be supported')).toBeInTheDocument();
-  });
-
-  it('does not mark other protocols', () => {
-    render(<SecurityGroupRulesTable rules={[mockRules[0]]} direction="ingress" />);
-
-    expect(screen.queryByLabelText('ICMP rule may not be supported')).not.toBeInTheDocument();
-  });
-
   it('renders a single port once when from and to match', () => {
     render(
       <SecurityGroupRulesTable

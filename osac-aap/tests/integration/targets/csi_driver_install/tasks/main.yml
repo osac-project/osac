@@ -834,6 +834,81 @@
           vendors={{ _csi_driver_install_dispatched_vendors | default('undefined') }})
         success_msg: "Zero-servable dispatch correctly skipped the install block"
 
+# ── Test 4.11: A converged dispatch against a release whose controller
+# Deployment was manually deleted must treat the release as not converged
+# and force the Helm upgrade to recreate it. Without the force flag, Helm
+# compares only the release metadata (chart version + values), sees nothing
+# changed, and skips the upgrade — the Deployment stays missing. ──
+- name: "CSI Driver Install - Missing controller Deployment is recreated by a converged dispatch"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_chart_version: "0.1.1"
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+
+  tasks:
+    - name: Read the csi-driver release revision before deleting the Deployment
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_before_missing_deployment
+
+    - name: Delete the controller Deployment (simulating manual removal)
+      kubernetes.core.k8s:
+        state: absent
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+
+    - name: Confirm the Deployment is gone before the dispatch
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+      register: _deployment_before_recovery
+      retries: 6
+      delay: 5
+      until: _deployment_before_recovery.resources | default([]) | length == 0
+
+    - name: Call csi_driver_install role on the damaged release
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+
+    - name: Read the csi-driver release revision after the recovery dispatch
+      kubernetes.core.helm_info:
+        name: csi-driver
+        release_namespace: osac-csi
+      register: _driver_release_after_recovery
+
+    - name: Read the recreated controller Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: osac-csi
+        name: csi-driver-controller
+      register: _deployment_after_recovery
+
+    - name: Assert the recovery dispatch recreated the missing Deployment
+      ansible.builtin.assert:
+        that:
+          - _deployment_after_recovery.resources | default([]) | length == 1
+          - _driver_release_before_missing_deployment.status.revision != _driver_release_after_recovery.status.revision
+          - "'0.1.1' in _driver_release_after_recovery.status.chart"
+        fail_msg: >-
+          A converged dispatch against a release with a missing controller Deployment must
+          force the Helm upgrade and recreate it
+          (revision before={{ _driver_release_before_missing_deployment.status.revision | default('none') }},
+          after={{ _driver_release_after_recovery.status.revision | default('none') }},
+          deployments={{ _deployment_after_recovery.resources | default([]) | length }}).
+        success_msg: "Missing controller Deployment was recreated by the forced upgrade"
+
 # ── Test 5: A dispatched, chart-supported vendor with no live controller
 # Service on the hub -- fail-fast before the block (before any lock/Helm
 # call), proving a missing umbrella-owned Service never disturbs an already-installed

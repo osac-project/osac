@@ -43,8 +43,14 @@ _TRUTHY_ENV_VALUES = frozenset({"1", "t", "T", "true", "TRUE", "True"})
 
 
 def _parse_env_bool(value: str) -> bool:
-    """Parse the gate like the operator parses it: ParseBool spellings only."""
-    return value.strip() in _TRUTHY_ENV_VALUES
+    """Parse the gate like the operator parses it: ParseBool spellings only.
+
+    No whitespace stripping: the operator's ``strconv.ParseBool`` rejects
+    padded values, so ``"true\\n"`` reads disabled to the operator — the
+    probe must agree, or the skip gate never fires and the test burns its
+    full stuck-state budget on a disabled gate.
+    """
+    return value in _TRUTHY_ENV_VALUES
 
 
 def _csi_driver_install_gate_enabled(namespace: str) -> bool:
@@ -242,8 +248,13 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
     # present (installed by a parallel test), the PR #3193 dispatch
     # behavior does not guarantee a job — classes resolving means no
     # dispatch is needed, and clusterStorageJobs stays empty. Only
-    # require a Succeeded entry when a job was actually dispatched;
-    # an empty list with pre-existing classes is the expected no-op.
+    # require a Succeeded entry when a job was actually dispatched.
+    # An empty list is the expected no-op regardless of whether the
+    # driver was pre-installed: a parallel onboarding can converge the
+    # classes mid-test (during this tenant's multi-minute Stage 1 job),
+    # so driver_preinstalled=False with empty jobs is not proof that the
+    # dispatch was skipped — the ClusterStorageReady wait above already
+    # fails a genuinely skipped dispatch.
     tenant = k8s_hub_client.get_json(resource="tenant", name=csi_install_tenant, namespace=k8s_hub_client.namespace)
     storage_jobs = tenant.get("status", {}).get("clusterStorageJobs", [])
     if storage_jobs:
@@ -252,17 +263,6 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
             f"Tenant {csi_install_tenant} has cluster-storage jobs but none "
             f"succeeded; the storage dispatch failed. Jobs: {storage_jobs}"
         )
-    elif not driver_preinstalled:
-        # The driver was absent before onboarding, so this tenant's
-        # dispatch must have installed it — an empty job list here means
-        # the dispatch never ran, which is a real failure.
-        raise AssertionError(
-            f"Tenant {csi_install_tenant} has no cluster-storage jobs in "
-            f"status.clusterStorageJobs despite the driver being absent "
-            f"before onboarding; the storage dispatch never ran."
-        )
-    # else: driver pre-installed + empty job list = classes were
-    # pre-existing and no dispatch was needed (PR #3193 behavior).
 
     # Existence: CSIDriver registration plus the controller Deployment and
     # node DaemonSet in the driver namespace. When the driver was absent

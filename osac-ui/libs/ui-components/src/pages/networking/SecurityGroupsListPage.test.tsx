@@ -218,7 +218,7 @@ describe('SecurityGroupsListPage', () => {
     expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
   });
 
-  it('describes a disabled Delete for a system-managed row', async () => {
+  it('explains a disabled Delete for a system-managed row', async () => {
     const defaultGroup = {
       ...mockSecurityGroups[0],
       id: 'sg-default',
@@ -231,7 +231,9 @@ describe('SecurityGroupsListPage', () => {
 
     const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).toHaveTextContent('System managed');
+
+    await user.hover(deleteItem);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
   });
 
   it('opens the create page when Create is clicked', async () => {

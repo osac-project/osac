@@ -61,7 +61,7 @@ const SecurityGroupActionsMenu = ({ securityGroup }: SecurityGroupActionsMenuPro
             isDropdown
             value="delete"
             canDelete={canDelete}
-            description={deleteDisabledReason}
+            disabledReason={deleteDisabledReason}
             onClick={() => {
               if (!canDelete) {
                 return;

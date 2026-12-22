@@ -238,17 +238,31 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
     wait_for_tenant_condition(k8s=k8s_hub_client, name=csi_install_tenant, condition_type="ClusterStorageReady")
 
     # Tenant-scoped proof: this tenant's storage dispatch recorded a
-    # successful job. This works regardless of whether the driver was
-    # already present — it proves OUR dispatch ran, not just that the
-    # shared driver exists.
+    # successful job. When the driver and StorageClasses were already
+    # present (installed by a parallel test), the PR #3193 dispatch
+    # behavior does not guarantee a job — classes resolving means no
+    # dispatch is needed, and clusterStorageJobs stays empty. Only
+    # require a Succeeded entry when a job was actually dispatched;
+    # an empty list with pre-existing classes is the expected no-op.
     tenant = k8s_hub_client.get_json(resource="tenant", name=csi_install_tenant, namespace=k8s_hub_client.namespace)
     storage_jobs = tenant.get("status", {}).get("clusterStorageJobs", [])
-    succeeded_jobs = [j for j in storage_jobs if j.get("state") == "Succeeded"]
-    assert succeeded_jobs, (
-        f"Tenant {csi_install_tenant} has no succeeded cluster-storage job in "
-        f"status.clusterStorageJobs; the storage dispatch did not complete. "
-        f"Jobs: {storage_jobs}"
-    )
+    if storage_jobs:
+        succeeded_jobs = [j for j in storage_jobs if j.get("state") == "Succeeded"]
+        assert succeeded_jobs, (
+            f"Tenant {csi_install_tenant} has cluster-storage jobs but none "
+            f"succeeded; the storage dispatch failed. Jobs: {storage_jobs}"
+        )
+    elif not driver_preinstalled:
+        # The driver was absent before onboarding, so this tenant's
+        # dispatch must have installed it — an empty job list here means
+        # the dispatch never ran, which is a real failure.
+        raise AssertionError(
+            f"Tenant {csi_install_tenant} has no cluster-storage jobs in "
+            f"status.clusterStorageJobs despite the driver being absent "
+            f"before onboarding; the storage dispatch never ran."
+        )
+    # else: driver pre-installed + empty job list = classes were
+    # pre-existing and no dispatch was needed (PR #3193 behavior).
 
     # Existence: CSIDriver registration plus the controller Deployment and
     # node DaemonSet in the driver namespace. When the driver was absent

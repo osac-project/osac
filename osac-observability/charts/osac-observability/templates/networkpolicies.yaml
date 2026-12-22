@@ -136,6 +136,15 @@ spec:
       ports:
         - protocol: TCP
           port: 19291
+    # The stamper forwards the platform's and UWM's writes after stamping.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $thanosLabels | toYaml | nindent 14 }}
+              app.kubernetes.io/component: stamper
+      ports:
+        - protocol: TCP
+          port: 19291
     # Query and peer replicas read the gRPC endpoint; replicas also replicate
     # remote write between themselves.
     - from:
@@ -204,4 +213,33 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+---
+# Only the platform Prometheus and UWM write through the stamper. It is an
+# in-cluster hop with no Route, so no ingress-group entry is needed; the
+# kubelet probes are not filtered.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-stamper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $thanosLabels | toYaml | nindent 6 }}
+      app.kubernetes.io/component: stamper
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-user-workload-monitoring
+      ports:
+        - protocol: TCP
+          port: 19291
 {{- end }}

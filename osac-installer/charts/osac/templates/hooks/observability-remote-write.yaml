@@ -263,8 +263,10 @@ spec:
               value: {{ $collection.keepMetricFamilies | default list | toJson | quote }}
             - name: OBS_DROP_METRIC_FAMILIES
               value: {{ $collection.dropMetricFamilies | default list | toJson | quote }}
+            # The write path hops through the stamper, which attributes
+            # tenant series before they reach Receive.
             - name: OBS_RECEIVE_URL
-              value: https://thanos-receive.osac-observability.svc.cluster.local:19291/api/v1/receive
+              value: https://metrics-stamper.osac-observability.svc.cluster.local:19291/api/v1/receive
             - name: OBS_UWM_NAMESPACE
               value: openshift-user-workload-monitoring
             - name: OBS_UWM_CONFIGMAP

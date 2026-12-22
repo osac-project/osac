@@ -695,6 +695,19 @@
               },
               "additionalProperties": false
             },
+            "stamper": {
+              "type": "object",
+              "description": "Management-cluster write-path proxy that stamps osac_tenant and osac_project labels from the OSAC inventory before series reach Thanos Receive",
+              "properties": {
+                "replicas": {
+                  "type": "integer",
+                  "description": "Stamper replicas; each holds the full inventory snapshot and stamps independently",
+                  "default": 1,
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            },
             "collection": {
               "type": "object",
               "description": "Metrics collection settings",
@@ -707,7 +720,7 @@
                 },
                 "platformNamespaces": {
                   "type": "array",
-                  "description": "Namespaces whose kube_pod_* and container_* series are kept; all others are dropped before the write",
+                  "description": "Namespaces whose user-workload series may enter the store; UWM drops series carrying a namespace outside this list",
                   "default": [
                     "osac",
                     "osac-csi",

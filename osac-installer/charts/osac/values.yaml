@@ -174,6 +174,12 @@ global:
         maxConcurrentQueries: 10
         maxQueryRange: 24h
         queryTimeout: 2m
+    stamper:
+      # Replicas of the write-path proxy that stamps osac_tenant and
+      # osac_project from the OSAC inventory before series reach Thanos
+      # Receive. Each replica holds the full snapshot and stamps
+      # independently.
+      replicas: 1
     collection:
       # Scrape interval for every OSAC control-plane target. Prometheus duration.
       osacControlPlane: "30s"

@@ -71,6 +71,11 @@
       {% endfor -%}
       {{ names }}
 
+- name: Resolve existing tenant-tier StorageClasses
+  ansible.builtin.include_role:
+    name: osac.service.storage_provider
+    tasks_from: resolve_existing_tier_storage_classes
+
 # Discover expected names even when their ownership labels have drifted.
 - name: Check existing tenant StorageClasses
   kubernetes.core.k8s_info:
@@ -88,28 +93,55 @@
     _storage_provider_sc_entries: "{{ _vast_expected_sc_entries }}"
     _storage_provider_sc_results: "{{ _vast_sc_checks.results | default([]) }}"
 
-- name: Determine missing block tiers and whether all StorageClasses exist
+- name: Determine served tiers, output entries, and whether all StorageClasses exist
   ansible.builtin.set_fact:
+    _vast_output_entries: >-
+      {% set entries = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% set existing = _storage_provider_existing_tier_classes.get(tier.name) -%}
+      {% set name = existing if existing
+            else 'vast-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name -%}
+      {% set _ = entries.append({'name': name, 'tier': tier.name}) -%}
+      {% endfor -%}
+      {{ entries }}
     _vast_all_sc_exist: >-
-      {{ (_vast_expected_sc_names | difference(
-            _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list
-          ) | length) == 0 }}
+      {% set existing_names = _vast_sc_checks.results | default([])
+         | selectattr('resources') | map(attribute='item') | list -%}
+      {% set missing = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% if tier.name not in _storage_provider_existing_tier_classes
+            and ('vast-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) not in existing_names -%}
+      {% set _ = missing.append(tier) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ missing | length == 0 }}
     _vast_missing_block_tiers: >-
       {% set tiers = [] -%}
       {% set existing_names = _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list -%}
       {% for tier in _provider_tiers -%}
-      {% if tier.protocol == 'block' and 'vast-block-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
+      {% if tier.protocol == 'block' and tier.name not in _storage_provider_existing_tier_classes
+            and 'vast-block-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
       {% set _ = tiers.append(tier) -%}
       {% endif -%}
       {% endfor -%}
       {{ tiers }}
+    _vast_output_block_sc_names: >-
+      {% set names = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% if tier.protocol == 'block' -%}
+      {% set existing = _storage_provider_existing_tier_classes.get(tier.name) -%}
+      {% set _ = names.append(existing if existing
+            else 'vast-block-' ~ tenant_name ~ '-' ~ tier.name) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ names }}
 
 - name: Set output facts and skip provisioning when all SCs exist
   when: _vast_all_sc_exist | bool
   block:
     - name: Set StorageClass names output (short-circuit)
       ansible.builtin.set_fact:
-        storage_provider_storage_class_names: "{{ _vast_expected_sc_entries }}"
+        storage_provider_storage_class_names: "{{ _vast_output_entries }}"
 
     - name: Log short-circuit
       ansible.builtin.debug:
@@ -292,7 +324,8 @@
           {% set tiers = [] -%}
           {% set existing_names = _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list -%}
           {% for tier in _provider_tiers -%}
-          {% if tier.protocol == 'nfs' and 'vast-nfs-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
+          {% if tier.protocol == 'nfs' and tier.name not in _storage_provider_existing_tier_classes
+                and 'vast-nfs-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
           {% set _ = tiers.append(tier) -%}
           {% endif -%}
           {% endfor -%}
@@ -402,7 +435,10 @@
           parameters:
             csi.storage.k8s.io/snapshotter-secret-name: "{{ _vast_csi_secret_ref.name }}"
             csi.storage.k8s.io/snapshotter-secret-namespace: "{{ _vast_csi_secret_ref.namespace }}"
-      loop: "{{ _provider_tiers }}"
+      loop: >-
+        {{ _provider_tiers
+           | rejectattr('name', 'in', _storage_provider_existing_tier_classes)
+           | list }}
       loop_control:
         label: "vast-snapshot-{{ tenant_name }}-{{ item.name }}"
 
@@ -414,13 +450,13 @@
             api_version: storage.k8s.io/v1
             kind: StorageClass
             name: "{{ item }}"
-          loop: "{{ _vast_expected_sc_names | select('match', '^vast-block-') | list }}"
+          loop: "{{ _vast_output_block_sc_names }}"
           register: _vast_completed_sc_check
 
         - name: Reject missing requested block StorageClasses
           vars:
             _vast_missing_completed_block_names: >-
-              {{ _vast_expected_sc_names | select('match', '^vast-block-')
+              {{ _vast_output_block_sc_names
                  | difference(_vast_completed_sc_check.results | default([])
                     | selectattr('resources') | map(attribute='item') | list) }}
           ansible.builtin.assert:
@@ -431,7 +467,7 @@
 
     - name: Set StorageClass names output (list)
       ansible.builtin.set_fact:
-        storage_provider_storage_class_names: "{{ _vast_expected_sc_entries }}"
+        storage_provider_storage_class_names: "{{ _vast_output_entries }}"
 
   always:
     # Clear per-tenant credential facts (admin creds were never loaded)

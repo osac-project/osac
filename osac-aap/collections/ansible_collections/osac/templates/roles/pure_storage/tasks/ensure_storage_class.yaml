@@ -54,6 +54,11 @@
   ansible.builtin.set_fact:
     _pure_csi_secret_name: "pure-csi-secret-{{ _pure_backend_id }}"
 
+- name: Resolve existing tenant-tier StorageClasses
+  ansible.builtin.include_role:
+    name: osac.service.storage_provider
+    tasks_from: resolve_existing_tier_storage_classes
+
 - name: Check existing tenant StorageClasses
   kubernetes.core.k8s_info:
     api_version: storage.k8s.io/v1
@@ -65,15 +70,38 @@
       - "osac.openshift.io/storage-backend-id={{ _pure_backend_id }}"
   register: _pure_sc_checks
 
-- name: Determine if all StorageClasses already exist
+- name: Determine served tiers and whether all StorageClasses already exist
   ansible.builtin.set_fact:
+    _pure_provisioning_tiers: >-
+      {{ _provider_tiers
+         | rejectattr('name', 'in', _storage_provider_existing_tier_classes)
+         | list }}
+    _pure_output_names: >-
+      {% set names = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% set existing = _storage_provider_existing_tier_classes.get(tier.name) -%}
+      {% set _ = names.append(existing if existing
+            else 'pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) -%}
+      {% endfor -%}
+      {{ names }}
     _pure_all_sc_exist: >-
-      {{ (_pure_sc_checks.resources | map(attribute='metadata.name') | list | sort) == (_pure_expected_sc_names | sort) }}
+      {% set existing_names = _pure_sc_checks.resources | default([])
+         | map(attribute='metadata.name') | list -%}
+      {% set missing = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% if tier.name not in _storage_provider_existing_tier_classes
+            and ('pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) not in existing_names -%}
+      {% set _ = missing.append(tier) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ missing | length == 0 }}
 
 # Verify Pure CSI driver is installed before creating StorageClasses.
 # Unlike VAST (which installs its own operator), Pure CSI is operator-managed
 # and must be installed separately. Creating StorageClasses without the driver
-# leaves PVCs pending indefinitely.
+# leaves PVCs pending indefinitely. Skipped only when every dispatched tier is
+# already served by an existing tenant-tier class and no Pure classes remain:
+# nothing on this cluster then depends on the Pure driver.
 - name: Check if Pure CSI driver is installed on target cluster
   kubernetes.core.k8s_info:
     api_version: storage.k8s.io/v1
@@ -90,7 +118,9 @@
       osac-aap/tests/manual/pure/pure-csi-driver-installation.md.
       This check runs on every invocation to catch driver removal on clusters
       with existing StorageClasses.
-  when: _pure_csi_driver_check.resources | length == 0
+  when:
+    - _pure_csi_driver_check.resources | length == 0
+    - _pure_provisioning_tiers | length > 0 or _pure_sc_checks.resources | default([]) | length > 0
 
 # Only StorageClass creation is skipped when the classes already exist. The CSI
 # Secret is reconciled on every run: a tenant whose classes survive but whose
@@ -207,13 +237,13 @@
           reclaimPolicy: Delete
           allowVolumeExpansion: true
           volumeBindingMode: Immediate
-      loop: "{{ _provider_tiers }}"
+      loop: "{{ _pure_provisioning_tiers }}"
       loop_control:
         label: "pure-{{ item.protocol }}-{{ tenant_name }}-{{ item.name }}"
 
     - name: Set StorageClass names output
       ansible.builtin.set_fact:
-        storage_provider_storage_class_names: "{{ _pure_expected_sc_names }}"
+        storage_provider_storage_class_names: "{{ _pure_output_names }}"
 
   rescue:
     - name: Report Pure Storage ensure_storage_class failure

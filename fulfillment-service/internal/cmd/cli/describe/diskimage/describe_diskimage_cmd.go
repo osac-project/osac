@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/refformat"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -133,21 +134,7 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) error {
 
 		if pullSecret := spec.GetPullSecret(); pullSecret != nil &&
 			(pullSecret.GetId() != "" || pullSecret.GetName() != "") {
-			label := pullSecret.GetName()
-			if label == "" {
-				label = pullSecret.GetId()
-			}
-			var scope []string
-			if pullSecret.GetShared() {
-				scope = append(scope, "shared")
-			}
-			if pullSecret.GetProject() != "" {
-				scope = append(scope, "project "+pullSecret.GetProject())
-			}
-			if len(scope) > 0 {
-				label += " (" + strings.Join(scope, ", ") + ")"
-			}
-			if _, err := fmt.Fprintf(writer, "Pull Secret:\t%s\n", label); err != nil {
+			if _, err := fmt.Fprintf(writer, "Pull Secret:\t%s\n", refformat.FormatFullRef(pullSecret)); err != nil {
 				return err
 			}
 		}

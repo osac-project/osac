@@ -123,11 +123,6 @@ const isAutomaticSecurityGroup = (securityGroup: SecurityGroup): boolean =>
   securityGroup.metadata?.labels?.['osac.openshift.io/auto-created'] === 'true' ||
   Boolean(securityGroup.metadata?.name?.startsWith('auto-sg-'));
 
-export const isSecurityGroupUpdating = (message?: string): boolean =>
-  Boolean(
-    message && (message.startsWith('Updating') || message === 'SecurityGroup rules are updating.'),
-  );
-
 /**
  * True while a rule update is being applied on a READY group. The Save
  * transaction clears the READY condition and the feedback sync repopulates

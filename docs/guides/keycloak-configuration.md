@@ -82,6 +82,15 @@ endpoint, and removes the realm-level provider when the tenant deletes it. This
 is safe only while aliases are not shared across Organizations; changing that
 invariant requires organization-scoped unlinking instead of realm-level deletion.
 
+### Trusted upstream email
+
+OSAC-managed OIDC providers are treated as trusted sources for verified email
+claims. The Fulfillment identity-provider reconciler sets Keycloak's top-level
+`trustEmail: true` provider property, so brokered users do not enter an
+email-verification flow that requires realm SMTP configuration. Only configure
+an OIDC provider through this path when its issuer guarantees the email claim's
+authenticity and verification status.
+
 ---
 
 ## OSAC Realm

@@ -533,6 +533,36 @@ func createPrivateComputeInstanceCatalogItemFixture(ctx context.Context, publicO
 	return result
 }
 
+func createPrivateClusterCatalogItemFixture(ctx context.Context, publicObject *publicv1.ClusterCatalogItem) *privatev1.ClusterCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.ClusterCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewClusterCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
+func createPrivateBareMetalInstanceCatalogItemFixture(ctx context.Context, publicObject *publicv1.BareMetalInstanceCatalogItem) *privatev1.BareMetalInstanceCatalogItem {
+	GinkgoHelper()
+	object := &privatev1.BareMetalInstanceCatalogItem{}
+	copyPublicCatalogItemToPrivate(publicObject, object)
+	client := privatev1.NewBareMetalInstanceCatalogItemsClient(tool.InternalView().AdminConn())
+	response, err := client.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{Object: object}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	result := response.GetObject()
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
+		_, err := client.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{Id: result.GetId()}.Build())
+		return err
+	}, nil)
+	return result
+}
+
 func createComputeInstanceFixture(ctx context.Context, conn *grpc.ClientConn, spec *publicv1.ComputeInstanceSpec) (*publicv1.ComputeInstance, error) {
 	GinkgoHelper()
 	client := publicv1.NewComputeInstancesClient(conn)

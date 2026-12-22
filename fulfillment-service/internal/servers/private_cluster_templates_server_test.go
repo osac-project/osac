@@ -18,11 +18,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -161,6 +164,79 @@ var _ = Describe("Private cluster templates server", func() {
 			Expect(stored.GetId()).To(Equal(project.GetObject().GetId()))
 			Expect(stored.GetName()).To(Equal(keyName))
 			Expect(stored.GetProject()).To(Equal(keyProject))
+		})
+
+		It("keeps protected SSH-key defaults on the private API and requires authorization to remove them", func() {
+			seedTenantProject(testTenant, "system")
+			_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Id: "template-protected-key",
+				Metadata: privatev1.Metadata_builder{
+					Name: "template-protected-key", Tenant: testTenant, Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			request := privatev1.ClusterTemplatesCreateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Metadata: privatev1.Metadata_builder{Name: "template-protected-key-default"}.Build(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+						SshKey: privatev1.SecretReference_builder{
+							Name: "template-protected-key", Project: "system",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()
+			_, publicErr := server.Create(withPublicAPIView(ctx), request)
+			Expect(grpcstatus.Code(publicErr)).To(Equal(grpccodes.NotFound))
+			unknownRequest := privatev1.ClusterTemplatesCreateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Metadata: privatev1.Metadata_builder{Name: "template-unknown-key-default"}.Build(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+						SshKey: privatev1.SecretReference_builder{
+							Name: "missing-template-key", Project: "system",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()
+			_, unknownErr := server.Create(withPublicAPIView(ctx), unknownRequest)
+			Expect(grpcstatus.Code(unknownErr)).To(Equal(grpccodes.NotFound))
+			Expect(grpcstatus.Convert(publicErr).Message()).To(Equal(grpcstatus.Convert(unknownErr).Message()))
+
+			created, err := server.Create(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+			restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+				Return(collections.NewSet(testTenant), nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+				Return(testTenant, nil).AnyTimes()
+			restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+				Return(auth.TotalVisibility(), nil).AnyTimes()
+			restrictedServer, err := NewPrivateClusterTemplatesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(restrictedTenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = restrictedServer.Update(ctx, privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id:           created.GetObject().GetId(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec_defaults"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+			stored, err := server.Get(ctx, privatev1.ClusterTemplatesGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpecDefaults().GetSshKey()).ToNot(BeNil())
+			Expect(stored.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal("template-protected-key"))
+			Expect(stored.GetObject().GetSpecDefaults().GetSshKey().GetProject()).To(Equal("system"))
 		})
 
 		It("List objects", func() {

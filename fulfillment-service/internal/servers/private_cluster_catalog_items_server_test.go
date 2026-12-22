@@ -18,6 +18,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -25,6 +26,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -568,6 +570,68 @@ var _ = Describe("Private cluster catalog items server", func() {
 				})
 				Expect(object.GetFields().GetSshKey().GetLocked().GetId()).To(Equal(secret.GetId()))
 				Expect(object.GetFields().GetSshKey().GetLocked().GetName()).To(Equal(secret.GetMetadata().GetName()))
+			})
+
+			It("preserves a protected SSH-key policy when a tenant writer replaces it", func() {
+				seedTenantProject(testTenant, "system")
+				const secretID = "cluster-catalog-protected-key"
+				_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Id: secretID,
+					Metadata: privatev1.Metadata_builder{
+						Name: secretID, Tenant: testTenant, Project: "system",
+					}.Build(),
+					Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				created, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
+						Title:    "Protected SSH key policy item",
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Locked: privatev1.SecretReference_builder{Name: secretID, Project: "system"}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+
+				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
+				restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).AnyTimes()
+				restrictedTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(auth.TotalVisibility(), nil).AnyTimes()
+				restrictedServer, err := NewPrivateClusterCatalogItemsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restrictedTenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = restrictedServer.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
+					Object: privatev1.ClusterCatalogItem_builder{
+						Id: created.GetObject().GetId(),
+						Fields: privatev1.ClusterCatalogItemFields_builder{
+							SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+								Locked: privatev1.SecretReference_builder{Name: "ordinary-key", Project: "apps"}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+
+				stored, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetId()).To(Equal(secretID))
+				Expect(stored.GetObject().GetFields().GetSshKey().GetLocked().GetProject()).To(Equal("system"))
 			})
 
 			It("rejects a locked policy reference to a shared Secret", func() {

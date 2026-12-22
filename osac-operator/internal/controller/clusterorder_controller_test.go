@@ -42,6 +42,7 @@ import (
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -2631,6 +2632,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "ssh-key-launch",
 					Namespace: "default",
+					Labels:    map[string]string{osacClusterOrderIDLabel: "cluster-id"},
 					Annotations: map[string]string{
 						"osac.openshift.io/tenant": "tenant1",
 					},
@@ -2642,8 +2644,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 		}
 
-		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets SecretsClient) *ClusterOrderReconciler {
+		newSSHKeyTestReconciler := func(provider *extraVarsCaptureProvider, secrets secretreference.SecretsReader, instance *v1alpha1.ClusterOrder) *ClusterOrderReconciler {
 			fakeReader := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
+			clusterKey := (*privatev1.SecretReference)(nil)
+			if instance.Spec.SSHKey != nil {
+				clusterKey = privatev1.SecretReference_builder{
+					Id: instance.Spec.SSHKey.ID, Name: "key", Project: "system",
+				}.Build()
+			}
+			cluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec:     privatev1.ClusterSpec_builder{SshKey: clusterKey}.Build(),
+			}.Build()
+			if stub, ok := secrets.(*stubSSHKeyClient); ok && instance.Spec.SSHKey != nil {
+				stub.secretID = instance.Spec.SSHKey.ID
+			}
 			return &ClusterOrderReconciler{
 				Client:               fakeReader,
 				apiReader:            fakeReader,
@@ -2652,6 +2668,9 @@ var _ = Describe("ClusterOrder Controller", func() {
 				StatusPollInterval:   time.Minute,
 				MaxJobHistory:        provisioning.DefaultMaxJobHistory,
 				SecretsClient:        secrets,
+				ClustersClient: &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+					Object: cluster,
+				}.Build()},
 			}
 		}
 
@@ -2659,20 +2678,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-1"}
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
 
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{key: launchTestKey})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(provider.launched).To(BeTrue())
 			Expect(provider.extraVars).To(HaveKeyWithValue("ssh_public_key", launchTestKey))
 			Expect(result.RequeueAfter).To(Equal(time.Minute))
+			Expect(secrets.filters).To(ConsistOf(`this.metadata.tenant == "tenant1" && this.metadata.project == "system" && this.metadata.name == "key"`))
 		})
 
 		It("launches without the ssh_public_key variable when no reference is set", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-2"}
 			instance := newSSHKeyTestOrder(nil)
 
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{})
+			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{}, instance)
 
 			_, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2685,7 +2706,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
 
 			reconciler := newSSHKeyTestReconciler(provider,
-				&stubSSHKeyClient{err: stderrors.New("ssh key secret 'missing-key' not found")})
+				&stubSSHKeyClient{err: stderrors.New("ssh key secret 'missing-key' not found")}, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2702,7 +2723,7 @@ var _ = Describe("ClusterOrder Controller", func() {
 		It("holds provisioning when the resolved Secret has no public key", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-empty-key"}
 			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{})
+			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{}, instance)
 
 			result, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
@@ -2712,6 +2733,69 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(progressing).NotTo(BeNil())
 			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
 			Expect(progressing.Message).To(ContainSubstring("empty-key"))
+		})
+
+		It("holds provisioning when the resolved public key is malformed", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-invalid-key"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "invalid-key"})
+			secrets := &stubSSHKeyClient{key: "not-a-valid-public-key"}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(result.RequeueAfter).To(Equal(sshKeyResolutionRetry))
+			progressing := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
+			Expect(progressing).NotTo(BeNil())
+			Expect(progressing.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
+			Expect(progressing.Message).To(ContainSubstring("invalid-key"))
+			Expect(progressing.Message).NotTo(ContainSubstring("not-a-valid-public-key"))
+		})
+
+		It("holds provisioning when the stored Cluster belongs to another tenant", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-wrong-tenant"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+			wrongTenantCluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant2"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: wrongTenantCluster,
+			}.Build()}
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(secrets.filters).To(BeEmpty())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+		})
+
+		It("does not read a ClusterOrder key that differs from the stored Cluster", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-stale-order-key"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "order-key-id"})
+			secrets := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, secrets, instance)
+			storedCluster := privatev1.Cluster_builder{
+				Id:       "cluster-id",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "stored-key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: storedCluster,
+			}.Build()}
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeFalse())
+			Expect(secrets.filters).To(BeEmpty())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 		})
 
 		It("does not resolve the Secret while an existing job is polled", func() {
@@ -2724,13 +2808,291 @@ var _ = Describe("ClusterOrder Controller", func() {
 				ConfigVersion: "",
 			}}
 
-			keyClient := &countingSSHKeyClient{inner: &stubSSHKeyClient{key: launchTestKey}}
-			reconciler := newSSHKeyTestReconciler(provider, keyClient)
+			keyClient := &stubSSHKeyClient{key: launchTestKey}
+			reconciler := newSSHKeyTestReconciler(provider, keyClient, instance)
 
 			_, err := reconciler.handleProvisioning(context.Background(), instance)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(provider.launched).To(BeFalse(), "polling an existing job must not launch")
-			Expect(keyClient.calls).To(BeZero(), "the Secret must not be read while polling")
+			Expect(keyClient.filters).To(BeEmpty(), "the Secret must not be listed while polling")
+			Expect(keyClient.getIDs).To(BeEmpty(), "the Secret must not be read while polling")
+		})
+
+		It("holds provisioning when the Secret client is not configured", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, nil, instance)
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the owning Cluster cannot be loaded", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			reconciler.ClustersClient = &mockClustersClient{getError: stderrors.New("Fulfillment unavailable")}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the owning Cluster is unavailable", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{}.Build()}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("holds provisioning when the resolved Cluster does not match the ClusterOrder", func() {
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			reconciler := newSSHKeyTestReconciler(&extraVarsCaptureProvider{}, &stubSSHKeyClient{}, instance)
+			cluster := privatev1.Cluster_builder{
+				Id:       "another-cluster",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant1"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{SshKey: privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build()}.Build(),
+			}.Build()
+			reconciler.ClustersClient = &mockClustersClient{getResponse: privatev1.ClustersGetResponse_builder{
+				Object: cluster,
+			}.Build()}
+
+			variables, proceed, retry := reconciler.prepareSSHKeyLaunch(context.Background(), instance)()
+			Expect(variables).To(BeNil())
+			Expect(proceed).To(BeFalse())
+			Expect(retry).To(Equal(sshKeyResolutionRetry))
+		})
+
+		It("rejects malformed or out-of-scope protected Secret references", func() {
+			validReference := privatev1.SecretReference_builder{
+				Id: "key-id", Name: "key", Project: "system",
+			}.Build()
+			validSecret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+
+			tests := []struct {
+				name      string
+				reference *privatev1.SecretReference
+				client    *stubSSHKeyClient
+				expectGet bool
+			}{
+				{
+					name: "foreign tenant selector",
+					reference: privatev1.SecretReference_builder{
+						Id: "key-id", Name: "key", Project: "system", Tenant: "tenant2",
+					}.Build(),
+					client: &stubSSHKeyClient{},
+				},
+				{
+					name: "shared selector",
+					reference: privatev1.SecretReference_builder{
+						Id: "key-id", Name: "key", Project: "system", Shared: true,
+					}.Build(),
+					client: &stubSSHKeyClient{},
+				},
+				{
+					name:      "missing owner-scope name",
+					reference: privatev1.SecretReference_builder{Id: "key-id", Project: "system"}.Build(),
+					client:    &stubSSHKeyClient{},
+				},
+				{
+					name:      "owner-scope list failure",
+					reference: validReference,
+					client:    &stubSSHKeyClient{listErr: stderrors.New("list failed")},
+				},
+				{
+					name:      "owner-scope list cardinality mismatch",
+					reference: validReference,
+					client: &stubSSHKeyClient{listResponse: privatev1.SecretsListResponse_builder{
+						Size: 0, Total: 0,
+					}.Build()},
+				},
+				{
+					name:      "owner-scope list metadata mismatch",
+					reference: validReference,
+					client: &stubSSHKeyClient{listResponse: privatev1.SecretsListResponse_builder{
+						Size: 1, Total: 1,
+						Items: []*privatev1.Secret{privatev1.Secret_builder{
+							Id: "key-id", Metadata: privatev1.Metadata_builder{
+								Name: "other", Tenant: "tenant1", Project: "system",
+							}.Build(),
+						}.Build()},
+					}.Build()},
+				},
+				{
+					name:      "Secret Get failure",
+					reference: validReference,
+					client:    &stubSSHKeyClient{getErr: stderrors.New("get failed")},
+					expectGet: true,
+				},
+				{
+					name:      "nil Secret response",
+					reference: validReference,
+					client:    &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{}.Build()},
+					expectGet: true,
+				},
+				{
+					name:      "fetched Secret metadata mismatch",
+					reference: validReference,
+					client: &stubSSHKeyClient{
+						listResponse: privatev1.SecretsListResponse_builder{
+							Size: 1, Total: 1,
+							Items: []*privatev1.Secret{privatev1.Secret_builder{
+								Id: "key-id", Metadata: validSecret.GetMetadata(),
+							}.Build()},
+						}.Build(),
+						getResponse: privatev1.SecretsGetResponse_builder{
+							Object: privatev1.Secret_builder{
+								Id: "key-id", Metadata: privatev1.Metadata_builder{
+									Name: "other", Tenant: "tenant1", Project: "system",
+								}.Build(),
+								Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+							}.Build(),
+						}.Build(),
+					},
+					expectGet: true,
+				},
+				{
+					name:      "wrong Secret type",
+					reference: validReference,
+					client: &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{
+						Object: privatev1.Secret_builder{
+							Id: "key-id", Metadata: validSecret.GetMetadata(),
+							Type: privatev1.SecretType_SECRET_TYPE_UNSPECIFIED,
+						}.Build(),
+					}.Build()},
+					expectGet: true,
+				},
+			}
+
+			for _, test := range tests {
+				By(test.name)
+				test.client.secretID = "key-id"
+				_, err := (&ClusterOrderReconciler{SecretsClient: test.client}).resolveClusterOrderSSHKey(
+					context.Background(), "tenant1", test.reference)
+				Expect(err).To(HaveOccurred())
+				if test.expectGet {
+					Expect(test.client.getIDs).To(ConsistOf("key-id"))
+				} else {
+					Expect(test.client.getIDs).To(BeEmpty())
+				}
+			}
+		})
+
+		It("checks owner metadata before resolving an ID-only Secret reference in a tenant project", func() {
+			client := &stubSSHKeyClient{
+				key:      launchTestKey,
+				secretID: "key-id",
+				getResponse: privatev1.SecretsGetResponse_builder{
+					Object: privatev1.Secret_builder{
+						Id: "key-id",
+						Metadata: privatev1.Metadata_builder{
+							Name: "key", Tenant: "tenant1", Project: "project-a",
+						}.Build(),
+						Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+						Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+					}.Build(),
+				}.Build(),
+			}
+			secret, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{
+					Id: "key-id", Project: "project-a",
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(secret.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
+		})
+
+		It("keeps an omitted project scoped to the tenant default project", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build()}
+
+			resolved, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
+		})
+
+		It("rejects an omitted project when the Secret belongs to another project", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "project-a",
+				}.Build(),
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build()}
+
+			_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).To(MatchError(ContainSubstring("selected project")))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(BeEmpty())
+		})
+
+		It("rejects an ID-only reference to a protected Secret before fetching its value", func() {
+			protected := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system.keys",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{Object: protected}.Build()}
+
+			_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{Id: "key-id"}.Build())
+			Expect(err).To(MatchError(ContainSubstring("requires a full reference")))
+			Expect(client.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant1"`))
+			Expect(client.getIDs).To(BeEmpty())
+		})
+
+		It("uses the shared owner-scoped resolver for protected SSH-key references", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "key", Tenant: "tenant1", Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
+			}.Build()
+			client := &stubSSHKeyClient{
+				listResponse: privatev1.SecretsListResponse_builder{
+					Size: 1, Total: 1, Items: []*privatev1.Secret{secret},
+				}.Build(),
+				getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build(),
+			}
+			resolved, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+				context.Background(), "tenant1", privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system",
+				}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.GetData()["public_key"]).To(Equal([]byte(launchTestKey)))
+			Expect(client.filters).To(ConsistOf(`this.metadata.tenant == "tenant1" && this.metadata.project == "system" && this.metadata.name == "key"`))
+			Expect(client.getIDs).To(ConsistOf("key-id"))
 		})
 	})
 })
@@ -2938,37 +3300,65 @@ func (p *extraVarsCaptureProvider) GetProvisionStatusWithExtraVars(_ context.Con
 	}, nil
 }
 
-// launchTestKey is a short stand-in for already-validated material returned by
-// Fulfillment for transient AAP launch input.
-const launchTestKey = "ssh-ed25519 launch-key"
+// launchTestKey is a valid public key returned by Fulfillment for transient
+// AAP launch input.
+const launchTestKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
 // stubSSHKeyClient resolves any requested ID to a fixed key or error.
 type stubSSHKeyClient struct {
-	key string
-	err error
+	key          string
+	err          error
+	listErr      error
+	getErr       error
+	listResponse *privatev1.SecretsListResponse
+	getResponse  *privatev1.SecretsGetResponse
+	secretID     string
+	filters      []string
+	getIDs       []string
+}
+
+func (s *stubSSHKeyClient) List(_ context.Context, in *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	s.filters = append(s.filters, in.GetFilter())
+	if err := s.listErr; err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
+	if s.err != nil {
+		return nil, status.Error(codes.NotFound, s.err.Error())
+	}
+	if s.listResponse != nil {
+		return s.listResponse, nil
+	}
+	if s.getResponse != nil && s.getResponse.GetObject() != nil {
+		return privatev1.SecretsListResponse_builder{
+			Size: 1, Total: 1, Items: []*privatev1.Secret{s.getResponse.GetObject()},
+		}.Build(), nil
+	}
+	return privatev1.SecretsListResponse_builder{
+		Size: 1, Total: 1,
+		Items: []*privatev1.Secret{privatev1.Secret_builder{
+			Id:       s.secretID,
+			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1", Project: "system"}.Build(),
+		}.Build()},
+	}.Build(), nil
 }
 
 func (s *stubSSHKeyClient) Get(_ context.Context, in *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	s.getIDs = append(s.getIDs, in.GetId())
+	if err := s.getErr; err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
 	if s.err != nil {
 		return nil, status.Error(codes.NotFound, s.err.Error())
+	}
+	if s.getResponse != nil {
+		return s.getResponse, nil
 	}
 	return privatev1.SecretsGetResponse_builder{
 		Object: privatev1.Secret_builder{
 			Id:       in.GetId(),
-			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1"}.Build(),
+			Metadata: privatev1.Metadata_builder{Name: "key", Tenant: "tenant1", Project: "system"}.Build(),
 			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 			Data:     map[string][]byte{"public_key": []byte(s.key)},
 		}.Build(),
 	}.Build(), nil
-}
-
-// countingSSHKeyClient counts Secret reads.
-type countingSSHKeyClient struct {
-	inner SecretsClient
-	calls int
-}
-
-func (c *countingSSHKeyClient) Get(ctx context.Context, in *privatev1.SecretsGetRequest, opts ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-	c.calls++
-	return c.inner.Get(ctx, in, opts...)
 }

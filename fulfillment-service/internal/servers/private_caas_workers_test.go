@@ -10,6 +10,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -81,11 +82,27 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		}.Build()).Do(ctx)
 		Expect(err).NotTo(HaveOccurred())
 
+		seedTenantProject(testTenant, auth.SystemProjectName)
+		clusterSSHKeyName := "worker-key-" + uuid.NewString()[:8]
+		clusterSSHKey, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id: uuid.NewString(),
+			Metadata: privatev1.Metadata_builder{
+				Name: clusterSSHKeyName, Tenant: testTenant, Project: auth.SystemProjectName,
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data: map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		clusterSSHKeyReference := privatev1.SecretReference_builder{
+			Id: clusterSSHKey.GetObject().GetId(), Name: clusterSSHKeyName, Project: auth.SystemProjectName,
+		}.Build()
+
 		_, err = server.clustersDao.Create().SetObject(privatev1.Cluster_builder{
 			Id:       clusterID,
 			Metadata: privatev1.Metadata_builder{Name: "worker-cluster", Tenant: testTenant}.Build(),
 			Spec: privatev1.ClusterSpec_builder{
 				SupportsAutomaticCaasEndpoints: true,
+				SshKey:                         clusterSSHKeyReference,
 				NetworkAttachment: privatev1.ClusterNetworkAttachment_builder{
 					Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
 					SecurityGroups: []*privatev1.SecurityGroupLocalReference{
@@ -115,6 +132,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 			}.Build(),
 			Spec: privatev1.BareMetalInstanceSpec_builder{
 				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type"}.Build(),
+				SshKey:       proto.Clone(clusterSSHKeyReference).(*privatev1.SecretReference),
 				NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 					privatev1.BareMetalNetworkAttachment_builder{
 						Subnet:    privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -223,6 +241,33 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.GetObject().GetMetadata().GetAnnotations()).To(HaveKeyWithValue(clusterAPIIDAnnotation, clusterID))
 		Expect(response.GetObject().GetStatus().GetCluster().GetId()).To(Equal(clusterID))
+		Expect(proto.Equal(response.GetObject().GetSpec().GetSshKey(), clusterSSHKeyReference)).To(BeTrue(),
+			"the worker must retain the stored Cluster key reference")
+
+		By("rejecting a controller's attempt to substitute a protected key")
+		forgedWorker := protoCloneBareMetalInstance(create)
+		forgedWorker.GetMetadata().SetName("worker-bmi-forged-key")
+		forgedWorker.GetSpec().SetSshKey(privatev1.SecretReference_builder{
+			Id: "arbitrary-protected-key", Name: "arbitrary", Project: auth.SystemProjectName,
+		}.Build())
+		_, err = server.Create(controllerContext(ctx), privatev1.BareMetalInstancesCreateRequest_builder{
+			Object: forgedWorker,
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		standaloneProtectedReference := protoCloneBareMetalInstance(create)
+		standaloneProtectedReference.GetMetadata().SetName("worker-bmi-standalone-protected-key")
+		err = server.validateAndResolveSshKey(controllerContext(ctx), standaloneProtectedReference)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied),
+			"controller references without trusted Cluster inheritance remain forbidden")
+
+		By("rejecting a worker whose tenant differs from the stored Cluster")
+		wrongTenantWorker := protoCloneBareMetalInstance(create)
+		wrongTenantWorker.GetMetadata().SetName("worker-bmi-wrong-tenant")
+		wrongTenantWorker.GetMetadata().SetTenant("another-tenant")
+		_, err = server.Create(controllerContext(ctx), privatev1.BareMetalInstancesCreateRequest_builder{
+			Object: wrongTenantWorker,
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 	})
 
 	It("rejects a standalone instance that attaches a Cluster's automatic SecurityGroup", func() {

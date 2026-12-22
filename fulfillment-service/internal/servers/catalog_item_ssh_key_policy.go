@@ -26,17 +26,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// validateCatalogItemSSHKeyPolicy checks a locked SSH key or editable default in the Catalog
-// Item's tenant and reference project, then stores its canonical reference.
-func validateCatalogItemSSHKeyPolicy(
-	ctx context.Context,
-	scope referenceScope,
-	policy *privatev1.FullSecretReferenceFieldPolicy,
-	secretsDao *dao.GenericDAO[*privatev1.Secret],
-) error {
-	return validateCatalogItemSSHKeyPolicyInternal(ctx, nil, scope, policy, nil, secretsDao)
-}
-
 func validateCatalogItemSSHKeyPolicyWithAuthorization(
 	ctx context.Context,
 	tenancyLogic auth.TenancyLogic,

@@ -35,13 +35,41 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-const sshFlowKeyMaterial = "ssh-ed25519 flow-key"
+const sshFlowKeyMaterial = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
 // stubWorkerSecretsClient resolves any requested ID to fixed material or an error.
 type stubWorkerSecretsClient struct {
-	key      string
-	err      error
-	requests []string
+	id           string
+	key          string
+	err          error
+	listErr      error
+	listResponse *privatev1.SecretsListResponse
+	getResponse  *privatev1.SecretsGetResponse
+	filters      []string
+	requests     []string
+}
+
+func (s *stubWorkerSecretsClient) List(_ context.Context, in *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	s.filters = append(s.filters, in.GetFilter())
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	if s.listResponse != nil {
+		return s.listResponse, nil
+	}
+	if s.getResponse != nil && s.getResponse.GetObject() != nil {
+		return privatev1.SecretsListResponse_builder{
+			Size: 1, Total: 1, Items: []*privatev1.Secret{s.getResponse.GetObject()},
+		}.Build(), nil
+	}
+	if s.id == "" {
+		return privatev1.SecretsListResponse_builder{}.Build(), nil
+	}
+	return privatev1.SecretsListResponse_builder{
+		Size: 1, Total: 1, Items: []*privatev1.Secret{privatev1.Secret_builder{
+			Id: s.id, Metadata: privatev1.Metadata_builder{Name: "flow-key", Tenant: "tenant"}.Build(),
+		}.Build()},
+	}.Build(), nil
 }
 
 func (s *stubWorkerSecretsClient) Get(_ context.Context, in *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
@@ -49,12 +77,17 @@ func (s *stubWorkerSecretsClient) Get(_ context.Context, in *privatev1.SecretsGe
 	if s.err != nil {
 		return nil, s.err
 	}
+	if s.getResponse != nil {
+		return s.getResponse, nil
+	}
 	return privatev1.SecretsGetResponse_builder{
 		Object: privatev1.Secret_builder{
-			Id:       in.GetId(),
-			Metadata: privatev1.Metadata_builder{Name: "flow-key", Tenant: "tenant"}.Build(),
-			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-			Data:     map[string][]byte{"public_key": []byte(s.key)},
+			Id: in.GetId(),
+			Metadata: privatev1.Metadata_builder{
+				Name: "flow-key", Tenant: "tenant",
+			}.Build(),
+			Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data: map[string][]byte{"public_key": []byte(s.key)},
 		}.Build(),
 	}.Build(), nil
 }
@@ -92,7 +125,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
-			secrets := &stubWorkerSecretsClient{key: sshFlowKeyMaterial}
+			secrets := &stubWorkerSecretsClient{id: "key-id", key: sshFlowKeyMaterial}
 			r.SetSecretsClient(secrets)
 
 			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
@@ -105,12 +138,129 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
-			secrets := &stubWorkerSecretsClient{key: "\n  " + sshFlowKeyMaterial + " \r\n"}
+			secrets := &stubWorkerSecretsClient{id: "key-id", key: "\n  " + sshFlowKeyMaterial + " \r\n"}
 			r.SetSecretsClient(secrets)
 
 			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(key).To(Equal(sshFlowKeyMaterial))
+		})
+
+		It("resolves a protected full reference with the shared owner-scoped resolver", func() {
+			secret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "flow-key", Tenant: "tenant", Project: "system.keys",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(sshFlowKeyMaterial)},
+			}.Build()
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "flow-key", Project: "system.keys",
+				}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{
+				listResponse: privatev1.SecretsListResponse_builder{
+					Size: 1, Total: 1, Items: []*privatev1.Secret{secret},
+				}.Build(),
+				getResponse: privatev1.SecretsGetResponse_builder{Object: secret}.Build(),
+			}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(key).To(Equal(sshFlowKeyMaterial))
+			Expect(secrets.filters).To(ConsistOf(`this.metadata.tenant == "tenant" && this.metadata.project == "system.keys" && this.metadata.name == "flow-key"`))
+			Expect(secrets.requests).To(ConsistOf("key-id"))
+		})
+
+		It("does not fetch a protected Secret when owner-scoped metadata does not match", func() {
+			foreign := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "flow-key", Tenant: "another-tenant", Project: "system.keys",
+				}.Build(),
+			}.Build()
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "flow-key", Project: "system.keys",
+				}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{listResponse: privatev1.SecretsListResponse_builder{
+				Size: 1, Total: 1, Items: []*privatev1.Secret{foreign},
+			}.Build()}
+			r.SetSecretsClient(secrets)
+
+			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).To(HaveOccurred())
+			Expect(secrets.requests).To(BeEmpty())
+		})
+
+		It("rejects an ID-only reference to a protected Secret before fetching its value", func() {
+			protected := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "flow-key", Tenant: "tenant", Project: "system.keys",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(sshFlowKeyMaterial)},
+			}.Build()
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{getResponse: privatev1.SecretsGetResponse_builder{
+				Object: protected,
+			}.Build()}
+			r.SetSecretsClient(secrets)
+
+			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).To(MatchError(ContainSubstring("requires a full reference")))
+			Expect(secrets.filters).To(ConsistOf(`this.id == "key-id" && this.metadata.tenant == "tenant"`))
+			Expect(secrets.requests).To(BeEmpty())
+		})
+
+		It("keeps an omitted project scoped to the tenant default project", func() {
+			defaultProjectSecret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "flow-key", Tenant: "tenant",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(sshFlowKeyMaterial)},
+			}.Build()
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{getResponse: privatev1.SecretsGetResponse_builder{
+				Object: defaultProjectSecret,
+			}.Build()}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(key).To(Equal(sshFlowKeyMaterial))
+			Expect(secrets.requests).To(ConsistOf("key-id"))
+		})
+
+		It("rejects an omitted project when the Secret belongs to another project", func() {
+			projectSecret := privatev1.Secret_builder{
+				Id: "key-id",
+				Metadata: privatev1.Metadata_builder{
+					Name: "flow-key", Tenant: "tenant", Project: "project-a",
+				}.Build(),
+			}.Build()
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{getResponse: privatev1.SecretsGetResponse_builder{
+				Object: projectSecret,
+			}.Build()}
+			r.SetSecretsClient(secrets)
+
+			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).To(MatchError(ContainSubstring("selected project")))
+			Expect(secrets.requests).To(BeEmpty())
 		})
 
 		It("returns an empty key when the Cluster has no reference", func() {
@@ -126,7 +276,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "missing-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{err: status.Error(codes.NotFound, "missing-key not found")})
+			r.SetSecretsClient(&stubWorkerSecretsClient{id: "missing-key", err: status.Error(codes.NotFound, "missing-key not found")})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("missing-key")))
@@ -137,10 +287,22 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "empty-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{key: " \r\n\t"})
+			r.SetSecretsClient(&stubWorkerSecretsClient{id: "empty-key", key: " \r\n\t"})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("empty-key")))
+		})
+
+		It("rejects malformed public-key data without including it in the error", func() {
+			const malformed = "not-a-valid-public-key"
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "invalid-key"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "invalid-key"})
+			r.SetSecretsClient(&stubWorkerSecretsClient{id: "invalid-key", key: malformed})
+
+			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).To(MatchError(ContainSubstring("invalid-key")))
+			Expect(err.Error()).NotTo(ContainSubstring(malformed))
 		})
 
 		It("fails when no Secrets client is configured", func() {
@@ -196,6 +358,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				clusterAPIIDAnnotation, cluster.GetId()),
 				"the worker create must identify its owning Cluster so Fulfillment validates it")
 		})
+
 
 		It("omits the reference when the Cluster has none", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
@@ -272,7 +435,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, _ := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "missing-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
-			secrets := &stubWorkerSecretsClient{err: status.Error(codes.NotFound, "missing-key not found")}
+			secrets := &stubWorkerSecretsClient{id: "missing-key", err: status.Error(codes.NotFound, "missing-key not found")}
 			r.SetSecretsClient(secrets)
 			// The pull secret must resolve so the SSH key is the only blocker.
 			co.Spec.PullSecret = `{"auths":{}}`
@@ -312,7 +475,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{key: sshFlowKeyMaterial})
+			r.SetSecretsClient(&stubWorkerSecretsClient{id: "key-id", key: sshFlowKeyMaterial})
 			co.Spec.PullSecret = `{"auths":{}}`
 
 			_, result, created, err := r.createMissingInfraEnv(context.Background(), co, cluster)

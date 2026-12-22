@@ -21,6 +21,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/validation"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -35,6 +36,8 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	ctx context.Context,
 	logger *slog.Logger,
 	item *privatev1.BareMetalInstanceCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	tenancyLogic auth.TenancyLogic,
 	template *privatev1.BareMetalInstanceTemplate,
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
@@ -59,7 +62,7 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	if err := validateBareMetalInstanceCatalogItemInstanceTypePolicy(ctx, fields.GetInstanceType(), bareMetalInstanceTypesDao); err != nil {
 		return nil, err
 	}
-	if err := validateCatalogItemSSHKeyPolicy(ctx, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return nil, err
 	}
 

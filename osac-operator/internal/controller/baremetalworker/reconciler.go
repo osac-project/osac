@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,7 +36,7 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/secretreference"
 )
 
 const (
@@ -73,11 +72,9 @@ type Reconciler struct {
 	WorkerNetworkConfigGate bool
 }
 
-// SecretsClient is the Secrets.Get subset used to materialize a registered
-// SSH key when creating an InfraEnv.
-type SecretsClient interface {
-	Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error)
-}
+// SecretsClient is the private API subset used to resolve a registered SSH key
+// when creating an InfraEnv.
+type SecretsClient = secretreference.SecretsReader
 
 // NewReconciler builds the bare-metal worker reconciler.
 func NewReconciler(

@@ -57,8 +57,7 @@ func validateCatalogItemSSHKeyPolicy(
 				return nil
 			}
 			if isPublicAPIView(ctx) && auth.IsInReservedSystemProjectScope(scope.tenant, ref.GetProject()) {
-				return grpcstatus.Error(grpccodes.PermissionDenied,
-					"protected SSH-key references can only be set through the private API")
+				return grpcstatus.Error(grpccodes.NotFound, sshKeyReferenceNotFoundMessage)
 			}
 			return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, scope.tenant, ref.GetProject())
 		}

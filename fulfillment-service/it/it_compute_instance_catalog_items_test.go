@@ -700,7 +700,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			}.Build()
 			_, err := publicv1.NewComputeInstanceCatalogItemsClient(tool.ExternalView().AdminConn()).Create(ctx,
 				publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: catalogItem}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			item := createPrivateComputeInstanceCatalogItemFixture(ctx, catalogItem)
 
 			By("creating a VM through REST with a subnet in the request")

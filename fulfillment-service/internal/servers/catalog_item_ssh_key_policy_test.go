@@ -174,17 +174,29 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		Expect(validateCatalogItemSSHKeyPolicy(ctx, restrictedTenancy,
 			referenceScope{tenant: testTenant}, policy, policy, secretsDao)).To(Succeed(),
 			"revalidating the unchanged protected reference must not require a new platform grant")
-		publicErr := validateCatalogItemSSHKeyPolicy(withPublicAPIView(ctx), tenancy,
-			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
-		Expect(status.Code(publicErr)).To(Equal(codes.PermissionDenied),
-			"the public API must reject a new protected SSH-key reference")
+		seedTenantProject(testTenant, "apps")
+		unknownPolicy, err := fullSecretReferencePolicyFromJSON(
+			`{"editable":{"defaultValue":{"name":"missing-catalog-key","project":"apps"}}}`,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		publicContext := withPublicAPIView(ctx)
+		unknownErr := validateCatalogItemSSHKeyPolicy(publicContext, tenancy,
+			referenceScope{tenant: testTenant}, unknownPolicy, nil, secretsDao)
+		Expect(status.Code(unknownErr)).To(Equal(codes.NotFound))
+		publicErr := validateCatalogItemSSHKeyPolicy(publicContext, tenancy,
+			referenceScope{tenant: testTenant}, policy, nil, nil)
+		Expect(status.Code(publicErr)).To(Equal(codes.NotFound),
+			"the public API must reject a protected SSH-key reference without revealing it")
+		Expect(status.Convert(publicErr).Message()).To(Equal(status.Convert(unknownErr).Message()),
+			"a protected target must be indistinguishable from an unknown target")
 		platformAdminCtx := withPublicAPIView(auth.ContextWithSubject(ctx, &auth.Subject{
 			User: "platform-admin", Tenants: auth.AllTenants,
 		}))
 		publicPlatformAdminErr := validateCatalogItemSSHKeyPolicy(platformAdminCtx, tenancy,
-			referenceScope{tenant: testTenant}, policy, nil, secretsDao)
-		Expect(status.Code(publicPlatformAdminErr)).To(Equal(codes.PermissionDenied),
+			referenceScope{tenant: testTenant}, policy, nil, nil)
+		Expect(status.Code(publicPlatformAdminErr)).To(Equal(codes.NotFound),
 			"platform-wide authorization must not permit a public protected-key attachment")
+		Expect(status.Convert(publicPlatformAdminErr).Message()).To(Equal(status.Convert(unknownErr).Message()))
 
 		currentPolicy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,

@@ -105,7 +105,7 @@
           vars:
             csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
             # StorageClasses belong to Stage 2, after backend readiness is confirmed.
-            csi_driver_install_skip_lvms_storage_class: true
+            csi_driver_install_skip_storage_class: true
 
         - name: Install the production OSAC CSI driver role
           when: >-
@@ -116,4 +116,4 @@
             tasks_from: main.yaml
           vars:
             csi_driver_install_tiers: "{{ osac_job_vars.storage_tier_definitions }}"
-            csi_driver_install_skip_lvms_storage_class: true
+            csi_driver_install_skip_storage_class: true

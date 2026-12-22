@@ -148,17 +148,6 @@ The API exposes the same information in the Cluster status:
 - `status.node_sets[<name>].observed_version`: the version currently observed on one node set.
 - `status.upgrade_history`: one aggregate entry per whole-cluster upgrade, newest first. OSAC retains the newest 100 upgrades.
 
-For an existing node-set status entry, OSAC refreshes the observed version from
-the unique matching NodePool's nonempty `status.version`, even when the NodePool
-reports zero replicas. A fresh observation can also report a lower version than
-the previous observation. Missing, empty, or ambiguous observations preserve the
-last known version; OSAC does not infer it from a desired release image.
-
-Version feedback is independent of readiness and upgrade completion. A version
-update alone does not mark the node set ready or the upgrade successful. During
-zero-replica observations, the node count retains its last positive value, and a
-new node-set status entry still waits for a positive replica observation.
-
 Each history entry records:
 
 - `source_version`: the control-plane version observed when OSAC accepted the request.

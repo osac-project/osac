@@ -231,7 +231,10 @@ operator:
   agentRegistration:
     timeout: "45m"
   fulfillment:
-    serverAddress: "fulfillment-internal-api:8001"
+    # Empty derives the dial target from the ingress driver (gatewayapi:
+    # the Gateway's own Service, the private one in split mode; other
+    # drivers: fulfillment-internal-api:8001). An explicit value overrides.
+    serverAddress: ""
     credentials:
       secretName: fulfillment-controller-credentials
       clientIdKey: client-id
@@ -535,8 +538,11 @@ aap:
     projectGitUri: ""
     projectGitBranch: ""
     projectArchiveUri: ""
-    # Override with the internal API Route when AAP runs on a separate cluster.
-    fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
+    # Empty derives the dial URL from the ingress driver (gatewayapi: the
+    # Gateway's own Service, the private one in split mode; other drivers:
+    # fulfillment-internal-api:8001). Override with the internal API Route
+    # when AAP runs on a separate cluster.
+    fulfillmentInternalApiUrl: ""
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
   # OSAC CSI charts the storage and CSI install jobs deploy. The release
@@ -586,7 +592,10 @@ aap:
       enabled: true
       config:
         OSAC_TEMPLATE_COLLECTIONS: "osac.templates"
-        OSAC_FULFILLMENT_SERVICE_URI: "https://fulfillment-internal-api:8001"
+        # Empty derives the URI from the ingress driver (gatewayapi: the
+        # Gateway's own Service, the private one in split mode; other
+        # drivers: fulfillment-internal-api:8001).
+        OSAC_FULFILLMENT_SERVICE_URI: ""
 
 # --- UI ---
 ui:
@@ -717,7 +726,10 @@ bmf:
     # Required labels identifying the Machines this installation may claim.
     machinePoolSelector: {}
   secretAPI:
-    url: "https://fulfillment-internal-api:8001"
+    # Empty derives the URL from the ingress driver (gatewayapi: the
+    # Gateway's own Service, the private one in split mode; other drivers:
+    # fulfillment-internal-api:8001). An explicit value overrides.
+    url: ""
     # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.
     issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
     caBundle:

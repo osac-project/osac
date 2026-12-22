@@ -111,9 +111,10 @@ spec:
           - name: OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT
             value: {{ .Values.agentRegistration.timeout | quote }}
           {{- end }}
-          {{- if .Values.fulfillment.serverAddress }}
+          {{- $serverAddress := .Values.fulfillment.serverAddress | default (include "osac-operator.fulfillmentServerAddress" .) }}
+          {{- if $serverAddress }}
           - name: OSAC_FULFILLMENT_SERVER_ADDRESS
-            value: {{ .Values.fulfillment.serverAddress | quote }}
+            value: {{ $serverAddress | quote }}
           - name: OSAC_FULFILLMENT_CLIENT_ID
             valueFrom:
               secretKeyRef:

@@ -43,7 +43,7 @@ operator:
       name: osac-aap-api-token
       key: token
   fulfillment:
-    serverAddress: "fulfillment-internal-api:8001"
+    serverAddress: ""  # empty: derived from the ingress driver
     credentials:
       secretName: fulfillment-controller-credentials
       clientIdKey: client-id

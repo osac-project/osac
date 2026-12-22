@@ -481,3 +481,27 @@ groups whose jobs install them. Empty values are left out. Usage:
 {{- end -}}
 {{- toYaml $env -}}
 {{- end }}
+
+{{/*
+Dial URL for the AAP publish-templates job to reach the internal
+fulfillment API. Mirrors osac-ui.fulfillmentApiUrl (the AAP chart cannot
+see the fulfillment subchart's values): gatewayapi driver dials the
+Gateway's own Service (the PRIVATE one in split mode, OSAC-8612); other
+drivers keep the Envoy internal listener URL. An explicit
+OSAC_FULFILLMENT_SERVICE_URI always overrides.
+*/}}
+{{- define "osac-aap.fulfillmentServiceUri" -}}
+{{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
+{{- $igw := .Values.global.gatewayapi.internalGateway -}}
+{{- if $igw.gatewayClassName -}}
+{{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
+{{- printf "https://%s" $dns -}}
+{{- else -}}
+{{- $gw := .Values.global.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- printf "https://%s-%s.%s.svc:443" $gw .Values.global.gatewayapi.gatewayClassName .Values.global.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+{{- else -}}
+{{- printf "https://fulfillment-internal-api:8001" -}}
+{{- end -}}
+{{- end -}}

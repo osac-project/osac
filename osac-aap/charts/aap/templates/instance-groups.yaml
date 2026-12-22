@@ -202,5 +202,5 @@ metadata:
     osac.openshift.io/project: osac-aap
 data:
   OSAC_TEMPLATE_COLLECTIONS: {{ .Values.instanceGroups.publishTemplates.config.OSAC_TEMPLATE_COLLECTIONS | quote }}
-  OSAC_FULFILLMENT_SERVICE_URI: {{ .Values.instanceGroups.publishTemplates.config.OSAC_FULFILLMENT_SERVICE_URI | quote }}
+  OSAC_FULFILLMENT_SERVICE_URI: {{ .Values.instanceGroups.publishTemplates.config.OSAC_FULFILLMENT_SERVICE_URI | default (include "osac-aap.fulfillmentServiceUri" .) | quote }}
 {{- end }}

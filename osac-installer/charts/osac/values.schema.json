@@ -557,8 +557,8 @@
           "properties": {
             "serverAddress": {
               "type": "string",
-              "description": "Fulfillment service gRPC address; leave empty to disable the operator Fulfillment client",
-              "default": "fulfillment-internal-api:8001"
+              "description": "Fulfillment service gRPC address; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "credentials": {
               "type": "object",
@@ -1880,9 +1880,9 @@
             },
             "fulfillmentInternalApiUrl": {
               "type": "string",
-              "pattern": "^https://[^/?#@\\s]+/?$",
-              "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner",
-              "default": "https://fulfillment-internal-api:8001"
+              "pattern": "^(https://[^/?#@\\s]+/?)?$",
+              "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "remoteClusterKubeconfigSecretName": {
               "type": "string",
@@ -2207,8 +2207,8 @@
                     },
                     "OSAC_FULFILLMENT_SERVICE_URI": {
                       "type": "string",
-                      "description": "Internal URI for the fulfillment service",
-                      "default": "https://fulfillment-internal-api:8001"
+                      "description": "Internal URI for the fulfillment service; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+                      "default": ""
                     }
                   },
                   "additionalProperties": false
@@ -2897,8 +2897,8 @@
           "properties": {
             "url": {
               "type": "string",
-              "description": "Fulfillment Secret API endpoint.",
-              "default": "https://fulfillment-internal-api:8001"
+              "description": "Fulfillment Secret API endpoint; empty derives it from the ingress driver (gatewayapi: the Gateway's own Service, the private one in split mode; other drivers: fulfillment-internal-api:8001)",
+              "default": ""
             },
             "issuerUrl": {
               "type": "string",

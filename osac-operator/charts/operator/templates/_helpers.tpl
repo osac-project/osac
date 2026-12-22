@@ -119,3 +119,26 @@ its route. Read it with fromYaml.
 {{- end }}
 {{- toYaml $routes }}
 {{- end }}
+
+{{/*
+Dial address (host:port) for the operator's fulfillment gRPC client.
+Mirrors the UI's dial-target derivation (the operator chart cannot see
+the fulfillment subchart's values): the gatewayapi driver dials the
+Gateway's own Service — the PRIVATE one in split mode (OSAC-8612) —
+other drivers keep the Envoy internal listener. An explicit
+fulfillment.serverAddress always overrides.
+*/}}
+{{- define "osac-operator.fulfillmentServerAddress" -}}
+{{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
+{{- $igw := .Values.global.gatewayapi.internalGateway -}}
+{{- if $igw.gatewayClassName -}}
+{{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}
+{{- $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
+{{- else -}}
+{{- $gw := .Values.global.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- printf "%s-%s.%s.svc:443" $gw .Values.global.gatewayapi.gatewayClassName .Values.global.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+{{- else -}}
+{{- printf "fulfillment-internal-api:8001" -}}
+{{- end -}}
+{{- end -}}

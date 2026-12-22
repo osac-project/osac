@@ -73,30 +73,6 @@ func authorizeProtectedSSHKeyReference(
 	return nil
 }
 
-// authorizeProtectedSSHKeyReferenceChange protects removal or replacement of a
-// reference to the owner's reserved system project. A new protected reference is
-// checked by the normal resolution path before it is persisted.
-func authorizeProtectedSSHKeyReferenceChange(
-	ctx context.Context,
-	tenancyLogic auth.TenancyLogic,
-	ownerTenant string,
-	current *privatev1.SecretReference,
-	candidate *privatev1.SecretReference,
-) error {
-	if proto.Equal(current, candidate) || current == nil ||
-		!auth.IsInReservedSystemProjectScope(ownerTenant, current.GetProject()) {
-		return nil
-	}
-	if isPublicAPIView(ctx) {
-		return grpcstatus.Error(grpccodes.PermissionDenied,
-			"protected SSH-key references can only be changed through the private API")
-	}
-	if candidate != nil && auth.IsInReservedSystemProjectScope(ownerTenant, candidate.GetProject()) {
-		return nil
-	}
-	return authorizeProtectedSSHKeyReference(ctx, tenancyLogic, ownerTenant, current.GetProject())
-}
-
 // canonicalSSHKeySecretReference builds a reference from a resolved Secret's ID, name, and project.
 func canonicalSSHKeySecretReference(secret *privatev1.Secret) *privatev1.SecretReference {
 	return privatev1.SecretReference_builder{

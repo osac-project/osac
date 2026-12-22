@@ -202,6 +202,27 @@ it('places a model on the clusters its placement chose, by name, when they share
   expect(screen.getByText('Clusters: site-b')).toBeVisible();
 });
 
+it.each([false, true])('opens a legacy drawer bookmark only for a unique name (duplicate: %s)', (duplicate) => {
+  const [first, second] = new MockConsoleService().clusters;
+  const primary = { ...first, name: 'edge', registration: { id: 'reg-a', hubId: 'hub-a', monitoringClaims: {} } };
+  const other = { ...second, name: 'edge', registration: { id: 'reg-b', hubId: 'hub-b', monitoringClaims: {} } };
+  const clusters = duplicate ? [primary, other] : [primary];
+
+  render(
+    <MemoryRouter initialEntries={['/ai-grid?cluster=edge']}>
+      <GridFleetView
+        clusters={clusters}
+        clustersByName={uniqueClustersByName(clusters)}
+        models={[]}
+        tiles={undefined}
+      />
+    </MemoryRouter>,
+  );
+  const details = screen.queryByRole('link', { name: 'View cluster details' });
+  if (duplicate) expect(details).not.toBeInTheDocument();
+  else expect(details).toHaveAttribute('href', '/clusters/reg-a?clusterSource=fulfillment');
+});
+
 it('links uniquely placed models and keeps shared placement names without linking a registration', async () => {
   const user = userEvent.setup();
   const service = new MockConsoleService();

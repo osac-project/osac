@@ -228,8 +228,12 @@ export const GridFleetView: React.FC<Props> = ({ clusters, clustersByName, model
   const [search, setSearch] = useState('');
   const [availability, setAvailability] = useState('all');
 
-  const selectedCluster =
-    selection?.kind === 'cluster' ? clusters.find((c) => clusterId(c) === selection.name) : undefined;
+  const requestedCluster = selection?.kind === 'cluster' ? selection.name : undefined;
+  const legacyCluster = requestedCluster ? clustersByName.get(requestedCluster) : undefined;
+  const selectedCluster = requestedCluster
+    ? (clusters.find((cluster) => clusterId(cluster) === requestedCluster) ??
+      (legacyCluster && clusters.find((cluster) => clusterId(cluster) === clusterId(legacyCluster))))
+    : undefined;
   const gridNames = new Set(clusters.map((c) => c.name));
   const gridIds = new Set(clusters.map(clusterId));
   const relevantModels = modelData.filter(

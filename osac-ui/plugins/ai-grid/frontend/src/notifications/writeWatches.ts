@@ -603,8 +603,10 @@ export const watchSpoke = async (
   since: number,
   read: ReadObject,
   now: () => number,
+  reconciliationSince = since,
 ): Promise<NotificationWatcherResponse> => {
   const actions = [viewCluster(target)];
+  let waitingSince = reconciliationSince;
   let message: string;
   try {
     const answer = await read('cluster', target.id);
@@ -623,6 +625,7 @@ export const watchSpoke = async (
       if (answer.cluster?.member && answer.cluster.provisioning === 'Compliant') {
         return success(clusterProvisionedText(target));
       }
+      waitingSince = since;
       message = 'The labels were observed on the cluster. The hub has not reported provisioning complete.';
     } else {
       message = condition?.message || 'The cluster has not reported the requested labels.';
@@ -630,7 +633,7 @@ export const watchSpoke = async (
   } catch (cause) {
     message = describeError(cause).message;
   }
-  return now() < since + CLUSTER_MS
+  return now() < waitingSince + CLUSTER_MS
     ? repoll
     : warning({ title: `Waiting for cluster ${target.name} changes`, message, actions });
 };

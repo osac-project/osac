@@ -125,6 +125,7 @@ type WatchRecord = WriteTarget & {
   key: string;
   stage: 'sent' | FulfillmentModelStage;
   since: number;
+  reconciliationSince?: number;
   notificationId?: string;
   unconfirmed?: boolean;
   status?: string;
@@ -208,6 +209,8 @@ const isRecord = (value: unknown): value is WatchRecord =>
   (value.origin === undefined || value.origin === 'provider' || value.origin === 'fulfillment') &&
   typeof value.since === 'number' &&
   Number.isFinite(value.since) &&
+  (value.reconciliationSince === undefined ||
+    (typeof value.reconciliationSince === 'number' && Number.isFinite(value.reconciliationSince))) &&
   (value.version === undefined || typeof value.version === 'number') &&
   (value.initialStatus === undefined || typeof value.initialStatus === 'string') &&
   (value.expected === undefined || isFields(value.expected)) &&
@@ -664,7 +667,7 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
           const response =
             isCluster && followsStatus
               ? target.origin === 'fulfillment'
-                ? await watchSpoke(target, since, observe, now)
+                ? await watchSpoke(target, since, observe, now, record.reconciliationSince)
                 : await watchCluster(target, since, observe, now, history)
               : stage === 'ready'
                 ? isModel
@@ -839,15 +842,17 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       const stage = target.op === 'create' || isCluster ? 'ready' : 'changes';
       const provisioning =
         isCluster && target.origin === 'fulfillment' && target.op === 'update' && !target.role ? ready : undefined;
+      const acceptedAt = now();
       startWatchFn({
         ...target,
         ...(provisioning?.role && {
+          reconciliationSince: acceptedAt,
           role: provisioning.role,
           expected: { ...provisioning.expected, ...target.expected },
         }),
         key: newKey(),
         stage,
-        since: provisioning?.role ? provisioning.since : now(),
+        since: provisioning?.role ? provisioning.since : acceptedAt,
       });
     }
     /**

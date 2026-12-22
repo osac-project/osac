@@ -1356,6 +1356,7 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
   expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
     expect.objectContaining({
       since,
+      reconciliationSince: expect.any(Number),
       role: 'inference',
       expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: 'new-location' },
     }),

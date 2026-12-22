@@ -119,7 +119,9 @@ class MCPClient:
                         self._endpoint, headers=self._headers(refresh=True), timeout=30, allow_redirects=False
                     )
                 if response.status_code not in {200, 202, 204, 404}:
-                    response.raise_for_status()
+                    raise MCPProtocolError(f"MCP session close failed with HTTP status {response.status_code}")
+        except requests.RequestException:
+            raise MCPProtocolError("MCP session close request failed") from None
         finally:
             self._session.close()
             self._closed = True
@@ -185,14 +187,22 @@ class MCPClient:
         self, payload: dict[str, Any], *, notification: bool = False
     ) -> tuple[dict[str, Any] | None, requests.Response]:
         response: requests.Response | None = None
-        for refresh in (False, True):
-            response = self._session.post(
-                self._endpoint, json=payload, headers=self._headers(refresh=refresh), timeout=30, allow_redirects=False
-            )
-            if response.status_code == 401 and not refresh:
-                continue
-            response.raise_for_status()
-            break
+        try:
+            for refresh in (False, True):
+                response = self._session.post(
+                    self._endpoint,
+                    json=payload,
+                    headers=self._headers(refresh=refresh),
+                    timeout=30,
+                    allow_redirects=False,
+                )
+                if response.status_code == 401 and not refresh:
+                    continue
+                if response.status_code >= 400:
+                    raise MCPProtocolError(f"MCP request failed with HTTP status {response.status_code}")
+                break
+        except requests.RequestException:
+            raise MCPProtocolError("MCP request failed") from None
         if response is None:
             raise MCPProtocolError("MCP request did not run")
         session_id = response.headers.get("Mcp-Session-Id")
@@ -228,6 +238,16 @@ class MCPClient:
 
 
 def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
+    __tracebackhide__ = True
+    try:
+        return _get_mcp_token(
+            keycloak_url=keycloak_url, realm=realm, username=username, password=password, resource_url=resource_url
+        )
+    except requests.RequestException:
+        raise RuntimeError("Keycloak MCP login request failed") from None
+
+
+def _get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
@@ -291,7 +311,8 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
                 raise RuntimeError("Keycloak did not present an MCP login form")
             response = session.post(action_url, data=data, allow_redirects=False, timeout=30)
             continue
-        response.raise_for_status()
+        if response.status_code >= 400:
+            raise RuntimeError(f"Keycloak MCP login failed with HTTP status {response.status_code}")
         raise RuntimeError("Keycloak MCP login ended unexpectedly")
     if authorization_code is None:
         raise RuntimeError("Keycloak MCP login did not return an authorization code")
@@ -309,7 +330,8 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
         timeout=30,
         allow_redirects=False,
     )
-    token_response.raise_for_status()
+    if token_response.status_code >= 400:
+        raise RuntimeError(f"Keycloak MCP token exchange failed with HTTP status {token_response.status_code}")
     token = token_response.json().get("access_token")
     if not isinstance(token, str) or not token:
         raise RuntimeError("Keycloak MCP token exchange returned no access token")

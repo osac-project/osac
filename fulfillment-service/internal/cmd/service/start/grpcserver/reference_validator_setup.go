@@ -45,6 +45,8 @@ import (
 // tenant-only SSH-key contract, validate key material, and store canonical
 // Secret references. Update exclusions also leave immutable-field handling to
 // the merged candidate rather than resolving a replacement in the interceptor.
+// Price estimate catalog items are resolved by the handler after it selects the
+// requested tenant, because estimate requests do not carry object metadata.
 // Notification event/object fields are producer-set opaque or typed wrappers
 // (not DAO id/name references); servers validate shape and object visibility.
 // Model placement clusters are not DAO objects: the Models handler resolves them
@@ -64,6 +66,8 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(natGatewayCreationMethods(), "object.spec.external_ip").
 		SetExcludedReferencePaths(roleBindingReferenceMethods(), "object.spec.role", "object.spec.users", "object.spec.service_accounts").
 		SetExcludedReferencePaths(tenantDefaultRoleMethods(), "object.spec.default_role").
+		SetExcludedReferencePaths(priceEstimateCatalogItemMethods(),
+			"configuration.compute_instance.catalog_item", "configuration.cluster.catalog_item").
 		SetExcludedReferencePaths(bareMetalInstanceSSHKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
@@ -110,6 +114,13 @@ func tenantDefaultRoleMethods() []string {
 	return []string{
 		privatev1.Tenants_Create_FullMethodName,
 		privatev1.Tenants_Update_FullMethodName,
+	}
+}
+
+func priceEstimateCatalogItemMethods() []string {
+	return []string{
+		publicv1.PriceEstimates_Create_FullMethodName,
+		privatev1.PriceEstimates_Create_FullMethodName,
 	}
 }
 

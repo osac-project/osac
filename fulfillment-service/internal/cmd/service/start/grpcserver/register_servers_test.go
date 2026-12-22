@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
@@ -43,6 +44,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -488,6 +490,119 @@ var _ = Describe("Production request transaction boundary", func() {
 		Expect(observer.QueryRow(ctx, `select count(*) from changes where "table" = 'users' and data->>'name' = $1`, username).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(expected), "transactional User changes row")
 	}
+
+	It("resolves name-only estimate catalog items in the requested tenant on both RPC surfaces", func() {
+		catalogName := "estimate-scope-" + uuid.NewString()
+		setup := auth.ContextWithSubject(database.TxManagerIntoContext(ctx, manager),
+			&auth.Subject{User: "estimate-fixture", Tenants: auth.AllTenants})
+		_, err := database.WithNewTx(setup, func(c context.Context) (struct{}, error) {
+			computeTemplates, err := dao.NewGenericDAO[*privatev1.ComputeInstanceTemplate]().
+				SetLogger(logger).SetTenancyLogic(realTenancy).Build()
+			if err != nil {
+				return struct{}{}, err
+			}
+			computeItems, err := dao.NewGenericDAO[*privatev1.ComputeInstanceCatalogItem]().
+				SetLogger(logger).SetTenancyLogic(realTenancy).Build()
+			if err != nil {
+				return struct{}{}, err
+			}
+			clusterTemplates, err := dao.NewGenericDAO[*privatev1.ClusterTemplate]().
+				SetLogger(logger).SetTenancyLogic(realTenancy).Build()
+			if err != nil {
+				return struct{}{}, err
+			}
+			clusterItems, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
+				SetLogger(logger).SetTenancyLogic(realTenancy).Build()
+			if err != nil {
+				return struct{}{}, err
+			}
+			for _, tenant := range []string{foreignTenant, tenantID} {
+				computeTemplateID := uuid.NewString()
+				_, err = computeTemplates.Create().SetObject(privatev1.ComputeInstanceTemplate_builder{
+					Id: computeTemplateID,
+					Metadata: privatev1.Metadata_builder{
+						Name: "estimate-template-" + uuid.NewString(), Tenant: tenant,
+					}.Build(),
+					Title: "Estimate scope fixture",
+				}.Build()).Do(c)
+				if err != nil {
+					return struct{}{}, err
+				}
+				_, err = computeItems.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{
+					Id:        uuid.NewString(),
+					Metadata:  privatev1.Metadata_builder{Name: catalogName, Tenant: tenant}.Build(),
+					Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: computeTemplateID}.Build(),
+					Published: true,
+					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+						InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+							Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build()).Do(c)
+				if err != nil {
+					return struct{}{}, err
+				}
+
+				clusterTemplateID := uuid.NewString()
+				_, err = clusterTemplates.Create().SetObject(privatev1.ClusterTemplate_builder{
+					Id: clusterTemplateID,
+					Metadata: privatev1.Metadata_builder{
+						Name: "estimate-cluster-template-" + uuid.NewString(), Tenant: tenant,
+					}.Build(),
+					Title: "Estimate scope fixture",
+				}.Build()).Do(c)
+				if err != nil {
+					return struct{}{}, err
+				}
+				lockedNodeSets := privatev1.ClusterNodeSetMap_builder{
+					Items: map[string]*privatev1.ClusterCatalogNodeSet{
+						"workers": privatev1.ClusterCatalogNodeSet_builder{
+							Size: 2,
+							VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+								InstanceType: privatev1.InstanceTypeReference_builder{Name: "worker"}.Build(),
+							}.Build(),
+						}.Build(),
+					},
+				}.Build()
+				_, err = clusterItems.Create().SetObject(privatev1.ClusterCatalogItem_builder{
+					Id:        uuid.NewString(),
+					Metadata:  privatev1.Metadata_builder{Name: catalogName, Tenant: tenant}.Build(),
+					Template:  privatev1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Published: true,
+					Fields: privatev1.ClusterCatalogItemFields_builder{
+						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{Locked: lockedNodeSets}.Build(),
+					}.Build(),
+				}.Build()).Do(c)
+				if err != nil {
+					return struct{}{}, err
+				}
+			}
+			return struct{}{}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		estimateClient := newClient(billingfake.New(billingfake.Scenario{}).Provider())
+		admin := caller("service-account-osac-admin", true)
+		invokeEstimate := func(layer, kind string) error {
+			GinkgoHelper()
+			prefix := "osac." + layer + ".v1."
+			requestType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "PriceEstimatesCreateRequest"))
+			Expect(err).NotTo(HaveOccurred())
+			responseType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "PriceEstimatesCreateResponse"))
+			Expect(err).NotTo(HaveOccurred())
+			request := requestType.New().Interface()
+			body := fmt.Sprintf(`{"tenant_id":%q,"configuration":{"%s":{"catalog_item":{"name":%q}}}}`, tenantID, kind, catalogName)
+			Expect(protojson.Unmarshal([]byte(body), request)).To(Succeed())
+			return estimateClient.Invoke(admin, "/"+prefix+"PriceEstimates/Create", request, responseType.New().Interface())
+		}
+		for _, kind := range []string{"compute_instance", "cluster"} {
+			for _, layer := range []string{"public", "private"} {
+				estimateErr := invokeEstimate(layer, kind)
+				Expect(grpcstatus.Code(estimateErr)).To(Equal(grpccodes.FailedPrecondition), layer+" "+kind)
+				Expect(grpcstatus.Convert(estimateErr).Message()).To(ContainSubstring("no connected billing account"), layer+" "+kind)
+			}
+		}
+	})
 
 	It("rolls back real eligible JIT writes after missing-reference and ordinary handler errors", func() {
 		conn := newClient(billing.NewProvider("", nil, nil))

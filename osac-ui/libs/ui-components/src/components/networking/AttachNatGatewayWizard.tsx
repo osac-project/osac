@@ -32,6 +32,7 @@ import {
 } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 import { resourceNameSchema } from '../../validation/resource-name';
+import { externalIpOptionLabel } from '../ExternalIp/EligibleExternalIpSelectField';
 import { FieldValidationProvider } from '../Form/FieldValidationContext';
 import { OSACWizardFooter } from '../Wizard/OSACWizardFooter';
 
@@ -105,7 +106,7 @@ export const AttachNatGatewayWizard = ({
         )
         .map((ip) => ({
           value: ip.id,
-          label: `${ip.metadata?.name ?? ip.id} · ${ip.status?.address ?? '—'}`,
+          label: externalIpOptionLabel(ip),
         })),
     [externalIpResponse?.items, usedExternalIpIds],
   );

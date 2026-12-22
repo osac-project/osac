@@ -400,7 +400,7 @@ export const expectExternalIpStatus = async (
   }
 };
 
-/** Open the creation wizard from the list page. */
+/** Open the create page from the list page. */
 export const openCreateExternalIpPage = async (page: Page): Promise<void> => {
   const createLink = page.getByRole(...ExternalIpsPage.createExternalIp);
   await expect(createLink).toBeVisible();
@@ -408,34 +408,27 @@ export const openCreateExternalIpPage = async (page: Page): Promise<void> => {
   await expect(page.getByRole(...ExternalIpCreatePage.pageTitle)).toBeVisible();
 };
 
-/** Press Next on the current wizard step. */
-const goToNextWizardStep = async (page: Page): Promise<void> => {
-  await page.getByRole(...ExternalIpCreatePage.next).click();
-};
-
-/** Continue past the General step after entering the requested name and project. */
-const submitGeneralStep = async (page: Page, params: ExternalIpCreateParams): Promise<void> => {
-  await expect(page.getByRole(...ExternalIpCreatePage.generalStepTitle)).toBeVisible();
+/** Fill the single-page create form with the requested name, project, and pool. */
+const fillCreateForm = async (page: Page, params: ExternalIpCreateParams): Promise<void> => {
+  await expect(page.getByRole(...ExternalIpCreatePage.pageTitle)).toBeVisible();
   await page.locator(...ExternalIpCreatePage.name).fill(params.name);
   if (params.project) {
     await selectOption(page, ExternalIpCreatePage.project, params.project, 0, true);
   }
-  await goToNextWizardStep(page);
-  await expect(page.getByRole(...ExternalIpCreatePage.configurationStepTitle)).toBeVisible();
-};
-
-/** Select the external IP pool, unless auto-selection already did. */
-const submitConfigurationStep = async (page: Page, poolName: string): Promise<void> => {
-  const toggle = page.locator(...ExternalIpCreatePage.pool);
-  const selectedPool = (await toggle.innerText()).trim();
-  if (selectedPool !== poolName) {
-    await selectOption(page, ExternalIpCreatePage.pool, poolName, 0, true);
+  // The pool field auto-selects when the tenant has exactly one pool; the
+  // control stays disabled while the pool list loads, so an early click is a
+  // no-op. The selection lives in the toggle's typeahead input, not in its
+  // text.
+  const poolToggle = page.locator(...ExternalIpCreatePage.pool);
+  await expect(poolToggle).not.toHaveAttribute('disabled');
+  const selectedPool = (await poolToggle.locator('input').inputValue()).trim();
+  if (selectedPool !== params.poolName) {
+    // The option's accessible name carries the capacity description, so match
+    // the pool name as a substring rather than exactly.
+    await selectOption(page, ExternalIpCreatePage.pool, params.poolName, 0, false);
   }
-  await goToNextWizardStep(page);
-  await expect(page.getByRole(...ExternalIpCreatePage.reviewStepTitle)).toBeVisible();
 };
 
-/** Create an External IP through the wizard and land back on the list page. */
 /**
  * Read a create response body within the same deadline as its receipt. A body
  * that stalls would otherwise wait until the test timeout.
@@ -472,12 +465,7 @@ export const createExternalIp = async (
   params: ExternalIpCreateParams,
 ): Promise<string> => {
   logProgress('external-ip-create', `Creating external IP "${params.name}".`);
-  await submitGeneralStep(page, params);
-  await submitConfigurationStep(page, params.poolName);
-
-  const review = page.locator(...ExternalIpCreatePage.reviewDetails);
-  await expect(review).toContainText(params.name);
-  await expect(review).toContainText(params.poolName);
+  await fillCreateForm(page, params);
 
   // Never claim a resource this run did not create: if the name already exists,
   // the submit would fail and the post-submit lookup would return its id.
@@ -532,11 +520,14 @@ export const createExternalIp = async (
   return createdId;
 };
 
-/** Press Next on an untouched form and verify the wizard blocks with an alert. */
+/** Submit an untouched form and verify the page blocks with field errors. */
 export const expectExternalIpCreateValidation = async (page: Page): Promise<void> => {
-  await goToNextWizardStep(page);
-  await expect(page.getByText(...ExternalIpCreatePage.validationAlert)).toBeVisible();
-  await expect(page.getByRole(...ExternalIpCreatePage.generalStepTitle)).toBeVisible();
+  await page.getByRole(...ExternalIpCreatePage.submit).click();
+  await expect(page.getByText(...ExternalIpCreatePage.nameRequiredError)).toBeVisible();
+  // The pool is auto-selected when the tenant has exactly one pool, so the
+  // pool error only appears when a choice is needed; the name error is the
+  // guaranteed signal that the empty submit was blocked.
+  await expect(page.getByRole(...ExternalIpCreatePage.pageTitle)).toBeVisible();
 };
 
 /** Verify the row actions menu offers deletion only, with no edit affordance. */

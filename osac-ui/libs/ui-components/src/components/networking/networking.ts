@@ -44,6 +44,14 @@ export const VIRTUAL_NETWORK_READY_LIST_FILTER = cel<VirtualNetwork>((filter) =>
   filter.field('status.state').equals(VirtualNetworkState.READY),
 );
 
+/**
+ * NAT gateways that reference one of the given virtual networks. The NAT
+ * gateway create form only needs the gateways of the networks it offers, not
+ * every gateway of the tenant.
+ */
+export const natGatewaysOfNetworksFilter = (ids: readonly string[]) =>
+  cel<NATGateway>((filter) => filter.field('spec.virtualNetwork.id').isIn(ids));
+
 const DEFAULT_NETWORK_LABEL_FILTER = 'this.metadata.labels["osac.openshift.io/default"] == "true"';
 
 export const isDefaultNetworkingResource = (resource?: {
@@ -103,10 +111,23 @@ export const virtualNetworkScopeFilter = (virtualNetworkId: string) =>
 export const virtualNetworksScopeFilter = (virtualNetworkIds: string[]) =>
   cel<Subnet>((filter) => filter.field('spec.virtualNetwork.id').isIn(virtualNetworkIds));
 
+/**
+ * The External IPs indexed by id, for joins over references that carry only
+ * the id. Entries without an id are dropped.
+ */
+export const buildExternalIpsById = (
+  externalIps: readonly ExternalIP[],
+): Record<string, ExternalIP> =>
+  Object.fromEntries(
+    externalIps
+      .filter((externalIp) => externalIp.id)
+      .map((externalIp) => [externalIp.id, externalIp]),
+  );
+
 const buildExternalIpAddressById = (externalIps: readonly ExternalIP[]) => {
   const byId: Record<string, string> = {};
-  for (const ip of externalIps) {
-    if (ip.id && ip.status?.address) {
+  for (const ip of Object.values(buildExternalIpsById(externalIps))) {
+    if (ip.status?.address) {
       byId[ip.id] = ip.status.address;
     }
   }

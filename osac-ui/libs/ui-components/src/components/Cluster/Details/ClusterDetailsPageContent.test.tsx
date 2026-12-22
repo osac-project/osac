@@ -80,7 +80,7 @@ const cluster = create(ClusterSchema, {
 
 const externalIp = create(ExternalIPSchema, {
   id: 'eip-1',
-  metadata: { name: 'edge-ip' },
+  metadata: { name: 'edge-ip', project: 'project-a' },
   status: {
     state: ExternalIPState.EXTERNAL_IP_STATE_ALLOCATED,
     attached: false,
@@ -249,22 +249,26 @@ describe('ClusterDetailsPageContent', () => {
   it('starts one real attachment list request on entry, without duplicating it when dialogs open and close', async () => {
     const transport = createMockConnectTransport({ externalIps: [externalIp] });
     const unary = vi.spyOn(transport, 'unary');
-    const attachmentRequests = () =>
-      unary.mock.calls.filter(([method]) => method === ExternalIPAttachments.method.list);
+    const scopedAttachmentRequests = () =>
+      unary.mock.calls
+        .filter(([method]) => method === ExternalIPAttachments.method.list)
+        .filter(
+          (call) =>
+            (call[4] as { filter?: string }).filter === 'this.spec.cluster.id == "cluster-1"',
+        );
     const { user } = renderWithProviders(<ClusterDetailsPageContent cluster={cluster} />, {
       transport,
     });
 
     await screen.findByText('api.example.com');
-    expect(attachmentRequests()).toHaveLength(1);
-    expect(attachmentRequests()[0][4]).toMatchObject({
-      filter: 'this.spec.cluster.id == "cluster-1"',
-    });
+    expect(scopedAttachmentRequests()).toHaveLength(1);
     await user.click(screen.getAllByRole('button', { name: 'Attach External IP' })[0]);
     await screen.findByRole('heading', { name: 'Attach external IP to API endpoint' });
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(attachmentRequests()).toHaveLength(1);
+    // The section's scoped list is never duplicated; the eligibility lookup
+    // inside the dialog is a separate unscoped request.
+    expect(scopedAttachmentRequests()).toHaveLength(1);
   });
 
   it.each(endpoints)(

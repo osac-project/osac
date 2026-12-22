@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from tests.e2e.mcp import conftest as mcp_conftest
@@ -151,6 +153,34 @@ def test_create_and_wait_for_subnet_reports_failed_rollback(monkeypatch: pytest.
     assert raised.value.subnet_cr_name == "subnet-cr"
     assert raised.value.rollback_confirmed is False
     assert raised.value.__cause__ is readiness_error
+
+
+def test_delete_and_wait_for_subnet_confirms_absence_after_delete_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FakeSubnetGRPC:
+        def __init__(self) -> None:
+            self.get_calls: list[str] = []
+
+        def delete_subnet(self, *, subnet_id: str) -> None:
+            assert subnet_id == "subnet-id"
+            raise subprocess.CalledProcessError(69, ["grpcurl"])
+
+        def get_subnet(self, *, subnet_id: str) -> dict[str, object]:
+            self.get_calls.append(subnet_id)
+            assert subnet_id == "subnet-id"
+            raise subprocess.CalledProcessError(69, ["grpcurl"])
+
+    fake_grpc = _FakeSubnetGRPC()
+    cr_deletions: list[str] = []
+    monkeypatch.setattr(
+        networking_lifecycle_helpers,
+        "wait_for_subnet_deletion",
+        lambda **kwargs: cr_deletions.append(str(kwargs["name"])),
+    )
+
+    networking_lifecycle_helpers.delete_and_wait_for_subnet(fake_grpc, object(), "subnet-id", "subnet-cr")
+
+    assert cr_deletions == ["subnet-cr"]
+    assert fake_grpc.get_calls == ["subnet-id"]
 
 
 def test_mcp_networking_retries_subnet_and_deletes_parent_when_subnet_rollback_fails(

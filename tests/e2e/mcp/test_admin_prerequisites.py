@@ -217,7 +217,7 @@ def test_project_and_catalog_administration_across_roles(
                     "name": unique_name("mcp-missing-template"),
                     "template_id": unique_name("missing-template"),
                 },
-            )
+            )["id"]
         _assert_not_found_error(missing_template.value)
 
         project_name = unique_name("mcp-admin-project")
@@ -444,7 +444,7 @@ def test_project_and_catalog_administration_across_roles(
                     **create_arguments,
                     "project_id": unique_name("missing-project"),
                 },
-            )
+            )["id"]
         _assert_not_found_error(missing_project.value)
         assert _resource_items(tenant1_admin, "compute_instance", by_name=missing_prerequisite_vm_name) == []
 

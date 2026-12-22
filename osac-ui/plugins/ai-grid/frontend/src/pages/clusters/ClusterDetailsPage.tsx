@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Alert,
   Breadcrumb,
   BreadcrumbItem,
   Button,
@@ -49,7 +50,7 @@ import { editText } from './editClusterText';
 import { MissingLabel } from '../../components/MissingLabel';
 import { ClusterRoleName } from './ClusterRolesHelp';
 import { roleOf } from './roles';
-import type { ClusterView } from './clusterView';
+import { clusterId, observedLabels, type ClusterView } from './clusterView';
 import { useCluster, useMembershipWrites } from './useClusters';
 import { ClusterSite } from './ClusterSite';
 import { PositionHelp } from './PositionHelp';
@@ -77,7 +78,7 @@ const AddToGridButton: React.FC<{ cluster: ClusterView; onAdd: () => void }> = (
 };
 
 const aiGridItems = (c: ClusterView) => {
-  const role = roleOf(c.labels);
+  const role = roleOf(observedLabels(c));
   return [
     {
       term: 'Status',
@@ -312,6 +313,46 @@ const Section: React.FC<{ title: string; help?: React.ReactNode; children: React
   </Card>
 );
 
+const ClusterReconciliation = ({ cluster }: { cluster: ClusterView }) => {
+  const registration = cluster.registration;
+  if (!registration) return null;
+  const condition = registration.reconciliation;
+  if (condition?.status === 'False') {
+    return (
+      <Alert isInline variant="danger" title="Unable to reconcile cluster labels">
+        {condition.message}
+      </Alert>
+    );
+  }
+  if (condition?.status !== 'True') {
+    return (
+      <Alert
+        isInline
+        variant="info"
+        title={
+          condition?.reason === 'ObservationPending'
+            ? 'Waiting for label reconciliation'
+            : 'Label reconciliation is unconfirmed'
+        }
+      >
+        {condition?.message}
+      </Alert>
+    );
+  }
+  return (
+    <Alert isInline variant="info" title="Cluster labels reconciled">
+      {cluster.aiGridEnabled &&
+        (registration.provisioning === 'Compliant'
+          ? 'The hub reports provisioning complete.'
+          : registration.provisioning === 'NonCompliant'
+            ? 'The hub reports the provisioning policy is noncompliant.'
+            : registration.provisioning === 'Pending'
+              ? 'Provisioning is pending.'
+              : 'Provisioning status is unavailable.')}
+    </Alert>
+  );
+};
+
 /** A cluster at /clusters/:name: its AI grid membership, what the hub knows about it, and its health. */
 export const ClusterDetailsPage: React.FC = () => {
   const { name = '' } = useParams();
@@ -329,7 +370,7 @@ export const ClusterDetailsPage: React.FC = () => {
   // it, and neither can a reload started earlier.
   const [confirmed, setConfirmed] = useState<ClusterView>();
   const lastReload = useRef(0);
-  const cluster = confirmed ?? loadedCluster;
+  const cluster = loadedCluster ? (confirmed ?? loadedCluster) : undefined;
 
   /** Loads the cluster again; once the newest reload succeeds, it replaces the confirmed one. */
   const reload = () => {
@@ -349,14 +390,16 @@ export const ClusterDetailsPage: React.FC = () => {
       reload: writes.loadCluster,
       onConflict: (current) => {
         if (current) {
-          setChange((open) => (open?.cluster.name === current.name ? { ...open, cluster: current } : open));
+          setChange((open) =>
+            open && clusterId(open.cluster) === clusterId(current) ? { ...open, cluster: current } : open,
+          );
         }
         reload();
       },
     });
-    setConfirmed(updated);
+    if (updated) setConfirmed(updated);
     setChange(undefined);
-    followWrite(membershipTarget(updated.name, membership));
+    if (updated && !updated.registration) followWrite(membershipTarget(updated, membership));
     reload();
   };
 
@@ -369,13 +412,13 @@ export const ClusterDetailsPage: React.FC = () => {
     const updated = await editCluster(writes, edited, labels, {
       reload: writes.loadCluster,
       onConflict: (current) => {
-        if (current) setEditing((open) => (open?.name === current.name ? current : open));
+        if (current) setEditing((open) => (open && clusterId(open) === clusterId(current) ? current : open));
         reload();
       },
     });
-    setConfirmed(updated);
+    if (updated) setConfirmed(updated);
     setEditing(undefined);
-    followWrite(editTarget(edited, labels));
+    if (updated && !updated.registration) followWrite(editTarget(edited, labels));
     reload();
   };
 
@@ -411,6 +454,11 @@ export const ClusterDetailsPage: React.FC = () => {
     }
     return (
       <Grid hasGutter>
+        {cluster.registration && (
+          <GridItem>
+            <ClusterReconciliation cluster={cluster} />
+          </GridItem>
+        )}
         <GridItem md={6}>
           <Section title="AI grid" help={cluster.aiGridEnabled ? AI_GRID_SUMMARY : undefined}>
             {cluster.aiGridEnabled ? (
@@ -429,7 +477,13 @@ export const ClusterDetailsPage: React.FC = () => {
         </GridItem>
         <GridItem md={6}>
           <Section title="Cluster">
-            <DetailsList items={clusterItems(cluster)} aria-label="Cluster" />
+            <DetailsList
+              items={[
+                ...(cluster.registration?.hubId ? [{ term: 'Hub', value: cluster.registration.hubId }] : []),
+                ...clusterItems(cluster),
+              ]}
+              aria-label="Cluster"
+            />
           </Section>
         </GridItem>
         <GridItem md={6}>
@@ -448,7 +502,7 @@ export const ClusterDetailsPage: React.FC = () => {
           <Section title="GPUs" help="GPU details reported by the cluster's GPU nodes.">
             {cluster.gpus ? (
               <DetailsList items={gpuItems(cluster.gpus)} aria-label="GPUs" />
-            ) : !cluster.capacity ? (
+            ) : gpuCount(cluster) === undefined ? (
               <NotReported>GPUs are not reported for this cluster.</NotReported>
             ) : (
               <Content component="p" className="pf-v6-u-text-color-subtle" data-testid="cluster-gpus-not-reported">
@@ -473,14 +527,14 @@ export const ClusterDetailsPage: React.FC = () => {
   return (
     <>
       <PageStateSection
-        title={name}
+        title={cluster?.name ?? title}
         headerAction={actions}
         breadcrumb={
           <Breadcrumb>
             <BreadcrumbItem>
               <Link to={listPath}>{title}</Link>
             </BreadcrumbItem>
-            <BreadcrumbItem isActive>{name}</BreadcrumbItem>
+            <BreadcrumbItem isActive>{cluster?.name ?? name}</BreadcrumbItem>
           </Breadcrumb>
         }
         loaded={loaded}
@@ -491,7 +545,7 @@ export const ClusterDetailsPage: React.FC = () => {
         loadingLabel="Loading cluster"
         notFound={{
           what: 'Cluster',
-          name,
+          name: cluster?.name,
           listPath,
           listLabel: title,
         }}

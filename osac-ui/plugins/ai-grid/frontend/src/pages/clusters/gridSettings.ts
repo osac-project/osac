@@ -3,7 +3,7 @@
 // means and refuses what it won't store; the form only checks what it can show as field errors
 // before sending, and the backend's answer stays the one that counts.
 import type { ClusterRole } from '../../api/clusters';
-import { LABEL_LOCATION, LABEL_ROLE, type ClusterView } from './clusterView';
+import { LABEL_LOCATION, LABEL_ROLE, observedLabels, type ClusterView } from './clusterView';
 import { roleOf } from './roles';
 
 // A Kubernetes label value: what the hub accepts for `location`.
@@ -28,7 +28,7 @@ export type GridSettingsField = keyof GridSettings;
  * role label holding anything else reads as none), and its location label trimmed.
  */
 export const settingsOf = (c: ClusterView): GridSettings => ({
-  role: roleOf(c.labels)?.value ?? '',
+  role: roleOf(c.labels)?.value ?? roleOf(observedLabels(c))?.value ?? '',
   location: (c.labels[LABEL_LOCATION] ?? '').trim(),
 });
 

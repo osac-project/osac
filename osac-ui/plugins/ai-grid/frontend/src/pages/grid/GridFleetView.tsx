@@ -1,3 +1,4 @@
+import { clusterDisplayName, clusterId } from '../clusters/clusterView';
 // Layout adapted from the reference VisionModelFleetPage.
 // Ported from krisv/ai-grid-cloud-provider-poc src/app/pages/grid/GridFleetView.tsx at 62319b8.
 // The console makes each card one control (no links nested in it), drops the map's status chips
@@ -52,7 +53,7 @@ export type FleetCluster = Pick<
   ClusterView,
   'name' | 'status' | 'location' | 'site' | 'siteName' | 'region' | 'latitude' | 'longitude' | 'provisioningStatus'
 > &
-  Partial<Pick<ClusterView, 'locationSource' | 'locationProblem'>>;
+  Partial<Pick<ClusterView, 'locationSource' | 'locationProblem' | 'registration'>>;
 
 /** A cluster by its name, or a model by its id. */
 type Selection = { kind: 'cluster' | 'model'; name: string };
@@ -171,7 +172,7 @@ const ClusterCountsCard: React.FC<{ clusters: FleetCluster[]; notShown: FleetClu
                     <p>{NOT_SHOWN_REASON} The following clusters do not have a valid map position:</p>
                     <List>
                       {notShown.map((c) => (
-                        <ListItem key={c.name}>{c.name}</ListItem>
+                        <ListItem key={clusterId(c)}>{clusterDisplayName(c)}</ListItem>
                       ))}
                     </List>
                     <Title headingLevel="h3" size="md">
@@ -230,7 +231,8 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
   const [search, setSearch] = useState('');
   const [availability, setAvailability] = useState('all');
 
-  const selectedCluster = selection?.kind === 'cluster' ? clusters.find((c) => c.name === selection.name) : undefined;
+  const selectedCluster =
+    selection?.kind === 'cluster' ? clusters.find((c) => clusterId(c) === selection.name) : undefined;
   const relevantModels = modelData.filter(
     (m) => m.selectedClusters.length === 0 || clusters.some((c) => matches(m, c)),
   );
@@ -240,12 +242,12 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
   const visibleClusters = clusters.filter(
     (c) =>
       (availability === 'all' || c.status === availability) &&
-      `${c.name} ${c.site ?? ''} ${whereOf(c)} ${modelsAt(c).map(titleOf).join(' ')}`.toLowerCase().includes(query),
+      `${clusterDisplayName(c)} ${c.site ?? ''} ${whereOf(c)} ${modelsAt(c).map(titleOf).join(' ')}`
+        .toLowerCase()
+        .includes(query),
   );
   const visibleModels = relevantModels.filter((m) =>
-    `${m.id} ${titleOf(m)} ${m.modelName ?? ''} ${clustersOf(m)
-      .map((c) => c.name)
-      .join(' ')}`
+    `${m.id} ${titleOf(m)} ${m.modelName ?? ''} ${clustersOf(m).map(clusterDisplayName).join(' ')}`
       .toLowerCase()
       .includes(query),
   );
@@ -285,8 +287,13 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
         spaceItems={{ default: 'spaceItemsSm' }}
       >
         {targets.map((c) => (
-          <Button key={c.name} variant="link" isInline onClick={() => open({ kind: 'cluster', name: c.name })}>
-            {c.name}
+          <Button
+            key={clusterId(c)}
+            variant="link"
+            isInline
+            onClick={() => open({ kind: 'cluster', name: clusterId(c) })}
+          >
+            {clusterDisplayName(c)}
           </Button>
         ))}
       </Flex>
@@ -414,7 +421,7 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
           {modelLinks(cluster)}
         </DetailsSection>
       )}
-      <Link to={clusterDetailsPath(listPath, cluster.name)}>View cluster details</Link>
+      <Link to={clusterDetailsPath(listPath, clusterId(cluster))}>View cluster details</Link>
     </Stack>
   );
 
@@ -483,12 +490,12 @@ export const GridFleetView: React.FC<Props> = ({ clusters, models, modelsError, 
               const at = modelsAt(c);
               return (
                 <FleetCard
-                  key={c.name}
-                  id={c.name}
-                  title={c.name}
+                  key={clusterDisplayName(c)}
+                  id={clusterDisplayName(c)}
+                  title={clusterDisplayName(c)}
                   status={c.status}
-                  actionLabel={`View ${c.name} details`}
-                  onOpen={() => open({ kind: 'cluster', name: c.name })}
+                  actionLabel={`View ${clusterDisplayName(c)} details`}
+                  onOpen={() => open({ kind: 'cluster', name: clusterId(c) })}
                 >
                   {(whereOf(c) || c.location) && <span>{[whereOf(c), c.location].filter(Boolean).join(' · ')}</span>}
                   {!hasCoordinates(c) && <span>No map position</span>}

@@ -1,0 +1,173 @@
+import { create } from '@bufbuild/protobuf';
+import { timestampDate } from '@bufbuild/protobuf/wkt';
+import { Code, ConnectError, createClient, type Transport } from '@connectrpc/connect';
+import { ClusterGPUsSchema } from '../../gen/ai_grid/v1/managed_cluster_type_pb';
+import { ClusterType, type WorkloadCluster } from '../../gen-fulfillment/osac/private/v1/workload_cluster_type_pb';
+import { WorkloadClusters } from '../../gen-fulfillment/osac/private/v1/workload_clusters_service_pb';
+import { clusterStates, LABEL_ENABLED, LABEL_LOCATION, LABEL_ROLE, type ClusterView } from './clusterView';
+
+export const fulfillmentClustersKey = ['ai-grid', 'fulfillment', 'clusters'];
+
+const isSpoke = (object: WorkloadCluster) => object.spec?.clusterTypes.includes(ClusterType.MAAS_SPOKE);
+const labelsPath = 'spec.maas_spoke_config.managed_cluster.labels';
+const nonEmpty = (values: Record<string, string> | undefined) =>
+  values && Object.keys(values).length > 0 ? values : undefined;
+
+export const toSpokeView = (object: WorkloadCluster): ClusterView => {
+  const spec = object.spec?.maasSpokeConfig;
+  const managed = object.status?.maasSpokeStatus?.managedCluster;
+  const location = managed?.location;
+  const gpuCapacity = managed?.capacity['nvidia.com/gpu'];
+  const aiGridEnabled = managed?.aiGridMember ?? false;
+  const observed =
+    managed && (managed.state || aiGridEnabled || managed.role || managed.locationLabel) ? managed : undefined;
+  const condition = object.status?.conditions.find(({ type }) => type === 'LabelsReconciled');
+  // The private contract uses the same lifecycle values as the provider contract.
+  const lifecycle = clusterStates[managed?.state ?? 0] ?? { status: 'Unknown' };
+  return {
+    ...lifecycle,
+    name: spec?.managedCluster?.name || object.metadata?.name || object.id,
+    registration: {
+      id: object.id,
+      hubId: spec?.maasHub?.id || undefined,
+      observedLabels: observed && {
+        [LABEL_ENABLED]: String(aiGridEnabled),
+        [LABEL_ROLE]: observed.role,
+        [LABEL_LOCATION]: observed.locationLabel,
+      },
+      reconciliation: condition && { status: condition.status, reason: condition.reason, message: condition.message },
+      provisioning: managed?.provisioning,
+      monitoringClaims: {
+        'platform.open-cluster-management.io': managed?.platform ?? '',
+        'version.openshift.io': managed?.openshiftVersionClaim ?? '',
+        'apiserverurl.openshift.io': managed?.monitoringApiServerUrl ?? '',
+      },
+    },
+    statusMessage: managed?.stateMessage || undefined,
+    aiGridEnabled,
+    provisioningStatus:
+      !observed || (aiGridEnabled && !observed.provisioning)
+        ? 'Unknown'
+        : !aiGridEnabled
+          ? 'Not provisioned'
+          : observed.provisioning === 'Compliant'
+            ? 'Provisioned'
+            : 'Provisioning',
+    location: managed?.locationLabel || undefined,
+    site: managed?.site || undefined,
+    siteName: location?.siteName || undefined,
+    region: location?.region || undefined,
+    ...(location?.latitude !== undefined && location.longitude !== undefined
+      ? { latitude: location.latitude, longitude: location.longitude }
+      : {}),
+    locationSource:
+      location?.source === 'ANNOTATIONS'
+        ? 'annotations'
+        : location?.source === 'CLOUD_REGION'
+          ? 'cloud region'
+          : 'none',
+    locationProblem: location?.problem || undefined,
+    openshiftVersion: managed?.openshiftVersion || undefined,
+    consoleUrl: managed?.consoleUrl || undefined,
+    kubernetesVersion: managed?.kubernetesVersion || undefined,
+    platform: managed?.platform || undefined,
+    product: managed?.product || undefined,
+    capacity: nonEmpty(managed?.capacity),
+    allocatable: nonEmpty(managed?.allocatable),
+    gpuCapacity: gpuCapacity && /^\d+$/.test(gpuCapacity) ? Number(gpuCapacity) : undefined,
+    gpus:
+      managed?.gpus &&
+      create(ClusterGPUsSchema, {
+        total: managed.gpus.total,
+        nodeCount: managed.gpus.nodeCount,
+        configurations: managed.gpus.configurations.map(({ product, memoryMib, gpusPerNode, nodeCount, sharing }) => ({
+          product,
+          memoryMib,
+          gpusPerNode,
+          nodeCount,
+          sharing: sharing && {
+            strategy: sharing.strategy,
+            replicas: sharing.replicas,
+            migStrategy: sharing.migStrategy,
+          },
+        })),
+        nodes: managed.gpus.nodes.map((node) => ({
+          name: node.name,
+          vendor: node.vendor,
+          product: node.product,
+          count: node.count,
+          memoryMib: node.memoryMib,
+          family: node.family,
+          computeCapability: node.computeCapability,
+          driverVersion: node.driverVersion,
+          cudaRuntimeVersion: node.cudaRuntimeVersion,
+          instanceType: node.instanceType,
+          ready: node.ready,
+          sharing: node.sharing && {
+            strategy: node.sharing.strategy,
+            replicas: node.sharing.replicas,
+            migStrategy: node.sharing.migStrategy,
+          },
+        })),
+      }),
+    creationTimestamp: managed?.creationTimestamp && timestampDate(managed.creationTimestamp).toISOString(),
+    labels: spec?.managedCluster?.labels ?? {},
+    version: object.metadata?.version ?? 0,
+  };
+};
+
+export const listSpokes = async (transport: Transport, signal?: AbortSignal): Promise<ClusterView[]> => {
+  const client = createClient(WorkloadClusters, transport);
+  const spokes = new Map<string, ClusterView>();
+  const limit = 100;
+  for (let offset = 0; ;) {
+    const { items, total } = await client.list(
+      { offset, limit, filter: `${ClusterType.MAAS_SPOKE} in this.spec.cluster_types` },
+      { signal },
+    );
+    for (const item of items) if (isSpoke(item)) spokes.set(item.id, toSpokeView(item));
+    offset += items.length;
+    if (!items.length || (total > 0 ? offset >= total : items.length < limit)) return [...spokes.values()];
+  }
+};
+
+export const getSpoke = async (transport: Transport, id: string, signal?: AbortSignal) => {
+  const { object } = await createClient(WorkloadClusters, transport).get({ id }, { signal });
+  if (object?.id !== id) throw new ConnectError(`Invalid response for cluster registration ${id}.`, Code.DataLoss);
+  if (!isSpoke(object)) throw new ConnectError('MaaS spoke registration not found.', Code.NotFound);
+  return toSpokeView(object);
+};
+
+export const updateSpokeLabels = async (transport: Transport, cluster: ClusterView, labels: Record<string, string>) => {
+  const id = cluster.registration?.id;
+  if (!id || cluster.version <= 0) {
+    throw new ConnectError('Reload the cluster to get its current registration and version.', Code.FailedPrecondition);
+  }
+  if (labels[LABEL_ENABLED] !== 'true' && (cluster.aiGridEnabled || cluster.labels[LABEL_ENABLED] === 'true')) {
+    throw new ConnectError(
+      'Removing a cluster from the AI grid through Fulfillment is unavailable.',
+      Code.FailedPrecondition,
+    );
+  }
+  const desiredRole = cluster.labels[LABEL_ROLE];
+  const activeRole = cluster.registration?.observedLabels?.[LABEL_ROLE] || desiredRole;
+  if (
+    activeRole &&
+    (cluster.aiGridEnabled || cluster.labels[LABEL_ENABLED] === 'true') &&
+    labels[LABEL_ROLE] !== desiredRole
+  ) {
+    throw new ConnectError(
+      'Changing the role of an AI grid cluster through Fulfillment is unavailable.',
+      Code.FailedPrecondition,
+    );
+  }
+  const { object } = await createClient(WorkloadClusters, transport).update({
+    object: { id, metadata: { version: cluster.version }, spec: { maasSpokeConfig: { managedCluster: { labels } } } },
+    updateMask: { paths: [labelsPath] },
+    lock: true,
+  });
+  if (object?.id !== id || !isSpoke(object)) {
+    throw new ConnectError(`Unable to confirm the update for cluster registration ${id}.`, Code.Unavailable);
+  }
+  return toSpokeView(object);
+};

@@ -77,7 +77,7 @@ import { deploymentNameFromUri } from './modelUtils';
 import { useClusterList } from '../clusters/useClusters';
 import type { ModelHardware } from '../../api/types';
 import { roleOf } from '../clusters/roles';
-import type { ClusterView } from '../clusters/clusterView';
+import { observedLabels, type ClusterView } from '../clusters/clusterView';
 import { listOf } from '../../notifications/writeText';
 
 type Props = {
@@ -141,7 +141,7 @@ const notAvailable = (err: unknown, what: string) =>
  * that Clusters/List shows meeting all three, which the two reads disagree on only for a moment.
  */
 const notListedReasons = (c: ClusterView) => {
-  const role = roleOf(c.labels);
+  const role = roleOf(observedLabels(c));
   return [
     c.status !== 'Ready' && 'not Ready',
     c.provisioningStatus !== 'Provisioned' && 'not Provisioned',

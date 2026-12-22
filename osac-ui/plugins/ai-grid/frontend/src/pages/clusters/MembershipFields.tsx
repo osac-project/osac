@@ -26,7 +26,7 @@ import { TypeaheadSelect } from '../../components/TypeaheadSelect';
 import { EMPTY_VALUE } from '../../utilities/format';
 import { clusterDetailsPath, useClusterPages } from './clusterPages';
 import { ClusterRolesList } from './ClusterRolesHelp';
-import { mapPositionOf, type ClusterView } from './clusterView';
+import { clusterId, mapPositionOf, type ClusterView } from './clusterView';
 import { MapPositionHowSet } from './PositionHelp';
 import { clusterRoles } from './roles';
 import { isFromCloudRegion } from './site';
@@ -34,7 +34,7 @@ import { isFromCloudRegion } from './site';
 /** What the location-label help shows of where the cluster already is. */
 type LocationCluster = Pick<
   ClusterView,
-  'name' | 'latitude' | 'longitude' | 'locationSource' | 'locationProblem' | 'siteName' | 'region'
+  'name' | 'latitude' | 'longitude' | 'locationSource' | 'locationProblem' | 'siteName' | 'region' | 'registration'
 >;
 
 type TextFieldProps = {
@@ -206,7 +206,7 @@ export const LocationLabelField: React.FC<TextFieldProps> = ({
             {cluster.locationProblem && (
               <HelperTextItem variant="warning">
                 Invalid map coordinates.{' '}
-                <Link to={clusterDetailsPath(listPath, cluster.name)}>View cluster details</Link>.
+                <Link to={clusterDetailsPath(listPath, clusterId(cluster))}>View cluster details</Link>.
               </HelperTextItem>
             )}
           </HelperText>

@@ -9,7 +9,10 @@ import { EMPTY_VALUE } from '../../utilities/format';
  */
 export type ClusterPlaces = Pick<ClusterView, 'name' | 'siteName' | 'region'>[];
 
-const find = (clusters: ClusterPlaces, cluster: string) => clusters.find((c) => c.name === cluster);
+const find = (clusters: ClusterPlaces, cluster: string) => {
+  const matches = clusters.filter((c) => c.name === cluster);
+  return matches.length === 1 ? matches[0] : undefined;
+};
 
 /** A cluster's site name, or a dash when it has none: never its region. */
 export const siteOf = (clusters: ClusterPlaces, cluster: string) => find(clusters, cluster)?.siteName ?? EMPTY_VALUE;

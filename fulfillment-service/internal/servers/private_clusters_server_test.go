@@ -2142,8 +2142,19 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
-			_, err = publicServer.Delete(ctx, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-eip-cleanup-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			_, err = publicServer.Delete(actorContext, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
 			Expect(err).NotTo(HaveOccurred())
+			attachmentActors := queryChangeActors(ctx, "external_ip_attachments", "UPDATE", attachment.GetObject().GetId())
+			Expect(attachmentActors).ToNot(BeEmpty())
+			for _, actor := range attachmentActors {
+				Expect(actor).To(MatchJSON(
+					`{"service_account":{"name":"cluster-eip-cleanup-actor","tenant":"test-tenant"}}`,
+				))
+			}
 
 			storedAttachment, err := server.externalIPAttachmentDao.Get().SetId(attachment.GetObject().GetId()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())

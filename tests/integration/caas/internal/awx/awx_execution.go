@@ -54,24 +54,34 @@ type Installation struct {
 
 // Open connects to AWX and verifies the installed project, execution image and required groups.
 func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
+	baseURL, err := apiBaseURL()
+	if err != nil {
+		return nil, err
+	}
+
 	secret, err := e.Kube.CoreV1().Secrets(e.Namespace).Get(ctx, "awx-token", metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	api := aap.NewClient(apiBaseURL(), string(secret.Data["token"]), false)
+	api := aap.NewClient(baseURL, string(secret.Data["token"]), false)
 
 	return checkConfiguration(ctx, e, api)
 }
 
 // apiBaseURL uses the isolated host port when one is configured for this Kind cluster.
-func apiBaseURL() string {
+func apiBaseURL() (string, error) {
 	port := os.Getenv("IT_AWX_PORT")
 	if port == "" {
 		port = "8080"
 	}
 
-	return "http://" + net.JoinHostPort("awx.awx.localhost", port) + "/api"
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return "", fmt.Errorf("IT_AWX_PORT must be a valid TCP port")
+	}
+
+	return "http://" + net.JoinHostPort("awx.awx.localhost", strconv.Itoa(portNumber)) + "/api", nil
 }
 
 // checkConfiguration verifies deployment inputs independently of observed jobs.

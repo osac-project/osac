@@ -16,17 +16,26 @@ import (
 const createPlaybook = "osac-aap/playbook_osac_create_bare_metal_instance.yml"
 
 var _ = Describe("AWX API address", func() {
-	It("uses the default host port when no override is set", func() {
-		GinkgoT().Setenv("IT_AWX_PORT", "")
+	DescribeTable("validates the selected host port",
+		func(configuredPort, expectedURL, expectedError string) {
+			GinkgoT().Setenv("IT_AWX_PORT", configuredPort)
 
-		Expect(apiBaseURL()).To(Equal("http://awx.awx.localhost:8080/api"))
-	})
+			actualURL, err := apiBaseURL()
+			if expectedError != "" {
+				Expect(err).To(MatchError(expectedError))
+				Expect(actualURL).To(BeEmpty())
+				return
+			}
 
-	It("uses the isolated host port when configured", func() {
-		GinkgoT().Setenv("IT_AWX_PORT", "8081")
-
-		Expect(apiBaseURL()).To(Equal("http://awx.awx.localhost:8081/api"))
-	})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actualURL).To(Equal(expectedURL))
+		},
+		Entry("uses the default host port", "", "http://awx.awx.localhost:8080/api", ""),
+		Entry("uses the isolated host port", "8081", "http://awx.awx.localhost:8081/api", ""),
+		Entry("rejects a nonnumeric port", "invalid", "", "IT_AWX_PORT must be a valid TCP port"),
+		Entry("rejects port zero", "0", "", "IT_AWX_PORT must be a valid TCP port"),
+		Entry("rejects an out-of-range port", "65536", "", "IT_AWX_PORT must be a valid TCP port"),
+	)
 })
 
 var _ = Describe("Observed AWX execution evidence", func() {

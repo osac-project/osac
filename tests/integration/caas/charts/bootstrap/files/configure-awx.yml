@@ -241,12 +241,8 @@
         controller_templates: >-
           {{ controller_templates | community.general.lists_mergeby(kind_cluster_templates, 'name', recursive=true) }}
       vars:
-        # External DNS and guest ingress require a real guest cluster.
+        # External DNS and guest API health checks require a real guest cluster.
         external_access_override:
-          name: osac.workflows.workflow_helpers
-          tasks_from: noop.yml
-        # The Kind simulator does not provide a guest API for health checks.
-        guest_readiness_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
         kind_cluster_templates:
@@ -257,8 +253,8 @@
                 tasks_from: kind_publishing
               cluster_hooks_nodeport_address: "{{ lookup('env', 'CAAS_NODEPORT_ADDRESS') }}"
               install_step_external_access_override: "{{ external_access_override }}"
-              install_step_wait_for_nodes_override: "{{ guest_readiness_override }}"
-              install_step_wait_for_cluster_operators_override: "{{ guest_readiness_override }}"
+              install_step_wait_for_nodes_override: "{{ external_access_override }}"
+              install_step_wait_for_cluster_operators_override: "{{ external_access_override }}"
           - name: "{{ aap_prefix }}-delete-hosted-cluster"
             extra_vars:
               delete_step_external_access_override: "{{ external_access_override }}"

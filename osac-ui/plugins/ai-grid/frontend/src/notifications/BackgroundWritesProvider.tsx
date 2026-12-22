@@ -838,7 +838,18 @@ export const BackgroundWritesProvider: React.FC<Props> = ({
       }
       if (target.op === 'delete') return;
       const stage = target.op === 'create' || isCluster ? 'ready' : 'changes';
-      startWatchFn({ ...target, key: newKey(), stage, since: now() });
+      const provisioning =
+        isCluster && target.origin === 'fulfillment' && target.op === 'update' && !target.role ? ready : undefined;
+      startWatchFn({
+        ...target,
+        ...(provisioning?.role && {
+          role: provisioning.role,
+          expected: { ...provisioning.expected, ...target.expected },
+        }),
+        key: newKey(),
+        stage,
+        since: provisioning?.role ? provisioning.since : now(),
+      });
     }
     /**
      * Every page showing objects of this kind refetches them: the lists and each one's Get (for

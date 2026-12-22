@@ -2875,7 +2875,10 @@ describe('each cluster of a placed model (status.clusters, proposal P13)', () =>
     const table = screen.getByRole('grid', { name: 'Clusters of Mistral 7B Instruct' });
     expect(within(table).getByText(first.name)).toBeVisible();
     expect(within(table).queryByRole('link', { name: first.name })).not.toBeInTheDocument();
-    expect(within(table).getByRole('link', { name: second.name })).toHaveAttribute('href', '/clusters/id-c');
+    expect(within(table).getByRole('link', { name: second.name })).toHaveAttribute(
+      'href',
+      '/clusters/id-c?clusterSource=fulfillment',
+    );
   });
 
   it('lists the same clusters on the model page', async () => {

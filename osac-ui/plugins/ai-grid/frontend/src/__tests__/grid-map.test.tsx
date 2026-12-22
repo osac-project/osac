@@ -226,7 +226,10 @@ it('links uniquely placed models and keeps shared placement names without linkin
   await user.click(pin);
   expect(pin).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('heading', { name: 'shared (hub-a)' })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute('href', '/clusters/id-a');
+  expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute(
+    'href',
+    '/clusters/id-a?clusterSource=fulfillment',
+  );
   expect(screen.getByText('No models on this cluster.')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Clusters' }));
   await user.click(screen.getByRole('button', { name: 'Map pin unique (hub-c)' }));

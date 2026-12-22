@@ -1079,7 +1079,7 @@ it('lists registered spokes by Fulfillment ID and opens the matching details', a
 
   expect(await screen.findByText(/Use the provider cluster source for first enrollment/)).toBeVisible();
   const link = await screen.findByRole('link', { name: 'registered-cluster' });
-  expect(link).toHaveAttribute('href', '/extensions/ai-grid/clusters/spoke-123');
+  expect(link).toHaveAttribute('href', '/extensions/ai-grid/clusters/spoke-123?clusterSource=fulfillment');
   await userEvent.click(link);
   expect(await screen.findByRole('heading', { name: 'registered-cluster' })).toBeVisible();
   expect(requests).not.toContain(clustersList);
@@ -1123,6 +1123,43 @@ const spokeFixture = (id: string, name: string, hub: string, location = 'desired
   },
 });
 
+it('keeps copied registration links scoped to Fulfillment after deletion and rollback', async () => {
+  const url = `${gridClustersUrl}/deleted-id?clusterSource=fulfillment`;
+  apiRouting = '{"clusters":"fulfillment"}';
+  const fulfillmentRequests = setup(url, true, (path) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ code: 'not_found' }, { status: 404 });
+    return unexpectedRequest(path);
+  });
+  expect(await screen.findByText('Cluster not found')).toBeVisible();
+  expect(fulfillmentRequests).toEqual([`${workloadRpc}/Get`]);
+
+  cleanup();
+  apiRouting = '{"clusters":"provider"}';
+  const providerRequests = setup(url, true, unexpectedRequest);
+  expect(await screen.findByText('Fulfillment cluster source is inactive')).toBeVisible();
+  expect(providerRequests).toEqual([]);
+});
+
+it('shows an unreachable hub instead of the last ready health and preserves observed location', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  spoke.status.conditions.push({
+    type: 'Unreachable',
+    status: 'True',
+    reason: 'MaaSHubUnreachable',
+    message: 'The MaaS hub is unreachable.',
+    lastTransitionTime: '2026-12-18T19:00:00Z',
+  });
+  setup(`${gridClustersUrl}/id-a?clusterSource=fulfillment`, true, (path) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    return unexpectedRequest(path);
+  });
+
+  expect(await screen.findByText('Unknown', { exact: true })).toBeVisible();
+  expect(screen.getByText('observed-west')).toBeVisible();
+  expect(screen.queryByText('Ready', { exact: true })).not.toBeInTheDocument();
+});
+
 it('disambiguates registrations with the same ACM name and keeps unambiguous legacy links', async () => {
   apiRouting = '{"clusters":"fulfillment"}';
   const items = [spokeFixture('id-a', 'shared', 'hub-a'), spokeFixture('id-b', 'shared', 'hub-b')];
@@ -1133,8 +1170,8 @@ it('disambiguates registrations with the same ACM name and keeps unambiguous leg
 
   const links = await screen.findAllByRole('link', { name: 'shared' });
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
-    `${gridClustersUrl}/id-a`,
-    `${gridClustersUrl}/id-b`,
+    `${gridClustersUrl}/id-a?clusterSource=fulfillment`,
+    `${gridClustersUrl}/id-b?clusterSource=fulfillment`,
   ]);
   expect(screen.getByText('Hub: hub-a')).toBeVisible();
   expect(screen.getByText('Hub: hub-b')).toBeVisible();
@@ -1199,7 +1236,9 @@ it.each([
 
   const openLegacyLink = screen.getByRole('button', { name: 'Open legacy link' });
   const action = await screen.findByRole('button', { name: 'Actions for shared' });
-  expect(screen.getByLabelText('Current path')).toHaveTextContent(`${gridClustersUrl}/id-a?tab=overview#details`);
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(
+    `${gridClustersUrl}/id-a?tab=overview&clusterSource=fulfillment#details`,
+  );
   await userEvent.click(action);
   await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
   expect(await screen.findByRole('dialog', { name: 'Edit AI grid cluster' })).toBeVisible();
@@ -1238,6 +1277,25 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
   const user = userEvent.setup();
   const spoke = spokeFixture('id-a', 'registered', 'hub-a');
   const labels = spoke.spec.maasSpokeConfig.managedCluster.labels;
+  spoke.status.maasSpokeStatus.managedCluster.provisioning = 'Pending';
+  const since = Date.now();
+  window.sessionStorage.setItem(
+    watchesKey('tester'),
+    JSON.stringify([
+      {
+        key: 'pending-spoke',
+        id: 'id-a',
+        name: 'registered',
+        subject: 'cluster',
+        op: 'update',
+        origin: 'fulfillment',
+        stage: 'ready',
+        since,
+        role: 'inference',
+        expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: labels.location },
+      },
+    ]),
+  );
   let writes = 0;
   const reply = async (path: string, init?: RequestInit) => {
     if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
@@ -1293,6 +1351,13 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
   expect(screen.getByText('Waiting for the hub to confirm the requested cluster settings')).toBeVisible();
   expect(screen.getByText('observed-west')).toBeVisible();
   expect(writes).toBe(2);
+  expect(JSON.parse(window.sessionStorage.getItem(watchesKey('tester')) ?? '[]')).toEqual([
+    expect.objectContaining({
+      since,
+      role: 'inference',
+      expected: { 'ai-grid/enabled': 'true', 'ai-grid/role': 'inference', location: 'new-location' },
+    }),
+  ]);
 
   cleanup();
   spoke.status.conditions = [

@@ -21,9 +21,19 @@ export const toSpokeView = (object: WorkloadCluster): ClusterView => {
   const aiGridEnabled = managed?.aiGridMember ?? false;
   const observed =
     managed && (managed.state || aiGridEnabled || managed.role || managed.locationLabel) ? managed : undefined;
-  const condition = object.status?.conditions.find(({ type }) => type === 'LabelsReconciled');
+  const conditions = object.status?.conditions;
+  const condition = conditions?.find(({ type }) => type === 'LabelsReconciled');
+  const unreachable = conditions?.find(({ type, status }) => type === 'Unreachable' && status === 'True');
+  const available = conditions?.find(({ type }) => type === 'Available');
   // The private contract uses the same lifecycle values as the provider contract.
-  const lifecycle = clusterStates[managed?.state ?? 0] ?? { status: 'Unknown' };
+  const lastHealth = clusterStates[managed?.state ?? 0] ?? { status: 'Unknown' };
+  const lostAvailability = lastHealth.status === 'Ready' && available?.status !== 'True' ? available : undefined;
+  const lifecycle =
+    unreachable || lostAvailability?.status === 'Unknown'
+      ? { status: 'Unknown' as const }
+      : lostAvailability?.status === 'False'
+        ? { status: 'Unavailable' as const }
+        : lastHealth;
   return {
     ...lifecycle,
     name: spec?.managedCluster?.name || object.metadata?.name || object.id,
@@ -43,7 +53,7 @@ export const toSpokeView = (object: WorkloadCluster): ClusterView => {
         'apiserverurl.openshift.io': managed?.monitoringApiServerUrl ?? '',
       },
     },
-    statusMessage: managed?.stateMessage || undefined,
+    statusMessage: unreachable?.message || lostAvailability?.message || managed?.stateMessage || undefined,
     aiGridEnabled,
     provisioningStatus:
       !observed || (aiGridEnabled && !observed.provisioning)

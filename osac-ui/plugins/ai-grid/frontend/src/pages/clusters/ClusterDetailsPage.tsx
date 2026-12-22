@@ -26,7 +26,7 @@ import { PageStateSection } from '../../components/states/PageStateSection';
 import { RelativeTime } from '../../components/RelativeTime';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
 import { StatusLabel } from '../../components/StatusLabel';
-import { clusterDetailsPath, useClusterPages } from './clusterPages';
+import { clusterDetailsPath, fulfillmentClusterSearch, useClusterPages } from './clusterPages';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
 import { EMPTY_VALUE } from '../../utilities/format';
@@ -498,8 +498,11 @@ export const ClusterDetailsPage: React.FC = () => {
     return (
       <Navigate
         replace
-        to={{ pathname: clusterDetailsPath(listPath, loadedCluster.registration.id), search, hash }}
-        state={{ ...routeState, registrationId: loadedCluster.registration.id }}
+        to={{
+          pathname: clusterDetailsPath(listPath, loadedCluster.registration.id),
+          search: fulfillmentClusterSearch(search),
+          hash,
+        }}
       />
     );
   }

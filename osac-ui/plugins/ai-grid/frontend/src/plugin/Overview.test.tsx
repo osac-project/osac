@@ -203,7 +203,7 @@ it('uses observed Fulfillment cluster inventory on Overview and links by registr
   await userEvent.click(await screen.findByRole('button', { name: 'Map pin site-a' }));
   expect(screen.getByRole('link', { name: 'View cluster details' })).toHaveAttribute(
     'href',
-    '/extensions/ai-grid/clusters/registration-1',
+    '/extensions/ai-grid/clusters/registration-1?clusterSource=fulfillment',
   );
   expect(screen.getAllByText('Observed site')[0]).toBeVisible();
   expect(screen.queryByText('desired-site')).not.toBeInTheDocument();

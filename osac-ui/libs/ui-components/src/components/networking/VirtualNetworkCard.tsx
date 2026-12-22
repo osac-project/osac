@@ -6,19 +6,30 @@ import {
   DescriptionListGroup,
   DescriptionListTerm,
   Divider,
+  Flex,
+  FlexItem,
 } from '@patternfly/react-core';
 import RhUiZoneIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-zone-icon';
 
 import type { VirtualNetwork } from '@osac/types';
-import type { NatGatewayWithAddress } from '@osac/ui-components/api/v1/networking';
+import {
+  type NatGatewayWithAddress,
+  isDefaultNetworkingResource,
+} from '@osac/ui-components/api/v1/networking';
+import { securityGroupsListPath } from '@osac/ui-components/components/networking/security-group-list-utils';
+import { subnetsListPath } from '@osac/ui-components/components/networking/subnet-list-utils';
+import SystemManagedBadge from '@osac/ui-components/components/networking/SystemManagedBadge';
+import { virtualNetworkDeleteGuard } from '@osac/ui-components/components/networking/virtual-network-delete-reason';
 import VirtualNetworkActionsMenu from '@osac/ui-components/components/networking/VirtualNetworkActionsMenu';
+import VirtualNetworkCountLink from '@osac/ui-components/components/networking/VirtualNetworkCountLink';
 import VirtualNetworkLoadedField from '@osac/ui-components/components/networking/VirtualNetworkLoadedField';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCardFooterRow';
+import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 
 import { CidrDisplay } from './CidrDisplay';
+import NatGatewayField from './NatGatewayField';
 import { getVirtualNetworkName } from './virtual-network-list-utils';
-import VirtualNetworkNatGatewayCell from './VirtualNetworkNatGatewayCell';
 import { VirtualNetworkStatusLabel } from './VirtualNetworkStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
 import ResourceNameField from '../Resource/ResourceNameField';
@@ -49,51 +60,82 @@ const VirtualNetworkCard = ({
   natGatewaysError,
 }: VirtualNetworkCardProps) => {
   const { t } = useTranslation();
+  const name = getVirtualNetworkName(virtualNetwork);
+  const project = virtualNetwork.metadata?.project;
+  const deleteGuard = virtualNetworkDeleteGuard(t, virtualNetwork, {
+    subnetCount,
+    securityGroupCount,
+    hasNatGateway: Boolean(natGatewayWithAddress),
+  });
 
   return (
     <ListPageCard
       title={
-        <ResourceNameField
-          resource={virtualNetwork}
-          title={getVirtualNetworkName(virtualNetwork)}
-          detailsUrl={`/networking/virtual-networks/${virtualNetwork.id}`}
-        />
+        <Flex alignItems={{ default: 'alignItemsCenter' }} spaceItems={{ default: 'spaceItemsSm' }}>
+          <FlexItem>
+            <ResourceNameField
+              resource={virtualNetwork}
+              title={name}
+              detailsUrl={`/networking/virtual-networks/${virtualNetwork.id}`}
+            />
+          </FlexItem>
+          {isDefaultNetworkingResource(virtualNetwork) ? (
+            <FlexItem>
+              <SystemManagedBadge />
+            </FlexItem>
+          ) : null}
+        </Flex>
       }
       icon={<RhUiZoneIcon />}
       statusLabel={<VirtualNetworkStatusLabel state={virtualNetwork.status?.state} />}
-      actionMenu={<VirtualNetworkActionsMenu virtualNetwork={virtualNetwork} />}
+      actionMenu={
+        <VirtualNetworkActionsMenu virtualNetwork={virtualNetwork} deleteGuard={deleteGuard} />
+      }
     >
       <CardBody>
         <DescriptionList isCompact isHorizontal>
           <DescriptionListGroup>
-            <DescriptionListTerm>{t('IPv4')}</DescriptionListTerm>
+            <DescriptionListTerm>{t('IPv4 CIDR')}</DescriptionListTerm>
             <DescriptionListDescription>
               <CidrDisplay ipv4Cidr={virtualNetwork.spec?.ipv4Cidr} />
             </DescriptionListDescription>
           </DescriptionListGroup>
-          <Divider />
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('NAT gateway')}</DescriptionListTerm>
+            <DescriptionListDescription>
+              <VirtualNetworkLoadedField
+                unavailableAriaLabel={t('Failed to load NAT gateways')}
+                isLoading={natGatewaysLoading}
+                error={natGatewaysError}
+              >
+                <NatGatewayField natGatewayWithAddress={natGatewayWithAddress} />
+              </VirtualNetworkLoadedField>
+            </DescriptionListDescription>
+          </DescriptionListGroup>
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Subnets')}</DescriptionListTerm>
             <DescriptionListDescription>
-              <VirtualNetworkLoadedField
+              <VirtualNetworkCountLink
+                to={subnetsListPath(virtualNetwork.id)}
+                count={subnetCount}
+                ariaLabel={t('View subnets for {{name}}', { name })}
                 unavailableAriaLabel={t('Failed to load subnets')}
                 isLoading={subnetsLoading}
                 error={subnetsError}
-              >
-                {subnetCount}
-              </VirtualNetworkLoadedField>
+              />
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Security groups')}</DescriptionListTerm>
             <DescriptionListDescription>
-              <VirtualNetworkLoadedField
+              <VirtualNetworkCountLink
+                to={securityGroupsListPath(virtualNetwork.id)}
+                count={securityGroupCount}
+                ariaLabel={t('View security groups for {{name}}', { name })}
                 unavailableAriaLabel={t('Failed to load security groups')}
                 isLoading={securityGroupsLoading}
                 error={securityGroupsError}
-              >
-                {securityGroupCount}
-              </VirtualNetworkLoadedField>
+              />
             </DescriptionListDescription>
           </DescriptionListGroup>
         </DescriptionList>
@@ -101,16 +143,12 @@ const VirtualNetworkCard = ({
       <Divider />
       <CardFooter>
         <OsacCardFooterRow
-          term={t('NAT gateway')}
-          description={
-            <VirtualNetworkLoadedField
-              unavailableAriaLabel={t('Failed to load NAT gateways')}
-              isLoading={natGatewaysLoading}
-              error={natGatewaysError}
-            >
-              <VirtualNetworkNatGatewayCell natGatewayWithAddress={natGatewayWithAddress} />
-            </VirtualNetworkLoadedField>
-          }
+          term={t('Project')}
+          description={project === '' ? t('Root') : (project ?? '—')}
+        />
+        <OsacCardFooterRow
+          term={t('Created')}
+          description={<Timestamp value={virtualNetwork.metadata?.creationTimestamp} />}
         />
       </CardFooter>
     </ListPageCard>

@@ -55,7 +55,7 @@ describe('SubnetActionsMenu', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Actions for default' }));
-    const deleteItem = screen.getByRole('menuitem', { name: 'Delete subnet' });
+    const deleteItem = screen.getByRole('menuitem', { name: /^Delete subnet/ });
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
     expect(deleteItem).not.toBeDisabled();
 
@@ -71,7 +71,7 @@ describe('SubnetActionsMenu', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Actions for auto-subnet' }));
-    const deleteItem = screen.getByRole('menuitem', { name: 'Delete subnet' });
+    const deleteItem = screen.getByRole('menuitem', { name: /^Delete subnet/ });
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
 
     await user.click(deleteItem);

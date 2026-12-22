@@ -325,7 +325,8 @@ Notes on individual components:
   `default-ca` `ClusterIssuer`. Select an existing, ready `Issuer` or
   `ClusterIssuer` for your deployment.
 - **Keycloak** provides OIDC for the API and web console. Prepare the `osac`
-  realm, clients, roles, and credential Secrets before installing OSAC.
+  realm, clients, and credential Secrets before installing OSAC. See the
+  [Keycloak configuration guide](../keycloak-configuration.md).
 - **Red Hat Ansible Automation Platform Operator** installs the Operator only.
   The `osac` chart creates the AAP instance. You supply the subscription
   manifest. See [Section 2.4](#24-credentials-and-external-services).
@@ -2840,9 +2841,8 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     service account in the release namespace and includes it in the default
     `auth.emergencyServiceAccounts`. This account grants full platform
     administrator permissions; use it for initial installation verification
-    or emergency recovery. For routine access, configure identity
-    authentication as described in the
-    [Tenant Identity and Access Guide](../tenant-identity-and-access-guide.md).
+    or emergency recovery. For routine provider access, follow the
+    [Cloud Provider Admin guide](../admin/cloud-provider-admin-identity-configuration.md).
     If `admin` is missing, check that the Fulfillment Service chart installed
     successfully and that `auth.emergencyServiceAccounts` includes `admin`.
 

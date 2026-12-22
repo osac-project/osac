@@ -346,49 +346,9 @@ oc get endpoints -n fulfillment-system
 
 ### 3. RBAC Configuration Deep Dive
 
-**Understanding Authorization Rules:**
-```bash
-# View current authorization ConfigMap
-oc get configmap fulfillment-service-config-xxx -n fulfillment-system -o yaml
-
-# Check the rules content
-oc get configmap fulfillment-service-config-xxx -n fulfillment-system -o jsonpath='{.data.rules\.yaml}'
-```
-
-**Example Authorization Rules:**
-```yaml
-# Allow reflection and health checks to everyone
-- name: Allow reflection and health to everyone
-  action: allow
-  condition: method.startsWith('/grpc.reflection.') || method.startsWith('/grpc.health.')
-
-# Allow specific methods to client service account
-- name: Allow specific methods to client
-  action: allow
-  condition: |
-    subject.name == 'system:serviceaccount:fulfillment-system:client' &&
-    method in [
-      '/fulfillment.v1.ClusterTemplates/Get',
-      '/fulfillment.v1.ClusterTemplates/List',
-      '/fulfillment.v1.Clusters/Create',
-      '/fulfillment.v1.Clusters/Delete',
-      '/fulfillment.v1.Clusters/Get',
-      '/fulfillment.v1.Clusters/List',
-      '/fulfillment.v1.Clusters/Update',
-      '/fulfillment.v1.HostTypes/Get',
-      '/fulfillment.v1.HostTypes/List'
-    ]
-
-# Allow everything to admin service accounts
-- name: Allow everything to admin and controller
-  action: allow
-  condition: |
-    subject.name in [
-      'system:serviceaccount:fulfillment-system:admin',
-      'system:serviceaccount:fulfillment-system:fulfillment-admin',
-      'system:serviceaccount:fulfillment-system:controller'
-    ]
-```
+Fulfillment evaluates human access using Roles and RoleBindings. See the
+[tenant access guide](../docs/guides/tenant-identity-and-access-guide.md#flow-6--rolebinding-tenant-admin)
+for assignment and verification.
 
 ## gRPC and HTTP/2 Call Flow
 
@@ -403,7 +363,6 @@ graph TD
 
     F[JWT Token] -->|Authentication| A
     G[cert-manager] -->|TLS Certificates| B
-    H[ConfigMap] -->|Authorization Rules| D
     I[PostgreSQL] -->|Database| E
 ```
 
@@ -1389,23 +1348,17 @@ cleanup_test_cluster:
 ### 1. Common Issues and Solutions
 
 **Issue: Permission Denied Error**
+
+From the affected user's public CLI session, check the operation in its tenant:
+
 ```bash
-# Error message
-Error: rpc error: code = PermissionDenied desc = Access denied
-
-# Diagnosis steps
-echo "Checking service account permissions..."
-oc whoami
-oc auth can-i create clusters --as=system:serviceaccount:fulfillment-system:admin
-
-# Check authorization rules
-oc get configmap -n fulfillment-system | grep fulfillment-service-config
-CONFIG_MAP=$(oc get configmap -n fulfillment-system | grep fulfillment-service-config | cut -d' ' -f1)
-oc get configmap "$CONFIG_MAP" -n fulfillment-system -o jsonpath='{.data.rules\.yaml}' | grep -A10 -B10 "$(oc whoami)"
-
-# Solution: Update authorization rules
-oc patch configmap "$CONFIG_MAP" -n fulfillment-system --type='merge' -p='{"data":{"rules.yaml":"..."}}'
+osac whoami
+osac can-i create clusters --tenant "$TENANT"
 ```
+
+If the user lacks reflection access, use a
+[REST access review](../docs/guides/self-subject-access-review-guide.md#check-cluster-creation-permission).
+Check the RoleBindings for that user in the target tenant.
 
 **Issue: Connection Refused**
 ```bash

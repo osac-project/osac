@@ -99,10 +99,8 @@ The `spec` field describes the hypothetical operation:
 The `status` field is filled in by the server and contains the evaluation result:
 
 - **`allowed`** (bool): `true` if you would be authorized, `false` if denied
-- **`reason`** (string): Why the request was denied
-  - **For tenant-related errors:** Contains a message like "there is no default tenant" or tenant visibility errors
-  - **For OPA policy denials:** Empty — current OPA policy does not export denial reasons
-  - The reason is sanitized and never reveals cross-tenant information
+- **`reason`** (string): Optional detail, such as `permission denied` or
+  `there is no default tenant`. Use `allowed` to determine the result.
 
 ---
 
@@ -162,16 +160,17 @@ Check whether you can create clusters:
 **CLI:**
 
 ```bash
-osac create selfsubjectaccessreview --name create-check --service osac.public.v1.Clusters --method Create
+osac can-i create clusters
 ```
 
 **Output:**
 
 ```bash
-Permission check ALLOWED: osac.public.v1.Clusters.Create
+yes
 ```
 
-**Interpretation:** The `ALLOWED` means you are authorized to create clusters.
+The CLI command requires gRPC reflection access. Use the REST example from
+reader-only sessions.
 
 **gRPC:**
 
@@ -179,7 +178,8 @@ Permission check ALLOWED: osac.public.v1.Clusters.Create
 grpcurl $GRPCURL_FLAGS -H "Authorization: Bearer $TOKEN" -d '{
   "object": {
     "metadata": {
-      "name": "create-cluster-check"
+      "name": "create-cluster-check",
+      "tenant": "org-a"
     },
     "spec": {
       "service": "osac.public.v1.Clusters",
@@ -197,7 +197,8 @@ curl -fsS $CURL_FLAGS -H "Authorization: Bearer $TOKEN" \
   -X POST \
   -d '{
     "metadata": {
-      "name": "create-cluster-check"
+      "name": "create-cluster-check",
+      "tenant": "org-a"
     },
     "spec": {
       "service": "osac.public.v1.Clusters",
@@ -207,21 +208,21 @@ curl -fsS $CURL_FLAGS -H "Authorization: Bearer $TOKEN" \
   "https://$OSAC_API/api/fulfillment/v1/self_subject_access_reviews"
 ```
 
-**Response:**
+Set `metadata.tenant` to the tenant you want to check. The REST response
+returns the review object directly:
 
 ```json
 {
-  "object": {
-    "metadata": {
-      "name": "create-cluster-check"
-    },
-    "spec": {
-      "service": "osac.public.v1.Clusters",
-      "method": "Create"
-    },
-    "status": {
-      "allowed": true
-    }
+  "metadata": {
+    "name": "create-cluster-check",
+    "tenant": "org-a"
+  },
+  "spec": {
+    "service": "osac.public.v1.Clusters",
+    "method": "Create"
+  },
+  "status": {
+    "allowed": true
   }
 }
 ```
@@ -234,53 +235,18 @@ curl -fsS $CURL_FLAGS -H "Authorization: Bearer $TOKEN" \
 
 ### Validation errors
 
-The API validates requests using protobuf validation rules. Invalid input returns `InvalidArgument` errors:
-
-**Unknown service:**
-
-```bash
-$ osac create selfsubjectaccessreview --name create-cluster --service osac.public.v1.BareMetalInstanceType --method Create
-```
-
-**Error response:**
-
-```bash
-Error: failed to create self-subject access review: rpc error: code = InvalidArgument desc = unknown service: osac.public.v1.BareMetalInstanceType
-```
-
-**Unsupported method:**
-
-Some services do not support all standard methods. For example, `ExternalIPPools` supports `List` and `Get` but not `Create`, `Update`, or `Delete`:
-
-```bash
-# Create is not a supported method for BareMetalInstanceTypes
-$ osac create selfsubjectaccessreview --name create-cluster --service osac.public.v1.BareMetalInstanceTypes --method Create
-```
-
-**Error response:**
-
-```bash
-Error: failed to create self-subject access review: rpc error: code = InvalidArgument desc = method Create not supported for service osac.public.v1.BareMetalInstanceTypes
-```
+The API returns `InvalidArgument` for an unknown service or unsupported method.
+For example, `ExternalIPPools` supports `List` and `Get`.
 
 ### Authentication errors
 
-Unauthenticated requests return `Unauthenticated` errors:
-
-```bash
-# Request to create BareMetalInstanceCatalogItems as a regular tenant user
-$ ./osac create selfsubjectaccessreview --name create-cluster --service osac.public.v1.BareMetalInstanceCatalogItems --method Create
-```
-
-**Error response:**
-
-```bash
-Permission check DENIED: osac.public.v1.BareMetalInstanceCatalogItems.Create
-```
+Unauthenticated requests return `Unauthenticated`. A successful review of a
+denied operation returns `allowed: false` (an omitted `allowed` also means
+false in protobuf JSON).
 
 ### Internal errors
 
-If the authorization evaluator fails (OPA service unavailable, policy error), the API returns `Internal` errors:
+If the authorization evaluator fails, the API returns `Internal`:
 
 ```json
 {
@@ -312,15 +278,8 @@ Protobuf method names are capitalized. Use exact protobuf method names:
 
 ### 3. Use the `reason` field carefully
 
-The `reason` field may contain helpful information for tenant-related errors, but is empty for most OPA policy denials:
-
-**When `reason` is populated:**
-- Tenant visibility errors (e.g., user not a member of the specified tenant)
-- Missing default tenant: `"there is no default tenant"`
-
-**When `reason` is empty:**
-- OPA policy denials (most authorization failures)
-
+Show any reason as supplemental information. A denied result can have an
+empty reason.
 
 ### 4. Validate supported methods at design time
 
@@ -351,11 +310,9 @@ The v1 implementation has the following limitations:
 
 1. **Method-level checks only:** You can check "can I call this method?" but not "can I modify resource X specifically?" There is no way to check permissions for a named resource.
 
-2. **Limited denial reasons:** The `reason` field is populated for tenant-related errors (e.g., "there is no default tenant") but empty for OPA policy denials. Future versions may add more detailed denial reasons from the OPA policy output.
+2. **No bulk checks:** Send one request per permission check.
 
-3. **No bulk checks:** You must make separate requests for each permission check. There is no API to check multiple permissions in a single request.
-
-4. **No caching:** The API does not cache results. Each request evaluates OPA policy from scratch.
+3. **Current grants:** Each request uses the same evaluator as the Fulfillment API and checks current permissions.
 
 These limitations are documented in the [design document](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-2476-self-subject-access-review/design.md) and may be addressed in future versions.
 

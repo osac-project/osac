@@ -83,8 +83,7 @@ documentation:
 - **[docs/](docs/README.md)** — documentation of features and architecture.
 - **[fulfillment-service/](fulfillment-service/README.md)** — a gRPC server (with REST gateway)
   that manages infrastructure resources such as clusters, hosts, compute instances, and
-  networking. It uses PostgreSQL for storage and OPA for authorization, and ships an `osac` CLI
-  alongside the service binary.
+  networking. It stores resources and authorization grants in PostgreSQL and ships the `osac` CLI.
 - **[osac-operator/](osac-operator/README.md)** — a Kubernetes operator that reconciles the
   custom resources created by the fulfillment service (or elsewhere), such as `ClusterOrder`,
   `ComputeInstance`, `Tenant`, `VirtualNetwork`, `Subnet`, and `SecurityGroup`. It provisions

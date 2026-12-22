@@ -620,7 +620,8 @@ the `osac` and `osac-devstack` releases plus `scripts/dev-full/`:
 - **Ready-to-use tenant** — `provision-tenant.sh` creates a DB tenant (`tenant1`) via the
   private gRPC Tenants API, a matching enabled Keycloak organization, and adds the dev
   users (`tenant1_user`, `tenant1_admin`) as organization members so their tokens carry
-  the `organization` claim needed to create resources. Creating the tenant auto-provisions
+  the `organization` claim needed to create resources. The script also creates a
+  `tenant-admin` RoleBinding for `tenant1_admin`. Creating the tenant auto-provisions
   its default VirtualNetwork + Subnet + SecurityGroup via tenant onboarding, so those are
   ready without manual seeding.
 
@@ -804,8 +805,8 @@ that has not been built locally.
 **Log in** to the UI as `tenant1_user` (or `tenant1_admin`). The password is the
 Keycloak dev-fixtures `default-user-password`:
 `kubectl -n keycloak get secret keycloak-admin-credentials -o jsonpath='{.data.default-user-password}' | base64 -d`.
-Both users are members of the `tenant1` organization, so they can immediately create
-compute instances on the auto-provisioned default network.
+Both users can create compute instances on the tenant's default network.
+Use `tenant1_admin` for tenant administration.
 
 Tear down everything (including the kind cluster, via the same runtime wrapper):
 

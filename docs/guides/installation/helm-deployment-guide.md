@@ -1774,7 +1774,10 @@ mce:          { enabled: false }
   uses to trust the client certificate; issue that client certificate from a
   CA trusted by this `ca.crt`.
 - `keycloak.enabled: false` requires a pre-configured Keycloak with the `osac`
-  realm, clients, and roles already set up.
+  realm and clients set up. See the [Keycloak guide](../keycloak-configuration.md).
+
+After installing, follow the [provider admin guide](../admin/cloud-provider-admin-identity-configuration.md)
+and verify access through the API.
 
 On a shared cluster, do not change cluster-scoped prerequisites without the
 agreement of the cluster owner.

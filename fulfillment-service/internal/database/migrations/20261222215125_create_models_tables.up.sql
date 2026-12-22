@@ -5,6 +5,8 @@
 -- you may not use this file except in compliance with the License.
 --
 
+-- +goose Up
+
 -- Model entries are platform-scoped and owned by the shared tenant.
 create table models (
   id text not null primary key,

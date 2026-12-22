@@ -22,7 +22,7 @@ import (
 
 var _ = DescribeMigration("Create models tables", func() {
 	It("stores active models and archived model records", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 186)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('models-tenant', 'models-tenant', 'models-tenant', 'system', '{}')`)
@@ -51,7 +51,7 @@ var _ = DescribeMigration("Create models tables", func() {
 	})
 
 	It("enforces unique names for active models and allows reuse after deletion", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 186)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('models-tenant', 'models-tenant', 'models-tenant', 'system', '{}')`)
@@ -75,7 +75,7 @@ var _ = DescribeMigration("Create models tables", func() {
 	})
 
 	It("publishes model writes to the changes table", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 186)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('trigger-test', 'trigger-test', 'trigger-test', 'system', '{}')`)
@@ -91,7 +91,7 @@ var _ = DescribeMigration("Create models tables", func() {
 	})
 
 	It("tracks active models and removes soft-deleted rows", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 186)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('active-test-tenant', 'active-test-tenant', 'active-test-tenant', 'system', '{}')`)

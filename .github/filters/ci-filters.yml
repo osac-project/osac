@@ -150,7 +150,6 @@ e2e-code:
   - '!**/conftest.py'
   - '!**/fixtures/**'
   - '!osac-ui/**'
-  - '!tools/pr-notify/**'
 e2e-suite:
   - 'tests/e2e/**'
 
@@ -213,7 +212,6 @@ vmaas-outside-known-safe:
   # Netris network tests run only in their separate manual Netris suites.
   - '!tests/e2e/networking/**'
   - '!tests/e2e/references/test_cluster_baremetal_references.py'
-  - '!tools/pr-notify/**'
 caas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
@@ -231,7 +229,6 @@ caas-outside-known-safe:
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
-  - '!tools/pr-notify/**'
 bmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
@@ -249,7 +246,6 @@ bmaas-outside-known-safe:
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'
-  - '!tools/pr-notify/**'
 maas-outside-known-safe:
   - '**'
   - '!**/*.md'
@@ -266,7 +262,6 @@ maas-outside-known-safe:
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
   - '!tests/e2e/references/**'
-  - '!tools/pr-notify/**'
 
 # --- Every other cheap-check category ------------------------------------
 # One filter (or a few) per check that ci.yml runs: the unit and integration
@@ -292,7 +287,6 @@ code:
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
   - '!osac-ui/**'
-  - '!tools/pr-notify/**'
 
 # unit-tests.yml's own `ui` filter -- gates run-osac-ui-tests, which `code`
 # above deliberately excludes.

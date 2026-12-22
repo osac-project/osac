@@ -855,7 +855,7 @@ jobs:
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       with:
         ref: ${{ needs.prepare.outputs.temp-branch }}
-        fetch-depth: 0
+        fetch-depth: 1
         persist-credentials: false
 
     - name: Log in to GHCR
@@ -1290,18 +1290,12 @@ jobs:
   # -------------------------------------------------------------------
   promote-conformance-image:
     name: Promote conformance image
-    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test]
+    needs: [prepare, promote-and-publish, conformance-image]
     if: |
       always() &&
       needs.prepare.result == 'success' &&
-      needs.build.result == 'success' &&
-      needs.conformance-image.result == 'success' &&
-      contains(fromJSON('["success", "skipped"]'), needs.unit-tests.result) &&
-      contains(fromJSON('["success", "skipped"]'), needs.integration-tests.result) &&
-      needs.security-tests.result == 'success' &&
-      contains(fromJSON('["success", "skipped"]'), needs.e2e-vmaas-test.result) &&
-      contains(fromJSON('["success", "skipped"]'), needs.e2e-caas-test.result) &&
-      contains(fromJSON('["success", "skipped"]'), needs.e2e-bmaas-test.result)
+      needs.promote-and-publish.result == 'success' &&
+      needs.conformance-image.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1311,13 +1305,6 @@ jobs:
       digest: ${{ needs.conformance-image.outputs.digest }}
 
     steps:
-    - name: Checkout temporary branch
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-      with:
-        ref: ${{ needs.prepare.outputs.temp-branch }}
-        fetch-depth: 0
-        persist-credentials: false
-
     - name: Install skopeo
       run: |
         sudo apt-get update -qq
@@ -1334,11 +1321,17 @@ jobs:
       id: promote
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
+        DIGEST: ${{ needs.conformance-image.outputs.digest }}
       run: |
         set -euo pipefail
-        source osac-installer/scripts/nightly-charts.sh
-        retag_component_image ghcr.io/osac-project/osac-conformance "${GITHUB_SHA:0:7}" "${VERSION}"
-        echo "image-ref=ghcr.io/osac-project/osac-conformance:${VERSION}" >> "$GITHUB_OUTPUT"
+        IMAGE_REPO="ghcr.io/osac-project/osac-conformance"
+        FINAL_REF="${IMAGE_REPO}:${VERSION}"
+        skopeo copy --all --preserve-digests \
+          "docker://${IMAGE_REPO}@${DIGEST}" \
+          "docker://${FINAL_REF}"
+        FINAL_DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${FINAL_REF}")
+        test "${FINAL_DIGEST}" = "${DIGEST}"
+        echo "image-ref=${FINAL_REF}" >> "$GITHUB_OUTPUT"
 
     - name: Report image digest
       env:

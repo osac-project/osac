@@ -49,8 +49,10 @@ func placementWorkloadClusterForServer(id, managedName string) *privatev1.Worklo
 		Spec: privatev1.WorkloadClusterSpec_builder{
 			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
 			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-				Role:               privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
-				ManagedClusterName: &managedName,
+				ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+					Name:   &managedName,
+					Labels: map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
+				}.Build(),
 			}.Build(),
 		}.Build(),
 		Status: privatev1.WorkloadClusterStatus_builder{
@@ -59,8 +61,10 @@ func placementWorkloadClusterForServer(id, managedName string) *privatev1.Worklo
 				privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
 				privatev1.WorkloadClusterCondition_builder{Type: "LabelsReconciled", Status: "True"}.Build(),
 			},
-			MaasSpoke: privatev1.MaasSpokeObservation_builder{
-				AiGridEnabled: true, AiGridRole: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{
+				ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+					AiGridMember: true, Role: "inference",
+				}.Build(),
 			}.Build(),
 		}.Build(),
 	}.Build()
@@ -92,9 +96,9 @@ var _ = Describe("Placement clusters server", func() {
 		notReady := placementWorkloadClusterForServer("spoke-d", "beta")
 		notReady.GetStatus().GetConditions()[0].SetStatus("False")
 		combined := placementWorkloadClusterForServer("spoke-c", "alpha")
-		combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
-		combined.GetStatus().GetMaasSpoke().SetLocation("west")
-		combined.GetStatus().GetMaasSpoke().SetSite("site-1")
+		combined.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetRole("combined")
+		combined.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetLocationLabel("west")
+		combined.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetSite("site-1")
 		_, public := newTestPlacementClustersServers(
 			placementWorkloadClusterForServer("spoke-b", "shared"),
 			placementWorkloadClusterForServer("spoke-a", "shared"),
@@ -124,7 +128,7 @@ var _ = Describe("Placement clusters server", func() {
 
 		BeforeEach(func() {
 			combined := placementWorkloadClusterForServer("spoke-c", "alpha")
-			combined.GetStatus().GetMaasSpoke().SetAiGridRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
+			combined.GetStatus().GetMaasSpokeStatus().GetManagedCluster().SetRole("combined")
 			private, public = newTestPlacementClustersServers(
 				placementWorkloadClusterForServer("spoke-a", "shared"),
 				placementWorkloadClusterForServer("spoke-b", "shared"),

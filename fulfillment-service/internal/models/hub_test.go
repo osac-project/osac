@@ -84,10 +84,10 @@ var _ = Describe("Model placement clusters", func() {
 		clusters, err := ListEligibleModelClusters(ctx, server)
 		Expect(err).ToNot(HaveOccurred(), "list eligible Model placements")
 		wantCombined := PlacementCluster{
-			ID: "combined", Name: "combined", Role: privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, Location: "east", Site: "east",
+			ID: "combined", Name: "combined", Role: "combined", Location: "east", Site: "east",
 		}
 		wantInference := PlacementCluster{
-			ID: "inference", Name: "inference", Role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, Location: "west",
+			ID: "inference", Name: "inference", Role: "inference", Location: "west",
 		}
 		Expect(clusters).To(Equal([]PlacementCluster{wantCombined, wantInference}),
 			"want inference and combined spokes with locations, filters = %#v", server.filters)
@@ -112,18 +112,18 @@ var _ = Describe("Model placement clusters", func() {
 	})
 
 	DescribeTable("decides Model placement eligibility",
-		func(enabled bool, role privatev1.AIGridRole, available, reachable, labelsReconciled string, want bool) {
-			cluster := placementWorkloadCluster("site-a", roleName(role), enabled, available, reachable, labelsReconciled, "", "")
+		func(enabled bool, role, available, reachable, labelsReconciled string, want bool) {
+			cluster := placementWorkloadCluster("site-a", role, enabled, available, reachable, labelsReconciled, "", "")
 			Expect(isEligibleModelPlacement(cluster)).To(Equal(want))
 		},
-		Entry("inference ready", true, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "True", "False", "True", true),
-		Entry("combined ready", true, privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, "True", "False", "True", true),
-		Entry("disabled", false, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "True", "False", "True", false),
-		Entry("ingress only", true, privatev1.AIGridRole_AI_GRID_ROLE_INGRESS, "True", "False", "True", false),
-		Entry("labels not reconciled", true, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "True", "False", "False", false),
-		Entry("labels pending", true, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "True", "False", "Unknown", false),
-		Entry("unavailable", true, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "False", "False", "True", false),
-		Entry("hub unreachable", true, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, "True", "True", "True", false),
+		Entry("inference ready", true, "inference", "True", "False", "True", true),
+		Entry("combined ready", true, "combined", "True", "False", "True", true),
+		Entry("disabled", false, "inference", "True", "False", "True", false),
+		Entry("ingress only", true, "ingress", "True", "False", "True", false),
+		Entry("labels not reconciled", true, "inference", "True", "False", "False", false),
+		Entry("labels pending", true, "inference", "True", "False", "Unknown", false),
+		Entry("unavailable", true, "inference", "False", "False", "True", false),
+		Entry("hub unreachable", true, "inference", "True", "True", "True", false),
 	)
 
 	Context("when spec fallback is enabled", func() {
@@ -138,40 +138,39 @@ var _ = Describe("Model placement clusters", func() {
 			privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
 			privatev1.WorkloadClusterCondition_builder{Type: "LabelsReconciled", Status: "True"}.Build(),
 		}
-		specCluster := func(labels map[string]string, role privatev1.AIGridRole, observed *privatev1.MaasSpokeObservation) *privatev1.WorkloadCluster {
+		specCluster := func(labels map[string]string, observed *privatev1.MaasManagedClusterStatus) *privatev1.WorkloadCluster {
 			spec := privatev1.WorkloadClusterSpec_builder{
 				MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-					ManagedClusterLabels: labels, Role: role,
+					ManagedCluster: privatev1.MaasManagedClusterConfig_builder{Labels: labels}.Build(),
 				}.Build(),
 			}
 			status := privatev1.WorkloadClusterStatus_builder{Conditions: conditions}
 			if observed != nil {
-				status.MaasSpoke = observed
+				status.MaasSpokeStatus = privatev1.MaasSpokeStatus_builder{ManagedCluster: observed}.Build()
 			}
 			return privatev1.WorkloadCluster_builder{
 				Id: "spoke-a", Metadata: privatev1.Metadata_builder{Name: "spoke-a"}.Build(),
 				Spec: spec.Build(), Status: status.Build(),
 			}.Build()
 		}
-		inference := privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
 
 		DescribeTable("falls back to spec when unobserved",
 			func(cluster *privatev1.WorkloadCluster, want bool) {
 				Expect(isEligibleModelPlacement(cluster)).To(Equal(want))
 			},
 			Entry("unobserved spoke falls back to spec labels and role",
-				specCluster(map[string]string{"ai-grid/enabled": "true"}, inference, nil), true),
+				specCluster(map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"}, nil), true),
 			Entry("unobserved spoke without enabled label is not eligible",
-				specCluster(map[string]string{"ai-grid/site": "dc1"}, inference, nil), false),
+				specCluster(map[string]string{"ai-grid/site": "dc1", "ai-grid/role": "inference"}, nil), false),
 			Entry("explicitly observed disabled state wins over spec",
-				specCluster(map[string]string{"ai-grid/enabled": "true"}, inference,
-					privatev1.MaasSpokeObservation_builder{AiGridEnabled: false, AiGridRole: inference}.Build()), false),
+				specCluster(map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
+					privatev1.MaasManagedClusterStatus_builder{AiGridMember: false, Role: "inference"}.Build()), false),
 			Entry("observed disabled state with unspecified role wins over spec",
-				specCluster(map[string]string{"ai-grid/enabled": "true"}, inference,
-					privatev1.MaasSpokeObservation_builder{AiGridEnabled: false}.Build()), false),
+				specCluster(map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
+					privatev1.MaasManagedClusterStatus_builder{AiGridMember: false}.Build()), false),
 			Entry("observed enabled spoke ignores spec",
-				specCluster(map[string]string{"ai-grid/enabled": "false"}, inference,
-					privatev1.MaasSpokeObservation_builder{AiGridEnabled: true, AiGridRole: inference}.Build()), true),
+				specCluster(map[string]string{"ai-grid/enabled": "false", "ai-grid/role": "inference"},
+					privatev1.MaasManagedClusterStatus_builder{AiGridMember: true, Role: "inference"}.Build()), true),
 		)
 	})
 
@@ -191,8 +190,9 @@ var _ = Describe("Model placement clusters", func() {
 				Metadata: privatev1.Metadata_builder{Name: "spoke-a"}.Build(),
 				Spec: privatev1.WorkloadClusterSpec_builder{
 					MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-						ManagedClusterLabels: map[string]string{"ai-grid/enabled": "true"},
-						Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+						ManagedCluster: privatev1.MaasManagedClusterConfig_builder{
+							Labels: map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 				Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
@@ -208,8 +208,10 @@ var _ = Describe("Model placement clusters", func() {
 				Id:       "spoke-b",
 				Metadata: privatev1.Metadata_builder{Name: "spoke-b"}.Build(),
 				Status: privatev1.WorkloadClusterStatus_builder{
-					MaasSpoke: privatev1.MaasSpokeObservation_builder{
-						AiGridEnabled: true, AiGridRole: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+					MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{
+						ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+							AiGridMember: true, Role: "inference",
+						}.Build(),
 					}.Build(),
 					Conditions: unobserved.GetStatus().GetConditions(),
 				}.Build(),
@@ -223,15 +225,6 @@ var _ = Describe("Model placement clusters", func() {
 func placementWorkloadCluster(
 	name, role string, enabled bool, available, reachable, labelsReconciled, location, site string,
 ) *privatev1.WorkloadCluster {
-	gridRole := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
-	switch role {
-	case "inference":
-		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
-	case "ingress":
-		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_INGRESS
-	case "combined":
-		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_COMBINED
-	}
 	condition := func(kind, value string) *privatev1.WorkloadClusterCondition {
 		return privatev1.WorkloadClusterCondition_builder{Type: kind, Status: value}.Build()
 	}
@@ -239,28 +232,19 @@ func placementWorkloadCluster(
 		Id:       name,
 		Metadata: privatev1.Metadata_builder{Name: name}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{
-			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{ManagedClusterName: &name}.Build(),
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedCluster: privatev1.MaasManagedClusterConfig_builder{Name: &name}.Build(),
+			}.Build(),
 		}.Build(),
 		Status: privatev1.WorkloadClusterStatus_builder{
 			Conditions: []*privatev1.WorkloadClusterCondition{
 				condition("Available", available), condition("Unreachable", reachable), condition("LabelsReconciled", labelsReconciled),
 			},
-			MaasSpoke: privatev1.MaasSpokeObservation_builder{
-				AiGridEnabled: enabled, AiGridRole: gridRole, Location: location, Site: site,
+			MaasSpokeStatus: privatev1.MaasSpokeStatus_builder{
+				ManagedCluster: privatev1.MaasManagedClusterStatus_builder{
+					AiGridMember: enabled, Role: role, LocationLabel: location, Site: site,
+				}.Build(),
 			}.Build(),
 		}.Build(),
 	}.Build()
-}
-
-func roleName(role privatev1.AIGridRole) string {
-	switch role {
-	case privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE:
-		return "inference"
-	case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
-		return "ingress"
-	case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
-		return "combined"
-	default:
-		return ""
-	}
 }

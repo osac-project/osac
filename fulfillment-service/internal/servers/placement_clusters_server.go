@@ -143,11 +143,12 @@ func (s *PrivatePlacementClustersServer) items(ctx context.Context) ([]*privatev
 	return items, nil
 }
 
-func placementClusterRole(role privatev1.AIGridRole) privatev1.PlacementClusterRole {
+// placementClusterRole maps the `ai-grid/role` label value of a spoke to the placement cluster role.
+func placementClusterRole(role string) privatev1.PlacementClusterRole {
 	switch role {
-	case privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE:
+	case "inference":
 		return privatev1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_INFERENCE
-	case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
+	case "combined":
 		return privatev1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_COMBINED
 	default:
 		return privatev1.PlacementClusterRole_PLACEMENT_CLUSTER_ROLE_UNSPECIFIED

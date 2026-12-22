@@ -362,7 +362,8 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(applications).To(HaveLen(1))
 		Expect(applications[0].GetResources()[0].GetHealthStatus()).To(
 			Equal(privatev1.CatalogHealthStatus_CATALOG_HEALTH_STATUS_HEALTHY))
-		Expect(updated.GetObject().GetSpec().GetMaasHubConfig().GetNamespace()).To(Equal("ai-grid"))
+		Expect(proto.Equal(updated.GetObject().GetSpec(), hub.GetSpec())).To(BeTrue(),
+			"a status report must not change the spec")
 	})
 
 	It("manually imports a MaaS spoke by linking it to a MaaS Hub", func() {

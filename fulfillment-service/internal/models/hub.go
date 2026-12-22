@@ -52,8 +52,8 @@ type PlacementCluster struct {
 	ID string
 	// Name is the cluster name used in model placements: the managed cluster name, or the WorkloadCluster name.
 	Name string
-	// Role is the AI Grid role of the spoke, either inference or combined.
-	Role privatev1.AIGridRole
+	// Role is the AI Grid role of the spoke, either `inference` or `combined`.
+	Role string
 	// Location is the observed location of the spoke, or its site when the location is empty.
 	Location string
 	// Site is the observed site of the spoke.
@@ -147,15 +147,29 @@ func CatalogStatusIsFresh(ctx context.Context, client WorkloadClustersLister) bo
 // be surfaced.
 var errCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
 
-// aiGridSpokeEnabledLabel is the managed-cluster label, mirrored into
-// spec.maas_spoke_config.managed_cluster_labels (and observed as
-// status.maas_spoke.ai_grid_enabled by the hub controller), that marks a
-// spoke eligible for Model placement.
-const aiGridSpokeEnabledLabel = "ai-grid/enabled"
+// AI Grid labels of a MaaS spoke ManagedCluster, and the values of its role label. They are declared in
+// spec.maas_spoke_config.managed_cluster.labels, and the hub controller reports them as the ai_grid_member and role of
+// status.maas_spoke_status.managed_cluster. The enabled label marks a spoke eligible for Model placement.
+const (
+	aiGridSpokeEnabledLabel = "ai-grid/enabled"
+	aiGridSpokeRoleLabel    = "ai-grid/role"
+	aiGridRoleIngress       = "ingress"
+	aiGridRoleInference     = "inference"
+	aiGridRoleCombined      = "combined"
+)
+
+// spokeManagedClusterName returns the cluster name used in model placements: the ACM ManagedCluster name of the spoke,
+// or the WorkloadCluster name when the spoke doesn't set one.
+func spokeManagedClusterName(cluster *privatev1.WorkloadCluster) string {
+	if name := cluster.GetSpec().GetMaasSpokeConfig().GetManagedCluster().GetName(); name != "" {
+		return name
+	}
+	return cluster.GetMetadata().GetName()
+}
 
 // spokeSpecFallbackEnabled gates the lab soft-fail that infers Model
 // placement eligibility from spec.maas_spoke_config when the controller has
-// not observed status.maas_spoke. Enabled by default so lab clusters without
+// not observed status.maas_spoke_status.managed_cluster. Enabled by default so lab clusters without
 // the spoke reconciler stay usable; set AI_GRID_SPOKE_SPEC_FALLBACK=0 in
 // environments where eligibility must come from controller observations only.
 var spokeSpecFallbackEnabled = envBoolOrDefault("AI_GRID_SPOKE_SPEC_FALLBACK", true)
@@ -196,13 +210,10 @@ func ListEligibleModelClusters(ctx context.Context, client WorkloadClustersListe
 		if !eligible {
 			continue
 		}
-		spoke := cluster.GetSpec().GetMaasSpokeConfig()
-		name := spoke.GetManagedClusterName()
-		if name == "" {
-			name = cluster.GetMetadata().GetName()
-		}
-		site := cluster.GetStatus().GetMaasSpoke().GetSite()
-		location := cluster.GetStatus().GetMaasSpoke().GetLocation()
+		name := spokeManagedClusterName(cluster)
+		managed := cluster.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
+		site := managed.GetSite()
+		location := managed.GetLocationLabel()
 		if location == "" {
 			location = site
 		}
@@ -238,29 +249,28 @@ func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
 
 // eligibleModelPlacementRole returns the AI Grid role of the cluster and whether models can currently be placed on
 // it.
-func eligibleModelPlacementRole(cluster *privatev1.WorkloadCluster) (privatev1.AIGridRole, bool) {
-	// Prefer status.maas_spoke (the controller's observation); it is
-	// authoritative once present, including an explicitly observed disabled
-	// state, which spec.maas_spoke_config cannot override. Lab soft-fail,
-	// gated by spokeSpecFallbackEnabled: when the observation is empty (spoke
-	// reconciler not deployed), fall back to declared spec.maas_spoke_config
-	// intent so Models can place on discovered inference spokes (Deploy stays
-	// enabled in the UI).
+func eligibleModelPlacementRole(cluster *privatev1.WorkloadCluster) (string, bool) {
+	// Prefer status.maas_spoke_status.managed_cluster (the controller's
+	// observation); it is authoritative once present, including an explicitly
+	// observed disabled state, which spec.maas_spoke_config cannot override.
+	// Lab soft-fail, gated by spokeSpecFallbackEnabled: when the observation is
+	// empty (spoke reconciler not deployed), fall back to the declared
+	// ManagedCluster labels in spec.maas_spoke_config so Models can place on
+	// discovered inference spokes (Deploy stays enabled in the UI).
 	enabled := false
-	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
-	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil {
-		enabled = spoke.GetAiGridEnabled()
-		role = spoke.GetAiGridRole()
+	role := ""
+	if managed := cluster.GetStatus().GetMaasSpokeStatus().GetManagedCluster(); managed != nil {
+		enabled = managed.GetAiGridMember()
+		role = managed.GetRole()
 	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil && spokeSpecFallbackEnabled {
-		if labels := cfg.GetManagedClusterLabels(); labels[aiGridSpokeEnabledLabel] == "true" {
-			enabled = true
-		}
-		role = cfg.GetRole()
+		labels := cfg.GetManagedCluster().GetLabels()
+		enabled = labels[aiGridSpokeEnabledLabel] == "true"
+		role = labels[aiGridSpokeRoleLabel]
 	}
 	if !enabled {
 		return role, false
 	}
-	if role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
+	if role != aiGridRoleInference && role != aiGridRoleCombined {
 		return role, false
 	}
 	available, reachable, labelsReconciled := false, false, false
@@ -284,19 +294,15 @@ func listEligibleIngressClusters(ctx context.Context, client WorkloadClustersLis
 	}
 	result := make([]string, 0, len(clusters))
 	for _, cluster := range clusters {
-		spoke := cluster.GetStatus().GetMaasSpoke()
-		if spoke == nil || !spoke.GetAiGridEnabled() {
+		managed := cluster.GetStatus().GetMaasSpokeStatus().GetManagedCluster()
+		if managed == nil || !managed.GetAiGridMember() {
 			continue
 		}
-		role := spoke.GetAiGridRole()
-		if role != privatev1.AIGridRole_AI_GRID_ROLE_INGRESS && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
+		role := managed.GetRole()
+		if role != aiGridRoleIngress && role != aiGridRoleCombined {
 			continue
 		}
-		name := cluster.GetSpec().GetMaasSpokeConfig().GetManagedClusterName()
-		if name == "" {
-			name = cluster.GetMetadata().GetName()
-		}
-		result = append(result, name)
+		result = append(result, spokeManagedClusterName(cluster))
 	}
 	sort.Strings(result)
 	return result, nil

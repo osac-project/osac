@@ -155,33 +155,29 @@ it('selects Models at runtime without a build-time setting', async () => {
   expect(requests.filter((path) => path !== clustersList)).toEqual([configPath, `${modelsRpc}/List`]);
 });
 
-it('filters the model catalog across public Fulfillment result pages', async () => {
+it('loads the full public Fulfillment model catalog in one request and filters it locally', async () => {
   apiRouting = fulfillmentRouting;
-  const listPaths: number[] = [];
+  const listRequests: { offset?: number; limit?: number; order?: string }[] = [];
   setup(modelsUrl, true, async (path, init, search) => {
     if (path === clustersList) return Response.json({ items: [] });
     if (path !== `${modelsRpc}/List`) return unexpectedRequest(path);
-    const { offset, limit, order } = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text())) as {
-      offset: number;
-      limit: number;
-      order: string;
-    };
-    listPaths.push(offset);
-    expect(limit).toBeGreaterThan(0);
-    expect(order).toBe('id');
-    const item =
-      offset === 0
-        ? { id: 'granite', status: { placement: { selectedClusters: ['east'] } } }
-        : {
-            id: 'merlin',
-            metadata: { annotations: { 'openshift.io/display-name': 'Merlin v2' } },
-            status: { placement: { selectedClusters: ['west'] } },
-          };
-    return Response.json({ total: 2, size: 1, items: [item] });
+    listRequests.push(JSON.parse(search?.get('message') ?? (await new Response(init?.body).text())));
+    return Response.json({
+      total: 2,
+      size: 2,
+      items: [
+        { id: 'granite', status: { placement: { selectedClusters: ['east'] } } },
+        {
+          id: 'merlin',
+          metadata: { annotations: { 'openshift.io/display-name': 'Merlin v2' } },
+          status: { placement: { selectedClusters: ['west'] } },
+        },
+      ],
+    });
   });
 
   expect(await screen.findByRole('link', { name: 'Merlin v2' })).toHaveAttribute('href', `${modelsUrl}/view/merlin`);
-  expect(listPaths).toEqual([0, 1]);
+  expect(listRequests).toEqual([{ order: 'id' }]);
   const filter = screen.getByRole('textbox', { name: 'Filter models' });
   await userEvent.type(filter, 'west');
   expect(screen.queryByRole('link', { name: 'granite' })).toBeNull();

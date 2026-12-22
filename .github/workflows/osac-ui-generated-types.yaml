@@ -79,13 +79,5 @@ jobs:
       - name: Check generated bindings and descriptor compatibility
         run: pnpm run check:fulfillment
 
-      - name: Test Fulfillment Models
-        run: >-
-          pnpm test --maxWorkers=2 src/plugin/FulfillmentModelCreate.test.tsx
-          src/notifications/FulfillmentModelWatches.test.tsx src/plugin/FulfillmentModelChanges.test.tsx
-
-      - name: Check AI grid routes
-        run: >-
-          pnpm test --maxWorkers=2 src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx
-          src/plugin/FulfillmentSubscriptions.test.tsx src/plugin/FulfillmentSubscriptionWrites.test.tsx
-          src/plugin/FulfillmentSubscriptionWatches.test.tsx
+      - name: Test AI grid Fulfillment routes
+        run: pnpm run test:fulfillment-bindings

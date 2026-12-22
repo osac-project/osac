@@ -1,4 +1,4 @@
-import { Code, ConnectError, type Transport } from '@connectrpc/connect';
+import type { Transport } from '@connectrpc/connect';
 import { callUnaryMethod, createConnectQueryKey, useQuery as useConnectQuery } from '@connectrpc/connect-query';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { get, list } from '../../gen-fulfillment/osac/public/v1/models_service-Models_connectquery';
@@ -7,7 +7,6 @@ import { FULFILLMENT_MODEL_CATALOG_KEY } from './modelReadTransport';
 import { useLoaded, useLoadOptions } from '../clusters/useClusters';
 import { changingOf, toModelView, type ModelView } from './modelView';
 
-const PAGE_SIZE = 100;
 const selectList = (models: ModelView[] | undefined) => models ?? [];
 const selectModel = (answer: ModelsGetResponse | undefined) => answer?.object && toModelView(answer.object);
 const unsettledList = (models: ModelView[]) => models.map(changingOf).filter(Boolean).join('\n') || undefined;
@@ -17,15 +16,8 @@ const unsettledModel = (answer: ModelsGetResponse) => {
 };
 
 const loadCatalog = async (transport: Transport, filter: string | undefined, signal: AbortSignal) => {
-  const models = new Map<string, ModelView>();
-  let offset = 0;
-  for (;;) {
-    const page = await callUnaryMethod(transport, list, { offset, limit: PAGE_SIZE, order: 'id', filter }, { signal });
-    for (const model of page.items) models.set(model.id, toModelView(model));
-    offset += page.items.length;
-    if (offset >= page.total) return [...models.values()];
-    if (!page.items.length) throw new ConnectError('The model catalog changed during loading.', Code.Unavailable);
-  }
+  const { items } = await callUnaryMethod(transport, list, { order: 'id', filter }, { signal });
+  return items.map(toModelView);
 };
 
 export const useFulfillmentModelList = (

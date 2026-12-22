@@ -185,7 +185,10 @@ it('validates KEDA triggers and sends scaling without a replica count', async ()
   const next = screen.getByRole('button', { name: 'Next' });
   expect(next).toBeDisabled();
   const triggers = screen.getByRole('textbox', { name: 'KEDA triggers' });
-  await user.paste('[{"type":"","metadata":{}}]');
+  const invalidTriggers = '[{"type":"","metadata":{}}]';
+  await user.click(triggers);
+  await user.paste(invalidTriggers);
+  expect(triggers).toHaveValue(invalidTriggers);
   expect(next).toBeDisabled();
   await user.clear(triggers);
   await user.paste('[{"type":"cpu","metadata":{"value":"60"}}]');

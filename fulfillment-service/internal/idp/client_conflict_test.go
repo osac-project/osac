@@ -73,7 +73,10 @@ var _ = Describe("Client conflict handling", func() {
 	Describe("CreateIdentityProvider", func() {
 		It("Keeps the provider linked when creating its groups mapper fails", func() {
 			// The tenant can find this provider only while it is linked to its organization.
-			var linked atomic.Bool
+			var (
+				linked           atomic.Bool
+				membershipUpdate atomic.Bool
+			)
 			mux.HandleFunc("POST /admin/realms/osac/identity-provider/instances", func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusCreated)
 			})
@@ -98,6 +101,7 @@ var _ = Describe("Client conflict handling", func() {
 					"autoMembership": true,
 					"membershipType": "MANAGED",
 				}))
+				membershipUpdate.Store(true)
 				w.WriteHeader(http.StatusNoContent)
 			})
 			mux.HandleFunc("GET /admin/realms/osac/organizations/org-123/identity-providers/tenant-1-oidc", func(
@@ -134,6 +138,7 @@ var _ = Describe("Client conflict handling", func() {
 			var apiErr *apiclient.APIError
 			Expect(errors.As(err, &apiErr)).To(BeTrue())
 			Expect(apiErr.StatusCode).To(Equal(http.StatusServiceUnavailable))
+			Expect(membershipUpdate.Load()).To(BeTrue())
 
 			provider, err := client.GetIdentityProvider(ctx, "tenant-1", "tenant-1-oidc")
 			Expect(err).ToNot(HaveOccurred())

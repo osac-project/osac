@@ -1030,7 +1030,17 @@ func (c *Client) linkIdentityProviderToOrganization(ctx context.Context, tenantN
 	if err != nil {
 		return fmt.Errorf("failed to configure identity provider organization membership: %w", err)
 	}
-	defer linkResponse.Body.Close()
+	defer func() {
+		if err := linkResponse.Body.Close(); err != nil {
+			c.logger.WarnContext(
+				ctx,
+				"Failed to close identity provider organization membership response body",
+				slog.String("organization", tenantName),
+				slog.String("alias", alias),
+				slog.Any("error", err),
+			)
+		}
+	}()
 
 	return nil
 }

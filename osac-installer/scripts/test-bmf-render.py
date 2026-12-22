@@ -244,31 +244,36 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
 
 
 def check_bmf_secret_api_is_independent(netbox_values: pathlib.Path) -> None:
-    """Check URL opt-in independently of NetBox, preserving required NetBox settings."""
+    """Check the URL derivation independently of NetBox.
+
+    An empty secretAPI.url derives the dial URL from the ingress driver
+    (the envoy standalone default keeps fulfillment-internal-api:8001),
+    and an explicit value overrides it. Both hold with and without
+    NetBox enabled; NetBox no longer requires an explicit URL because
+    the derived one always exists.
+    """
+    derived = "https://fulfillment-internal-api:8001"
     for netbox_enabled in (False, True):
         for configured in (False, True):
-            endpoint = "https://fulfillment-internal-api:8001" if configured else ""
+            endpoint = "https://fulfillment-internal-api:8001" if configured else derived
             args = (
                 "--values", str(netbox_values),
                 "--set", f"netbox.enabled={str(netbox_enabled).lower()}",
-                "--set-string", f"secretAPI.url={endpoint}",
             )
-            if netbox_enabled and not configured:
-                expect_bmf_failure("secretAPI.url is required when netbox.enabled is true", *args)
-                continue
+            if configured:
+                args += ("--set-string", f"secretAPI.url={endpoint}")
             docs = bmf_render(*args)
             deployment = resource(docs, "Deployment", "bmf-operator-controller-manager")
             manager = container(deployment, "manager")
             env = environment(manager)
-            for suffix in ("URL", "ISSUER_URL", "CLIENT_ID_FILE", "CLIENT_SECRET_FILE", "CA_FILE"):
-                assert (f"OSAC_SECRET_API_{suffix}" in env) == configured
+            for suffix in ("URL", "ISSUER_URL", "CLIENT_ID_FILE", "CLIENT_SECRET_FILE"):
+                assert f"OSAC_SECRET_API_{suffix}" in env
+            assert env["OSAC_SECRET_API_URL"]["value"] == endpoint
             assert env["OSAC_INSTALLATION_API_URL"]["value"] == endpoint
-            if configured:
-                assert env["OSAC_SECRET_API_URL"]["value"] == endpoint
             pod_spec = deployment["spec"]["template"]["spec"]
             for name in ("secret-api-client-credentials", "secret-api-ca"):
-                assert any(volume["name"] == name for volume in pod_spec["volumes"]) == configured
-                assert any(mount["name"] == name for mount in manager["volumeMounts"]) == configured
+                assert any(volume["name"] == name for volume in pod_spec["volumes"])
+                assert any(mount["name"] == name for mount in manager["volumeMounts"])
 
 
 def check_bmf_ca_bundle_is_opt_in() -> None:

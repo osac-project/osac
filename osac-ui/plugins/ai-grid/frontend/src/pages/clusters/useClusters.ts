@@ -135,10 +135,11 @@ export const useLoadOptions = <T>(
 
 export const useFulfillmentClusters = () => usePluginRouting()?.clusters === 'fulfillment';
 
-const useFulfillmentClusterTransport = () => {
-  const transport = useContext(FulfillmentTransportContext);
-  return useFulfillmentClusters() ? transport : undefined;
-};
+const missingFulfillmentTransport = () =>
+  new ConnectError(
+    'Fulfillment cluster routing is configured, but its connection is unavailable.',
+    Code.FailedPrecondition,
+  );
 
 const emptyClusters: ClusterView[] = [];
 const selectSpokes = (items: ClusterView[] | undefined) => items ?? emptyClusters;
@@ -158,36 +159,58 @@ const clusterViews = (answer: ClustersListResponse | undefined) => answer?.items
 const clusterView = (answer: ClustersGetResponse | undefined) => answer?.object && toClusterView(answer.object);
 
 export const useClusterList = (enabled = true): Loaded<ClusterView[]> => {
-  const transport = useFulfillmentClusterTransport();
+  const routesToFulfillment = useFulfillmentClusters();
+  const transport = useContext(FulfillmentTransportContext);
   const { user } = useConsoleSession();
-  const provider = useConnectQuery(list, {}, { ...useLoadOptions(), enabled: enabled && !transport });
+  const provider = useConnectQuery(list, {}, { ...useLoadOptions(), enabled: enabled && !routesToFulfillment });
   const fulfillment = useQuery({
     queryKey: [...fulfillmentClustersKey, user?.username, 'list'],
     queryFn: ({ signal }) => {
-      if (!transport) throw new Error('Fulfillment cluster routing is unavailable.');
+      if (!transport) throw missingFulfillmentTransport();
       return listSpokes(transport, signal);
     },
     ...useLoadOptions<ClusterView[]>(),
-    enabled: enabled && !!transport,
+    enabled: enabled && routesToFulfillment && !!transport,
   });
   const providerList = useLoaded(provider, clusterViews);
   const spokeList = useLoaded(fulfillment, selectSpokes);
-  return transport ? denyCachedAccess(spokeList, fulfillment.error, emptyClusters) : providerList;
+  if (!routesToFulfillment) return providerList;
+  if (!transport && enabled) {
+    return {
+      ...spokeList,
+      data: emptyClusters,
+      updatedAt: undefined,
+      loaded: true,
+      error: toServiceError(missingFulfillmentTransport()),
+    };
+  }
+  return denyCachedAccess(spokeList, fulfillment.error, emptyClusters);
 };
 
 /** A registration ID, or a legacy ACM name that identifies exactly one registration. */
-export const useCluster = (name: string): Loaded<ClusterView | undefined> => {
-  const transport = useFulfillmentClusterTransport();
+export const useCluster = ({
+  name,
+  registrationId,
+}: {
+  name: string;
+  registrationId?: string;
+}): Loaded<ClusterView | undefined> => {
+  const routesToFulfillment = useFulfillmentClusters();
+  const transport = useContext(FulfillmentTransportContext);
   const { user } = useConsoleSession();
-  const provider = useConnectQuery(get, { id: name }, { ...useLoadOptions(), enabled: !transport });
+  const provider = useConnectQuery(get, { id: name }, { ...useLoadOptions(), enabled: !routesToFulfillment });
   const fulfillment = useQuery({
-    queryKey: [...fulfillmentClustersKey, user?.username, 'route', name],
-    queryFn: async ({ signal }) => {
-      if (!transport) throw new Error('Fulfillment cluster routing is unavailable.');
-      try {
-        return await getSpoke(transport, name, signal);
-      } catch (error) {
-        if (ConnectError.from(error).code !== Code.NotFound) throw error;
+    queryKey: [...fulfillmentClustersKey, user?.username, 'route', name, registrationId],
+    queryFn: async ({ signal, client, queryKey }) => {
+      if (!transport) throw missingFulfillmentTransport();
+      const previous = client.getQueryData<ClusterView>(queryKey);
+      const previousId = previous?.registration?.id;
+      if (!previousId || previousId === name) {
+        try {
+          return await getSpoke(transport, name, signal);
+        } catch (error) {
+          if (ConnectError.from(error).code !== Code.NotFound || registrationId || previousId) throw error;
+        }
       }
       const matches = (await listSpokes(transport, signal)).filter((cluster) => cluster.name === name);
       if (matches.length > 1) {
@@ -197,14 +220,41 @@ export const useCluster = (name: string): Loaded<ClusterView | undefined> => {
         );
       }
       if (!matches.length) throw new ConnectError('Cluster registration not found.', Code.NotFound);
-      return getSpoke(transport, clusterId(matches[0]), signal);
+      const resolvedId = clusterId(matches[0]);
+      if (previousId && previousId !== resolvedId) {
+        throw new ConnectError(
+          'This cluster name now points to a different registration. Select the cluster from Grid clusters.',
+          Code.FailedPrecondition,
+        );
+      }
+      const resolved = await getSpoke(transport, resolvedId, signal);
+      if (resolved.name !== name) throw new ConnectError('Cluster registration not found.', Code.NotFound);
+      return resolved;
     },
     ...useLoadOptions<ClusterView>(),
-    enabled: !!transport,
+    enabled: routesToFulfillment && !!transport,
   });
   const providerCluster = useLoaded(provider, clusterView);
   const spoke = useLoaded(fulfillment, selectSpoke);
-  return transport ? denyCachedAccess(spoke, fulfillment.error, undefined) : providerCluster;
+  if (!routesToFulfillment) return providerCluster;
+  if (!transport) {
+    return {
+      ...spoke,
+      data: undefined,
+      updatedAt: undefined,
+      loaded: true,
+      error: toServiceError(missingFulfillmentTransport()),
+    };
+  }
+  const legacy = spoke.data && clusterId(spoke.data) !== name;
+  const code = fulfillment.error && ConnectError.from(fulfillment.error).code;
+  if (code === Code.NotFound || code === Code.FailedPrecondition || code === Code.DataLoss || (legacy && spoke.error)) {
+    return { ...spoke, data: undefined, updatedAt: undefined };
+  }
+  if (legacy && (!spoke.fresh || spoke.isFetching)) {
+    return { ...spoke, data: undefined, updatedAt: undefined, loaded: false };
+  }
+  return denyCachedAccess(spoke, fulfillment.error, undefined);
 };
 
 /** The cluster as the backend has it now, for the dialog after a conflict. */
@@ -256,12 +306,14 @@ export type MembershipWrites = {
  */
 export const useMembershipWrites = (): MembershipWrites => {
   const transport = useTransport();
-  const fulfillment = useFulfillmentClusterTransport();
+  const routesToFulfillment = useFulfillmentClusters();
+  const fulfillment = useContext(FulfillmentTransportContext);
   const { submitWrite } = useBackgroundWrites();
   return useMemo(() => {
     const client = createClient(Clusters, transport);
     const update = async (cluster: ClusterView, labels: Record<string, string>, target: WriteTarget) => {
-      if (!fulfillment) return writeLabels(client, cluster, labels);
+      if (!routesToFulfillment) return writeLabels(client, cluster, labels);
+      if (!fulfillment) throw toServiceError(missingFulfillmentTransport());
       try {
         let result: ClusterView | undefined;
         const outcome = await submitWrite({ ...target, op: 'update', version: cluster.version }, async () => {
@@ -285,7 +337,7 @@ export const useMembershipWrites = (): MembershipWrites => {
           membershipTarget(cluster, membership),
         ),
       removeClusterFromGrid: (cluster) => {
-        if (fulfillment)
+        if (routesToFulfillment)
           throw new Error('Removing a registration from the AI grid is unavailable through Fulfillment.');
 
         const labels = { ...cluster.labels };
@@ -293,7 +345,11 @@ export const useMembershipWrites = (): MembershipWrites => {
         return writeLabels(client, cluster, labels);
       },
       updateLabels: (cluster, labels) => update(cluster, labels, editTarget(cluster, labels)),
-      loadCluster: (name) => (fulfillment ? getSpoke(fulfillment, name) : loadCluster(client, name)),
+      loadCluster: async (name) => {
+        if (!routesToFulfillment) return loadCluster(client, name);
+        if (!fulfillment) throw toServiceError(missingFulfillmentTransport());
+        return getSpoke(fulfillment, name);
+      },
     };
-  }, [transport, fulfillment, submitWrite]);
+  }, [transport, routesToFulfillment, fulfillment, submitWrite]);
 };

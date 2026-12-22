@@ -1164,6 +1164,60 @@ it('disambiguates registrations with the same ACM name and keeps unambiguous leg
   expect(screen.getByText('hub-a')).toBeVisible();
 });
 
+it.each([
+  { items: ['id-a', 'id-b'], error: /matches more than one hub/ },
+  { items: [], error: 'Cluster not found' },
+  { items: ['id-b'], error: /now points to a different registration/ },
+])('hides cached legacy details when inventory refresh returns $items', async ({ items, error }) => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const first = spokeFixture('id-a', 'shared', 'hub-a');
+  const second = spokeFixture('id-b', 'shared', 'hub-b');
+  const legacy = `${gridClustersUrl}/shared?tab=overview#details`;
+  const refreshedList = deferred<Response>();
+  let readCachedLink = false;
+  const OpenLegacyLink = () => {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(legacy)}>Open legacy link</button>;
+  };
+  setup(
+    legacy,
+    true,
+    async (path, init, search) => {
+      if (path === `${workloadRpc}/List`) {
+        return readCachedLink ? refreshedList.promise : Response.json({ items: [first] });
+      }
+      if (path === `${workloadRpc}/Get`) {
+        const body = JSON.parse(search?.get('message') ?? (await new Response(init?.body).text()));
+        return body.id === 'id-a'
+          ? Response.json({ object: first })
+          : Response.json({ code: 'not_found' }, { status: 404 });
+      }
+      return unexpectedRequest(path);
+    },
+    <OpenLegacyLink />,
+  );
+
+  const openLegacyLink = screen.getByRole('button', { name: 'Open legacy link' });
+  const action = await screen.findByRole('button', { name: 'Actions for shared' });
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(`${gridClustersUrl}/id-a?tab=overview#details`);
+  await userEvent.click(action);
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  expect(await screen.findByRole('dialog', { name: 'Edit AI grid cluster' })).toBeVisible();
+
+  readCachedLink = true;
+  await userEvent.click(openLegacyLink);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Actions for shared' })).not.toBeInTheDocument();
+  expect(screen.queryByText('hub-a')).not.toBeInTheDocument();
+
+  refreshedList.resolve(
+    Response.json({ items: [first, second].filter((spoke) => items.some((id) => id === spoke.id)) }),
+  );
+  expect(await screen.findByText(error)).toBeVisible();
+  expect(screen.getByLabelText('Current path')).toHaveTextContent(legacy);
+  expect(screen.queryByRole('button', { name: 'Actions for shared' })).not.toBeInTheDocument();
+});
+
 it('keeps first enrollment available on the default provider source', async () => {
   const cluster = { id: 'provider-candidate', status: { state: 'MANAGED_CLUSTER_STATE_READY', aiGridMember: false } };
   const requests = setup(gridClustersUrl, true, (path) => {
@@ -1236,7 +1290,7 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
   expect(await within(dialog).findByText(/latest version is now shown/)).toBeVisible();
   await user.click(save);
   expect(await screen.findByText('Changes to cluster registered accepted')).toBeVisible();
-  expect(screen.getByText('Waiting for label reconciliation')).toBeVisible();
+  expect(screen.getByText('Waiting for the hub to confirm the requested cluster settings')).toBeVisible();
   expect(screen.getByText('observed-west')).toBeVisible();
   expect(writes).toBe(2);
 
@@ -1251,13 +1305,74 @@ it('locks desired-label updates, reloads a conflict, and shows pending and faile
     },
   ];
   setup(`${gridClustersUrl}/id-a`, true, reply);
-  expect(await screen.findByText('Unable to reconcile cluster labels')).toBeVisible();
+  expect(await screen.findByText('Unable to apply requested cluster settings')).toBeVisible();
   expect(
-    within(screen.getByText('Unable to reconcile cluster labels').closest('.pf-v6-c-alert') as HTMLElement).getByText(
-      'Hub refused the label patch.',
-    ),
+    within(
+      screen.getByText('Unable to apply requested cluster settings').closest('.pf-v6-c-alert') as HTMLElement,
+    ).getByText('Hub refused the label patch.'),
   ).toBeVisible();
   expect(writes).toBe(2);
+});
+
+it('uses the requested location when re-enrolling after a conflicting edit', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const user = userEvent.setup();
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  const labels = spoke.spec.maasSpokeConfig.managedCluster.labels;
+  labels['ai-grid/enabled'] = 'false';
+  spoke.status.maasSpokeStatus.managedCluster.aiGridMember = false;
+  let writes = 0;
+  setup(`${gridClustersUrl}/id-a`, true, async (path, init) => {
+    if (path === `${workloadRpc}/Get`) return Response.json({ object: spoke });
+    if (path === `${workloadRpc}/Update`) {
+      const { object } = JSON.parse(await new Response(init?.body).text());
+      expect(object.spec.maasSpokeConfig.managedCluster.labels.location).toBe(labels.location);
+      expect(object.metadata.version).toBe(spoke.metadata.version);
+      if (++writes === 1) {
+        labels.location = 'another-requested-location';
+        spoke.metadata.version++;
+        return Response.json({ code: 'aborted', message: 'stale version' }, { status: 409 });
+      }
+      labels['ai-grid/enabled'] = 'true';
+      spoke.metadata.version++;
+      return Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  });
+
+  await user.click(await screen.findByRole('button', { name: 'Add to AI grid' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add cluster to AI grid' });
+  const location = within(dialog).getByRole('textbox', { name: 'Location label' });
+  expect(location).toHaveValue('desired-east');
+  const add = within(dialog).getByRole('button', { name: 'Add' });
+  await user.click(add);
+  expect(await within(dialog).findByText(/Their values are now shown/)).toBeVisible();
+  expect(location).toHaveValue('another-requested-location');
+  await user.click(add);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(writes).toBe(2);
+});
+
+it('dismisses an open edit when refreshing a deleted registration', async () => {
+  apiRouting = '{"clusters":"fulfillment"}';
+  const spoke = spokeFixture('id-a', 'registered', 'hub-a');
+  let deleted = false;
+  const requests = setup(`${gridClustersUrl}/id-a`, true, (path) => {
+    if (path === `${workloadRpc}/Get`) {
+      return deleted ? Response.json({ code: 'not_found' }, { status: 404 }) : Response.json({ object: spoke });
+    }
+    return unexpectedRequest(path);
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'Actions for registered' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit AI grid cluster' });
+  deleted = true;
+  act(() => focusManager.setFocused(true));
+
+  expect(await screen.findByText('Cluster not found')).toBeVisible();
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.queryByTestId('cluster-actions')).not.toBeInTheDocument();
+  expect(requests).toEqual([`${workloadRpc}/Get`, `${workloadRpc}/Get`]);
 });
 
 it('resumes a Fulfillment provisioning watch at its origin after switching the pages to provider', async () => {

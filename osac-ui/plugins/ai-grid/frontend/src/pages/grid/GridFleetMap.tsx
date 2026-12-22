@@ -52,7 +52,16 @@ const pinsSignature = (clusters: FleetCluster[]) =>
   JSON.stringify(
     clusters
       .filter(isMapped)
-      .map((c) => [clusterId(c), c.latitude, c.longitude, c.status, c.siteName, c.region, c.site]),
+      .map((c) => [
+        clusterId(c),
+        clusterDisplayName(c),
+        c.latitude,
+        c.longitude,
+        c.status,
+        c.siteName,
+        c.region,
+        c.site,
+      ]),
   );
 
 export const GridFleetMap: React.FC<Props> = ({ clusters, selected, onSelect, tiles, isFiltered }) => {

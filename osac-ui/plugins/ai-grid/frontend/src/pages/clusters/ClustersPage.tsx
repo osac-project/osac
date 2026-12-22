@@ -37,7 +37,7 @@ import { MissingLabel } from '../../components/MissingLabel';
 import { ClusterSite } from './ClusterSite';
 import { AddClusterButton } from './AddClusterButton';
 import { AI_GRID_SUMMARY, gpuCount, membershipActions } from './clusterInfo';
-import { clusterDetailsPath, useClusterPages } from './clusterPages';
+import { clusterDetailsLink, useClusterPages } from './clusterPages';
 import { ClusterStatusLabel } from './ClusterStatusLabel';
 import { capacityText, configurationText, gpuCountText, gpuSharing } from './gpuText';
 import { ClusterRolesList } from './ClusterRolesHelp';
@@ -430,7 +430,7 @@ export const ClustersPage: React.FC = () => {
                     pageRows.map((c) => (
                       <Tr key={clusterId(c)}>
                         <Td dataLabel="Cluster">
-                          <Link to={clusterDetailsPath(listPath, clusterId(c))}>{c.name}</Link>
+                          <Link {...clusterDetailsLink(listPath, c)}>{c.name}</Link>
                           {c.registration?.hubId && <Content component="small">Hub: {c.registration.hubId}</Content>}
                         </Td>
                         <Td dataLabel="Cluster status">

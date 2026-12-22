@@ -150,12 +150,8 @@ export const updateSpokeLabels = async (transport: Transport, cluster: ClusterVi
     );
   }
   const desiredRole = cluster.labels[LABEL_ROLE];
-  const activeRole = cluster.registration?.observedLabels?.[LABEL_ROLE] || desiredRole;
-  if (
-    activeRole &&
-    (cluster.aiGridEnabled || cluster.labels[LABEL_ENABLED] === 'true') &&
-    labels[LABEL_ROLE] !== desiredRole
-  ) {
+  const existingRole = desiredRole || cluster.registration?.observedLabels?.[LABEL_ROLE];
+  if (existingRole && labels[LABEL_ROLE] !== desiredRole && labels[LABEL_ROLE] !== existingRole) {
     throw new ConnectError(
       'Changing the role of an AI grid cluster through Fulfillment is unavailable.',
       Code.FailedPrecondition,

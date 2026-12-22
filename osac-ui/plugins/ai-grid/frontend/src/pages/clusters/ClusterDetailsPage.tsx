@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import {
-  Alert,
   Breadcrumb,
   BreadcrumbItem,
   Button,
@@ -17,7 +16,7 @@ import {
 } from '@patternfly/react-core';
 import { ExternalLinkAltIcon, PlusCircleIcon } from '@patternfly/react-icons';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import type { GridMembership } from '../../api/clusters';
 import type { ClusterGPUs, GPUNode } from '../../gen/ai_grid/v1/managed_cluster_type_pb';
 import { DetailsList } from '../../components/DetailsList';
@@ -27,7 +26,7 @@ import { PageStateSection } from '../../components/states/PageStateSection';
 import { RelativeTime } from '../../components/RelativeTime';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
 import { StatusLabel } from '../../components/StatusLabel';
-import { useClusterPages } from './clusterPages';
+import { clusterDetailsPath, useClusterPages } from './clusterPages';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
 import { EMPTY_VALUE } from '../../utilities/format';
@@ -54,6 +53,7 @@ import { clusterId, observedLabels, type ClusterView } from './clusterView';
 import { useCluster, useMembershipWrites } from './useClusters';
 import { ClusterSite } from './ClusterSite';
 import { PositionHelp } from './PositionHelp';
+import ClusterRegistrationStatus from './ClusterRegistrationStatus';
 
 /** "68 cores, 65 allocatable", or only the capacity when the hub reports no allocatable value. */
 const withAllocatable = (capacity?: string, allocatable?: string) =>
@@ -85,10 +85,7 @@ const aiGridItems = (c: ClusterView) => {
       value: <StatusLabel isCompact status={c.aiGridEnabled ? c.provisioningStatus : 'Not added'} />,
       'data-testid': 'cluster-membership',
     },
-    {
-      term: 'Location label',
-      value: c.location,
-    },
+    ...(c.registration ? [] : [{ term: 'Location label', value: c.location }]),
     {
       term: 'Role',
       value: !c.aiGridEnabled ? undefined : role ? (
@@ -313,51 +310,15 @@ const Section: React.FC<{ title: string; help?: React.ReactNode; children: React
   </Card>
 );
 
-const ClusterReconciliation = ({ cluster }: { cluster: ClusterView }) => {
-  const registration = cluster.registration;
-  if (!registration) return null;
-  const condition = registration.reconciliation;
-  if (condition?.status === 'False') {
-    return (
-      <Alert isInline variant="danger" title="Unable to reconcile cluster labels">
-        {condition.message}
-      </Alert>
-    );
-  }
-  if (condition?.status !== 'True') {
-    return (
-      <Alert
-        isInline
-        variant="info"
-        title={
-          condition?.reason === 'ObservationPending'
-            ? 'Waiting for label reconciliation'
-            : 'Label reconciliation is unconfirmed'
-        }
-      >
-        {condition?.message}
-      </Alert>
-    );
-  }
-  return (
-    <Alert isInline variant="info" title="Cluster labels reconciled">
-      {cluster.aiGridEnabled &&
-        (registration.provisioning === 'Compliant'
-          ? 'The hub reports provisioning complete.'
-          : registration.provisioning === 'NonCompliant'
-            ? 'The hub reports the provisioning policy is noncompliant.'
-            : registration.provisioning === 'Pending'
-              ? 'Provisioning is pending.'
-              : 'Provisioning status is unavailable.')}
-    </Alert>
-  );
-};
-
 /** A cluster at /clusters/:name: its AI grid membership, what the hub knows about it, and its health. */
 export const ClusterDetailsPage: React.FC = () => {
   const { name = '' } = useParams();
+  const { search, hash, state } = useLocation();
+  const routeState: { registrationId?: string } | null = state;
+  const registrationId =
+    new URLSearchParams(search).get('clusterSource') === 'fulfillment' ? name : routeState?.registrationId;
   const { followWrite } = useBackgroundWrites();
-  const { data: loadedCluster, loaded, error, refresh } = useCluster(name);
+  const { data: loadedCluster, loaded, error, refresh } = useCluster({ name, registrationId });
   const writes = useMembershipWrites();
   const { user } = useConsoleSession();
   const { listPath, title } = useClusterPages();
@@ -370,7 +331,16 @@ export const ClusterDetailsPage: React.FC = () => {
   // it, and neither can a reload started earlier.
   const [confirmed, setConfirmed] = useState<ClusterView>();
   const lastReload = useRef(0);
-  const cluster = loadedCluster ? (confirmed ?? loadedCluster) : undefined;
+  const identity = loadedCluster ? clusterId(loadedCluster) : undefined;
+  const clusterKey = JSON.stringify([name, loadedCluster?.registration !== undefined, identity]);
+  const [previousClusterKey, setPreviousClusterKey] = useState(clusterKey);
+  if (previousClusterKey !== clusterKey) {
+    setPreviousClusterKey(clusterKey);
+    setChange(undefined);
+    setEditing(undefined);
+    setConfirmed(undefined);
+  }
+  const cluster = loadedCluster && previousClusterKey === clusterKey ? (confirmed ?? loadedCluster) : undefined;
 
   /** Loads the cluster again; once the newest reload succeeds, it replaces the confirmed one. */
   const reload = () => {
@@ -456,7 +426,7 @@ export const ClusterDetailsPage: React.FC = () => {
       <Grid hasGutter>
         {cluster.registration && (
           <GridItem>
-            <ClusterReconciliation cluster={cluster} />
+            <ClusterRegistrationStatus cluster={cluster} />
           </GridItem>
         )}
         <GridItem md={6}>
@@ -524,9 +494,20 @@ export const ClusterDetailsPage: React.FC = () => {
     );
   };
 
+  if (loadedCluster?.registration && identity !== name) {
+    return (
+      <Navigate
+        replace
+        to={{ pathname: clusterDetailsPath(listPath, loadedCluster.registration.id), search, hash }}
+        state={{ ...routeState, registrationId: loadedCluster.registration.id }}
+      />
+    );
+  }
+
   return (
     <>
       <PageStateSection
+        key={clusterKey}
         title={cluster?.name ?? title}
         headerAction={actions}
         breadcrumb={
@@ -552,14 +533,14 @@ export const ClusterDetailsPage: React.FC = () => {
       >
         {body()}
       </PageStateSection>
-      {change && (
+      {cluster && change && (
         <MembershipModal
           {...change}
           onConfirm={(membership) => applyChange(change, membership)}
           onClose={() => setChange(undefined)}
         />
       )}
-      {editing && (
+      {cluster && editing && (
         <EditClusterModal
           cluster={editing}
           onConfirm={(labels) => applyEdit(editing, labels)}

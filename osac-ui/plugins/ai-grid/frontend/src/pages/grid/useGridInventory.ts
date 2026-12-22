@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { uniqueClustersByName } from '../clusters/clusterView';
 import { useClusterList } from '../clusters/useClusters';
 
 export const useGridInventory = () => {
@@ -9,5 +10,5 @@ export const useGridInventory = () => {
     () => (read ? data.filter((c) => c.aiGridEnabled).sort((a, b) => a.name.localeCompare(b.name)) : undefined),
     [data, read],
   );
-  return { clusters, loaded, error, updatedAt, refresh };
+  return { clusters, clustersByName: uniqueClustersByName(data), loaded, error, updatedAt, refresh };
 };

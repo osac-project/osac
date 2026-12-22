@@ -24,9 +24,9 @@ import type { ClusterRole } from '../../api/clusters';
 import { ReadOnlyField } from '../../components/ReadOnlyField';
 import { TypeaheadSelect } from '../../components/TypeaheadSelect';
 import { EMPTY_VALUE } from '../../utilities/format';
-import { clusterDetailsPath, useClusterPages } from './clusterPages';
+import { clusterDetailsLink, useClusterPages } from './clusterPages';
 import { ClusterRolesList } from './ClusterRolesHelp';
-import { clusterId, mapPositionOf, type ClusterView } from './clusterView';
+import { mapPositionOf, type ClusterView } from './clusterView';
 import { MapPositionHowSet } from './PositionHelp';
 import { clusterRoles } from './roles';
 import { isFromCloudRegion } from './site';
@@ -205,8 +205,7 @@ export const LocationLabelField: React.FC<TextFieldProps> = ({
             {error && <HelperTextItem variant="error">{error}</HelperTextItem>}
             {cluster.locationProblem && (
               <HelperTextItem variant="warning">
-                Invalid map coordinates.{' '}
-                <Link to={clusterDetailsPath(listPath, clusterId(cluster))}>View cluster details</Link>.
+                Invalid map coordinates. <Link {...clusterDetailsLink(listPath, cluster)}>View cluster details</Link>.
               </HelperTextItem>
             )}
           </HelperText>

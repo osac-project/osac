@@ -172,3 +172,12 @@ export const clusterDisplayName = (cluster: Pick<ClusterView, 'name' | 'registra
 
 export const observedLabels = (cluster: ClusterView) =>
   cluster.registration ? (cluster.registration.observedLabels ?? {}) : cluster.labels;
+
+/** Placement reports identify clusters only by name. A repeated name identifies no registration. */
+export const uniqueClustersByName = <T extends Pick<ClusterView, 'name'>>(clusters: readonly T[]) => {
+  const byName = new Map<string, T | undefined>();
+  for (const cluster of clusters) {
+    byName.set(cluster.name, byName.has(cluster.name) ? undefined : cluster);
+  }
+  return byName;
+};

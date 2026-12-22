@@ -710,9 +710,11 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
-	// Best-effort record: the write proceeds if persistence fails.
+	// The durable record must exist before the write: an unpersisted
+	// fire-and-forget command is invisible to restart recovery and release.
 	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
 		log.Info("failed to record pending power request", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		return false, err
 	}
 
 	log.Info("Powering "+action+" node", "nodeID", bareMetalInstance.Spec.ExternalHostID)
@@ -1113,7 +1115,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkHandoffPowerCycle(
 		return ctrl.Result{}, nil
 	}
 
-	setErr := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, target)
+	setErr := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, target)
 	if setErr != nil && !errors.Is(setErr, management.ErrTransitioning) {
 		r.failNetworkHandoff(bmi, fmt.Sprintf("SetPowerState(%s) failed: %v", target, setErr))
 		return ctrl.Result{}, nil
@@ -1123,7 +1125,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkHandoffPowerCycle(
 	if getErr == nil && powerStatus != nil && !powerStatus.IsTransitioning && powerStatus.State == target {
 		if target == management.PowerOff {
 			// Off confirmed: request On now, then wait on the next pass for On.
-			onErr := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, management.PowerOn)
+			onErr := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, management.PowerOn)
 			if onErr != nil && !errors.Is(onErr, management.ErrTransitioning) {
 				r.failNetworkHandoff(bmi, fmt.Sprintf("SetPowerState(%s) failed: %v", management.PowerOn, onErr))
 				return ctrl.Result{}, nil
@@ -1230,7 +1232,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkOffboardShutdown(
 		return r.waitForNetworkOffboardPowerState(bmi)
 	}
 
-	if err := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, management.PowerOff); err != nil {
+	if err := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, management.PowerOff); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			return r.waitForNetworkOffboardPowerState(bmi)
 		}

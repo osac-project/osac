@@ -195,13 +195,9 @@ type Client struct {
 	machineAPI  *sdk.MachineAPIService
 	trayAPI     *sdk.TrayAPIService
 	instanceAPI *sdk.InstanceAPIService
-	providerAPI *sdk.InfrastructureProviderAPIService
 
 	mu    sync.Mutex
 	token *oauth2.Token
-	// provider caches the infrastructure provider resolved for the configured
-	// org. It is read under mu.
-	provider *InfrastructureProvider
 }
 
 // New validates cfg and returns a client.
@@ -266,7 +262,6 @@ func New(cfg Config) (*Client, error) {
 		machineAPI:  api.MachineAPI,
 		trayAPI:     api.TrayAPI,
 		instanceAPI: api.InstanceAPI,
-		providerAPI: api.InfrastructureProviderAPI,
 	}, nil
 }
 
@@ -455,39 +450,6 @@ type Instance struct {
 	MachineID string            `json:"machineId,omitempty"`
 	Status    string            `json:"status,omitempty"`
 	Labels    map[string]string `json:"labels,omitempty"`
-}
-
-// InfrastructureProvider identifies the provider organization hosting
-// Machines. Machine and tray power operations run in the provider org.
-type InfrastructureProvider struct {
-	ID  string `json:"id,omitempty"`
-	Org string `json:"org,omitempty"`
-}
-
-// CurrentInfrastructureProvider resolves the infrastructure provider serving
-// the configured organization. The first call contacts NICo; later calls
-// reuse the cached result.
-func (c *Client) CurrentInfrastructureProvider(ctx context.Context) (*InfrastructureProvider, error) {
-	c.mu.Lock()
-	cached := c.provider
-	c.mu.Unlock()
-	if cached != nil {
-		return cached, nil
-	}
-	provider, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.InfrastructureProvider, *http.Response, error) {
-		return c.providerAPI.GetCurrentInfrastructureProvider(ctx, c.org).Execute()
-	})
-	if err != nil {
-		return nil, err
-	}
-	if provider == nil || provider.Org == "" {
-		return nil, errors.New("nico infrastructure provider response was empty")
-	}
-	resolved := &InfrastructureProvider{ID: provider.Id, Org: provider.Org}
-	c.mu.Lock()
-	c.provider = resolved
-	c.mu.Unlock()
-	return resolved, nil
 }
 
 // MachinePowerControl applies a Redfish power action to a Machine in the

@@ -1389,7 +1389,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			ctx = context.Background()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				Name:      "reconcileManagement-bareMetalInstance",
+				Name:      "reconcile-management-bmi",
 				Namespace: namespace,
 				UID:       "test-uid-123",
 				Finalizers: []string{
@@ -1400,8 +1400,16 @@ var _ = Describe("BareMetalInstance Controller", func() {
 					Selector: v1alpha1.HostSelectorSpec{
 						HostSelector: map[string]string{"type": hostType},
 					},
+					TemplateID: shared.OsacNoopTemplate,
 				},
 			}
+			Expect(k8sClient.Create(ctx, bareMetalInstance)).To(Succeed())
+			DeferCleanup(func(cleanupCtx context.Context) {
+				controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)
+				controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)
+				Expect(k8sClient.Update(cleanupCtx, bareMetalInstance)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, bareMetalInstance))).To(Succeed())
+			})
 		})
 
 		Context("when the finalizer is missing", func() {
@@ -2009,12 +2017,20 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		BeforeEach(func() {
 			log = logr.Discard()
 			bareMetalInstance = &v1alpha1.BareMetalInstance{
-				Name:      "reconcilePower-bareMetalInstance",
+				Name:      "reconcile-power-bmi",
 				Namespace: namespace,
 				Spec: v1alpha1.BareMetalInstanceSpec{
 					ExternalHostID: "host-123",
+					TemplateID:     shared.OsacNoopTemplate,
+					Selector: v1alpha1.HostSelectorSpec{
+						HostSelector: map[string]string{"type": hostType},
+					},
 				},
 			}
+			Expect(k8sClient.Create(ctx, bareMetalInstance)).To(Succeed())
+			DeferCleanup(func(cleanupCtx context.Context) {
+				Expect(k8sClient.Delete(cleanupCtx, bareMetalInstance)).To(Succeed())
+			})
 		})
 
 		Context("when its currently off and should be on", func() {
@@ -2054,6 +2070,28 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(calledTarget).To(Equal(management.PowerOff))
 				Expect(needsRequeue).To(BeTrue())
+			})
+		})
+
+		Context("when recording the pending power request fails", func() {
+			BeforeEach(func() {
+				powerStatus = &management.PowerStatus{State: management.PowerOff}
+				bareMetalInstance.Spec.RunStrategy = v1alpha1.RunStrategyAlways
+				mockK8sClient.updateFunc = func(context.Context, client.Object, ...client.UpdateOption) error {
+					return errors.New("metadata update failed")
+				}
+			})
+
+			It("should not send the power command", func() {
+				called := false
+				mockMgmtClient.setPowerStateFunc = func(context.Context, string, management.PowerState) error {
+					called = true
+					return nil
+				}
+
+				_, err := reconciler.reconcilePower(ctx, bareMetalInstance, powerStatus, log)
+				Expect(err).To(HaveOccurred())
+				Expect(called).To(BeFalse(), "no power command without the durable pending record")
 			})
 		})
 
@@ -2870,7 +2908,7 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 					HostSelector: map[string]string{"type": "fc430"},
 				},
 				HostClass:  "metal3",
-				TemplateID: "ubuntu_22_04",
+				TemplateID: shared.OsacNoopTemplate,
 				NetworkAttachments: []v1alpha1.BareMetalNetworkAttachment{
 					{
 						SubnetRef: "subnet-tenant-1",
@@ -2988,8 +3026,11 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 		It("observes OFF then ON before completing, without changing PowerSynced", func() {
 			reconciler.NetworkingEnabled = true
 			var setCalls []management.PowerState
-			mockMgmtClient.setPowerStateFunc = func(_ context.Context, _ string, target management.PowerState) error {
+			var setOwners []string
+			mockMgmtClient.setPowerStateFunc = func(ctx context.Context, _ string, target management.PowerState) error {
 				setCalls = append(setCalls, target)
+				owner, _ := management.OwnerUIDFromContext(ctx)
+				setOwners = append(setOwners, owner)
 				return nil
 			}
 			observed := management.PowerOff
@@ -3005,6 +3046,8 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 			Expect(cond.Message).To(Equal("Waiting for host power-on to complete"))
 			Expect(setCalls).To(Equal([]management.PowerState{management.PowerOff, management.PowerOn}),
 				"issue SetPower(Off) and SetPower(On) once Off is observed")
+			Expect(setOwners).To(Equal([]string{"test-uid-handoff", "test-uid-handoff"}),
+				"handoff power writes must carry the requesting BMI UID")
 
 			observed = management.PowerOn
 			_, err = reconciler.reconcileNetworkHandoffPowerCycle(ctx, bareMetalInstance)
@@ -3432,6 +3475,7 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 
 		setPowerCallCount int
 		setPowerTarget    management.PowerState
+		setPowerOwner     string
 	)
 
 	BeforeEach(func() {
@@ -3440,9 +3484,10 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 
 		setPowerCallCount = 0
 
-		mockMgmtClient.setPowerStateFunc = func(_ context.Context, _ string, target management.PowerState) error {
+		mockMgmtClient.setPowerStateFunc = func(ctx context.Context, _ string, target management.PowerState) error {
 			setPowerCallCount++
 			setPowerTarget = target
+			setPowerOwner, _ = management.OwnerUIDFromContext(ctx)
 			return nil
 		}
 
@@ -3471,7 +3516,7 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 					HostSelector: map[string]string{"type": "fc430"},
 				},
 				HostClass:  "metal3",
-				TemplateID: "ubuntu_22_04",
+				TemplateID: shared.OsacNoopTemplate,
 				NetworkAttachments: []v1alpha1.BareMetalNetworkAttachment{
 					{SubnetRef: "subnet-1", Interface: "eth0", Primary: true},
 				},
@@ -3489,6 +3534,8 @@ var _ = Describe("BareMetalInstance network offboard shutdown (OSAC-1448)", func
 		Expect(result.RequeueAfter).To(Equal(networkRetryInterval))
 		Expect(setPowerCallCount).To(Equal(1))
 		Expect(setPowerTarget).To(Equal(management.PowerOff))
+		Expect(setPowerOwner).To(Equal("test-uid-offboard"),
+			"offboard power writes must carry the requesting BMI UID")
 
 		cond := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionNetworkOffboardComplete)
 		Expect(cond).NotTo(BeNil())

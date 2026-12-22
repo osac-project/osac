@@ -633,35 +633,4 @@ var _ = Describe("NICo client", func() {
 			Expect(instance.Labels["osac.openshift.io/bmi-uid"]).To(Equal("uid-1"))
 		})
 	})
-
-	Describe("infrastructure provider", func() {
-		It("resolves and caches the provider", func() {
-			var hitCount atomic.Int32
-
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/token":
-					writeToken(w)
-				case "/v2/org/test-org/nico/infrastructure-provider/current":
-					hitCount.Add(1)
-					respondJSON(w, http.StatusOK, `{"id":"provider-1","org":"infra"}`)
-				default:
-					http.NotFound(w, r)
-				}
-			}))
-			defer server.Close()
-
-			client, err := New(testConfig(server.URL))
-			Expect(err).NotTo(HaveOccurred())
-
-			provider, err := client.CurrentInfrastructureProvider(GinkgoT().Context())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(provider.Org).To(Equal("infra"))
-			Expect(provider.ID).To(Equal("provider-1"))
-
-			_, err = client.CurrentInfrastructureProvider(GinkgoT().Context())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(hitCount.Load()).To(Equal(int32(1)), "provider must be cached after the first lookup")
-		})
-	})
 })

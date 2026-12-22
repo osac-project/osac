@@ -29,7 +29,6 @@ import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPa
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
-import { SecurityGroupEditRulesPage } from '@osac/ui-components/pages/networking/SecurityGroupEditRulesPage';
 import { SecurityGroupsListPage } from '@osac/ui-components/pages/networking/SecurityGroupsListPage';
 import { SubnetCreatePage } from '@osac/ui-components/pages/networking/SubnetCreatePage';
 import { SubnetDetailPage } from '@osac/ui-components/pages/networking/SubnetDetailPage';
@@ -443,14 +442,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <SecurityGroupCreatePage />
-            </ShellRoute>
-          }
-        />
-        <Route
-          path="/networking/security-groups/:id/edit-rules"
-          element={
-            <ShellRoute>
-              <SecurityGroupEditRulesPage />
             </ShellRoute>
           }
         />

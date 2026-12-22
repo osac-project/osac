@@ -158,7 +158,6 @@
   "Available when the security group is Ready or Failed.": "Available when the security group is Ready or Failed.",
   "Awaiting provisioning": "Awaiting provisioning",
   "Back": "Back",
-  "Back to security group": "Back to security group",
   "Backend": "Backend",
   "Backend associations": "Backend associations",
   "Backend IDs are shown in place of names until this recovers. This is separate from the normal fallback shown when a tier references a backend that no longer exists.": "Backend IDs are shown in place of names until this recovers. This is separate from the normal fallback shown when a tier references a backend that no longer exists.",

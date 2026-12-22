@@ -162,13 +162,13 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   E2E coverage.
 - Quota tables and APIs ([DEV] [OSAC-7613](https://redhat.atlassian.net/browse/OSAC-7613)):
   the five quota tables are covered by
-  `internal/database/migrations/154_create_quota_tables_test.go` (per-scope
+  `internal/database/migrations/20261124114839_create_quota_tables_test.go` (per-scope
   dimension uniqueness including pending deletion, identity and ownership
   immutability, tenant and project foreign keys, the one-pending-request rule,
   the changes-table audit of limit changes, the outbox's tenant and project
   references, and the active companions); the concurrent link indexes the
   usage counter nets against, the volumes name-pattern index and the
-  bare-metal instances cluster-link index (migrations 155 and 156), by their
+  bare-metal instances cluster-link index (`create_quota_volume_name_pattern_index` and `create_quota_cluster_link_index`), by their
   own migration tests; the
   quota limit, default limit, threshold, limit request and usage services by
   `internal/servers/quota_servers_test.go` against real PostgreSQL; and the

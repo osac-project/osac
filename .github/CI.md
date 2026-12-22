@@ -57,9 +57,9 @@ result with `git merge-tree` (objects only: nothing is checked out or run). A co
 takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
 the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
 the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
-on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
-conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
-`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+on again once the new commit is approved. Fulfillment migrations use [unique UTC timestamps](../fulfillment-service/internal/database/README.md#adding-a-migration),
+so independent PRs do not need to edit a shared manifest.
+A conflict with the base branch alone is GitHub's to
 report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
 `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
 summary can be read.

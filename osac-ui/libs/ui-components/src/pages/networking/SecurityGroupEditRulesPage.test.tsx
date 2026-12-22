@@ -5,8 +5,10 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  ConditionStatus,
   Protocol,
   type SecurityGroup,
+  SecurityGroupConditionType,
   SecurityGroupSchema,
   SecurityGroupState,
   type SecurityGroupsUpdateRequest,
@@ -190,11 +192,6 @@ describe('SecurityGroupEditRulesPage', () => {
       securityGroup({ status: { state: SecurityGroupState.PENDING } }),
       'Available when the security group is Ready or Failed.',
     ],
-    [
-      'a READY group that is updating',
-      securityGroup({ status: { state: SecurityGroupState.READY, message: 'Updating rules' } }),
-      'Available when the security group is Ready or Failed.',
-    ],
   ])('refuses to edit %s', async (_label, group, reason) => {
     renderPage({ group: group });
 
@@ -204,6 +201,32 @@ describe('SecurityGroupEditRulesPage', () => {
 
   it('allows a FAILED group to be edited', async () => {
     renderPage({ group: securityGroup({ status: { state: SecurityGroupState.FAILED } }) });
+
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('allows editing a READY group while the update is pending a condition', async () => {
+    renderPage({ group: securityGroup() });
+
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('allows editing a READY group whose condition reason is Updating', async () => {
+    renderPage({
+      group: securityGroup({
+        status: {
+          state: SecurityGroupState.READY,
+          message: 'Updating',
+          conditions: [
+            {
+              type: SecurityGroupConditionType.READY,
+              status: ConditionStatus.TRUE,
+              reason: 'Updating',
+            },
+          ],
+        },
+      }),
+    });
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
   });

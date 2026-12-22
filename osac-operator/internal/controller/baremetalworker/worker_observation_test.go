@@ -5,8 +5,6 @@ package baremetalworker
 
 import (
 	"context"
-	"fmt"
-	"reflect"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -20,6 +18,17 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+func indexWorkerBMIs(r *Reconciler, bmis []*privatev1.BareMetalInstance) *workerObservation {
+	instances := make([]workerInstance, 0, len(bmis))
+	for _, bmi := range bmis {
+		instances = append(instances, bareMetalInstance{bmi})
+	}
+	instanceClient := bareMetalWorkerClient{fulfillment: r.fulfillment, networkingEnabled: r.NetworkingProvisioningEnabled}
+	return &workerObservation{instances: map[v1alpha1.WorkerKind]*instanceObservation{
+		v1alpha1.WorkerKindBareMetalInstance: indexWorkerInstances(instanceClient, instances),
+	}}
+}
 
 // R05-U1: one logical BMI List and one Agent observation stage per invocation;
 // a recorded ID that the List already returned needs no BMI Get.
@@ -65,15 +74,13 @@ var _ = Describe("Invocation-local fallback Get caching", func() {
 			}
 			fc.bmis = tt.bmis
 			fc.getErr = tt.err
-			r.macResolver = nil
-			observed := indexWorkerBMIs(nil)
+			observed := indexWorkerBMIs(r, nil)
 			observed.agents = &unstructured.UnstructuredList{}
 			_, _ = r.observeExistingWorkers(context.Background(), co, "tenant", observed)
 			// A later stage reusing the same invocation snapshot must not pay for
 			// the same fallback Get again.
-			resolve := r.workerMACResolver(observed)
 			for range 3 {
-				_ = resolve(context.Background(), "recorded-id")
+				_ = r.observeWorkerMACs(context.Background(), co.Status.Workers, observed)
 			}
 			Expect(fc.gets).To(Equal(1), "fallback Gets=%d, want 1", fc.gets)
 		})
@@ -84,12 +91,12 @@ var _ = Describe("Invocation-local fallback Get caching", func() {
 // the attachment the List returned last.
 var _ = It("resolves every attachment MAC for initial Agent discovery", func() {
 	r := &Reconciler{NetworkingProvisioningEnabled: true}
-	observed := indexWorkerBMIs(nil)
-	observed.networkAttachmentsByID["bmi-1"] = []*v1alpha1.NetworkAttachment{
+	observed := indexWorkerBMIs(r, nil)
+	observed.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID["bmi-1"] = []*v1alpha1.NetworkAttachment{
 		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "aa:bb:cc:dd:ee:01"}}},
 		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "aa:bb:cc:dd:ee:02"}}},
 	}
-	Expect(r.workerMACResolver(observed)(context.Background(), "bmi-1")).To(
+	Expect(observed.instances[v1alpha1.WorkerKindBareMetalInstance].macAddresses(context.Background(), "bmi-1", true)).To(
 		Equal([]string{"aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"}))
 })
 
@@ -101,24 +108,23 @@ var _ = It("discards the observation snapshot after a mutation", func() {
 		Expect(err).NotTo(HaveOccurred())
 	}
 	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	observed := indexWorkerBMIs(nil)
+	observed := indexWorkerBMIs(r, nil)
 	_, res, err := r.reconcileDueWorkerCapacity(context.Background(), co,
 		authoritativeTestCluster(context.Background(), r, co), workerCreationInputs{}, observed)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(res.IsZero()).To(BeFalse(), "create did not return at its durable boundary")
 	Expect(fc.names).To(HaveLen(1), "creates=%v, want one", fc.names)
-	Expect(observed.byID).To(BeEmpty(), "post-mutation index repair leaked into the observation: byID=%v byName=%v", observed.byID, observed.byName)
-	Expect(observed.byName).To(BeEmpty(), "post-mutation index repair leaked into the observation: byID=%v byName=%v", observed.byID, observed.byName)
+	Expect(observed.instances[v1alpha1.WorkerKindBareMetalInstance].byID).To(BeEmpty(), "post-mutation index repair leaked into the observation: byID=%v byName=%v", observed.instances[v1alpha1.WorkerKindBareMetalInstance].byID, observed.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
+	Expect(observed.instances[v1alpha1.WorkerKindBareMetalInstance].byName).To(BeEmpty(), "post-mutation index repair leaked into the observation: byID=%v byName=%v", observed.instances[v1alpha1.WorkerKindBareMetalInstance].byID, observed.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
 })
 
-// R05-U4: reconciled orders keep independent observation state; concurrent use
-// never mutates reconciler fields, and a configured MAC resolver still wins.
-var _ = It("keeps concurrent observations isolated and honors the configured MAC resolver", func() {
+// R05-U4: reconciled orders keep independent observation state.
+var _ = It("keeps concurrent observations isolated", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
 	order := &v1alpha1.ClusterOrder{Name: "order"}
-	first := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "a", "id-a")})
-	second := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(order, "b", "id-b")})
+	first := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(order, "a", "id-a")})
+	second := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(order, "b", "id-b")})
 
 	var wg sync.WaitGroup
 	for _, observed := range []*workerObservation{first, second} {
@@ -128,18 +134,42 @@ var _ = It("keeps concurrent observations isolated and honors the configured MAC
 
 			defer wg.Done()
 			for range 100 {
-				Expect(o.byName).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.byID, o.byName)
-				Expect(o.byID).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.byID, o.byName)
-				_ = r.workerMACResolver(o)
+				Expect(o.instances[v1alpha1.WorkerKindBareMetalInstance].byName).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.instances[v1alpha1.WorkerKindBareMetalInstance].byID, o.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
+				Expect(o.instances[v1alpha1.WorkerKindBareMetalInstance].byID).To(HaveLen(1), "observation index mutated: byID=%v byName=%v", o.instances[v1alpha1.WorkerKindBareMetalInstance].byID, o.instances[v1alpha1.WorkerKindBareMetalInstance].byName)
+				for id := range o.instances[v1alpha1.WorkerKindBareMetalInstance].byID {
+					_ = o.instances[v1alpha1.WorkerKindBareMetalInstance].macAddresses(ctx, id, false)
+				}
 			}
 		}(observed)
 	}
 	wg.Wait()
-	Expect(first.byID).To(HaveLen(1), "observations shared index state: first=%v second=%v", first.byID, second.byID)
-	Expect(second.byID).To(HaveLen(1), "observations shared index state: first=%v second=%v", first.byID, second.byID)
-	Expect(r.macResolver).To(BeNil(), "observation mutated the reconciler resolver")
-	r.SetMACResolver(func(context.Context, string) []string { return []string{"override"} })
-	if got := r.workerMACResolver(first)(ctx, "id-a"); !reflect.DeepEqual(got, []string{"override"}) {
-		Fail(fmt.Sprintf("configured override ignored: %v", got))
+	Expect(first.instances[v1alpha1.WorkerKindBareMetalInstance].byID).To(HaveLen(1), "observations shared index state: first=%v second=%v", first.instances[v1alpha1.WorkerKindBareMetalInstance].byID, second.instances[v1alpha1.WorkerKindBareMetalInstance].byID)
+	Expect(second.instances[v1alpha1.WorkerKindBareMetalInstance].byID).To(HaveLen(1), "observations shared index state: first=%v second=%v", first.instances[v1alpha1.WorkerKindBareMetalInstance].byID, second.instances[v1alpha1.WorkerKindBareMetalInstance].byID)
+})
+
+var _ = It("keeps identical BM and VM names, IDs and attachment keys separate", func() {
+	ctx := context.Background()
+	r := &Reconciler{NetworkingProvisioningEnabled: true}
+	co := &v1alpha1.ClusterOrder{Name: "order"}
+	bmi := ownedBMIFixture(co, "same-name", "same-id")
+	bmi.SetStatus(privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{
+		Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: "02:00:00:00:00:01"}.Build()},
+	}.Build()}.Build())
+	vm := ownedComputeFixture(co, "same-name", "same-id")
+	vm.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
+		privatev1.ComputeInstanceInterfaceStatus_builder{MacAddress: "02:00:00:00:00:02"}.Build(),
+	})
+	observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi})
+	observed.instances[v1alpha1.WorkerKindComputeInstance] = indexWorkerInstances(computeWorkerClient{fulfillment: r.fulfillment}, []workerInstance{computeInstance{vm}})
+	bm, err := observed.instances[v1alpha1.WorkerKindBareMetalInstance].exactOwnedName(co, "tenant", "same-name")
+	Expect(err).NotTo(HaveOccurred())
+	ci, err := observed.instances[v1alpha1.WorkerKindComputeInstance].exactOwnedName(co, "tenant", "same-name")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(bm.MACAddresses()).To(Equal([]string{"02:00:00:00:00:01"}))
+	Expect(ci.MACAddresses()).To(Equal([]string{"02:00:00:00:00:02"}))
+	observed.instances[v1alpha1.WorkerKindBareMetalInstance].networkAttachmentsByID["same-id"] = []*v1alpha1.NetworkAttachment{
+		{Spec: v1alpha1.NetworkAttachmentSpec{Interface: v1alpha1.NetworkAttachmentInterface{MACAddress: "02:00:00:00:00:03"}}},
 	}
+	Expect(observed.instances[v1alpha1.WorkerKindBareMetalInstance].macAddresses(ctx, "same-id", true)).To(Equal([]string{"02:00:00:00:00:03"}))
+	Expect(observed.instances[v1alpha1.WorkerKindComputeInstance].macAddresses(ctx, "same-id", true)).To(Equal([]string{"02:00:00:00:00:02"}))
 })

@@ -26,7 +26,6 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -109,7 +108,7 @@ func (r *Reconciler) handleFailedWorkers(
 				continue
 			}
 			if errors.Is(err, errConflictingAgentPending) {
-				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.Instance.ID)
+				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "instanceID", w.Instance.ID)
 				continue
 			}
 			if errors.Is(err, errWorkerRecoveryPending) {
@@ -121,7 +120,7 @@ func (r *Reconciler) handleFailedWorkers(
 		if !gone {
 			return nil
 		}
-		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "bmiID", w.Instance.ID)
+		log.Info("confirmed failed incarnation cleanup", "worker", w.Name, "instanceID", w.Instance.ID)
 		// AttemptCount is the monotonic identity of the worker attempt. RetryCount
 		// is deliberately independent: a healthy interval may clear it without
 		// changing the resource identity or making the next failure look old.
@@ -132,6 +131,8 @@ func (r *Reconciler) handleFailedWorkers(
 		now := metav1.Now()
 		retryTime := metav1.NewTime(now.Add(backoff))
 		w.NextRetryTime = &retryTime
+		// Clear the deleted instance's ID and its Agent reference before the
+		// next attempt can create a replacement.
 		w.Instance.ID = ""
 		w.Agent = nil
 		w.RegistrationDeadline = nil
@@ -158,39 +159,26 @@ func workerHasRetryHistory(worker v1alpha1.WorkerStatus) bool {
 		worker.LastFailureMessage != "" || worker.LastFailureTime != nil || worker.NextRetryTime != nil
 }
 
-func hasFailedIncarnations(workers []v1alpha1.WorkerStatus) bool {
-	for _, w := range workers {
-		if w.Phase == workerPhaseFailed && w.Instance.ID != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// retryFailedWorker creates a replacement BMI for a failed worker whose retry is due.
-// Returns a non-zero result if the fulfillment service is unavailable. If the worker is not
-// eligible for retry, this is a no-op.
+// retryFailedWorker creates or recovers the replacement instance when retry is
+// due. It updates prev with the instance ID; the caller saves prev in
+// ClusterOrder status before the next reconciliation.
 func (r *Reconciler) retryFailedWorker(
-	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
-	nr *v1alpha1.NodeRequest, prev *v1alpha1.WorkerStatus,
-	image *privatev1.DiskImageReference, ignitionRaw, filter string,
-) (ctrl.Result, error) {
+	ctx context.Context, instanceClient workerInstanceClient, params workerCreateParams,
+	prev *v1alpha1.WorkerStatus, filter string,
+) error {
 	if prev.Phase != workerPhaseFailed || prev.Instance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
-		return ctrl.Result{}, nil
+		return nil
 	}
 	log := ctrllog.FromContext(ctx)
-	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, prev.Instance.Name, image, ignitionRaw, filter)
+	instance, err := r.ensureInstance(ctx, instanceClient, params, filter)
 	if err != nil {
-		return ctrl.Result{}, err
+		return err
 	}
-	if !res.IsZero() {
-		return res, nil
-	}
-	log.Info("created replacement BMI for failed worker", jsonNameField, prev.Name, "attempt", prev.AttemptCount, "id", bmi.GetId())
-	workerCreated(prev, bmi.GetMetadata().GetName(), bmi.GetId())
-	r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerRetry, "RetryWorker",
+	log.Info("created replacement instance for failed worker", jsonNameField, prev.Name, "attempt", prev.AttemptCount, "id", instance.GetId())
+	workerCreated(prev, instance.GetMetadata().GetName(), instance.GetId())
+	r.recorder.Eventf(params.Order, nil, corev1.EventTypeNormal, eventReasonWorkerRetry, "RetryWorker",
 		"worker %s: retry attempt %d", prev.Name, prev.AttemptCount)
-	return ctrl.Result{}, nil
+	return nil
 }
 
 // isRetryDue returns true if a Failed worker's NextRetryTime has passed (or is nil).

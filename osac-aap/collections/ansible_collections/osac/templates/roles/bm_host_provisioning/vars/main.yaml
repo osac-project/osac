@@ -2,3 +2,6 @@
 supported_host_classes:
   - metal3
   - openstack
+
+nico_os_sync_retries: 60
+nico_os_sync_delay: 5

@@ -733,6 +733,36 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Expect(proto.Equal(updated.GetObject().GetFields().GetSshKey(), created.GetObject().GetFields().GetSshKey())).
 				To(BeTrue(), "the protected reference remains unchanged")
 
+			By("rejecting a destination-only change to the same key")
+			protectedReference := configuredCatalogItemSSHKey(updated.GetObject().GetFields().GetSshKey())
+			changedDestination := privatev1.SecretReference_builder{
+				Id: protectedReference.GetId(), Name: protectedReference.GetName(), Project: "apps",
+			}.Build()
+			_, err = tenantAdminServer.Update(tenantAdminCtx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Id: created.GetObject().GetId(),
+					Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+							Editable: privatev1.EditableFullSecretReferenceField_builder{
+								DefaultValue: changedDestination,
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fields.ssh_key"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			storedAfterDestinationChange, err := tenantAdminServer.Get(tenantAdminCtx,
+				privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			storedReference := configuredCatalogItemSSHKey(storedAfterDestinationChange.GetObject().GetFields().GetSshKey())
+			Expect(proto.Equal(storedReference, protectedReference)).To(BeTrue(),
+				"a rejected destination change must preserve the complete SSH-key reference")
+			Expect(storedReference.GetProject()).To(Equal("system"),
+				"a rejected destination change must preserve the protected project")
+			Expect(storedAfterDestinationChange.GetObject().GetMetadata().GetProject()).To(Equal(
+				updated.GetObject().GetMetadata().GetProject()), "the Catalog Item destination must remain unchanged")
+
 			seedTenantProject(testTenant, "apps")
 			_, err = secret.Create().SetObject(privatev1.Secret_builder{
 				Id: "catalog-replacement-bootdisk-key",

@@ -60,13 +60,15 @@ var _ = Describe("PriceEstimates REST contract", func() {
 		mux := newGatewayMux()
 		Expect(publicv1.RegisterPriceEstimatesHandlerClient(context.Background(), mux, client)).To(Succeed())
 		request := httptest.NewRequest(http.MethodPost, "/api/fulfillment/v1/billing/price_estimates",
-			strings.NewReader(`{"configuration":{"project":"selected-project","compute_instance":{"catalog_item":{"id":"item-1"},"instance_type":{"name":"small"}}}}`))
+			strings.NewReader(`{"configuration":{"project":"selected-project","compute_instance":{"catalog_item":{"id":"item-1"},"instance_type":{"name":"small"},"additional_disks":{"items":[]}}}}`))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
 		Expect(response.Code).To(Equal(http.StatusOK))
 		Expect(client.request.GetConfiguration().GetProject()).To(Equal("selected-project"))
 		Expect(client.request.GetConfiguration().GetComputeInstance().GetCatalogItem().GetId()).To(Equal("item-1"))
+		Expect(client.request.GetConfiguration().GetComputeInstance().HasAdditionalDisks()).To(BeTrue())
+		Expect(client.request.GetConfiguration().GetComputeInstance().GetAdditionalDisks().GetItems()).To(BeEmpty())
 		Expect(response.Body.String()).To(MatchJSON(`{"currency_code":"USD","components":[{"service":"compute_instance","description":"small","rate_amount":"0.000123","rate_unit":"second","hourly_amount":"0.4428","monthly_amount":"323.244"}],"hourly_amount":"0.4428","monthly_amount":"323.244","status":"PRICE_ESTIMATE_STATUS_CURRENT"}`))
 	})
 
@@ -84,6 +86,7 @@ var _ = Describe("PriceEstimates REST contract", func() {
 		mux.ServeHTTP(response, request)
 		Expect(response.Code).To(Equal(http.StatusBadRequest))
 		Expect(response.Body.String()).To(ContainSubstring("BILLING_NOT_CONFIGURED"))
+		Expect(client.request.GetConfiguration().GetComputeInstance().HasAdditionalDisks()).To(BeFalse())
 	})
 
 	It("does not register a PricingQueries service in the public or private proto registries", func() {

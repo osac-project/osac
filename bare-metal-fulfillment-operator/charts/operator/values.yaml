@@ -2,6 +2,17 @@ global:
   networking:
     # Shared provider-networking setting, independent of service/controller enablement.
     provisioningEnabled: true
+  # Standalone-install defaults; the osac-installer umbrella overrides these.
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""
 
 fullnameOverride: "bmf-operator"
 
@@ -39,7 +50,10 @@ env:
   aapInsecureSkipVerify: ""
 
 secretAPI:
-  url: "https://fulfillment-internal-api:8001"
+  # Empty derives the URL from the ingress driver (gatewayapi: the
+  # Gateway's own Service, the private one in split mode; other drivers:
+  # fulfillment-internal-api:8001). An explicit value overrides.
+  url: ""
   # Must match the OIDC issuer configured for the Fulfillment Service.
   issuerUrl: ""
   caBundle:

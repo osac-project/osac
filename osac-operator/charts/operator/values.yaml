@@ -5,6 +5,17 @@ global:
   fulfillmentTrust:
     enabled: false
     tenantNamespace: osac-csi
+  # Standalone-install defaults; the osac-installer umbrella overrides these.
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      namespace: ""
+      serviceDns: ""
 
 image:
   repository: ghcr.io/osac-project/osac-operator
@@ -56,6 +67,9 @@ ignition:
   trustIngressCA: false
 
 fulfillment:
+  # Empty derives the dial address from the ingress driver (gatewayapi:
+  # the Gateway's own Service, the private one in split mode; other
+  # drivers: fulfillment-internal-api:8001). An explicit value overrides.
   serverAddress: ""
   credentials:
     secretName: fulfillment-controller-credentials

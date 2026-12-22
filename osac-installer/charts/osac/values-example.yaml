@@ -118,9 +118,11 @@ operator:
   # Fulfillment service gRPC connection. The operator reports resource state
   # back to the fulfillment service for multi-cluster coordination.
   fulfillment:
-    # Internal gRPC address — must use the internal Envoy listener that
-    # routes both public and private API methods.
-    serverAddress: "fulfillment-internal-api:8001"
+    # Internal gRPC address. Empty derives it from the ingress driver
+    # (gatewayapi: the Gateway's own Service, the private one in split
+    # mode; other drivers: the internal Envoy listener that routes both
+    # public and private API methods).
+    serverAddress: ""
     # osac-infra provisions this for bundled Keycloak; external Keycloak setups
     # must provide a matching Secret.
     credentials:
@@ -399,7 +401,10 @@ aap:
       enabled: true
       config:
         OSAC_TEMPLATE_COLLECTIONS: "osac.templates"
-        OSAC_FULFILLMENT_SERVICE_URI: "https://fulfillment-internal-api:8001"
+        # Empty derives the URI from the ingress driver (gatewayapi: the
+        # Gateway's own Service, the private one in split mode; other
+        # drivers: fulfillment-internal-api:8001).
+        OSAC_FULFILLMENT_SERVICE_URI: ""
 
 # ---------------------
 # Bare Metal Fulfillment Operator — BCM Backend
@@ -476,8 +481,10 @@ bmf:
 # BMF Secret API client
 # ---------------------
   secretAPI:
-    # Secret API gRPC endpoint.
-    url: "https://fulfillment-internal-api:8001"
+    # Secret API gRPC endpoint. Empty derives it from the ingress driver
+    # (gatewayapi: the Gateway's own Service, the private one in split
+    # mode; other drivers: fulfillment-internal-api:8001).
+    url: ""
     # Must match service.auth.issuerUrl.
     issuerUrl: "https://keycloak.keycloak.svc.cluster.local/realms/osac"
     caBundle:

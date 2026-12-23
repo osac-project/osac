@@ -20,13 +20,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 	registrationpause "github.com/osac-project/osac/fulfillment-service/it/fixtures/registration-pause"
 )
 
@@ -72,6 +76,74 @@ var _ = Describe("Private fixture journals", func() {
 		Expect(unlock()).NotTo(Succeed())
 		_, err = os.Lstat(path + ".lock")
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("reports an unlock failure alongside an action error", func() {
+		lease := `{"version":1,"runID":"run-a","tenant":"tenant-a","project":"","vmName":"vm-a","armedAt":"2026-12-23T12:00:00Z","expiresAt":"2026-12-23T12:05:00Z","vmID":"","released":false}`
+		name, err := computeinstance.TestRegistrationHoldName(lease)
+		Expect(err).NotTo(HaveOccurred())
+		state := registrationpause.State{
+			Namespace: "fixture", Deployment: "controller", Container: "controller", ServiceAccount: "controller",
+			DeploymentUID: "deployment-uid", RunID: "run-a", LeaseName: name, LeaseUID: "lease-a",
+			LeaseJSON: lease, Flag: "--test-volume-registration-hold=fixture/" + name + "@lease-a",
+		}
+		data, err := json.Marshal(state)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
+
+		listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+		Expect(listenErr).NotTo(HaveOccurred())
+		DeferCleanup(listener.Close)
+		go func() {
+			for {
+				connection, acceptErr := listener.Accept()
+				if acceptErr != nil {
+					return
+				}
+				_ = connection
+			}
+		}()
+		kubeconfig := filepath.Join(filepath.Dir(path), "kubeconfig")
+		Expect(os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://127.0.0.1:%d
+contexts:
+- name: ctx
+  context:
+    cluster: c
+    user: u
+current-context: ctx
+users:
+- name: u
+  user: {}
+`, listener.Addr().(*net.TCPAddr).Port)), 0o600)).To(Succeed())
+
+		lockPath := path + ".lock"
+		go func() {
+			for range 5000 {
+				if _, statErr := os.Lstat(lockPath); statErr == nil {
+					if os.Remove(lockPath) == nil {
+						_ = os.MkdirAll(filepath.Join(lockPath, "stale"), 0o700)
+					}
+					return
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+		}()
+
+		var output bytes.Buffer
+		args := []string{
+			"--action=release", "--kubeconfig=" + kubeconfig, "--context=ctx", "--journal=" + path,
+			"--namespace=fixture", "--deployment=controller", "--container=controller",
+			"--service-account=controller", "--timeout=1s",
+		}
+		err = run(context.Background(), args, &output)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("directory not empty"))
+		Expect(output.Len()).To(BeZero())
 	})
 
 	It("never overwrites an existing run's journal during install", func() {

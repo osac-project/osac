@@ -44,7 +44,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, output io.Writer) error {
+func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	flags := flag.NewFlagSet("registration-pause", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	action := flags.String("action", "", "install, ready, bind, release, or cleanup")
@@ -96,7 +96,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	unlocked := false
 	defer func() {
 		if !unlocked {
-			_ = unlock()
+			err = errors.Join(err, unlock())
 		}
 	}()
 	options.Save = func(state registrationpause.State) error { return saveState(*journal, state) }

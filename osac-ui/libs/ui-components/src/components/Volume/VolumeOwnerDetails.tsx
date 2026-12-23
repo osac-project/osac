@@ -6,7 +6,7 @@ import {
 
 import type { VolumeSpec } from '@osac/types';
 
-import { getVolumeOwnerDisplay } from './utils';
+import VolumeOwnerValue from './VolumeOwnerValue';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface VolumeOwnerDetailsProps {
@@ -15,23 +15,18 @@ interface VolumeOwnerDetailsProps {
 
 const VolumeOwnerDetails = ({ owner }: VolumeOwnerDetailsProps) => {
   const { t } = useTranslation();
-  const display = getVolumeOwnerDisplay(owner, t);
 
-  if (!display) {
+  if (owner?.case === undefined) {
     return null;
   }
 
   return (
-    <>
-      <DescriptionListGroup>
-        <DescriptionListTerm>{t('Owner Type')}</DescriptionListTerm>
-        <DescriptionListDescription>{display.type}</DescriptionListDescription>
-      </DescriptionListGroup>
-      <DescriptionListGroup>
-        <DescriptionListTerm>{t('Owner')}</DescriptionListTerm>
-        <DescriptionListDescription>{display.name}</DescriptionListDescription>
-      </DescriptionListGroup>
-    </>
+    <DescriptionListGroup>
+      <DescriptionListTerm>{t('Owner')}</DescriptionListTerm>
+      <DescriptionListDescription>
+        <VolumeOwnerValue owner={owner} />
+      </DescriptionListDescription>
+    </DescriptionListGroup>
   );
 };
 

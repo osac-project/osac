@@ -58,6 +58,8 @@ const renderAt = (path: string) =>
   renderWithProviders(
     <Routes>
       <Route path="/storage/volumes/*" element={<VolumeRoutes />} />
+      <Route path="/vms/:id" element={<h1>Virtual machine destination</h1>} />
+      <Route path="/clusters/:id" element={<h1>Cluster destination</h1>} />
     </Routes>,
     {
       session: { role: 'tenant-user' },
@@ -76,19 +78,31 @@ const renderAt = (path: string) =>
   );
 
 const expectOwnerDetails = (
-  view: Pick<typeof screen, 'getByText' | 'queryByText'>,
+  view: Pick<typeof screen, 'queryAllByRole'>,
   item: VolumeDisplayCase,
 ) => {
-  if (item.ownerType) {
-    expect(view.getByText('Owner Type').closest('dt')?.nextElementSibling?.textContent).toBe(
-      item.ownerType,
-    );
-    expect(view.getByText('Owner').closest('dt')?.nextElementSibling?.textContent).toBe(
-      item.ownerName,
-    );
+  const terms = view.queryAllByRole('term');
+  expect(terms.map((term) => term.textContent)).not.toContain('Owner Type');
+  const ownerTerms = terms.filter((term) => term.textContent === 'Owner');
+  if (!item.ownerType) {
+    expect(ownerTerms).toHaveLength(0);
+    return;
+  }
+
+  expect(ownerTerms).toHaveLength(1);
+  const description = ownerTerms[0]?.nextElementSibling;
+  assert(description instanceof HTMLElement && description.matches('dd'));
+  const owner = within(description);
+  expect(owner.getByRole('img')).toHaveAccessibleName(item.ownerType);
+
+  if (item.ownerHref) {
+    const link = owner.getByRole('link');
+    expect(link).toHaveAccessibleName(item.ownerName);
+    expect(link).toHaveAttribute('href', item.ownerHref);
+    expect(link.parentElement?.closest('a')).toBeNull();
   } else {
-    expect(view.queryByText('Owner Type')).not.toBeInTheDocument();
-    expect(view.queryByText('Owner')).not.toBeInTheDocument();
+    expect(owner.queryByRole('link')).not.toBeInTheDocument();
+    expect(description).toHaveTextContent(item.ownerName ?? '—');
   }
 };
 
@@ -129,6 +143,7 @@ describe('Tenant volume ownership and state', () => {
 
     for (const item of cases) {
       const link = await screen.findByRole('link', { name: item.id });
+      expect(link).toHaveAttribute('href', `/storage/volumes/${item.id}`);
       const card = link.closest<HTMLElement>('.pf-v6-c-card');
       assert(card, `Expected a card for ${item.id}`);
       const view = within(card);
@@ -136,6 +151,20 @@ describe('Tenant volume ownership and state', () => {
       expect(view.getByText('Pending')).toBeInTheDocument();
     }
   });
+
+  it.each([
+    ['web-server', 'Virtual machine destination'],
+    ['workload-cluster', 'Cluster destination'],
+  ])(
+    'follows the card owner link %s separately from the volume link',
+    async (name, destination) => {
+      const { user } = renderAt('/storage/volumes');
+
+      await user.click(await screen.findByRole('link', { name }));
+
+      expect(await screen.findByRole('heading', { name: destination })).toBeInTheDocument();
+    },
+  );
 
   it.each(cases)('shows the Get response owner and Pending state for $id', async (item) => {
     renderAt(`/storage/volumes/${item.id}`);

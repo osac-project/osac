@@ -21,7 +21,7 @@ import (
 
 var _ = DescribeMigration("Grant audit API read access", func() {
 	It("allows audit SELECT without changing consumer insert-only access", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 183)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 		_, err := conn.Exec(ctx, `set role osac_audit_api_reader`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `select id, tenant, data from audit_records`)
@@ -55,7 +55,7 @@ var _ = DescribeMigration("Grant audit API read access", func() {
 	})
 
 	It("seeds audit List only for the intended Roles", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 183)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		rows, err := conn.Query(ctx, `select name from roles
 			where data #> '{spec,permissions}' @>
@@ -74,7 +74,7 @@ var _ = DescribeMigration("Grant audit API read access", func() {
 	})
 
 	It("includes the new List permission only on the intended Roles", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 183)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		rows, err := conn.Query(ctx, `select name, data from roles
 			where name in ('cloud-provider-admin', 'cloud-provider-reader', 'tenant-admin',
@@ -116,7 +116,7 @@ var _ = DescribeMigration("Grant audit API read access", func() {
 			where name = 'tenant-admin' and tenant = 'shared'`)
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(tool.Migrate(ctx, 183)).To(Succeed())
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 
 		var rules int
 		Expect(conn.QueryRow(ctx, `select count(*)

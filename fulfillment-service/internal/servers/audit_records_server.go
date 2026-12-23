@@ -29,9 +29,9 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// auditReadTenancyLogic scopes audit reads to record-owner tenants authorized by
-// the request subject. Unlike ordinary resource visibility, audit records are
-// tenant-owned regardless of project and platform scope includes system records.
+// auditReadTenancyLogic applies the method-authorized tenant or platform scope
+// to record ownership, regardless of project. HomeTenant is not an authorization
+// grant and does not affect audit visibility.
 type auditReadTenancyLogic struct{}
 
 func (auditReadTenancyLogic) DetermineAssignableTenants(context.Context) (collections.Set[string], error) {
@@ -50,12 +50,8 @@ func (auditReadTenancyLogic) DetermineVisibility(ctx context.Context) (*auth.Vis
 	visibility := auth.NewVisibility().SetSystemProjectsHidden(false)
 	if subject.PlatformScoped {
 		visibility.SetTotal(true)
-	} else {
-		for _, tenant := range subject.TenantAdminTenants {
-			if tenant != "" {
-				visibility.SetTotalProjectVisibility(tenant)
-			}
-		}
+	} else if subject.Tenant != "" {
+		visibility.SetTotalProjectVisibility(subject.Tenant)
 	}
 	return visibility.Build()
 }
@@ -107,7 +103,7 @@ func (b *AuditRecordsServerBuilder) Build() (*AuditRecordsServer, error) {
 	return &AuditRecordsServer{logger: b.logger, dao: auditDAO, mapper: mapper}, nil
 }
 
-// List returns audit records within the caller's authorization-derived owner scope.
+// List returns audit records within the caller's method-authorized tenant or platform scope.
 func (s *AuditRecordsServer) List(ctx context.Context, request *publicv1.AuditRecordsListRequest) (
 	*publicv1.AuditRecordsListResponse, error,
 ) {

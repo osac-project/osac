@@ -7,6 +7,7 @@
 --   http://www.apache.org/licenses/LICENSE-2.0
 --
 
+-- +goose Up
 grant usage on schema public to osac_audit_api_reader;
 grant select on audit_records to osac_audit_api_reader;
 

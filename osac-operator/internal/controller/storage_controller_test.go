@@ -564,7 +564,9 @@ var _ = Describe("Storage Controller", func() {
 				Name: "hub-read-retry-" + stage, Namespace: testNamespace,
 			}}
 			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, tenant) })
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+			})
 
 			version, err := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 			Expect(err).NotTo(HaveOccurred())

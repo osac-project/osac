@@ -264,7 +264,7 @@ def check():
         d for d in production_docs
         if "kind: ClusterRole\n" in d and "  name: osac-infra-create-creds\n" in d
     )
-    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials]" in publication_role
+    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials, osac-notifications-credentials]" in publication_role
     assert 'helm.sh/hook-weight: "17"' in publication_hook
     external_docs = render(infra, "--set", "keycloak.enabled=false")
     assert not any("osac-infra-reconcile-aap-reader" in d for d in external_docs)

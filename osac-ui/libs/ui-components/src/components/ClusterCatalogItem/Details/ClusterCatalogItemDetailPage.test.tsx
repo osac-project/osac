@@ -3,7 +3,12 @@ import { create } from '@bufbuild/protobuf';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ClusterCatalogItemSchema } from '@osac/types';
+import {
+  CatalogItemPricingSchema,
+  CatalogPriceComponentSchema,
+  CatalogPricingStatus,
+  ClusterCatalogItemSchema,
+} from '@osac/types';
 
 import ClusterCatalogItemDetailPage from './ClusterCatalogItemDetailPage';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -14,6 +19,20 @@ describe('ClusterCatalogItemDetailPage', () => {
       id: 'catalog-cluster',
       metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
       fields: {},
+      pricing: create(CatalogItemPricingSchema, {
+        status: CatalogPricingStatus.CURRENT,
+        currencyCode: 'USD',
+        components: [
+          create(CatalogPriceComponentSchema, {
+            id: 'cluster-rate-component-id',
+            attribute: 'nodes',
+            amount: '0.0011805555555555556',
+            unit: 'second',
+            description: 'Cluster nodes',
+          }),
+        ],
+        asOf: { seconds: BigInt(Date.UTC(2026, 11, 23) / 1000), nanos: 0 },
+      }),
     });
 
     renderWithProviders(
@@ -32,6 +51,8 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
     expect(screen.getByText('Configuration')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Storage' })).not.toBeInTheDocument();
+    expect(screen.getByText('$4.25/hr · $3,102.50/mo per instance')).toBeInTheDocument();
+    expect(screen.queryByText('cluster-rate-component-id')).not.toBeInTheDocument();
   });
 
   it('shows stored operator names without fetching operator metadata', async () => {

@@ -62,7 +62,7 @@ const NotificationDeliveriesModal = ({
   onClose,
 }: NotificationDeliveriesModalProps) => {
   const { t } = useTranslation();
-  const name = subscription.metadata?.name ?? t('Notification rule');
+  const name = subscription.metadata?.name ?? t('Notification preference');
 
   const { data, isLoading, error } = useListResource(NotificationSubscriptionDeliveries, {
     filter: subscriptionDeliveriesFilter(subscription.id),
@@ -86,7 +86,7 @@ const NotificationDeliveriesModal = ({
           {deliveries.length === 0 ? (
             <EmptyState titleText={t('No deliveries yet.')} headingLevel="h3">
               <EmptyStateBody>
-                {t('Deliveries appear when the rule matches a notification.')}
+                {t('Deliveries appear when the preference matches a notification.')}
               </EmptyStateBody>
             </EmptyState>
           ) : (

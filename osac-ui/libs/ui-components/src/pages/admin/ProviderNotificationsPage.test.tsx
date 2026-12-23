@@ -40,9 +40,9 @@ describe('ProviderNotificationsPage', () => {
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
   });
 
-  it('does not offer a Rules tab', () => {
+  it('does not offer a Preferences tab', () => {
     renderPage();
 
-    expect(screen.queryByRole('tab', { name: 'Rules' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Preferences' })).not.toBeInTheDocument();
   });
 });

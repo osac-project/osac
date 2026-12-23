@@ -18,6 +18,7 @@ const makeSubscription = (
   overrides: Partial<{
     paused: boolean;
     autoPaused: boolean;
+    filter: string;
   }> = {},
 ): NotificationSubscription =>
   create(NotificationSubscriptionSchema, {
@@ -32,7 +33,7 @@ const makeSubscription = (
         type: NotificationSubscriptionChannelType.WEBHOOK,
         target: 'https://hooks.example.com/abc',
       },
-      filter: 'this.spec.severity in [2, 3]',
+      filter: overrides.filter ?? 'this.spec.severity in [2, 3]',
       paused: overrides.paused ?? false,
     },
     status: {
@@ -60,14 +61,34 @@ const renderPanel = (
   );
 
 describe('NotificationSubscriptionsPanel', () => {
-  it('renders the fixture rows', async () => {
+  it('renders the fixture rows with a match summary', async () => {
     renderPanel([makeSubscription()]);
 
     expect(await screen.findByText('pagerduty-prod', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText('https://hooks.example.com/abc')).toBeInTheDocument();
-    expect(screen.getByText('this.spec.severity in [2, 3]')).toBeInTheDocument();
+    expect(screen.getByText('Custom expression')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Delivered')).toBeInTheDocument();
+  });
+
+  it('demotes the raw CEL behind an expandable', async () => {
+    const user = userEvent.setup();
+    renderPanel([makeSubscription()]);
+
+    const filter = await screen.findByText('this.spec.severity in [2, 3]');
+    expect(filter).not.toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show the filter (CEL)' }));
+    await waitFor(() => expect(filter).toBeVisible());
+  });
+
+  it('summarizes a filter the wizard composed', async () => {
+    renderPanel([
+      makeSubscription({
+        filter: 'this.spec.object.cluster.id == "prod-42" && this.spec.severity in [3]',
+      }),
+    ]);
+
+    expect(await screen.findByText('Cluster prod-42 — failed only')).toBeInTheDocument();
   });
 
   it('pauses an active subscription with an explicit updateMask', async () => {
@@ -81,6 +102,7 @@ describe('NotificationSubscriptionsPanel', () => {
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.spec?.paused).toBe(true);
     expect(updates[0].updateMask?.paths).toEqual(['spec.paused']);
+    expect(await screen.findByText('Notification preference paused')).toBeInTheDocument();
   });
 
   it('offers Resume for an auto-paused subscription and clears the pause', async () => {
@@ -96,12 +118,13 @@ describe('NotificationSubscriptionsPanel', () => {
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.spec?.paused).toBe(false);
     expect(updates[0].updateMask?.paths).toEqual(['spec.paused']);
+    expect(await screen.findByText('Notification preference resumed')).toBeInTheDocument();
   });
 
-  it('shows the empty state with a create call to action', async () => {
+  it('shows the empty state with an add call to action', async () => {
     renderPanel([]);
 
-    expect(await screen.findByText('No notification rules yet')).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Create notification rule' })).toHaveLength(1);
+    expect(await screen.findByText('No preferences yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Add preference' })).toHaveLength(1);
   });
 });

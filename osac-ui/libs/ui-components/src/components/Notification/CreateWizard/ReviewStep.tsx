@@ -3,13 +3,15 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  ExpandableSection,
+  Stack,
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import type { SubscriptionWizardValues } from './types';
-import { matchSummary } from './utils';
+import { composeSubscriptionFilter, subscriptionSummary } from './utils';
 
 const ReviewStep = () => {
   const { t } = useTranslation();
@@ -31,7 +33,14 @@ const ReviewStep = () => {
       </DescriptionListGroup>
       <DescriptionListGroup>
         <DescriptionListTerm>{t('Match')}</DescriptionListTerm>
-        <DescriptionListDescription>{matchSummary(values, t)}</DescriptionListDescription>
+        <DescriptionListDescription>
+          <Stack>
+            <span>{subscriptionSummary(values, t)}</span>
+            <ExpandableSection toggleText={t('Show the filter (CEL)')}>
+              <code>{composeSubscriptionFilter(values)}</code>
+            </ExpandableSection>
+          </Stack>
+        </DescriptionListDescription>
       </DescriptionListGroup>
       <DescriptionListGroup>
         <DescriptionListTerm>{t('Scope')}</DescriptionListTerm>

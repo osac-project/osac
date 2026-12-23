@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   Alert,
   Button,
+  ExpandableSection,
   Modal,
   ModalBody,
   ModalFooter,
@@ -22,6 +23,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import { subscriptionSummary, subscriptionValuesFromFilter } from './CreateWizard/utils';
 import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
@@ -73,7 +75,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
       variant={ModalVariant.medium}
       isOpen
       onClose={onClose}
-      aria-label={t('Edit notification rule')}
+      aria-label={t('Edit notification preference')}
     >
       <Formik
         initialValues={initialValues}
@@ -96,16 +98,16 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                 spec,
               },
             });
-            addToast({ title: t('Notification rule updated'), variant: 'success' });
+            addToast({ title: t('Notification preference updated'), variant: 'success' });
             onClose();
           } catch {
             // The mutation error is rendered between the form and the footer.
           }
         }}
       >
-        {({ isSubmitting, isValid, submitForm }) => (
+        {({ values, isSubmitting, isValid, submitForm }) => (
           <>
-            <ModalHeader title={t('Edit notification rule')} />
+            <ModalHeader title={t('Edit notification preference')} />
             <ModalBody>
               <Stack hasGutter>
                 <StackItem>
@@ -117,24 +119,29 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                       isRequired
                       helperText={t('An https endpoint that receives the webhook POST.')}
                     />
-                    <TextAreaField
-                      name="filter"
-                      label={t('Filter (CEL)')}
-                      fieldId="edit-subscription-filter"
-                      isRequired
-                      rows={4}
-                      helperText={t(
-                        'CEL expression over a notification, for example this.spec.severity in [2, 3].',
-                      )}
-                    />
+                    <ExpandableSection toggleText={t('Filter (CEL)')}>
+                      <TextAreaField
+                        name="filter"
+                        label={t('Filter (CEL)')}
+                        fieldId="edit-subscription-filter"
+                        isRequired
+                        rows={4}
+                        helperText={t(
+                          'CEL expression over a notification, for example this.spec.severity in [2, 3].',
+                        )}
+                      />
+                    </ExpandableSection>
                   </OsacForm>
+                </StackItem>
+                <StackItem>
+                  {subscriptionSummary(subscriptionValuesFromFilter(values.filter), t)}
                 </StackItem>
                 {updateSubscription.error ? (
                   <StackItem>
                     <Alert
                       variant="danger"
                       isInline
-                      title={t('Failed to update the notification rule')}
+                      title={t('Failed to update the notification preference')}
                     >
                       {getErrorMessage(updateSubscription.error)}
                     </Alert>

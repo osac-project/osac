@@ -5,17 +5,18 @@ import { NotificationSeverity } from '@osac/types';
 /**
  * Shared presentation for notification severities. Plain data, not a component;
  * the components render text via severityText() so every string goes through t().
+ * The status token is the PatternFly v6 Label status, matching the drawer icons.
  */
 type SeverityPresentation = {
-  color: 'blue' | 'orange' | 'red';
+  status: 'info' | 'warning' | 'danger';
   iconStatus: 'info' | 'warning' | 'danger';
 };
 
 export const severityPresentation: Record<NotificationSeverity, SeverityPresentation> = {
-  [NotificationSeverity.UNSPECIFIED]: { color: 'blue', iconStatus: 'info' },
-  [NotificationSeverity.INFO]: { color: 'blue', iconStatus: 'info' },
-  [NotificationSeverity.WARNING]: { color: 'orange', iconStatus: 'warning' },
-  [NotificationSeverity.CRITICAL]: { color: 'red', iconStatus: 'danger' },
+  [NotificationSeverity.UNSPECIFIED]: { status: 'info', iconStatus: 'info' },
+  [NotificationSeverity.INFO]: { status: 'info', iconStatus: 'info' },
+  [NotificationSeverity.WARNING]: { status: 'warning', iconStatus: 'warning' },
+  [NotificationSeverity.CRITICAL]: { status: 'danger', iconStatus: 'danger' },
 };
 
 export const severityText = (severity: NotificationSeverity, t: TFunction): string => {

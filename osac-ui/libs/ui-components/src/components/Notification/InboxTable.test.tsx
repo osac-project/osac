@@ -38,7 +38,9 @@ const makeNotification = (
       severity,
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
-      recipientId: kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
+      // Announcement rows in the inbox are per-user copies addressed to the
+      // signed-in user, exactly like any other inbox row.
+      recipientId: 'user-1',
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -65,22 +67,6 @@ const unreadQuota = makeNotification(
   'Quota warning',
   60n,
 );
-const unreadMeter = makeNotification(
-  'notif-meter-1',
-  NotificationKind.METER,
-  NotificationState.UNREAD,
-  NotificationSeverity.INFO,
-  'Meter threshold',
-  120n,
-);
-const unreadBilling = makeNotification(
-  'notif-billing-1',
-  NotificationKind.BILLING,
-  NotificationState.UNREAD,
-  NotificationSeverity.INFO,
-  'Billing balance low',
-  180n,
-);
 const readEvent = makeNotification(
   'notif-event-2',
   NotificationKind.EVENT,
@@ -88,6 +74,14 @@ const readEvent = makeNotification(
   NotificationSeverity.INFO,
   'Instance ready',
   3600n,
+);
+const unreadAnnouncementCopy = makeNotification(
+  'notif-announcement-1',
+  NotificationKind.ANNOUNCEMENT,
+  NotificationState.UNREAD,
+  NotificationSeverity.INFO,
+  'Planned maintenance',
+  30n,
 );
 const renderTable = (
   notifications: Notification[],
@@ -110,18 +104,18 @@ const renderTable = (
   );
 
 describe('InboxTable', () => {
-  it('applies the inbox kind filter and renders only inbox items', async () => {
-    let capturedFilter: string | undefined;
+  it('sends no kinds restriction and renders announcement copies', async () => {
+    const filters = new Set<string>();
     render(
       <TestProviders
         apiFixtures={{ notifications: [] }}
         transportOverrides={{
           onNotificationList: (request) => {
-            capturedFilter = request.filter;
+            filters.add(request.filter ?? '');
             return {
-              items: [unreadEvent, unreadQuota, unreadMeter, unreadBilling],
-              size: 4,
-              total: 4,
+              items: [unreadEvent, unreadAnnouncementCopy],
+              size: 2,
+              total: 2,
             };
           },
         }}
@@ -132,11 +126,65 @@ describe('InboxTable', () => {
     );
 
     expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
-    expect(screen.getByText('Quota warning')).toBeInTheDocument();
-    expect(screen.getByText('Meter threshold')).toBeInTheDocument();
-    expect(screen.getByText('Billing balance low')).toBeInTheDocument();
-    expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
-    expect(capturedFilter).toContain('this.spec.kind in [');
+    // Announcement copies are normal inbox rows and render the pill.
+    expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
+    expect(screen.getByText('Announcement')).toBeInTheDocument();
+    // The page query carries no kinds clause at all; the unread count used by
+    // mark-all covers rows of every kind.
+    expect(filters).toEqual(new Set(['', `this.spec.state == ${NotificationState.UNREAD}`]));
+  });
+
+  it('marks an announcement copy as read like any other row', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderTable([unreadAnnouncementCopy], undefined, (request) => updates.push(request));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for Planned maintenance' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0].object?.id).toBe('notif-announcement-1');
+    expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
+    expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
+  });
+
+  it('marks unread announcement copies read with mark all as read', async () => {
+    const user = userEvent.setup();
+    const updates: NotificationsUpdateRequest[] = [];
+    renderTable([unreadEvent, unreadAnnouncementCopy], undefined, (request) =>
+      updates.push(request),
+    );
+
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await user.click(markAll);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Mark 2 matching unread notifications as read?'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates.map((request) => request.object?.id)).toEqual([
+      'notif-event-1',
+      'notif-announcement-1',
+    ]);
+  });
+
+  it('renders severity labels with v6 status tokens instead of palette colors', async () => {
+    renderTable([unreadEvent, unreadQuota]);
+
+    await screen.findByText('Quota hard limit reached');
+    const critical = screen.getByText('Critical').closest('.pf-v6-c-label');
+    expect(critical).toHaveClass('pf-m-danger');
+    expect(critical).not.toHaveClass('pf-m-red');
+
+    const warning = screen.getByText('Warning').closest('.pf-v6-c-label');
+    expect(warning).toHaveClass('pf-m-warning');
+    expect(warning).not.toHaveClass('pf-m-orange');
   });
 
   it('marks a quota notification as read with a state-only mask', async () => {

@@ -16,7 +16,10 @@ export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broad
 /** Newest-first ordering supported by the notifications List RPC. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
-/** Kinds that appear in a user's inbox. Announcements are banners, not inbox rows. */
+/**
+ * Event-driven notification kinds. The inbox query no longer restricts kinds
+ * (announcement copies arrive as normal rows); these gate dismiss rules only.
+ */
 export const INBOX_NOTIFICATION_KINDS = [
   NotificationKind.EVENT,
   NotificationKind.QUOTA,
@@ -57,17 +60,6 @@ type NotificationsListFilterCriteria = {
   search?: string;
 };
 
-/** Inbox list filter: only kinds that appear in a user's inbox (announcements are banners). */
-export const inboxListFilter = (
-  criteria: NotificationsListFilterCriteria,
-): CelFilter<Notification> =>
-  celRequired<Notification>((filter) =>
-    filter.and(
-      filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
-      notificationsListFilter(criteria),
-    ),
-  );
-
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
  * undefined when no criteria are given (the server default filter applies).
@@ -104,11 +96,9 @@ export const notificationsListFilter = (
   });
 };
 
+/** Every unread row for the signed-in user, announcement copies included. */
 export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.and(
-    filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]),
-    filter.field('spec.state').equals(NotificationState.UNREAD),
-  ),
+  filter.field('spec.state').equals(NotificationState.UNREAD),
 );
 
 export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(

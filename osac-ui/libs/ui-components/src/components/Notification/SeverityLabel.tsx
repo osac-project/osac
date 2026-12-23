@@ -1,13 +1,10 @@
 import type { ComponentType, SVGProps } from 'react';
+import { Label } from '@patternfly/react-core';
 import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
 import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 import WarningTriangleIcon from '@patternfly/react-icons/dist/esm/icons/warning-triangle-icon';
 
 import { NotificationSeverity } from '@osac/types';
-import {
-  ResourceStatusLabel,
-  type StatusKind,
-} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { severityPresentation, severityText } from './severity';
@@ -19,33 +16,20 @@ const SEVERITY_ICON: Record<NotificationSeverity, ComponentType<SVGProps<SVGSVGE
   [NotificationSeverity.CRITICAL]: ExclamationCircleIcon,
 };
 
-const SEVERITY_STATUS: Record<NotificationSeverity, StatusKind> = {
-  [NotificationSeverity.UNSPECIFIED]: 'unspecified',
-  [NotificationSeverity.INFO]: 'progressing',
-  [NotificationSeverity.WARNING]: 'progressing',
-  [NotificationSeverity.CRITICAL]: 'failed',
-};
-
 interface SeverityLabelProps {
   severity?: NotificationSeverity;
 }
 
-/** Icon + compact status Label severity cell shared by the inbox. */
+/** Icon + status Label severity cell shared by the inbox. */
 const SeverityLabel = ({ severity }: SeverityLabelProps) => {
   const { t } = useTranslation();
   const s = severity ?? NotificationSeverity.UNSPECIFIED;
-  const presentation = severityPresentation[s];
+  const SeverityIcon = SEVERITY_ICON[s];
 
   return (
-    <ResourceStatusLabel
-      status={SEVERITY_STATUS[s]}
-      color={presentation.color}
-      iconStatus={presentation.iconStatus}
-      icon={SEVERITY_ICON[s]}
-      noIcon={false}
-      text={severityText(s, t)}
-      isCompact
-    />
+    <Label status={severityPresentation[s].status} icon={<SeverityIcon aria-hidden />} isCompact>
+      {severityText(s, t)}
+    </Label>
   );
 };
 

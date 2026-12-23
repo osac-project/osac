@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type ConsoleResourceType, ConsoleType } from '@osac/types';
 
+import { useCreateConsoleSession } from './console-session';
 import {
   type ConsoleClientLock,
   acquireConsoleClientLock,
@@ -12,7 +13,6 @@ import {
   openConsoleWebSocket,
 } from './console-websocket';
 import type { ConsoleUiConnectionState } from './console.types';
-import { useCreateConsoleSession } from '../../api/v1/console-session';
 import { useTranslation } from '../../hooks/useTranslation';
 
 /**

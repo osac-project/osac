@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Secrets } from '@osac/types';
 
-import { useApiFetch } from '../api-context';
+import { useApiFetch } from '../../api/api-context';
 
 const triggerDownload = (content: string, filename: string) => {
   const blob = new Blob([content], { type: 'application/octet-stream' });

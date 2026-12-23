@@ -17,9 +17,9 @@ import {
 import { useFormikContext } from 'formik';
 
 import { type ResourceService, useListResource } from '../../api/use-resource';
-import { buildCatalogListFilter } from '../../api/v1/catalog-item-list-filter';
 import { useSession } from '../../hooks/use-session';
 import { useTranslation } from '../../hooks/useTranslation';
+import { buildCatalogListFilter } from '../catalog/catalog-item-list-filter';
 import CatalogItemCard from '../catalog/CatalogItemCard';
 import { CatalogItem, filterCatalogItemsBySearch } from '../catalog/catalogItemDisplay';
 import { useCatalogItemResourceLookups } from '../catalog/catalogItemResourceLookups';

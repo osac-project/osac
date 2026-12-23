@@ -14,8 +14,8 @@ import {
   VirtualNetworkState,
 } from '@osac/types';
 
-import { type CelFilter, cel } from '../cel';
-import { useListResource } from '../use-resource';
+import { type CelFilter, cel } from '../../api/cel';
+import { useListResource } from '../../api/use-resource';
 
 export interface NatGatewayWithAddress {
   natGateway: NATGateway;

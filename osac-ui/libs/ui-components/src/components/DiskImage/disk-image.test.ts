@@ -10,9 +10,9 @@ import {
   buildDiskImageListFilter,
   diskImageListRequestFilter,
 } from './disk-image';
+import { ApiProvider } from '../../api/api-context';
+import { useListResource } from '../../api/use-resource';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
-import { ApiProvider } from '../api-context';
-import { useListResource } from '../use-resource';
 
 const makeWrapper = (transport: ReturnType<typeof createMockConnectTransport>) => {
   const queryClient = new QueryClient({

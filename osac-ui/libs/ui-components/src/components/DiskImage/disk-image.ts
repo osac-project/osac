@@ -1,6 +1,6 @@
 import { Architecture, type DiskImage, DiskImageLifecycle, GuestOSFamily } from '@osac/types';
 
-import { type CelFilter, cel } from '../cel';
+import { type CelFilter, cel } from '../../api/cel';
 
 export const DISK_IMAGE_NON_OBSOLETE_FILTER = cel<DiskImage>((filter) =>
   filter.field('spec.lifecycle').notEquals(DiskImageLifecycle.OBSOLETE),

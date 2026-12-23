@@ -9,7 +9,7 @@ import { useCreateConsoleSession } from './console-session';
 
 const createMock = vi.fn();
 
-vi.mock('../api-context', () => ({
+vi.mock('../../api/api-context', () => ({
   useApiFetch: () => ({
     create: createMock,
   }),

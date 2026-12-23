@@ -1,6 +1,6 @@
 import { type DescField, type DescMessage } from '@bufbuild/protobuf';
 
-import { toSnakeCase } from '../../utils/snakeCase';
+import { toSnakeCase } from '../utils/snakeCase';
 
 const isRecursible = (value: unknown): value is Record<string, unknown> =>
   value !== null &&

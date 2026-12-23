@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ClusterCatalogItemSchema } from '@osac/types';
 
 import { createEmptyClusterValues, createEmptyNodeSetRow } from './fields';
-import { buildClusterCreatePayload } from './payload';
+import { buildClusterCreatePayload, buildClusterPriceEstimateRequest } from './payload';
 import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 
 const clusterCatalogItemInit: MessageInitShape<typeof ClusterCatalogItemSchema> = {
@@ -335,5 +335,56 @@ describe('buildClusterCreatePayload — locked catalog fields', () => {
     const payload = buildClusterCreatePayload(values);
     expect(payload.spec).not.toHaveProperty('pullSecretSecret');
     expect(payload.spec).not.toHaveProperty('networkAttachment');
+  });
+});
+
+describe('buildClusterPriceEstimateRequest', () => {
+  it('reuses the create payload mapping for explicit node sets and project', () => {
+    const values = createEmptyClusterValues();
+    values.catalogItemReference = { name: 'OpenShift 4', id: clusterCatalogItem.id };
+    values.metadata.project = 'team-a';
+    values.spec.nodeSetRows.value = [
+      {
+        ...createEmptyNodeSetRow(),
+        name: 'workers',
+        hostType: { id: 'worker-type', name: 'worker' },
+        size: 3,
+      },
+    ];
+
+    expect(buildClusterPriceEstimateRequest(values)).toEqual({
+      configuration: {
+        project: 'team-a',
+        service: {
+          case: 'cluster',
+          value: {
+            catalogItem: { id: clusterCatalogItem.id },
+            nodeSets: {
+              workers: {
+                size: 3,
+                worker: { case: 'bareMetal', value: { instanceType: { id: 'worker-type' } } },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('does not build a request when catalog or editable node sets are incomplete', () => {
+    const values = createEmptyClusterValues();
+    values.spec.nodeSetRows.value = [
+      {
+        ...createEmptyNodeSetRow(),
+        name: 'workers',
+        hostType: { id: 'worker-type', name: 'worker' },
+        size: 1,
+      },
+    ];
+    expect(buildClusterPriceEstimateRequest(values)).toBeUndefined();
+
+    values.catalogItemReference = { name: 'OpenShift 4', id: clusterCatalogItem.id };
+    values.spec.nodeSetRows.value = [];
+    expect(buildClusterPriceEstimateRequest(values)).toBeUndefined();
   });
 });

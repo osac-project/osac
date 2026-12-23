@@ -1,6 +1,6 @@
 import { type MessageInitShape } from '@bufbuild/protobuf';
 
-import { ComputeInstanceSchema } from '@osac/types';
+import { ComputeInstanceSchema, PriceEstimatesCreateRequestSchema } from '@osac/types';
 import { ComputeInstanceRunStrategy } from '@osac/types';
 import type { ComputeInstanceCatalogItem } from '@osac/types';
 
@@ -111,4 +111,45 @@ export const buildComputeInstanceCreatePayload = (
     metadata: { name: values.metadata.name.trim(), project: values.metadata.project },
     spec,
   };
+};
+
+export const buildComputeInstancePriceEstimateRequest = (
+  values: ComputeInstanceWizardValues,
+  catalogItem?: ComputeInstanceCatalogItem,
+) => {
+  const instanceTypeId = values.spec.instanceType.value.id.trim();
+  const additionalDisks = values.spec.additionalDisks.value;
+  if (
+    !values.catalogItemReference.id.trim() ||
+    (!values.spec.instanceType.locked && !instanceTypeId) ||
+    (!values.spec.additionalDisks.locked &&
+      additionalDisks.some(
+        (disk) =>
+          !disk.sizeGib ||
+          disk.sizeGib < 1 ||
+          !Number.isInteger(disk.sizeGib) ||
+          (!disk.storageTier.id.trim() && !disk.storageTier.name.trim()),
+      ))
+  ) {
+    return undefined;
+  }
+
+  const { spec } = buildComputeInstanceCreatePayload(values, catalogItem);
+  if (!spec?.catalogItem) {
+    return undefined;
+  }
+
+  return {
+    configuration: {
+      project: values.metadata.project,
+      service: {
+        case: 'computeInstance' as const,
+        value: {
+          catalogItem: spec.catalogItem,
+          ...(spec.instanceType ? { instanceType: spec.instanceType } : {}),
+          ...(spec.additionalDisks ? { additionalDisks: spec.additionalDisks } : {}),
+        },
+      },
+    },
+  } satisfies MessageInitShape<typeof PriceEstimatesCreateRequestSchema>;
 };

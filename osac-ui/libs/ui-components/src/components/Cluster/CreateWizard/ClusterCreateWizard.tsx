@@ -113,7 +113,7 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 {step === 'general' && <ClusterGeneralStep />}
                 {step === 'configuration' && <ClusterConfigurationStep />}
                 {step === 'networking' && <ClusterNetworkingStep />}
-                {step === 'review' && <ClusterReviewStep />}
+                {step === 'review' && <ClusterReviewStep isActive={activeStep === 'review'} />}
               </WizardStep>
             ))}
           </Wizard>

@@ -9,7 +9,11 @@ import {
 } from '@osac/types';
 
 import { getComputeInstanceInitialValues } from './fields';
-import { buildComputeInstanceCreatePayload, createEmptyComputeInstanceValues } from './payload';
+import {
+  buildComputeInstanceCreatePayload,
+  buildComputeInstancePriceEstimateRequest,
+  createEmptyComputeInstanceValues,
+} from './payload';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 
@@ -203,6 +207,77 @@ describe('buildComputeInstanceCreatePayload', () => {
     const payload = buildComputeInstanceCreatePayload(values, vmCatalogItem);
 
     expect(payload.spec).not.toHaveProperty('userDataSource');
+  });
+});
+
+describe('buildComputeInstancePriceEstimateRequest', () => {
+  it('reuses the create payload mapping for explicit estimate values', () => {
+    const values = baseValues();
+    values.metadata.project = 'team-a';
+    values.spec.additionalDisks = provisioningFieldValue([
+      { sizeGib: 80, storageTier: { id: 'tier-fast', name: 'fast' } },
+    ]);
+
+    expect(buildComputeInstancePriceEstimateRequest(values, vmCatalogItem)).toEqual({
+      configuration: {
+        project: 'team-a',
+        service: {
+          case: 'computeInstance',
+          value: {
+            catalogItem: { id: vmCatalogItem.id },
+            instanceType: { id: 'standard-4-8' },
+            additionalDisks: {
+              items: [{ sizeGib: 80, storageTier: { id: 'tier-fast', name: 'fast' } }],
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('does not build a request until the catalog item and instance type are selected', () => {
+    const values = baseValues();
+    values.spec.instanceType.value = emptyResourceSelectValue();
+    expect(buildComputeInstancePriceEstimateRequest(values, vmCatalogItem)).toBeUndefined();
+
+    values.spec.instanceType.value = { id: 'standard-4-8', name: 'standard-4-8' };
+    values.catalogItemReference.id = '';
+    expect(buildComputeInstancePriceEstimateRequest(values, vmCatalogItem)).toBeUndefined();
+  });
+
+  it('omits locked instance and disk defaults from the estimate configuration', () => {
+    const values = baseValues();
+    values.spec.instanceType.locked = true;
+    values.spec.additionalDisks = provisioningFieldValue(
+      [{ sizeGib: undefined, storageTier: emptyResourceSelectValue() }],
+      true,
+    );
+
+    expect(buildComputeInstancePriceEstimateRequest(values, vmCatalogItem)).toEqual({
+      configuration: {
+        project: '',
+        service: {
+          case: 'computeInstance',
+          value: { catalogItem: { id: vmCatalogItem.id } },
+        },
+      },
+    });
+  });
+
+  it('builds an estimate when a locked instance type has no ID', () => {
+    const values = baseValues();
+    values.spec.instanceType = provisioningFieldValue(emptyResourceSelectValue(), true);
+    values.spec.additionalDisks.locked = true;
+
+    expect(buildComputeInstancePriceEstimateRequest(values, vmCatalogItem)).toEqual({
+      configuration: {
+        project: '',
+        service: {
+          case: 'computeInstance',
+          value: { catalogItem: { id: vmCatalogItem.id } },
+        },
+      },
+    });
   });
 });
 

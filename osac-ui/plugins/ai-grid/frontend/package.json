@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.16.0",
-    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect": "2.4.2",
     "@connectrpc/connect-query": "2.3.1",
     "@connectrpc/connect-web": "2.3.0",
     "@emotion/cache": "11.14.0",

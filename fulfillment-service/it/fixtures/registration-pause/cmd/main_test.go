@@ -24,8 +24,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -91,18 +91,36 @@ var _ = Describe("Private fixture journals", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
 
+		// The journal lock exists before the first cluster request, so the server
+		// replaces it with a non-empty directory before failing that request; the
+		// command timeout is only a watchdog.
+		lockPath := path + ".lock"
 		listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
 		Expect(listenErr).NotTo(HaveOccurred())
-		DeferCleanup(listener.Close)
+		replaced := make(chan error, 1)
+		served := make(chan struct{})
 		go func() {
+			defer close(served)
+			var once sync.Once
 			for {
 				connection, acceptErr := listener.Accept()
 				if acceptErr != nil {
 					return
 				}
-				_ = connection
+				once.Do(func() {
+					replaceErr := os.Remove(lockPath)
+					if replaceErr == nil {
+						replaceErr = os.MkdirAll(filepath.Join(lockPath, "stale"), 0o700)
+					}
+					replaced <- replaceErr
+				})
+				_ = connection.Close()
 			}
 		}()
+		DeferCleanup(func() {
+			_ = listener.Close()
+			<-served
+		})
 		kubeconfig := filepath.Join(filepath.Dir(path), "kubeconfig")
 		Expect(os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
 kind: Config
@@ -121,19 +139,6 @@ users:
   user: {}
 `, listener.Addr().(*net.TCPAddr).Port)), 0o600)).To(Succeed())
 
-		lockPath := path + ".lock"
-		go func() {
-			for range 5000 {
-				if _, statErr := os.Lstat(lockPath); statErr == nil {
-					if os.Remove(lockPath) == nil {
-						_ = os.MkdirAll(filepath.Join(lockPath, "stale"), 0o700)
-					}
-					return
-				}
-				time.Sleep(2 * time.Millisecond)
-			}
-		}()
-
 		var output bytes.Buffer
 		args := []string{
 			"--action=release", "--kubeconfig=" + kubeconfig, "--context=ctx", "--journal=" + path,
@@ -142,6 +147,8 @@ users:
 		}
 		err = run(context.Background(), args, &output)
 		Expect(err).To(HaveOccurred())
+		Expect(replaced).To(Receive(BeNil()))
+		Expect(err.Error()).To(ContainSubstring("cannot read fixture controller Deployment"))
 		Expect(err.Error()).To(ContainSubstring("directory not empty"))
 		Expect(output.Len()).To(BeZero())
 	})

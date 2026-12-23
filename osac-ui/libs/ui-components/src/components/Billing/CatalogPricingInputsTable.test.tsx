@@ -10,70 +10,104 @@ import { renderWithProviders } from '../../test-utils/TestProviders';
 const makeInput = (init: MessageInitShape<typeof CatalogPricingInputSchema>): CatalogPricingInput =>
   create(CatalogPricingInputSchema, init);
 
+const vmSmall = { id: 'vm-small', name: 'small-vm', title: 'Small VM' };
+const vmLarge = { id: 'vm-large', name: 'large-vm', title: 'Large VM' };
+const clusterBasic = { id: 'cluster-basic', name: 'basic', title: 'Basic cluster' };
+
+const inputs = [
+  makeInput({
+    service: 'compute_instance',
+    dimension: 'instance_type',
+    value: 'm6i.large',
+    catalogItems: [vmSmall, vmLarge],
+  }),
+  makeInput({
+    service: 'compute_instance',
+    dimension: 'instance_type',
+    value: 'c7i.large',
+    catalogItems: [vmSmall],
+  }),
+  makeInput({
+    service: 'cluster',
+    dimension: 'node_count',
+    value: '3',
+    catalogItems: [clusterBasic],
+  }),
+];
+
 describe('CatalogPricingInputsTable', () => {
-  it('shows input values and links catalog items for both supported services', () => {
-    renderWithProviders(
-      <CatalogPricingInputsTable
-        inputs={[
-          makeInput({
-            service: 'compute_instance',
-            dimension: 'instance_type',
-            value: 'm6i.large',
-            catalogItems: [
-              { id: 'vm-small', name: 'small-vm', title: 'Small VM', published: true },
-            ],
-          }),
-          makeInput({
-            service: 'cluster',
-            dimension: 'node_count',
-            value: '3',
-            catalogItems: [{ id: 'cluster-basic', name: 'basic', title: 'Basic cluster' }],
-          }),
-        ]}
-      />,
-    );
+  it('groups input values under each catalog item and keeps service visible', async () => {
+    const { user } = renderWithProviders(<CatalogPricingInputsTable inputs={inputs} />);
 
     expect(screen.getByRole('grid', { name: 'Catalog pricing inputs' })).toBeInTheDocument();
-    expect(screen.getByText('compute_instance')).toBeInTheDocument();
-    expect(screen.getByText('instance_type')).toBeInTheDocument();
-    expect(screen.getByText('m6i.large')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Small VM' })).toHaveAttribute(
       'href',
       '/catalog/vms/vm-small',
     );
-    expect(screen.getByText('cluster')).toBeInTheDocument();
-    expect(screen.getByText('node_count')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Large VM' })).toHaveAttribute(
+      'href',
+      '/catalog/vms/vm-large',
+    );
     expect(screen.getByRole('link', { name: 'Basic cluster' })).toHaveAttribute(
       'href',
       '/catalog/clusters/cluster-basic',
     );
+    expect(
+      within(screen.getByRole('row', { name: /Small VM/ })).getByText('compute_instance'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('row', { name: /Basic cluster/ })).getByText('cluster'),
+    ).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole('row', { name: /Small VM/ })).getByRole('button'));
+
+    const dimensionsTable = screen.getByRole('grid', {
+      name: 'Catalog item dimensions and values',
+    });
+    const instanceTypeRow = within(dimensionsTable).getByRole('row', { name: /instance_type/ });
+    expect(instanceTypeRow).toHaveTextContent('m6i.large, c7i.large');
   });
 
-  it('labels open-ended inputs and keeps all catalog items visible', () => {
-    renderWithProviders(
+  it('filters groups by catalog item and offers distinct items in the select', async () => {
+    const { user } = renderWithProviders(<CatalogPricingInputsTable inputs={inputs} />);
+
+    await user.click(screen.getByRole('button', { name: 'Catalog item' }));
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    await user.click(screen.getByRole('option', { name: 'Basic cluster (cluster)' }));
+
+    expect(screen.getByRole('link', { name: 'Basic cluster' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Small VM' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Large VM' })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Basic cluster/ })).toHaveTextContent('cluster');
+  });
+
+  it('labels open-ended inputs and preserves the empty-value fallback', async () => {
+    const { user } = renderWithProviders(
       <CatalogPricingInputsTable
         inputs={[
           makeInput({
             service: 'compute_instance',
             dimension: 'region',
             acceptsAnyValue: true,
-            catalogItems: [
-              { id: 'vm-1', name: 'one', title: 'VM one' },
-              { id: 'vm-2', name: 'two', title: 'VM two' },
-            ],
+            catalogItems: [vmSmall],
+          }),
+          makeInput({
+            service: 'compute_instance',
+            dimension: 'image',
+            catalogItems: [vmSmall],
           }),
         ]}
       />,
     );
 
-    expect(screen.getByText('Any value')).toBeInTheDocument();
-    expect(screen.queryByText('Accepts any value')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'VM one' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'VM two' })).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('row', { name: /compute_instance/ })).getAllByRole('link'),
-    ).toHaveLength(2);
+    await user.click(within(screen.getByRole('row', { name: /Small VM/ })).getByRole('button'));
+
+    const dimensionsTable = screen.getByRole('grid', {
+      name: 'Catalog item dimensions and values',
+    });
+    expect(within(dimensionsTable).getByText('Any value')).toBeInTheDocument();
+    expect(within(dimensionsTable).getByText('—')).toBeInTheDocument();
+    expect(within(dimensionsTable).queryByText('Accepts any value')).not.toBeInTheDocument();
   });
 
   it('shows a read-only empty state when the inventory has no rows', () => {

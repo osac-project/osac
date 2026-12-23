@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { BillingProviderState, CatalogPricingInputSchema } from '@osac/types/private';
@@ -22,22 +22,24 @@ describe('CatalogPricingInputsPage', () => {
       object: { state: BillingProviderState.NOT_CONFIGURED },
     }));
 
-    renderWithProviders(<CatalogPricingInputsPage />, {
+    const { user } = renderWithProviders(<CatalogPricingInputsPage />, {
       apiFixtures: { catalogPricingInputs: [input('m6i.large')] },
       transportOverrides: { onBillingProviderStatusGet },
     });
 
-    expect(await screen.findByText('m6i.large')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Small VM' })).toHaveAttribute(
+    const itemRow = await screen.findByRole('row', { name: /Small VM/ });
+    expect(within(itemRow).getByRole('link', { name: 'Small VM' })).toHaveAttribute(
       'href',
       '/catalog/vms/vm-small',
     );
+    await user.click(within(itemRow).getByRole('button'));
+    expect(await screen.findByText('m6i.large')).toBeInTheDocument();
     expect(onBillingProviderStatusGet).not.toHaveBeenCalled();
   });
 
   it('loads every inventory page when total exceeds the first page size', async () => {
     const requests: { offset?: number; limit?: number }[] = [];
-    renderWithProviders(<CatalogPricingInputsPage />, {
+    const { user } = renderWithProviders(<CatalogPricingInputsPage />, {
       transportOverrides: {
         onCatalogPricingInputsList: (request) => {
           requests.push(request);
@@ -48,8 +50,9 @@ describe('CatalogPricingInputsPage', () => {
       },
     });
 
-    expect(await screen.findByText('m6i.large')).toBeInTheDocument();
-    expect(await screen.findByText('c7i.large')).toBeInTheDocument();
+    const itemRow = await screen.findByRole('row', { name: /Small VM/ });
+    await user.click(within(itemRow).getByRole('button'));
+    expect(await screen.findByText('m6i.large, c7i.large')).toBeInTheDocument();
     expect(requests.map(({ offset, limit }) => ({ offset, limit }))).toEqual([
       { limit: 100, offset: 0 },
       { limit: 100, offset: 1 },

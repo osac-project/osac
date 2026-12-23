@@ -61,7 +61,12 @@ even when internalGateway.gatewayClassName is set, because shared mode
 renders no private Gateway. An explicit secretAPI.url overrides.
 */}}
 {{- define "bare-metal-fulfillment-operator.secretApiUrl" -}}
-{{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
+{{- $driver := .Values.global.ingressDriver | default "" -}}
+{{- if not $driver -}}
+{{- /* No driver set (an explicitly empty override when the URL is also
+empty): no derivation, so the client stays off. A standalone install
+uses the chart's own nonempty default URL and never reaches here. */ -}}
+{{- else if eq $driver "gatewayapi" -}}
 {{- $igw := .Values.global.gatewayapi.internalGateway -}}
 {{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
 {{- $name := $igw.name | default (printf "osac-gateway-internal-%s" .Release.Namespace) -}}

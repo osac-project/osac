@@ -679,6 +679,13 @@ bmfCrds: {}
 
 # --- Bare Metal Fulfillment Operator ---
 bmf:
+  # Empty derives the BMF Secret API dial URL from the ingress driver
+  # (see the bmf chart's secretAPI.url); the umbrella installs always
+  # know the driver, so derivation replaces the chart's standalone
+  # default. The bmf integration suites set an explicitly empty
+  # global.ingressDriver alongside this to keep the client off.
+  secretAPI:
+    url: ""
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml

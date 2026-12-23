@@ -74,7 +74,7 @@ def _cleanup_secrets_named(grpc: GRPCClient, name: str) -> None:
         try:
             grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
         except subprocess.CalledProcessError as exc:
-            if not grpc_status(f"{exc.stdout or ''} {exc.stderr or ''}", "NotFound"):
+            if not grpc_status(exc, "NotFound"):
                 raise
     poll_until(
         fn=lambda: not _secrets_named(grpc, name),

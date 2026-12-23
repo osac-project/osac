@@ -690,6 +690,75 @@ var _ = Describe("Reflection helper", func() {
 			Expect(mask.GetPaths()).To(Equal([]string{"metadata.labels"}))
 		})
 
+		It("Uses an atomic update mask for disk image pull_secret changes", func() {
+			recorder := &diskImagesUpdateMaskRecorder{}
+			publicv1.RegisterDiskImagesServer(server.Registrar(), recorder)
+
+			server.Start()
+
+			objectHelper := helper.Lookup("diskimage")
+			Expect(objectHelper).ToNot(BeNil())
+			original := publicv1.DiskImage_builder{
+				Id: "123",
+				Metadata: publicv1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: publicv1.DiskImageSpec_builder{
+					PullSecret: publicv1.SecretReference_builder{Id: "old-secret"}.Build(),
+				}.Build(),
+			}.Build()
+
+			idEdited := proto.Clone(original).(*publicv1.DiskImage)
+			idEdited.GetSpec().SetPullSecret(
+				publicv1.SecretReference_builder{Id: "new-secret"}.Build(),
+			)
+			_, err := objectHelper.UpdateWithMask(ctx, original, idEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			nameEdited := proto.Clone(original).(*publicv1.DiskImage)
+			nameEdited.GetSpec().SetPullSecret(
+				publicv1.SecretReference_builder{Name: "new-secret-name"}.Build(),
+			)
+			_, err = objectHelper.UpdateWithMask(ctx, original, nameEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			otherFieldEdited := proto.Clone(original).(*publicv1.DiskImage)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			_, err = objectHelper.UpdateWithMask(ctx, original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(recorder.masks).To(Equal([][]string{
+				{"spec.pull_secret"},
+				{"spec.pull_secret"},
+				{"metadata.labels"},
+			}))
+		})
+
+		It("Uses an atomic update mask for private disk image pull_secret changes", func() {
+			original := privatev1.DiskImage_builder{
+				Metadata: privatev1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: privatev1.DiskImageSpec_builder{
+					PullSecret: privatev1.SecretReference_builder{Id: "old-secret"}.Build(),
+				}.Build(),
+			}.Build()
+
+			idEdited := proto.Clone(original).(*privatev1.DiskImage)
+			idEdited.GetSpec().SetPullSecret(
+				privatev1.SecretReference_builder{Id: "new-secret"}.Build(),
+			)
+			mask, err := computeUpdateMask(original, idEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"spec.pull_secret"}))
+
+			otherFieldEdited := proto.Clone(original).(*privatev1.DiskImage)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			mask, err = computeUpdateMask(original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"metadata.labels"}))
+		})
+
 		It("Computes an explicit map mask for a removed final label", func() {
 			// Register a clusters server that responds to the update request:
 			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{

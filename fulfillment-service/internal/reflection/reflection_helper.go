@@ -1011,9 +1011,10 @@ func collectChangedPaths(original, edited protoreflect.Message, pathPrefix []str
 				*paths = append(*paths, strings.Join(fieldPath, "."))
 			}
 		} else if fd.Kind() == protoreflect.MessageKind {
-			// ClusterVersion references are replaced as a whole by the cluster
-			// update API; descendant paths such as spec.version.name are rejected.
-			if isAtomicClusterVersionField(fd) {
+			// Some message fields are replaced as a whole by the update API;
+			// descendant paths such as spec.version.name or spec.pull_secret.id
+			// are rejected.
+			if isAtomicMessageField(fd) {
 				if !proto.Equal(originalVal.Message().Interface(), editedVal.Message().Interface()) {
 					*paths = append(*paths, strings.Join(fieldPath, "."))
 				}
@@ -1041,9 +1042,10 @@ func collectChangedPaths(original, edited protoreflect.Message, pathPrefix []str
 	})
 }
 
-func isAtomicClusterVersionField(fd protoreflect.FieldDescriptor) bool {
+func isAtomicMessageField(fd protoreflect.FieldDescriptor) bool {
 	switch fd.FullName() {
-	case "osac.public.v1.ClusterSpec.version", "osac.private.v1.ClusterSpec.version":
+	case "osac.public.v1.ClusterSpec.version", "osac.private.v1.ClusterSpec.version",
+		"osac.public.v1.DiskImageSpec.pull_secret", "osac.private.v1.DiskImageSpec.pull_secret":
 		return true
 	default:
 		return false

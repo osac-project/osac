@@ -50,10 +50,32 @@ spec:
         env:
         - name: NS
           value: {{ .Values.osacNamespace | quote }}
+        {{- $driver := .Values.global.ingressDriver | default "envoy" }}
+        {{- if eq $driver "gatewayapi" }}
+        {{- /* The legacy internal-API Service carries no selector under the
+             gatewayapi driver (nothing selects the Envoy proxy Pods across
+             namespaces), so the port-forward targets the Gateway's own
+             Service in the gateway namespace; the SNI hostname stays the
+             configured internal hostname, which the gateway's internal
+             listener serves. */}}
+        - name: INTERNAL_SVC
+          value: {{ printf "%s-%s" .Values.global.gatewayapi.gatewayName .Values.global.gatewayapi.gatewayClassName | quote }}
+        - name: INTERNAL_SVC_NS
+          value: {{ .Values.global.gatewayapi.gatewayNamespace | quote }}
+        - name: INTERNAL_PORT
+          value: "443"
+        - name: INTERNAL_HOST
+          value: {{ .Values.service.internalHostname | default (printf "fulfillment-internal-api.%s.svc.cluster.local" .Values.osacNamespace) | quote }}
+        {{- else }}
         - name: INTERNAL_SVC
           value: {{ .Values.catalog.internalApiService | quote }}
+        - name: INTERNAL_SVC_NS
+          value: {{ .Values.osacNamespace | quote }}
         - name: INTERNAL_PORT
           value: {{ .Values.catalog.internalApiPort | quote }}
+        - name: INTERNAL_HOST
+          value: {{ printf "%s.%s.svc.cluster.local" .Values.catalog.internalApiService .Values.osacNamespace | quote }}
+        {{- end }}
         - name: CATALOG_YAML
           value: "/config/catalog-seed.yaml"
         {{- $disk := first .Values.catalog.diskImages }}

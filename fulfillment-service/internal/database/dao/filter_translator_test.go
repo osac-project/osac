@@ -19,15 +19,80 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	testsv1 "github.com/osac-project/osac/proto/gen/osac/tests/v1"
 )
 
 var _ = Describe("Filter translator", func() {
+	Describe("Case-insensitive matching", func() {
+		It("matches a row whose title contains the pattern in a different case",
+			func(ctx context.Context) {
+				db, err := server.NewInstance().Build()
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(db.Close)
+				pool, err := db.Pool(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(pool.Close)
+
+				_, err = pool.Exec(ctx, `
+					insert into tenants (id, name, tenant, data)
+					values ('ilike-tenant', 'ilike-tenant', 'ilike-tenant', '{}')
+				`)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = pool.Exec(ctx, `
+					insert into notifications (id, name, tenant, data) values
+					('ilike-match', 'ilike-match', 'ilike-tenant', '{"spec":{
+						"kind":"NOTIFICATION_KIND_ANNOUNCEMENT",
+						"severity":"NOTIFICATION_SEVERITY_INFO",
+						"type":"osac.notification.announcement.maintenance",
+						"title":"Quota usage at 90%"}}'),
+					('ilike-other', 'ilike-other', 'ilike-tenant', '{"spec":{
+						"kind":"NOTIFICATION_KIND_ANNOUNCEMENT",
+						"severity":"NOTIFICATION_SEVERITY_INFO",
+						"type":"osac.notification.announcement.maintenance",
+						"title":"Storage is healthy"}}')
+				`)
+				Expect(err).NotTo(HaveOccurred())
+
+				ctrl := gomock.NewController(GinkgoT())
+				DeferCleanup(ctrl.Finish)
+				tenancy := auth.NewMockTenancyLogic(ctrl)
+				tenancy.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(auth.TotalVisibility(), nil).
+					AnyTimes()
+				notifications, err := NewGenericDAO[*privatev1.Notification]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+
+				txManager, err := database.NewTxManager().
+					SetLogger(logger).
+					SetPool(pool).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				var response *ListResponse[*privatev1.Notification]
+				Expect(txManager.Run(ctx, func(txContext context.Context) error {
+					var listErr error
+					response, listErr = notifications.List().
+						SetFilter(`this.spec.title.contains("QUOTA")`).
+						Do(txContext)
+					return listErr
+				})).To(Succeed())
+
+				Expect(response.GetTotal()).To(Equal(int32(1)))
+				Expect(response.GetItems()).To(HaveLen(1))
+				Expect(response.GetItems()[0].GetSpec().GetTitle()).To(Equal("Quota usage at 90%"))
+			})
+	})
+
 	Describe("Shared query contract", func() {
 		var translator *FilterTranslator
 
@@ -187,7 +252,7 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"String contains",
 				`this.my_string.contains("my value")`,
-				`data->>'my_string' like '%my value%'`,
+				`data->>'my_string' ilike '%my value%'`,
 			),
 			Entry(
 				"Nested string",
@@ -337,22 +402,22 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"String starts with",
 				`this.my_string.startsWith("my")`,
-				`data->>'my_string' like 'my%'`,
+				`data->>'my_string' ilike 'my%'`,
 			),
 			Entry(
 				"String ends with",
 				`this.my_string.endsWith("my")`,
-				`data->>'my_string' like '%my'`,
+				`data->>'my_string' ilike '%my'`,
 			),
 			Entry(
-				"Escape percent in like pattern",
+				"Escape percent in ilike pattern",
 				`this.my_string.startsWith("my%")`,
-				`data->>'my_string' like 'my\%%'`,
+				`data->>'my_string' ilike 'my\%%'`,
 			),
 			Entry(
-				"Escape underscore in like pattern",
+				"Escape underscore in ilike pattern",
 				`this.my_string.startsWith("my_")`,
-				`data->>'my_string' like 'my\_%'`,
+				`data->>'my_string' ilike 'my\_%'`,
 			),
 			Entry(
 				"Check if object is deleted",
@@ -447,17 +512,17 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"LIKE backslash and wildcards retain both escape layers",
 				`this.my_string.startsWith("path\\%_tail")`,
-				`data->>'my_string' like e'path\\\\\\%\\_tail%'`,
+				`data->>'my_string' ilike e'path\\\\\\%\\_tail%'`,
 			),
 			Entry(
 				"LIKE wildcards stay literal when a quote requires SQL escapes",
 				`this.my_string.contains("it's%_tail")`,
-				`data->>'my_string' like e'%it\'s\\%\\_tail%'`,
+				`data->>'my_string' ilike e'%it\'s\\%\\_tail%'`,
 			),
 			Entry(
 				"LIKE non-ASCII characters are escaped",
 				`this.my_string.contains("café")`,
-				`data->>'my_string' like e'%caf\u00e9%'`,
+				`data->>'my_string' ilike e'%caf\u00e9%'`,
 			),
 			Entry(
 				"Double-quoted string with CEL injection attempt from %q",
@@ -512,17 +577,17 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"Project starts with string",
 				`this.metadata.project.startsWith('my_project.')`,
-				`cast(project as text) like 'my\_project.%'`,
+				`cast(project as text) ilike 'my\_project.%'`,
 			),
 			Entry(
 				"Project ends with string",
 				`this.metadata.project.endsWith('.my_project')`,
-				`cast(project as text) like '%.my\_project'`,
+				`cast(project as text) ilike '%.my\_project'`,
 			),
 			Entry(
 				"Project contains string",
 				`this.metadata.project.contains('my')`,
-				`cast(project as text) like '%my%'`,
+				`cast(project as text) ilike '%my%'`,
 			),
 			Entry(
 				"Bracket-index on a map field nested under spec",
@@ -627,17 +692,17 @@ var _ = Describe("Filter translator", func() {
 					Entry(
 						"Name starts with string",
 						`this.metadata.name.startsWith('my_project.')`,
-						`cast(name as text) like 'my\_project.%'`,
+						`cast(name as text) ilike 'my\_project.%'`,
 					),
 					Entry(
 						"Name ends with string",
 						`this.metadata.name.endsWith('.my_project')`,
-						`cast(name as text) like '%.my\_project'`,
+						`cast(name as text) ilike '%.my\_project'`,
 					),
 					Entry(
 						"Name contains string",
 						`this.metadata.name.contains('my')`,
-						`cast(name as text) like '%my%'`,
+						`cast(name as text) ilike '%my%'`,
 					),
 				)
 			})

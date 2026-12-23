@@ -374,8 +374,8 @@ func (s *PrivateQuotaLimitRequestsServer) reviewRequest(
 
 // enqueueRequestDecision writes the request_decision event of a review: kind quota,
 // info when the request was approved, warning when it was denied, addressed to the
-// stored creator. The reviewed request is the object of the event, carried in the
-// details because notifications have no quota request reference arm.
+// stored creator's login username. The reviewed request is the object of the event,
+// carried in the details because notifications have no quota request reference arm.
 func (s *PrivateQuotaLimitRequestsServer) enqueueRequestDecision(
 	ctx context.Context, candidate, current *privatev1.QuotaLimitRequest) error {
 	decision := "approved"
@@ -390,13 +390,19 @@ func (s *PrivateQuotaLimitRequestsServer) enqueueRequestDecision(
 		description = fmt.Sprintf(
 			"Your quota request for %s was denied.", candidate.GetSpec().GetDimension())
 	}
+	// Attribution stores the creator as a user id whenever a User row backs the
+	// requester, so resolve to the login username the inbox matches.
+	recipient, err := resolveCreatorUsername(ctx, current.GetMetadata().GetCreator())
+	if err != nil {
+		return err
+	}
 	return enqueueNotificationOutbox(ctx, current.GetMetadata().GetTenant(), notificationOutboxPayload{
 		Kind:               notificationKindQuota,
 		TypeName:           quotaRequestDecisionTypeName,
 		Severity:           severity,
 		Title:              title,
 		Description:        description,
-		Recipients:         []string{current.GetMetadata().GetCreator()},
+		Recipients:         []string{recipient},
 		MatchSubscriptions: true,
 		Details: map[string]string{
 			"decision":        decision,

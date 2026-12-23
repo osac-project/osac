@@ -42,8 +42,15 @@ Producers decide recipients. Nobody configures their way into an inbox.
 | Announcement | Every existing user of the scope (see below) |
 | Billing failure | No producer yet |
 
-A recipient is a username. An event with zero recipients is still valid while
-subscription matching is enabled; it produces deliveries but no inbox rows.
+A recipient is always a login username. The inbox matches `spec.recipient_id`
+against the caller's login, so producers resolve user ids to logins before
+addressing an event. Attribution stores a creator as the user's id when a User
+row backs the caller and the subject name otherwise (a service account, a
+system user, a login without a User row); the same resolution covers both.
+Tenant-admin recipients are resolved through the live `role_bindings` data and
+the users table, never through the binding's sanitized reference name. An
+event with zero recipients is still valid while subscription matching is
+enabled; it produces deliveries but no inbox rows.
 
 ## From producer to inbox
 

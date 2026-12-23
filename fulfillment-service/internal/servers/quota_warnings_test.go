@@ -59,22 +59,41 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 	}
 
-	// insertTenantAdminBinding binds usernames to the built-in tenant-admin role in tenant.
-	insertTenantAdminBinding := func(id, tenant string, usernames ...string) {
+	// insertUser seeds one live human user. The name is the sanitized
+	// metadata.name; the username is the login the inbox recipient id must carry.
+	insertUser := func(id, name, username, tenant string) {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		users := make([]map[string]string, len(usernames))
-		for i, username := range usernames {
-			users[i] = map[string]string{"name": username}
-		}
-		usersJSON, err := json.Marshal(users)
+		_, err = tx.Exec(ctx,
+			`insert into users (id, name, tenant, data)
+			values ($1, $2, $3, jsonb_build_object('spec',
+			jsonb_build_object('username', $4::text)))`,
+			id, name, tenant, username)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// insertRoleBinding binds user references to a role in tenant. The references
+	// carry the canonical id and sanitized name, the way the API stores them.
+	insertRoleBinding := func(id, tenant, roleID string, refs []map[string]string) {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		refsJSON, err := json.Marshal(refs)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = tx.Exec(ctx,
 			`insert into role_bindings (id, name, tenant, data)
 			values ($1, $1, $2, jsonb_build_object('spec', jsonb_build_object(
 			'role', jsonb_build_object('id', $3::text), 'users', $4::jsonb)))`,
-			id, tenant, auth.TenantAdminRoleID, usersJSON)
+			id, tenant, roleID, refsJSON)
 		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// seedTenantAdmin seeds one live user and a tenant-admin binding referencing
+	// it by id. The name is the sanitized metadata.name, which may differ from
+	// the login username.
+	seedTenantAdmin := func(bindingID, userID, name, login string) {
+		insertUser(userID, name, login, testTenant)
+		insertRoleBinding(bindingID, testTenant, auth.TenantAdminRoleID,
+			[]map[string]string{{"id": userID, "name": name}})
 	}
 
 	// notificationOutbox returns the enqueued notification payloads of the test tenant.
@@ -185,8 +204,10 @@ var _ = Describe("Quota warnings", func() {
 
 	It("notifies the tenant admins, and only them, when a threshold is crossed", func() {
 		seedTightenedProject()
-		insertTenantAdminBinding("admin-binding-a", testTenant, "alice")
-		insertTenantAdminBinding("admin-binding-b", testTenant, "bob")
+		// The first admin's sanitized name differs from their login, so the
+		// recipients must be logins, not binding names.
+		seedTenantAdmin("admin-binding-a", "admin-user-a", "tenant1-admin", "tenant1_admin")
+		seedTenantAdmin("admin-binding-b", "admin-user-b", "bob", "bob")
 		crossThreshold()
 
 		rows := notificationOutbox()
@@ -195,7 +216,7 @@ var _ = Describe("Quota warnings", func() {
 		Expect(payload["kind"]).To(Equal("quota"))
 		Expect(payload["type_name"]).To(Equal("quota_warning"))
 		Expect(payload["severity"]).To(Equal("warning"))
-		Expect(payload["recipients"]).To(Equal([]any{"alice", "bob"}))
+		Expect(payload["recipients"]).To(Equal([]any{"bob", "tenant1_admin"}))
 		Expect(payload["match_subscriptions"]).To(BeTrue())
 		Expect(payload["title"]).To(ContainSubstring(dimension))
 		details, ok := payload["details"].(map[string]any)
@@ -217,34 +238,35 @@ var _ = Describe("Quota warnings", func() {
 	})
 
 	Describe("tenantAdminRecipients", func() {
-		It("returns the usernames bound to the tenant-admin role in the tenant", func() {
-			insertTenantAdminBinding("helper-binding-a", testTenant, "alice", "bob")
-			insertTenantAdminBinding("helper-binding-b", testTenant, "bob")
+		It("returns the login usernames bound to the tenant-admin role in the tenant", func() {
+			seedTenantAdmin("helper-binding-a", "helper-admin-user-a", "tenant1-admin", "tenant1_admin")
+			seedTenantAdmin("helper-binding-b", "helper-admin-user-b", "bob", "bob")
 
-			// A different role, a deleted binding, and another tenant's admins don't count:
+			// A different role, a deleted binding, a deleted user, and another
+			// tenant's admins don't count:
+			insertUser("helper-reader-user", "carol", "carol", testTenant)
+			insertRoleBinding("helper-reader-binding", testTenant,
+				"019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
+				[]map[string]string{{"id": "helper-reader-user", "name": "carol"}})
+			seedTenantAdmin("helper-deleted-binding", "helper-deleted-user", "dave", "dave")
+			seedTenantAdmin("helper-gone-binding", "helper-gone-user", "erin", "erin")
+			insertUser("helper-other-user", "frank", "frank", "other-tenant")
+			insertRoleBinding("helper-binding-other", "other-tenant", auth.TenantAdminRoleID,
+				[]map[string]string{{"id": "helper-other-user", "name": "frank"}})
 			tx, err := database.TxFromContext(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			_, err = tx.Exec(ctx,
-				`insert into role_bindings (id, name, tenant, data)
-				values ('helper-reader-binding', 'helper-reader-binding', $1,
-				jsonb_build_object('spec', jsonb_build_object(
-				'role', jsonb_build_object('id', $2::text),
-				'users', jsonb_build_array(jsonb_build_object('name', 'carol')))))`,
-				testTenant, "019dd9f6-36ce-78fc-96d8-b87cf58bf14c")
+				`update role_bindings set deletion_timestamp = now() where id = $1`,
+				"helper-deleted-binding")
 			Expect(err).ToNot(HaveOccurred())
 			_, err = tx.Exec(ctx,
-				`insert into role_bindings (id, name, tenant, deletion_timestamp, data)
-				values ('helper-deleted-binding', 'helper-deleted-binding', $1, now(),
-				jsonb_build_object('spec', jsonb_build_object(
-				'role', jsonb_build_object('id', $2::text),
-				'users', jsonb_build_array(jsonb_build_object('name', 'dave')))))`,
-				testTenant, auth.TenantAdminRoleID)
+				`update users set deletion_timestamp = now() where id = $1`,
+				"helper-gone-user")
 			Expect(err).ToNot(HaveOccurred())
-			insertTenantAdminBinding("helper-binding-other", "other-tenant", "erin")
 
 			recipients, err := tenantAdminRecipients(ctx, testTenant)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(recipients).To(Equal([]string{"alice", "bob"}))
+			Expect(recipients).To(Equal([]string{"bob", "tenant1_admin"}))
 		})
 	})
 })

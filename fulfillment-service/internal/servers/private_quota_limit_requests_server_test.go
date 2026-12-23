@@ -118,6 +118,28 @@ var _ = Describe("Private quota limit request decisions", func() {
 		Expect(details["request_id"]).To(Equal("decision-denied"))
 	})
 
+	It("resolves a creator stored as a user id to the login username", func() {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tx.Exec(ctx, `
+			insert into users (id, name, tenant, data)
+			values ('decision-creator-id', 'request-creator', $1,
+			jsonb_build_object('spec', jsonb_build_object('username', 'request_creator')))`,
+			testTenant)
+		Expect(err).ToNot(HaveOccurred())
+		seedPendingRequest("decision-resolved", "decision-creator-id")
+		Expect(review("decision-resolved",
+			privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_APPROVED)).To(Succeed())
+
+		events := decisionEvents()
+		Expect(events).To(HaveLen(1))
+		Expect(events[0]["type_name"]).To(Equal("request_decision"))
+		Expect(events[0]["recipients"]).To(Equal([]any{"request_creator"}))
+		details, ok := events[0]["details"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(details["request_id"]).To(Equal("decision-resolved"))
+	})
+
 	It("keeps the request reviewable without leaving a decision event behind", func() {
 		// A second review of the same request is refused, and the refusal must
 		// not enqueue a second event.

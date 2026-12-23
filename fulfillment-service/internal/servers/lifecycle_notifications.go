@@ -49,6 +49,13 @@ func enqueueLifecycleOutbox(
 	if creator == "" {
 		return nil
 	}
+	// The inbox matches recipient_id against the login username, while
+	// attribution stores the creator as a user id whenever a User row backs
+	// the caller, so resolve before addressing the event.
+	recipient, err := resolveCreatorUsername(ctx, creator)
+	if err != nil {
+		return err
+	}
 	name := meta.GetName()
 	if name == "" {
 		name = id
@@ -58,7 +65,7 @@ func enqueueLifecycleOutbox(
 		Severity:           severity,
 		Title:              fmt.Sprintf("%s %s is %s", kind, name, label),
 		Description:        fmt.Sprintf("%s %s transitioned to %s.", kind, name, label),
-		Recipients:         []string{creator},
+		Recipients:         []string{recipient},
 		MatchSubscriptions: true,
 		Details: map[string]string{
 			"lifecycle": label,

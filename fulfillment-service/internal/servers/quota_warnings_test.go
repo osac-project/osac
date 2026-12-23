@@ -250,6 +250,7 @@ var _ = Describe("Quota warnings", func() {
 				[]map[string]string{{"id": "helper-reader-user", "name": "carol"}})
 			seedTenantAdmin("helper-deleted-binding", "helper-deleted-user", "dave", "dave")
 			seedTenantAdmin("helper-gone-binding", "helper-gone-user", "erin", "erin")
+			createTenant("other-tenant")
 			insertUser("helper-other-user", "frank", "frank", "other-tenant")
 			insertRoleBinding("helper-binding-other", "other-tenant", auth.TenantAdminRoleID,
 				[]map[string]string{{"id": "helper-other-user", "name": "frank"}})

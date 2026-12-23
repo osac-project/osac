@@ -243,7 +243,12 @@ func (s *PrivateNotificationsServer) fanOutAnnouncement(
 			copy.SetMetadata(metadata)
 		}
 		metadata.SetName(announcementCopyName(master.GetId(), user))
+		// A master created without annotations carries a nil map; the source
+		// annotation needs a map to write into.
 		annotations := metadata.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
 		annotations[sourceAnnouncementAnnotation] = master.GetId()
 		metadata.SetAnnotations(annotations)
 		spec := copy.GetSpec()

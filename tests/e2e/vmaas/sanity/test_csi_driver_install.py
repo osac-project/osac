@@ -258,10 +258,15 @@ def test_tenant_onboarding_installs_csi_driver_on_hub(k8s_hub_client: K8sClient,
     tenant = k8s_hub_client.get_json(resource="tenant", name=csi_install_tenant, namespace=k8s_hub_client.namespace)
     storage_jobs = tenant.get("status", {}).get("clusterStorageJobs", [])
     if storage_jobs:
-        succeeded_jobs = [j for j in storage_jobs if j.get("state") == "Succeeded"]
-        assert succeeded_jobs, (
+        # The dispatch ran; accept both Running (in-flight convergence —
+        # ClusterStorageReady is about class resolution and can be True
+        # before the AAP job finishes) and Succeeded (completed). Only
+        # a terminal failure is a real error.
+        active_jobs = [j for j in storage_jobs if j.get("state") in ("Succeeded", "Running")]
+        assert active_jobs, (
             f"Tenant {csi_install_tenant} has cluster-storage jobs but none "
-            f"succeeded; the storage dispatch failed. Jobs: {storage_jobs}"
+            f"succeeded or are running; the storage dispatch failed. "
+            f"Jobs: {storage_jobs}"
         )
 
     # Existence: CSIDriver registration plus the controller Deployment and

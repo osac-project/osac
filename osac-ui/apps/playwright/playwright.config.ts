@@ -247,6 +247,7 @@ export default defineConfig({
       testMatch: /storage-prerequisites\.create\.spec\.ts/,
       workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      dependencies: allFullFlowsProjectRequested ? ['vmaas_full_happy_basic', 'vmaas-full-resize'] : [],
       teardown: 'vmaas-storage-prerequisites-delete',
     },
     {

@@ -47,12 +47,12 @@ class StorageTagTests(unittest.TestCase):
             check=False,
         )
 
-    def test_list_selects_storage_project_without_admin_setup_dependencies(self):
+    def test_list_selects_storage_project_with_prerequisite_dependencies(self):
         result = self.run_tag("--list")
         self.assertEqual(result.returncode, 0, result.stderr)
         args = self.output.read_text().splitlines()
         self.assertIn("--project=vmaas-storage", args)
-        self.assertIn("--no-deps", args)
+        self.assertNotIn("--no-deps", args)
         self.assertIn("--list", args)
 
     def test_full_flow_lists_without_preprovisioned_fixtures(self):

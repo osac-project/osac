@@ -1586,21 +1586,20 @@
       "description": "OpenID Connect scope for the Keycloak Admin API",
       "protocol": "openid-connect",
       "attributes": {
-        "include.in.token.scope": "false",
+        "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
       },
       "protocolMappers": [
         {
           "id": "b8f7d6e5-c4a3-4b2a-9d8e-7f6a5b4c3d2e",
-          "name": "audience",
+          "name": "admin-api-audience",
           "protocol": "openid-connect",
-          "protocolMapper": "oidc-audience-mapper",
+          "protocolMapper": "oidc-admin-api-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.client.audience": "security-admin-console",
-            "id.token.claim": "false",
-            "access.token.claim": "true",
-            "introspection.token.claim": "true"
+            "lightweight.claim": "true",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true"
           }
         }
       ]

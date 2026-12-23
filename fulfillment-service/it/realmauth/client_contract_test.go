@@ -15,6 +15,7 @@ package realmauth
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -54,7 +55,8 @@ func contractFor(clientID string) clientContract {
 		c.subject = "c3e4f5a6-b7c8-4d9e-0f1a-2b3c4d5e6f7a"
 		if clientID == "osac-controller" {
 			c.subject = "b6c7d8e9-f0a1-2345-6789-abcdef012345"
-			c.audiences = []string{"osac-api", "account", "realm-management", "security-admin-console"}
+			c.scopes = append(c.scopes, "kc-admin-api")
+			c.audiences = []string{"osac-api", "account", "realm-management"}
 			c.clientRoles["realm-management"] = []string{
 				"manage-realm", "manage-users", "view-realm", "view-users", "manage-identity-providers",
 				"view-identity-providers", "create-client", "view-clients", "manage-clients", "query-groups", "query-users", "query-clients",
@@ -83,7 +85,11 @@ func claimMismatches(claims jwt.MapClaims, issuer string, c clientContract) []st
 	if value, present := claims["preferred_username"]; present && value != "service-account-"+c.clientID {
 		mismatches = append(mismatches, "preferred_username")
 	}
-	if !jsonStringSetMatches(claims["aud"], c.audiences, true) {
+	audiences := c.audiences
+	if c.clientID == "osac-controller" {
+		audiences = append(slices.Clone(audiences), adminAPIAudience(issuer))
+	}
+	if !jsonStringSetMatches(claims["aud"], audiences, true) {
 		mismatches = append(mismatches, "aud")
 	}
 	scope, ok := claims["scope"].(string)
@@ -114,6 +120,18 @@ func claimMismatches(claims jwt.MapClaims, issuer string, c clientContract) []st
 		}
 	}
 	return mismatches
+}
+
+func adminAPIAudience(issuer string) string {
+	parsed, err := url.Parse(issuer)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return strings.TrimSuffix(issuer, "/") + "/admin/realms/osac"
+	}
+	parsed.Path = "/admin/realms/osac"
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String()
 }
 
 func roleSetMatches(value any, expected []string) bool {
@@ -171,7 +189,7 @@ func syntheticClientClaims(clientID string) jwt.MapClaims {
 		"resource_access":{"account":{"roles":["manage-account-links","view-profile","manage-account"]}}}`,
 		"osac-controller": `{"iss":"https://issuer.example.invalid/realms/osac","azp":"osac-controller",
 		"sub":"b6c7d8e9-f0a1-2345-6789-abcdef012345","username":"service-account-osac-controller",
-		"aud":["realm-management","account","osac-api","security-admin-console"],"scope":"openid email profile",
+		"aud":["realm-management","account","osac-api","https://issuer.example.invalid/admin/realms/osac"],"scope":"email kc-admin-api openid profile",
 		"realm_access":{"roles":["offline_access","default-roles-my realm","uma_authorization"]},
 		"resource_access":{"account":{"roles":["manage-account","manage-account-links","view-profile"]},
 		"realm-management":{"roles":["view-clients","query-clients","query-users","query-groups","manage-realm",

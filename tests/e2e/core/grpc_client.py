@@ -919,12 +919,13 @@ class GRPCClient:
         user_data: str | None = None,
         auto_external_ip_attachment: bool = False,
         interface: str = "eth9",
+        run_strategy: str = "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",
         api: str = PRIVATE_API,
     ) -> str:
         spec: dict[str, Any] = {
             "catalog_item": {"name": catalog_item, "shared": True},
             "ssh_key": {"name": ssh_key},
-            "run_strategy": "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",
+            "run_strategy": run_strategy,
             "network_attachments": [
                 {
                     "subnet": {"id": subnet_id},

@@ -6,7 +6,7 @@ ensure_keycloak_client_secret() {
     local state resource_version encoded generated patch
 
     case "${key}" in
-        osac-aap-secret-reader) ;;
+        osac-aap-secret-reader | osac-notifications) ;;
         *) echo "ERROR: unsupported Keycloak client secret key: ${key}" >&2; return 1 ;;
     esac
 
@@ -29,4 +29,8 @@ ensure_keycloak_client_secret() {
 
 ensure_aap_reader_secret() {
     ensure_keycloak_client_secret "$1" osac-aap-secret-reader
+}
+
+ensure_notifications_secret() {
+    ensure_keycloak_client_secret "$1" osac-notifications
 }

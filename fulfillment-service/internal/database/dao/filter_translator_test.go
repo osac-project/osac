@@ -242,7 +242,7 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"String in list",
 				"this.my_string in ['a', 'b', 'c']",
-				"data->>'my_string' in ('a', 'b', 'c')",
+				"coalesce(data->>'my_string', '') in ('a', 'b', 'c')",
 			),
 			Entry(
 				"Calculated value in list",
@@ -252,12 +252,17 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"String contains",
 				`this.my_string.contains("my value")`,
-				`data->>'my_string' ilike '%my value%'`,
+				`coalesce(data->>'my_string', '') ilike '%my value%'`,
 			),
 			Entry(
 				"Nested string",
 				`this.spec.spec_string == 'my_value'`,
-				`data->'spec'->>'spec_string' = 'my_value'`,
+				`coalesce(data->'spec'->>'spec_string', '') = 'my_value'`,
+			),
+			Entry(
+				"Absent string field equals the empty string",
+				`this.spec.spec_string == ''`,
+				`coalesce(data->'spec'->>'spec_string', '') = ''`,
 			),
 			Entry(
 				"Name equals value",
@@ -402,22 +407,22 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"String starts with",
 				`this.my_string.startsWith("my")`,
-				`data->>'my_string' ilike 'my%'`,
+				`coalesce(data->>'my_string', '') ilike 'my%'`,
 			),
 			Entry(
 				"String ends with",
 				`this.my_string.endsWith("my")`,
-				`data->>'my_string' ilike '%my'`,
+				`coalesce(data->>'my_string', '') ilike '%my'`,
 			),
 			Entry(
 				"Escape percent in ilike pattern",
 				`this.my_string.startsWith("my%")`,
-				`data->>'my_string' ilike 'my\%%'`,
+				`coalesce(data->>'my_string', '') ilike 'my\%%'`,
 			),
 			Entry(
 				"Escape underscore in ilike pattern",
 				`this.my_string.startsWith("my_")`,
-				`data->>'my_string' ilike 'my\_%'`,
+				`coalesce(data->>'my_string', '') ilike 'my\_%'`,
 			),
 			Entry(
 				"Check if object is deleted",
@@ -487,7 +492,7 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"Field reference in repeated string field",
 				`this.my_string in this.my_string_list`,
-				`data->'my_string_list' @> jsonb_build_array(data->>'my_string')`,
+				`data->'my_string_list' @> jsonb_build_array(coalesce(data->>'my_string', ''))`,
 			),
 			Entry(
 				"Size of repeated string field",
@@ -512,17 +517,17 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"LIKE backslash and wildcards retain both escape layers",
 				`this.my_string.startsWith("path\\%_tail")`,
-				`data->>'my_string' ilike e'path\\\\\\%\\_tail%'`,
+				`coalesce(data->>'my_string', '') ilike e'path\\\\\\%\\_tail%'`,
 			),
 			Entry(
 				"LIKE wildcards stay literal when a quote requires SQL escapes",
 				`this.my_string.contains("it's%_tail")`,
-				`data->>'my_string' ilike e'%it\'s\\%\\_tail%'`,
+				`coalesce(data->>'my_string', '') ilike e'%it\'s\\%\\_tail%'`,
 			),
 			Entry(
 				"LIKE non-ASCII characters are escaped",
 				`this.my_string.contains("café")`,
-				`data->>'my_string' ilike e'%caf\u00e9%'`,
+				`coalesce(data->>'my_string', '') ilike e'%caf\u00e9%'`,
 			),
 			Entry(
 				"Double-quoted string with CEL injection attempt from %q",

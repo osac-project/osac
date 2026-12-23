@@ -20,10 +20,10 @@ FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d
 # Build it from the same source tree so the image and the checked-out tests
 # agree on the client behavior.
 #
-# This is a release artifact, so its Red Hat bases are intentionally
-# digest-pinned as an exception to the repository's floating-tag policy. When
-# the runtime base changes, regenerate tests/conformance/rpms.lock.yaml.
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27@sha256:e4d929b06a0eb3388e3cd3ffa031f405e3c42426e1b04d3641dae07b89abd195 AS osac
+# The Go builder follows the upstream tag so Red Hat toolchain updates are
+# picked up automatically; only the runtime bases below are digest-pinned.
+# When the runtime base changes, regenerate tests/conformance/rpms.lock.yaml.
+FROM registry.access.redhat.com/ubi9/go-toolset:1.27 AS osac
 
 # Create the output directory as root, then build as the image's non-root
 # UID. The copied sources already belong to that user.

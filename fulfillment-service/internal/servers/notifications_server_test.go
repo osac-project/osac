@@ -498,7 +498,7 @@ var _ = Describe("Notifications server", func() {
 				})
 			}
 
-			announcement := func(name string) *privatev1.Notification {
+			announcement := func(scope privatev1.NotificationScope, name string) *privatev1.Notification {
 				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 					Object: privatev1.Notification_builder{
 						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
@@ -506,7 +506,7 @@ var _ = Describe("Notifications server", func() {
 							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
 							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
 							Type:     "osac.notification.announcement.maintenance",
-							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Scope:    scope,
 							Title:    "Maintenance",
 						}.Build(),
 					}.Build(),
@@ -532,8 +532,8 @@ var _ = Describe("Notifications server", func() {
 				return id
 			}
 
-			listIDsAs := func(username string) []string {
-				list, err := server.List(userContext(username), publicv1.NotificationsListRequest_builder{
+			listIDs := func(listCtx context.Context) []string {
+				list, err := server.List(listCtx, publicv1.NotificationsListRequest_builder{
 					Limit: new(int32(1000)),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
@@ -544,23 +544,61 @@ var _ = Describe("Notifications server", func() {
 				return ids
 			}
 
-			It("Shows each user their own copy and the masters, never another user's copy", func() {
+			listIDsAs := func(username string) []string {
+				return listIDs(userContext(username))
+			}
+
+			It("Shows each user only their own copy, never the master or another user's copy", func() {
 				insertUser("vis-user-a", "alice", testTenant)
 				insertUser("vis-user-b", "bob", testTenant)
-				master := announcement("vis-announcement")
+				master := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "vis-announcement")
 
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 				bobCopy := copyIDFor(master.GetId(), "bob")
 
-				Expect(listIDsAs("alice")).To(ContainElements(master.GetId(), aliceCopy))
-				Expect(listIDsAs("alice")).ToNot(ContainElement(bobCopy))
-				Expect(listIDsAs("bob")).To(ContainElements(master.GetId(), bobCopy))
-				Expect(listIDsAs("bob")).ToNot(ContainElement(aliceCopy))
+				// The master stores no recipient_id key at all, so its absence
+				// must read as the empty string for any clause to match it.
+				aliceIDs := listIDsAs("alice")
+				Expect(aliceIDs).To(ContainElement(aliceCopy))
+				Expect(aliceIDs).ToNot(ContainElement(bobCopy))
+				Expect(aliceIDs).ToNot(ContainElement(master.GetId()))
+				bobIDs := listIDsAs("bob")
+				Expect(bobIDs).To(ContainElement(bobCopy))
+				Expect(bobIDs).ToNot(ContainElement(aliceCopy))
+				Expect(bobIDs).ToNot(ContainElement(master.GetId()))
+			})
+
+			It("Lists the masters only for the admins who manage them", func() {
+				insertUser("masters-user-a", "alice", testTenant)
+				tenantMaster := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "masters-tenant")
+				platformMaster := announcement(
+					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "masters-platform")
+				aliceCopy := copyIDFor(tenantMaster.GetId(), "alice")
+
+				// Tenant admins see the masters and no user's copy but their
+				// own; the shared tenant is visible to every subject, so a
+				// tenant admin also sees the platform masters:
+				adminIDs := listIDs(tenantAdminContext())
+				Expect(adminIDs).To(ContainElement(tenantMaster.GetId()))
+				Expect(adminIDs).To(ContainElement(platformMaster.GetId()))
+				Expect(adminIDs).ToNot(ContainElement(aliceCopy))
+
+				platformIDs := listIDs(platformAdminContext())
+				Expect(platformIDs).To(ContainElement(tenantMaster.GetId()))
+				Expect(platformIDs).To(ContainElement(platformMaster.GetId()))
+
+				// A regular user's list keeps the masters out:
+				userIDs := listIDsAs("alice")
+				Expect(userIDs).To(ContainElement(aliceCopy))
+				Expect(userIDs).ToNot(ContainElement(tenantMaster.GetId()))
+				Expect(userIDs).ToNot(ContainElement(platformMaster.GetId()))
 			})
 
 			It("Lets a recipient mark their copy read and dismiss it", func() {
 				insertUser("state-user-a", "alice", testTenant)
-				master := announcement("state-announcement")
+				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "state-announcement")
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				fetched, err := server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
@@ -598,7 +636,7 @@ var _ = Describe("Notifications server", func() {
 			It("Keeps another user's copy hidden from Get", func() {
 				insertUser("hidden-user-a", "alice", testTenant)
 				insertUser("hidden-user-b", "bob", testTenant)
-				master := announcement("hidden-announcement")
+				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "hidden-announcement")
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				_, err := server.Get(userContext("bob"), publicv1.NotificationsGetRequest_builder{

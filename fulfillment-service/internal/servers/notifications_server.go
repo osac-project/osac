@@ -174,10 +174,11 @@ func (s *NotificationsServer) List(ctx context.Context,
 	return
 }
 
-// listFilterForCaller scopes List to the caller's own rows and the master
-// announcements. Each user sees their inbox rows, including their announcement
-// copies, plus the recipient-less announcement masters. Admins see other
-// users' rows no more than any user does.
+// listFilterForCaller scopes List to the caller's own rows. Regular users see
+// only what is addressed to them, including their announcement copies; master
+// announcements are management records, so their arm goes only to callers who
+// manage them: platform admins and tenant admins, with tenancy isolation
+// already limiting each admin to the tenants they may see.
 func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
@@ -189,11 +190,13 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 		return userFilter, nil
 	}
 
-	recipientClause := fmt.Sprintf(
-		"this.spec.recipient_id == %s || (this.spec.kind == %d && this.spec.recipient_id == \"\")",
-		strconv.Quote(subject.User),
-		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
-	)
+	recipientClause := fmt.Sprintf("this.spec.recipient_id == %s", strconv.Quote(subject.User))
+	if !subject.Tenants.Finite() || len(subject.TenantAdminTenants) > 0 {
+		recipientClause += fmt.Sprintf(
+			" || (this.spec.kind == %d && this.spec.recipient_id == \"\")",
+			int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
+		)
+	}
 	if userFilter == "" {
 		return recipientClause, nil
 	}

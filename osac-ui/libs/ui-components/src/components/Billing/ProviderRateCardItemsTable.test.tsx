@@ -68,6 +68,7 @@ describe('ProviderRateCardItemsTable', () => {
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
     ).toEqual(['Resource', 'Currency', 'Rate per second', 'Hourly', 'Monthly', 'Catalog items']);
+    expect(within(table).getByText('instance_type')).toBeInTheDocument();
     expect(within(table).getByText('instance_type = m6i.large')).toBeInTheDocument();
     expect(within(table).getByText('region Any')).toBeInTheDocument();
     expect(within(table).getByText('$0.0010000000000000001')).toBeInTheDocument();
@@ -85,7 +86,7 @@ describe('ProviderRateCardItemsTable', () => {
     expect(within(table).queryByText('provider-unit-is-not-rendered')).not.toBeInTheDocument();
   });
 
-  it('keeps unmatched rows, shows empty conditions as all configurations, and leaves unmatched names plain', () => {
+  it('keeps unmatched rows, names the dimension with all configurations, and leaves unmatched names plain', () => {
     renderWithProviders(
       <ProviderRateCardItemsTable
         items={[
@@ -108,7 +109,8 @@ describe('ProviderRateCardItemsTable', () => {
       />,
     );
 
-    expect(screen.getByText('All configurations: node_count')).toBeInTheDocument();
+    expect(screen.getByText('node_count')).toBeInTheDocument();
+    expect(screen.getAllByText('All configurations')).toHaveLength(2);
     expect(screen.getByText('Not in catalog')).toBeInTheDocument();
     expect(screen.getByText('missing-item')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'missing-item' })).not.toBeInTheDocument();

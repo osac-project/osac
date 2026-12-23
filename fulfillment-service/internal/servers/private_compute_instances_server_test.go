@@ -5173,8 +5173,12 @@ var _ = Describe("Private compute instances server", func() {
 
 		It("creates an auto ExternalIP on ComputeInstance create and defers its attachment", func() {
 			createPool("pool-1", 5)
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "compute-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
 
-			response, err := server.Create(ctx, createRequest(true))
+			response, err := server.Create(actorContext, createRequest(true))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response).ToNot(BeNil())
 
@@ -5195,6 +5199,11 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(eip.GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 			Expect(eip.GetStatus().GetAttached()).To(BeFalse())
 
+			expectedActor := `{"service_account":{"name":"compute-auto-ip-actor","tenant":"test-tenant"}}`
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(expectedActor))
+
 			// The workload is still provisioning, so the attachment must be deferred.
 			eiaList, err := externalIPAttachmentDao.List().
 				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, ciID)).
@@ -5208,7 +5217,92 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(poolResp.GetObject().GetStatus().GetAvailable()).To(Equal(int64(4)))
 			Expect(poolResp.GetObject().GetStatus().GetAllocated()).To(Equal(int64(1)))
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", "pool-1")
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(expectedActor))
 
+		})
+
+		It("rolls back automatic ExternalIP and pool actor writes with the request", func() {
+			const poolID = "rollback-auto-eip-pool"
+			createPool(poolID, 5)
+			const expectedActor = `{"service_account":{"name":"rollback-auto-ip-actor","tenant":"test-tenant"}}`
+			rollbackErr := fmt.Errorf("force request rollback after automatic ExternalIP allocation")
+			var instanceID, eipID string
+			var eipActors, poolActors [][]byte
+
+			err := suiteTx.Savepoint(ctx, func(savepointCtx context.Context) error {
+				actorContext := auth.ContextWithAuthenticationMethod(
+					auth.ContextWithSubject(savepointCtx, &auth.Subject{
+						User: "rollback-auto-ip-actor", Tenant: testTenant,
+					}),
+					"serviceaccount",
+				)
+				response, err := server.Create(actorContext, createRequest(true))
+				if err != nil {
+					return err
+				}
+				instanceID = response.GetObject().GetId()
+
+				eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+					"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+				)).Do(savepointCtx)
+				if err != nil {
+					return err
+				}
+				if len(eips.GetItems()) != 1 {
+					return fmt.Errorf("expected one automatic ExternalIP in savepoint, got %d", len(eips.GetItems()))
+				}
+				eipID = eips.GetItems()[0].GetId()
+				eipActors = queryChangeActors(savepointCtx, "external_ips", "INSERT", eipID)
+				poolActors = queryChangeActors(savepointCtx, "external_ip_pools", "UPDATE", poolID)
+				return rollbackErr
+			})
+			Expect(err).To(MatchError(rollbackErr))
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(MatchJSON(expectedActor))
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(MatchJSON(expectedActor))
+
+			var instanceExists bool
+			Expect(suiteTx.QueryRow(ctx,
+				"select exists (select 1 from compute_instances where id = $1)", instanceID,
+			).Scan(&instanceExists)).To(Succeed())
+			Expect(instanceExists).To(BeFalse())
+			eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+			)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(BeEmpty())
+			Expect(queryChangeActors(ctx, "external_ips", "INSERT", eipID)).To(BeEmpty())
+			Expect(queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)).To(BeEmpty())
+
+			pool, err := externalIPPoolDao.Get().SetId(poolID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pool.GetObject().GetStatus().GetAvailable()).To(Equal(int64(5)))
+			Expect(pool.GetObject().GetStatus().GetAllocated()).To(BeZero())
+		})
+
+		It("does not infer helper actors when the ComputeInstance request has no identity", func() {
+			const poolID = "guest-auto-eip-pool"
+			createPool(poolID, 5)
+			guestContext := auth.ContextWithSubject(ctx, auth.Guest)
+
+			response, err := server.Create(guestContext, createRequest(true))
+			Expect(err).ToNot(HaveOccurred())
+			instanceID := response.GetObject().GetId()
+			eips, err := externalIPDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, instanceID,
+			)).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(HaveLen(1))
+
+			eipActors := queryChangeActors(ctx, "external_ips", "INSERT", eips.GetItems()[0].GetId())
+			Expect(eipActors).To(HaveLen(1))
+			Expect(eipActors[0]).To(BeNil())
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)
+			Expect(poolActors).To(HaveLen(1))
+			Expect(poolActors[0]).To(BeNil())
 		})
 
 		It("Defers the automatic attachment until the ComputeInstance is ready", func() {

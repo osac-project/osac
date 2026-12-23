@@ -1504,7 +1504,7 @@ var _ = Describe("Private clusters server", func() {
 				SetTenancyLogic(tenancy).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
-			_, err = poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+			createdPool, err := poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
 				Spec: privatev1.ExternalIPPoolSpec_builder{
 					Cidrs:    []string{"192.0.2.0/24"},
@@ -1517,8 +1517,13 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+			poolID := createdPool.GetObject().GetId()
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-auto-ip-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
 
-			response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+			response, err := server.Create(actorContext, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
@@ -1563,7 +1568,18 @@ var _ = Describe("Private clusters server", func() {
 				Expect(eip.GetMetadata().GetAnnotations()[ownerReferenceAnnotation]).To(Equal(clusterID))
 				Expect(eip.GetSpec().GetPool().GetTenant()).To(Equal(auth.SharedTenant))
 				endpoints[eip.GetMetadata().GetLabels()[autoCreatedEndpointLabel]] = true
+				actors := queryChangeActors(ctx, "external_ips", "INSERT", eip.GetId())
+				Expect(actors).To(HaveLen(1))
+				Expect(actors[0]).To(MatchJSON(
+					`{"service_account":{"name":"cluster-auto-ip-actor","tenant":"test-tenant"}}`,
+				))
 			}
+			poolActors := queryChangeActors(ctx, "external_ip_pools", "UPDATE", poolID)
+			Expect(poolActors).To(HaveLen(2))
+			Expect(poolActors[0]).To(MatchJSON(
+				`{"service_account":{"name":"cluster-auto-ip-actor","tenant":"test-tenant"}}`,
+			))
+			Expect(poolActors[1]).To(BeNil(), "the following cluster request has no resolvable actor")
 			Expect(endpoints).To(HaveKey("api"))
 			Expect(endpoints).To(HaveKey("ingress"))
 
@@ -2135,8 +2151,19 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			publicServer := &ClustersServer{private: server, logger: logger, outMapper: publicClustersOutMapper()}
-			_, err = publicServer.Delete(ctx, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			actorContext := auth.ContextWithAuthenticationMethod(
+				auth.ContextWithSubject(ctx, &auth.Subject{User: "cluster-eip-cleanup-actor", Tenant: testTenant}),
+				"serviceaccount",
+			)
+			_, err = publicServer.Delete(actorContext, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
 			Expect(err).NotTo(HaveOccurred())
+			attachmentActors := queryChangeActors(ctx, "external_ip_attachments", "UPDATE", attachment.GetObject().GetId())
+			Expect(attachmentActors).ToNot(BeEmpty())
+			for _, actor := range attachmentActors {
+				Expect(actor).To(MatchJSON(
+					`{"service_account":{"name":"cluster-eip-cleanup-actor","tenant":"test-tenant"}}`,
+				))
+			}
 
 			storedAttachment, err := server.externalIPAttachmentDao.Get().SetId(attachment.GetObject().GetId()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())

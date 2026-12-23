@@ -24,7 +24,7 @@ import (
 
 var _ = DescribeMigration("Protect DiskImage pull_secret Secret references", func() {
 	BeforeEach(func(ctx context.Context) {
-		err := tool.Migrate(ctx, 168)
+		err := tool.Migrate(ctx, 185)
 		Expect(err).ToNot(HaveOccurred())
 
 		_, err = conn.Exec(ctx, `

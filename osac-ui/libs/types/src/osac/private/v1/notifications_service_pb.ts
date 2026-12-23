@@ -58,7 +58,9 @@ export type NotificationsListRequest = Message<"osac.private.v1.NotificationsLis
   filter?: string | undefined;
 
   /**
-   * Ordering of results.
+   * Ordering of results. Supported fields are `id` and
+   * `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+   * The default is `metadata.creation_timestamp desc`.
    *
    * @generated from field: optional string order = 4;
    */

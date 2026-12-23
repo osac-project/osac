@@ -17,6 +17,7 @@
     "e2e": "playwright test",
     "test": "vitest run",
     "test:fulfillment-bindings": "vitest run --maxWorkers=2 src/plugin/FulfillmentModelCreate.test.tsx src/notifications/FulfillmentModelWatches.test.tsx src/plugin/FulfillmentModelChanges.test.tsx src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx src/plugin/FulfillmentSubscriptions.test.tsx src/plugin/FulfillmentSubscriptionWrites.test.tsx src/plugin/FulfillmentSubscriptionWatches.test.tsx",
+    "test:cluster-routes": "vitest run src/plugin/AIGridRoutes.test.tsx src/plugin/Overview.test.tsx src/__tests__/clusters.test.tsx src/__tests__/clusterDetails.test.tsx src/__tests__/clusterEdit.test.tsx src/notifications/BackgroundWritesProvider.test.tsx",
     "test:watch": "vitest",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",

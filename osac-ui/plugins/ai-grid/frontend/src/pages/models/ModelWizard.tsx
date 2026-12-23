@@ -3,7 +3,7 @@
 // steps/ModelSourceStep.tsx, steps/ModelDeploymentStep.tsx and steps/ReviewStep.tsx.
 // upstream commit: 8051fbbea117457b4da4074fb2856b732e6677a4
 // Standalone fields replace cluster catalogs and dynamic deployment plugins.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -77,7 +77,7 @@ import { deploymentNameFromUri } from './modelUtils';
 import { useClusterList } from '../clusters/useClusters';
 import type { ModelHardware } from '../../api/types';
 import { roleOf } from '../clusters/roles';
-import type { ClusterView } from '../clusters/clusterView';
+import { observedLabels, uniqueClustersByName, type ClusterView } from '../clusters/clusterView';
 import { listOf } from '../../notifications/writeText';
 
 type Props = {
@@ -141,7 +141,7 @@ const notAvailable = (err: unknown, what: string) =>
  * that Clusters/List shows meeting all three, which the two reads disagree on only for a moment.
  */
 const notListedReasons = (c: ClusterView) => {
-  const role = roleOf(c.labels);
+  const role = roleOf(observedLabels(c));
   return [
     c.status !== 'Ready' && 'not Ready',
     c.provisioningStatus !== 'Provisioned' && 'not Provisioned',
@@ -253,20 +253,17 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
     refresh: reloadPlacementClusters,
   } = usePlacementClusters();
   const { data: clusters, loaded: clustersLoaded, error: clustersError, refresh: reloadClusters } = useClusterList();
-  // Each offered cluster's site and region, the description under its name.
-  const clusterDescriptions = useMemo(
-    () =>
-      new Map(
-        clusters.flatMap((c) => {
-          const where = [c.siteName, c.region].filter(Boolean).join(' · ');
-          return where ? [[c.name, where] as const] : [];
-        }),
-      ),
-    [clusters],
-  );
+  const clustersByName = uniqueClustersByName(clusters);
+  // Each offered cluster's site and region, when its name identifies a single registration.
+  const clusterDescription = (name: string) => {
+    const cluster = clustersByName.get(name);
+    return cluster ? [cluster.siteName, cluster.region].filter(Boolean).join(' · ') || undefined : undefined;
+  };
   // AI grid members ListPlacementClusters doesn't offer: not Available, not Compliant, or not a cluster
   // that serves models (role inference or combined).
-  const unlistedMembers = clusters.filter((c) => c.aiGridEnabled && !placementClusters.includes(c.name));
+  const unlistedMembers = clusters.filter(
+    (c) => c.aiGridEnabled && clustersByName.get(c.name) === c && !placementClusters.includes(c.name),
+  );
   const [clusterNames, setClusterNames] = useState<string[]>(start.clusterNames);
   // True from entering the Clusters step until its placement clusters reload answers; Next waits for it.
   const [reloadingPlacementClusters, setReloadingPlacementClusters] = useState(false);
@@ -621,7 +618,7 @@ export const ModelWizard: React.FC<Props> = ({ model }) => {
             ...placementClusters.map((name) => ({
               id: name,
               name,
-              description: clusterDescriptions.get(name),
+              description: clusterDescription(name),
               selected: clusterNames.includes(name),
             })),
             ...unavailableClusters.map((name) => ({

@@ -9,7 +9,7 @@
 // The design's progress stepper isn't here: the backend doesn't report the LLMInferenceService's
 // condition tree, so the dialog shows what it does report.
 import { useState } from 'react';
-import { clusterDetailsPath, useClusterPages } from '../clusters/clusterPages';
+import { clusterDetailsLink, clusterDetailsPath, useClusterPages } from '../clusters/clusterPages';
 import { Link } from 'react-router-dom';
 import {
   Button,
@@ -32,11 +32,12 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { StatusLabel } from '../../components/StatusLabel';
 import { EMPTY_VALUE } from '../../utilities/format';
 import { statusLabelProps } from '../../utilities/status';
-import { regionOf, siteOf, type ClusterPlaces } from './clusterPlaces';
+import { clusterPlaceOf, regionOf, siteOf, type ClusterPlaces } from './clusterPlaces';
 import { gitStatusMessage } from './modelStatusInfo';
 import { viewHref } from './modelUtils';
 import { titleOf, type ModelClusterView, type ModelView } from './modelView';
 import { statusModalLayout } from './statusModalLayout';
+import { useFulfillmentClusters } from '../clusters/useClusters';
 
 type Props = {
   model: ModelView;
@@ -83,9 +84,9 @@ const ClusterStatusModal: React.FC<{
   status: ModelClusterView;
   site: string;
   region: string;
+  clusterName: React.ReactNode;
   onClose: () => void;
-}> = ({ model, status, site, region, onClose }) => {
-  const { listPath } = useClusterPages();
+}> = ({ model, status, site, region, clusterName, onClose }) => {
   const word = clusterStatus(status);
   const gitMessage = gitStatusMessage[word as keyof typeof gitStatusMessage];
   const row = (term: string, value: React.ReactNode) => (
@@ -108,8 +109,7 @@ const ClusterStatusModal: React.FC<{
           </Flex>
         </Title>
         <p>
-          <strong>Model status</strong> on cluster{' '}
-          <Link to={clusterDetailsPath(listPath, status.cluster)}>{status.cluster}</Link>
+          <strong>Model status</strong> on cluster {clusterName}
         </p>
       </ModalHeader>
       <ModalBody>
@@ -136,6 +136,12 @@ export const ModelClustersTable: React.FC<Props> = ({ model, clusters, isNested,
   // current one, or closes when the model no longer has the cluster or its state. Closing forgets
   // the cluster, so a poll that brings it back doesn't open the dialog again without a click.
   const { listPath } = useClusterPages();
+  const routesToFulfillment = useFulfillmentClusters();
+  const clusterName = (name: string) => {
+    if (!routesToFulfillment) return <Link to={clusterDetailsPath(listPath, name)}>{name}</Link>;
+    const cluster = clusterPlaceOf(clusters, name);
+    return cluster?.registration ? <Link {...clusterDetailsLink(listPath, cluster)}>{name}</Link> : name;
+  };
   const [openCluster, setOpenCluster] = useState<string>();
   const open = model.clusters.find((c) => c.cluster === openCluster && c.state);
   if (openCluster && !open) {
@@ -169,9 +175,7 @@ export const ModelClustersTable: React.FC<Props> = ({ model, clusters, isNested,
         <Tbody>
           {rows.map(({ cluster, status }) => (
             <Tr key={cluster} resetOffset={isNested}>
-              <Td dataLabel="Cluster">
-                <Link to={clusterDetailsPath(listPath, cluster)}>{cluster}</Link>
-              </Td>
+              <Td dataLabel="Cluster">{clusterName(cluster)}</Td>
               <Td dataLabel="Site">{siteOf(clusters, cluster)}</Td>
               <Td dataLabel="Region">{regionOf(clusters, cluster)}</Td>
               <Td dataLabel="Status">
@@ -197,6 +201,7 @@ export const ModelClustersTable: React.FC<Props> = ({ model, clusters, isNested,
           status={open}
           site={siteOf(clusters, open.cluster)}
           region={regionOf(clusters, open.cluster)}
+          clusterName={clusterName(open.cluster)}
           onClose={() => setOpenCluster(undefined)}
         />
       )}

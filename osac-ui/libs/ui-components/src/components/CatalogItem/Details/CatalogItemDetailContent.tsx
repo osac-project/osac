@@ -21,6 +21,7 @@ import {
   GLOBAL_TENANT_VALUE,
   catalogItemTypeBadgeLabel,
 } from '../../catalog/catalogItemDisplay.ts';
+import CatalogItemPrice from '../../catalog/CatalogItemPrice';
 import { Timestamp } from '../../Primitives/Timestamp';
 interface CatalogItemDetailContentProps {
   item: CatalogItem;
@@ -35,6 +36,11 @@ export const CatalogItemDetailContent = ({
 
   const tenant = item.metadata?.tenant?.trim();
   const configurationTitleId = 'catalog-item-configuration-card-title';
+  const pricing =
+    item.$typeName === 'osac.public.v1.ClusterCatalogItem' ||
+    item.$typeName === 'osac.public.v1.ComputeInstanceCatalogItem'
+      ? item.pricing
+      : undefined;
 
   return (
     <Grid hasGutter>
@@ -111,6 +117,15 @@ export const CatalogItemDetailContent = ({
           <CardBody>{configuration}</CardBody>
         </Card>
       </GridItem>
+      {pricing ? (
+        <GridItem md={12}>
+          <Card component="section" isFullHeight>
+            <CardBody>
+              <CatalogItemPrice pricing={pricing} />
+            </CardBody>
+          </Card>
+        </GridItem>
+      ) : null}
     </Grid>
   );
 };

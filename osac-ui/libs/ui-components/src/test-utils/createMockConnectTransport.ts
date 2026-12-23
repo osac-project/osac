@@ -145,6 +145,8 @@ import {
   VolumesGetResponse,
   VolumesListRequest,
   VolumesListResponse,
+  NotificationKind,
+  NotificationScope,
 } from '@osac/types';
 import {
   BareMetalInstanceCatalogItems,
@@ -965,36 +967,73 @@ export const createMockConnectTransport = (
             }
             return true;
           });
-          const order = req.order?.trim();
-          if (order) {
-            const match = order.match(/^(metadata\.creation_timestamp|id)(?: (asc|desc))?$/i);
-            if (!match) {
-              throw new ConnectError(`unsupported order ${order}`, Code.InvalidArgument);
+          const applyOrder = (value: string) => {
+            const tokens = value.toLowerCase().split(/\s+/).filter(Boolean);
+            const [column, direction] = tokens;
+            if (
+              tokens.length > 2 ||
+              (column !== 'id' && column !== 'metadata.creation_timestamp') ||
+              (direction !== undefined && direction !== 'asc' && direction !== 'desc')
+            ) {
+              throw new ConnectError(`unsupported order ${value}`, Code.InvalidArgument);
             }
-            const descending = match[2]?.toLowerCase() === 'desc';
+            const descending = direction === 'desc';
             const compare =
-              match[1].toLowerCase() === 'id'
+              column === 'id'
                 ? (left: Notification, right: Notification) => left.id.localeCompare(right.id)
                 : compareNotifications;
-            items = [...items].sort((left, right) =>
+            return [...items].sort((left, right) =>
               descending ? compare(right, left) : compare(left, right),
             );
-          }
+          };
+          const rawOrder = req.order?.trim();
+          items = applyOrder(rawOrder === '' || rawOrder === undefined ? 'metadata.creation_timestamp desc' : rawOrder);
           const total = items.length;
           if (req.limit === 0) {
             return { items: [], size: 0, total };
           }
-          const offset = req.offset ?? 0;
-          const limit = req.limit ?? items.length;
+          if (req.limit !== undefined && req.limit < 0) {
+            throw new ConnectError(
+              `limit must be a non-negative integer, but it is ${req.limit}`,
+              Code.InvalidArgument,
+            );
+          }
+          const offset = Math.max(req.offset ?? 0, 0);
+          const limit = Math.min(req.limit ?? 100, 1000);
           items = items.slice(offset, offset + limit);
           return { items, size: items.length, total };
         },
         get: (req) => {
-          return { object: notifications.find((notification) => notification.id === req.id) };
+          const notification = notifications.find((item) => item.id === req.id);
+          if (!notification) {
+            throw new ConnectError(
+              `object with identifier '${req.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          return { object: notification };
         },
         create: (req) => {
           if (overrides.onNotificationCreate) {
             return overrides.onNotificationCreate(req);
+          }
+          if (req.object?.spec?.kind !== NotificationKind.ANNOUNCEMENT) {
+            throw new ConnectError(
+              'public Create only accepts announcements',
+              Code.InvalidArgument,
+            );
+          }
+          if (!req.object?.spec?.title?.trim()) {
+            throw new ConnectError(
+              "field 'spec.title' is required",
+              Code.InvalidArgument,
+            );
+          }
+          if (!req.object?.spec?.scope) {
+            throw new ConnectError(
+              "field 'spec.scope' is required for announcements",
+              Code.InvalidArgument,
+            );
           }
           const object = create(NotificationSchema, {
             ...req.object,
@@ -1011,7 +1050,27 @@ export const createMockConnectTransport = (
             (notification) => notification.id === req.object?.id,
           );
           if (index === -1) {
-            return { object: req.object };
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          const existing = notifications[index];
+          if (existing.spec?.kind === NotificationKind.ANNOUNCEMENT) {
+            throw new ConnectError(
+              'announcements do not support update',
+              Code.InvalidArgument,
+            );
+          }
+          if (
+            req.updateMask?.paths?.includes('spec.state') &&
+            (req.object?.spec?.state === undefined ||
+              req.object?.spec?.state === 0)
+          ) {
+            throw new ConnectError(
+              "field 'spec.state' is required",
+              Code.InvalidArgument,
+            );
           }
           const updated = create(NotificationSchema, notifications[index]);
           for (const path of req.updateMask?.paths ?? []) {
@@ -1030,9 +1089,13 @@ export const createMockConnectTransport = (
             return overrides.onNotificationDelete(req);
           }
           const index = notifications.findIndex((notification) => notification.id === req.id);
-          if (index !== -1) {
-            notifications.splice(index, 1);
+          if (index === -1) {
+            throw new ConnectError(
+              `object with identifier '${req.id}' not found`,
+              Code.NotFound,
+            );
           }
+          notifications.splice(index, 1);
           return {};
         },
       });

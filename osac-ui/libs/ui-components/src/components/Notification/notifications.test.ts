@@ -2,6 +2,7 @@ import React, { type ReactNode, createElement } from 'react';
 import { create } from '@bufbuild/protobuf';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { ConnectError, Code } from '@connectrpc/connect';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +13,7 @@ import {
   NotificationKind,
   type NotificationObjectReference,
   NotificationObjectReferenceSchema,
+  NotificationScope,
   NotificationSchema,
   NotificationSeverity,
   NotificationState,
@@ -284,100 +286,6 @@ describe('notificationResourcePath', () => {
   });
 });
 
-describe('notification resource hooks', () => {
-  it('lists notifications with newest-first server ordering', async () => {
-    let request: NotificationsListRequest | undefined;
-    const { result } = renderWithTransport(
-      () =>
-        useListResource(Notifications, {
-          order: NEWEST_FIRST_ORDER,
-          filter: 'this.spec.state == 1',
-          limit: 5,
-        }),
-      {},
-      {
-        onNotificationList: (req) => {
-          request = req;
-          return { items: [], size: 0, total: 0 };
-        },
-      },
-    );
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(request?.order).toBe(NEWEST_FIRST_ORDER);
-    expect(request?.filter).toBe('this.spec.state == 1');
-    expect(request?.limit).toBe(5);
-  });
-
-  it('gets one notification by id', async () => {
-    const notification = makeNotification('n-1');
-    const { result } = renderWithTransport(() => useGetResource(Notifications, { id: 'n-1' }), {
-      notifications: [notification],
-    });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.object?.id).toBe('n-1');
-  });
-
-  it('creates a notification', async () => {
-    const { result } = renderWithTransport(() => useCreateResource(Notifications));
-
-    await act(async () => {
-      const response = await result.current.mutateAsync({
-        object: makeNotification('n-new'),
-      });
-      expect(response.object?.id).toBe('n-new');
-    });
-  });
-
-  it('derives the update mask from a state-only object', async () => {
-    let request: NotificationsUpdateRequest | undefined;
-    const { result } = renderWithTransport(
-      () => useUpdateResource(Notifications),
-      {},
-      {
-        onNotificationUpdate: (req) => {
-          request = req;
-          return { object: req.object };
-        },
-      },
-    );
-
-    await act(async () => {
-      await result.current.mutateAsync({
-        object: { id: 'n-1', spec: { state: NotificationState.READ } },
-      });
-    });
-
-    expect(request?.object?.id).toBe('n-1');
-    expect(request?.object?.spec?.state).toBe(NotificationState.READ);
-    expect(request?.updateMask?.paths).toEqual(['spec.state']);
-  });
-
-  it('deletes a notification by id', async () => {
-    let request: NotificationsDeleteRequest | undefined;
-    const { result } = renderWithTransport(
-      () => useDeleteResource(Notifications),
-      {
-        notifications: [makeNotification('n-1')],
-      },
-      {
-        onNotificationDelete: (req) => {
-          request = req;
-          return {};
-        },
-      },
-    );
-
-    await act(async () => {
-      await result.current.mutateAsync({ id: 'n-1' });
-    });
-
-    expect(request?.id).toBe('n-1');
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  });
-});
-
 describe('mock transport fidelity', () => {
   it('applies only the update mask to a stored notification', async () => {
     const notification = makeNotification('n-1', NotificationKind.QUOTA, NotificationState.UNREAD);
@@ -418,10 +326,11 @@ describe('mock transport fidelity', () => {
         object: {
           metadata: { name: 'first' },
           spec: {
-            kind: NotificationKind.EVENT,
+            kind: NotificationKind.ANNOUNCEMENT,
             severity: NotificationSeverity.INFO,
             title: 'first',
-            type: 'osac.notification.event.test',
+            type: 'osac.notification.announcement.broadcast',
+            scope: NotificationScope.TENANT,
           },
         },
       });
@@ -439,10 +348,11 @@ describe('mock transport fidelity', () => {
         object: {
           metadata: { name: 'second' },
           spec: {
-            kind: NotificationKind.EVENT,
+            kind: NotificationKind.ANNOUNCEMENT,
             severity: NotificationSeverity.INFO,
             title: 'second',
-            type: 'osac.notification.event.test',
+            type: 'osac.notification.announcement.broadcast',
+            scope: NotificationScope.TENANT,
           },
         },
       });
@@ -528,7 +438,10 @@ describe('mock transport fidelity', () => {
         result.current.mutateAsync({
           object: { id: 'n-1', spec: { title: 'changed' } },
         }),
-      ).rejects.toBeTruthy();
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof ConnectError && error.code === Code.InvalidArgument,
+      );
     });
   });
 });

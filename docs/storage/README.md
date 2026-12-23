@@ -51,7 +51,7 @@ deployment is a *profile* that combines one choice from each dimension; the
 | CSP-managed storage for providers other than NetApp | Planned |
 | Dedicated-SVM CSP-managed profiles | Planned |
 | CaaS tenant-cluster storage tiers | Dev Preview |
-| OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | Router/chart implemented; full vendor integration unverified ([driver overview](../../osac-csi-driver/README.md)) |
+| OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | GA in practice — de facto CSI driver for VMaaS and CaaS ([driver overview](../../osac-csi-driver/README.md)) |
 | Local LVMS StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#local-lvms-csi-storageclasses) |
 | File API | Planned |
 
@@ -94,4 +94,5 @@ deployment is a *profile* that combines one choice from each dimension; the
 - [providers/](providers/): vendor integration requirements
 - [architecture/](architecture/): how the OSAC storage control plane works
 - [guides/](guides/): lifecycle guides and deployment profiles, including
-  [VAST NFS storage on CLaaS clusters](guides/claas-vast-nfs.md)
+  [VAST NFS storage on CLaaS clusters](guides/claas-vast-nfs.md) and
+  [onboarding a storage provider to the CSI meta-driver](guides/csi-provider-onboarding.md)

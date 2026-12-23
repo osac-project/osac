@@ -7,7 +7,6 @@ import type {
   Notification,
   NotificationsCreateRequest,
   NotificationsDeleteRequest,
-  NotificationsGetRequest,
   NotificationsListRequest,
   NotificationsUpdateRequest,
   QuotaDefaultLimit,
@@ -89,6 +88,7 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  NotificationKind,
   NotificationSchema,
   Notifications,
   Project,
@@ -145,8 +145,6 @@ import {
   VolumesGetResponse,
   VolumesListRequest,
   VolumesListResponse,
-  NotificationKind,
-  NotificationScope,
 } from '@osac/types';
 import {
   BareMetalInstanceCatalogItems,
@@ -640,7 +638,170 @@ export type MockTransportOverrides = {
   ) =>
     | { items: Notification[]; size: number; total: number }
     | Promise<{ items: Notification[]; size: number; total: number }>;
+  onNotificationCreate?: (
+    req: NotificationsCreateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationUpdate?: (
+    req: NotificationsUpdateRequest,
+  ) => { object?: Notification } | Promise<{ object?: Notification }>;
+  onNotificationDelete?: (req: NotificationsDeleteRequest) => object | Promise<object>;
+  onPrivateAddOnOperatorGet?: (
+    req: PrivateAddOnOperatorsGetRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>>;
+  onPrivateAddOnOperatorList?: (
+    req: PrivateAddOnOperatorsListRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>>;
+  onPrivateAddOnOperatorUpdate?: (
+    req: PrivateAddOnOperatorsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
+  onAddOnOperatorGet?: (
+    req: AddOnOperatorsGetRequest,
+  ) => { object?: AddOnOperator } | Promise<{ object?: AddOnOperator }>;
+  onComputeInstanceCatalogItemGet?: () =>
+    | { object?: ComputeInstanceCatalogItem | undefined }
+    | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
+  onSelfSubjectAccessReview?: (
+    req: SelfSubjectAccessReviewsCreateRequest,
+  ) =>
+    | MessageInitShape<typeof SelfSubjectAccessReviewsCreateResponseSchema>
+    | Promise<MessageInitShape<typeof SelfSubjectAccessReviewsCreateResponseSchema>>;
+  onComputeInstanceCatalogItemCreate?: (
+    req: ComputeInstanceCatalogItemsCreateRequest,
+  ) =>
+    | ComputeInstanceCatalogItemsCreateResponse
+    | Promise<ComputeInstanceCatalogItemsCreateResponse>;
+  onComputeInstanceCatalogItemUpdate?: (
+    req: ComputeInstanceCatalogItemsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof ComputeInstanceCatalogItemsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof ComputeInstanceCatalogItemsUpdateResponseSchema>>;
+  onComputeInstanceCatalogItemDelete?: (
+    req: ComputeInstanceCatalogItemsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof ComputeInstanceCatalogItemsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof ComputeInstanceCatalogItemsDeleteResponseSchema>>;
+  onClusterCatalogItemCreate?: (
+    req: ClusterCatalogItemsCreateRequest,
+  ) => ClusterCatalogItemsCreateResponse | Promise<ClusterCatalogItemsCreateResponse>;
+  onClusterCatalogItemUpdate?: (
+    req: ClusterCatalogItemsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof ClusterCatalogItemsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof ClusterCatalogItemsUpdateResponseSchema>>;
+  onClusterCatalogItemDelete?: (
+    req: ClusterCatalogItemsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof ClusterCatalogItemsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof ClusterCatalogItemsDeleteResponseSchema>>;
+  onBareMetalInstanceCatalogItemCreate?: (
+    req: BareMetalInstanceCatalogItemsCreateRequest,
+  ) =>
+    | BareMetalInstanceCatalogItemsCreateResponse
+    | Promise<BareMetalInstanceCatalogItemsCreateResponse>;
+  onBareMetalInstanceCatalogItemUpdate?: (
+    req: BareMetalInstanceCatalogItemsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof BareMetalInstanceCatalogItemsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsUpdateResponseSchema>>;
+  onBareMetalInstanceCatalogItemDelete?: (
+    req: BareMetalInstanceCatalogItemsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>>;
+  onClusterCreate?: (req: ClustersCreateRequest) => ClustersCreateResponse;
+  onClusterGet?: (
+    req: ClustersGetRequest,
+  ) =>
+    | MessageInitShape<typeof ClustersGetResponseSchema>
+    | Promise<MessageInitShape<typeof ClustersGetResponseSchema>>;
+  onClusterUpdate?: (
+    req: ClustersUpdateRequest,
+  ) => MessageInitShape<typeof ClustersUpdateResponseSchema>;
+  onComputeInstanceCreate?: (
+    req: ComputeInstancesCreateRequest,
+  ) => ComputeInstancesCreateResponse | Promise<ComputeInstancesCreateResponse>;
+  onComputeInstanceList?: (
+    req: ComputeInstancesListRequest,
+  ) => MessageInitShape<typeof ComputeInstancesListResponseSchema>;
+  onBareMetalInstanceCreate?: (
+    req: BareMetalInstancesCreateRequest,
+  ) => BareMetalInstancesCreateResponse | Promise<BareMetalInstancesCreateResponse>;
+  onClusterVersionList?: (
+    req: ClusterVersionsListRequest,
+  ) => MessageInitShape<typeof ClusterVersionsListResponseSchema>;
+  onClusterVersionGet?: () => { object?: ClusterVersion } | Promise<{ object?: ClusterVersion }>;
+  onIdentityProviderCreate?: (
+    req: IdentityProvidersCreateRequest,
+  ) => IdentityProvidersCreateResponse;
+  onIdentityProviderUpdate?: (
+    req: IdentityProvidersUpdateRequest,
+  ) => IdentityProvidersUpdateResponse;
+  onTenantCreate?: (req: TenantsCreateRequest) => TenantsCreateResponse;
+  onTenantUpdate?: (req: TenantsUpdateRequest) => TenantsUpdateResponse;
   onTenantDelete?: (req: TenantsDeleteRequest) => TenantsDeleteResponse;
+  onTenantList?: (
+    req: TenantsListRequest,
+  ) =>
+    | MessageInitShape<typeof TenantsListResponseSchema>
+    | Promise<MessageInitShape<typeof TenantsListResponseSchema>>;
+  onStorageBackendList?: (
+    req: StorageBackendsListRequest,
+  ) => MessageInitShape<typeof StorageBackendsListResponseSchema>;
+  onStorageBackendGet?: (
+    req: StorageBackendsGetRequest,
+  ) =>
+    | MessageInitShape<typeof StorageBackendsGetResponseSchema>
+    | Promise<MessageInitShape<typeof StorageBackendsGetResponseSchema>>;
+  onStorageBackendCreate?: (
+    req: StorageBackendsCreateRequest,
+  ) => StorageBackendsCreateResponse | Promise<StorageBackendsCreateResponse>;
+  onStorageBackendUpdate?: (req: StorageBackendsUpdateRequest) => StorageBackendsUpdateResponse;
+  onStorageBackendDelete?: (
+    req: StorageBackendsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof StorageBackendsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof StorageBackendsDeleteResponseSchema>>;
+  onExternalIPPoolList?: (
+    req: ExternalIPPoolsListRequest,
+  ) =>
+    | MessageInitShape<typeof ExternalIPPoolsListResponseSchema>
+    | Promise<MessageInitShape<typeof ExternalIPPoolsListResponseSchema>>;
+  onExternalIPPoolCreate?: (
+    req: ExternalIPPoolsCreateRequest,
+  ) => ExternalIPPoolsCreateResponse | Promise<ExternalIPPoolsCreateResponse>;
+  onExternalIPPoolUpdate?: (req: ExternalIPPoolsUpdateRequest) => ExternalIPPoolsUpdateResponse;
+  onStorageTierList?: (
+    req: StorageTiersListRequest,
+  ) =>
+    | MessageInitShape<typeof StorageTiersListResponseSchema>
+    | Promise<MessageInitShape<typeof StorageTiersListResponseSchema>>;
+  onPublicStorageTierList?: (
+    req: PublicStorageTiersListRequest,
+  ) => MessageInitShape<typeof PublicStorageTiersListResponseSchema>;
+  onPublicStorageTierGet?: (
+    req: PublicStorageTiersGetRequest,
+  ) =>
+    | MessageInitShape<typeof PublicStorageTiersGetResponseSchema>
+    | Promise<MessageInitShape<typeof PublicStorageTiersGetResponseSchema>>;
+  onStorageTierGet?: (
+    req: StorageTiersGetRequest,
+  ) =>
+    | MessageInitShape<typeof StorageTiersGetResponseSchema>
+    | Promise<MessageInitShape<typeof StorageTiersGetResponseSchema>>;
+  onStorageTierCreate?: (
+    req: StorageTiersCreateRequest,
+  ) => StorageTiersCreateResponse | Promise<StorageTiersCreateResponse>;
+  onStorageTierUpdate?: (req: StorageTiersUpdateRequest) => StorageTiersUpdateResponse;
+  onStorageTierDelete?: (
+    req: StorageTiersDeleteRequest,
+  ) => MessageInitShape<typeof StorageTiersDeleteResponseSchema>;
+  onPublicInstanceTypeList?: () => { items: InstanceType[] };
   onPublicInstanceTypeGet?: (
     req: PublicInstanceTypesGetRequest,
   ) => PublicInstanceTypesGetResponse | Promise<PublicInstanceTypesGetResponse>;

@@ -245,10 +245,9 @@
   hosts: localhost
   gather_facts: false
   vars:
-    synthetic_k8s_test_collections_path: >-
-      {{ playbook_dir ~ '/../../../../../../../tests/mocks/collections:'
-         ~ playbook_dir ~ '/../../../../../../../collections:'
-         ~ playbook_dir ~ '/../../../../../../../vendor' }}
+    aap_test_root: "{{ (playbook_dir ~ '/../../../../../../../') | realpath }}"
+    # The child playbook runs from aap_test_root and must load the mock first.
+    synthetic_k8s_test_collections_path: tests/mocks/collections:collections:vendor
 
   tasks:
     - name: Run CSP-filtered multi-disk and playbook pre_tasks validation
@@ -300,7 +299,7 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
@@ -325,7 +324,7 @@
                     ]
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
@@ -350,7 +349,7 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
@@ -372,7 +371,7 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
@@ -401,7 +400,7 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
@@ -424,7 +423,7 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
@@ -453,7 +452,7 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
@@ -475,7 +474,7 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
@@ -504,7 +503,7 @@
               - localhost,
               - --connection
               - local
-              - "{{ playbook_dir }}/../../../../../../../playbook_osac_create_compute_instance.yml"
+              - playbook_osac_create_compute_instance.yml
               - -e
               - >-
                 {{
@@ -530,7 +529,7 @@
                     }
                   } | to_json
                 }}
-            chdir: "{{ playbook_dir }}/../../../../../../../"
+            chdir: "{{ aap_test_root }}"
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"

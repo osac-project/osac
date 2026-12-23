@@ -35,18 +35,44 @@ type priceableAttribute struct {
 	Name string `json:"name"`
 }
 
-// rateCard is not in the ApiResponse envelope: the card sits at the top level.
+// rateCard is one current provider card; its fields sit at the top level in the single-currency response.
 type rateCard struct {
-	Currency string `json:"currency"`
-	Rows     []struct {
-		PriceDimID      string      `json:"priceDimId"`
-		PriceMethod     string      `json:"priceMethod"`
-		UnitRate        json.Number `json:"unitRate"` // keeps the provider's text, including exponent form
-		AttributeValues []struct {
-			Name  string `json:"attributeName"`
-			Value string `json:"attributeValue"`
-		} `json:"attributeValues"`
-	} `json:"rows"`
+	Currency  string        `json:"currency"`
+	IsCurrent bool          `json:"isCurrent"`
+	Rows      []rateCardRow `json:"rows"`
+}
+
+type rateCardRow struct {
+	PriceDimID      string      `json:"priceDimId"`
+	PriceMethod     string      `json:"priceMethod"`
+	UnitRate        json.Number `json:"unitRate"` // keeps the provider's text, including exponent form
+	AttributeValues []struct {
+		Name  string `json:"attributeName"`
+		Value string `json:"attributeValue"`
+	} `json:"attributeValues"`
+}
+
+type rateCardsResponse struct {
+	Content *[]rateCard `json:"content"`
+}
+
+func (r *rateCardsResponse) valid() bool { return r.Content != nil }
+
+// ListServices implements billing.Adapter.
+func (a *adapter) ListServices(ctx context.Context) ([]billing.Service, error) {
+	const op = "ListServices"
+	items, err := getAllPages[service](ctx, a.client, op, "/services", nil)
+	if err != nil {
+		return nil, err
+	}
+	services := make([]billing.Service, 0, len(items))
+	for _, item := range items {
+		if item.ID == "" || item.Name == "" {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		services = append(services, billing.Service{Ref: billing.NewServiceRef(item.ID), Name: item.Name})
+	}
+	return services, nil
 }
 
 type rateCardSummary struct {
@@ -171,6 +197,34 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 	if len(raw.Rows) == 0 {
 		return billing.RateCard{}, billing.ErrRateCardNotFound
 	}
+	return toBillingRateCard(raw, currency), nil
+}
+
+// ListServiceRateCards implements billing.Adapter using M360's all-currency route.
+func (a *adapter) ListServiceRateCards(ctx context.Context, svc billing.ServiceRef) ([]billing.RateCard, error) {
+	const op = "ListServiceRateCards"
+	path := "/services/" + url.PathEscape(svc.ID()) + "/rate-cards"
+	var raw rateCardsResponse
+	if err := a.client.get(ctx, op, path, nil, &raw); err != nil {
+		if isNotFound(err) {
+			return nil, billing.ErrRateCardNotFound
+		}
+		return nil, err
+	}
+	cards := make([]billing.RateCard, 0, len(*raw.Content))
+	for _, item := range *raw.Content {
+		if !item.IsCurrent {
+			continue
+		}
+		if item.Currency == "" {
+			return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
+		}
+		cards = append(cards, toBillingRateCard(item, item.Currency))
+	}
+	return cards, nil
+}
+
+func toBillingRateCard(raw rateCard, currency string) billing.RateCard {
 	card := billing.RateCard{Currency: currency, Rows: make([]billing.RateRow, 0, len(raw.Rows))}
 	// Rows are mapped faithfully as the provider sent them, including empties and unparsed numeric text;
 	// downstream owns deciding which row shapes it can price.
@@ -181,7 +235,7 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 		}
 		card.Rows = append(card.Rows, out)
 	}
-	return card, nil
+	return card
 }
 
 func validCurrencyCode(value string) bool {

@@ -82,10 +82,10 @@ func seededM360() (*m360Server, billing.Adapter) {
 			_, _ = w.Write([]byte(page(`[{"Id":"svc-1","Name":"GPU Hours"},{"Id":"svc-2","Name":"GPU Hours Extra"}]`)))
 		case "/services/svc-1/priceable-attributes":
 			_, _ = w.Write([]byte(page(`[{"id":"dim-1","name":"gpu_hours","dimensionDataType":"NUMBER"}]`)))
-		case "/services/svc-1/rate-cards":
-			_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true},{"currency":"EUR","isCurrent":false}],"page":0,"size":20,"totalElements":2,"totalPages":1}`))
 		case "/services/svc-1/rate-cards/USD":
 			_, _ = w.Write([]byte(`{"currency":"USD","rows":[{"priceDimId":"dim-1","priceMethod":"QUANTITY","unitRate":0.25}]}`))
+		case "/services/svc-1/rate-cards":
+			_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true,"rows":[{"priceDimId":"dim-1","priceMethod":"QUANTITY","unitRate":0.25}]}],"page":0,"size":20,"totalElements":1,"totalPages":1}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -189,6 +189,19 @@ var _ = Describe("Adapter contract", func() {
 				currencies, err := adapter.ListServiceRateCardCurrencies(ctx, svc)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(currencies).To(Equal([]string{"USD"}))
+			})
+
+			It("lists provider services and their current rate cards across currencies", func() {
+				services, err := adapter.ListServices(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(services).To(ContainElement(billing.Service{
+					Ref: billing.NewServiceRef("svc-1"), Name: "GPU Hours",
+				}))
+				cards, err := adapter.ListServiceRateCards(ctx, billing.NewServiceRef("svc-1"))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(cards).To(Equal([]billing.RateCard{{Currency: "USD",
+					Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}},
+				}}))
 			})
 
 			It("reports an unknown service as not-found", func() {

@@ -63,6 +63,30 @@ var _ = Describe("Resolver.ListServiceRateCardItems", func() {
 			[]pricing.RateCondition{{Dimension: "InstanceType", Operator: pricing.OperatorEquals, Value: "large-gpu"}}))
 	})
 
+	It("lists all currencies and preserves provider service and dimension names outside OSAC's vocabulary", func() {
+		scenario := baseScenario()
+		scenario.Services[0].Name = "GPU Compute - H100"
+		scenario.Services[0].Attributes = []billing.PriceableAttribute{{ID: "dim-1", Name: "tensor_hours"}}
+		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{
+			Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}},
+		}
+		scenario.Services[0].Rates["EUR"] = billingfake.RateCardSpec{
+			Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.5"}},
+		}
+		resolver := pricing.NewResolver(billingfake.New(scenario))
+		items, skipped, err := resolver.ListProviderServiceRateCardItems(ctx, billing.Service{
+			Ref: billing.NewServiceRef(scenario.Services[0].ID), Name: scenario.Services[0].Name,
+		}, "")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(skipped).To(BeEmpty())
+		Expect(items).To(HaveLen(2))
+		Expect(items[0].Service).To(Equal("GPU Compute - H100"))
+		Expect(items[0].Currency).To(Equal("EUR"))
+		Expect(items[0].Dimension).To(Equal("tensor_hours"))
+		Expect(items[1].Service).To(Equal("GPU Compute - H100"))
+		Expect(items[1].Currency).To(Equal("USD"))
+	})
+
 	It("omits and counts a row with an empty EQUALS value", func() {
 		scenario := baseScenario()
 		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{Rows: []billing.RateRow{

@@ -157,6 +157,45 @@ var _ = Describe("M360 services", func() {
 		})
 	})
 
+	Describe("ListServices", func() {
+		It("returns every service across pages without a search filter", func() {
+			var queries []string
+			build(func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.RawQuery)
+				if r.URL.Query().Get("page") == "" {
+					_, _ = w.Write([]byte(listBody(0, false, `[{"Id":"s1","Name":"VMaaS"}]`)))
+					return
+				}
+				_, _ = w.Write([]byte(listBody(1, true, `[{"Id":"s2","Name":"GPU Compute - H100"}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(services).To(Equal([]billing.Service{
+				{Ref: billing.NewServiceRef("s1"), Name: "VMaaS"},
+				{Ref: billing.NewServiceRef("s2"), Name: "GPU Compute - H100"},
+			}))
+			Expect(queries).To(Equal([]string{"size=20", "page=1&size=20"}))
+		})
+
+		It("rejects a service without its provider id", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true, `[{"Id":"","Name":"VMaaS"}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(services).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		It("rejects a service without its display name", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true, `[{"Id":"s1","Name":""}]`)))
+			})
+			services, err := adapter.ListServices(context.Background())
+			Expect(services).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+	})
+
 	Describe("ListPriceableAttributes", func() {
 		It("reports NOT_FOUND when the service does not exist", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) })
@@ -428,6 +467,53 @@ var _ = Describe("M360 services", func() {
 			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
 			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
 			Expect(currencies).To(BeNil())
+		})
+	})
+
+	Describe("ListServiceRateCards", func() {
+		It("returns current cards for every currency from the content response", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"content":[
+					{"currency":"USD","versionNo":0,"isCurrent":true,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":0.25,
+						 "attributeValues":[{"attributeName":"instance_type","attributeValue":"large"}]}]},
+					{"currency":"EUR","versionNo":0,"isCurrent":true,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":0.5}]},
+					{"currency":"USD","versionNo":1,"isCurrent":false,"rows":[
+						{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":99}]}
+				]}`))
+			})
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cards).To(Equal([]billing.RateCard{
+				{Currency: "USD", Rows: []billing.RateRow{{
+					DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "0.25",
+					AttributeValues: []billing.AttributeValue{{Name: "instance_type", Value: "large"}},
+				}}},
+				{Currency: "EUR", Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "0.5"}}},
+			}))
+			Expect(paths).To(ConsistOf("/api/v1/external/services/s1/rate-cards"))
+		})
+
+		It("returns an empty list when there are no current cards", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"content":[]}`)) })
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cards).To(BeEmpty())
+		})
+
+		It("rejects a missing content field", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		})
+
+		It("reports a missing service as no rate cards", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+			cards, err := adapter.ListServiceRateCards(context.Background(), billing.NewServiceRef("s1"))
+			Expect(cards).To(BeNil())
+			Expect(err).To(MatchError(billing.ErrRateCardNotFound))
 		})
 	})
 })

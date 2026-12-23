@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -310,6 +311,18 @@ func (f *Fake) FindServiceByName(ctx context.Context, name string) (ref billing.
 	return
 }
 
+// ListServices implements billing.Adapter.
+func (f *Fake) ListServices(ctx context.Context) (services []billing.Service, err error) {
+	err = f.run(ctx, "ListServices", "", "", func() error {
+		services = make([]billing.Service, 0, len(f.scenario.Services))
+		for _, s := range f.scenario.Services {
+			services = append(services, billing.Service{Ref: billing.NewServiceRef(s.ID), Name: s.Name})
+		}
+		return nil
+	})
+	return
+}
+
 // ListPriceableAttributes implements billing.Adapter.
 func (f *Fake) ListPriceableAttributes(ctx context.Context, svc billing.ServiceRef) (
 	attrs []billing.PriceableAttribute, err error) {
@@ -355,6 +368,34 @@ func (f *Fake) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef, c
 		card = billing.RateCard{Currency: currency, Rows: append([]billing.RateRow(nil), spec.Rows...)}
 		if spec.Currency != "" {
 			card.Currency = spec.Currency
+		}
+		return nil
+	})
+	return
+}
+
+// ListServiceRateCards implements billing.Adapter.
+func (f *Fake) ListServiceRateCards(ctx context.Context, svc billing.ServiceRef) (cards []billing.RateCard, err error) {
+	err = f.run(ctx, "ListServiceRateCards", "", svc.ID(), func() error {
+		s := f.service(svc.ID())
+		if s == nil {
+			return billing.ErrRateCardNotFound
+		}
+		currencies := make([]string, 0, len(s.Rates))
+		for currency := range s.Rates {
+			currencies = append(currencies, currency)
+		}
+		slices.Sort(currencies)
+		cards = make([]billing.RateCard, 0, len(currencies))
+		for _, currency := range currencies {
+			spec := s.Rates[currency]
+			cardCurrency := spec.Currency
+			if cardCurrency == "" {
+				cardCurrency = currency
+			}
+			cards = append(cards, billing.RateCard{
+				Currency: cardCurrency, Rows: append([]billing.RateRow(nil), spec.Rows...),
+			})
 		}
 		return nil
 	})

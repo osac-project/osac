@@ -66,9 +66,10 @@ type RateCardItem struct {
 	Unit string
 }
 
-// ListServiceRateCardItems reads service's current rate card in currency and normalizes every QUANTITY row with a
-// parsable unitRate into a RateCardItem. It never evaluates a provider formula and never guesses a price for an
-// unsupported row: such a row is omitted and counted in skipped, keyed by one of the Skip* reasons above.
+// ListServiceRateCardItems reads the service's current card in currency, or every current card when currency is
+// empty, and normalizes every QUANTITY row with a parsable unitRate into a RateCardItem. It never evaluates a provider
+// formula and never guesses a price for an unsupported row: such a row is omitted and counted in skipped, keyed by one
+// of the Skip* reasons above.
 //
 // A service name with no exact provider match, or a currency with no rate card, yields an empty, error-free result:
 // both mean nothing to list, not a provider failure. Any other adapter failure (ambiguous service match, timeout,
@@ -81,7 +82,7 @@ func (r *Resolver) ListServiceRateCardItems(ctx context.Context, service, curren
 	items []RateCardItem, skipped map[string]int, err error) {
 	skipped = map[string]int{}
 
-	svc, err := r.adapter.FindServiceByName(ctx, service)
+	ref, err := r.adapter.FindServiceByName(ctx, service)
 	if err != nil {
 		if errors.Is(err, billing.ErrServiceNotFound) {
 			return nil, skipped, nil
@@ -89,31 +90,63 @@ func (r *Resolver) ListServiceRateCardItems(ctx context.Context, service, curren
 		return nil, nil, err
 	}
 
-	attrs, err := r.adapter.ListPriceableAttributes(ctx, svc)
+	providerService := billing.Service{Ref: ref, Name: service}
+	if currency == "" {
+		return r.ListProviderServiceRateCardItems(ctx, providerService, "")
+	}
+	attrs, err := r.adapter.ListPriceableAttributes(ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}
-	names := make(map[string]string, len(attrs)) // attribute id -> OSAC dimension name
-	for _, a := range attrs {
-		names[a.ID] = a.Name
-	}
-
-	card, err := r.adapter.GetServiceRateCard(ctx, svc, currency)
+	card, err := r.adapter.GetServiceRateCard(ctx, ref, currency)
 	if err != nil {
 		if errors.Is(err, billing.ErrRateCardNotFound) {
 			return nil, skipped, nil
 		}
 		return nil, nil, err
 	}
+	return normalizeRateCards(service, attrs, []billing.RateCard{card}, currency)
+}
 
-	for _, row := range card.Rows {
-		item, reason, ok := normalizeRateRow(row, names, card.Currency)
-		if !ok {
-			skipped[reason]++
+// ListProviderServiceRateCardItems lists the current cards for one provider service and optionally filters to an
+// exact currency. The service name comes from ListServices and is the provider's display name, not an OSAC mapping.
+func (r *Resolver) ListProviderServiceRateCardItems(ctx context.Context, service billing.Service, currency string) (
+	items []RateCardItem, skipped map[string]int, err error) {
+	skipped = map[string]int{}
+	attrs, err := r.adapter.ListPriceableAttributes(ctx, service.Ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	cards, err := r.adapter.ListServiceRateCards(ctx, service.Ref)
+	if err != nil {
+		if errors.Is(err, billing.ErrRateCardNotFound) {
+			return nil, skipped, nil
+		}
+		return nil, nil, err
+	}
+	return normalizeRateCards(service.Name, attrs, cards, currency)
+}
+
+func normalizeRateCards(service string, attrs []billing.PriceableAttribute, cards []billing.RateCard, currency string) (
+	items []RateCardItem, skipped map[string]int, err error) {
+	skipped = map[string]int{}
+	names := make(map[string]string, len(attrs)) // attribute id -> provider dimension name
+	for _, a := range attrs {
+		names[a.ID] = a.Name
+	}
+	for _, card := range cards {
+		if currency != "" && card.Currency != currency {
 			continue
 		}
-		item.Service = service
-		items = append(items, item)
+		for _, row := range card.Rows {
+			item, reason, ok := normalizeRateRow(row, names, card.Currency)
+			if !ok {
+				skipped[reason]++
+				continue
+			}
+			item.Service = service
+			items = append(items, item)
+		}
 	}
 	return items, skipped, nil
 }

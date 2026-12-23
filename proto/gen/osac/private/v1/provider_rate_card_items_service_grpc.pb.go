@@ -39,7 +39,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ProviderRateCardItemsClient interface {
-	// Returns provider rate-card items as currency-specific, provider-neutral items for the Rates UI.
+	// Returns supported rows from current provider rate cards as provider-neutral items. Omitted service and currency
+	// filters include all provider services and currencies.
 	List(ctx context.Context, in *ProviderRateCardItemsListRequest, opts ...grpc.CallOption) (*ProviderRateCardItemsListResponse, error)
 }
 
@@ -65,7 +66,8 @@ func (c *providerRateCardItemsClient) List(ctx context.Context, in *ProviderRate
 // All implementations must embed UnimplementedProviderRateCardItemsServer
 // for forward compatibility.
 type ProviderRateCardItemsServer interface {
-	// Returns provider rate-card items as currency-specific, provider-neutral items for the Rates UI.
+	// Returns supported rows from current provider rate cards as provider-neutral items. Omitted service and currency
+	// filters include all provider services and currencies.
 	List(context.Context, *ProviderRateCardItemsListRequest) (*ProviderRateCardItemsListResponse, error)
 	mustEmbedUnimplementedProviderRateCardItemsServer()
 }

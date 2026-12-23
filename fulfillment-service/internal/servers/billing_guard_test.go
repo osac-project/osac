@@ -40,7 +40,7 @@ import (
 // tenantEligibilityFake scripts one compute_instance rate card in USD so an eligible tenant gets rows and pricing.
 func tenantEligibilityFake() *billingfake.Fake {
 	return billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
-		ID: "provider-service-id", Name: computeInstanceServiceName,
+		ID: "provider-service-id", Name: "compute_instance",
 		Attributes: []billing.PriceableAttribute{{ID: "provider-dimension-id", Name: "instance_type"}},
 		Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{{
 			DimensionID: "provider-dimension-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
@@ -75,7 +75,7 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			rows, rowsErr := rateCards.List(callCtx, privatev1.ProviderRateCardItemsListRequest_builder{
-				Service: proto.String(computeInstanceServiceName), CurrencyCode: proto.String("USD"),
+				Service: proto.String("compute_instance"), CurrencyCode: proto.String("USD"),
 				TenantId: proto.String(tenantID),
 			}.Build())
 			got, err := catalog.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: itemID}.Build())
@@ -149,7 +149,7 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 			SetTenancyLogic(tenancy).SetMetricsRegisterer(prometheus.NewRegistry()).Build()
 		Expect(err).ToNot(HaveOccurred())
 		_, err = rateCards.List(noTransaction, privatev1.ProviderRateCardItemsListRequest_builder{
-			Service: proto.String(computeInstanceServiceName), CurrencyCode: proto.String("USD"),
+			Service: proto.String("compute_instance"), CurrencyCode: proto.String("USD"),
 			TenantId: proto.String(tenantID),
 		}.Build())
 		Expect(status.Code(err)).To(Equal(codes.Internal))

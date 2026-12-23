@@ -96,6 +96,17 @@ func (f *fakeAdapter) FindServiceByName(_ context.Context, name string) (billing
 	return billing.ServiceRef{}, &billing.Error{Reason: billing.ReasonAmbiguous, Op: "FindServiceByName"}
 }
 
+// ListServices implements billing.Adapter.
+func (f *fakeAdapter) ListServices(context.Context) ([]billing.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	services := make([]billing.Service, 0, len(f.services))
+	for id, name := range f.services {
+		services = append(services, billing.Service{Ref: billing.NewServiceRef(id), Name: name})
+	}
+	return services, nil
+}
+
 // ListPriceableAttributes implements billing.Adapter.
 func (f *fakeAdapter) ListPriceableAttributes(context.Context, billing.ServiceRef) ([]billing.PriceableAttribute, error) {
 	return []billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}, nil
@@ -125,6 +136,23 @@ func (f *fakeAdapter) GetServiceRateCard(_ context.Context, svc billing.ServiceR
 		return billing.RateCard{}, billing.ErrRateCardNotFound
 	}
 	return billing.RateCard{Currency: currency, Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: rate}}}, nil
+}
+
+// ListServiceRateCards implements billing.Adapter.
+func (f *fakeAdapter) ListServiceRateCards(_ context.Context, svc billing.ServiceRef) ([]billing.RateCard, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rates, ok := f.rates[svc.ID()]
+	if !ok {
+		return nil, billing.ErrRateCardNotFound
+	}
+	cards := make([]billing.RateCard, 0, len(rates))
+	for currency, rate := range rates {
+		cards = append(cards, billing.RateCard{
+			Currency: currency, Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: rate}},
+		})
+	}
+	return cards, nil
 }
 
 // HealthCheck implements billing.Adapter.

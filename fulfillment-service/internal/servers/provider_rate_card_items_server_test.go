@@ -120,7 +120,7 @@ var _ = Describe("Private provider rate card items server", func() {
 		Expect(fake.Calls()).To(BeEmpty())
 	})
 
-	DescribeTable("validates currency_code before calling the provider", func(currency *string, want codes.Code) {
+	DescribeTable("accepts optional currency_code and passes supplied values through", func(currency *string, want codes.Code) {
 		scenario := widgetScenario()
 		if currency != nil && *currency != "" {
 			scenario.Services[0].Rates = map[string]billingfake.RateCardSpec{
@@ -139,18 +139,22 @@ var _ = Describe("Private provider rate card items server", func() {
 				return server.List(ctx, request.(*privatev1.ProviderRateCardItemsListRequest))
 			})
 		Expect(status.Code(err)).To(Equal(want))
-		if want == codes.InvalidArgument {
-			Expect(err.Error()).To(ContainSubstring("currency_code"))
-			Expect(fake.Calls()).To(BeEmpty())
+		Expect(err).ToNot(HaveOccurred())
+		if currency == nil || *currency == "" {
+			Expect(fake.Succeeded("ListServiceRateCards")).To(Equal(1))
 		} else {
 			Expect(fake.Succeeded("GetServiceRateCard")).To(Equal(1))
-			items := response.(*privatev1.ProviderRateCardItemsListResponse).GetItems()
-			Expect(items).To(HaveLen(1), "the provider must receive the exact currency used as the rate-card key")
-			Expect(items[0].GetCurrencyCode()).To(Equal(*currency))
 		}
+		items := response.(*privatev1.ProviderRateCardItemsListResponse).GetItems()
+		Expect(items).To(HaveLen(1))
+		wantCurrency := "USD"
+		if currency != nil && *currency != "" {
+			wantCurrency = *currency
+		}
+		Expect(items[0].GetCurrencyCode()).To(Equal(wantCurrency))
 	},
-		Entry("omitted", nil, codes.InvalidArgument),
-		Entry("empty", proto.String(""), codes.InvalidArgument),
+		Entry("omitted", nil, codes.OK),
+		Entry("empty", proto.String(""), codes.OK),
 		Entry("one character", proto.String("X"), codes.OK),
 		Entry("two characters", proto.String("US"), codes.OK),
 		Entry("four characters", proto.String("USDX"), codes.OK),
@@ -162,6 +166,74 @@ var _ = Describe("Private provider rate card items server", func() {
 		Entry("no OSAC character policy", proto.String("12!"), codes.OK),
 		Entry("no trimming", proto.String(" USD "), codes.OK),
 	)
+
+	It("lists all provider services and currencies when both selectors are omitted", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{
+				ID: "svc-vm", Name: "VMaaS",
+				Attributes: []billing.PriceableAttribute{{ID: "vm-dim", Name: "cpu_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "vm-dim", PriceMethod: "QUANTITY", UnitRate: "0.25"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "vm-dim", PriceMethod: "QUANTITY", UnitRate: "0.5"}}},
+				},
+			},
+			{
+				ID: "svc-gpu", Name: "GPU Compute - H100",
+				Attributes: []billing.PriceableAttribute{{ID: "gpu-dim", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "gpu-dim", PriceMethod: "QUANTITY", UnitRate: "1.25"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "gpu-dim", PriceMethod: "QUANTITY", UnitRate: "1.5"}}},
+				},
+			},
+		}}
+		fake := billingfake.New(scenario)
+		server := build(fake.Provider(), prometheus.NewRegistry())
+		response, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetItems()).To(HaveLen(4))
+		Expect(response.GetTotal()).To(Equal(int32(4)))
+		var pairs []string
+		for _, item := range response.GetItems() {
+			pairs = append(pairs, item.GetService()+"/"+item.GetCurrencyCode())
+			Expect(item.GetCatalogItemMatches()).To(BeEmpty())
+		}
+		Expect(pairs).To(ConsistOf("VMaaS/EUR", "VMaaS/USD", "GPU Compute - H100/EUR", "GPU Compute - H100/USD"))
+		Expect(fake.Succeeded("ListServices")).To(Equal(1))
+		Expect(fake.Succeeded("ListServiceRateCards")).To(Equal(2))
+	})
+
+	It("allows provider service and currency to be filtered independently", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "svc-a", Name: "VMaaS", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "instance_type"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "2"}}},
+				}},
+			{ID: "svc-b", Name: "GPU Compute - H100", Attributes: []billing.PriceableAttribute{{ID: "d2", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "3"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "4"}}},
+				}},
+		}}
+		server := build(billingfake.New(scenario).Provider(), prometheus.NewRegistry())
+		byService, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String("GPU Compute - H100"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(byService.GetItems()).To(HaveLen(2))
+		for _, item := range byService.GetItems() {
+			Expect(item.GetService()).To(Equal("GPU Compute - H100"))
+		}
+
+		byCurrency, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			CurrencyCode: proto.String("EUR"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(byCurrency.GetItems()).To(HaveLen(2))
+		for _, item := range byCurrency.GetItems() {
+			Expect(item.GetCurrencyCode()).To(Equal("EUR"))
+		}
+	})
 
 	It("returns only the documented fields and omits an unsupported row, counting it by reason", func() {
 		fake := billingfake.New(widgetScenario())
@@ -279,7 +351,7 @@ var _ = Describe("Private provider rate card items server", func() {
 				Expect(response.GetTotal()).To(Equal(int32(2)))
 				Expect(count()).To(Equal(want))
 			}
-			Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
+			Expect(fake.Count("ListServiceRateCards")).To(Equal(2))
 		},
 		Entry("invalid syntax", `this.rate.amount ==`, nil),
 		Entry("non-boolean filter", `this.service`, nil),
@@ -287,7 +359,7 @@ var _ = Describe("Private provider rate card items server", func() {
 		Entry("negative limit", "", proto.Int32(-1)),
 	)
 
-	DescribeTable("lists every mapped service when service is omitted, independently of catalog inventory",
+	DescribeTable("lists every provider service when service is omitted, independently of catalog inventory",
 		func(inventoryServices []string) {
 			scenario := billingfake.Scenario{}
 			for _, service := range []string{serviceComputeInstance, serviceCluster} {
@@ -320,7 +392,7 @@ var _ = Describe("Private provider rate card items server", func() {
 				services = append(services, item.GetService())
 			}
 			Expect(services).To(ConsistOf(serviceComputeInstance, serviceCluster))
-			Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
+			Expect(fake.Count("ListServiceRateCards")).To(Equal(2))
 			Expect(fake.Count("ListAccounts")).To(BeZero())
 		},
 		Entry("empty inventory from both catalog DAOs", nil),

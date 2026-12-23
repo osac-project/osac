@@ -359,6 +359,17 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				"the worker create must identify its owning Cluster so Fulfillment validates it")
 		})
 
+		It("rejects a worker when the stored Cluster has no owner tenant", func() {
+			r, _, co, _ := sshFlowHarness(nil, nil)
+			cluster := privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{}.Build(),
+			}.Build()
+
+			_, err := (bareMetalWorkerClient{networkingEnabled: r.NetworkingProvisioningEnabled}).buildBMICreateRequest(workerCreateParams{
+				Order: co, Cluster: cluster, NodeRequest: co.Spec.NodeRequests[0], Name: "worker-slot-1", Ignition: "{}",
+			})
+			Expect(err).To(MatchError(ContainSubstring("stored Cluster has no owner tenant")))
+		})
 
 		It("omits the reference when the Cluster has none", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)

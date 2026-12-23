@@ -223,7 +223,10 @@ class MCPClient:
             for line in response.text.splitlines():
                 if not line.startswith("data:"):
                     continue
-                message = json.loads(line.removeprefix("data:").strip())
+                payload = line.removeprefix("data:").strip()
+                if not payload:
+                    continue
+                message = json.loads(payload)
                 received_message = True
                 if message.get("id") == request_id:
                     self._validate_response(message, request_id)

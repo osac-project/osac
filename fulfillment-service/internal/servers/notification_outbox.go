@@ -40,7 +40,7 @@ type notificationOutboxPayload struct {
 	Severity           string                `json:"severity"`
 	Title              string                `json:"title"`
 	Description        string                `json:"description,omitempty"`
-	Recipient          string                `json:"recipient,omitempty"`
+	Recipients         []string              `json:"recipients,omitempty"`
 	MatchSubscriptions bool                  `json:"match_subscriptions"`
 	Details            map[string]string     `json:"details,omitempty"`
 	Resource           *NotificationResource `json:"resource,omitempty"`
@@ -324,8 +324,8 @@ func notificationEventFromOutbox(row notificationOutboxRow) (NotificationEvent, 
 		Details:            body.Details,
 		Resource:           body.Resource,
 	}
-	if body.Recipient != "" {
-		event.Recipients = []NotificationRecipient{{Type: "user", ID: body.Recipient}}
+	for _, id := range body.Recipients {
+		event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: id})
 	}
 	return event, nil
 }

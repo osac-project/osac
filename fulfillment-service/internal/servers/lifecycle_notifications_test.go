@@ -152,7 +152,8 @@ var _ = Describe("lifecycle notification recipients", func() {
 		Expect(err).ToNot(HaveOccurred())
 		var payload notificationOutboxPayload
 		Expect(json.Unmarshal(data, &payload)).To(Succeed())
-		return payload.Recipient
+		Expect(payload.Recipients).To(HaveLen(1))
+		return payload.Recipients[0]
 	}
 
 	countOutbox := func() int {

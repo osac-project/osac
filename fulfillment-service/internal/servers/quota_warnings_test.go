@@ -15,11 +15,13 @@ License.
 package servers
 
 import (
+	"encoding/json"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -55,6 +57,52 @@ var _ = Describe("Quota warnings", func() {
 			"default-"+dimension, quotaNameFromDimension(dimension), dimension,
 			fmt.Sprint(value))
 		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// insertTenantAdminBinding binds usernames to the built-in tenant-admin role in tenant.
+	insertTenantAdminBinding := func(id, tenant string, usernames ...string) {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		users := make([]map[string]string, len(usernames))
+		for i, username := range usernames {
+			users[i] = map[string]string{"name": username}
+		}
+		usersJSON, err := json.Marshal(users)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tx.Exec(ctx,
+			`insert into role_bindings (id, name, tenant, data)
+			values ($1, $1, $2, jsonb_build_object('spec', jsonb_build_object(
+			'role', jsonb_build_object('id', $3::text), 'users', $4::jsonb)))`,
+			id, tenant, auth.TenantAdminRoleID, usersJSON)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	// notificationOutbox returns the enqueued notification payloads of the test tenant.
+	notificationOutbox := func() []map[string]any {
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		rows, err := tx.Query(ctx,
+			`select data from notification_outbox where tenant = $1 order by created_at, id`, testTenant)
+		Expect(err).ToNot(HaveOccurred())
+		defer rows.Close()
+		var result []map[string]any
+		for rows.Next() {
+			var data []byte
+			Expect(rows.Scan(&data)).To(Succeed())
+			payload := map[string]any{}
+			Expect(json.Unmarshal(data, &payload)).To(Succeed())
+			result = append(result, payload)
+		}
+		Expect(rows.Err()).To(Succeed())
+		return result
+	}
+
+	// crossThreshold runs the warning of a default that tightens the seeded project.
+	crossThreshold := func() {
+		setDefault(10)
+		enforcer, err := newQuotaEnforcer(logger, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcer.warnTenantAfterDefaultChange(ctx, testTenant, dimension, 0)).To(Succeed())
 	}
 
 	outbox := func() []map[string]any {
@@ -133,5 +181,70 @@ var _ = Describe("Quota warnings", func() {
 		Expect(rows).To(HaveLen(1))
 		Expect(rows[0]["data"]).To(MatchJSON(
 			`{"dimension":"` + dimension + `","percent":80,"usage":16,"limit":5}`))
+	})
+
+	It("notifies the tenant admins, and only them, when a threshold is crossed", func() {
+		seedTightenedProject()
+		insertTenantAdminBinding("admin-binding-a", testTenant, "alice")
+		insertTenantAdminBinding("admin-binding-b", testTenant, "bob")
+		crossThreshold()
+
+		rows := notificationOutbox()
+		Expect(rows).To(HaveLen(1))
+		payload := rows[0]
+		Expect(payload["kind"]).To(Equal("quota"))
+		Expect(payload["type_name"]).To(Equal("quota_warning"))
+		Expect(payload["severity"]).To(Equal("warning"))
+		Expect(payload["recipients"]).To(Equal([]any{"alice", "bob"}))
+		Expect(payload["match_subscriptions"]).To(BeTrue())
+		Expect(payload["title"]).To(ContainSubstring(dimension))
+		details, ok := payload["details"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(details["dimension"]).To(Equal(dimension))
+		Expect(details["percent"]).To(Equal("80"))
+		Expect(details["usage"]).To(Equal("16"))
+		Expect(details["limit"]).To(Equal("10"))
+	})
+
+	It("still records the event when the tenant has no admins", func() {
+		seedTightenedProject()
+		crossThreshold()
+
+		rows := notificationOutbox()
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0]["type_name"]).To(Equal("quota_warning"))
+		Expect(rows[0]).ToNot(HaveKey("recipients"))
+	})
+
+	Describe("tenantAdminRecipients", func() {
+		It("returns the usernames bound to the tenant-admin role in the tenant", func() {
+			insertTenantAdminBinding("helper-binding-a", testTenant, "alice", "bob")
+			insertTenantAdminBinding("helper-binding-b", testTenant, "bob")
+
+			// A different role, a deleted binding, and another tenant's admins don't count:
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tx.Exec(ctx,
+				`insert into role_bindings (id, name, tenant, data)
+				values ('helper-reader-binding', 'helper-reader-binding', $1,
+				jsonb_build_object('spec', jsonb_build_object(
+				'role', jsonb_build_object('id', $2::text),
+				'users', jsonb_build_array(jsonb_build_object('name', 'carol')))))`,
+				testTenant, "019dd9f6-36ce-78fc-96d8-b87cf58bf14c")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tx.Exec(ctx,
+				`insert into role_bindings (id, name, tenant, deletion_timestamp, data)
+				values ('helper-deleted-binding', 'helper-deleted-binding', $1, now(),
+				jsonb_build_object('spec', jsonb_build_object(
+				'role', jsonb_build_object('id', $2::text),
+				'users', jsonb_build_array(jsonb_build_object('name', 'dave')))))`,
+				testTenant, auth.TenantAdminRoleID)
+			Expect(err).ToNot(HaveOccurred())
+			insertTenantAdminBinding("helper-binding-other", "other-tenant", "erin")
+
+			recipients, err := tenantAdminRecipients(ctx, testTenant)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(recipients).To(Equal([]string{"alice", "bob"}))
+		})
 	})
 })

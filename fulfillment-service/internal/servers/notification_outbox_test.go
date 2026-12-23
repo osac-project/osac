@@ -35,6 +35,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			Severity:           notificationSeverityWarning,
 			Title:              "Quota warning",
 			Description:        "Crossed threshold",
+			Recipients:         []string{"alice", "bob"},
 			MatchSubscriptions: true,
 			Details: map[string]string{
 				"dimension": "storage.slow.gib",
@@ -58,7 +59,10 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		Expect(event.TypeName).To(Equal("warning"))
 		Expect(event.Severity).To(Equal(notificationSeverityWarning))
 		Expect(event.MatchSubscriptions).To(BeTrue())
-		Expect(event.Recipients).To(BeEmpty())
+		Expect(event.Recipients).To(Equal([]NotificationRecipient{
+			{Type: "user", ID: "alice"},
+			{Type: "user", ID: "bob"},
+		}))
 		Expect(event.Details["dimension"]).To(Equal("storage.slow.gib"))
 		Expect(event.Resource.ComputeInstance.ID).To(Equal("ci-1"))
 	})
@@ -167,7 +171,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 			TypeName:           lifecycleTypeName(lifecycleLabelReady),
 			Severity:           notificationSeverityInfo,
 			Title:              "Compute instance vm-1 is ready",
-			Recipient:          "alice",
+			Recipients:         []string{"alice"},
 			MatchSubscriptions: true,
 			Details: map[string]string{
 				"lifecycle": lifecycleLabelReady,
@@ -319,7 +323,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 				TypeName:           lifecycleTypeName(lifecycleLabelReady),
 				Severity:           notificationSeverityInfo,
 				Title:              "Compute instance vm-1 is ready",
-				Recipient:          "alice",
+				Recipients:         []string{"alice"},
 				MatchSubscriptions: true,
 			})
 			Expect(err).ToNot(HaveOccurred())

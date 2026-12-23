@@ -16,10 +16,15 @@ package servers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
+
+// quotaWarningTypeName is the <name> segment of the quota warning event type.
+const quotaWarningTypeName = "quota_warning"
 
 // quotaWarning is the payload of one outbox row.
 type quotaWarning struct {
@@ -29,9 +34,10 @@ type quotaWarning struct {
 	Limit     int64  `json:"limit"`
 }
 
-// writeQuotaWarning writes one warning to the outbox, in the request's transaction. The
-// notifications API (OSAC-75) does not exist yet, so warnings accumulate in the outbox by
-// design; its publisher will drain the table.
+// writeQuotaWarning writes one warning to the quota outbox and one notification
+// event to the notification outbox, both in the request's transaction. The event
+// is addressed to the tenant's admins; a tenant with none still records the event
+// with no recipients so subscriptions can match it.
 func (e *quotaEnforcer) writeQuotaWarning(
 	ctx context.Context, tenant, project, dimension string, percent int32, usage, limit int64,
 ) error {
@@ -55,7 +61,28 @@ func (e *quotaEnforcer) writeQuotaWarning(
 		return err
 	}
 	e.metrics.recordOutboxInsert()
-	return nil
+	recipients, err := tenantAdminRecipients(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	return enqueueNotificationOutbox(ctx, tenant, notificationOutboxPayload{
+		Kind:     notificationKindQuota,
+		TypeName: quotaWarningTypeName,
+		Severity: notificationSeverityWarning,
+		Title:    fmt.Sprintf("Quota usage of %s is at %d%%", dimension, percent),
+		Description: fmt.Sprintf(
+			"Usage is %d of the %d limit.", usage, limit,
+		),
+		Recipients:         recipients,
+		MatchSubscriptions: true,
+		Details: map[string]string{
+			"dimension": dimension,
+			"percent":   strconv.FormatInt(int64(percent), 10),
+			"usage":     strconv.FormatInt(usage, 10),
+			"limit":     strconv.FormatInt(limit, 10),
+			"project":   project,
+		},
+	})
 }
 
 // atOrAbove tells whether the usage reached the threshold: the given percent of the limit. A

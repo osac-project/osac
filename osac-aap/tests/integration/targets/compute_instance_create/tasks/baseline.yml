@@ -8,12 +8,12 @@
   tasks:
     - name: Read ComputeInstance fixture
       ansible.builtin.set_fact:
-        test_compute_instance: "{{ lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml }}"
+        test_compute_instance: >-
+          {{ (lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml)
+             | combine({'metadata': {'name': 'test-vm-create-baseline'}}, recursive=true) }}
 
-    - name: Create the live ComputeInstance fixture for the imported AAP workflow
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ test_compute_instance }}"
+    - name: Create the live ComputeInstance fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_owned_compute_fixture.yaml
 
     - name: Read the server-created ComputeInstance identity
       kubernetes.core.k8s_info:
@@ -62,7 +62,7 @@
       ansible.builtin.assert:
         that:
           - compute_instance_name is defined
-          - compute_instance_name == "test-vm"
+          - compute_instance_name == test_compute_instance.metadata.name
         fail_msg: "Compute instance name not extracted correctly"
 
     - name: Verify subnet target namespace supplied
@@ -157,22 +157,3 @@
           - vm_memory == "4Gi"
           - vm_boot_disk_size == "20Gi"
         fail_msg: "User spec values should override template defaults."
-
-    - name: Clear ComputeInstance finalizers from the baseline fixture
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: osac.openshift.io/v1alpha1
-          kind: ComputeInstance
-          metadata:
-            name: test-vm
-            namespace: osac-system
-            finalizers: []
-
-    - name: Delete the baseline ComputeInstance fixture
-      kubernetes.core.k8s:
-        state: absent
-        api_version: osac.openshift.io/v1alpha1
-        kind: ComputeInstance
-        name: test-vm
-        namespace: osac-system

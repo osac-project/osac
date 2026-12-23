@@ -30,10 +30,8 @@
               )
           }}
 
-    - name: Create the live ComputeInstance fixture for the imported workflow
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ test_compute_instance }}"
+    - name: Create the live ComputeInstance fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_owned_compute_fixture.yaml
 
     - name: Read the server-created ComputeInstance identity
       kubernetes.core.k8s_info:
@@ -183,23 +181,3 @@
             - "{{ test_compute_instance.metadata.name }}-root-disk"
             - "{{ test_compute_instance.metadata.name }}-disk-1"
             - "{{ test_compute_instance.metadata.name }}-disk-2"
-
-
-        - name: Clear the ComputeInstance finalizer from the volume fixture
-          kubernetes.core.k8s:
-            state: present
-            definition:
-              apiVersion: osac.openshift.io/v1alpha1
-              kind: ComputeInstance
-              metadata:
-                name: "{{ test_compute_instance.metadata.name }}"
-                namespace: osac-system
-                finalizers: []
-
-        - name: Delete the volume ComputeInstance fixture
-          kubernetes.core.k8s:
-            state: absent
-            api_version: osac.openshift.io/v1alpha1
-            kind: ComputeInstance
-            name: "{{ test_compute_instance.metadata.name }}"
-            namespace: osac-system

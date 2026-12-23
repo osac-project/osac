@@ -8,12 +8,12 @@
   tasks:
     - name: Read ComputeInstance fixture
       ansible.builtin.set_fact:
-        test_compute_instance: "{{ lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml }}"
+        test_compute_instance: >-
+          {{ (lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml)
+             | combine({'metadata': {'name': 'test-vm-create-overrides'}}, recursive=true) }}
 
-    - name: Create the live ComputeInstance fixture for the AAP job
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ test_compute_instance }}"
+    - name: Create the live ComputeInstance fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_owned_compute_fixture.yaml
 
     - name: Read the server-created ComputeInstance identity
       kubernetes.core.k8s_info:
@@ -318,23 +318,3 @@
             kind: Namespace
             name: vast-csi-system
             wait: true
-
-
-        - name: Clear the ComputeInstance finalizer from the override fixture
-          kubernetes.core.k8s:
-            state: present
-            definition:
-              apiVersion: osac.openshift.io/v1alpha1
-              kind: ComputeInstance
-              metadata:
-                name: test-vm
-                namespace: osac-system
-                finalizers: []
-
-        - name: Delete the override ComputeInstance fixture
-          kubernetes.core.k8s:
-            state: absent
-            api_version: osac.openshift.io/v1alpha1
-            kind: ComputeInstance
-            name: test-vm
-            namespace: osac-system

@@ -41,3 +41,7 @@ dependencies:
     version: ">=0.0.0-0"
     repository: "file://../../../osac-metering/charts/osac-metering"
     alias: metering
+  - name: osac-notifications
+    version: ">=0.0.0-0"
+    repository: "file://../../../osac-notifications/charts/osac-notifications"
+    alias: notifications

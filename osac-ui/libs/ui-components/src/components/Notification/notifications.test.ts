@@ -1,8 +1,8 @@
 import React, { type ReactNode, createElement } from 'react';
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { ConnectError, Code } from '@connectrpc/connect';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,14 +13,11 @@ import {
   NotificationKind,
   type NotificationObjectReference,
   NotificationObjectReferenceSchema,
-  NotificationScope,
   NotificationSchema,
+  NotificationScope,
   NotificationSeverity,
   NotificationState,
   Notifications,
-  type NotificationsDeleteRequest,
-  type NotificationsListRequest,
-  type NotificationsUpdateRequest,
   SubnetReferenceSchema,
   VirtualNetworkReferenceSchema,
 } from '@osac/types';
@@ -28,7 +25,6 @@ import {
 import {
   ANNOUNCEMENT_LIST_FILTER,
   INBOX_NOTIFICATION_KINDS,
-  NEWEST_FIRST_ORDER,
   UNREAD_INBOX_FILTER,
   notificationResourcePath,
   notificationsListFilter,

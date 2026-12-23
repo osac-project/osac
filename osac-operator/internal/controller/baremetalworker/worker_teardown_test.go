@@ -37,6 +37,48 @@ func (f *teardownReadClient) DeleteBareMetalInstance(context.Context, string) er
 	return nil
 }
 
+var _ = DescribeTable("deletes owned workers despite invalid desired requests",
+	func(requests []v1alpha1.NodeRequest, desired int32) {
+		ctx := context.Background()
+		r, base, co := workerReadHarness()
+		provider := &teardownReadClient{workerReadClient: base}
+		r.fulfillment = provider
+		worker := co.Status.Workers[0]
+		provider.returned = ownedBMIFixture(co, worker.Instance.Name, worker.Instance.ID)
+		co.Spec.NodeRequests = requests
+		Expect(r.Update(ctx, co)).To(Succeed())
+		Expect(r.Delete(ctx, co)).To(Succeed())
+		key := client.ObjectKeyFromObject(co)
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(ValidateNodeSets(co)).To(HaveOccurred())
+
+		_, err := r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(co.Status.Workers).To(HaveLen(1))
+		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseUnbinding))
+		Expect(co.Status.Workers[0].Instance).To(Equal(worker.Instance))
+		assertWorkerCounts(co, desired, 0, 0)
+		Expect(provider.deletes).To(BeZero())
+
+		_, err = r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseDeleting))
+		Expect(co.Status.Workers[0].Instance).To(Equal(worker.Instance))
+		Expect(provider.deletes).To(Equal(1))
+
+		provider.returned = nil
+		base.getErr = status.Error(codes.NotFound, "deleted")
+		_, err = r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(r.apiReader.Get(ctx, key, co))).To(BeTrue())
+		Expect(provider.deletes).To(Equal(1))
+	},
+	Entry("duplicate NodeSet", []v1alpha1.NodeRequest{nodeRequest("standard", 1), nodeRequest("standard", 1)}, int32(2)),
+	Entry("saved worker kind differs", []v1alpha1.NodeRequest{computeNodeRequest("standard", 1)}, int32(1)),
+)
+
 var _ = Describe("teardown uses one fresh owned read without inventing absence", func() {
 	for _, state := range []string{"present", "absent", "error", "foreign", "wrong-id"} {
 		It(state, func() {

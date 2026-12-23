@@ -254,7 +254,7 @@ var _ = DescribeTable("protects ID-less reservations from Agent matching and tim
 	w := newWorkerStatus("standard", "standard", "worker", "", workerPhaseWaitingForAgent)
 	w.Kind = kind
 	co.Status.Workers = []v1alpha1.WorkerStatus{w}
-	got := r.checkAgentRegistrationTimeout(ctx, co, co.Status.Workers, nil, time.Now())
+	got := r.checkAgentRegistrationTimeout(ctx, co, co.Status.Workers, nil, w.AttemptStartedAt.Add(r.registrationTimeout()+time.Second))
 	Expect(got[0]).To(Equal(w), "timeout changed a reservation")
 	a := agentPhaseFixture("", false)
 	Expect(unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")).To(Succeed())

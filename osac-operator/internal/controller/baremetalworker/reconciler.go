@@ -156,7 +156,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if !co.HasBareMetalNodeSet() {
 		return ctrl.Result{}, nil
 	}
-	if err := validateBareMetalNodeSets(co); err != nil {
+	if err := ValidateNodeSets(co); err != nil {
 		return ctrl.Result{}, err
 	}
 	cluster, err := r.authoritativeWorkerCluster(ctx, co)

@@ -20,17 +20,6 @@ func (c computeInstance) IsDeleting() bool {
 	return c.GetMetadata().GetDeletionTimestamp() != nil || c.GetStatus().GetState() == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING
 }
 
-// MACAddresses returns the nonempty MAC addresses in ComputeInstance.status.interfaces.
-func (c computeInstance) MACAddresses() []string {
-	var macs []string
-	for _, iface := range c.GetStatus().GetInterfaces() {
-		if mac := iface.GetMacAddress(); mac != "" {
-			macs = append(macs, mac)
-		}
-	}
-	return macs
-}
-
 // computeWorkerAdapter implements workerInstanceAdapter for ComputeInstances.
 type computeWorkerAdapter struct {
 	fulfillment       FulfillmentClient
@@ -80,7 +69,7 @@ func (a computeWorkerAdapter) Delete(ctx context.Context, id string) error {
 // validateComputeWorkerCreate checks the VM type, disk-image reference and
 // discovery Ignition required for a worker Create.
 func validateComputeWorkerCreate(params workerCreateParams) error {
-	kind, _, err := nodeRequestInstance(params.NodeRequest)
+	kind, _, err := NodeRequestInstance(params.NodeRequest)
 	if err != nil {
 		return err
 	}

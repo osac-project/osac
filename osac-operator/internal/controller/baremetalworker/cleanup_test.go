@@ -489,6 +489,41 @@ func replacementAgentFixture(namespace, name, uid, mac string) *unstructured.Uns
 }
 
 var _ = Describe("ComputeInstance cleanup", func() {
+	DescribeTable("uses only the selected discovery interface for MAC fallback",
+		func(enabled bool, names []string, agentMAC string, matched, pending bool) {
+			ctx := context.Background()
+			r, _, co, _ := computeStageHarness()
+			r.NetworkingProvisioningEnabled = enabled
+			ci := ownedComputeFixture(co, "instance", "id")
+			interfaces := make([]*privatev1.ComputeInstanceInterfaceStatus, 0, len(names))
+			for i, name := range names {
+				interfaces = append(interfaces, privatev1.ComputeInstanceInterfaceStatus_builder{
+					Name: name, MacAddress: fmt.Sprintf("02:00:00:00:00:%02d", i+1),
+				}.Build())
+			}
+			ci.GetStatus().SetInterfaces(interfaces)
+			agent := replacementAgentFixture(co.Namespace, "unlabelled-agent", "agent-uid", agentMAC)
+			Expect(r.Create(ctx, agent)).To(Succeed())
+			got, adopted, err := r.cleanupAgent(ctx, co, co.Status.Workers[0], computeInstance{ci})
+			if pending {
+				Expect(errors.Is(err, errWorkerRecoveryPending)).To(BeTrue(), "%v", err)
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(got != nil).To(Equal(matched))
+			Expect(adopted).To(BeFalse())
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(agent), agent)).To(Succeed())
+		},
+		Entry("tenant interface", true, []string{"default", "tenant"}, "02:00:00:00:00:02", true, false),
+		Entry("default interface", false, []string{"tenant", "default"}, "02:00:00:00:00:02", true, false),
+		Entry("ignores another NIC with provider networking", true, []string{"tenant", "secondary"}, "02:00:00:00:00:02", false, false),
+		Entry("ignores another NIC without provider networking", false, []string{"default", "secondary"}, "02:00:00:00:00:02", false, false),
+		Entry("missing tenant interface", true, []string{"default"}, "02:00:00:00:00:01", false, true),
+		Entry("missing default interface", false, []string{"tenant"}, "02:00:00:00:00:01", false, true),
+		Entry("duplicate tenant interface", true, []string{"tenant", "tenant"}, "02:00:00:00:00:01", false, true),
+		Entry("duplicate default interface", false, []string{"default", "default"}, "02:00:00:00:00:01", false, true),
+	)
+
 	It("keeps Agent-first VM cleanup working after interface MACs disappear", func() {
 		ctx := context.Background()
 		r, fc, co, _ := computeStageHarness()
@@ -501,7 +536,7 @@ var _ = Describe("ComputeInstance cleanup", func() {
 		Expect(r.Status().Update(ctx, co)).To(Succeed())
 		instance := ownedComputeFixture(co, w.Instance.Name, w.Instance.ID)
 		instance.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
-			privatev1.ComputeInstanceInterfaceStatus_builder{MacAddress: "02:00:00:00:00:01"}.Build(),
+			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "default", MacAddress: "02:00:00:00:00:01"}.Build(),
 		})
 		fc.instances = []*privatev1.ComputeInstance{instance}
 		agent := replacementAgentFixture(co.Namespace, "unlabelled-agent", "agent-uid", "02:00:00:00:00:01")

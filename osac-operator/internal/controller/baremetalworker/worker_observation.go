@@ -99,7 +99,7 @@ func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.Cl
 	}
 	kinds := make(map[v1alpha1.WorkerKind]bool)
 	for _, nr := range co.Spec.NodeRequests {
-		kind, _, err := nodeRequestInstance(nr)
+		kind, _, err := NodeRequestInstance(nr)
 		if err != nil {
 			return nil, ctrl.Result{}, err
 		}

@@ -42,6 +42,9 @@ To upgrade a CaaS cluster to a new whole-cluster target, see
 - [NetBox inventory backend](guides/admin/netbox-backend.md): preparing the device
   pool, configuring BMC credentials and the installer, managing allocation and
   release, draining, and recovery.
+- [NICo backend configuration](guides/admin/nico-backend.md): releasing a host
+  when a BareMetalInstance is deleted, power-state holds, and recovery for
+  uncertain creates.
 - [Running the OSAC conformance suite](guides/conformance/running-the-conformance-suite.md):
   when to run the suite, how to configure it, how to read the verdict, and what
   the report means for support.

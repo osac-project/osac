@@ -2482,6 +2482,10 @@ var _ = Describe("BareMetalInstance Controller", func() {
 						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeTrue())
 						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeTrue())
 						Expect(bareMetalInstance.Annotations).To(HaveKey(PendingPowerAnnotation))
+						cond := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionPowerSynced)
+						Expect(cond).NotTo(BeNil())
+						Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+						Expect(cond.Message).To(Equal(powerWaitMessage))
 					}
 
 					It("holds the finalizers while the reading is transitional", func() {

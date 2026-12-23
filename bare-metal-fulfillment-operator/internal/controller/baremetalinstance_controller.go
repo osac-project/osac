@@ -782,6 +782,11 @@ func powerReadingSettled(powerStatus *management.PowerStatus) bool {
 		(powerStatus.PendingChange == nil || !*powerStatus.PendingChange)
 }
 
+// powerWaitMessage is the condition message the release gate reports while
+// it holds deletion for an outstanding power request; the message matches
+// the hold log line.
+const powerWaitMessage = "Waiting for the outstanding power request to settle before release"
+
 // reconcilePendingPowerRelease holds the deletion finalizers while an
 // outstanding power request can still act on the Machine. The request was
 // recorded (setPendingPower) because a write timed out, and the provider may
@@ -802,6 +807,10 @@ func (r *BareMetalInstanceReconciler) reconcilePendingPowerRelease(ctx context.C
 	}
 
 	if !r.outstandingPowerDrained(ctx, bmi, target) {
+		// Surface the hold like the deprovision wait does, so a stuck
+		// deletion explains itself on the BMI instead of only in logs.
+		bmi.SetStatusCondition(v1alpha1.HostConditionPowerSynced, metav1.ConditionFalse,
+			v1alpha1.HostConditionReasonProgressing, powerWaitMessage)
 		interval := r.ManagementRecheckIntervalDuration
 		if interval <= 0 {
 			interval = DefaultManagementRecheckIntervalDuration

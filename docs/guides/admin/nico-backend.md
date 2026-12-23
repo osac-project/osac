@@ -77,13 +77,16 @@ instants, so release waits for both to agree:
   rather than assuming the command drained.
 
 If deletion is stuck in `Deleting` phase and the BMI carries the annotation,
-check the operator logs for `Waiting for a confirmed power reading before
-release` or `Waiting for the outstanding power request to settle before
-release`. A reading that stays unavailable points at the NICo site (tray
-reachability); once NICo reports a settled, converged state again, the next
-reconcile completes the release. An administrator can also confirm the
-Machine's state in NICo and, when certain no request is outstanding, remove
-the annotation from the BMI to let release proceed.
+the `PowerSynced` condition reports `Waiting for the outstanding power
+request to settle before release`, and the operator logs carry the same
+waiting message with the reason. A reading that stays unavailable points at
+the NICo site (tray reachability); once NICo reports a settled, converged
+state again, the next reconcile completes the release. An administrator can
+also confirm the Machine's state in NICo and, when certain no request is
+outstanding, remove the annotation from the BMI to let release proceed. The
+same hold and recovery apply to every backend's release flow: a recorded
+power request keeps deletion waiting until the provider reports it settled,
+and removing the annotation is the escape hatch for each backend.
 
 ## Recovering an uncertain create
 

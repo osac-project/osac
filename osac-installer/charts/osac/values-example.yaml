@@ -173,6 +173,12 @@ service:
   # Deployment variant: "openshift" for OCP clusters, "kind" for local dev.
   variant: openshift
 
+  # Optional e-mail domains for cloud provider admin users. These are
+  # initialized on the built-in system tenant during fulfillment-controller
+  # startup; existing domains are preserved.
+  controller:
+    cloudProviderAdminDomains: []
+
   # [REQUIRED] Hostname used to access the public API from outside the cluster.
   # This is the hostname for the OpenShift Route or Ingress that exposes the
   # fulfillment API externally.

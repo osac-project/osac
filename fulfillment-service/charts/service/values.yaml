@@ -39,6 +39,10 @@ controller:
   # Enable startup and periodic synchronization. Event-driven reconciliation remains enabled when false.
   sync: true
 
+  # E-mail domains for cloud provider admin users. These are initialized on
+  # the built-in system tenant during controller startup; existing domains are preserved.
+  cloudProviderAdminDomains: []
+
 # The event publisher requires a Kafka backend. Disable it for API-only deployments.
 # topicRetention: how long a tenant's event topic keeps records: a negative duration such
 # as '-1s' keeps them indefinitely, or a positive one such as '168h' for one week. Only

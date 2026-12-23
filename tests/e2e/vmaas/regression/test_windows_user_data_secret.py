@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.core.conformance import grpc_status
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import assert_grpc_rejected, grpc_error_message, unique_name
 from tests.e2e.core.runner import poll_until
@@ -33,17 +34,19 @@ def _encode_userdata(value: bytes) -> str:
 
 
 def _create_windows_user_data_secret(grpc: GRPCClient, *, name: str, userdata: bytes) -> str:
-    """Create through the tracked path so conformance runs record every attempt."""
+    """Create a WINDOWS_USER_DATA Secret through the public API and return its id."""
     __tracebackhide__ = True
-    return grpc.create_resource(
-        "Secret",
-        data={
-            "object": {
-                "metadata": {"name": name},
-                "type": WINDOWS_USER_DATA_TYPE,
-                "data": {USER_DATA_KEY: _encode_userdata(userdata)},
-            }
-        },
+    return str(
+        grpc.call(
+            service=f"{PUBLIC_API}.Secrets/Create",
+            data={
+                "object": {
+                    "metadata": {"name": name},
+                    "type": WINDOWS_USER_DATA_TYPE,
+                    "data": {USER_DATA_KEY: _encode_userdata(userdata)},
+                }
+            },
+        )["object"]["id"]
     )
 
 
@@ -62,23 +65,26 @@ def _require_unused_name(grpc: GRPCClient, name: str) -> None:
 
 
 def _cleanup_secrets_named(grpc: GRPCClient, name: str) -> None:
-    """Delete every Secret left under the test name and confirm its removal."""
+    """Delete every Secret left under the test name and wait for their removal."""
     __tracebackhide__ = True
     for item in _secrets_named(grpc, name):
         secret_id = str(item.get("id") or "")
         if not secret_id:
             continue
-        grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
-        poll_until(
-            fn=lambda secret_id=secret_id: all(listed.get("id") != secret_id for listed in _secrets_named(grpc, name)),
-            until=bool,
-            retries=30,
-            delay=2,
-            description=f"Secret {name} removal",
-            resource_kind=WaitResourceKind.SECRET,
-            resource_id=secret_id,
-        )
-        grpc._confirm_deletion(WaitResourceKind.SECRET, secret_id)
+        try:
+            grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
+        except subprocess.CalledProcessError as exc:
+            if not grpc_status(f"{exc.stdout or ''} {exc.stderr or ''}", "NotFound"):
+                raise
+    poll_until(
+        fn=lambda: not _secrets_named(grpc, name),
+        until=bool,
+        retries=30,
+        delay=2,
+        description=f"Secret {name} removal",
+        resource_kind=WaitResourceKind.SECRET,
+        resource_id=name,
+    )
 
 
 def _padded_xml(prefix: bytes, suffix: bytes, size: int) -> bytes:

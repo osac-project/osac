@@ -15,6 +15,8 @@ package servers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,8 +30,13 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// sourceAnnouncementAnnotation links an announcement copy to its master row.
+// Only the fan-out writes it; Create strips it from caller input.
+const sourceAnnouncementAnnotation = "osac.notifications/source-announcement"
 
 // notificationKindSegments maps NotificationKind to the <kind> segment of
 // osac.notification.<kind>.<name>.
@@ -144,6 +151,7 @@ func (s *PrivateNotificationsServer) Get(ctx context.Context,
 }
 
 // Create stores a notification after validating kind/severity and inbox or announcement rules.
+// An announcement also fans out one per-user copy per existing user, in the same transaction.
 func (s *PrivateNotificationsServer) Create(ctx context.Context,
 	request *privatev1.NotificationsCreateRequest) (response *privatev1.NotificationsCreateResponse, err error) {
 	if request.GetObject() == nil {
@@ -156,7 +164,99 @@ func (s *PrivateNotificationsServer) Create(ctx context.Context,
 	// creator/tenant. Candidate preparation cannot change tenant afterward.
 	s.applyCreateDefaults(request.GetObject())
 	err = s.generic.Create(ctx, request, &response)
-	return
+	if err != nil {
+		return nil, err
+	}
+	if isDryRun(ctx) {
+		return response, nil
+	}
+	master := response.GetObject()
+	if master.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+		if err = s.fanOutAnnouncement(ctx, master); err != nil {
+			return nil, err
+		}
+	}
+	return response, nil
+}
+
+// announcementUser is one fan-out target: a login username and its home tenant.
+type announcementUser struct {
+	username string
+	tenant   string
+}
+
+// announcementRecipients returns the live human users the announcement reaches:
+// every user of the tenant for tenant scope, every user of the platform for
+// platform scope.
+func announcementRecipients(ctx context.Context, announcement *privatev1.Notification) ([]announcementUser, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	query := `
+		select data -> 'spec' ->> 'username', tenant
+		from users
+		where deletion_timestamp = 'epoch'
+		  and coalesce(data -> 'spec' ->> 'username', '') <> ''`
+	args := []any{}
+	if announcement.GetSpec().GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT {
+		query += ` and tenant = $1`
+		args = append(args, announcement.GetMetadata().GetTenant())
+	}
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var users []announcementUser
+	for rows.Next() {
+		var user announcementUser
+		if err = rows.Scan(&user.username, &user.tenant); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
+
+// fanOutAnnouncement inserts one copy of the master announcement per recipient,
+// addressed to the recipient as a normal unread inbox row. The copies carry the
+// source annotation and land in the same transaction, so a failure rolls the
+// master back with them.
+func (s *PrivateNotificationsServer) fanOutAnnouncement(
+	ctx context.Context, master *privatev1.Notification) error {
+	users, err := announcementRecipients(ctx, master)
+	if err != nil {
+		return err
+	}
+	for _, user := range users {
+		copy := proto.Clone(master).(*privatev1.Notification)
+		copy.SetId("")
+		metadata := copy.GetMetadata()
+		if metadata == nil {
+			metadata = &privatev1.Metadata{}
+			copy.SetMetadata(metadata)
+		}
+		metadata.SetName(announcementCopyName(master.GetId(), user))
+		annotations := metadata.GetAnnotations()
+		annotations[sourceAnnouncementAnnotation] = master.GetId()
+		metadata.SetAnnotations(annotations)
+		spec := copy.GetSpec()
+		spec.SetRecipientId(user.username)
+		spec.SetState(privatev1.NotificationState_NOTIFICATION_STATE_UNREAD)
+		_, err = s.generic.dao.Create().SetObject(copy).Do(ctx)
+		if err != nil {
+			return ConvertDAOErrorToGRPC(err, "create", copy.GetId())
+		}
+	}
+	return nil
+}
+
+// announcementCopyName builds a deterministic, tenant-unique name for one copy.
+// The user's tenant tells two same-named users of different tenants apart.
+func announcementCopyName(masterID string, user announcementUser) string {
+	sum := sha256.Sum256([]byte(masterID + "\x00" + user.username + "\x00" + user.tenant))
+	return "n-" + hex.EncodeToString(sum[:16])
 }
 
 func (s *PrivateNotificationsServer) validateCreate(object *privatev1.Notification) error {
@@ -233,8 +333,12 @@ func validateNotificationType(kind privatev1.NotificationKind, typeValue string)
 }
 
 // applyCreateDefaults sets platform announcement tenant and inbox unread state on the
-// request object before GenericServer create preparation.
+// request object before GenericServer create preparation. The source annotation is
+// internal to the fan-out, so caller input cannot forge it.
 func (s *PrivateNotificationsServer) applyCreateDefaults(object *privatev1.Notification) {
+	if metadata := object.GetMetadata(); metadata != nil {
+		delete(metadata.GetAnnotations(), sourceAnnouncementAnnotation)
+	}
 	spec := object.GetSpec()
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
 		if spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
@@ -274,7 +378,8 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 		response.SetObject(existing)
 		return response, nil
 	}
-	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		existing.GetSpec().GetRecipientId() == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "announcements do not support update")
 	}
 	for _, path := range mask.GetPaths() {
@@ -302,11 +407,65 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 	return
 }
 
-// Delete deletes a notification by id.
+// Delete deletes a notification by id. A master announcement takes every copy
+// of it with it, in the same transaction, so no reader is left a dangling row.
 func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
+	if request.GetId() == "" {
+		return nil, grpcstatus.Error(grpccodes.Internal, "object identifier is mandatory")
+	}
+	getRequest := &privatev1.NotificationsGetRequest{}
+	getRequest.SetId(request.GetId())
+	var getResponse *privatev1.NotificationsGetResponse
+	if err = s.generic.Get(ctx, getRequest, &getResponse); err != nil {
+		return nil, err
+	}
+	existing := getResponse.GetObject()
+	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		existing.GetSpec().GetRecipientId() == "" {
+		if err = s.deleteAnnouncementCopies(ctx, existing.GetId()); err != nil {
+			return nil, err
+		}
+	}
 	err = s.generic.Delete(ctx, request, &response)
 	return
+}
+
+// deleteAnnouncementCopies removes every live copy whose source annotation names
+// the master, archiving each the way a direct delete would.
+func (s *PrivateNotificationsServer) deleteAnnouncementCopies(ctx context.Context, masterID string) error {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `
+		select id from notifications
+		where deletion_timestamp = 'epoch'
+		  and annotations ->> $1 = $2
+		for update`, sourceAnnouncementAnnotation, masterID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err = s.generic.dao.Delete().SetId(id).Do(ctx); err != nil {
+			return ConvertDAOErrorToGRPC(err, "delete", id)
+		}
+	}
+	return nil
 }
 
 // Signal indicates that reconciliation may be required.

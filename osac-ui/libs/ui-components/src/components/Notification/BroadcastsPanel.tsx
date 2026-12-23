@@ -119,15 +119,16 @@ const BroadcastsPanel = ({ scope }: BroadcastsPanelProps) => {
                 {broadcasts.map((broadcast) => {
                   const title = broadcast.spec?.title ?? '';
                   const description = broadcast.spec?.description ?? '';
+                  // The scope cell is dropped: a blank tenant column reads as
+                  // "platform-wide", which the CSP broadcast list makes obvious.
                   const tenantLabel =
-                    broadcast.spec?.scope === NotificationScope.PLATFORM
-                      ? t('All tenants')
-                      : (broadcast.metadata?.tenant ?? '—');
+                    broadcast.spec?.scope === NotificationScope.TENANT
+                      ? (broadcast.metadata?.tenant ?? '—')
+                      : undefined;
                   const actions: ResourceAction[] = [];
                   if (canDelete(broadcast)) {
                     actions.push({
                       label: t('Dismiss'),
-                      isDanger: true,
                       isDisabled: deleteNotification.isPending,
                       onClick: () => setDismissing(broadcast),
                     });

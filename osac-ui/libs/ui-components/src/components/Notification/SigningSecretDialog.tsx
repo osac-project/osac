@@ -1,9 +1,7 @@
-import { type FocusEvent, useEffect, useState } from 'react';
 import {
-  Alert,
   Button,
+  ClipboardCopy,
   Content,
-  Flex,
   Label,
   Modal,
   ModalBody,
@@ -11,12 +9,7 @@ import {
   ModalHeader,
   Stack,
   StackItem,
-  TextInput,
-  Tooltip,
 } from '@patternfly/react-core';
-import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';
-
-import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -28,27 +21,6 @@ interface SigningSecretDialogProps {
 /** Shown exactly once after creating a subscription; the secret is never retrievable again. */
 const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState<string>();
-
-  useEffect(() => {
-    if (!copied) {
-      return undefined;
-    }
-    const timeout = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timeout);
-  }, [copied]);
-
-  const handleCopy = async () => {
-    setCopyError(undefined);
-    try {
-      await navigator.clipboard.writeText(secret);
-      setCopied(true);
-    } catch (error) {
-      setCopied(false);
-      setCopyError(getErrorMessage(error));
-    }
-  };
 
   return (
     <Modal variant="medium" isOpen aria-label={t('Save your signing secret')}>
@@ -66,30 +38,16 @@ const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
             </Content>
           </StackItem>
           <StackItem>
-            <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
-              <TextInput
-                readOnly
-                value={secret}
-                aria-label={t('Signing secret')}
-                onFocus={(event: FocusEvent<HTMLInputElement>) => event.target.select()}
-              />
-              <Tooltip content={copied ? t('Copied') : t('Copy')}>
-                <Button
-                  variant="plain"
-                  aria-label={copied ? t('Copied') : t('Copy')}
-                  icon={<CopyIcon aria-hidden />}
-                  onClick={() => void handleCopy()}
-                />
-              </Tooltip>
-            </Flex>
+            <ClipboardCopy
+              isReadOnly
+              hoverTip={t('Copy')}
+              clickTip={t('Copied')}
+              copyAriaLabel={t('Copy')}
+              textAriaLabel={t('Signing secret')}
+            >
+              {secret}
+            </ClipboardCopy>
           </StackItem>
-          {!!copyError && (
-            <StackItem>
-              <Alert variant="danger" isInline title={t('Failed to copy the signing secret')}>
-                {copyError}
-              </Alert>
-            </StackItem>
-          )}
         </Stack>
       </ModalBody>
       <ModalFooter>

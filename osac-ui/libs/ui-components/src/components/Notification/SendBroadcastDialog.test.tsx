@@ -77,6 +77,19 @@ describe('SendBroadcastDialog', () => {
     expect(screen.queryByText('Message is required')).not.toBeInTheDocument();
   });
 
+  it('shows the description hint as a placeholder, not helper text', () => {
+    renderDialog(NotificationScope.PLATFORM);
+
+    const message = screen.getByRole('textbox', { name: 'Message' });
+    expect(message).toHaveAttribute(
+      'placeholder',
+      'Describe impact, window, and any required tenant action.',
+    );
+    expect(
+      screen.queryByText('Describe impact, window, and any required tenant action.'),
+    ).not.toBeInTheDocument();
+  });
+
   it('shows server errors and keeps the dialog open', async () => {
     const user = userEvent.setup();
     renderDialog(

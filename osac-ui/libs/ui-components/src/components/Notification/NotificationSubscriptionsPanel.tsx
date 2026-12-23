@@ -186,7 +186,6 @@ const NotificationSubscriptionsPanel = () => {
                     },
                     {
                       label: t('Delete'),
-                      isDanger: true,
                       isDisabled: deleteSubscription.isPending,
                       onClick: () => setDeleting(subscription),
                     },

@@ -85,7 +85,8 @@ describe('BroadcastsPanel', () => {
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
     expect(screen.getByText('Tenant maintenance')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Tenant' })).toBeInTheDocument();
-    expect(screen.getByText('All tenants')).toBeInTheDocument();
+    // Platform-wide rows carry no tenant cell; only tenant rows do.
+    expect(screen.queryByText('All tenants')).not.toBeInTheDocument();
     expect(screen.getByText('tenant-1')).toBeInTheDocument();
   });
 
@@ -102,7 +103,9 @@ describe('BroadcastsPanel', () => {
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Actions for Platform maintenance' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
+    const dismiss = await screen.findByRole('menuitem', { name: 'Dismiss' });
+    expect(dismiss.closest('li')).not.toHaveClass('pf-m-danger');
+    await user.click(dismiss);
 
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));

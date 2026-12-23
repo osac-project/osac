@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
@@ -30,6 +31,19 @@ describe('SigningSecretDialog', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders the copy button inside the field through ClipboardCopy', () => {
+    render(
+      <TestProviders>
+        <SigningSecretDialog secret="whsec_test_123" onDone={vi.fn()} />
+      </TestProviders>,
+    );
+
+    const input = screen.getByDisplayValue('whsec_test_123');
+    const group = input.closest('.pf-v6-c-clipboard-copy__group');
+    expect(group).not.toBeNull();
+    expect(within(group as HTMLElement).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+  });
+
   it('copies the secret to the clipboard', async () => {
     render(
       <TestProviders>
@@ -37,25 +51,12 @@ describe('SigningSecretDialog', () => {
       </TestProviders>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    const input = screen.getByDisplayValue('whsec_test_123');
+    const group = input.closest('.pf-v6-c-clipboard-copy__group');
+    fireEvent.click(within(group as HTMLElement).getByRole('button', { name: 'Copy' }));
 
     expect(writeText).toHaveBeenCalledWith('whsec_test_123');
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
-  });
-
-  it('shows an inline alert when the clipboard write fails', async () => {
-    writeText.mockRejectedValue(new Error('clipboard denied'));
-
-    render(
-      <TestProviders>
-        <SigningSecretDialog secret="whsec_test_123" onDone={vi.fn()} />
-      </TestProviders>,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-
-    expect(await screen.findByText('Failed to copy the signing secret')).toBeInTheDocument();
-    expect(screen.getByText('clipboard denied')).toBeInTheDocument();
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
   });
 
   it('calls onDone when the user confirms', () => {

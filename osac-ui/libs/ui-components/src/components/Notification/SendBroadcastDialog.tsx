@@ -131,7 +131,7 @@ const SendBroadcastDialog = ({ scope, onClose }: SendBroadcastDialogProps) => {
                       label={t('Message')}
                       fieldId="broadcast-message"
                       rows={5}
-                      helperText={t('Describe impact, window, and any required tenant action.')}
+                      placeholder={t('Describe impact, window, and any required tenant action.')}
                     />
                   </OsacForm>
                 </StackItem>

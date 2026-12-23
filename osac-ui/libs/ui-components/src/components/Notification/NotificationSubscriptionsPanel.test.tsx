@@ -121,6 +121,15 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(await screen.findByText('Notification preference resumed')).toBeInTheDocument();
   });
 
+  it('offers Delete as a normal action, not danger', async () => {
+    const user = userEvent.setup();
+    renderPanel([makeSubscription()]);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for pagerduty-prod' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: 'Delete' });
+    expect(deleteItem.closest('li')).not.toHaveClass('pf-m-danger');
+  });
+
   it('shows the empty state with an add call to action', async () => {
     renderPanel([]);
 

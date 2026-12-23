@@ -1742,8 +1742,6 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 		Context("NIC metadata — error and recovery paths through reconcileManagement", func() {
 			BeforeEach(func() {
-				// MAC recording only runs when networking is enabled (OSAC-8777).
-				reconciler.NetworkingEnabled = true
 				bareMetalInstance.Spec.RunStrategy = v1alpha1.RunStrategyUnspecified
 				mockMgmtClient.getPowerStateFunc = func(_ context.Context, _ string) (*management.PowerStatus, error) {
 					return &management.PowerStatus{State: management.PowerOff}, nil

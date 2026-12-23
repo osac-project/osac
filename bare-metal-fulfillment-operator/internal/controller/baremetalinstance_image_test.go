@@ -34,15 +34,20 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 )
 
-// mockHTTPImageInventoryClient implements inventory.ImageSourceRequirer on top
-// of the suite's mock inventory client.
+// mockHTTPImageInventoryClient implements inventory.ImageSourceRequirer and
+// inventory.MACRecordingSkipper on top of the suite's mock inventory client.
 type mockHTTPImageInventoryClient struct {
 	mockInventoryClient
 	requiresHTTPImage bool
+	skipsMACRecording bool
 }
 
 func (m *mockHTTPImageInventoryClient) RequiresHTTPImageSource() bool {
 	return m.requiresHTTPImage
+}
+
+func (m *mockHTTPImageInventoryClient) SkipsMACRecording() bool {
+	return m.skipsMACRecording
 }
 
 var _ = Describe("BareMetalInstance image compatibility", func() {
@@ -294,7 +299,8 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			}
 		})
 
-		It("skips MAC recording and reaches Ready", func() {
+		It("skips MAC recording for a backend with no consumable NIC inventory", func() {
+			mockInvClient.skipsMACRecording = true
 			reconciler.NetworkingEnabled = false
 
 			result, err := reconciler.reconcileManagement(ctx, bareMetalInstance)
@@ -317,8 +323,11 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 			Expect(bareMetalInstance.Status.NetworkAttachmentStatuses).To(BeEmpty())
 		})
 
-		It("still records MACs when networking is enabled", func() {
-			reconciler.NetworkingEnabled = true
+		It("still records MACs for a backend that consumes NIC inventory", func() {
+			// The CaaS worker controller binds Agents by recorded MAC even
+			// with provider networking disabled, so recording must not depend
+			// on the networking flag (regression: it-caas 3x red).
+			reconciler.NetworkingEnabled = false
 			mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 				return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
 			}

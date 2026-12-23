@@ -1032,8 +1032,6 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 			Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
 
 			reconciler := newMetal3Reconciler()
-			// MAC recording only runs when networking is enabled (OSAC-8777).
-			reconciler.NetworkingEnabled = true
 
 			// 3 reconciles for allocation + 1 for management finalizer + 1 for Ready
 			reconcileN(reconciler, bmiName, 5)

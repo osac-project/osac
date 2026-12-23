@@ -650,8 +650,10 @@ func (r *BareMetalInstanceReconciler) reconcileManagement(ctx context.Context, b
 		}
 	}
 
-	// MAC recording feeds lease matching, which the disabled mode skips.
-	if r.NetworkingEnabled {
+	// MAC recording feeds lease matching and CaaS worker-Agent binding, both
+	// of which read recorded MACs even when provider networking is disabled.
+	// Backends that declare no consumable NIC inventory skip it (OSAC-8777).
+	if skipper, ok := r.InventoryClient.(inventory.MACRecordingSkipper); !ok || !skipper.SkipsMACRecording() {
 		if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
 			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
 			return ctrl.Result{}, err

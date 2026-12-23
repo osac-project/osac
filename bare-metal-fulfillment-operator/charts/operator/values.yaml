@@ -54,10 +54,13 @@ env:
   aapInsecureSkipVerify: ""
 
 secretAPI:
-  # Empty derives the URL from the ingress driver (gatewayapi: the
-  # Gateway's own Service, the private one in split mode; other drivers:
-  # fulfillment-internal-api:8001). An explicit value overrides.
-  url: ""
+  # The chart default keeps the Secret API client on (the pre-derivation
+  # default). An explicitly empty value derives the URL from the ingress
+  # driver (gatewayapi: the Gateway's own Service, the private one in
+  # split mode; envoy: fulfillment-internal-api:8001), and an empty
+  # value with no driver set disables the client. The umbrella blanks
+  # this so the driver decides.
+  url: "https://fulfillment-internal-api:8001"
   # Must match the OIDC issuer configured for the Fulfillment Service.
   issuerUrl: ""
   caBundle:

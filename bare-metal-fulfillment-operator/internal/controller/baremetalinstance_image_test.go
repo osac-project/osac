@@ -39,15 +39,10 @@ import (
 type mockHTTPImageInventoryClient struct {
 	mockInventoryClient
 	requiresHTTPImage bool
-	skipsMACRecording bool
 }
 
 func (m *mockHTTPImageInventoryClient) RequiresHTTPImageSource() bool {
 	return m.requiresHTTPImage
-}
-
-func (m *mockHTTPImageInventoryClient) SkipsMACRecording() bool {
-	return m.skipsMACRecording
 }
 
 var _ = Describe("BareMetalInstance image compatibility", func() {
@@ -293,21 +288,23 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 	Describe("reconcileManagement with provider networking disabled", func() {
 		BeforeEach(func() {
 			bareMetalInstance.Spec.TemplateID = shared.OsacNoopTemplate
-			mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
-				return nil, inventory.ErrNoNICInventory
-			}
 		})
 
-		It("skips MAC recording for a backend with no consumable NIC inventory", func() {
-			mockInvClient.skipsMACRecording = true
+		It("records MACs and reaches Ready", func() {
+			// Recording must not depend on the networking flag: the CaaS
+			// worker controller binds Agents by recorded MAC in disabled mode.
 			reconciler.NetworkingEnabled = false
+			mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
+				return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
+			}
 
 			result, err := reconciler.reconcileManagement(ctx, bareMetalInstance)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal(ctrl.Result{}))
-			Expect(mockInvClient.getHostNICsCalled).To(BeZero(), "MAC recording is skipped")
-			Expect(bareMetalInstance.Status.Hardware).To(BeNil())
+			Expect(mockInvClient.getHostNICsCalled).To(Equal(1))
+			Expect(bareMetalInstance.Status.Hardware).NotTo(BeNil())
+			Expect(bareMetalInstance.Status.Hardware.NICs).To(HaveLen(1))
 			Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseReady))
 			for _, ct := range []v1alpha1.BareMetalInstanceConditionType{
 				v1alpha1.HostConditionNetworkAttachmentsReady,
@@ -320,21 +317,6 @@ var _ = Describe("BareMetalInstance image compatibility", func() {
 				Expect(condition.Reason).To(Equal(v1alpha1.HostConditionReasonProvisioningDisabled))
 			}
 			Expect(bareMetalInstance.Status.NetworkAttachmentStatuses).To(BeEmpty())
-		})
-
-		It("still records MACs for a backend that consumes NIC inventory", func() {
-			// Recording must not depend on the networking flag: CaaS binds
-			// Agents by MAC in disabled mode.
-			reconciler.NetworkingEnabled = false
-			mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
-				return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
-			}
-
-			_, err := reconciler.reconcileManagement(ctx, bareMetalInstance)
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(mockInvClient.getHostNICsCalled).To(Equal(1))
-			Expect(bareMetalInstance.Status.Hardware).NotTo(BeNil())
 		})
 	})
 })

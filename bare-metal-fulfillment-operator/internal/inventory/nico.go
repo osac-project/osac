@@ -358,12 +358,6 @@ func (c *NICoClient) RequiresHTTPImageSource() bool {
 	return true
 }
 
-// SkipsMACRecording reports that NICo assigns host interfaces itself and
-// OSAC consumes no NIC inventory.
-func (c *NICoClient) SkipsMACRecording() bool {
-	return true
-}
-
 // GetHostLogicalPortMACs returns the administrator-supplied logical port to MAC
 // mapping stored on the machine.
 func (c *NICoClient) GetHostLogicalPortMACs(ctx context.Context, inventoryHostID string) (map[string]string, error) {

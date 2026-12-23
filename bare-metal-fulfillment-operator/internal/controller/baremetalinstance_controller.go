@@ -650,12 +650,9 @@ func (r *BareMetalInstanceReconciler) reconcileManagement(ctx context.Context, b
 		}
 	}
 
-	// Backends with no consumable NIC inventory skip MAC recording.
-	if skipper, ok := r.InventoryClient.(inventory.MACRecordingSkipper); !ok || !skipper.SkipsMACRecording() {
-		if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
-			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
-			return ctrl.Result{}, err
-		}
+	if err := r.reconcileNICMetadata(ctx, bareMetalInstance); err != nil {
+		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseProgressing
+		return ctrl.Result{}, err
 	}
 
 	bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseReady

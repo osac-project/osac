@@ -84,14 +84,6 @@ type ImageSourceRequirer interface {
 	RequiresHTTPImageSource() bool
 }
 
-// MACRecordingSkipper is an optional capability for backends whose NIC
-// inventory OSAC does not consume, so MAC recording is skipped. All others
-// record unconditionally: the CaaS worker controller binds Agents by
-// recorded MAC even when provider networking is disabled.
-type MACRecordingSkipper interface {
-	SkipsMACRecording() bool
-}
-
 // NewClientFunc is a function that creates a new inventory client from config
 type NewClientFunc func(ctx context.Context, cfg *Config) (Client, error)
 

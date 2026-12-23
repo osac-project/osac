@@ -7,6 +7,7 @@ import {
   EmptyStateBody,
   EmptyStateFooter,
   Flex,
+  Label,
   Stack,
   StackItem,
   ToolbarContent,
@@ -15,6 +16,7 @@ import {
   ToolbarItem,
   ToolbarToggleGroup,
   Tooltip,
+  Truncate,
 } from '@patternfly/react-core';
 import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
@@ -35,8 +37,7 @@ import {
 import {
   NEWEST_FIRST_ORDER,
   canDismiss,
-  inboxListFilter,
-  isInboxKind,
+  notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -105,7 +106,8 @@ const InboxTable = () => {
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
   const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
-  const filter = inboxListFilter({
+  // No kinds restriction: announcement copies are normal inbox rows.
+  const filter = notificationsListFilter({
     severity: severityFilter,
     state: stateFilter,
     search: search || undefined,
@@ -234,7 +236,7 @@ const InboxTable = () => {
                 deleteLabel={() => setSearch('')}
               >
                 <DebounceSearchInput
-                  placeholder={t('Search notifications…')}
+                  placeholder={t('Search notifications')}
                   value={search}
                   onChange={(value) => setSearch(value)}
                   aria-label={t('Search notifications')}
@@ -284,17 +286,18 @@ const InboxTable = () => {
               <Tbody>
                 {rows.map((notification) => {
                   const spec = notification.spec;
-                  const isInbox = isInboxKind(spec?.kind);
-                  const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
+                  const isUnread = spec?.state === NotificationState.UNREAD;
+                  const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
+                  const title = spec?.title ?? t('Notification');
                   const source = spec?.source || undefined;
                   const actions: ResourceAction[] = [];
-                  if (isInbox && spec?.state === NotificationState.UNREAD) {
+                  if (spec?.state === NotificationState.UNREAD) {
                     actions.push({
                       label: t('Mark as read'),
                       onClick: () => setNotificationState(notification, NotificationState.READ),
                     });
                   }
-                  if (isInbox && spec?.state === NotificationState.READ) {
+                  if (spec?.state === NotificationState.READ) {
                     actions.push({
                       label: t('Mark as unread'),
                       onClick: () => setNotificationState(notification, NotificationState.UNREAD),
@@ -307,7 +310,6 @@ const InboxTable = () => {
                   if (canDismiss(notification, role)) {
                     actions.push({
                       label: t('Dismiss'),
-                      isDanger: true,
                       onClick: () => setDismissTarget(notification),
                     });
                   }
@@ -316,7 +318,7 @@ const InboxTable = () => {
                       <Td dataLabel={t('Severity')}>
                         <SeverityLabel severity={spec?.severity} />
                       </Td>
-                      <Td dataLabel={t('Title')}>
+                      <Td dataLabel={t('Title')} modifier="truncate">
                         <Flex
                           alignItems={{ default: 'alignItemsCenter' }}
                           gap={{ default: 'gapSm' }}
@@ -328,16 +330,25 @@ const InboxTable = () => {
                           >
                             {isUnread ? (
                               <>
-                                <strong>{spec?.title}</strong>
+                                <strong>
+                                  <Truncate content={title} />
+                                </strong>
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              (spec?.title ?? t('Notification'))
+                              <Truncate content={title} />
                             )}
                           </Button>
+                          {isAnnouncement ? (
+                            <Label color="purple" isCompact>
+                              {t('Announcement')}
+                            </Label>
+                          ) : null}
                         </Flex>
                       </Td>
-                      <Td dataLabel={t('Source')}>{source ?? '—'}</Td>
+                      <Td dataLabel={t('Source')} modifier="truncate">
+                        {source ? <Truncate content={source} /> : '—'}
+                      </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>

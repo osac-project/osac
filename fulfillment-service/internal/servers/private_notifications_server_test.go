@@ -394,6 +394,7 @@ var _ = Describe("Private notifications server", func() {
 			It("Fans a tenant announcement out to one copy per user of the tenant", func() {
 				insertUser("fanout-user-a", "alice", testTenant)
 				insertUser("fanout-user-b", "bob", testTenant)
+				createTenant("other-tenant")
 				insertUser("fanout-user-c", "carol", "other-tenant")
 
 				master := tenantAnnouncement("fanout-tenant")
@@ -419,6 +420,7 @@ var _ = Describe("Private notifications server", func() {
 
 			It("Fans a platform announcement out to one copy per user of every tenant", func() {
 				insertUser("platform-user-a", "alice", testTenant)
+				createTenant("other-tenant")
 				insertUser("platform-user-c", "carol", "other-tenant")
 
 				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{

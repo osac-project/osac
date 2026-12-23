@@ -79,6 +79,25 @@ const LegacyModelRedirect = ({ pathFor }: { pathFor: (id: string) => string }) =
   return id ? <PluginRedirect to={pathFor(id)} /> : <PluginNotFound />;
 };
 
+const ClusterDetailsRoute = () => {
+  const { search } = useLocation();
+  const source = usePluginRouting()?.clusters;
+  if (new URLSearchParams(search).get('clusterSource') === 'fulfillment' && source !== 'fulfillment') {
+    return (
+      <PageSection isFilled>
+        <FullPageState title="Fulfillment cluster source is inactive">
+          This link opens a Fulfillment registration. Switch to the Fulfillment cluster source to view it.
+        </FullPageState>
+      </PageSection>
+    );
+  }
+  return (
+    <ByParams>
+      <ClusterDetailsPage />
+    </ByParams>
+  );
+};
+
 const ProviderAdminRoutes = () => {
   const { user, userLoaded, userError, checkSession } = useConsoleSession();
 
@@ -202,7 +221,10 @@ const ConfiguredRoutes = () => {
             <Suspense fallback={<PageLoading label="Loading page" />}>
               <Routes>
                 <Route index element={<PluginRedirect to={OVERVIEW_PATH} />} />
-                <Route path={pluginSections.overview} element={<OverviewPage key={routing.models} />} />
+                <Route
+                  path={pluginSections.overview}
+                  element={<OverviewPage key={`${routing.models}:${routing.clusters}`} />}
+                />
                 <Route
                   path={pluginSections.monitoring}
                   element={
@@ -213,14 +235,10 @@ const ConfiguredRoutes = () => {
                     />
                   }
                 />
-                <Route path={pluginSections.clusters} element={<ClustersPage />} />
+                <Route path={pluginSections.clusters} element={<ClustersPage key={routing.clusters} />} />
                 <Route
                   path={`${pluginSections.clusters}/:name`}
-                  element={
-                    <ByParams>
-                      <ClusterDetailsPage />
-                    </ByParams>
-                  }
+                  element={<ClusterDetailsRoute key={routing.clusters} />}
                 />
                 <Route path={pluginSections.models} element={<ModelsPage key={routing.models} />} />
                 {[pluginModelRoutes.view, pluginModelRoutes.viewDetails].map((path) => (

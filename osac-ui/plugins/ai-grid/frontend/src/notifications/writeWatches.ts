@@ -21,6 +21,7 @@ import {
   clusterNotProvisionedText,
   clusterProvisionedText,
   clusterProvisionedUnconfirmedText,
+  viewCluster,
   failedText,
   goneText,
   mismatchText,
@@ -169,6 +170,11 @@ export type ReadAnswer = {
   model?: ModelView;
   subscription?: SubscriptionStatusView;
   cluster?: ClusterStatusView;
+  spoke?: {
+    observed?: WriteFields;
+    labels: WriteFields;
+    condition?: { status: string; reason: string; message: string };
+  };
 };
 
 /** Reads one object: undefined when the backend says it doesn't exist; throws on any other failure. */
@@ -184,7 +190,12 @@ export type ReadObject = (subject: WriteSubject, id: string) => Promise<ReadAnsw
  */
 export const statusOf = (answer: ReadAnswer | undefined) => {
   if (answer?.cluster) {
-    return JSON.stringify([answer.cluster.member, answer.cluster.provisioning]);
+    return JSON.stringify([
+      answer.cluster.member,
+      answer.cluster.provisioning,
+      answer.spoke?.condition,
+      answer.spoke?.observed,
+    ]);
   }
   if (answer?.model) {
     return JSON.stringify([
@@ -246,6 +257,7 @@ export const readBack = async (
           return warning(namesMayChange(target) ? unknownCreatedNameText(target) : mismatchText(target));
         }
         break;
+      case 'add':
       case 'update':
         if (!answer) return error(goneText(target));
         if (answer.version !== target.version) {
@@ -585,4 +597,44 @@ export const watchCluster = async (
   return warning(
     verdict === 'provisioning' ? clusterNotProvisionedText(target) : clusterProvisionedUnconfirmedText(target),
   );
+};
+
+export const watchSpoke = async (
+  target: WriteTarget,
+  since: number,
+  read: ReadObject,
+  now: () => number,
+  reconciliationSince = since,
+): Promise<NotificationWatcherResponse> => {
+  const actions = [viewCluster(target)];
+  let waitingSince = reconciliationSince;
+  let message: string;
+  try {
+    const answer = await read('cluster', target.id);
+    if (!answer?.spoke) {
+      return warning({ title: `Cluster registration ${target.name} is unavailable`, actions });
+    }
+    const { observed, labels, condition } = answer.spoke;
+    if (!holdsSent(target.expected, labels)) {
+      return warning({ title: `Cluster ${target.name} settings changed again`, actions });
+    }
+    if (condition?.status === 'False') {
+      return error({ title: `Unable to reconcile cluster ${target.name} labels`, message: condition.message, actions });
+    }
+    if (condition?.status === 'True' && observed && holdsSent(target.expected, observed)) {
+      if (!target.role) return success({ title: `Cluster ${target.name} labels reconciled`, actions });
+      if (answer.cluster?.member && answer.cluster.provisioning === 'Compliant') {
+        return success(clusterProvisionedText(target));
+      }
+      waitingSince = since;
+      message = 'The labels were observed on the cluster. The hub has not reported provisioning complete.';
+    } else {
+      message = condition?.message || 'The cluster has not reported the requested labels.';
+    }
+  } catch (cause) {
+    message = describeError(cause).message;
+  }
+  return now() < waitingSince + CLUSTER_MS
+    ? repoll
+    : warning({ title: `Waiting for cluster ${target.name} changes`, message, actions });
 };

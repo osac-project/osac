@@ -35,6 +35,17 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+var _ = It("permits terminal cleanup only for isolated worker read errors", func() {
+	readErr := status.Error(codes.Unavailable, "dependency read failed")
+	isolated := workerReadError{readErr}
+	Expect(isWorkerReadError(isolated)).To(BeTrue())
+	Expect(errors.Is(isolated, readErr)).To(BeTrue())
+	Expect(status.Code(isolated)).To(Equal(codes.Unavailable))
+	Expect(isWorkerReadError(readErr)).To(BeFalse())
+	Expect(isWorkerReadError(errors.Join(isolated, errWorkerObservationChanged))).To(BeFalse())
+	Expect(isWorkerReadError(errors.Join(isolated, errWorkerStatusUpdateFailed))).To(BeFalse())
+})
+
 var _ = Describe("Worker ClusterOrder event filtering", func() {
 	DescribeTable("admits worker inputs and ignores unrelated updates", func(change func(*v1alpha1.ClusterOrder), want bool) {
 		old := &v1alpha1.ClusterOrder{
@@ -269,7 +280,7 @@ var _ = Describe("Early Agent observation rejects concurrent worker state change
 			labels[clusterOrderLabel] = co.Name
 			agentFixture.SetLabels(labels)
 			agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agentFixture}}
-			observed := indexWorkerBMIs([]*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
+			observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "id")})
 			observed.agents = agents
 			workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
 			Expect(err).NotTo(HaveOccurred())
@@ -336,8 +347,6 @@ var _ = It("stops on a conflict while persisting the final worker status", func(
 var _ = It("projects worker phases once per invocation", func() {
 	r, fc, co := workerReadHarness()
 	fc.listed = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "recorded-id")}
-	calls := 0
-	r.SetMACResolver(func(context.Context, string) []string { calls++; return nil })
 	observed, res, err := r.observeWorkerResources(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred(), "observation: %+v %v", res, err)
 	Expect(res.IsZero()).To(BeTrue(), "observation: %+v %v", res, err)
@@ -349,19 +358,31 @@ var _ = It("projects worker phases once per invocation", func() {
 		}
 		Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	}
-	_, _, err = r.reconcileObservedAgents(context.Background(), co, co.Status.Workers, observed)
+	projected := append([]v1alpha1.WorkerStatus(nil), co.Status.Workers...)
+	Expect(projected).To(HaveLen(1))
+	Expect(projected[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+	agent := agentPhaseFixture(projected[0].Name, true)
+	agent.SetNamespace(co.Namespace)
+	labels := agent.GetLabels()
+	labels[clusterOrderLabel] = co.Name
+	agent.SetLabels(labels)
+	observed.agents.Items = []unstructured.Unstructured{*agent}
+	reprojected, err := projectAgentWorkerPhases(co, projected, observed.agents)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(calls).To(Equal(1), "phase MAC resolutions=%d, want exactly one projection", calls)
+	Expect(reprojected[0].Phase).To(Equal(workerPhaseReady))
+	converged, _, err := r.reconcileObservedAgents(context.Background(), co, co.Status.Workers, observed)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(converged).To(Equal(projected), "the action stage re-derived worker phases")
 })
 
-var _ = It("isolates invocation-local MAC resolvers and honors configured overrides", func() {
+var _ = It("isolates invocation-local MAC observations", func() {
 	ctx := context.Background()
 	r := &Reconciler{}
 	bmi := func(mac string) *privatev1.BareMetalInstance {
 		return privatev1.BareMetalInstance_builder{Id: "same-id", Status: privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()}}.Build()}.Build()}.Build()
 	}
-	first := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi("first")})
-	second := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi("second")})
+	first := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("first")})
+	second := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi("second")})
 	var wg sync.WaitGroup
 	for _, tt := range []struct {
 		o    *workerObservation
@@ -372,33 +393,26 @@ var _ = It("isolates invocation-local MAC resolvers and honors configured overri
 			defer GinkgoRecover()
 
 			defer wg.Done()
-			resolve := r.workerMACResolver(tt.o)
+			workers := []v1alpha1.WorkerStatus{newWorkerStatus("standard", "standard", "slot", "same-id", workerPhaseWaitingForAgent)}
 			for range 100 {
-				if got := resolve(ctx, "same-id"); !reflect.DeepEqual(got, []string{tt.want}) {
+				if got := r.observeWorkerMACs(ctx, workers, tt.o)["slot"]; !reflect.DeepEqual(got, []string{tt.want}) {
 					Fail(fmt.Sprintf("cross-invocation MACs=%v want=%s", got, tt.want))
 				}
 			}
 		}()
 	}
 	wg.Wait()
-	Expect(r.macResolver).To(BeNil(), "observation mutated shared resolver")
-	r.SetMACResolver(func(context.Context, string) []string { return []string{"override"} })
-	if got := r.workerMACResolver(first)(ctx, "same-id"); !reflect.DeepEqual(got, []string{"override"}) {
-		Fail(fmt.Sprintf("override ignored: %v", got))
-	}
 })
 var _ = It("caches unknown evidence from the fallback BMI Get", func() {
 	r, fc, co := bmiStageHarness(workerPhaseWaitingForAgent, "missing")
 	fc.getErr = status.Error(codes.Internal, "unknown ownership")
-	o := indexWorkerBMIs(nil)
+	o := indexWorkerBMIs(r, nil)
 	o.agents = &unstructured.UnstructuredList{}
 	if _, err := r.observeExistingWorkers(context.Background(), co, "tenant", o); err == nil {
 		Fail("unknown ownership permitted convergence")
 	}
-	r.macResolver = nil
-	resolve := r.workerMACResolver(o)
 	for range 3 {
-		if got := resolve(context.Background(), "missing"); len(got) != 0 {
+		if got := r.observeWorkerMACs(context.Background(), co.Status.Workers, o)["slot"]; len(got) != 0 {
 			Fail("unknown evidence produced MACs")
 		}
 	}
@@ -987,6 +1001,93 @@ var _ = Describe("Worker discovery ignition prerequisites", func() {
 		Expect(fc.names).To(BeEmpty())
 		Expect(ignition.calls).To(BeZero())
 	})
+
+	It("clears the stale pending condition once the discovery ignition URL is published", func() {
+		ctx := context.Background()
+		r, fc, co := workerCreationHarness()
+		co.Spec.SupportsAutomaticCaaSEndpoints = true
+		Expect(r.Update(ctx, co)).To(Succeed())
+		r.NetworkingProvisioningEnabled = true
+		co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionFalse,
+			reasonIgnitionPendingMessage, reasonIgnitionPending)
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		infra := workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test")
+		createWorkerInfraEnv(r, infra)
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
+		Expect(cond.Reason).To(Equal(reasonIgnitionPending))
+		Expect(cond.Message).To(Equal(reasonIgnitionPublishedMessage))
+		Expect(fc.names).To(BeEmpty(), "management publication gate should still block BMI creation")
+
+		// If the URL disappears again, the current pending evidence is restored.
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(infra), infra)).To(Succeed())
+		unstructured.RemoveNestedField(infra.Object, "status", "bootArtifacts", "discoveryIgnitionURL")
+		Expect(r.Update(ctx, infra)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+		cond = apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(reasonIgnitionPending))
+		Expect(cond.Message).To(Equal(reasonIgnitionPendingMessage))
+	})
+
+	DescribeTable("preserves other InfraEnv conditions when the discovery ignition URL is published",
+		func(status metav1.ConditionStatus, reason, message string) {
+			ctx := context.Background()
+			r, fc, co := workerCreationHarness()
+			co.Spec.SupportsAutomaticCaaSEndpoints = true
+			Expect(r.Update(ctx, co)).To(Succeed())
+			r.NetworkingProvisioningEnabled = true
+			co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, status, message, reason)
+			Expect(r.Status().Update(ctx, co)).To(Succeed())
+			createWorkerInfraEnv(r, workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test"))
+
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+			cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(status))
+			Expect(cond.Reason).To(Equal(reason))
+			Expect(cond.Message).To(Equal(message))
+			Expect(fc.names).To(BeEmpty())
+		},
+		Entry("validated Ready", metav1.ConditionTrue, reasonInfraEnvReady, "discovery ignition fetched"),
+		Entry("invalid ignition", metav1.ConditionFalse, reasonIgnitionInvalid, "discovery ignition is not valid JSON"),
+		Entry("unrelated pending evidence", metav1.ConditionFalse, reasonIgnitionPending, "other pending evidence"),
+	)
+
+	DescribeTable("does not overwrite newer InfraEnvReady evidence from a stale observation",
+		func(status metav1.ConditionStatus, reason, message string) {
+			ctx := context.Background()
+			r, _, co := workerCreationHarness()
+			co.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, status, message, reason)
+			Expect(r.Status().Update(ctx, co)).To(Succeed())
+			infra := workerInfraEnvFixture(r, co, "infra-uid", "http://ignition.test")
+			createWorkerInfraEnv(r, infra)
+
+			stale := co.DeepCopy()
+			stale.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionFalse,
+				reasonIgnitionPendingMessage, reasonIgnitionPending)
+			Expect(r.deriveInfraEnvCondition(ctx, stale, infra)).To(Succeed())
+
+			Expect(r.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+			cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(status))
+			Expect(cond.Reason).To(Equal(reason))
+			Expect(cond.Message).To(Equal(message))
+		},
+		Entry("validated Ready", metav1.ConditionTrue, reasonInfraEnvReady, "discovery ignition fetched"),
+		Entry("invalid ignition", metav1.ConditionFalse, reasonIgnitionInvalid, "discovery ignition is not valid JSON"),
+	)
 
 	DescribeTable("returns fetch errors without creating a BMI", func(fetchErr error) {
 		ctx := context.Background()

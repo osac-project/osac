@@ -1,0 +1,219 @@
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+option (cleanapi.file).private = true;
+
+// Local reference to a WorkloadCluster. If both fields are supplied, they must identify the same authorized record.
+message WorkloadClusterLocalReference {
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_local_reference_identity"
+    message: "specify an ID or name"
+    expression: "this.id != '' || this.name != ''"
+  };
+
+  string id = 1;
+  string name = 2;
+}
+
+// Configuration for a WorkloadCluster registered as a MaaS Hub.
+message MaasHubConfig {
+  reserved 1;
+  reserved "namespace";
+}
+
+// Configuration for a WorkloadCluster registered as a MaaS spoke.
+message MaasSpokeConfig {
+  // WorkloadCluster with the MaaS Hub type that manages this spoke.
+  optional WorkloadClusterLocalReference maas_hub = 1;
+
+  // Set by the MaaS Hub observer when it discovers this spoke from ACM.
+  bool auto_discovered = 4 [(google.api.field_behavior) = IMMUTABLE];
+
+  reserved 2, 3, 5, 6, 7;
+  reserved "role", "managed_cluster_name", "managed_cluster_labels", "managed_cluster_annotations", "hub_accepts_client";
+
+  // Desired properties of the existing ACM ManagedCluster. When name is omitted, the WorkloadCluster name is used.
+  MaasManagedClusterConfig managed_cluster = 8;
+}
+
+// Desired properties to apply to an existing ACM ManagedCluster.
+message MaasManagedClusterConfig {
+  option (buf.validate.message).cel = {
+    id: "maas_managed_cluster_role_label"
+    message: "ai-grid/role must be ingress, inference, or combined"
+    expression: "!(\"ai-grid/role\" in this.labels) || this.labels[\"ai-grid/role\"] in [\"ingress\", \"inference\", \"combined\"]"
+  };
+
+  // ACM ManagedCluster name on the selected MaaS Hub. For a self-managed hub with a different registration name, set
+  // this to the ACM name of its local entry, such as local-cluster.
+  optional string name = 1 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 253
+      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    }
+  ];
+
+  // Desired labels to reconcile onto the ManagedCluster. The MaaS Hub observer seeds these when it auto-discovers a
+  // spoke; afterward, the OSAC database is authoritative.
+  map<string, string> labels = 2;
+
+  // Desired annotations to reconcile onto the ManagedCluster.
+  map<string, string> annotations = 3;
+
+  // When set, desired value for spec.hubAcceptsClient. Unset leaves the ManagedCluster's current setting unchanged.
+  optional bool hub_accepts_client = 4;
+}
+
+// ManagedCluster API data observed by the MaaS Hub controller.
+message MaasSpokeStatus {
+  // The observed ManagedCluster represented by this spoke registration.
+  MaasManagedClusterStatus managed_cluster = 20;
+
+  reserved 1 to 19;
+  reserved "managed_cluster_labels", "managed_cluster_annotations", "hub_accepts_client", "available_condition", "available",
+    "joined", "kubernetes_version", "capacity", "allocatable", "conditions", "cluster_claims", "state", "state_message",
+    "location", "gpus", "ai_grid_member", "managed_cluster_resource_version", "creation_timestamp", "deletion_timestamp";
+}
+
+// Lifecycle state of a ManagedCluster, matching AI Grid's ManagedClusterState.
+enum ManagedClusterState {
+  // The hub has reported no condition yet.
+  MANAGED_CLUSTER_STATE_UNSPECIFIED = 0;
+  // Joined and available.
+  MANAGED_CLUSTER_STATE_READY = 1;
+  // Joined, but the agent reports the cluster unavailable.
+  MANAGED_CLUSTER_STATE_OFFLINE = 2;
+  // Joined, but the hub has no current availability report.
+  MANAGED_CLUSTER_STATE_UNKNOWN = 3;
+  // Accepted, but import has not started or is not reported.
+  MANAGED_CLUSTER_STATE_PENDING_IMPORT = 4;
+  // Accepted; the import controller is applying the klusterlet.
+  MANAGED_CLUSTER_STATE_IMPORTING = 5;
+  // Accepted, but import failed.
+  MANAGED_CLUSTER_STATE_IMPORT_FAILED = 6;
+  // The hub has not accepted the cluster.
+  MANAGED_CLUSTER_STATE_NOT_ACCEPTED = 7;
+  // The ManagedCluster is being deleted.
+  MANAGED_CLUSTER_STATE_DETACHING = 8;
+}
+
+// Current API data and identity observed for an ACM ManagedCluster.
+message MaasManagedClusterStatus {
+  // The first trusted id.k8s.io cluster claim captured for this registration.
+  string identity = 1;
+  // status.version.kubernetes.
+  string kubernetes_version = 8;
+  // UI-relevant status.capacity quantities: cpu, memory, and nvidia.com/gpu.
+  map<string, string> capacity = 9;
+  // UI-relevant status.allocatable quantities: cpu and memory.
+  map<string, string> allocatable = 10;
+  // Lifecycle state derived from the ACM conditions and deletion timestamp.
+  ManagedClusterState state = 13;
+  // Message from the condition that determines state.
+  string state_message = 14;
+  // UI location derived from ai-grid annotations and the region claim.
+  MaasManagedClusterLocation location = 15;
+  // GPU inventory used by the cluster list, details, map and model placement UI. Unset when Search
+  // is not configured or has no answer.
+  MaasGPUInventory gpus = 16;
+  // ManagedCluster creation time shown by the cluster details UI.
+  google.protobuf.Timestamp creation_timestamp = 19;
+  // Selected cluster claims used by the UI, normalized from status.clusterClaims.
+  string platform = 21;
+  string product = 22;
+  string console_url = 23;
+  // OpenShift version from the openshiftVersion label.
+  string openshift_version = 25;
+  // True when the observed ai-grid/enabled label is exactly "true".
+  bool ai_grid_member = 26;
+  // UI-facing values from the observed AI Grid labels.
+  string role = 27;
+  string site = 28;
+  string location_label = 29;
+  // Compliance with the AI Grid ready Policy: Compliant, NonCompliant or Pending.
+  string provisioning = 30;
+  // Selected claims used by the Monitoring dashboard.
+  string openshift_version_claim = 32;
+  string monitoring_api_server_url = 33;
+
+  reserved 2 to 7, 11, 12, 17, 18, 20, 24, 31;
+  reserved "labels", "annotations", "hub_accepts_client", "available_condition", "available", "joined", "conditions",
+    "cluster_claims", "resource_version", "deletion_timestamp", "api_server_url", "openshift_ai_dashboard_url";
+}
+
+// Cluster location reported by the MaaS WorkloadCluster observer.
+message MaasManagedClusterLocation {
+  string site_name = 1;
+  optional double latitude = 2;
+  optional double longitude = 3;
+  string source = 4;
+  string problem = 5;
+  string region = 6;
+}
+
+// GPU inventory found through ACM Search.
+message MaasGPUInventory {
+  int32 total = 1;
+  int32 node_count = 2;
+  repeated MaasGPUConfiguration configurations = 3;
+  repeated MaasGPUNode nodes = 4;
+  // Time of the last successful inventory search.
+  google.protobuf.Timestamp observed_at = 5;
+}
+
+// GPU node configuration shared by a set of nodes.
+message MaasGPUConfiguration {
+  reserved 1;
+  reserved "vendor";
+
+  string product = 2;
+  int64 memory_mib = 3;
+  int32 gpus_per_node = 4;
+  int32 node_count = 5;
+  MaasGPUSharing sharing = 6;
+}
+
+// GPU sharing or slicing configuration.
+message MaasGPUSharing {
+  string strategy = 1;
+  int32 replicas = 2;
+  reserved 3;
+  reserved "mig_capable";
+  string mig_strategy = 4;
+}
+
+// GPU-bearing node reported by ACM Search.
+message MaasGPUNode {
+  string name = 1;
+  string vendor = 2;
+  string product = 3;
+  int32 count = 4;
+  int64 memory_mib = 5;
+  string family = 6;
+  string compute_capability = 7;
+  string driver_version = 8;
+  string cuda_runtime_version = 9;
+  MaasGPUSharing sharing = 10;
+  string instance_type = 11;
+  bool ready = 12;
+}

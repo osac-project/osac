@@ -252,7 +252,7 @@ export const VirtualNetworkDetailPage = () => {
                                   />
                                 </Td>
                                 <Td dataLabel={t('Status')}>
-                                  <SecurityGroupStatusLabel state={sg.status?.state} />
+                                  <SecurityGroupStatusLabel securityGroup={sg} />
                                 </Td>
                                 <Td dataLabel={t('Inbound Rules')}>{ingressCount}</Td>
                                 <Td dataLabel={t('Outbound Rules')}>{egressCount}</Td>

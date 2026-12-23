@@ -22,6 +22,7 @@ import "google/protobuf/timestamp.proto";
 import "osac/private/v1/hub_type.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/secret_type.proto";
+import "osac/private/v1/workload_cluster_maas_type.proto";
 
 option (cleanapi.file).private = true;
 
@@ -40,14 +41,14 @@ message WorkloadCluster {
 // Desired registration details for a WorkloadCluster.
 message WorkloadClusterSpec {
   option (buf.validate.message).cel = {
-    id: "workload_cluster_maas_hub_config"
-    message: "maas_hub_config is required exactly when the MaaS Hub type is declared"
-    expression: "has(this.maas_hub_config) == (1 in this.cluster_types)"
-  };
-  option (buf.validate.message).cel = {
     id: "workload_cluster_maas_spoke_config"
     message: "maas_spoke_config is required exactly when the MaaS spoke type is declared"
     expression: "has(this.maas_spoke_config) == (2 in this.cluster_types)"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_maas_hub_config"
+    message: "maas_hub_config is required exactly when the MaaS Hub type is declared"
+    expression: "has(this.maas_hub_config) == (1 in this.cluster_types)"
   };
   option (buf.validate.message).cel = {
     id: "workload_cluster_maas_hub_secret"
@@ -70,17 +71,16 @@ message WorkloadClusterSpec {
     expression: "!(2 in this.cluster_types) || (has(this.maas_spoke_config) && has(this.maas_spoke_config.maas_hub))"
   };
 
-  // OSAC Hub that provides the registration context. The selected MaaS Hub provides ACM access for a spoke.
+  // OSAC Hub that provides the registration context.
   HubLocalReference source_hub = 1 [
     (buf.validate.field).required = true,
     (google.api.field_behavior) = IMMUTABLE
   ];
 
-  // Reference to a kubeconfig Secret in the provider system scope. Required for the MaaS Hub type.
-  // Spoke observation uses the selected MaaS Hub's Secret.
+  // Immutable credentials for MaaS Hub reconciliation; rejected for other types.
   SecretLocalReference secret = 2 [(google.api.field_behavior) = IMMUTABLE];
 
-  // Declared types. A WorkloadCluster may have one MaaS role and may also declare other workload types.
+  // Declared types. A WorkloadCluster may declare multiple compatible types.
   repeated ClusterType cluster_types = 3 [
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).repeated = {
@@ -107,75 +107,6 @@ message WorkloadClusterSpec {
   optional MaasHubConfig maas_hub_config = 5;
 }
 
-// Configuration for a WorkloadCluster registered as a MaaS spoke.
-message MaasSpokeConfig {
-  // WorkloadCluster with the MaaS Hub type that manages this spoke.
-  optional WorkloadClusterLocalReference maas_hub = 1;
-
-  // Declared AI Grid role of the spoke.
-  AIGridRole role = 2 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: [0]
-  }];
-
-  // ACM ManagedCluster name on the selected MaaS Hub. When omitted, use metadata.name. The effective name is unique
-  // within that hub among linked registrations. For a self-managed hub with a different registration name, set this to
-  // the ACM name of its local entry, such as local-cluster.
-  optional string managed_cluster_name = 3 [
-    (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).string = {
-      min_len: 1
-      max_len: 253
-      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
-    }
-  ];
-
-  // Set by the MaaS Hub observer when it discovers this spoke from ACM.
-  bool auto_discovered = 4 [(google.api.field_behavior) = IMMUTABLE];
-
-  // Desired labels to reconcile onto the existing ACM ManagedCluster. The
-  // MaaS Hub observer seeds these when it auto-discovers a spoke; afterward,
-  // the OSAC database is authoritative.
-  map<string, string> managed_cluster_labels = 5;
-}
-
-// Configuration for a WorkloadCluster registered as a MaaS Hub.
-message MaasHubConfig {
-  // Namespace used by the provider's MaaS installation on this hub.
-  string namespace = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 63
-    pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
-  }];
-}
-
-// Local reference to a WorkloadCluster. If both fields are supplied, they must identify the same authorized record.
-message WorkloadClusterLocalReference {
-  option (buf.validate.message).cel = {
-    id: "workload_cluster_local_reference_identity"
-    message: "specify an ID or name"
-    expression: "this.id != '' || this.name != ''"
-  };
-
-  string id = 1;
-  string name = 2;
-}
-
-// Role of an AI Grid spoke.
-enum AIGridRole {
-  // No role was specified.
-  AI_GRID_ROLE_UNSPECIFIED = 0;
-
-  // The spoke provides inference.
-  AI_GRID_ROLE_INFERENCE = 1;
-
-  // The spoke provides ingress.
-  AI_GRID_ROLE_INGRESS = 2;
-
-  // The spoke provides both inference and ingress.
-  AI_GRID_ROLE_COMBINED = 3;
-}
-
 // WorkloadCluster types.
 enum ClusterType {
   // No cluster type was specified.
@@ -196,14 +127,14 @@ enum ClusterType {
 
 // Controller-owned registration and installation status.
 message WorkloadClusterStatus {
-  // Create initializes Available, Unreachable, and CapabilityMissing to Unknown. MaaS spokes also initialize
-  // LabelsReconciled to Unknown until their first observation.
+  // Controller-owned conditions for the declared WorkloadCluster types.
   repeated WorkloadClusterCondition conditions = 1;
 
-  // First observed id.k8s.io cluster claim for an imported MaaS spoke. The observer keeps this identity stable across
-  // replacement ManagedClusters that reuse the same name.
-  string managed_cluster_identity = 2;
+  reserved 2;
+  reserved "managed_cluster_identity";
 
+  // Latest observed ManagedCluster API data for a MaaS spoke.
+  MaasSpokeStatus maas_spoke_status = 3;
 }
 
 // Describes one aspect of WorkloadCluster status.
@@ -214,23 +145,10 @@ message WorkloadClusterCondition {
     expression: "this.type != 'CapabilityMissing' || this.status != 'True' || this.reason != ''"
   };
 
-  // Available reports verified registration. Unreachable reports a failed access check required by any declared
-  // type. CapabilityMissing reports a confirmed gap in the cluster's installation independently of registration
-  // availability and reachability. LabelsReconciled reports whether the desired MaaS spoke labels were applied.
-  string type = 1 [(buf.validate.field).string = {
-    in: [
-      "Available",
-      "Unreachable",
-      "CapabilityMissing",
-      "LabelsReconciled"
-    ]
-  }];
+  // Identifies the aspect of WorkloadCluster state reported by a controller.
+  string type = 1 [(buf.validate.field).string.min_len = 1];
 
-  // Unreachable is True when a required access check fails, False when all required checks pass, or Unknown
-  // while a required check is pending and no failure has occurred. CapabilityMissing is True when a required
-  // capability is missing, False when all applicable capabilities are confirmed present, or Unknown when the
-  // assessment is pending or inconclusive. LabelsReconciled is True when the desired labels were applied, False
-  // when label reconciliation failed, or Unknown when their current state cannot be checked.
+  // True, False, or Unknown according to the condition type's documented meaning.
   string status = 2 [(buf.validate.field).string = {
     in: [
       "True",
@@ -239,9 +157,7 @@ message WorkloadClusterCondition {
     ]
   }];
 
-  // Stable machine-readable reason. An access failure uses Unreachable as the reason on Available=False.
-  // For CapabilityMissing=True, the reason identifies the missing capability. LabelsReconciled reasons identify
-  // why desired labels were not applied.
+  // Stable machine-readable reason specific to the condition type.
   string reason = 3;
 
   // Optional human-readable details.

@@ -57,9 +57,9 @@ result with `git merge-tree` (objects only: nothing is checked out or run). A co
 takes the pull request out of the queue (`queue-conflict: remove`, set in `e2e-comment.yml`; `report` would only write it in
 the job summary): its auto-merge is turned off, a new comment names the pull requests it conflicts with and the files, and
 the `Merge queue` row of the status block says the same. Rebase on `main`, resolve the conflict and push; auto-merge turns
-on again once the new commit is approved. The usual file is `fulfillment-service/internal/database/migrations.sha256`: it
-conflicts on purpose when two pull requests add a migration, and the later one renumbers its migration and runs
-`uv run dev.py update hashes` (see the README of that directory). A conflict with the base branch alone is GitHub's to
+on again once the new commit is approved. Fulfillment migrations use [unique UTC timestamps](../fulfillment-service/internal/database/README.md#adding-a-migration),
+so independent PRs do not need to edit a shared manifest.
+A conflict with the base branch alone is GitHub's to
 report, and an entry ahead that does not merge on its own is not blamed. The check is in the job summary of the
 `E2E comment` run of the `enqueued` event: the decision keeps that run (it deletes every other run of the workflow) so the
 summary can be read.
@@ -161,9 +161,12 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
+| `tests/integration/maas/` | deployed OSAC WorkloadCluster integration across Fulfillment, operator and a Kind ManagedCluster API |
 | `tests/e2e/` and the E2E workflows | the `E2E` suites the change affects (`e2e-policy.yml`) |
 
-The CaaS Kind integration test is separate from full-install `E2E`.
+The CaaS and MaaS Kind integration tests run in `CI`; the MaaS suite uses a
+test ManagedCluster API rather than deployed ACM controllers. They are separate
+from full-install `E2E`.
 
 ## A test suite that repeats on a pull request
 
@@ -315,7 +318,7 @@ comes within about a quarter of an hour). Anything else gets a person.
 - A `manual_only` suite is never selected automatically and has no merge-queue job: it starts only from `/test <suite id>`
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-maas.yml`, `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
+  `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
   `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
@@ -329,7 +332,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the nine suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -344,7 +347,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the nine `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the same nine); renaming any of them needs both lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

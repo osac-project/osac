@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { Protocol, type SecurityGroup, SecurityGroupState, type SecurityRule } from '@osac/types';
+import {
+  ConditionStatus,
+  Protocol,
+  type SecurityGroup,
+  SecurityGroupConditionType,
+  SecurityGroupState,
+  type SecurityRule,
+} from '@osac/types';
 
 import {
   buildRulesValidationSchema,
   emptyRuleFormValues,
   formValuesToRule,
   formValuesToRules,
+  isSecurityGroupApplyingRules,
   protocolOptions,
   protocolToString,
   ruleToFormValues,
@@ -240,9 +248,9 @@ describe('securityGroupRuleUtils', () => {
         undefined,
       ],
       [
-        'READY while updating',
-        securityGroup({ status: { state: SecurityGroupState.READY, message: 'Updating rules' } }),
-        'Available when the security group is Ready or Failed.',
+        'READY while applying rules',
+        securityGroup({ status: { state: SecurityGroupState.READY, message: 'Updating' } }),
+        undefined,
       ],
       [
         'PENDING',
@@ -290,6 +298,54 @@ describe('securityGroupRuleUtils', () => {
 
     it('returns undefined when the group is not loaded', () => {
       expect(securityGroupRulesEditingDisabledReason(undefined, tIdentity)).toBeUndefined();
+    });
+  });
+
+  describe('isSecurityGroupApplyingRules', () => {
+    const readyCondition = (
+      overrides: Record<string, unknown> = {},
+    ): { $typeName: string; type: number; status: number; reason?: string } =>
+      ({
+        $typeName: 'osac.public.v1.SecurityGroupCondition',
+        type: SecurityGroupConditionType.READY,
+        status: ConditionStatus.TRUE,
+        ...overrides,
+      }) as never;
+
+    it('is true while the READY condition is absent', () => {
+      const sg = securityGroup({ status: { state: SecurityGroupState.READY, conditions: [] } });
+      expect(isSecurityGroupApplyingRules(sg)).toBe(true);
+    });
+
+    it('is true while the READY condition reason is Updating', () => {
+      const sg = securityGroup({
+        status: {
+          state: SecurityGroupState.READY,
+          message: 'Updating rules in AAP job 9003',
+          conditions: [readyCondition({ reason: 'Updating' })],
+        },
+      });
+      expect(isSecurityGroupApplyingRules(sg)).toBe(true);
+    });
+
+    it.each(['Succeeded', 'ProvisioningDisabled'])('is false when the reason is %s', (reason) => {
+      const sg = securityGroup({
+        status: {
+          state: SecurityGroupState.READY,
+          conditions: [readyCondition({ reason })],
+        },
+      });
+      expect(isSecurityGroupApplyingRules(sg)).toBe(false);
+    });
+
+    it('is false for a group that is not READY', () => {
+      const sg = securityGroup({
+        status: {
+          state: SecurityGroupState.PENDING,
+          conditions: [readyCondition({ reason: 'Updating' })],
+        },
+      });
+      expect(isSecurityGroupApplyingRules(sg)).toBe(false);
     });
   });
 });

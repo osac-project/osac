@@ -48,6 +48,11 @@ eventPublisher:
   topicRetention: "-1s"
 
 audit:
+  producer:
+    enabled: true
+    kafka:
+      # Dedicated audit publisher credentials; never reuse kafka.connection.
+      connection: []
   consumer:
     enabled: false
     database:

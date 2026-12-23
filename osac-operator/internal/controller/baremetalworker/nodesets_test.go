@@ -122,27 +122,35 @@ func authoritativeTestCluster(ctx context.Context, r *Reconciler, co *v1alpha1.C
 
 // capacityObservation lists the provider's current BMIs into the invocation-local
 // observation that production lifecycle/creation stages receive explicitly.
-func capacityObservation(fc FulfillmentClient) *workerObservation {
+func capacityObservation(r *Reconciler) *workerObservation {
 	GinkgoHelper()
-	bmis, err := fc.ListBareMetalInstances(context.Background(), "")
+	bmis, err := r.fulfillment.ListBareMetalInstances(context.Background(), "")
 	Expect(err).NotTo(HaveOccurred())
-	return indexWorkerBMIs(bmis)
+	return indexWorkerBMIs(r, bmis)
 }
 
-// runWorkerCapacityStage runs the production lifecycle stage and then the
-// reservation/create stage with unit-test inputs (no resolved image or
-// ignition). Prerequisite resolution and its deferral are covered by the public
-// Reconcile specs; unit fixtures keep asserting durable checkpoints.
+// runWorkerCapacityStage runs retirement, creation and terminal cleanup with
+// unit-test inputs. Controller tests cover prerequisite reads and Agent binding.
 func runWorkerCapacityStage(r *Reconciler, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	GinkgoHelper()
-	observed := capacityObservation(r.fulfillment)
-	res, err := r.reconcileWorkerLifecycle(context.Background(), co, "tenant")
+	observed := capacityObservation(r)
+	res, err := r.reconcileWorkerLifecycle(context.Background(), co)
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
-	_, res, err = r.reconcileDueWorkerCapacity(context.Background(), co,
+	stop, res, creationErr := r.reconcileDueWorkerCapacity(context.Background(), co,
 		authoritativeTestCluster(context.Background(), r, co), workerCreationInputs{}, observed)
-	return res, err
+	if stop {
+		return res, creationErr
+	}
+	cleanupRes, err := r.finishWorkerConvergence(context.Background(), co)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if creationErr != nil {
+		return ctrl.Result{}, creationErr
+	}
+	return mergeWorkerWaits(res, cleanupRes), nil
 }
 
 func reconcileNodeSetTest(r *Reconciler, co *v1alpha1.ClusterOrder) {

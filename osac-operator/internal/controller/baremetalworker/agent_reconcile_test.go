@@ -44,14 +44,29 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+func agentObservation(r *Reconciler, workers []v1alpha1.WorkerStatus, macs map[string][]string) *workerObservation {
+	bmis := make([]*privatev1.BareMetalInstance, 0, len(workers))
+	for _, w := range workers {
+		var nics []*privatev1.BareMetalNICStatus
+		for _, mac := range macs[w.Name] {
+			nics = append(nics, privatev1.BareMetalNICStatus_builder{Mac: mac}.Build())
+		}
+		bmis = append(bmis, privatev1.BareMetalInstance_builder{
+			Id:     w.Instance.ID,
+			Status: privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{Nics: nics}.Build()}.Build(),
+		}.Build())
+	}
+	return indexWorkerBMIs(r, bmis)
+}
+
 // reconcileAgentStage exercises the production observation projection and Agent
 // action stages against a supplied worker slice and Agent snapshot. Standalone
 // Agent tests arrange an observation instead of requiring a second production
 // entry point.
 func reconcileAgentStage(
-	r *Reconciler, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
+	r *Reconciler, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList, macs map[string][]string,
 ) ([]v1alpha1.WorkerStatus, ctrl.Result, error) {
-	o := indexWorkerBMIs(nil)
+	o := agentObservation(r, workers, macs)
 	o.agents = agents
 	current := workers
 	var result ctrl.Result
@@ -142,10 +157,10 @@ var _ = Describe("Agent convergence", func() {
 			if tt.agent {
 				c = c.WithObjects(agentPhaseFixture("worker", tt.installed))
 			}
-			r := &Reconciler{Client: c.Build(), recorder: events.NewFakeRecorder(10), macResolver: func(context.Context, string) []string { return nil }}
+			r := &Reconciler{Client: c.Build(), recorder: events.NewFakeRecorder(10)}
 			agents, err := r.listAgents(context.Background(), co)
 			Expect(err).NotTo(HaveOccurred())
-			got, result, err := reconcileAgentStage(r, co, workers, agents)
+			got, result, err := reconcileAgentStage(r, co, workers, agents, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got[0].Phase).To(Equal(tt.want), "phase = %s, want %s", got[0].Phase, tt.want)
 			got[0].Phase = before.Phase
@@ -249,8 +264,8 @@ var _ = It("protects non-BMI workers and reservations from Agent matching and ti
 			Expect(got[0]).To(Equal(w), "timeout changed a protected worker")
 			a := agentPhaseFixture("", false)
 			_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
-			associations := matchUnboundAgents(ctx, co, []unstructured.Unstructured{*a}, []v1alpha1.WorkerStatus{w},
-				func(context.Context, string) []string { return []string{"aa"} })
+			associations := matchUnboundAgents(co, []unstructured.Unstructured{*a}, []v1alpha1.WorkerStatus{w},
+				map[string][]string{w.Name: {"aa"}})
 			if association, ok := associations[w.Name]; ok {
 				Fail(fmt.Sprintf("associated a protected worker: %+v", association))
 			}
@@ -265,10 +280,10 @@ var _ = Describe("Agent binding failure handling", func() {
 			_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa:bb:cc:dd:ee:ff"}}, "status", "inventory", "interfaces")
 			c := &failingAgentPatchClient{Client: clientfake.NewClientBuilder().WithObjects(a).Build(), conflict: conflict}
 			recorder := events.NewFakeRecorder(10)
-			r := &Reconciler{Client: c, recorder: recorder, macResolver: func(context.Context, string) []string { return []string{"aa:bb:cc:dd:ee:ff"} }}
+			r := &Reconciler{Client: c, recorder: recorder}
 			co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", CreationTimestamp: metav1.Now()}
 			w := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
-			got, res, err := reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
+			got, res, err := reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}, map[string][]string{w.Name: {"aa:bb:cc:dd:ee:ff"}})
 			Expect(err).To(HaveOccurred(), "binding failure was hidden")
 			Expect(got).To(BeEmpty(), "failed bind returned stale worker state: %+v, %+v", got, res)
 			Expect(res.IsZero()).To(BeTrue(), "failed bind returned stale worker state: %+v, %+v", got, res)
@@ -288,19 +303,13 @@ var _ = It("persists a timeout transition when a later bind fails", func() {
 	c := &failingAgentPatchClient{Client: clientfake.NewClientBuilder().WithObjects(a).Build()}
 	r := &Reconciler{
 		Client: c, recorder: events.NewFakeRecorder(10),
-		macResolver: func(_ context.Context, id string) []string {
-			if id == "worker-b-id" {
-				return []string{"aa:bb:cc:dd:ee:ff"}
-			}
-			return nil
-		},
 	}
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", CreationTimestamp: metav1.Now()}
 	expired := newWorkerStatus("standard", "standard", "worker-a", "worker-a-id", workerPhaseWaitingForAgent)
 	started := metav1.NewTime(time.Now().Add(-agentRegistrationTimeout - time.Minute))
 	expired.AttemptStartedAt = &started
 	binding := newWorkerStatus("standard", "standard", "worker-b", "worker-b-id", workerPhaseWaitingForAgent)
-	observation := indexWorkerBMIs(nil)
+	observation := agentObservation(r, []v1alpha1.WorkerStatus{binding}, map[string][]string{binding.Name: {"aa:bb:cc:dd:ee:ff"}})
 	observation.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}
 
 	got, res, err := r.reconcileObservedAgents(context.Background(), co,
@@ -320,11 +329,11 @@ var _ = It("restarts Agent reconciliation after an optimistic binding conflict",
 	_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
 	base := clientfake.NewClientBuilder().WithObjects(a).Build()
 	patchClient := &failingAgentPatchClient{Client: base, conflict: true}
-	r := &Reconciler{Client: patchClient, apiReader: base, recorder: events.NewFakeRecorder(10), macResolver: func(context.Context, string) []string { return []string{"aa"} }}
+	r := &Reconciler{Client: patchClient, apiReader: base, recorder: events.NewFakeRecorder(10)}
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 	w := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	observed := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}
-	workers, result, err := reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, observed)
+	workers, result, err := reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, observed, map[string][]string{w.Name: {"aa"}})
 	Expect(apierrors.IsConflict(err)).To(BeTrue(), "first invocation: workers=%+v result=%+v err=%v", workers, result, err)
 	Expect(result.IsZero()).To(BeTrue(), "first invocation: workers=%+v result=%+v err=%v", workers, result, err)
 	Expect(workers).To(BeNil(), "first invocation: workers=%+v result=%+v err=%v", workers, result, err)
@@ -336,7 +345,7 @@ var _ = It("restarts Agent reconciliation after an optimistic binding conflict",
 
 	patchClient.conflict = false
 	patchClient.succeed = true
-	workers, result, err = reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*current}})
+	workers, result, err = reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*current}}, map[string][]string{w.Name: {"aa"}})
 	Expect(err).NotTo(HaveOccurred(), "fresh invocation: workers=%+v result=%+v err=%v", workers, result, err)
 	Expect(result.RequeueAfter).To(Equal(workerBoundaryRequeue().RequeueAfter),
 		"fresh invocation: workers=%+v result=%+v err=%v", workers, result, err)
@@ -362,8 +371,8 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 		newWorkerStatus("standard", "standard", "worker-b", "bmi-b", workerPhaseWaitingForAgent),
 	}
 	macs := map[string][]string{
-		"bmi-a": {"02:00:00:00:00:01"},
-		"bmi-b": {"02:00:00:00:00:02"},
+		"worker-a": {"02:00:00:00:00:01"},
+		"worker-b": {"02:00:00:00:00:02"},
 	}
 	agents := make([]client.Object, 0, len(workers))
 	bmis := make([]*privatev1.BareMetalInstance, 0, len(workers))
@@ -375,7 +384,7 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 		a.SetName(w.Name + "-agent")
 		a.SetUID(types.UID(a.GetName() + "-uid"))
 		Expect(unstructured.SetNestedSlice(a.Object, []any{
-			map[string]any{"macAddress": macs[id][0]},
+			map[string]any{"macAddress": macs[w.Name][0]},
 		}, "status", "inventory", "interfaces")).To(Succeed())
 		w.Agent = &v1alpha1.WorkerAgentReference{Name: a.GetName(), UID: string(a.GetUID())}
 		agents = append(agents, a)
@@ -409,7 +418,6 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	}).Build()
 	r := &Reconciler{
 		Client: c, apiReader: c, recorder: events.NewFakeRecorder(10),
-		macResolver: func(_ context.Context, id string) []string { return macs[id] },
 	}
 	getAgent := func(key client.ObjectKey) *unstructured.Unstructured {
 		GinkgoHelper()
@@ -421,7 +429,7 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	firstWorkerBefore := workers[0].DeepCopy()
 	firstAgentBefore := getAgent(firstAgentKey)
 
-	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, r.macResolver, indexWorkerBMIs(bmis))
+	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, macs, indexWorkerBMIs(r, bmis))
 
 	Expect(err).To(MatchError(bindErr))
 	Expect(workers[0]).To(Equal(*firstWorkerBefore))
@@ -434,6 +442,43 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	Expect(approved).To(BeTrue())
 	Expect(secondAgent.GetLabels()).To(HaveKeyWithValue(workerNameLabel, workers[1].Name))
 	Expect(secondAgent.GetLabels()).To(HaveKeyWithValue(agentBareMetalRoleLabel, literalTrue))
+})
+
+var _ = It("keeps an Agent identity error ahead of an earlier read failure", func() {
+	ctx := context.Background()
+	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
+	workers := []v1alpha1.WorkerStatus{
+		newWorkerStatus("standard", "standard", "worker-a", "bmi-a", workerPhaseWaitingForAgent),
+		newWorkerStatus("standard", "standard", "worker-b", "bmi-b", workerPhaseWaitingForAgent),
+	}
+	first := agentPhaseFixture("", false)
+	first.SetName("agent-a")
+	first.SetUID("agent-a-uid")
+	Expect(unstructured.SetNestedSlice(first.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")).To(Succeed())
+	second := agentPhaseFixture("", false)
+	second.SetName("agent-b")
+	second.SetUID("agent-b-uid")
+	Expect(unstructured.SetNestedSlice(second.Object, []any{map[string]any{"macAddress": "bb"}}, "status", "inventory", "interfaces")).To(Succeed())
+	Expect(unstructured.SetNestedMap(second.Object, map[string]any{"name": "another-cluster", "namespace": co.Namespace}, "spec", "clusterDeploymentName")).To(Succeed())
+	readErr := errors.New("Agent read failed")
+	c := clientfake.NewClientBuilder().WithObjects(first, second).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key.Name == first.GetName() {
+				return readErr
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	r := &Reconciler{Client: c, apiReader: c, recorder: events.NewFakeRecorder(10)}
+	observed := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*first, *second}}
+
+	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, map[string][]string{"worker-a": {"aa"}, "worker-b": {"bb"}}, nil)
+
+	Expect(bound).To(BeZero())
+	Expect(err).To(MatchError(ContainSubstring("bound to another cluster deployment")))
+	Expect(isWorkerReadError(err)).To(BeFalse())
+	Expect(workers[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+	Expect(workers[1].Phase).To(Equal(workerPhaseWaitingForAgent))
 })
 
 var _ = It("rejects ambiguous MAC associations in both directions", func() {
@@ -460,19 +505,19 @@ var _ = It("rejects ambiguous MAC associations in both directions", func() {
 			name:    "one Agent matches several workers",
 			agents:  []*unstructured.Unstructured{makeAgent("agent-0", "aa", "")},
 			workers: []v1alpha1.WorkerStatus{worker("w-0", "bmi-0"), worker("w-1", "bmi-1")},
-			macs:    map[string][]string{"bmi-0": {"aa"}, "bmi-1": {"aa"}},
+			macs:    map[string][]string{"w-0": {"aa"}, "w-1": {"aa"}},
 		},
 		{
 			name:    "several Agents match one worker",
 			agents:  []*unstructured.Unstructured{makeAgent("agent-0", "aa", ""), makeAgent("agent-1", "aa", "")},
 			workers: []v1alpha1.WorkerStatus{worker("w-0", "bmi-0")},
-			macs:    map[string][]string{"bmi-0": {"aa"}},
+			macs:    map[string][]string{"w-0": {"aa"}},
 		},
 		{
 			name:    "assigned Agent is never a MAC fallback",
 			agents:  []*unstructured.Unstructured{makeAgent("agent-0", "aa", "other-worker")},
 			workers: []v1alpha1.WorkerStatus{worker("w-0", "bmi-0")},
-			macs:    map[string][]string{"bmi-0": {"aa"}},
+			macs:    map[string][]string{"w-0": {"aa"}},
 		},
 	} {
 		By(tc.name)
@@ -484,7 +529,6 @@ var _ = It("rejects ambiguous MAC associations in both directions", func() {
 			c := clientfake.NewClientBuilder().WithObjects(objects...).Build()
 			r := &Reconciler{
 				Client: c, apiReader: c, recorder: events.NewFakeRecorder(10),
-				macResolver: func(_ context.Context, id string) []string { return tc.macs[id] },
 			}
 			co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac"}
 			observed := &unstructured.UnstructuredList{}
@@ -493,7 +537,7 @@ var _ = It("rejects ambiguous MAC associations in both directions", func() {
 			}
 			workers := append([]v1alpha1.WorkerStatus(nil), tc.workers...)
 
-			bound, err := r.matchAndBindAgents(ctx, co, observed, workers, r.macResolver, nil)
+			bound, err := r.matchAndBindAgents(ctx, co, observed, workers, tc.macs, nil)
 			Expect(err).ToNot(HaveOccurred(), "unexpected error: %v", err)
 			Expect(bound).To(BeZero(), "ambiguous MAC evidence bound %d workers, want none", bound)
 			for _, w := range workers {
@@ -517,21 +561,21 @@ var _ = It("recovers Agent binding after an interrupted status write", func() {
 	_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
 	c := clientfake.NewClientBuilder().WithObjects(a).Build()
 	recorder := events.NewFakeRecorder(10)
-	r := &Reconciler{Client: c, recorder: recorder, macResolver: func(context.Context, string) []string { return []string{"aa"} }}
+	r := &Reconciler{Client: c, recorder: recorder}
 	w := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{w}}}
 	histogram := workerCorrelationDuration.WithLabelValues(tenantOf(co), workerTypeBareMetal, w.InstanceType)
 	before := &dto.Metric{}
 	Expect(histogram.(interface{ Write(*dto.Metric) error }).Write(before)).To(Succeed())
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}
-	bound, res, err := reconcileAgentStage(r, co, co.Status.Workers, agents)
+	bound, res, err := reconcileAgentStage(r, co, co.Status.Workers, agents, map[string][]string{w.Name: {"aa"}})
 	Expect(err).NotTo(HaveOccurred(), "binding: %+v %+v %v", bound, res, err)
 	Expect(bound[0].Phase).To(Equal(workerPhaseBinding), "binding: %+v %+v %v", bound, res, err)
 	Expect(res.RequeueAfter).To(Equal(workerBoundaryRequeue().RequeueAfter), "binding: %+v %+v %v", bound, res, err)
 	// Simulate a crash: discard bound worker status, retaining only the Agent patch.
 	Expect(c.Get(ctx, client.ObjectKeyFromObject(a), a)).To(Succeed())
 	agents.Items = []unstructured.Unstructured{*a}
-	recovered, res, err := reconcileAgentStage(r, co, co.Status.Workers, agents)
+	recovered, res, err := reconcileAgentStage(r, co, co.Status.Workers, agents, map[string][]string{w.Name: {"aa"}})
 	Expect(err).NotTo(HaveOccurred(), "status repair: %+v %+v %v", recovered, res, err)
 	Expect(recovered[0].Phase).To(Equal(workerPhaseBinding), "status repair: %+v %+v %v", recovered, res, err)
 	Expect(res.IsZero()).To(BeTrue(), "status repair: %+v %+v %v", recovered, res, err)
@@ -553,8 +597,8 @@ var _ = It("starts a new worker's timeout independently of the parent order's ag
 		Name: "order", Namespace: "osac", CreationTimestamp: oldOrder,
 		Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{w}},
 	}
-	r := &Reconciler{recorder: events.NewFakeRecorder(10), macResolver: func(context.Context, string) []string { return nil }}
-	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{})
+	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
+	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent), "new worker on old order inherited parent age: %+v result=%+v", got[0], res)
 	Expect(res.RequeueAfter).To(Equal(agentRequeueInterval), "new worker on old order inherited parent age: %+v result=%+v", got[0], res)
@@ -574,8 +618,8 @@ var _ = It("excludes retry backoff from the attempt timeout", func() {
 		Name: "order", Namespace: "osac",
 		Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{w}},
 	}
-	r := &Reconciler{recorder: events.NewFakeRecorder(10), macResolver: func(context.Context, string) []string { return nil }}
-	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{})
+	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
+	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent), "retry attempt inherited backoff failure age: %+v result=%+v", got[0], res)
 	Expect(res.RequeueAfter).To(Equal(agentRequeueInterval), "retry attempt inherited backoff failure age: %+v result=%+v", got[0], res)
@@ -646,20 +690,20 @@ var _ = It("applies inclusive timeout, retry and healthy-reset clock boundaries"
 
 var _ = It("records Agent timeout and readiness observations once", func() {
 	recorder := events.NewFakeRecorder(10)
-	r := &Reconciler{recorder: recorder, macResolver: func(context.Context, string) []string { return nil }}
+	r := &Reconciler{recorder: recorder}
 	fixed := metav1.NewTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	w := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	w.AttemptStartedAt = &fixed
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", CreationTimestamp: fixed, Status: v1alpha1.ClusterOrderStatus{Workers: []v1alpha1.WorkerStatus{w}}}
 	failures := workerProvisioningFailures.WithLabelValues(tenantOf(co), workerTypeBareMetal, w.InstanceType)
 	beforeFailures := testutil.ToFloat64(failures)
-	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{})
+	got, res, err := reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(got[0].Phase).To(Equal(workerPhaseFailed), "incorrect timeout: %+v, %+v", got, res)
 	Expect(got[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout), "incorrect timeout: %+v, %+v", got, res)
 	Expect(res.IsZero()).To(BeTrue(), "incorrect timeout: %+v, %+v", got, res)
 	co.Status.Workers = got
-	got, _, err = reconcileAgentStage(r, co, got, &unstructured.UnstructuredList{})
+	got, _, err = reconcileAgentStage(r, co, got, &unstructured.UnstructuredList{}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(got[0].Phase).To(Equal(workerPhaseFailed), "repeated observation resurrected failed worker")
 	Expect(recorder.Events).To(HaveLen(1), "timeout events = %d, want 1", len(recorder.Events))
@@ -672,7 +716,7 @@ var _ = It("records Agent timeout and readiness observations once", func() {
 	w.AttemptStartedAt = &recent
 	w.LastFailureTime = &fixed
 	co.Status.Workers = []v1alpha1.WorkerStatus{w}
-	got, res, err = reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{})
+	got, res, err = reconcileAgentStage(r, co, co.Status.Workers, &unstructured.UnstructuredList{}, nil)
 	Expect(err).NotTo(HaveOccurred(), "recent retry timed out: %+v, %+v, %v", got, res, err)
 	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent), "recent retry timed out: %+v, %+v, %v", got, res, err)
 	Expect(res.RequeueAfter).To(Equal(agentRequeueInterval), "recent retry timed out: %+v, %+v, %v", got, res, err)
@@ -682,11 +726,11 @@ var _ = It("records Agent timeout and readiness observations once", func() {
 	histogram := workerProvisioningDuration.WithLabelValues(tenantOf(co), workerTypeBareMetal, w.InstanceType)
 	Expect(histogram.(interface{ Write(*dto.Metric) error }).Write(beforeMetric)).To(Succeed())
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agentPhaseFixture(w.Name, true)}}
-	got, _, err = reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, agents)
+	got, _, err = reconcileAgentStage(r, co, []v1alpha1.WorkerStatus{w}, agents, nil)
 	Expect(err).NotTo(HaveOccurred(), "missing readiness: %+v, %v", got, err)
 	Expect(got[0].ReadySince).NotTo(BeNil(), "missing readiness: %+v, %v", got, err)
 	since := got[0].ReadySince.DeepCopy()
-	got, _, err = reconcileAgentStage(r, co, got, agents)
+	got, _, err = reconcileAgentStage(r, co, got, agents, nil)
 	Expect(err).NotTo(HaveOccurred(), "duplicate readiness or timestamp reset: %+v, %v, events=%d", got, err, len(recorder.Events))
 	Expect(got[0].ReadySince.Equal(since)).To(BeTrue(), "duplicate readiness or timestamp reset: %+v, %v, events=%d", got, err, len(recorder.Events))
 	Expect(recorder.Events).To(HaveLen(2), "duplicate readiness or timestamp reset: %+v, %v, events=%d", got, err, len(recorder.Events))
@@ -740,7 +784,7 @@ var _ = It("enforces stored deadlines and keeps proved extensions when a proof r
 	expired := metav1.NewTime(time.Now().Add(-time.Minute))
 	blocked := newWorkerStatus("standard", "standard", "blocked", "unreadable-id", workerPhaseWaitingForAgent)
 	blocked.RegistrationDeadline = &expired
-	observation.gets[blocked.Instance.ID] = bmiGetResult{err: errors.New("fulfillment unavailable")}
+	observation.instances[blocked.Kind].gets[blocked.Instance.ID] = instanceGetResult{err: errors.New("fulfillment unavailable")}
 	worker.Name = "ready-worker"
 	r.recorder = events.NewFakeRecorder(10)
 
@@ -765,7 +809,7 @@ var _ = It("surfaces a proof read failure when no stored deadline expires", func
 	future := metav1.NewTime(time.Now().Add(time.Hour))
 	w := newWorkerStatus("standard", "standard", "waiting", "unreadable-id", workerPhaseWaitingForAgent)
 	w.RegistrationDeadline = &future
-	observation.gets[w.Instance.ID] = bmiGetResult{err: proofFailure}
+	observation.instances[w.Kind].gets[w.Instance.ID] = instanceGetResult{err: proofFailure}
 
 	got, _, err := r.reconcileObservedAgents(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation)
 	Expect(err).To(MatchError(proofFailure), "a still-valid deadline must surface the read failure for retry")
@@ -812,11 +856,10 @@ var _ = It("keeps the reserved host when an observed Agent cannot bind before th
 	_ = unstructured.SetNestedSlice(agent.Object, []any{
 		map[string]any{"macAddress": "aa:bb:cc:dd:ee:ff"},
 	}, "status", "inventory", "interfaces")
-	observation := indexWorkerBMIs(nil)
-	observation.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 	recorder := events.NewFakeRecorder(10)
-	r := &Reconciler{recorder: recorder,
-		macResolver: func(context.Context, string) []string { return []string{"aa:bb:cc:dd:ee:ff"} }}
+	r := &Reconciler{recorder: recorder}
+	observation := agentObservation(r, []v1alpha1.WorkerStatus{w}, map[string][]string{w.Name: {"aa:bb:cc:dd:ee:ff"}})
+	observation.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 
 	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation, fixed)
 	Expect(got[0].Phase).To(Equal(workerPhaseWaitingForAgent), "replaced a host that presented an Agent: %+v", got[0])
@@ -841,10 +884,10 @@ var _ = It("stalls a worker whose prerequisites never became observable", func()
 		Name: "order", Namespace: "osac",
 		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 	}
-	observation := indexWorkerBMIs(nil)
-	observation.agents = &unstructured.UnstructuredList{}
 	recorder := events.NewFakeRecorder(10)
-	r := &Reconciler{recorder: recorder, macResolver: func(context.Context, string) []string { return nil }}
+	r := &Reconciler{recorder: recorder}
+	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
+	observation.agents = &unstructured.UnstructuredList{}
 
 	recent := metav1.NewTime(fixed.Add(-agentPrerequisiteTimeout + time.Minute))
 	early := newWorkerStatus("standard", "standard", "worker", "worker-id", workerPhaseWaitingForAgent)
@@ -891,9 +934,9 @@ var _ = It("replaces the host when no Agent was observed before the bound", func
 		Name: "order", Namespace: "osac",
 		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 	}
-	observation := indexWorkerBMIs(nil)
+	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
+	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
 	observation.agents = &unstructured.UnstructuredList{}
-	r := &Reconciler{recorder: events.NewFakeRecorder(10), macResolver: func(context.Context, string) []string { return nil }}
 	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation, fixed)
 	Expect(got[0].Phase).To(Equal(workerPhaseFailed))
 	Expect(got[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout))

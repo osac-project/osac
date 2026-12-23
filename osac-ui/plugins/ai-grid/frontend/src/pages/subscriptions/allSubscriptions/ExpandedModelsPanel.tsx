@@ -6,6 +6,7 @@
 import { Button, Flex, Label, LabelGroup, Popover, Skeleton, Tooltip } from '@patternfly/react-core';
 import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
+import { Link } from 'react-router-dom';
 import { TableRowTitleDescription } from '../../../components/TableRowTitleDescription';
 import type { ModelView } from '../../models/modelView';
 import type { SubscriptionModelRef } from '../../../gen/ai_grid/v1/subscription_type_pb';
@@ -21,6 +22,7 @@ type Props = {
   /** The models, for each ref's clusters, display name and description. */
   models: ModelView[];
   modelsState: ModelsState;
+  modelViewPath?: (id: string) => string;
 };
 
 /** Where the model is deployed: the clusters its placement chose, by name (status.placement.selected_clusters). */
@@ -59,7 +61,7 @@ const tokenLimits = (ref: SubscriptionModelRef): string => {
 };
 
 /** A subscription's models in its row's expansion: name, where each runs, and its token limits. */
-export const ExpandedModelsPanel: React.FC<Props> = ({ modelRefs, models, modelsState }) => (
+export const ExpandedModelsPanel: React.FC<Props> = ({ modelRefs, models, modelsState, modelViewPath }) => (
   <Table aria-label="Subscription models" variant="compact" data-testid="subscription-models-expanded-panel">
     <Thead>
       <Tr>
@@ -84,7 +86,11 @@ export const ExpandedModelsPanel: React.FC<Props> = ({ modelRefs, models, models
                 <TableRowTitleDescription
                   title={
                     <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsCenter' }}>
-                      <strong>{title}</strong>
+                      {ref.modelId && modelViewPath ? (
+                        <Link to={modelViewPath(ref.modelId)}>{title}</Link>
+                      ) : (
+                        <strong>{title}</strong>
+                      )}
                       {description && (
                         <Popover headerContent={title} bodyContent={description}>
                           <Button

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -44,11 +45,22 @@ def _watch_lines(path: Path) -> list[str]:
     return [line for line in lines if line]
 
 
+def _default_as_system_admin() -> bool:
+    """Whether kubectl should impersonate ``system:admin``.
+
+    E2E labs hand the suite a cluster-admin kubeconfig and impersonate the
+    cluster admin explicitly. A conformance run instead receives a
+    least-privilege service-account kubeconfig that cannot impersonate, so the
+    kubeconfig's own identity must be used.
+    """
+    return os.environ.get("OSAC_CONFORMANCE_TARGET") != "1"
+
+
 class K8sClient:
-    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool = True) -> None:
+    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool | None = None) -> None:
         self.namespace: str = namespace
         self.kubeconfig: str | None = kubeconfig
-        self.as_system_admin: bool = as_system_admin
+        self.as_system_admin: bool = _default_as_system_admin() if as_system_admin is None else as_system_admin
 
     def _base(self) -> list[str]:
         args: list[str] = ["kubectl"]

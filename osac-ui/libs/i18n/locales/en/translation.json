@@ -99,6 +99,7 @@
   "Apply {{percent}}% to all dimensions?": "Apply {{percent}}% to all dimensions?",
   "Apply to all": "Apply to all",
   "Apply to all dimensions warning threshold percent": "Apply to all dimensions warning threshold percent",
+  "Applying rules": "Applying rules",
   "Approve": "Approve",
   "Approved": "Approved",
   "Approving sets the requested tenant override. Denying changes no limit. Existing usage is never evicted.": "Approving sets the requested tenant override. Denying changes no limit. Existing usage is never evicted.",

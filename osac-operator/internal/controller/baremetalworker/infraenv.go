@@ -40,6 +40,7 @@ const (
 	reasonIgnitionPending            = "IgnitionPending"
 	reasonIgnitionInvalid            = "IgnitionInvalid"
 	reasonIgnitionPendingMessage     = "waiting for discovery ignition URL"
+	reasonIgnitionPublishedMessage   = "discovery ignition URL is published; awaiting validated fetch"
 	infraEnvUIDAnnotation            = "osac.openshift.io/infraenv-uid"
 	eventReasonStaleIgnition         = "StaleIgnition"
 	reasonInfraEnvRecreated          = "InfraEnvRecreated"
@@ -49,6 +50,7 @@ const (
 
 var errPullSecretMissing = errors.New("neither spec.pullSecret nor templateParameters.pull_secret is available")
 var errSSHKeyDataMissing = errors.New("no public_key data")
+var errInfraEnvUIDWriteRejected = errors.New("InfraEnv UID write rejected")
 
 // infraEnvEvidence is the invocation-local result of the single InfraEnv
 // observation. object is nil only when absence was authoritative (an uncached
@@ -77,11 +79,12 @@ func (r *Reconciler) observeInfraEnvEvidence(
 	if infraEnv == nil {
 		return r.createMissingInfraEnv(ctx, co, cluster)
 	}
-	// Current artifact evidence replaces a stale Ready claim. A published URL is
-	// not itself a claim: only the create stage's validated fetch reports Ready. A
+	// Current artifact evidence replaces a stale Ready claim and clears the
+	// pending condition once the URL appears. A published URL is not itself a
+	// claim: only the create stage's validated fetch reports Ready. A
 	// condition-only write is not a boundary: the object is refreshed
 	// authoritatively and the invocation continues.
-	if err := r.deriveInfraEnvPending(ctx, co, infraEnv); err != nil {
+	if err := r.deriveInfraEnvCondition(ctx, co, infraEnv); err != nil {
 		return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
 	}
 	uid := string(infraEnv.GetUID())
@@ -90,13 +93,16 @@ func (r *Reconciler) observeInfraEnvEvidence(
 	}
 	changed, _, err := r.detectStaleIgnitionWorkers(ctx, co, uid)
 	if err != nil {
-		return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, err
 	}
 	if changed {
 		return infraEnvEvidence{object: infraEnv}, workerBoundaryRequeue(), true, nil
 	}
 	if err := r.trackInfraEnvUID(ctx, co, uid); err != nil {
-		return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		if errors.Is(err, errInfraEnvUIDWriteRejected) {
+			return infraEnvEvidence{object: infraEnv, err: err}, ctrl.Result{}, false, nil
+		}
+		return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, err
 	}
 	return infraEnvEvidence{object: infraEnv}, ctrl.Result{}, false, nil
 }
@@ -152,14 +158,18 @@ func validateInfraEnvOwner(co *v1alpha1.ClusterOrder, infraEnv *unstructured.Uns
 	return nil
 }
 
-// deriveInfraEnvPending replaces a stale InfraEnvReady claim with current pending
-// evidence when the observed InfraEnv publishes no discovery ignition URL. A
-// present URL is not a claim: only the create stage's validated fetch reports
-// Ready, so a stable order never fetches discovery ignition for status alone. The
-// condition write is a one-shot worker-owned patch, not a boundary: the object is
-// refreshed authoritatively so later optimistic patches do not build on a stale
-// snapshot, and repeating the same evidence writes nothing.
-func (r *Reconciler) deriveInfraEnvPending(
+// deriveInfraEnvCondition reconciles InfraEnvReady against the observed
+// InfraEnv's discovery ignition URL. When the URL is absent it replaces a stale
+// Ready claim with current pending evidence. When the URL appears it clears the
+// exact pending condition this function writes, moving it to Unknown so worker
+// feedback stops reporting a stale blocker while the validated fetch is still
+// outstanding. A present URL is not a Ready claim: only the create stage's
+// validated fetch reports Ready, so a stable order never fetches discovery
+// ignition for status alone. The condition write is a one-shot worker-owned
+// patch, not a boundary: the object is refreshed authoritatively so later
+// optimistic patches do not build on a stale snapshot, and repeating the same
+// evidence writes nothing.
+func (r *Reconciler) deriveInfraEnvCondition(
 	ctx context.Context, co *v1alpha1.ClusterOrder, infraEnv *unstructured.Unstructured,
 ) error {
 	key := client.ObjectKeyFromObject(infraEnv)
@@ -167,10 +177,17 @@ func (r *Reconciler) deriveInfraEnvPending(
 	if err != nil {
 		return fmt.Errorf("reading infraenv %s ignition URL: %w", key, err)
 	}
-	if ignitionURL != "" {
-		return nil
-	}
 	cond := apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+	if ignitionURL != "" {
+		if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != reasonIgnitionPending ||
+			cond.Message != reasonIgnitionPendingMessage {
+			return nil
+		}
+		if err := r.clearStaleInfraEnvPending(ctx, co); err != nil {
+			return err
+		}
+		return r.readAuthoritativeOrder(ctx, co)
+	}
 	if cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == reasonIgnitionPending &&
 		cond.Message == reasonIgnitionPendingMessage {
 		return nil
@@ -180,6 +197,23 @@ func (r *Reconciler) deriveInfraEnvPending(
 		return err
 	}
 	return r.readAuthoritativeOrder(ctx, co)
+}
+
+// clearStaleInfraEnvPending moves the exact pending condition this file writes
+// to Unknown once the discovery ignition URL is published. The observation that
+// produced the pending evidence may be stale, so the authoritative order is
+// re-checked inside the status mutation: a newer validated result wins and the
+// write becomes a no-op.
+func (r *Reconciler) clearStaleInfraEnvPending(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	return r.patchStatus(ctx, co, func(latest *v1alpha1.ClusterOrder) {
+		cond := apimeta.FindStatusCondition(latest.Status.Conditions, v1alpha1.ConditionInfraEnvReady)
+		if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != reasonIgnitionPending ||
+			cond.Message != reasonIgnitionPendingMessage {
+			return
+		}
+		latest.SetStatusCondition(v1alpha1.ConditionInfraEnvReady, metav1.ConditionUnknown,
+			reasonIgnitionPublishedMessage, reasonIgnitionPending)
+	})
 }
 
 // createMissingInfraEnv reacts to authoritative absence. A recorded Ready claim is
@@ -422,6 +456,9 @@ func (r *Reconciler) trackInfraEnvUID(
 	}
 	next.Annotations[infraEnvUIDAnnotation] = uid
 	if err := r.Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
+			return fmt.Errorf("%w: %w", errInfraEnvUIDWriteRejected, err)
+		}
 		return fmt.Errorf("recording InfraEnv UID: %w", err)
 	}
 	return nil

@@ -206,7 +206,6 @@ vmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/bmaas/**'
   # Netris network tests run only in their separate manual Netris suites.
@@ -225,7 +224,6 @@ caas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
@@ -242,7 +240,6 @@ bmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
-  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'
@@ -388,7 +385,7 @@ unit-tests-osac-metering-schema:
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers.
 unit-tests-e2e-policy:
-  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/e2e/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
+  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/workflows/integration-tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/integration/maas/**,tests/workflow_policy/**,.github/scripts/quarantine_gate.py,tests/e2e/conftest.py,tests/e2e/core/quarantine.py,osac-installer/Makefile,tests/integration/caas/Makefile}'
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
@@ -439,6 +436,11 @@ integration-tests-machine-client-realm-auth:
   - '!**/LICENSE'
 integration-tests-osac-operator:
   - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+integration-tests-maas:
+  - '{fulfillment-service/internal/controllers/workloadcluster/**,fulfillment-service/internal/servers/private_workload_clusters_*,fulfillment-service/internal/database/migrations/*workload*cluster*,fulfillment-service/internal/database/migrations.sha256,fulfillment-service/internal/cmd/cli/**/workloadcluster/**,fulfillment-service/internal/rendering/tables/osac.private.v1.WorkloadCluster.yaml,fulfillment-service/Containerfile,fulfillment-service/go.mod,fulfillment-service/go.sum,osac-operator/api/v1alpha1/workloadcluster*,osac-operator/cmd/workloadcluster_cache*,osac-operator/internal/controller/maas_*,osac-operator/internal/controller/*workloadcluster*,osac-operator/charts/operator/templates/workloadcluster-role.yaml,osac-operator/charts/operator-crds/templates/osac.openshift.io_workloadclusters.yaml,osac-operator/config/crd/bases/osac.openshift.io_workloadclusters.yaml,osac-operator/test/integration/workloadcluster_crd_validation_test.go,osac-operator/Containerfile,osac-operator/go.mod,osac-operator/go.sum,osac-installer/**,proto/private/osac/private/v1/workload_cluster*.proto,proto/gen/osac/private/v1/workload_cluster*,go.work,go.work.sum,tests/e2e/core/**,tests/integration/maas/**,tests/workflow_policy/test_maas_integration_wiring.py,pyproject.toml,uv.lock,.github/workflows/tests.yml,.github/ci-tests.yml,.github/filters/ci-filters.yml,.github/actions/setup-go/**,.github/actions/setup-python/**}'
+  - '!**/*.md'
+  - '!**/docs/**'
+  - '!**/LICENSE'
 integration-tests-bare-metal-fulfillment-operator:
   - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:

@@ -31,13 +31,10 @@ describe('TenantNotificationsPage', () => {
     const user = userEvent.setup();
     renderPage('tenant-admin');
 
-    // The Rules tab renders once the SelfSubjectAccessReview query resolves.
-    const rulesTab = await screen.findByRole('tab', { name: 'Rules' });
-
     expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('inbox-table')).toBeInTheDocument();
 
-    await user.click(rulesTab);
+    await user.click(screen.getByRole('tab', { name: 'Rules' }));
 
     expect(screen.getByTestId('subscriptions-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();

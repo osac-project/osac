@@ -7,7 +7,6 @@ import {
   EmptyStateBody,
   EmptyStateFooter,
   Flex,
-  Label,
   Stack,
   StackItem,
   ToolbarContent,
@@ -36,7 +35,8 @@ import {
 import {
   NEWEST_FIRST_ORDER,
   canDismiss,
-  notificationsListFilter,
+  inboxListFilter,
+  isInboxKind,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -44,9 +44,7 @@ import DebounceSearchInput from '@osac/ui-components/components/Primitives/Debou
 import MultiSelectFilter, {
   type FilterOption,
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
-import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
-import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceActionsMenu, {
   type ResourceAction,
@@ -100,13 +98,14 @@ const InboxTable = () => {
     SEVERITY_PARAM,
     isSeverityFilterValue,
   );
-  // Read and unread are mutually exclusive, so the state filter is single-select.
-  const [stateParam, setStateParam] = usePageFilter(STATE_PARAM);
+  const [stateParamFilter, toggleStateFilter, clearStateFilter] = useArrayPageFilter(
+    STATE_PARAM,
+    isStateFilterValue,
+  );
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
-  const stateFilter = isStateFilterValue(stateParam) ? [STATE_FILTER_TO_ENUM[stateParam]] : [];
-  // No kinds restriction: announcement copies are normal inbox rows.
-  const filter = notificationsListFilter({
+  const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
+  const filter = inboxListFilter({
     severity: severityFilter,
     state: stateFilter,
     search: search || undefined,
@@ -132,7 +131,7 @@ const InboxTable = () => {
 
   const rows = data?.items ?? [];
 
-  const isFiltered = Boolean(search || severityParamFilter.length || stateParam);
+  const isFiltered = Boolean(search || severityParamFilter.length || stateParamFilter.length);
 
   const clearAllFilters = () => {
     setSearchParams(
@@ -181,30 +180,6 @@ const InboxTable = () => {
     { value: 'read', label: t('Read') },
   ];
 
-  const renderEmptyState = (isFiltered: boolean) => {
-    if (isFiltered) {
-      return (
-        <EmptyState titleText={t('No notifications match your filters')} headingLevel="h2">
-          <EmptyStateBody>{t('Try a different severity, state, or search term.')}</EmptyStateBody>
-          <EmptyStateFooter>
-            <EmptyStateActions>
-              <Button variant="link" onClick={clearAllFilters}>
-                {t('Clear filters')}
-              </Button>
-            </EmptyStateActions>
-          </EmptyStateFooter>
-        </EmptyState>
-      );
-    }
-    return (
-      <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Notifications about your workloads and platform activity will show up here.')}
-        </EmptyStateBody>
-      </EmptyState>
-    );
-  };
-
   return (
     <Stack hasGutter>
       <StackItem>
@@ -219,12 +194,12 @@ const InboxTable = () => {
                   onToggle={toggleSeverityFilter}
                   onClear={clearSeverityFilter}
                 />
-                <SingleSelectFilter
+                <MultiSelectFilter
                   label={t('State')}
                   options={stateOptions}
-                  selected={isStateFilterValue(stateParam) ? stateParam : undefined}
-                  onSelect={(value) => setStateParam(value)}
-                  onClear={() => setStateParam('')}
+                  selected={stateParamFilter}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
                 />
               </ToolbarGroup>
             </ToolbarToggleGroup>
@@ -235,7 +210,7 @@ const InboxTable = () => {
                 deleteLabel={() => setSearch('')}
               >
                 <DebounceSearchInput
-                  placeholder={t('Search notifications')}
+                  placeholder={t('Search notifications…')}
                   value={search}
                   onChange={(value) => setSearch(value)}
                   aria-label={t('Search notifications')}
@@ -270,7 +245,26 @@ const InboxTable = () => {
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {rows.length === 0 ? (
-            renderEmptyState(isFiltered)
+            isFiltered ? (
+              <EmptyState titleText={t('No notifications match your filters')} headingLevel="h2">
+                <EmptyStateBody>
+                  {t('Try a different severity, state, or search term.')}
+                </EmptyStateBody>
+                <EmptyStateFooter>
+                  <EmptyStateActions>
+                    <Button variant="link" onClick={clearAllFilters}>
+                      {t('Clear filters')}
+                    </Button>
+                  </EmptyStateActions>
+                </EmptyStateFooter>
+              </EmptyState>
+            ) : (
+              <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h2">
+                <EmptyStateBody>
+                  {t('Notifications about your workloads and platform activity will show up here.')}
+                </EmptyStateBody>
+              </EmptyState>
+            )
           ) : (
             <Table aria-label={t('Notifications')} variant="compact" borders>
               <Thead>
@@ -285,18 +279,17 @@ const InboxTable = () => {
               <Tbody>
                 {rows.map((notification) => {
                   const spec = notification.spec;
-                  const isUnread = spec?.state === NotificationState.UNREAD;
-                  const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
-                  const title = spec?.title ?? t('Notification');
+                  const isInbox = isInboxKind(spec?.kind);
+                  const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
                   const source = spec?.source || undefined;
                   const actions: ResourceAction[] = [];
-                  if (spec?.state === NotificationState.UNREAD) {
+                  if (isInbox && spec?.state === NotificationState.UNREAD) {
                     actions.push({
                       label: t('Mark as read'),
                       onClick: () => setNotificationState(notification, NotificationState.READ),
                     });
                   }
-                  if (spec?.state === NotificationState.READ) {
+                  if (isInbox && spec?.state === NotificationState.READ) {
                     actions.push({
                       label: t('Mark as unread'),
                       onClick: () => setNotificationState(notification, NotificationState.UNREAD),
@@ -309,6 +302,7 @@ const InboxTable = () => {
                   if (canDismiss(notification, role)) {
                     actions.push({
                       label: t('Dismiss'),
+                      isDanger: true,
                       onClick: () => setDismissTarget(notification),
                     });
                   }
@@ -329,24 +323,17 @@ const InboxTable = () => {
                           >
                             {isUnread ? (
                               <>
-                                <strong>
-                                  <TruncatedText content={title} maxCharsDisplayed={48} />
-                                </strong>
+                                <strong>{spec?.title}</strong>
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              <TruncatedText content={title} maxCharsDisplayed={48} />
+                              (spec?.title ?? t('Notification'))
                             )}
                           </Button>
-                          {isAnnouncement ? (
-                            <Label color="purple" isCompact>
-                              {t('Announcement')}
-                            </Label>
-                          ) : null}
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Source')}>
-                        <TruncatedText content={source} maxCharsDisplayed={48} />
+                        {source ?? '—'}
                       </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />

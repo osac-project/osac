@@ -14,6 +14,10 @@ import {
   NotificationSubscriptionDeliveries,
   NotificationSubscriptionDeliveryState,
 } from '@osac/types';
+import {
+  ResourceStatusLabel,
+  type StatusKind,
+} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
   NEWEST_FIRST_ORDER,
@@ -21,10 +25,6 @@ import {
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
-import {
-  ResourceStatusLabel,
-  type StatusKind,
-} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 const DELIVERY_LIMIT = 20;
@@ -33,22 +33,10 @@ const DELIVERY_STATE: Record<
   NotificationSubscriptionDeliveryState,
   { status: StatusKind; label: (t: TFunction) => string }
 > = {
-  [NotificationSubscriptionDeliveryState.UNSPECIFIED]: {
-    status: 'unspecified',
-    label: (t) => t('Unspecified'),
-  },
-  [NotificationSubscriptionDeliveryState.PENDING]: {
-    status: 'progressing',
-    label: (t) => t('Pending'),
-  },
-  [NotificationSubscriptionDeliveryState.RETAINED]: {
-    status: 'unspecified',
-    label: (t) => t('Retained'),
-  },
-  [NotificationSubscriptionDeliveryState.DELIVERED]: {
-    status: 'ready',
-    label: (t) => t('Delivered'),
-  },
+  [NotificationSubscriptionDeliveryState.UNSPECIFIED]: { status: 'unspecified', label: (t) => t('Unspecified') },
+  [NotificationSubscriptionDeliveryState.PENDING]: { status: 'progressing', label: (t) => t('Pending') },
+  [NotificationSubscriptionDeliveryState.RETAINED]: { status: 'unspecified', label: (t) => t('Retained') },
+  [NotificationSubscriptionDeliveryState.DELIVERED]: { status: 'ready', label: (t) => t('Delivered') },
   [NotificationSubscriptionDeliveryState.FAILED]: { status: 'failed', label: (t) => t('Failed') },
 };
 
@@ -105,8 +93,9 @@ const NotificationDeliveriesModal = ({
                 <Tbody>
                   {deliveries.map((delivery) => {
                     const state = delivery.status?.state;
-                    const deliveryState =
-                      DELIVERY_STATE[state ?? NotificationSubscriptionDeliveryState.UNSPECIFIED];
+                    const deliveryState = DELIVERY_STATE[
+                      state ?? NotificationSubscriptionDeliveryState.UNSPECIFIED
+                    ];
                     const lastHttpStatus = delivery.status?.lastHttpStatus ?? 0;
                     const lastError = delivery.status?.lastError ?? '';
                     return (

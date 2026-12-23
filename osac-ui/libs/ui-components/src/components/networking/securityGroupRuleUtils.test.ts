@@ -383,7 +383,7 @@ describe('securityGroupRuleUtils', () => {
   });
 
   describe('securityGroupDeleteDisabledReason', () => {
-    it('reports a tenant default as System managed', () => {
+    it('reports a tenant default as not deletable', () => {
       expect(
         securityGroupDeleteDisabledReason(
           securityGroup({
@@ -391,7 +391,7 @@ describe('securityGroupRuleUtils', () => {
           }),
           tIdentity,
         ),
-      ).toBe('System managed');
+      ).toBe('The default security group cannot be deleted.');
     });
 
     it('reports an auto-created group with a deletion explanation', () => {

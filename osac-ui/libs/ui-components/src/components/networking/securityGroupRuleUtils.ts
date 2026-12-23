@@ -182,7 +182,7 @@ export const securityGroupDeleteDisabledReason = (
   }
 
   if (networkingResourceOrigin(securityGroup) === 'default') {
-    return t('System managed');
+    return t('The default security group cannot be deleted.');
   }
 
   if (networkingResourceOrigin(securityGroup) === 'auto') {

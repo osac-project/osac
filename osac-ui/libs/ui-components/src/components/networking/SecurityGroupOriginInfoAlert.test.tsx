@@ -75,7 +75,7 @@ describe('SecurityGroupOriginInfoAlert', () => {
     const link = screen.getByRole('link', { name: 'my-cluster' });
     expect(link).toHaveAttribute('href', '/clusters/cluster-1');
     expect(screen.getByText('Automatically created').closest('.pf-v6-c-alert')).toHaveTextContent(
-      'Created automatically for cluster my-cluster. It is deleted with it. Its rules cannot be edited.',
+      'Created automatically for cluster my-cluster. This security group is deleted together with the cluster, and its rules cannot be edited.',
     );
   });
 

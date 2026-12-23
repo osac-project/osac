@@ -1,5 +1,5 @@
 {
-  ". It is deleted with it. Its rules cannot be edited.": ". It is deleted with it. Its rules cannot be edited.",
+  ". This security group is deleted together with the cluster, and its rules cannot be edited.": ". This security group is deleted together with the cluster, and its rules cannot be edited.",
   "{{available}} available": "{{available}} available",
   "{{available}} of {{capacity}} available": "{{available}} of {{capacity}} available",
   "{{cores}} vCPU": "{{cores}} vCPU",
@@ -1383,7 +1383,6 @@
   "Sysprep": "Sysprep",
   "Sysprep (Unattend.xml)": "Sysprep (Unattend.xml)",
   "System": "System",
-  "System managed": "System managed",
   "Take over": "Take over",
   "Target version": "Target version",
   "TCP": "TCP",
@@ -1439,6 +1438,7 @@
   "The create wizard for this catalog item type is not available yet.": "The create wizard for this catalog item type is not available yet.",
   "The current billing assignment could not be verified. Billing changes are unavailable.": "The current billing assignment could not be verified. Billing changes are unavailable.",
   "The current billing interval closes and a new interval starts now.": "The current billing interval closes and a new interval starts now.",
+  "The default security group cannot be deleted.": "The default security group cannot be deleted.",
   "The external billing ID {{billingId}} was not restored.": "The external billing ID {{billingId}} was not restored.",
   "The external IP attachment could not be provisioned.": "The external IP attachment could not be provisioned.",
   "The instance type can be changed when the virtual machine is running, paused, or stopped.": "The instance type can be changed when the virtual machine is running, paused, or stopped.",

@@ -73,6 +73,8 @@ describe('SecurityGroupsTable', () => {
     ]);
 
     expect(screen.queryByText('Auto')).not.toBeInTheDocument();
-    expect(screen.queryByText('System managed')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('The default security group cannot be deleted.'),
+    ).not.toBeInTheDocument();
   });
 });

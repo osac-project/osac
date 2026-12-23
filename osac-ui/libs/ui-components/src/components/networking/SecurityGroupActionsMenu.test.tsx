@@ -25,7 +25,7 @@ const openMenu = async (user: ReturnType<typeof renderMenu>['user']) => {
 };
 
 describe('SecurityGroupActionsMenu', () => {
-  it('disables Delete for a system-managed group with a System managed tooltip', async () => {
+  it('disables Delete for a system-managed group with a default-group deletion tooltip', async () => {
     const { user } = renderMenu(
       securityGroup({
         metadata: { name: 'sg-web', labels: { 'osac.openshift.io/default': 'true' } },
@@ -38,7 +38,9 @@ describe('SecurityGroupActionsMenu', () => {
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
 
     await user.hover(deleteItem);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
   it('disables Delete for an auto-created group with a deletion explanation', async () => {

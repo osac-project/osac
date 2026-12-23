@@ -233,7 +233,9 @@ describe('SecurityGroupsListPage', () => {
     expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
 
     await user.hover(deleteItem);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
   it('opens the create page when Create is clicked', async () => {

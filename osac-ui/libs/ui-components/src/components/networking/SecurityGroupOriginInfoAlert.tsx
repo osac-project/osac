@@ -47,7 +47,9 @@ const SecurityGroupOriginInfoAlert = ({ origin, labels }: SecurityGroupOriginInf
         {ownerId && isClusterOwner ? (
           <>
             {t('Created automatically for cluster')} <AutoOwnerLink ownerId={ownerId} />
-            {t('. It is deleted with it. Its rules cannot be edited.')}
+            {t(
+              '. This security group is deleted together with the cluster, and its rules cannot be edited.',
+            )}
           </>
         ) : (
           t(

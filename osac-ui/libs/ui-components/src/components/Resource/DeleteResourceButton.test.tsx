@@ -32,13 +32,18 @@ const renderDropdown = (props: { canDelete?: boolean; disabledReason?: string })
 describe('DeleteResourceButton', () => {
   it('shows the disabled reason of a dropdown item as a tooltip', async () => {
     const user = userEvent.setup();
-    renderDropdown({ canDelete: false, disabledReason: 'System managed' });
+    renderDropdown({
+      canDelete: false,
+      disabledReason: 'The default security group cannot be deleted.',
+    });
 
     const item = screen.getByRole('menuitem', { name: /Delete/ });
     expect(item).toHaveAttribute('aria-disabled', 'true');
 
     await user.hover(item);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
   it('uses a neutral style for a disabled dropdown Delete', () => {
@@ -60,13 +65,18 @@ describe('DeleteResourceButton', () => {
   it('keeps the tooltip behaviour in button mode', async () => {
     const user = userEvent.setup();
     renderWithProviders(
-      <DeleteResourceButton canDelete={false} disabledReason="System managed">
+      <DeleteResourceButton
+        canDelete={false}
+        disabledReason="The default security group cannot be deleted."
+      >
         Delete
       </DeleteResourceButton>,
       { routerEntries: ['/'] },
     );
 
     await user.hover(screen.getByRole('button', { name: /Delete/ }));
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 });

@@ -182,7 +182,9 @@ describe('SecurityGroupDetailPage', () => {
 
     const heading = screen.getByRole('heading', { level: 1, name: 'sg-web' });
     expect(heading).toBeInTheDocument();
-    expect(screen.queryByText('System managed')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('The default security group cannot be deleted.'),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(
         'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
@@ -236,7 +238,9 @@ describe('SecurityGroupDetailPage', () => {
   it('shows no origin label or info alert for an ordinary group', () => {
     renderPage();
 
-    expect(screen.queryByText('System managed')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('The default security group cannot be deleted.'),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText('Auto')).not.toBeInTheDocument();
   });
 
@@ -363,7 +367,9 @@ describe('SecurityGroupDetailPage', () => {
     expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
 
     await user.hover(deleteButton);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('System managed');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'The default security group cannot be deleted.',
+    );
   });
 
   it('disables Delete for an auto-created group', async () => {

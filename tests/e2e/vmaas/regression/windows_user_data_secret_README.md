@@ -10,13 +10,17 @@ uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py
 The standard VMaaS sanity selection does not run this regression file; a run
 must select the regression tier or the `regression` marker explicitly. The
 cases authenticate as Keycloak tenant users and administrators through the
-shared `jwt_*` fixtures and the `osac` CLI, driving grpcurl against the
-public and private Fulfillment APIs, PostgreSQL and Vault of the deployed
-stack. The input-rejection cases prove the installed public API validation
-contract. The isolation cases additionally use the shared VM fixtures, whose
-networking setup waits for operator reconciliation of its own resources; the
-rejected VM specs select a WINDOWS-family DiskImage, while VM provisioning,
-AAP and guest boot are not exercised.
+shared `jwt_*` fixtures, driving grpcurl against the public and private
+Fulfillment APIs; the CLI round-trip case uses the shared `jwt_cli_user`
+fixture and the release-matched `osac` CLI built from the cluster's git
+ref. All cases run against the PostgreSQL and Vault of the deployed stack.
+The input-rejection cases prove the installed public API validation
+contract. The isolation cases additionally use the shared VM fixtures,
+whose networking setup waits for operator reconciliation of its own
+resources; the rejected VM specs select a WINDOWS-family DiskImage. The
+operator, AAP and providers are not exercised beyond that reconciliation:
+the cases prove the installed API/CLI contract, not Windows guest boot or
+GUI behavior.
 
 These tests create and delete Secrets in the configured deployment. Check the
 target before a run; an uncertain creation or failed cleanup can require
@@ -24,6 +28,7 @@ manual inspection.
 
 | Case | Coverage | Test location |
 | --- | --- | --- |
+| TC-FR1-03 | Installed CLI round trip: `jwt_cli_user` creates a Windows user-data Secret from a BOM-prefixed `Unattend.xml` fixture; create prints exactly the fixed created line with no payload echo (plain or base64), get returns a lone JSON object typed `SECRET_TYPE_WINDOWS_USER_DATA` whose `userdata` is byte-identical to the fixture, delete prints the fixed deleted line and removes the Secret | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_cli_windows_user_data_secret_round_trip` |
 | TC-FR2-05 | Deployed public `Secrets/Create` as the tenant1 user (`jwt_grpc_tenant1`, grpcurl) rejects a zero-length `userdata` value that survived the gateway encoding with the fixed `requires a non-empty data["userdata"]` message and leaves no Secret (name-filtered List) | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_empty_userdata_value_is_rejected` |
 | TC-FR2-06 | A well-formed `<unattend>` document of exactly 65,536 bytes passes the installed gateway and database, is accepted, returned byte-exact by `Secrets/Get`, and deleted afterwards | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_windows_user_data_secret_size_boundary[accepted-65536-bytes]` |
 | TC-FR2-06 | A malformed 65,537-byte value is refused with `exceeds the maximum of 65536 bytes`, not a malformed-XML message, and leaves no Secret | Regression: [test_windows_user_data_secret.py](test_windows_user_data_secret.py), `test_windows_user_data_secret_size_boundary[rejected-65537-bytes]` |

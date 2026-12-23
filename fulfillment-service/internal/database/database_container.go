@@ -259,6 +259,16 @@ func (c *Container) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to grant audit consumer role to template user: %w", err)
 	}
+	// The notifications runtime-role migration grants notification_intent
+	// access to this role, and the migration tests SET ROLE to it.
+	_, err = c.adminConn.Exec(ctx, "create role osac_notifications login")
+	if err != nil {
+		return fmt.Errorf("failed to create notifications role: %w", err)
+	}
+	_, err = c.adminConn.Exec(ctx, "grant osac_notifications to "+containerTemplateUser)
+	if err != nil {
+		return fmt.Errorf("failed to grant notifications role to template user: %w", err)
+	}
 
 	// Create the template database with all migrations applied. New instances that don't request a specific
 	// migration version will be cloned from this template instead of running migrations from scratch.

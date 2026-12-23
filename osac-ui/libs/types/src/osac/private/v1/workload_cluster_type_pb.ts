@@ -28,13 +28,15 @@ import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import type { SecretLocalReference } from "./secret_type_pb";
 import { file_osac_private_v1_secret_type } from "./secret_type_pb";
+import type { MaasHubConfig, MaasSpokeConfig, MaasSpokeStatus } from "./workload_cluster_maas_type_pb";
+import { file_osac_private_v1_workload_cluster_maas_type } from "./workload_cluster_maas_type_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file osac/private/v1/workload_cluster_type.proto.
  */
 export const file_osac_private_v1_workload_cluster_type: GenFile = /*@__PURE__*/
-  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvd29ya2xvYWRfY2x1c3Rlcl90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEizAEKD1dvcmtsb2FkQ2x1c3RlchIKCgJpZBgBIAEoCRIzCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YUIGukgDyAEBEjoKBHNwZWMYAyABKAsyJC5vc2FjLnByaXZhdGUudjEuV29ya2xvYWRDbHVzdGVyU3BlY0IGukgDyAEBEjwKBnN0YXR1cxgEIAEoCzImLm9zYWMucHJpdmF0ZS52MS5Xb3JrbG9hZENsdXN0ZXJTdGF0dXNCBOJBAQMi+QoKE1dvcmtsb2FkQ2x1c3RlclNwZWMSQgoKc291cmNlX2h1YhgBIAEoCzIiLm9zYWMucHJpdmF0ZS52MS5IdWJMb2NhbFJlZmVyZW5jZUIK4kEBBbpIA8gBARI7CgZzZWNyZXQYAiABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2VCBOJBAQUSUgoNY2x1c3Rlcl90eXBlcxgDIAMoDjIcLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyVHlwZUId4kEBBbpIFpIBEwgBGAEiDYIBChABGAEYAhgDGAQSQAoRbWFhc19zcG9rZV9jb25maWcYBCABKAsyIC5vc2FjLnByaXZhdGUudjEuTWFhc1Nwb2tlQ29uZmlnSACIAQESPAoPbWFhc19odWJfY29uZmlnGAUgASgLMh4ub3NhYy5wcml2YXRlLnYxLk1hYXNIdWJDb25maWdIAYgBATriB7pI3gcaogEKIHdvcmtsb2FkX2NsdXN0ZXJfbWFhc19odWJfY29uZmlnEkZtYWFzX2h1Yl9jb25maWcgaXMgcmVxdWlyZWQgZXhhY3RseSB3aGVuIHRoZSBNYWFTIEh1YiB0eXBlIGlzIGRlY2xhcmVkGjZoYXModGhpcy5tYWFzX2h1Yl9jb25maWcpID09ICgxIGluIHRoaXMuY2x1c3Rlcl90eXBlcykaqgEKIndvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9jb25maWcSSm1hYXNfc3Bva2VfY29uZmlnIGlzIHJlcXVpcmVkIGV4YWN0bHkgd2hlbiB0aGUgTWFhUyBzcG9rZSB0eXBlIGlzIGRlY2xhcmVkGjhoYXModGhpcy5tYWFzX3Nwb2tlX2NvbmZpZykgPT0gKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqMAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9zZWNyZXQSOWEgU2VjcmV0IHJlZmVyZW5jZSBpcyByZXF1aXJlZCBvbmx5IGZvciB0aGUgTWFhUyBIdWIgdHlwZRotaGFzKHRoaXMuc2VjcmV0KSA9PSAoMSBpbiB0aGlzLmNsdXN0ZXJfdHlwZXMpGpwBCiF3b3JrbG9hZF9jbHVzdGVyX3NlY3JldF9yZWZlcmVuY2USMmEgc3VwcGxpZWQgU2VjcmV0IHJlZmVyZW5jZSByZXF1aXJlcyBhbiBJRCBvciBuYW1lGkMhaGFzKHRoaXMuc2VjcmV0KSB8fCB0aGlzLnNlY3JldC5pZCAhPSAnJyB8fCB0aGlzLnNlY3JldC5uYW1lICE9ICcnGpgBCiF3b3JrbG9hZF9jbHVzdGVyX3NpbmdsZV9tYWFzX3JvbGUSPGEgV29ya2xvYWRDbHVzdGVyIGNhbm5vdCBiZSBib3RoIGEgTWFhUyBIdWIgYW5kIGEgTWFhUyBzcG9rZRo1ISgxIGluIHRoaXMuY2x1c3Rlcl90eXBlcyAmJiAyIGluIHRoaXMuY2x1c3Rlcl90eXBlcykawAEKH3dvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9odWISOGEgTWFhUyBzcG9rZSBtdXN0IHJlZmVyZW5jZSBpdHMgTWFhUyBIdWIgV29ya2xvYWRDbHVzdGVyGmMhKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKSB8fCAoaGFzKHRoaXMubWFhc19zcG9rZV9jb25maWcpICYmIGhhcyh0aGlzLm1hYXNfc3Bva2VfY29uZmlnLm1hYXNfaHViKSlCFAoSX21hYXNfc3Bva2VfY29uZmlnQhIKEF9tYWFzX2h1Yl9jb25maWci5AMKD01hYXNTcG9rZUNvbmZpZxJFCghtYWFzX2h1YhgBIAEoCzIuLm9zYWMucHJpdmF0ZS52MS5Xb3JrbG9hZENsdXN0ZXJMb2NhbFJlZmVyZW5jZUgAiAEBEjUKBHJvbGUYAiABKA4yGy5vc2FjLnByaXZhdGUudjEuQUlHcmlkUm9sZUIKukgHggEEEAEgABJ1ChRtYW5hZ2VkX2NsdXN0ZXJfbmFtZRgDIAEoCUJS4kEBBbpIS3JJEAEY/QEyQl5bYS16MC05XShbLWEtejAtOV0qW2EtejAtOV0pPyhbLl1bYS16MC05XShbLWEtejAtOV0qW2EtejAtOV0pPykqJEgBiAEBEh0KD2F1dG9fZGlzY292ZXJlZBgEIAEoCEIE4kEBBRJaChZtYW5hZ2VkX2NsdXN0ZXJfbGFiZWxzGAUgAygLMjoub3NhYy5wcml2YXRlLnYxLk1hYXNTcG9rZUNvbmZpZy5NYW5hZ2VkQ2x1c3RlckxhYmVsc0VudHJ5GjsKGU1hbmFnZWRDbHVzdGVyTGFiZWxzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUILCglfbWFhc19odWJCFwoVX21hbmFnZWRfY2x1c3Rlcl9uYW1lIlMKDU1hYXNIdWJDb25maWcSQgoJbmFtZXNwYWNlGAEgASgJQi+6SCxyKhABGD8yJF5bYS16MC05XShbYS16MC05LV17MCw2MX1bYS16MC05XSk/JCKkAQodV29ya2xvYWRDbHVzdGVyTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCTppukhmGmQKKXdvcmtsb2FkX2NsdXN0ZXJfbG9jYWxfcmVmZXJlbmNlX2lkZW50aXR5EhVzcGVjaWZ5IGFuIElEIG9yIG5hbWUaIHRoaXMuaWQgIT0gJycgfHwgdGhpcy5uYW1lICE9ICcnIngKFVdvcmtsb2FkQ2x1c3RlclN0YXR1cxI9Cgpjb25kaXRpb25zGAEgAygLMikub3NhYy5wcml2YXRlLnYxLldvcmtsb2FkQ2x1c3RlckNvbmRpdGlvbhIgChhtYW5hZ2VkX2NsdXN0ZXJfaWRlbnRpdHkYAiABKAki8AMKGFdvcmtsb2FkQ2x1c3RlckNvbmRpdGlvbhJQCgR0eXBlGAEgASgJQkK6SD9yPVIJQXZhaWxhYmxlUgtVbnJlYWNoYWJsZVIRQ2FwYWJpbGl0eU1pc3NpbmdSEExhYmVsc1JlY29uY2lsZWQSKwoGc3RhdHVzGAIgASgJQhu6SBhyFlIEVHJ1ZVIFRmFsc2VSB1Vua25vd24SDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmxhc3Rfb2JzZXJ2ZWRfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXA6wQG6SL0BGroBCip3b3JrbG9hZF9jbHVzdGVyX2NhcGFiaWxpdHlfbWlzc2luZ19yZWFzb24SPENhcGFiaWxpdHlNaXNzaW5nPVRydWUgcmVxdWlyZXMgYSBjYXBhYmlsaXR5LXNwZWNpZmljIHJlYXNvbhpOdGhpcy50eXBlICE9ICdDYXBhYmlsaXR5TWlzc2luZycgfHwgdGhpcy5zdGF0dXMgIT0gJ1RydWUnIHx8IHRoaXMucmVhc29uICE9ICcnKnsKCkFJR3JpZFJvbGUSHAoYQUlfR1JJRF9ST0xFX1VOU1BFQ0lGSUVEEAASGgoWQUlfR1JJRF9ST0xFX0lORkVSRU5DRRABEhgKFEFJX0dSSURfUk9MRV9JTkdSRVNTEAISGQoVQUlfR1JJRF9ST0xFX0NPTUJJTkVEEAMqkwEKC0NsdXN0ZXJUeXBlEhwKGENMVVNURVJfVFlQRV9VTlNQRUNJRklFRBAAEhkKFUNMVVNURVJfVFlQRV9NQUFTX0hVQhABEhsKF0NMVVNURVJfVFlQRV9NQUFTX1NQT0tFEAISFgoSQ0xVU1RFUl9UWVBFX1ZNQUFTEAMSFgoSQ0xVU1RFUl9UWVBFX0NMQUFTEARCBoq1GAIIAWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_hub_type, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type]);
+  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvd29ya2xvYWRfY2x1c3Rlcl90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEizAEKD1dvcmtsb2FkQ2x1c3RlchIKCgJpZBgBIAEoCRIzCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YUIGukgDyAEBEjoKBHNwZWMYAyABKAsyJC5vc2FjLnByaXZhdGUudjEuV29ya2xvYWRDbHVzdGVyU3BlY0IGukgDyAEBEjwKBnN0YXR1cxgEIAEoCzImLm9zYWMucHJpdmF0ZS52MS5Xb3JrbG9hZENsdXN0ZXJTdGF0dXNCBOJBAQMi+QoKE1dvcmtsb2FkQ2x1c3RlclNwZWMSQgoKc291cmNlX2h1YhgBIAEoCzIiLm9zYWMucHJpdmF0ZS52MS5IdWJMb2NhbFJlZmVyZW5jZUIK4kEBBbpIA8gBARI7CgZzZWNyZXQYAiABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2VCBOJBAQUSUgoNY2x1c3Rlcl90eXBlcxgDIAMoDjIcLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyVHlwZUId4kEBBbpIFpIBEwgBGAEiDYIBChABGAEYAhgDGAQSQAoRbWFhc19zcG9rZV9jb25maWcYBCABKAsyIC5vc2FjLnByaXZhdGUudjEuTWFhc1Nwb2tlQ29uZmlnSACIAQESPAoPbWFhc19odWJfY29uZmlnGAUgASgLMh4ub3NhYy5wcml2YXRlLnYxLk1hYXNIdWJDb25maWdIAYgBATriB7pI3gcaqgEKIndvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9jb25maWcSSm1hYXNfc3Bva2VfY29uZmlnIGlzIHJlcXVpcmVkIGV4YWN0bHkgd2hlbiB0aGUgTWFhUyBzcG9rZSB0eXBlIGlzIGRlY2xhcmVkGjhoYXModGhpcy5tYWFzX3Nwb2tlX2NvbmZpZykgPT0gKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqiAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9jb25maWcSRm1hYXNfaHViX2NvbmZpZyBpcyByZXF1aXJlZCBleGFjdGx5IHdoZW4gdGhlIE1hYVMgSHViIHR5cGUgaXMgZGVjbGFyZWQaNmhhcyh0aGlzLm1hYXNfaHViX2NvbmZpZykgPT0gKDEgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqMAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9zZWNyZXQSOWEgU2VjcmV0IHJlZmVyZW5jZSBpcyByZXF1aXJlZCBvbmx5IGZvciB0aGUgTWFhUyBIdWIgdHlwZRotaGFzKHRoaXMuc2VjcmV0KSA9PSAoMSBpbiB0aGlzLmNsdXN0ZXJfdHlwZXMpGpwBCiF3b3JrbG9hZF9jbHVzdGVyX3NlY3JldF9yZWZlcmVuY2USMmEgc3VwcGxpZWQgU2VjcmV0IHJlZmVyZW5jZSByZXF1aXJlcyBhbiBJRCBvciBuYW1lGkMhaGFzKHRoaXMuc2VjcmV0KSB8fCB0aGlzLnNlY3JldC5pZCAhPSAnJyB8fCB0aGlzLnNlY3JldC5uYW1lICE9ICcnGpgBCiF3b3JrbG9hZF9jbHVzdGVyX3NpbmdsZV9tYWFzX3JvbGUSPGEgV29ya2xvYWRDbHVzdGVyIGNhbm5vdCBiZSBib3RoIGEgTWFhUyBIdWIgYW5kIGEgTWFhUyBzcG9rZRo1ISgxIGluIHRoaXMuY2x1c3Rlcl90eXBlcyAmJiAyIGluIHRoaXMuY2x1c3Rlcl90eXBlcykawAEKH3dvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9odWISOGEgTWFhUyBzcG9rZSBtdXN0IHJlZmVyZW5jZSBpdHMgTWFhUyBIdWIgV29ya2xvYWRDbHVzdGVyGmMhKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKSB8fCAoaGFzKHRoaXMubWFhc19zcG9rZV9jb25maWcpICYmIGhhcyh0aGlzLm1hYXNfc3Bva2VfY29uZmlnLm1hYXNfaHViKSlCFAoSX21hYXNfc3Bva2VfY29uZmlnQhIKEF9tYWFzX2h1Yl9jb25maWciswEKFVdvcmtsb2FkQ2x1c3RlclN0YXR1cxI9Cgpjb25kaXRpb25zGAEgAygLMikub3NhYy5wcml2YXRlLnYxLldvcmtsb2FkQ2x1c3RlckNvbmRpdGlvbhI7ChFtYWFzX3Nwb2tlX3N0YXR1cxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5NYWFzU3Bva2VTdGF0dXNKBAgCEANSGG1hbmFnZWRfY2x1c3Rlcl9pZGVudGl0eSK1AwoYV29ya2xvYWRDbHVzdGVyQ29uZGl0aW9uEhUKBHR5cGUYASABKAlCB7pIBHICEAESKwoGc3RhdHVzGAIgASgJQhu6SBhyFlIEVHJ1ZVIFRmFsc2VSB1Vua25vd24SDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmxhc3Rfb2JzZXJ2ZWRfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXA6wQG6SL0BGroBCip3b3JrbG9hZF9jbHVzdGVyX2NhcGFiaWxpdHlfbWlzc2luZ19yZWFzb24SPENhcGFiaWxpdHlNaXNzaW5nPVRydWUgcmVxdWlyZXMgYSBjYXBhYmlsaXR5LXNwZWNpZmljIHJlYXNvbhpOdGhpcy50eXBlICE9ICdDYXBhYmlsaXR5TWlzc2luZycgfHwgdGhpcy5zdGF0dXMgIT0gJ1RydWUnIHx8IHRoaXMucmVhc29uICE9ICcnKpMBCgtDbHVzdGVyVHlwZRIcChhDTFVTVEVSX1RZUEVfVU5TUEVDSUZJRUQQABIZChVDTFVTVEVSX1RZUEVfTUFBU19IVUIQARIbChdDTFVTVEVSX1RZUEVfTUFBU19TUE9LRRACEhYKEkNMVVNURVJfVFlQRV9WTUFBUxADEhYKEkNMVVNURVJfVFlQRV9DTEFBUxAEQgaKtRgCCAFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_hub_type, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type, file_osac_private_v1_workload_cluster_maas_type]);
 
 /**
  * Registers a provider-managed WorkloadCluster in the shared tenant.
@@ -81,22 +83,21 @@ export const WorkloadClusterSchema: GenMessage<WorkloadCluster> = /*@__PURE__*/
  */
 export type WorkloadClusterSpec = Message<"osac.private.v1.WorkloadClusterSpec"> & {
   /**
-   * OSAC Hub that provides the registration context. The selected MaaS Hub provides ACM access for a spoke.
+   * OSAC Hub that provides the registration context.
    *
    * @generated from field: osac.private.v1.HubLocalReference source_hub = 1;
    */
   sourceHub?: HubLocalReference | undefined;
 
   /**
-   * Reference to a kubeconfig Secret in the provider system scope. Required for the MaaS Hub type.
-   * Spoke observation uses the selected MaaS Hub's Secret.
+   * Immutable credentials for MaaS Hub reconciliation; rejected for other types.
    *
    * @generated from field: osac.private.v1.SecretLocalReference secret = 2;
    */
   secret?: SecretLocalReference | undefined;
 
   /**
-   * Declared types. A WorkloadCluster may have one MaaS role and may also declare other workload types.
+   * Declared types. A WorkloadCluster may declare multiple compatible types.
    *
    * @generated from field: repeated osac.private.v1.ClusterType cluster_types = 3;
    */
@@ -125,124 +126,24 @@ export const WorkloadClusterSpecSchema: GenMessage<WorkloadClusterSpec> = /*@__P
   messageDesc(file_osac_private_v1_workload_cluster_type, 1);
 
 /**
- * Configuration for a WorkloadCluster registered as a MaaS spoke.
- *
- * @generated from message osac.private.v1.MaasSpokeConfig
- */
-export type MaasSpokeConfig = Message<"osac.private.v1.MaasSpokeConfig"> & {
-  /**
-   * WorkloadCluster with the MaaS Hub type that manages this spoke.
-   *
-   * @generated from field: optional osac.private.v1.WorkloadClusterLocalReference maas_hub = 1;
-   */
-  maasHub?: WorkloadClusterLocalReference | undefined;
-
-  /**
-   * Declared AI Grid role of the spoke.
-   *
-   * @generated from field: osac.private.v1.AIGridRole role = 2;
-   */
-  role: AIGridRole;
-
-  /**
-   * ACM ManagedCluster name on the selected MaaS Hub. When omitted, use metadata.name. The effective name is unique
-   * within that hub among linked registrations. For a self-managed hub with a different registration name, set this to
-   * the ACM name of its local entry, such as local-cluster.
-   *
-   * @generated from field: optional string managed_cluster_name = 3;
-   */
-  managedClusterName?: string | undefined;
-
-  /**
-   * Set by the MaaS Hub observer when it discovers this spoke from ACM.
-   *
-   * @generated from field: bool auto_discovered = 4;
-   */
-  autoDiscovered: boolean;
-
-  /**
-   * Desired labels to reconcile onto the existing ACM ManagedCluster. The
-   * MaaS Hub observer seeds these when it auto-discovers a spoke; afterward,
-   * the OSAC database is authoritative.
-   *
-   * @generated from field: map<string, string> managed_cluster_labels = 5;
-   */
-  managedClusterLabels: { [key: string]: string };
-};
-
-/**
- * Describes the message osac.private.v1.MaasSpokeConfig.
- * Use `create(MaasSpokeConfigSchema)` to create a new message.
- */
-export const MaasSpokeConfigSchema: GenMessage<MaasSpokeConfig> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 2);
-
-/**
- * Configuration for a WorkloadCluster registered as a MaaS Hub.
- *
- * @generated from message osac.private.v1.MaasHubConfig
- */
-export type MaasHubConfig = Message<"osac.private.v1.MaasHubConfig"> & {
-  /**
-   * Namespace used by the provider's MaaS installation on this hub.
-   *
-   * @generated from field: string namespace = 1;
-   */
-  namespace: string;
-};
-
-/**
- * Describes the message osac.private.v1.MaasHubConfig.
- * Use `create(MaasHubConfigSchema)` to create a new message.
- */
-export const MaasHubConfigSchema: GenMessage<MaasHubConfig> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 3);
-
-/**
- * Local reference to a WorkloadCluster. If both fields are supplied, they must identify the same authorized record.
- *
- * @generated from message osac.private.v1.WorkloadClusterLocalReference
- */
-export type WorkloadClusterLocalReference = Message<"osac.private.v1.WorkloadClusterLocalReference"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * @generated from field: string name = 2;
-   */
-  name: string;
-};
-
-/**
- * Describes the message osac.private.v1.WorkloadClusterLocalReference.
- * Use `create(WorkloadClusterLocalReferenceSchema)` to create a new message.
- */
-export const WorkloadClusterLocalReferenceSchema: GenMessage<WorkloadClusterLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 4);
-
-/**
  * Controller-owned registration and installation status.
  *
  * @generated from message osac.private.v1.WorkloadClusterStatus
  */
 export type WorkloadClusterStatus = Message<"osac.private.v1.WorkloadClusterStatus"> & {
   /**
-   * Create initializes Available, Unreachable, and CapabilityMissing to Unknown. MaaS spokes also initialize
-   * LabelsReconciled to Unknown until their first observation.
+   * Controller-owned conditions for the declared WorkloadCluster types.
    *
    * @generated from field: repeated osac.private.v1.WorkloadClusterCondition conditions = 1;
    */
   conditions: WorkloadClusterCondition[];
 
   /**
-   * First observed id.k8s.io cluster claim for an imported MaaS spoke. The observer keeps this identity stable across
-   * replacement ManagedClusters that reuse the same name.
+   * Latest observed ManagedCluster API data for a MaaS spoke.
    *
-   * @generated from field: string managed_cluster_identity = 2;
+   * @generated from field: osac.private.v1.MaasSpokeStatus maas_spoke_status = 3;
    */
-  managedClusterIdentity: string;
+  maasSpokeStatus?: MaasSpokeStatus | undefined;
 };
 
 /**
@@ -250,7 +151,7 @@ export type WorkloadClusterStatus = Message<"osac.private.v1.WorkloadClusterStat
  * Use `create(WorkloadClusterStatusSchema)` to create a new message.
  */
 export const WorkloadClusterStatusSchema: GenMessage<WorkloadClusterStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 5);
+  messageDesc(file_osac_private_v1_workload_cluster_type, 2);
 
 /**
  * Describes one aspect of WorkloadCluster status.
@@ -259,29 +160,21 @@ export const WorkloadClusterStatusSchema: GenMessage<WorkloadClusterStatus> = /*
  */
 export type WorkloadClusterCondition = Message<"osac.private.v1.WorkloadClusterCondition"> & {
   /**
-   * Available reports verified registration. Unreachable reports a failed access check required by any declared
-   * type. CapabilityMissing reports a confirmed gap in the cluster's installation independently of registration
-   * availability and reachability. LabelsReconciled reports whether the desired MaaS spoke labels were applied.
+   * Identifies the aspect of WorkloadCluster state reported by a controller.
    *
    * @generated from field: string type = 1;
    */
   type: string;
 
   /**
-   * Unreachable is True when a required access check fails, False when all required checks pass, or Unknown
-   * while a required check is pending and no failure has occurred. CapabilityMissing is True when a required
-   * capability is missing, False when all applicable capabilities are confirmed present, or Unknown when the
-   * assessment is pending or inconclusive. LabelsReconciled is True when the desired labels were applied, False
-   * when label reconciliation failed, or Unknown when their current state cannot be checked.
+   * True, False, or Unknown according to the condition type's documented meaning.
    *
    * @generated from field: string status = 2;
    */
   status: string;
 
   /**
-   * Stable machine-readable reason. An access failure uses Unreachable as the reason on Available=False.
-   * For CapabilityMissing=True, the reason identifies the missing capability. LabelsReconciled reasons identify
-   * why desired labels were not applied.
+   * Stable machine-readable reason specific to the condition type.
    *
    * @generated from field: string reason = 3;
    */
@@ -314,48 +207,7 @@ export type WorkloadClusterCondition = Message<"osac.private.v1.WorkloadClusterC
  * Use `create(WorkloadClusterConditionSchema)` to create a new message.
  */
 export const WorkloadClusterConditionSchema: GenMessage<WorkloadClusterCondition> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 6);
-
-/**
- * Role of an AI Grid spoke.
- *
- * @generated from enum osac.private.v1.AIGridRole
- */
-export enum AIGridRole {
-  /**
-   * No role was specified.
-   *
-   * @generated from enum value: AI_GRID_ROLE_UNSPECIFIED = 0;
-   */
-  AI_GRID_ROLE_UNSPECIFIED = 0,
-
-  /**
-   * The spoke provides inference.
-   *
-   * @generated from enum value: AI_GRID_ROLE_INFERENCE = 1;
-   */
-  AI_GRID_ROLE_INFERENCE = 1,
-
-  /**
-   * The spoke provides ingress.
-   *
-   * @generated from enum value: AI_GRID_ROLE_INGRESS = 2;
-   */
-  AI_GRID_ROLE_INGRESS = 2,
-
-  /**
-   * The spoke provides both inference and ingress.
-   *
-   * @generated from enum value: AI_GRID_ROLE_COMBINED = 3;
-   */
-  AI_GRID_ROLE_COMBINED = 3,
-}
-
-/**
- * Describes the enum osac.private.v1.AIGridRole.
- */
-export const AIGridRoleSchema: GenEnum<AIGridRole> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_workload_cluster_type, 0);
+  messageDesc(file_osac_private_v1_workload_cluster_type, 3);
 
 /**
  * WorkloadCluster types.
@@ -403,5 +255,5 @@ export enum ClusterType {
  * Describes the enum osac.private.v1.ClusterType.
  */
 export const ClusterTypeSchema: GenEnum<ClusterType> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_workload_cluster_type, 1);
+  enumDesc(file_osac_private_v1_workload_cluster_type, 0);
 

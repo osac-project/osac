@@ -13,6 +13,7 @@ import {
 import { useFormikContext } from 'formik';
 
 import { Projects } from '@osac/types';
+import type { ComputeInstanceCatalogItem } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
   fullProjectPathToQueryFilter,
@@ -21,12 +22,20 @@ import {
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { ComputeInstanceWizardValues } from './fields';
+import { buildComputeInstancePriceEstimateRequest } from './payload';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
+import PriceEstimate from '../../ProvisioningWizard/PriceEstimate';
 import { getVmStorageRows } from '../../ProvisioningWizard/storageRows';
 
-export const VmReviewStep = () => {
+export const VmReviewStep = ({
+  isActive = false,
+  catalogItem,
+}: {
+  isActive?: boolean;
+  catalogItem?: ComputeInstanceCatalogItem;
+}) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
 
@@ -52,6 +61,7 @@ export const VmReviewStep = () => {
     },
     values.spec.additionalDisks.value,
   );
+  const estimateRequest = buildComputeInstancePriceEstimateRequest(values, catalogItem);
 
   // Read networking names directly from formik values (ResourceSelectValue stores name).
   const networking = values.spec.networking;
@@ -72,6 +82,9 @@ export const VmReviewStep = () => {
 
   return (
     <Stack hasGutter>
+      <StackItem>
+        <PriceEstimate request={estimateRequest} isActive={isActive} />
+      </StackItem>
       {!!projectsError && (
         <StackItem>
           <Alert variant="warning" isInline title={t('Failed to fetch project')}>

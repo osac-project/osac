@@ -72,6 +72,10 @@ func msgNoKubernetesManager(subnetID string) string {
 	return fmt.Sprintf("Subnet %s has no Kubernetes Manager for VM attachments", subnetID)
 }
 
+func msgNoFabricManager(subnetID string) string {
+	return fmt.Sprintf("Subnet %s has no Fabric Manager for physical attachments", subnetID)
+}
+
 // attachmentWorkload is the target workload of a NetworkAttachment.
 type attachmentWorkload struct {
 	ci  *v1alpha1.ComputeInstance
@@ -125,6 +129,10 @@ func (r *NetworkAttachmentReconciler) create(ctx context.Context, na *v1alpha1.N
 	if na.Status.TaskInput == nil {
 		copyManagers(na, subnet.Status.NetworkManagers, false)
 		na.Status.NetworkType = subnet.Status.NetworkType
+		if physical && !hasFabric(na) {
+			networktask.SetFailed(na, msgNoFabricManager(na.Spec.Subnet))
+			return ctrl.Result{}, nil
+		}
 		if physical && (subnet.Status.IPAM == nil || len(subnet.Status.IPAM.PhysicalIPv4CIDRs) == 0) {
 			networktask.SetFailed(na, msgNoPhysicalRange(na.Spec.Subnet))
 			return ctrl.Result{}, nil
@@ -194,6 +202,9 @@ func (r *NetworkAttachmentReconciler) buildInput(ctx context.Context, na *v1alph
 }
 
 func (r *NetworkAttachmentReconciler) kubernetesVars(subnet *v1alpha1.Subnet, input map[string]any) map[string]any {
+	if subnet.Status.NetworkSegment == nil {
+		return input
+	}
 	return networktask.WithLaunchKeys(input, map[string]any{"network_segment": networktask.SegmentVars(subnet.Status.NetworkSegment)})
 }
 
@@ -201,7 +212,10 @@ func (r *NetworkAttachmentReconciler) kubernetesVars(subnet *v1alpha1.Subnet, in
 // it in the stored input once, and runs the Fabric apply.
 func (r *NetworkAttachmentReconciler) applyOverlay(ctx context.Context, na *v1alpha1.NetworkAttachment, subnet *v1alpha1.Subnet,
 	workload attachmentWorkload, input map[string]any, store func() error) (ctrl.Result, error) {
-	if !networktask.Started(na, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerKubernetes) && subnet.Status.NetworkSegment == nil {
+	// The Kubernetes apply needs the Fabric segment of a paired manager. A
+	// standalone NetworkClass has no Fabric Manager and no segment to wait for.
+	if hasFabric(na) && !networktask.Started(na, networktask.ApplyNetworkAttachment, v1alpha1.NetworkJobManagerKubernetes) &&
+		subnet.Status.NetworkSegment == nil {
 		networktask.SetProgressing(na, msgWaitingForParent(kindSubnet, na.Spec.Subnet))
 		return waitResult(), nil
 	}
@@ -223,6 +237,12 @@ func (r *NetworkAttachmentReconciler) applyOverlay(ctx context.Context, na *v1al
 	}
 	if !out.Succeeded() {
 		return r.report(na, out)
+	}
+	if !hasFabric(na) {
+		// The standalone apply binds the VM address itself: it returns the
+		// attachment status, and there is no Fabric apply to run afterwards.
+		networktask.SetSucceeded(na)
+		return ctrl.Result{}, nil
 	}
 
 	// The Fabric apply binds the VM address VMaaS reported; it is added to

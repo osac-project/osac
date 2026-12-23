@@ -29,22 +29,6 @@ Accepts either a string (legacy) or an array of capability tokens.
 
 {{- if .Values.networkManagers.enabled }}
 {{- $seenConfigMapNames := dict }}
-{{- $globalNetworking := dict -}}
-{{- if .Values.global }}
-{{- $globalNetworking = .Values.global.networking | default dict -}}
-{{- end }}
-{{- $fabricManager := $globalNetworking.fabricManager | default "" -}}
-{{- $k8sManager := "" -}}
-{{- if hasKey $globalNetworking "k8sManager" -}}
-{{- $k8sManager = $globalNetworking.k8sManager | default "" -}}
-{{- else if eq $fabricManager "" -}}
-{{- $k8sManager = "k8s_only" -}}
-{{- end -}}
-{{- $agentlessEnabled := eq $k8sManager "k8s_only" -}}
-{{- $netExpert := false -}}
-{{- if and .Values.global .Values.global.expertOverrides }}
-{{- $netExpert = .Values.global.expertOverrides.networkManagers | default false -}}
-{{- end }}
 {{- range $name, $mgr := .Values.networkManagers.fabricManagers }}
 {{- $mgrEnabled := $mgr.enabled -}}
 {{- if $mgrEnabled }}
@@ -74,9 +58,6 @@ data:
 {{- end }}
 {{- range $name, $mgr := .Values.networkManagers.k8sManagers }}
 {{- $mgrEnabled := $mgr.enabled -}}
-{{- if and (not $netExpert) $agentlessEnabled (eq $name "k8s_only") }}
-{{- $mgrEnabled = true -}}
-{{- end }}
 {{- if $mgrEnabled }}
 {{- $cmName := include "osac-operator.networkManagerConfigMapName" (dict "prefix" "osac-network-k8s-manager" "key" $name "seen" $seenConfigMapNames) }}
 ---

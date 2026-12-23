@@ -172,8 +172,8 @@ networkManagers:
       description: >-
         CUDN-based isolated networking (ClusterUserDefinedNetwork). Leaf overlay
         role for VirtualNetwork/Subnet — not a physical fabric manager. VMaaS
-        without a fabric uses k8sManagers.k8s_only as the NetworkClass manager,
-        which delegates overlay work here. Capabilities: ipv4 only.
+        without a fabric registers the standalone k8s_only manager instead.
+        Capabilities: ipv4 only.
       capabilities:
       - ipv4
   k8sManagers:
@@ -181,8 +181,10 @@ networkManagers:
       enabled: false
       description: >-
         Composite k8s-native networking (CUDN, Kubernetes NetworkPolicy, MetalLB
-        L2) with no separate physical fabric. Delegates each resource type to an
-        existing k8s-native implementation — see osac-aap's osac.templates.k8s_only
-        role. Capabilities: ipv4 only.
+        L2) with no separate physical fabric — see osac-aap's
+        osac.templates.k8s_only role. This subchart entry renders no ansible_role,
+        so the installer's own osac-network-k8s-manager-k8s-only registration is
+        the one a Kubernetes-only installation uses; keep this entry disabled.
+        Capabilities: ipv4 only.
       capabilities:
       - ipv4

@@ -3084,9 +3084,6 @@
     "globalNetworking": {
       "type": "object",
       "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager and networkClass; none of them, addressPlan included, can change after installation.",
-      "required": [
-        "fabricManager"
-      ],
       "properties": {
         "caBundle": {
           "type": "object",
@@ -3125,26 +3122,27 @@
         },
         "fabricManager": {
           "type": "string",
-          "description": "Registration name of the provider's Fabric Manager (the name in its registration ConfigMap). Required; there is no default.",
-          "minLength": 1,
-          "pattern": "^[a-z][a-z0-9_]*$"
+          "description": "Registration name of the provider's Fabric Manager (the name in its registration ConfigMap). Required unless the installation is Kubernetes-only: an empty value with k8sManager k8s_only selects the Kubernetes-only profile, which renders no Fabric Manager registration.",
+          "default": "",
+          "pattern": "^([a-z][a-z0-9_]*)?$"
         },
         "k8sManager": {
           "type": "string",
-          "description": "OSAC Kubernetes Manager. Required when VMaaS is enabled. Fixed at installation.",
+          "description": "OSAC Kubernetes Manager. Required when VMaaS is enabled. cudn_evpn pairs with a Fabric Manager; k8s_only runs without one and selects the Kubernetes-only profile. Fixed at installation.",
           "enum": [
             "",
-            "cudn_evpn"
+            "cudn_evpn",
+            "k8s_only"
           ],
           "default": ""
         },
         "kubernetesOnly": {
           "type": "object",
-          "description": "Settings for a Kubernetes-only installation (empty fabricManager with k8sManager k8s_only). Not available yet: standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the chart rejects this section.",
+          "description": "Settings of the Kubernetes-only profile: an empty fabricManager with k8sManager k8s_only. The chart rejects this section in any other profile, and it rejects BMaaS or CaaS in this one. The profile uses the management hub as its only VM-hosting cluster.",
           "properties": {
             "externalIPProtocolPorts": {
               "type": "array",
-              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
+              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. The Kubernetes-only profile defaults to TCP/22. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
               "minItems": 1,
               "maxItems": 64,
               "uniqueItems": true,

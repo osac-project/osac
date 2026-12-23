@@ -494,6 +494,12 @@ func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, 
 	vars["task"] = req.Task
 	if req.Manager != v1alpha1.NetworkJobManagerNone {
 		vars["manager"] = ManagerVars(req.ManagerRef, req.Manager)
+		// A Kubernetes Manager that runs without a Fabric Manager records the
+		// management hub it targets; its tasks select that hub's per-cluster
+		// credential with cluster.id (contract §4.5).
+		if req.Manager == v1alpha1.NetworkJobManagerKubernetes && req.ManagerRef != nil && req.ManagerRef.Cluster != "" {
+			vars["cluster"] = map[string]any{"id": req.ManagerRef.Cluster}
+		}
 	}
 	resp, err := e.aap.LaunchJobTemplate(ctx, aap.LaunchJobTemplateRequest{
 		TemplateName: template,

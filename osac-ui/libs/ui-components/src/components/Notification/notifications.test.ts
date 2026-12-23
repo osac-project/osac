@@ -435,8 +435,7 @@ describe('mock transport fidelity', () => {
           object: { id: 'n-1', spec: { title: 'changed' } },
         }),
       ).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof ConnectError && error.code === Code.InvalidArgument,
+        (error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument,
       );
     });
   });

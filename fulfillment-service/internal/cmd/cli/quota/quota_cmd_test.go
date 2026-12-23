@@ -36,6 +36,6 @@ var _ = Describe("quota command", func() {
 		for _, sub := range cmd.Commands() {
 			names = append(names, sub.Name())
 		}
-		Expect(names).To(ContainElement("limits"))
+		Expect(names).To(ContainElements("defaults", "limits"))
 	})
 })

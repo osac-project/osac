@@ -24,6 +24,7 @@ func Cmd() *cobra.Command {
 		Short: shortHelp,
 		Long:  longHelp,
 	}
+	result.AddCommand(defaultsCmd())
 	result.AddCommand(limitsCmd())
 	return result
 }
@@ -36,6 +37,12 @@ project.
 
 Use the global *--tenant* and *--project* flags to choose scope the same way as other *{{ binary }}*
 resource commands.
+
+To list platform default limits:
+
+{{ bt 3 }}shell
+{{ binary }} quota defaults list
+{{ bt 3 }}
 
 To list limit overrides:
 

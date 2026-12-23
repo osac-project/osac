@@ -4,7 +4,6 @@ import { useTranslation } from '../../hooks/useTranslation';
 import QueryErrorState from '../Resource/QueryErrorState';
 
 export type ProviderRatesStateKind =
-  | 'currency_prompt'
   | 'empty'
   | 'billing_not_configured'
   | 'tenant_unavailable'
@@ -21,13 +20,9 @@ interface ProviderRatesStateProps {
 const ProviderRatesState = ({ kind, error }: ProviderRatesStateProps) => {
   const { t } = useTranslation();
   const copy: Partial<Record<ProviderRatesStateKind, { title: string; body: string }>> = {
-    currency_prompt: {
-      title: t('Enter a currency to view provider rates'),
-      body: t('Enter a currency code to load the provider rates for this service.'),
-    },
     empty: {
       title: t('No provider rates found'),
-      body: t('The provider returned no rates for this service and currency.'),
+      body: t('No provider rates match the current filters.'),
     },
     billing_not_configured: {
       title: t('Billing is not configured'),
@@ -59,7 +54,7 @@ const ProviderRatesState = ({ kind, error }: ProviderRatesStateProps) => {
     return null;
   }
 
-  if (kind === 'currency_prompt' || kind === 'empty') {
+  if (kind === 'empty') {
     return (
       <EmptyState titleText={stateCopy.title} headingLevel="h2">
         <EmptyStateBody>{stateCopy.body}</EmptyStateBody>

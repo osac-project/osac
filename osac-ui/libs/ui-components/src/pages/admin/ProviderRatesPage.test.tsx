@@ -6,7 +6,6 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  BillingAccountSchema,
   BillingProviderState,
   BillingProviderStatusSchema,
   CatalogPricingInputSchema,
@@ -26,10 +25,15 @@ const PRIVATE_SENTINELS = [
 ];
 const PRIVATE_BODY = PRIVATE_SENTINELS.join(' ');
 
-const rate = (service = 'compute_instance', amount = '0.001', catalogItemMatches: string[] = []) =>
+const rate = (
+  service = 'compute_instance',
+  amount = '0.001',
+  catalogItemMatches: string[] = [],
+  currencyCode = 'USD',
+) =>
   create(ProviderRateCardItemSchema, {
     service,
-    currencyCode: 'USD',
+    currencyCode,
     dimension: 'instance_type',
     resourceConditions: [{ dimension: 'instance_type', value: 'm6i.large' }],
     rate: { amount, unit: 'second' },
@@ -79,20 +83,6 @@ const renderRatesPage = (
   }));
   const transportOverrides: MockTransportOverrides = {
     onBillingProviderStatusGet: () => ({ object: billingStatus(BillingProviderState.AVAILABLE) }),
-    onBillingAccountsList: () => ({
-      items: [
-        create(BillingAccountSchema, {
-          status: { displayName: 'Account 1', baseCurrency: 'USD' },
-        }),
-        create(BillingAccountSchema, {
-          status: { displayName: 'Account 2', baseCurrency: 'USD' },
-        }),
-        create(BillingAccountSchema, {
-          status: { displayName: 'Account 3', baseCurrency: 'INR' },
-        }),
-        create(BillingAccountSchema, { status: { displayName: 'Account 4', baseCurrency: '' } }),
-      ],
-    }),
     onTenantList,
     ...overrides,
     onProviderRateCardItemsList: list,
@@ -106,14 +96,16 @@ const renderRatesPage = (
 };
 
 describe('ProviderRatesPage', () => {
-  it('shows the read-only rates page, help, inventory link and currency prompt without listing rates', async () => {
+  it('shows the read-only rates page, help, inventory link and loads all rates without a currency', async () => {
     const calls = renderRatesPage();
 
     expect(await screen.findByRole('heading', { name: 'Rates', level: 1 })).toBeInTheDocument();
-    expect(calls.list).not.toHaveBeenCalled();
     expect(
-      await screen.findByRole('heading', { name: 'Enter a currency to view provider rates' }),
+      await screen.findByRole('heading', { name: 'No provider rates found' }),
     ).toBeInTheDocument();
+    expect(calls.requests).toHaveLength(1);
+    expect(calls.requests[0]?.service).toBeUndefined();
+    expect(calls.requests[0]?.currencyCode).toBeUndefined();
     expect(screen.getByText(/Rates are read as per second/)).toBeInTheDocument();
     expect(screen.getByText(/Hourly rates are derived by OSAC using × 3,600/)).toBeInTheDocument();
     expect(
@@ -127,28 +119,13 @@ describe('ProviderRatesPage', () => {
       '/admin/catalog-inventory',
     );
     expect(screen.queryByRole('link', { name: /M360|provider console/i })).not.toBeInTheDocument();
-    expect(calls.list).not.toHaveBeenCalled();
-    expect(screen.getByRole('tab', { name: 'Virtual machine' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Cluster' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Bare metal|Models/i })).not.toBeInTheDocument();
-  });
-
-  it('treats a whitespace-only currency as unset without listing rates', async () => {
-    const user = userEvent.setup();
-    const calls = renderRatesPage();
-    const currencyInput = screen.getByRole('textbox', { name: 'Currency code' });
-    await user.type(currencyInput, '   ');
-
-    expect(currencyInput).toHaveValue('   ');
-    expect(
-      await screen.findByRole('heading', { name: 'Enter a currency to view provider rates' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('grid', { name: 'Provider rates' })).not.toBeInTheDocument();
-    expect(calls.list).not.toHaveBeenCalled();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Service' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Currency' })).toBeInTheDocument();
   });
 
   it('renders rates and links matched catalog items to the correct service detail route', async () => {
-    const render = renderWithProviders(<ProviderRatesPage />, {
+    renderWithProviders(<ProviderRatesPage />, {
       apiFixtures: {
         providerRateCardItems: [rate('compute_instance', '0.001', ['small-vm'])],
         catalogPricingInputs: [
@@ -166,8 +143,6 @@ describe('ProviderRatesPage', () => {
         }),
       },
     });
-    const user = render.user;
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'usd');
 
     const table = await screen.findByRole('grid', { name: 'Provider rates' });
     expect(within(table).getByText('USD 0.001')).toBeInTheDocument();
@@ -182,7 +157,6 @@ describe('ProviderRatesPage', () => {
   });
 
   it('keeps rates visible with plain catalog names when inventory lookup fails', async () => {
-    const user = userEvent.setup();
     renderRatesPage({
       onProviderRateCardItemsList: () => ({
         size: 1,
@@ -193,7 +167,6 @@ describe('ProviderRatesPage', () => {
         throw new ConnectError(PRIVATE_BODY, Code.Unavailable);
       },
     });
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
 
     const table = await screen.findByRole('grid', { name: 'Provider rates' });
     expect(within(table).getByText('small-vm')).toBeInTheDocument();
@@ -202,54 +175,69 @@ describe('ProviderRatesPage', () => {
     expect(document.body.textContent).not.toContain(PRIVATE_BODY);
   });
 
-  it('sends the selected service, canonical currency and tenant as filters', async () => {
+  it('sends only the tenant filter to the provider', async () => {
     const user = userEvent.setup();
     const calls = renderRatesPage();
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'usd');
-    await user.click(screen.getByRole('tab', { name: 'Cluster' }));
     await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
-    const requestsAfterOpeningTenantFilter = calls.requests.length;
+    const requestsBeforeTenant = calls.requests.length;
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
 
     await waitFor(() => {
-      expect(calls.requests.at(-1)).toMatchObject({
-        service: 'cluster',
-        currencyCode: 'USD',
-        tenantId: 'tenant-1',
-      });
+      expect(calls.requests.at(-1)).toMatchObject({ tenantId: 'tenant-1' });
     });
+    expect(calls.requests.every(({ service, currencyCode }) => !service && !currencyCode)).toBe(
+      true,
+    );
     expect(
       calls.requests
-        .slice(requestsAfterOpeningTenantFilter)
+        .slice(requestsBeforeTenant)
         .every((request) => request.tenantId === 'tenant-1'),
     ).toBe(true);
   });
 
-  it('shows distinct non-authoritative currency suggestions from billing accounts', async () => {
-    renderRatesPage();
-
-    expect(await screen.findByRole('button', { name: 'Currency suggestions' })).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Currency suggestions' }));
-    expect(await screen.findAllByRole('option')).toHaveLength(2);
-    expect(
-      screen.getByText(/Suggestions are drawn from billing accounts and are not authoritative/),
-    ).toBeInTheDocument();
-  });
-
-  it('shows a distinct empty state after a successful request with no rows', async () => {
+  it('filters loaded rates by service and currency without refetching', async () => {
     const user = userEvent.setup();
-    renderRatesPage();
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
+    const calls = renderRatesPage({
+      onProviderRateCardItemsList: () => ({
+        size: 3,
+        total: 3,
+        items: [
+          rate('compute_instance', '0.001', ['small-vm']),
+          rate('VMaaS', '0.002'),
+          rate('cluster', '0.003', [], 'EUR'),
+        ],
+      }),
+    });
+    const table = await screen.findByRole('grid', { name: 'Provider rates' });
+    const requestsBeforeFilters = calls.requests.length;
+
+    await user.click(screen.getByRole('button', { name: 'Service' }));
+    await user.click(await screen.findByRole('option', { name: 'VMaaS' }));
+
+    expect(within(table).getByText('USD 0.002')).toBeInTheDocument();
+    expect(within(table).getByText('Not in catalog')).toBeInTheDocument();
+    expect(within(table).queryByText('USD 0.001')).not.toBeInTheDocument();
+    expect(within(table).queryByText('EUR 0.003')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Currency' }));
+    await user.click(await screen.findByRole('option', { name: 'EUR' }));
 
     expect(
       await screen.findByRole('heading', { name: 'No provider rates found' }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText('The provider returned no rates for this service and currency.'),
-    ).toBeInTheDocument();
+    expect(calls.requests).toHaveLength(requestsBeforeFilters);
   });
 
-  it('shows billing-not-configured before the currency prompt and makes no rate request', async () => {
+  it('shows a distinct empty state after a successful request with no rows', async () => {
+    renderRatesPage();
+
+    expect(
+      await screen.findByRole('heading', { name: 'No provider rates found' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('No provider rates match the current filters.')).toBeInTheDocument();
+  });
+
+  it('shows billing-not-configured and makes no rate request', async () => {
     const calls = renderRatesPage({
       onBillingProviderStatusGet: () => ({
         object: billingStatus(BillingProviderState.NOT_CONFIGURED),
@@ -259,11 +247,10 @@ describe('ProviderRatesPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Billing is not configured' }),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Enter a currency to view provider rates')).not.toBeInTheDocument();
     expect(calls.list).not.toHaveBeenCalled();
   });
 
-  it('shows permission denial from the status check before the currency prompt', async () => {
+  it('shows permission denial from the status check and makes no rate request', async () => {
     const calls = renderRatesPage({
       onBillingProviderStatusGet: () => {
         throw billingError(Code.PermissionDenied);
@@ -281,37 +268,31 @@ describe('ProviderRatesPage', () => {
       error: billingError(Code.Unavailable),
       heading: 'Provider rates are temporarily unavailable',
       body: 'The billing provider could not return rates. Try again later.',
-      currency: 'USD',
     },
     {
       label: 'billing disabled',
       error: billingError(Code.FailedPrecondition, 'BILLING_NOT_CONFIGURED'),
       heading: 'Billing is not configured',
       body: 'Billing is not configured for this deployment.',
-      currency: 'USD',
     },
     {
       label: 'permission denied',
       error: billingError(Code.PermissionDenied),
       heading: 'Permission denied',
       body: 'You do not have permission to view provider rates.',
-      currency: 'USD',
     },
     {
       label: 'generic failure',
       error: billingError(Code.Internal),
       heading: 'Unable to load provider rates',
       body: 'Provider rates could not be loaded. Try again later.',
-      currency: 'USD',
     },
-  ])('shows a distinct $label state with safe copy', async ({ error, heading, body, currency }) => {
-    const user = userEvent.setup();
+  ])('shows a distinct $label state with safe copy', async ({ error, heading, body }) => {
     renderRatesPage({
       onProviderRateCardItemsList: () => {
         throw error;
       },
     });
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), currency);
 
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
     expect(screen.getByText(body)).toBeInTheDocument();
@@ -328,7 +309,6 @@ describe('ProviderRatesPage', () => {
         throw billingError(Code.FailedPrecondition, 'BILLING_ACCOUNT_UNAVAILABLE');
       },
     });
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
     await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
     const requestsAfterOpeningTenantFilter = calls.requests.length;
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
@@ -356,7 +336,6 @@ describe('ProviderRatesPage', () => {
         throw billingError(Code.Unimplemented);
       },
     });
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
     await user.click(screen.getByRole('button', { name: 'Tenant filter' }));
     await user.click(await screen.findByRole('option', { name: 'Alpha tenant' }));
 
@@ -368,14 +347,12 @@ describe('ProviderRatesPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('lets rates load when billing-status lookup fails and the currency is set', async () => {
-    const user = userEvent.setup();
+  it('lets rates load when billing-status lookup fails', async () => {
     const calls = renderRatesPage({
       onBillingProviderStatusGet: () => {
         throw billingError(Code.Unavailable);
       },
     });
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
 
     expect(
       await screen.findByRole('heading', { name: 'No provider rates found' }),
@@ -384,7 +361,6 @@ describe('ProviderRatesPage', () => {
   });
 
   it('hides a previously loaded table if a later provider request fails', async () => {
-    const user = userEvent.setup();
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
     });
@@ -400,7 +376,6 @@ describe('ProviderRatesPage', () => {
       },
       { queryClient },
     );
-    await user.type(screen.getByRole('textbox', { name: 'Currency code' }), 'USD');
     expect(await screen.findByRole('grid', { name: 'Provider rates' })).toBeInTheDocument();
 
     shouldFail = true;

@@ -9,29 +9,18 @@ import { apiQueryKey } from '../types';
 
 const LIST_PAGE_SIZE = 100;
 
-export type ProviderRateService = 'compute_instance' | 'cluster';
-
 export interface UseProviderRateCardItemsOptions {
-  service: ProviderRateService;
-  currencyCode: string;
   tenantId?: string;
+  enabled?: boolean;
 }
 
-const canonicalCurrencyCode = (currencyCode: string) =>
-  /^[A-Za-z]{3}$/.test(currencyCode) ? currencyCode.toUpperCase() : currencyCode;
-
-export const useProviderRateCardItems = ({
-  service,
-  currencyCode,
-  tenantId,
-}: UseProviderRateCardItemsOptions) => {
+// Service and currency are not sent: the page filters the full list client-side so its option lists stay stable.
+export const useProviderRateCardItems = (options: UseProviderRateCardItemsOptions = {}) => {
+  const { tenantId, enabled = true } = options;
   const client = useApiFetch(ProviderRateCardItems);
-  const requestCurrencyCode = canonicalCurrencyCode(currencyCode);
 
   return useQuery({
     queryKey: apiQueryKey('v1/private/billing/provider_rate_card_items', undefined, {
-      service,
-      currencyCode: requestCurrencyCode,
       tenantId,
     }),
     queryFn: async ({ signal }) => {
@@ -40,8 +29,6 @@ export const useProviderRateCardItems = ({
           {
             limit: LIST_PAGE_SIZE,
             offset,
-            service,
-            currencyCode: requestCurrencyCode,
             ...(tenantId ? { tenantId } : {}),
           },
           { signal },
@@ -50,7 +37,7 @@ export const useProviderRateCardItems = ({
 
       return response.items;
     },
-    enabled: currencyCode.trim() !== '',
+    enabled,
     refetchInterval: false,
   });
 };

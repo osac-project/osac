@@ -2,9 +2,6 @@ import { useState } from 'react';
 import { Bullseye, Spinner, Stack, StackItem } from '@patternfly/react-core';
 
 import {
-  type BillingAccount,
-  BillingAccountState,
-  BillingAccounts,
   BillingProviderState,
   BillingProviderStatuses,
   CatalogPricingInputs,
@@ -15,10 +12,7 @@ import {
 import { useGetResource, useListAllResources } from '../../api/use-resource';
 import { mapBillingConnectError } from '../../api/v1/billing-errors';
 import { useCatalogPricingInputs } from '../../api/v1/catalog-pricing-inputs';
-import {
-  type ProviderRateService,
-  useProviderRateCardItems,
-} from '../../api/v1/provider-rate-card-items';
+import { useProviderRateCardItems } from '../../api/v1/provider-rate-card-items';
 import ProviderRateCardItemsTable from '../../components/Billing/ProviderRateCardItemsTable';
 import ProviderRatesFilters from '../../components/Billing/ProviderRatesFilters';
 import ProviderRatesHelp from '../../components/Billing/ProviderRatesHelp';
@@ -36,6 +30,9 @@ const PROVIDER_UNAVAILABLE_REASONS = new Set([
   'TIMEOUT',
 ]);
 
+const distinctSorted = (values: string[]) =>
+  [...new Set(values.filter((value) => value !== ''))].sort((a, b) => a.localeCompare(b));
+
 export const ProviderRatesPage = () => {
   const { t } = useTranslation();
   const { allowed: ratesAllowed } = usePermissions(ProviderRateCardItems, 'list');
@@ -48,27 +45,18 @@ export const ProviderRatesPage = () => {
   const providerStatus = status.data?.object;
   const isNotConfigured = providerStatus?.state === BillingProviderState.NOT_CONFIGURED;
   const statusPermissionDenied = mapBillingConnectError(status.error).kind === 'permission_denied';
-  const [service, setService] = useState<ProviderRateService>('compute_instance');
-  const [currencyDraft, setCurrencyDraft] = useState('');
+  const [service, setService] = useState('');
+  const [currencyCode, setCurrencyCode] = useState('');
   const [tenantId, setTenantId] = useState<string | undefined>();
   const canLoadRates =
     ratesAllowed && !status.isLoading && !isNotConfigured && !statusPermissionDenied;
-  const currencyCode = canLoadRates && currencyDraft.trim() !== '' ? currencyDraft : '';
   const rates = useProviderRateCardItems({
-    service,
-    currencyCode,
     tenantId,
+    enabled: canLoadRates,
   });
   const catalogInputs = useCatalogPricingInputs({ enabled: ratesAllowed && catalogAllowed });
   const tenants = useListAllResources(Tenants, undefined, {
     enabled: ratesAllowed,
-    refetchInterval: false,
-  });
-  const billingConfigured =
-    providerStatus?.state === BillingProviderState.AVAILABLE ||
-    providerStatus?.state === BillingProviderState.UNAVAILABLE;
-  const accounts = useListAllResources(BillingAccounts, undefined, {
-    enabled: ratesAllowed && billingConfigured,
     refetchInterval: false,
   });
 
@@ -76,14 +64,17 @@ export const ProviderRatesPage = () => {
     id: tenant.id,
     name: tenant.metadata?.name || tenant.id,
   }));
-  const usableAccounts = (accounts.data?.items ?? []).filter(
-    (account: BillingAccount) =>
-      (account.status?.displayName ?? '').trim() !== '' ||
-      account.status?.state === BillingAccountState.ACTIVE,
+  const loadedItems = rates.data ?? [];
+  const serviceOptions = distinctSorted(loadedItems.map((item) => item.service));
+  const currencyOptions = distinctSorted(loadedItems.map((item) => item.currencyCode));
+  // A selection that is absent after a tenant change falls back to All.
+  const selectedService = serviceOptions.includes(service) ? service : '';
+  const selectedCurrency = currencyOptions.includes(currencyCode) ? currencyCode : '';
+  const visibleItems = loadedItems.filter(
+    (item) =>
+      (selectedService === '' || item.service === selectedService) &&
+      (selectedCurrency === '' || item.currencyCode === selectedCurrency),
   );
-  const currencySuggestions = [
-    ...new Set(usableAccounts.map((account) => account.status?.baseCurrency ?? '')),
-  ].filter((currency) => currency.trim().length > 0);
 
   if (!ratesAllowed) {
     return <UnauthorizedErrorState headingLevel="h1" />;
@@ -113,7 +104,7 @@ export const ProviderRatesPage = () => {
   };
 
   const ratesError = rates.error;
-  const isLoading = status.isLoading || (currencyCode !== '' && rates.isLoading);
+  const isLoading = status.isLoading || rates.isLoading;
   let pageState: ProviderRatesStateKind | undefined;
   if (statusPermissionDenied) {
     pageState = 'permission_denied';
@@ -121,9 +112,7 @@ export const ProviderRatesPage = () => {
     pageState = 'billing_not_configured';
   } else if (ratesError) {
     pageState = stateForError(ratesError, Boolean(tenantId));
-  } else if (!isLoading && currencyDraft.trim() === '') {
-    pageState = 'currency_prompt';
-  } else if (!isLoading && rates.data?.length === 0) {
+  } else if (!isLoading && rates.isSuccess && visibleItems.length === 0) {
     pageState = 'empty';
   }
 
@@ -132,11 +121,12 @@ export const ProviderRatesPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ProviderRatesFilters
-            service={service}
+            service={selectedService}
             onServiceChange={setService}
-            currencyCode={currencyDraft}
-            onCurrencyCodeChange={setCurrencyDraft}
-            currencySuggestions={currencySuggestions}
+            services={serviceOptions}
+            currencyCode={selectedCurrency}
+            onCurrencyCodeChange={setCurrencyCode}
+            currencies={currencyOptions}
             tenantId={tenantId}
             onTenantChange={setTenantId}
             tenants={tenantOptions}
@@ -157,7 +147,7 @@ export const ProviderRatesPage = () => {
             />
           ) : (
             <ProviderRateCardItemsTable
-              items={rates.data ?? []}
+              items={visibleItems}
               catalogInputs={catalogInputs.data ?? []}
             />
           )}

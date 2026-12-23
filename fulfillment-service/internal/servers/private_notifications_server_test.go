@@ -464,6 +464,22 @@ var _ = Describe("Private notifications server", func() {
 				Expect(copyIDs(master.GetId())).To(BeEmpty())
 			})
 
+			It("Does not backfill a user created after the announcement", func() {
+				insertUser("fanout-late-user", "late-user", testTenant)
+				master := tenantAnnouncement("fanout-late")
+				// The user that appears after the announcement gets no copy;
+				// only the user that existed at create time has one.
+				insertUser("fanout-later-user", "later-user", testTenant)
+
+				ids := copyIDs(master.GetId())
+				Expect(ids).To(HaveLen(1))
+				fetched, err := server.Get(ctx, privatev1.NotificationsGetRequest_builder{
+					Id: ids[0],
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(fetched.GetObject().GetSpec().GetRecipientId()).To(Equal("late-user"))
+			})
+
 			It("Keeps a caller-supplied source annotation out of the stored object", func() {
 				created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 					Object: privatev1.Notification_builder{

@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
+import { expectVmSshLogin } from './vm_ssh';
 import { VmCreatePage } from '../../../../libs/locators/vms';
 import {
   expectComputeInstanceCatalogItem,
   expectComputeInstanceCreation,
 } from '../../../../libs/osac-cli/src/compute_instance';
+import { tenantSshKeyName } from '../../../../libs/osac-cli/src/secret';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -17,6 +19,7 @@ import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
+  tenantSshKeyFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
   expectVmDetailsPage,
@@ -39,7 +42,7 @@ const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
 
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000);
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('catalog-launch', 'Skipped: tenant_name is not configured.');
@@ -124,7 +127,9 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
       const selectedSshKey = await selectOption(
         page,
         VmCreatePage.sshPublicKey,
-        /^(?!No secret available$).+/,
+        tenantSshKeyName(tenantName),
+        0,
+        true,
       );
       await page.locator(...VmCreatePage.cloudInit).fill(cloudInit);
       await page.getByRole(...VmCreatePage.next).click();
@@ -191,4 +196,8 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     await expectVmDetailsToBeRunning(page);
     await expectVmIpAddresses(page, ips);
   });
+
+  await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
+    expectVmSshLogin(ips.externalIp, tenantSshKeyFilePath(tenantName)),
+  );
 });

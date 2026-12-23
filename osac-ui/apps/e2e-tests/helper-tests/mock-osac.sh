@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 
+if [[ $# == 10 && "$1 $2 $3 $4 $5 $6 $7 $8 $9" == '--tenant test-tenant create secret --name test-tenant-ssh-key --type ssh-public-key --from-file' && ${10} == public_key=*.pub ]]; then
+  cp "${10#public_key=}" "${OSAC_CLI_TEST_PUBLIC_KEY:?}"
+  exit 0
+fi
+
 if [[ "${OSAC_CLI_TEST_FAIL:-0}" == 1 ]]; then
   echo 'simulated CLI failure' >&2
   exit 1

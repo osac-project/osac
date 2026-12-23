@@ -23,7 +23,7 @@ ARG PNPM_RELEASE=10.34.5
 # The build runs as root: the prepare script installs packages with dnf.
 USER 0
 
-RUN microdnf install -y dnf git && microdnf clean all
+RUN microdnf install -y dnf git openssh-clients && microdnf clean all
 
 # Installed system-wide so any run-time user finds it; the prepare script
 # then accepts it instead of installing pnpm under root's home.

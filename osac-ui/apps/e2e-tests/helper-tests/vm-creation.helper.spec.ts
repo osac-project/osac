@@ -1,7 +1,17 @@
 import { expect, test } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { expectComputeInstanceCreation } from '../../../libs/osac-cli/src/compute_instance';
+import { createTenantSshKey } from '../../../libs/osac-cli/src/secret';
+import {
+  removeTenantCredentials,
+  tenantSshKeyFilePath,
+} from '../../../libs/test-utils/src/tenants.page';
 import { expectVmIpAddresses } from '../../../libs/test-utils/src/vms.page';
 
 const expected = { instanceType: 'small', diskImage: 'fedora' };
@@ -29,6 +39,25 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
   process.env = originalEnv;
+});
+
+test('keeps the private key matching the public key registered through the CLI', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'osac-key-test-'));
+  try {
+    process.env.OSAC_E2E_CREDENTIALS_DIR = directory;
+    const key = tenantSshKeyFilePath('test-tenant');
+    await mkdir(dirname(key), { mode: 0o700 });
+    const registered = join(directory, 'registered.pub');
+    process.env.OSAC_CLI_TEST_PUBLIC_KEY = registered;
+    await createTenantSshKey('test-tenant', key);
+    expect((await stat(key)).mode & 0o777).toBe(0o600);
+    const { stdout } = await promisify(execFile)('ssh-keygen', ['-y', '-f', key]);
+    expect((await readFile(registered, 'utf8')).split(' ')[1]).toBe(stdout.trim().split(' ')[1]);
+    await removeTenantCredentials('test-tenant');
+    await expect(stat(key)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('prefers the address reported for the VM subnet over the default interface', async () => {

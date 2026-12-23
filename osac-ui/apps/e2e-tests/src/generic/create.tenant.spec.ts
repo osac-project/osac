@@ -16,6 +16,7 @@ import {
   readTenantCredentials,
   tenantCredentialsFilePath,
   tenantReplacementPassword,
+  tenantSshKeyFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import { readTenantRunState, writeTenantRunState } from '../shared/run_state';
 import {
@@ -166,6 +167,6 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    () => createTenantSshKey(configuredTenantName),
+    () => createTenantSshKey(configuredTenantName, tenantSshKeyFilePath(configuredTenantName)),
   );
 });

@@ -2870,127 +2870,114 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(retry).To(Equal(sshKeyResolutionRetry))
 		})
 
-		It("rejects malformed or out-of-scope protected Secret references", func() {
-			validReference := privatev1.SecretReference_builder{
-				Id: "key-id", Name: "key", Project: "system",
-			}.Build()
-			validSecret := privatev1.Secret_builder{
-				Id: "key-id",
-				Metadata: privatev1.Metadata_builder{
-					Name: "key", Tenant: "tenant1", Project: "system",
-				}.Build(),
-				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-				Data: map[string][]byte{"public_key": []byte(launchTestKey)},
-			}.Build()
+		validReference := privatev1.SecretReference_builder{
+			Id: "key-id", Name: "key", Project: "system",
+		}.Build()
+		validSecretMetadata := privatev1.Metadata_builder{
+			Name: "key", Tenant: "tenant1", Project: "system",
+		}.Build()
 
-			tests := []struct {
-				name      string
-				reference *privatev1.SecretReference
-				client    *stubSSHKeyClient
-				expectGet bool
-			}{
-				{
-					name: "foreign tenant selector",
-					reference: privatev1.SecretReference_builder{
-						Id: "key-id", Name: "key", Project: "system", Tenant: "tenant2",
-					}.Build(),
-					client: &stubSSHKeyClient{},
-				},
-				{
-					name: "shared selector",
-					reference: privatev1.SecretReference_builder{
-						Id: "key-id", Name: "key", Project: "system", Shared: true,
-					}.Build(),
-					client: &stubSSHKeyClient{},
-				},
-				{
-					name:      "missing owner-scope name",
-					reference: privatev1.SecretReference_builder{Id: "key-id", Project: "system"}.Build(),
-					client:    &stubSSHKeyClient{},
-				},
-				{
-					name:      "owner-scope list failure",
-					reference: validReference,
-					client:    &stubSSHKeyClient{listErr: stderrors.New("list failed")},
-				},
-				{
-					name:      "owner-scope list cardinality mismatch",
-					reference: validReference,
-					client: &stubSSHKeyClient{listResponse: privatev1.SecretsListResponse_builder{
+		DescribeTable("rejects malformed or out-of-scope protected Secret references",
+			func(reference *privatev1.SecretReference, client *stubSSHKeyClient, expectGet bool) {
+				_, err := (&ClusterOrderReconciler{SecretsClient: client}).resolveClusterOrderSSHKey(
+					context.Background(), "tenant1", reference)
+				Expect(err).To(HaveOccurred())
+				if expectGet {
+					Expect(client.getIDs).To(ConsistOf("key-id"))
+				} else {
+					Expect(client.getIDs).To(BeEmpty())
+				}
+			},
+			Entry("foreign tenant selector",
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system", Tenant: "tenant2",
+				}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("shared selector",
+				privatev1.SecretReference_builder{
+					Id: "key-id", Name: "key", Project: "system", Shared: true,
+				}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("missing owner-scope name",
+				privatev1.SecretReference_builder{Id: "key-id", Project: "system"}.Build(),
+				&stubSSHKeyClient{secretID: "key-id"}, false,
+			),
+			Entry("owner-scope list failure",
+				validReference,
+				&stubSSHKeyClient{secretID: "key-id", listErr: stderrors.New("list failed")}, false,
+			),
+			Entry("owner-scope list cardinality mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
 						Size: 0, Total: 0,
-					}.Build()},
-				},
-				{
-					name:      "owner-scope list metadata mismatch",
-					reference: validReference,
-					client: &stubSSHKeyClient{listResponse: privatev1.SecretsListResponse_builder{
+					}.Build(),
+				}, false,
+			),
+			Entry("owner-scope list metadata mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
 						Size: 1, Total: 1,
 						Items: []*privatev1.Secret{privatev1.Secret_builder{
-							Id: "key-id", Metadata: privatev1.Metadata_builder{
+							Id: "key-id",
+							Metadata: privatev1.Metadata_builder{
 								Name: "other", Tenant: "tenant1", Project: "system",
 							}.Build(),
 						}.Build()},
-					}.Build()},
-				},
-				{
-					name:      "Secret Get failure",
-					reference: validReference,
-					client:    &stubSSHKeyClient{getErr: stderrors.New("get failed")},
-					expectGet: true,
-				},
-				{
-					name:      "nil Secret response",
-					reference: validReference,
-					client:    &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{}.Build()},
-					expectGet: true,
-				},
-				{
-					name:      "fetched Secret metadata mismatch",
-					reference: validReference,
-					client: &stubSSHKeyClient{
-						listResponse: privatev1.SecretsListResponse_builder{
-							Size: 1, Total: 1,
-							Items: []*privatev1.Secret{privatev1.Secret_builder{
-								Id: "key-id", Metadata: validSecret.GetMetadata(),
-							}.Build()},
-						}.Build(),
-						getResponse: privatev1.SecretsGetResponse_builder{
-							Object: privatev1.Secret_builder{
-								Id: "key-id", Metadata: privatev1.Metadata_builder{
-									Name: "other", Tenant: "tenant1", Project: "system",
-								}.Build(),
-								Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
-							}.Build(),
-						}.Build(),
-					},
-					expectGet: true,
-				},
-				{
-					name:      "wrong Secret type",
-					reference: validReference,
-					client: &stubSSHKeyClient{getResponse: privatev1.SecretsGetResponse_builder{
+					}.Build(),
+				}, false,
+			),
+			Entry("Secret Get failure",
+				validReference,
+				&stubSSHKeyClient{secretID: "key-id", getErr: stderrors.New("get failed")}, true,
+			),
+			Entry("nil Secret response",
+				validReference,
+				&stubSSHKeyClient{
+					secretID:    "key-id",
+					getResponse: privatev1.SecretsGetResponse_builder{}.Build(),
+				}, true,
+			),
+			Entry("fetched Secret metadata mismatch",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					listResponse: privatev1.SecretsListResponse_builder{
+						Size: 1, Total: 1,
+						Items: []*privatev1.Secret{privatev1.Secret_builder{
+							Id: "key-id", Metadata: validSecretMetadata,
+						}.Build()},
+					}.Build(),
+					getResponse: privatev1.SecretsGetResponse_builder{
 						Object: privatev1.Secret_builder{
-							Id: "key-id", Metadata: validSecret.GetMetadata(),
-							Type: privatev1.SecretType_SECRET_TYPE_UNSPECIFIED,
+							Id: "key-id",
+							Metadata: privatev1.Metadata_builder{
+								Name: "other", Tenant: "tenant1", Project: "system",
+							}.Build(),
+							Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 						}.Build(),
-					}.Build()},
-					expectGet: true,
-				},
-			}
-
-			for _, test := range tests {
-				By(test.name)
-				test.client.secretID = "key-id"
-				_, err := (&ClusterOrderReconciler{SecretsClient: test.client}).resolveClusterOrderSSHKey(
-					context.Background(), "tenant1", test.reference)
-				Expect(err).To(HaveOccurred())
-				if test.expectGet {
-					Expect(test.client.getIDs).To(ConsistOf("key-id"))
-				} else {
-					Expect(test.client.getIDs).To(BeEmpty())
-				}
-			}
-		})
+					}.Build(),
+				}, true,
+			),
+			Entry("wrong Secret type",
+				validReference,
+				&stubSSHKeyClient{
+					secretID: "key-id",
+					getResponse: privatev1.SecretsGetResponse_builder{
+						Object: privatev1.Secret_builder{
+							Id:       "key-id",
+							Metadata: validSecretMetadata,
+							Type:     privatev1.SecretType_SECRET_TYPE_UNSPECIFIED,
+						}.Build(),
+					}.Build(),
+				}, true,
+			),
+		)
 
 		It("checks owner metadata before resolving an ID-only Secret reference in a tenant project", func() {
 			client := &stubSSHKeyClient{

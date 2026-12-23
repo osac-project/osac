@@ -573,6 +573,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 			})
 
 			It("preserves a protected SSH-key policy when a tenant writer replaces it", func() {
+				By("creating the protected key in the tenant system project")
 				seedTenantProject(testTenant, "system")
 				const secretID = "cluster-catalog-protected-key"
 				_, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
@@ -585,6 +586,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 				}.Build()).Do(ctx)
 				Expect(err).NotTo(HaveOccurred())
 
+				By("creating a catalog item with the protected SSH key")
 				created, err := server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
 					Object: privatev1.ClusterCatalogItem_builder{
 						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
@@ -599,6 +601,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
 
+				By("preparing a tenant-scoped writer without a platform grant")
 				restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
 				restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
 					Return(collections.NewSet(testTenant), nil).AnyTimes()
@@ -613,6 +616,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 					Build()
 				Expect(err).NotTo(HaveOccurred())
 
+				By("rejecting the replacement and checking that the original policy remains stored")
 				_, err = restrictedServer.Update(ctx, privatev1.ClusterCatalogItemsUpdateRequest_builder{
 					Object: privatev1.ClusterCatalogItem_builder{
 						Id: created.GetObject().GetId(),

@@ -7,7 +7,7 @@ import QuestionCircleIcon from '@patternfly/react-icons/dist/esm/icons/question-
 
 export type StatusKind = 'ready' | 'failed' | 'progressing' | 'unspecified';
 
-export type LabelColor = 'green' | 'red' | 'blue' | 'grey';
+export type LabelColor = 'green' | 'red' | 'blue' | 'grey' | 'orange';
 
 type IconStatus = 'success' | 'danger' | 'info' | 'warning' | 'custom';
 

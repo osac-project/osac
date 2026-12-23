@@ -12,10 +12,14 @@ import {
   removeTenantCredentials,
   tenantSshKeyFilePath,
 } from '../../../libs/test-utils/src/tenants.page';
-import { expectVmIpAddresses } from '../../../libs/test-utils/src/vms.page';
+import {
+  expectCreatedVmDetails,
+  expectCreatedVmInList,
+} from '../../../libs/test-utils/src/vms.page';
 
-const expected = { instanceType: 'small', diskImage: 'fedora' };
+const expected = { id: 'vm-id', instanceType: 'small', diskImage: 'fedora' };
 const instance = {
+  id: expected.id,
   metadata: { name: 'test-vm' },
   spec: {
     instance_type: { name: expected.instanceType },
@@ -70,7 +74,9 @@ test('prefers the address reported for the VM subnet over the default interface'
       ],
     },
   });
-  await expect(expectComputeInstanceCreation('test-tenant', 'test-vm', expected)).resolves.toEqual({
+  await expect(
+    expectComputeInstanceCreation('test-tenant', 'test-vm', expected),
+  ).resolves.toMatchObject({
     internalIp: '10.0.0.2',
     externalIp: '192.0.2.1',
   });
@@ -79,6 +85,9 @@ test('prefers the address reported for the VM subnet over the default interface'
 test('uses the default interface when attachment status is absent', async () => {
   process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify(instance);
   await expect(expectComputeInstanceCreation('test-tenant', 'test-vm', expected)).resolves.toEqual({
+    name: 'test-vm',
+    instanceType: 'small',
+    diskImage: 'fedora',
     internalIp: '10.0.0.1',
     externalIp: '192.0.2.1',
   });
@@ -91,21 +100,54 @@ test('rejects a running VM with a different disk image', async () => {
   ).rejects.toThrow(/diskImage/);
 });
 
-test('matches CLI addresses only in their respective VM details fields', async ({ page }) => {
+test('rejects a stale describe state even when get reports Running', async () => {
   process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify(instance);
-  const ips = await expectComputeInstanceCreation('test-tenant', 'test-vm', expected);
+  process.env.OSAC_CLI_TEST_STATE = 'STOPPED';
+  await expect(expectComputeInstanceCreation('test-tenant', 'test-vm', expected)).rejects.toThrow(
+    /STOPPED/,
+  );
+});
+
+test('checks CLI fields on the named VM row even when another VM matches', async ({ page }) => {
+  process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify(instance);
+  const vm = await expectComputeInstanceCreation('test-tenant', 'test-vm', expected);
+  const row = (name: string, image: string) => `<tr>
+    <td data-label="Name">${name}</td><td data-label="Status">Running</td>
+    <td data-label="Instance type">small</td><td data-label="Disk image">${image}</td>
+    <td data-label="External IP">192.0.2.1</td></tr>`;
   await page.setContent(`
+    <button id="list-view" aria-pressed="true">List</button>
+    <table role="grid" aria-label="Virtual machines"><tbody>
+      ${row('other-vm', 'other')}${row('test-vm', 'fedora')}
+    </tbody></table>`);
+  await expectCreatedVmInList(page, vm);
+  await expect(expectCreatedVmInList(page, { ...vm, diskImage: 'other' }, 500)).rejects.toThrow(
+    /Disk image/,
+  );
+});
+
+test('matches CLI configuration and addresses in their respective VM details fields', async ({
+  page,
+}) => {
+  process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify(instance);
+  const vm = await expectComputeInstanceCreation('test-tenant', 'test-vm', expected);
+  await page.setContent(`
+    <dl><div><dt>Instance type</dt><dd>small<button aria-label="Edit"></button></dd></div>
+        <div><dt>Disk image</dt><dd>fedora</dd></div></dl>
     <dl><div><dt>External IP</dt><dd><div>192.0.2.1</div><button>Detach</button></dd></div></dl>
     <table aria-label="Networking"><tbody><tr>
       <td data-label="Internal IP">10.0.0.1</td>
     </tr></tbody></table>
   `);
-  await expectVmIpAddresses(page, ips);
+  await expectCreatedVmDetails(page, vm);
+  await expect(expectCreatedVmDetails(page, { ...vm, instanceType: 'sm' }, 500)).rejects.toThrow(
+    /Instance type/,
+  );
   await expect(
-    expectVmIpAddresses(page, { ...ips, internalIp: ips.externalIp }, 500),
+    expectCreatedVmDetails(page, { ...vm, internalIp: vm.externalIp }, 500),
   ).rejects.toThrow(/Internal IP/);
   await expect(
-    expectVmIpAddresses(page, { ...ips, externalIp: ips.internalIp }, 500),
+    expectCreatedVmDetails(page, { ...vm, externalIp: vm.internalIp }, 500),
   ).rejects.toThrow(/External IP/);
 });
 

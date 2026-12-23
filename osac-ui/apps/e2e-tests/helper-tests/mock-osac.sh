@@ -10,6 +10,10 @@ if [[ "${OSAC_CLI_TEST_FAIL:-0}" == 1 ]]; then
   echo 'simulated CLI failure' >&2
   exit 1
 fi
+if [[ $# == 5 && "$*" == '--tenant test-tenant describe computeinstance test-vm' ]]; then
+  printf 'ID:  vm-id\nCatalog Item:  test-catalog\nState:  %s\n' "${OSAC_CLI_TEST_STATE:-RUNNING}"
+  exit 0
+fi
 if [[ "$#" == 7 && "$1" == '--tenant' && "$2" == 'test-tenant' && "$3" == 'get' && "$4" == 'computeinstance' && "$5" == 'test-vm' && "$6" == '--output' && "$7" == 'json' ]]; then
   if [[ -n "${OSAC_CLI_TEST_COUNT_FILE:-}" ]]; then
     count=0

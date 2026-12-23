@@ -22,10 +22,11 @@ import {
   tenantSshKeyFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
+  expectCreatedVmDetails,
+  expectCreatedVmInList,
   expectVmDetailsPage,
   expectVmDetailsToBeRunning,
-  expectVmIpAddresses,
-  expectVmToBeRunning,
+  getVmDetailsId,
   openVmDetailsPage,
   openVmsPage,
   waitForVmToBeRunning,
@@ -175,29 +176,31 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     waitForVmToBeRunning(page, vmName),
   );
 
-  const ips = await testStep(
+  const vmId = getVmDetailsId(page);
+  const vm = await testStep(
     'catalog-launch',
     'Verify VM configuration, status and IPs through the CLI',
     () =>
       expectComputeInstanceCreation(tenantName, vmName, {
+        id: vmId,
         instanceType: instanceTypeTestData.name,
         diskImage: catalogTestData.fields.diskImage.name,
       }),
   );
 
-  await testStep('catalog-launch', `Verify the VM "${vmName}" appears in the VM list`, async () => {
+  await testStep('catalog-launch', 'Compare the VM list row with the CLI', async () => {
     await openVmsPage(page);
-    await expectVmToBeRunning(page, vmName, 60_000);
+    await expectCreatedVmInList(page, vm);
   });
 
-  await testStep('catalog-launch', `Verify the VM "${vmName}" details page`, async () => {
-    await openVmDetailsPage(page, vmName);
-    await expectVmDetailsPage(page, vmName);
+  await testStep('catalog-launch', 'Compare the VM details with the CLI', async () => {
+    await openVmDetailsPage(page, vm.name);
+    expect(getVmDetailsId(page)).toBe(vmId);
     await expectVmDetailsToBeRunning(page);
-    await expectVmIpAddresses(page, ips);
+    await expectCreatedVmDetails(page, vm);
   });
 
   await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
-    expectVmSshLogin(ips.externalIp, tenantSshKeyFilePath(tenantName)),
+    expectVmSshLogin(vm.externalIp, tenantSshKeyFilePath(tenantName)),
   );
 });

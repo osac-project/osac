@@ -132,32 +132,38 @@ const internalIpAddress = ({ spec, status }: ComputeInstance): string => {
   );
 };
 
+export interface CreatedVm {
+  name: string;
+  instanceType: string;
+  diskImage: string;
+  internalIp: string;
+  externalIp: string;
+}
+
 /** Check the submitted configuration and wait for both addresses requested by the wizard. */
 export const expectComputeInstanceCreation = async (
   tenantName: string,
   name: string,
-  expected: { instanceType: string; diskImage: string },
+  expected: { id: string; instanceType: string; diskImage: string },
   timeout = 60_000,
-): Promise<{ internalIp: string; externalIp: string }> => {
-  let addresses = { internalIp: '', externalIp: '' };
+): Promise<CreatedVm> => {
+  let vm: CreatedVm | undefined;
   await expect
     .poll(
       async () => {
         const instance = await getComputeInstance(tenantName, name);
-        expect({
-          name: instance.metadata?.name,
-          instanceType: instance.spec?.instance_type?.name,
-          diskImage: instance.spec?.disk_image?.name,
-        }).toEqual({ name, ...expected });
-
-        addresses = {
+        vm = {
+          name: instance.metadata?.name ?? '',
+          instanceType: instance.spec?.instance_type?.name ?? '',
+          diskImage: instance.spec?.disk_image?.name ?? '',
           internalIp: internalIpAddress(instance),
           externalIp: instance.status?.external_ip_address ?? '',
         };
+        expect({ id: instance.id, ...vm }).toMatchObject({ name, ...expected });
         return {
           state: instance.status?.state,
-          hasInternalIPv4: isIPv4(addresses.internalIp),
-          hasExternalIPv4: isIPv4(addresses.externalIp),
+          hasInternalIPv4: isIPv4(vm.internalIp),
+          hasExternalIPv4: isIPv4(vm.externalIp),
         };
       },
       {
@@ -171,7 +177,21 @@ export const expectComputeInstanceCreation = async (
       hasInternalIPv4: true,
       hasExternalIPv4: true,
     });
-  return addresses;
+  if (!vm) {
+    throw new Error('The CLI did not return a VM.');
+  }
+  // describe currently omits the configuration and IPs checked above (OSAC-8723).
+  const result = await runOsacCommand([
+    '--tenant',
+    tenantName,
+    'describe',
+    'computeinstance',
+    name,
+  ]);
+  expectOsacCommandSucceeded(result, `Describe compute instance '${name}'`);
+  expect(result.stdout.match(/^ID:\s+(\S+)/m)?.[1]).toBe(expected.id);
+  expect(result.stdout.match(/^State:\s+(\S+)/m)?.[1]).toBe('RUNNING');
+  return vm;
 };
 
 /** Verify the VM references the catalog item from which it was launched. */

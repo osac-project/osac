@@ -1,4 +1,5 @@
 {{- if .Values.install }}
+{{- $obs := (.Values.global | default dict).observability | default dict }}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -690,11 +691,30 @@ spec:
                 description: Reference to the KubeVirt VirtualMachine CR created by
                   this ComputeInstance
                 properties:
+{{- if and $obs.enabled (eq $obs.backend "acm") }}
+                  hostingClusterID:
+                    description: HostingClusterID is the OpenShift cluster ID observed
+                      on the VM target.
+                    type: string
+{{- end }}
                   kubeVirtVirtualMachineName:
                     type: string
                   namespace:
                     description: Namespace that contains the VirtualMachine resources
                     type: string
+{{- if and $obs.enabled (eq $obs.backend "acm") }}
+                  resourceUID:
+                    description: ResourceUID identifies the observed VirtualMachine,
+                      not the ComputeInstance.
+                    type: string
+{{- end }}
+{{- if and $obs.enabled (eq $obs.backend "acm") }}
+                  targetObservedAt:
+                    description: TargetObservedAt is the Unix time of the last verified
+                      target observation.
+                    format: int64
+                    type: integer
+{{- end }}
                 required:
                 - kubeVirtVirtualMachineName
                 - namespace

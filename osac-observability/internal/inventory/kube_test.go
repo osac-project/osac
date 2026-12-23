@@ -33,6 +33,47 @@ func unstructuredObject(kind Kind, annotations map[string]string) *unstructured.
 	return object
 }
 
+func TestTargetPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		kind      Kind
+		ref, name string
+	}{
+		{KindComputeInstances, "virtualMachineReference", "kubeVirtVirtualMachineName"},
+		{KindClusterOrders, "clusterReference", "hostedClusterName"},
+	} {
+		cr := unstructuredObject(tc.kind, map[string]string{TenantAnnotation: "tenant"})
+		ref := map[string]any{tc.name: "guest", "namespace": "ns", "resourceUID": "target-uid", "targetObservedAt": int64(100)}
+		cr.Object["status"] = map[string]any{tc.ref: ref}
+		for _, id := range []string{"host-a", "host-b", ""} {
+			ref["hostingClusterID"] = id
+			o, ok := toObject(tc.kind, cr)
+			if !ok {
+				t.Fatal("lost standalone scope")
+			}
+			got := BuildSnapshot([]Object{o}).Ownerships()
+			if id == "" {
+				if len(got) != 0 {
+					t.Fatal("unplaced resource published")
+				}
+			} else if len(got) != 1 || got[0].Key.ClusterID != id || got[0].ResourceUID != "target-uid" || !got[0].Fresh(159) || got[0].Fresh(160) {
+				t.Fatalf("wrong hosting identity: %+v", got)
+			}
+		}
+	}
+}
+
+func TestTerminatingScope(t *testing.T) {
+	cr := unstructuredObject(KindComputeInstances, map[string]string{TenantAnnotation: "tenant"})
+	cr.Object["metadata"].(map[string]any)["deletionTimestamp"] = "2026-10-02T00:00:00Z"
+	cr.Object["status"] = map[string]any{"virtualMachineReference": map[string]any{
+		"namespace": "ns", "kubeVirtVirtualMachineName": "guest", "hostingClusterID": "host", "resourceUID": "vm",
+	}}
+	o, ok := toObject(KindComputeInstances, cr)
+	if !ok || o.VMName != "guest" || len(BuildSnapshot([]Object{o}).Ownerships()) != 0 {
+		t.Fatal("termination must withdraw ACM claims without removing standalone scope")
+	}
+}
+
 func TestToObject(t *testing.T) {
 	t.Run("cluster order", func(t *testing.T) {
 		object := unstructuredObject(KindClusterOrders, map[string]string{

@@ -136,6 +136,7 @@ func toObject(kind Kind, unstructuredObject *unstructured.Unstructured) (Object,
 		}
 		object.HostedCluster = cluster
 		object.HostedNamespace = namespace
+		readPlacement(&object, unstructuredObject, "clusterReference")
 	case KindComputeInstances:
 		vmName, _, _ := unstructured.NestedString(unstructuredObject.Object,
 			"status", "virtualMachineReference", "kubeVirtVirtualMachineName")
@@ -146,6 +147,7 @@ func toObject(kind Kind, unstructuredObject *unstructured.Unstructured) (Object,
 		}
 		object.VMName = vmName
 		object.VMNamespace = vmNamespace
+		readPlacement(&object, unstructuredObject, "virtualMachineReference")
 		object.TenantNamespace, _, _ = unstructured.NestedString(unstructuredObject.Object,
 			"status", "tenantReference", "namespace")
 		if object.TenantNamespace == "" {
@@ -161,4 +163,14 @@ func toObject(kind Kind, unstructuredObject *unstructured.Unstructured) (Object,
 		return Object{}, false
 	}
 	return object, true
+}
+
+func readPlacement(object *Object, cr *unstructured.Unstructured, ref string) {
+	// Termination withdraws only the ACM placement, not standalone scope.
+	if cr.GetDeletionTimestamp() != nil {
+		return
+	}
+	object.TargetObservedAt, _, _ = unstructured.NestedInt64(cr.Object, "status", ref, "targetObservedAt")
+	object.HostingClusterID, _, _ = unstructured.NestedString(cr.Object, "status", ref, "hostingClusterID")
+	object.ResourceUID, _, _ = unstructured.NestedString(cr.Object, "status", ref, "resourceUID")
 }

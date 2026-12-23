@@ -2,11 +2,17 @@ package v1alpha1
 
 func (ci *ComputeInstance) SetVirtualMachineReferenceNamespace(name string) {
 	ci.EnsureVirtualMachineReference()
+	if ref := ci.Status.VirtualMachineReference; ref.Namespace != name {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+	}
 	ci.Status.VirtualMachineReference.Namespace = name
 }
 
 func (ci *ComputeInstance) SetVirtualMachineReferenceKubeVirtVirtualMachineName(name string) {
 	ci.EnsureVirtualMachineReference()
+	if ref := ci.Status.VirtualMachineReference; ref.KubeVirtVirtualMachineName != name {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+	}
 	ci.Status.VirtualMachineReference.KubeVirtVirtualMachineName = name
 }
 

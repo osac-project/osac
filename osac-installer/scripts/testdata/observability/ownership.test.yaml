@@ -1,0 +1,120 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true
+tests:
+- interval: 1m
+  input_series:
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm"}'
+    values: '10x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="vm"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="t",osac_project="one",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="t",osac_project="one",osac_has_project="true",replica="2"}'
+    values: '1x6'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="b",namespace="ns",name="vm"}'
+    values: '20x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="b",namespace="ns",name="vm"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="b",namespace="ns",name="vm",osac_tenant="independent",osac_project="three",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="other"}'
+    values: '30x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="other"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="other",osac_tenant="t",osac_project="two",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="conflict"}'
+    values: '40x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="conflict"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="conflict",osac_tenant="t",osac_project="one",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="conflict",osac_tenant="t",osac_project="old",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="missing"}'
+    values: '50x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="missing"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="expired"}'
+    values: '60x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="expired"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="expired",osac_tenant="t",osac_project="one",osac_has_project="true"}'
+    values: '1x3 _ _ _'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="changed"}'
+    values: '70x6'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="changed"}'
+    values: '0 60 120 180 60 120 180'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="changed",osac_tenant="t",osac_project="one",osac_has_project="true"}'
+    values: '_ _ _ _ 1x2'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="changed",osac_tenant="t",osac_project="old",osac_has_project="true"}'
+    values: '1x3 stale _ _'
+  - series: 'kubelet_volume_stats_used_bytes{workload_cluster_id="a",namespace="ns",persistentvolumeclaim="disk"}'
+    values: '80x6'
+  - series: 'osac_volume_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",persistentvolumeclaim="disk",osac_tenant="t",osac_project="one",osac_has_project="true"}'
+    values: '1x6'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm",instance="old"}'
+    values: '999x4 _ _'
+  - series: 'kubelet_volume_stats_used_bytes{workload_cluster_id="a",namespace="ns",persistentvolumeclaim="disk",instance="old"}'
+    values: '999x4 _ _'
+  - series: 'node_memory_MemTotal_bytes{node="shared"}'
+    values: '999x6'
+  promql_expr_test:
+  - expr: osac:vm_memory_resident_bytes
+    eval_time: 6m
+    exp_samples:
+    - labels: 'osac:vm_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="t",osac_project="one",osac_has_project="true",visibility="provider"}'
+      value: 10
+    - labels: 'osac:vm_memory_resident_bytes{workload_cluster_id="b",namespace="ns",name="vm",osac_tenant="independent",osac_project="three",osac_has_project="true",visibility="provider"}'
+      value: 20
+    - labels: 'osac:vm_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="other",osac_tenant="t",osac_project="two",osac_has_project="true",visibility="provider"}'
+      value: 30
+  - expr: osac:vm_cpu_usage_cores:rate5m
+    eval_time: 6m
+    exp_samples:
+    - labels: 'osac:vm_cpu_usage_cores:rate5m{workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="t",osac_project="one",osac_has_project="true",visibility="provider"}'
+      value: 1
+    - labels: 'osac:vm_cpu_usage_cores:rate5m{workload_cluster_id="b",namespace="ns",name="vm",osac_tenant="independent",osac_project="three",osac_has_project="true",visibility="provider"}'
+      value: 1
+    - labels: 'osac:vm_cpu_usage_cores:rate5m{workload_cluster_id="a",namespace="ns",name="other",osac_tenant="t",osac_project="two",osac_has_project="true",visibility="provider"}'
+      value: 1
+  - expr: osac:volume_used_bytes
+    eval_time: 6m
+    exp_samples:
+    - labels: 'osac:volume_used_bytes{workload_cluster_id="a",namespace="ns",persistentvolumeclaim="disk",osac_tenant="t",osac_project="one",osac_has_project="true",visibility="provider"}'
+      value: 80
+- interval: 15s
+  input_series:
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="vm",resource_uid="first",osac_tenant="old",osac_has_project="false"}'
+    values: '1x26 stale _x30'
+  - series: 'osac_vm_owner_info{visibility="provider",workload_cluster_id="a",namespace="ns",name="vm",resource_uid="second",osac_tenant="new",osac_has_project="false"}'
+    values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1x27'
+  - series: 'kubevirt_vmi_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm"}'
+    values: '10x27 99x28'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="vm"}'
+    values: '0+15x56'
+  - series: 'kubevirt_vmi_cpu_usage_seconds_total{workload_cluster_id="a",namespace="ns",name="vm",instance="old"}'
+    values: '0+30x18 _x38'
+  promql_expr_test:
+  - expr: osac:vm_memory_resident_bytes
+    eval_time: 6m
+    exp_samples:
+    - labels: 'osac:vm_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="old",osac_has_project="false",visibility="provider"}'
+      value: 10
+  - expr: osac:vm_cpu_usage_cores:rate5m
+    eval_time: 6m
+    exp_samples:
+    - labels: 'osac:vm_cpu_usage_cores:rate5m{workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="old",osac_has_project="false",visibility="provider"}'
+      value: 1
+  - expr: '{__name__=~"osac:vm_(memory|cpu).*"}'
+    eval_time: 7m
+    exp_samples: []
+  - expr: '{__name__=~"osac:vm_(memory|cpu).*"}'
+    eval_time: 12m
+    exp_samples: []
+  - expr: osac:vm_memory_resident_bytes
+    eval_time: 13m
+    exp_samples:
+    - labels: 'osac:vm_memory_resident_bytes{workload_cluster_id="a",namespace="ns",name="vm",osac_tenant="new",osac_has_project="false",visibility="provider"}'
+      value: 99

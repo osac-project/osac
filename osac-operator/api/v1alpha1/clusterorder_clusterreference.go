@@ -2,6 +2,9 @@ package v1alpha1
 
 func (co *ClusterOrder) SetClusterReferenceNamespace(name string) {
 	co.EnsureClusterReference()
+	if ref := co.Status.ClusterReference; ref.Namespace != name {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+	}
 	co.Status.ClusterReference.Namespace = name
 }
 
@@ -17,6 +20,9 @@ func (co *ClusterOrder) SetClusterReferenceRoleBindingName(name string) {
 
 func (co *ClusterOrder) SetClusterReferenceHostedClusterName(name string) {
 	co.EnsureClusterReference()
+	if ref := co.Status.ClusterReference; ref.HostedClusterName != name {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+	}
 	co.Status.ClusterReference.HostedClusterName = name
 }
 

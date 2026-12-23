@@ -93,6 +93,18 @@ func TestImageBuildUsesTheComponentContainerfileAndRepoRootContext(t *testing.T)
 	}
 }
 
+func TestInventoryExporterInRuntimeImage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "osac-observability", "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, runtime, _ := strings.Cut(string(raw), "; do")
+	if !strings.Contains(build, " inventory-exporter") ||
+		!strings.Contains(runtime, "COPY --from=builder /opt/app-root/src/bin/inventory-exporter .") {
+		t.Fatal("the shared metricsAuth image must build and ship /inventory-exporter")
+	}
+}
+
 func TestImagePushPushesTheGivenImage(t *testing.T) {
 	repo := repoRoot(t)
 	img := "ghcr.io/osac-project/osac-observability:test"

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -43,6 +44,15 @@ def inject_resource_policy_annotation(content: str) -> str:
 
 def wrap_for_helm(content: str) -> str:
     content = inject_resource_policy_annotation(content)
+    # Keep the ACM-only status schema out of standalone releases.
+    if "                  targetObservedAt:" in content:
+        content = re.sub(
+            r"^                  (?:hostingClusterID|resourceUID|targetObservedAt):\n(?:                    [^\n]*\n)+",
+            r'{{- if and $obs.enabled (eq $obs.backend "acm") }}\n\g<0>{{- end }}\n',
+            content,
+            flags=re.MULTILINE,
+        )
+        content = "{{- $obs := (.Values.global | default dict).observability | default dict }}\n" + content
     return "{{- if .Values.install }}\n" + content + "{{- end }}\n"
 
 

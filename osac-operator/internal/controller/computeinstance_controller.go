@@ -471,10 +471,11 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		return ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}, nil
 	}
 
-	targetClient, err := getTargetClient(ctx, r.mgr, r.targetCluster)
+	target, err := r.mgr.GetCluster(ctx, r.targetCluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	targetClient := target.GetClient()
 
 	// The VM's namespace: the accepted vm_attachment of its NetworkAttachment,
 	// or the Tenant namespace with provider networking disabled.
@@ -499,6 +500,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	// The VM recorded in status. A job launched below cannot have created it
 	// yet: the VM watch reconciles again when it appears.
 	var kv *kubevirtv1.VirtualMachine
+	observed := r.clock().Unix()
 	if instance.Status.VirtualMachineReference != nil {
 		kv, err = r.findKubeVirtVMs(ctx, targetClient, instance, instance.Status.VirtualMachineReference.Namespace)
 		if err != nil {
@@ -548,6 +550,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		}
 		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
 	}
+	result = mergeReconcileResult(result, updateVMIdentity(ctx, target.GetAPIReader(), instance, kv, observed))
 	if provision.Failed() {
 		// A failed provision job is final until the spec changes: a new spec runs the job again
 		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
@@ -1430,6 +1433,25 @@ func (r *ComputeInstanceReconciler) findKubeVirtVMs(ctx context.Context, targetC
 	}
 
 	return &kubeVirtVMList.Items[0], nil
+}
+
+func updateVMIdentity(ctx context.Context, target client.Reader, instance *v1alpha1.ComputeInstance, vm *kubevirtv1.VirtualMachine, observed int64) ctrl.Result {
+	if !acmObservability() {
+		return ctrl.Result{}
+	}
+	refresh := ctrl.Result{RequeueAfter: identityRefresh}
+	ref := instance.Status.VirtualMachineReference
+	if ref == nil {
+		return refresh
+	}
+	if vm == nil || !confirmWorkload(ctx, target, vm, &kubevirtv1.VirtualMachine{}, osacComputeInstanceNameLabel, instance.Name) {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+		return refresh
+	}
+	id, uid := hostingClusterID(ctx, target), string(vm.UID)
+	ref.TargetObservedAt = observationTime(id, uid, ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt, observed)
+	ref.HostingClusterID, ref.ResourceUID = id, uid
+	return refresh
 }
 
 // handleKubeVirtVM records the VM reference and sets the Provisioned and

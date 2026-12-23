@@ -118,11 +118,8 @@ func (s *Store) now() time.Time {
 func (s *Store) Snapshot(now time.Time) (*Snapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, kind := range kinds {
-		listed, ok := s.lastList[kind]
-		if !ok || listed.IsZero() || now.Sub(listed) > s.RefreshInterval {
-			return nil, false
-		}
+	if _, ok := s.syncHealth(now); !ok {
+		return nil, false
 	}
 	if s.cached != nil && s.cachedVersion == s.version {
 		return s.cached, true
@@ -138,6 +135,27 @@ func (s *Store) Snapshot(now time.Time) (*Snapshot, bool) {
 	return s.cached, true
 }
 
+// SyncHealth reports the oldest successful list across all required sources.
+func (s *Store) SyncHealth(now time.Time) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.syncHealth(now)
+}
+
+func (s *Store) syncHealth(now time.Time) (time.Time, bool) {
+	var oldest time.Time
+	for _, kind := range kinds {
+		listed := s.lastList[kind]
+		if listed.IsZero() {
+			return time.Time{}, false
+		}
+		if oldest.IsZero() || listed.Before(oldest) {
+			oldest = listed
+		}
+	}
+	return oldest, now.Sub(oldest) <= s.RefreshInterval
+}
+
 // ingest replaces one kind's objects with a successful list result.
 func (s *Store) ingest(kind Kind, objects []Object) {
 	s.mu.Lock()
@@ -145,7 +163,11 @@ func (s *Store) ingest(kind Kind, objects []Object) {
 	byUID := make(map[string]Object, len(objects))
 	for _, object := range objects {
 		object.Kind = kind
-		byUID[objectKey(object)] = object
+		key := object.UID
+		if key == "" {
+			key = objectKey(object)
+		}
+		byUID[key] = object
 	}
 	s.objects[kind] = byUID
 	s.lastList[kind] = s.now()

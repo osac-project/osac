@@ -60,6 +60,11 @@ spec:
               name: {{ .Values.configSecret.name }}
               optional: {{ .Values.configSecret.optional }}
         env:
+{{- $obs := (.Values.global | default dict).observability | default dict }}
+{{- if and $obs.enabled (eq $obs.backend "acm") }}
+          - name: OSAC_OBSERVABILITY_BACKEND
+            value: "acm"
+{{- end }}
           - name: OSAC_AAP_URL
             value: {{ .Values.aap.url | default "http://osac-aap/api/controller" | quote }}
           {{- if and .Values.aap.tokenSecret .Values.aap.tokenSecret.name }}

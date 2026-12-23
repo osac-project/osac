@@ -5,6 +5,13 @@ metadata:
   labels:
     {{- include "osac-operator.labels" . | nindent 4 }}
 rules:
+{{- $obs := (.Values.global | default dict).observability | default dict }}
+{{- if and $obs.enabled (eq $obs.backend "acm") }}
+- apiGroups: ["config.openshift.io"]
+  resources: ["clusterversions"]
+  resourceNames: ["version"]
+  verbs: ["get"]
+{{- end }}
 - apiGroups:
   - ""
   resources:

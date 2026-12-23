@@ -815,6 +815,7 @@ func (r *ClusterOrderReconciler) handleUpdateWithClusterLookup(
 		return ctrl.Result{}, false, err
 	}
 
+	observed := time.Now().Unix()
 	hc, err := r.findHostedCluster(ctx, instance, ns.GetName())
 	if err != nil {
 		return ctrl.Result{}, false, err
@@ -831,6 +832,7 @@ func (r *ClusterOrderReconciler) handleUpdateWithClusterLookup(
 
 	// If provision job needs polling, requeue for status updates.
 	result := r.withStallRequeue(instance, provisionResult)
+	result = mergeReconcileResult(result, r.recordHostingIdentity(ctx, instance, hc, observed))
 	if clusterOrderUsesEndpointLifecycle(instance) {
 		// Management publication is rechecked even after it becomes ready, and
 		// route/InfraEnv status changes do not all have dedicated watches.
@@ -867,6 +869,25 @@ func (r *ClusterOrderReconciler) pollExistingProvisionJob(
 		return result, err
 	}
 	return result, nil
+}
+
+func (r *ClusterOrderReconciler) recordHostingIdentity(ctx context.Context, instance *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster, observed int64) ctrl.Result {
+	if !acmObservability() {
+		return ctrl.Result{}
+	}
+	refresh := ctrl.Result{RequeueAfter: identityRefresh}
+	ref := instance.Status.ClusterReference
+	if ref == nil {
+		return refresh
+	}
+	if hc == nil || !confirmWorkload(ctx, r.apiReader, hc, &hypershiftv1beta1.HostedCluster{}, osacClusterOrderNameLabel, instance.Name) {
+		ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt = "", "", 0
+		return refresh
+	}
+	id, uid := hostingClusterID(ctx, r.apiReader), string(hc.UID)
+	ref.TargetObservedAt = observationTime(id, uid, ref.HostingClusterID, ref.ResourceUID, ref.TargetObservedAt, observed)
+	ref.HostingClusterID, ref.ResourceUID = id, uid
+	return refresh
 }
 
 func (r *ClusterOrderReconciler) handleHostedCluster(ctx context.Context, instance *v1alpha1.ClusterOrder,

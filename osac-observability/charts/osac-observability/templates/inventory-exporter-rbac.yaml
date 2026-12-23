@@ -1,0 +1,30 @@
+{{- if include "osac-observability.acmStack" . }}
+{{- $ns := include "osac-observability.namespace" . -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-inventory-exporter
+rules:
+  - apiGroups: [osac.openshift.io]
+    resources: [clusterorders, computeinstances, volumes]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-inventory-exporter
+subjects:
+  - kind: ServiceAccount
+    name: inventory-exporter
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-inventory-exporter
+{{- end }}

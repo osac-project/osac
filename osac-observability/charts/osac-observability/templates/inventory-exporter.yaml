@@ -1,0 +1,88 @@
+{{- if include "osac-observability.acmStack" . }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $component := dict "root" . "component" "inventory-exporter" -}}
+{{- $image := .Values.global.observability.services.metricsAuth -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" $component | nindent 4 }}
+spec:
+  selector:
+    {{- include "osac-observability.componentSelectorLabels" $component | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osac-observability.componentLabels" $component | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osac-observability.componentLabels" $component | nindent 8 }}
+    spec:
+      serviceAccountName: inventory-exporter
+      securityContext:
+        {{- include "osac-observability.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: inventory-exporter
+          image: "{{ $image.repository }}:{{ $image.tag }}"
+          command:
+            - /inventory-exporter
+          ports:
+            - name: metrics
+              containerPort: 8080
+          securityContext:
+            {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              port: metrics
+              path: /healthz
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+{{- if .Capabilities.APIVersions.Has "monitoring.rhobs/v1/ServiceMonitor" }}
+---
+apiVersion: monitoring.rhobs/v1
+kind: ServiceMonitor
+metadata:
+  name: inventory-exporter
+  namespace: {{ $ns }}
+  labels:
+    osac.openshift.io/monitoring: applications
+spec:
+  selector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" $component | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: "15s"
+      # Preserve workload namespace instead of the discovery namespace.
+      honorLabels: true
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_service_name]
+          action: keep
+          regex: inventory-exporter
+        - targetLabel: job
+          replacement: inventory-exporter
+{{- end }}
+{{- end }}

@@ -8,7 +8,8 @@
 .PHONY: all clean helm-lint render-test test go-test image-build image-push
 
 # The helper image (remote-write-config, query-allowlist,
-# admin-credentials, query-auth-gate) is built from the monorepo root
+# admin-credentials, query-auth-gate, metrics-stamper and inventory-exporter)
+# is built from the monorepo root
 # context, the same way every other component's image is, so the
 # Containerfile can copy the shared go.work and sibling modules.
 IMG ?= ghcr.io/osac-project/osac-observability:latest

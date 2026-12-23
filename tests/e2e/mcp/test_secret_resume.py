@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import unique_name
+from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env
 from tests.e2e.core.sanitize import REDACTED, register_endpoint, sanitize_text
 from tests.e2e.mcp.client import MCPClient
@@ -25,6 +27,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _UI_ROOT = _REPO_ROOT / "osac-ui"
 _BROWSER_TIMEOUT_SECONDS = 300
 _SECRET_ID_PATTERN = re.compile(r"^OSAC_SECRET_RESUME_ID=(\S+)$", re.MULTILINE)
+_BROWSER_JOURNEY_ENABLED = env("OSAC_ENABLE_MCP_BROWSER", "false").lower() in {"1", "true", "yes"}
+_BROWSER_JOURNEY_SKIP_REASON = "Set OSAC_ENABLE_MCP_BROWSER=1 on a runner with the UI checkout, pnpm, and Chromium"
 
 
 def _browser_command() -> list[str]:
@@ -93,6 +97,34 @@ def _secret_id_by_name(grpc: GRPCClient, secret_name: str) -> str | None:
 
 
 @pytest.fixture
+def api_secret(
+    cli: OsacCLI, grpc: GRPCClient, mcp_client_factory: Callable[..., MCPClient]
+) -> Iterator[dict[str, str]]:
+    secret_name = unique_name("mcp-secret-resume")
+    secret_value = secrets.token_urlsafe(32)
+    secret_id: str | None = None
+    owner = mcp_client_factory()
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8") as secret_file:
+            secret_file.write(secret_value)
+            secret_file.flush()
+            cli.create_secret(name=secret_name, from_files={"value": secret_file.name})
+        secret_id = _secret_id_by_name(grpc, secret_name)
+        if secret_id is None:
+            raise AssertionError("Public API did not return the created Secret")
+        discovered_id = discover_id(owner, "secret_reference", by_name=secret_name)
+        if discovered_id != secret_id:
+            raise AssertionError("MCP discovered an unexpected Secret resource")
+        yield {"id": secret_id, "name": secret_name, "value": secret_value}
+    finally:
+        try:
+            if secret_id is not None:
+                grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
+        finally:
+            owner.close()
+
+
+@pytest.fixture
 def browser_secret(
     mcp_client_factory: Callable[..., MCPClient],
     grpc: GRPCClient,
@@ -133,25 +165,39 @@ def browser_secret(
             owner.close()
 
 
-def test_secret_wizard_and_reference_discovery(
-    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+def _assert_secret_reference_discovery(
+    secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
 ) -> None:
     owner = mcp_client_factory()
     foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
     try:
-        items = _secret_items(owner, browser_secret["name"])
+        items = _secret_items(owner, secret["name"])
         assert len(items) == 1
-        assert items[0]["id"] == browser_secret["id"]
+        assert items[0]["id"] == secret["id"]
         assert set(items[0]) <= {"id", "name", "version", "type"}
-        if browser_secret["value"] in json.dumps(items):
+        if secret["value"] in json.dumps(items):
             pytest.fail("MCP Secret discovery returned the Secret value")
 
-        assert _secret_items(foreign_tenant, browser_secret["name"]) == []
+        assert _secret_items(foreign_tenant, secret["name"]) == []
     finally:
         foreign_tenant.close()
         owner.close()
 
 
+def test_secret_reference_discovery(
+    api_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+) -> None:
+    _assert_secret_reference_discovery(api_secret, mcp_client_factory, jwt_password)
+
+
+@pytest.mark.skipif(not _BROWSER_JOURNEY_ENABLED, reason=_BROWSER_JOURNEY_SKIP_REASON)
+def test_secret_wizard_and_reference_discovery(
+    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+) -> None:
+    _assert_secret_reference_discovery(browser_secret, mcp_client_factory, jwt_password)
+
+
+@pytest.mark.skipif(not _BROWSER_JOURNEY_ENABLED, reason=_BROWSER_JOURNEY_SKIP_REASON)
 def test_cluster_resume_uses_secret_reference(
     browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient]
 ) -> None:

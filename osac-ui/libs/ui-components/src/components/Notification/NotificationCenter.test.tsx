@@ -155,12 +155,14 @@ const renderBell = (
 
 const openBell = async (unread = 1) => {
   const user = userEvent.setup();
-  const label =
-    unread === 0
-      ? 'Notifications'
-      : unread === 1
-        ? 'Notifications, 1 unread'
-        : `Notifications, ${unread} unread`;
+  let label: string;
+  if (unread === 0) {
+    label = 'Notifications';
+  } else if (unread === 1) {
+    label = 'Notifications, 1 unread';
+  } else {
+    label = `Notifications, ${unread} unread`;
+  }
   await user.click(await screen.findByRole('button', { name: label }));
   return user;
 };

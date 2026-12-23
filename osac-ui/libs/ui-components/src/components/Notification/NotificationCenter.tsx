@@ -39,7 +39,6 @@ import {
   INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   canDismiss,
-  isInboxKind,
   notificationResourcePath,
   notificationsListFilter,
   notificationsPathForRole,
@@ -192,8 +191,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
   };
 
   const onItemClick = async (notification: Notification) => {
-    const isUnread =
-      isInboxKind(notification.spec?.kind) && notification.spec?.state === NotificationState.UNREAD;
+    const isUnread = notification.spec?.state === NotificationState.UNREAD;
     if (isUnread) {
       const updated = await setNotificationState(notification, NotificationState.READ);
       setDetailTarget(
@@ -274,7 +272,6 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
   if (total > 0) {
     kebabActions.push({
       label: t('Dismiss all'),
-      isDanger: true,
       onClick: () => setClearAllOpen(true),
     });
   }
@@ -282,32 +279,25 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
   const renderItem = (notification: Notification) => {
     const spec = notification.spec;
     const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
-    const isInbox = isInboxKind(spec?.kind);
-    const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
+    // No announcement special-casing: copies carry read state like any row.
+    const isUnread = spec?.state === NotificationState.UNREAD;
     const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
-    let readStateText = t('Announcement');
-    if (isInbox) {
-      readStateText = isUnread ? t('Unread') : t('Read');
-    }
+    const readStateText = isUnread ? t('Unread') : t('Read');
     const resourcePath = notificationResourcePath(spec?.object);
-    const actions: ResourceAction[] = [];
-    if (isInbox) {
-      actions.push(
-        isUnread
-          ? {
-              label: t('Mark as read'),
-              onClick: () => void setNotificationState(notification, NotificationState.READ),
-            }
-          : {
-              label: t('Mark as unread'),
-              onClick: () => void setNotificationState(notification, NotificationState.UNREAD),
-            },
-      );
-    }
+    const actions: ResourceAction[] = [
+      isUnread
+        ? {
+            label: t('Mark as read'),
+            onClick: () => void setNotificationState(notification, NotificationState.READ),
+          }
+        : {
+            label: t('Mark as unread'),
+            onClick: () => void setNotificationState(notification, NotificationState.UNREAD),
+          },
+    ];
     if (canDismiss(notification, role)) {
       actions.push({
         label: t('Dismiss'),
-        isDanger: true,
         onClick: () => setDismissTarget(notification),
       });
     }
@@ -321,6 +311,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
       >
         <NotificationDrawerListItemHeader
           title={spec?.title ?? t('Notification')}
+          truncateTitle={2}
           variant={severityDrawerVariant[severity]}
         >
           {actions.length > 0 ? (

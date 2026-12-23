@@ -43,7 +43,9 @@ const makeNotification = (
       severity,
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
-      recipientId: kind === NotificationKind.ANNOUNCEMENT ? '' : 'user-1',
+      // Announcement rows in the drawer are per-user copies addressed to the
+      // signed-in user, exactly like any other row.
+      recipientId: 'user-1',
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -97,7 +99,7 @@ const readEvent = makeNotification(
 const tenantAnnouncement = makeNotification(
   'notif-announcement-1',
   NotificationKind.ANNOUNCEMENT,
-  NotificationState.UNSPECIFIED,
+  NotificationState.UNREAD,
   NotificationSeverity.WARNING,
   'Planned maintenance',
   7200n,
@@ -107,10 +109,12 @@ const NotificationHarness = ({
   notifications,
   role,
   onNotificationList,
+  onNotificationUpdate,
 }: {
   notifications: Notification[];
   role: UserRole;
   onNotificationList?: MockTransportOverrides['onNotificationList'];
+  onNotificationUpdate?: MockTransportOverrides['onNotificationUpdate'];
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const notificationsPath = notificationsPathForRole(role);
@@ -121,6 +125,7 @@ const NotificationHarness = ({
       session={{ role }}
       transportOverrides={{
         onNotificationList,
+        onNotificationUpdate,
       }}
     >
       <Page
@@ -144,12 +149,14 @@ const renderBell = (
   notifications: Notification[],
   role: UserRole = 'tenant-user',
   onNotificationList?: MockTransportOverrides['onNotificationList'],
+  onNotificationUpdate?: MockTransportOverrides['onNotificationUpdate'],
 ) =>
   render(
     <NotificationHarness
       notifications={notifications}
       role={role}
       onNotificationList={onNotificationList}
+      onNotificationUpdate={onNotificationUpdate}
     />,
   );
 
@@ -209,10 +216,10 @@ describe('NotificationBell', () => {
     },
   );
 
-  it('lists every inbox kind and announcements', async () => {
+  it('lists every inbox kind and announcements, and counts all unread rows', async () => {
     renderBell([unreadEvent, unreadQuota, unreadMeter, unreadBilling, tenantAnnouncement]);
 
-    await openBell(4);
+    await openBell(5);
 
     expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
     expect(screen.getByText('Quota hard limit reached')).toBeInTheDocument();
@@ -235,6 +242,72 @@ describe('NotificationBell', () => {
     await user.click(await screen.findByRole('button', { name: `Actions for ${title}` }));
 
     expect(await screen.findByRole('menuitem', { name: 'Mark as read' })).toBeInTheDocument();
+  });
+
+  it('shows an announcement copy like any other row', async () => {
+    const user = userEvent.setup();
+    const updates: { id?: string; state?: NotificationState }[] = [];
+    renderBell([tenantAnnouncement], 'tenant-user', undefined, (request) => {
+      updates.push({ id: request.object?.id, state: request.object?.spec?.state });
+      return { object: request.object };
+    });
+
+    await openBell(1);
+
+    const item = (await screen.findByText('Planned maintenance')).closest('li');
+    expect(item).not.toBeNull();
+    expect(item).not.toHaveClass('pf-m-read');
+    // Read state comes from spec.state, with no announcement special case.
+    expect(within(item as HTMLElement).getByText('Unread')).toBeInTheDocument();
+    // The purple Announcement pill is still rendered.
+    expect(within(item as HTMLElement).getAllByText('Announcement').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Planned maintenance' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toEqual({ id: 'notif-announcement-1', state: NotificationState.READ });
+  });
+
+  it('truncates long titles in the drawer', async () => {
+    const longTitle =
+      'A very long notification title that goes on and on and would otherwise stretch the drawer layout';
+    const longNotification = makeNotification(
+      'notif-long-1',
+      NotificationKind.EVENT,
+      NotificationState.UNREAD,
+      NotificationSeverity.INFO,
+      longTitle,
+      240n,
+    );
+    renderBell([longNotification]);
+
+    await openBell(1);
+
+    const heading = (await screen.findByText(longTitle)).closest('h2');
+    expect(heading).toHaveClass('pf-m-truncate');
+    expect(
+      heading?.style.getPropertyValue(
+        '--pf-v6-c-notification-drawer__list-item-header-title--max-lines',
+      ),
+    ).toBe('2');
+  });
+
+  it('offers dismiss actions as normal actions, not danger', async () => {
+    const user = userEvent.setup();
+    renderBell([unreadEvent]);
+
+    await openBell(1);
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for Quota hard limit reached' }),
+    );
+    const dismiss = await screen.findByRole('menuitem', { name: 'Dismiss' });
+    expect(dismiss.closest('li')).not.toHaveClass('pf-m-danger');
+
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Notification actions' }));
+    const dismissAll = await screen.findByRole('menuitem', { name: 'Dismiss all' });
+    expect(dismissAll.closest('li')).not.toHaveClass('pf-m-danger');
   });
 
   it('uses server paging for both sections', async () => {

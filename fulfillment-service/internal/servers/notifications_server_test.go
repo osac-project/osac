@@ -480,5 +480,132 @@ var _ = Describe("Notifications server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		Describe("Announcement copies", func() {
+			insertUser := func(id, username, tenant string) {
+				_, err := suiteTx.Exec(ctx,
+					`insert into users (id, name, tenant, data)
+					values ($1, $1, $2, jsonb_build_object('spec',
+					jsonb_build_object('username', $3::text)))`,
+					id, tenant, username)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			userContext := func(username string) context.Context {
+				return auth.ContextWithSubject(ctx, &auth.Subject{
+					User:    username,
+					Tenants: collections.NewSet(testTenant),
+				})
+			}
+
+			announcement := func(name string) *privatev1.Notification {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return created.GetObject()
+			}
+
+			copyIDFor := func(masterID, username string) string {
+				rows, err := suiteTx.Query(ctx, `
+					select id from notifications
+					where deletion_timestamp = 'epoch'
+					  and annotations ->> 'osac.notifications/source-announcement' = $1
+					  and data -> 'spec' ->> 'recipient_id' = $2`, masterID, username)
+				Expect(err).ToNot(HaveOccurred())
+				defer rows.Close()
+				var id string
+				for rows.Next() {
+					Expect(rows.Scan(&id)).To(Succeed())
+				}
+				Expect(rows.Err()).To(Succeed())
+				Expect(id).ToNot(BeEmpty())
+				return id
+			}
+
+			listIDsAs := func(username string) []string {
+				list, err := server.List(userContext(username), publicv1.NotificationsListRequest_builder{
+					Limit: new(int32(1000)),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				ids := make([]string, 0, len(list.GetItems()))
+				for _, item := range list.GetItems() {
+					ids = append(ids, item.GetId())
+				}
+				return ids
+			}
+
+			It("Shows each user their own copy and the masters, never another user's copy", func() {
+				insertUser("vis-user-a", "alice", testTenant)
+				insertUser("vis-user-b", "bob", testTenant)
+				master := announcement("vis-announcement")
+
+				aliceCopy := copyIDFor(master.GetId(), "alice")
+				bobCopy := copyIDFor(master.GetId(), "bob")
+
+				Expect(listIDsAs("alice")).To(ContainElements(master.GetId(), aliceCopy))
+				Expect(listIDsAs("alice")).ToNot(ContainElement(bobCopy))
+				Expect(listIDsAs("bob")).To(ContainElements(master.GetId(), bobCopy))
+				Expect(listIDsAs("bob")).ToNot(ContainElement(aliceCopy))
+			})
+
+			It("Lets a recipient mark their copy read and dismiss it", func() {
+				insertUser("state-user-a", "alice", testTenant)
+				master := announcement("state-announcement")
+				aliceCopy := copyIDFor(master.GetId(), "alice")
+
+				fetched, err := server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				updated, err := server.Update(userContext("alice"), publicv1.NotificationsUpdateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Id: aliceCopy,
+						Metadata: publicv1.Metadata_builder{
+							Version: fetched.GetObject().GetMetadata().GetVersion(),
+						}.Build(),
+						Spec: publicv1.NotificationSpec_builder{
+							State: publicv1.NotificationState_NOTIFICATION_STATE_READ,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.state"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updated.GetObject().GetSpec().GetState()).To(Equal(
+					publicv1.NotificationState_NOTIFICATION_STATE_READ))
+
+				_, err = server.Delete(userContext("alice"), publicv1.NotificationsDeleteRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				// The master survives its copy's dismissal:
+				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+					Id: master.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("Keeps another user's copy hidden from Get", func() {
+				insertUser("hidden-user-a", "alice", testTenant)
+				insertUser("hidden-user-b", "bob", testTenant)
+				master := announcement("hidden-announcement")
+				aliceCopy := copyIDFor(master.GetId(), "alice")
+
+				_, err := server.Get(userContext("bob"), publicv1.NotificationsGetRequest_builder{
+					Id: aliceCopy,
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+			})
+		})
 	})
 })

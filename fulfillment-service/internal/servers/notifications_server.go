@@ -174,8 +174,10 @@ func (s *NotificationsServer) List(ctx context.Context,
 	return
 }
 
-// listFilterForCaller scopes List to announcements and the caller's own inbox
-// rows. Admins do not see other users' inbox items.
+// listFilterForCaller scopes List to the caller's own rows and the master
+// announcements. Each user sees their inbox rows, including their announcement
+// copies, plus the recipient-less announcement masters. Admins see other
+// users' rows no more than any user does.
 func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
@@ -188,9 +190,9 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 	}
 
 	recipientClause := fmt.Sprintf(
-		"this.spec.kind == %d || this.spec.recipient_id == %s",
-		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
+		"this.spec.recipient_id == %s || (this.spec.kind == %d && this.spec.recipient_id == \"\")",
 		strconv.Quote(subject.User),
+		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
 	)
 	if userFilter == "" {
 		return recipientClause, nil
@@ -424,11 +426,13 @@ func (s *NotificationsServer) authorizePublicRead(ctx context.Context,
 	return nil
 }
 
-// authorizePublicDelete allows announcement delete for admins. Inbox delete uses read rules.
+// authorizePublicDelete allows announcement delete for admins. A recipient
+// dismisses their own copy. Inbox delete uses read rules.
 func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 	notification *privatev1.Notification) error {
 	spec := notification.GetSpec()
-	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		spec.GetRecipientId() == "" {
 		if !s.canManageAnnouncement(ctx, spec.GetScope(), notification.GetMetadata().GetTenant()) {
 			return grpcstatus.Error(grpccodes.PermissionDenied, "announcement delete is not allowed")
 		}
@@ -449,11 +453,13 @@ func (s *NotificationsServer) canManageAnnouncement(ctx context.Context,
 }
 
 // isRecipientVisible reports whether the caller may see this inbox row or announcement.
-// Inbox rows are visible only to their recipient; announcements are visible to the tenant.
+// Inbox rows and announcement copies are visible only to their recipient; master
+// announcements are visible to everyone who can see their tenant.
 func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	notification *privatev1.Notification) bool {
 	spec := notification.GetSpec()
-	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		spec.GetRecipientId() == "" {
 		return true
 	}
 	subject, ok := auth.SubjectFromContextOK(ctx)

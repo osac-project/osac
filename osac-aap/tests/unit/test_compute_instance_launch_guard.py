@@ -38,8 +38,8 @@ def ansible_guard_run(tmp_path):
                 scenario = scenario.removeprefix("tenant-") if module.params["kind"] == "Tenant" else "active"
             if scenario == "read-error":
                 module.fail_json(msg="mock Kubernetes API unavailable")
-            if scenario == "absent":
-                module.exit_json(changed=False, resources=[])
+            if scenario in {"absent", "discovery-error"}:
+                module.exit_json(changed=False, api_found=scenario == "absent", resources=[])
             uid = "old-uid" if scenario == "replaced" else "expected-uid"
             metadata = {"uid": uid}
             if scenario == "deleting":
@@ -108,7 +108,7 @@ def ansible_guard_run(tmp_path):
 
 @pytest.mark.parametrize(
     "scenario",
-    ["absent", "replaced", "deleting", "read-error"],
+    ["absent", "replaced", "deleting", "read-error", "discovery-error"],
 )
 def test_guard_stops_before_provisioning_when_ci_is_not_authorized(ansible_guard_run, scenario):
     result, side_effect_occurred = ansible_guard_run(scenario)
@@ -121,6 +121,7 @@ def test_guard_stops_before_provisioning_when_ci_is_not_authorized(ansible_guard
         "replaced": "is absent, has been replaced, or is being deleted",
         "deleting": "is absent, has been replaced, or is being deleted",
         "read-error": "Could not read the original resource from the hub API.",
+        "discovery-error": "Could not read the original resource from the hub API.",
     }
     assert expected[scenario] in output
 

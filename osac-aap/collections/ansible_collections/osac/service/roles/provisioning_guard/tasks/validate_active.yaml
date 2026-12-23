@@ -24,6 +24,11 @@
         K8S_AUTH_KUBECONFIG: "{{ lookup('ansible.builtin.env', 'K8S_AUTH_KUBECONFIG') }}"
       register: _osac_provisioning_live
       no_log: true
+
+    - name: Verify discovery of the hub resource API
+      ansible.builtin.assert:
+        that: _osac_provisioning_live.api_found | default(true) | bool
+        fail_msg: Could not discover the original resource API on the hub.
   rescue:
     - name: Report a retryable hub lookup failure
       ansible.builtin.set_stats:

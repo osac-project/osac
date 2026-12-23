@@ -61,6 +61,17 @@ def _deleted_response() -> SimpleNamespace:
     return SimpleNamespace(status_code=204, raise_for_status=lambda: None)
 
 
+def _tool_call_response(result: dict[str, object], request_id: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        status_code=200,
+        url="https://mcp.example",
+        headers={"Content-Type": "application/json"},
+        text="",
+        raise_for_status=lambda: None,
+        json=lambda: {"jsonrpc": "2.0", "id": request_id, "result": result},
+    )
+
+
 def test_get_mcp_token_allows_same_origin_redirect_and_form(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
     monkeypatch.setattr(
@@ -375,6 +386,40 @@ def test_mcp_client_closes_the_http_session_when_no_mcp_session_was_issued(monke
 
     session.delete.assert_not_called()
     session.close.assert_called_once()
+
+
+def test_mcp_client_accepts_http_405_session_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    session.post.side_effect = [_initialize_response(), _accepted_response()]
+    session.delete.return_value = _response(status_code=405, url="https://mcp.example")
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    client.connect()
+    client.close()
+
+    session.close.assert_called_once()
+
+
+def test_mcp_client_returns_the_complete_tool_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    tool_result = {
+        "content": [{"type": "text", "text": "discovery completed"}],
+        "structuredContent": {"items": [{"id": "secret-id", "name": "secret-name"}]},
+    }
+    session.post.side_effect = [
+        _initialize_response(),
+        _accepted_response(),
+        _tool_call_response(tool_result, 2),
+        _tool_call_response(tool_result, 3),
+    ]
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    client = MCPClient(endpoint="https://mcp.example", token_factory=lambda: "test-token")
+    client.connect()
+
+    assert client.call_tool_result("list_resources", {}, require_structured=True) == tool_result
+    assert client.call_tool("list_resources", {}, require_structured=True) == tool_result["structuredContent"]
 
 
 def test_mcp_client_accepts_empty_sse_priming_events(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import base64
 import contextlib
-import json
 import os
 import re
 import secrets
@@ -79,13 +79,26 @@ def _run_browser_secret_wizard(
     return secret_ids.pop()
 
 
-def _secret_items(client: MCPClient, secret_name: str) -> list[dict[str, Any]]:
-    result = client.call_tool(
+def _secret_leak_exists(value: object, secret_value: str) -> bool:
+    encoded_value = base64.b64encode(secret_value.encode()).decode()
+    if isinstance(value, str):
+        return secret_value in value or encoded_value in value
+    if isinstance(value, list):
+        return any(_secret_leak_exists(item, secret_value) for item in value)
+    if isinstance(value, dict):
+        return any(_secret_leak_exists(item, secret_value) for item in value.values())
+    return False
+
+
+def _secret_items(client: MCPClient, secret_name: str, secret_value: str) -> list[dict[str, Any]]:
+    result = client.call_tool_result(
         "list_resources",
         {"resource_type": "secret_reference", "filter": f'this.name == "{secret_name}"'},
         require_structured=True,
     )
-    return result.get("items", [])
+    if _secret_leak_exists(result, secret_value):
+        pytest.fail("MCP Secret discovery returned the Secret value")
+    return result["structuredContent"].get("items", [])
 
 
 def _secret_id_by_name(grpc: GRPCClient, secret_name: str) -> str | None:
@@ -118,6 +131,8 @@ def api_secret(
         yield {"id": secret_id, "name": secret_name, "value": secret_value}
     finally:
         try:
+            if secret_id is None:
+                secret_id = _secret_id_by_name(grpc, secret_name)
             if secret_id is not None:
                 grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
         finally:
@@ -171,14 +186,14 @@ def _assert_secret_reference_discovery(
     owner = mcp_client_factory()
     foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
     try:
-        items = _secret_items(owner, secret["name"])
+        items = _secret_items(owner, secret["name"], secret["value"])
         assert len(items) == 1
         assert items[0]["id"] == secret["id"]
         assert set(items[0]) <= {"id", "name", "version", "type"}
-        if secret["value"] in json.dumps(items):
-            pytest.fail("MCP Secret discovery returned the Secret value")
 
-        assert _secret_items(foreign_tenant, secret["name"]) == []
+        foreign_items = _secret_items(foreign_tenant, secret["name"], secret["value"])
+        if foreign_items != []:
+            pytest.fail("MCP Secret discovery returned items to a foreign tenant")
     finally:
         foreign_tenant.close()
         owner.close()
@@ -199,7 +214,7 @@ def test_secret_wizard_and_reference_discovery(
 
 @pytest.mark.skipif(not _BROWSER_JOURNEY_ENABLED, reason=_BROWSER_JOURNEY_SKIP_REASON)
 def test_cluster_resume_uses_secret_reference(
-    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient]
+    request: pytest.FixtureRequest, mcp_client_factory: Callable[..., MCPClient]
 ) -> None:
     owner = mcp_client_factory()
     try:
@@ -207,6 +222,7 @@ def test_cluster_resume_uses_secret_reference(
         if "create_cluster" not in tool_names:
             pytest.skip("OSAC-5862 has not registered create_cluster")
 
+        request.getfixturevalue("browser_secret")
         pytest.fail("Update the create_cluster arguments after OSAC-5862 lands")
     finally:
         owner.close()

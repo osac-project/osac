@@ -118,7 +118,7 @@ class MCPClient:
                     response = self._session.delete(
                         self._endpoint, headers=self._headers(refresh=True), timeout=30, allow_redirects=False
                     )
-                if response.status_code not in {200, 202, 204, 404}:
+                if response.status_code not in {200, 202, 204, 404, 405}:
                     raise MCPProtocolError(f"MCP session close failed with HTTP status {response.status_code}")
         except requests.RequestException:
             raise MCPProtocolError("MCP session close request failed") from None
@@ -132,6 +132,13 @@ class MCPClient:
         return tools
 
     def call_tool(self, name: str, arguments: dict[str, Any], *, require_structured: bool = False) -> dict[str, Any]:
+        result = self.call_tool_result(name, arguments, require_structured=require_structured)
+        structured_content = result.get("structuredContent")
+        return structured_content if isinstance(structured_content, dict) else {}
+
+    def call_tool_result(
+        self, name: str, arguments: dict[str, Any], *, require_structured: bool = False
+    ) -> dict[str, Any]:
         result = self._request("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError"):
             text = next(
@@ -150,7 +157,7 @@ class MCPClient:
         structured_content = result.get("structuredContent")
         if require_structured and not isinstance(structured_content, dict):
             raise MCPProtocolError(f"MCP tool {name} returned no structured content")
-        return structured_content if isinstance(structured_content, dict) else {}
+        return result
 
     def _headers(self, *, refresh: bool = False) -> dict[str, str]:
         if refresh or self._token is None:

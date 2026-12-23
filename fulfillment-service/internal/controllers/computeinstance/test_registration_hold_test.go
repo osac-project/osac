@@ -228,6 +228,27 @@ var _ = Describe("Test registration hold", func() {
 		Expect(read()["vmID"]).To(BeEmpty())
 	})
 
+	It("stops holding when the lease expires during a binding retry", func() {
+		clock := now
+		options.Now = func() time.Time { return clock }
+		options.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+			Update: func(_ context.Context, _ clnt.WithWatch, target clnt.Object, _ ...clnt.UpdateOption) error {
+				clock = now.Add(5 * time.Minute)
+				return apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, target.GetName(), errors.New("conflict"))
+			},
+		})
+		hold := load()
+		held, err := hold.Held(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(held).To(BeFalse())
+		// The expired lease stays terminal even with a restored clock.
+		clock = now
+		held, err = hold.Held(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(held).To(BeFalse())
+		Expect(read()["vmID"]).To(BeEmpty())
+	})
+
 	It("keeps a read error retryable without exposing client error details", func() {
 		fail := false
 		options.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
@@ -347,6 +368,7 @@ var _ = Describe("Test registration hold", func() {
 		Entry("null required field", `{"version":null}`),
 		Entry("wrong shape", `[]`),
 		Entry("oversized", string(make([]byte, 8193))),
+		Entry("duplicate exact key", `{"version":1,"runID":"run-a","tenant":"tenant-a","project":"","vmName":"registration-run-a","armedAt":"2026-12-22T11:59:59Z","expiresAt":"2026-12-22T12:05:00Z","vmID":"","vmID":"","released":false}`),
 	)
 
 	DescribeTable("rejects invalid setup documents", func(edit func(map[string]any)) {

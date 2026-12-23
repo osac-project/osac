@@ -93,6 +93,29 @@ func testRegistrationLeaseName(reservation testRegistrationReservation) (string,
 
 var testRegistrationLeaseKeys = []string{"version", "runID", "tenant", "project", "vmName", "armedAt", "expiresAt", "vmID", "released"}
 
+// countTopLevelKeys counts raw top-level JSON object keys. Unlike map decoding,
+// it does not collapse duplicate keys, so a repeated key is detected as a
+// different count from the accepted key set.
+func countTopLevelKeys(document string) (int, error) {
+	decoder := json.NewDecoder(strings.NewReader(document))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return 0, errors.New("invalid test registration hold document")
+	}
+	count := 0
+	for decoder.More() {
+		if _, err := decoder.Token(); err != nil {
+			return 0, errors.New("invalid test registration hold document")
+		}
+		count++
+		var raw json.RawMessage
+		if decoder.Decode(&raw) != nil {
+			return 0, errors.New("invalid test registration hold document")
+		}
+	}
+	return count, nil
+}
+
 func parseTestRegistrationLease(document string) (testRegistrationLease, error) {
 	var lease testRegistrationLease
 	invalid := errors.New("invalid test registration hold document")
@@ -103,7 +126,7 @@ func parseTestRegistrationLease(document string) (testRegistrationLease, error) 
 	if json.Unmarshal([]byte(document), &fields) != nil {
 		return lease, invalid
 	}
-	if len(fields) != len(testRegistrationLeaseKeys) {
+	if rawKeys, countErr := countTopLevelKeys(document); countErr != nil || rawKeys != len(testRegistrationLeaseKeys) {
 		return lease, invalid
 	}
 	for _, key := range testRegistrationLeaseKeys {
@@ -212,7 +235,8 @@ func (h *testRegistrationHold) Held(ctx context.Context, instance *privatev1.Com
 		if err != nil {
 			return false, err
 		}
-		if lease.testRegistrationReservation != h.reservation || (h.boundID != "" && lease.VMID != h.boundID) {
+		if name, nameErr := testRegistrationLeaseName(lease.testRegistrationReservation); nameErr != nil ||
+			name != h.ConfigMap.Name || (h.boundID != "" && lease.VMID != h.boundID) {
 			return false, errors.New("test registration hold reservation changed")
 		}
 		if lease.Released {

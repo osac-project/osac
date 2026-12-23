@@ -3253,6 +3253,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			spec.RunStrategy = osacv1alpha1.RunStrategyAlways
 			nn := createStorageCI("test-ci-stop-active-start", tenantName, spec)
 
+			By("launching the Always attempt and observing it running in AAP")
 			var capture triggerCapture
 			aapFake := capturingAAP(newWLFakeAAP(), &capture)
 			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
@@ -3261,6 +3262,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			aapFake.finish(computeInstanceProvisionTask, "running", "")
 			startID := strconv.Itoa(aapFake.last(computeInstanceProvisionTask).id)
 
+			By("requesting Halted and canceling the active Always job")
 			ci := getCI(nn)
 			ci.Spec.RunStrategy = osacv1alpha1.RunStrategyHalted
 			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
@@ -3270,11 +3272,13 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(capture.count).To(Equal(1))
 			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
 
+			By("recording that the Always job ended before launching a replacement")
 			waitForCachedCI(reconciler, nn)
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(1))
 			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateCancelled))
 
+			By("launching the replacement with Halted and the resolved storage class")
 			waitForCachedCI(reconciler, nn)
 			reconcileCI(reconciler, nn)
 			Expect(capture.count).To(Equal(2))
@@ -3282,6 +3286,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			resource := aapFake.last(computeInstanceProvisionTask).vars["resource"]
 			Expect(resource).To(HaveKeyWithValue("spec", HaveKeyWithValue("runStrategy", "Halted")))
 
+			By("continuing to poll the active Halted job")
 			aapFake.finish(computeInstanceProvisionTask, "running", "")
 			waitForCachedCI(reconciler, nn)
 			reconcileCI(reconciler, nn)

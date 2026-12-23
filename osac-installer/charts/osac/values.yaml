@@ -10,9 +10,12 @@ global:
   osacDeploymentId: ""
   # Ingress driver for the deployment (envoy or gatewayapi). Shared through
   # global values so every subchart can derive its own dial addresses from
-  # the same source of truth (OSAC-9197). The Makefile always sets this
-  # alongside service.ingress.driver; a direct helm install must set it too.
-  ingressDriver: ""
+  # the same source of truth (OSAC-9197). Defaults to service.ingress.driver's
+  # default; the Makefile always sets this alongside service.ingress.driver,
+  # and a direct helm install that changes service.ingress.driver must change
+  # this too. An empty value (standalone component chart) disables dial
+  # derivation in the subcharts.
+  ingressDriver: envoy
   # Gateway identity for the gatewayapi driver, mirrored from
   # service.ingress.gatewayapi. The Makefile sets both together; a direct
   # helm install must keep them in sync. Subcharts that cannot see the

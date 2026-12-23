@@ -50,7 +50,8 @@ export const getVolumeOwnerDisplay = (owner: VolumeSpec['owner'] | undefined, t:
     computeInstance: t('Virtual Machine'),
     cluster: t('Cluster'),
   };
-  return { type: labels[owner.case], name: owner.value.name || owner.value.id };
+  const { id, name } = owner.value;
+  return { kind: owner.case, type: labels[owner.case], id, name: name || id };
 };
 
 export const buildVolumeListFilter = (

@@ -13,32 +13,43 @@ interface VolumeDisplayCase {
   owner?: JsonObject;
   ownerType?: string;
   ownerName?: string;
+  ownerHref?: string;
 }
 
 const cases: VolumeDisplayCase[] = [
   {
     id: 'vm-volume',
-    owner: { computeInstance: { id: 'vm-1', name: 'web-server' } },
+    owner: { computeInstance: { id: 'vm/1', name: 'web-server' } },
     ownerType: 'Virtual Machine',
     ownerName: 'web-server',
+    ownerHref: '/vms/vm%2F1',
   },
   {
     id: 'cluster-volume',
-    owner: { cluster: { id: 'cluster-1', name: 'workload-cluster' } },
+    owner: { cluster: { id: 'cluster?1', name: 'workload-cluster' } },
     ownerType: 'Cluster',
     ownerName: 'workload-cluster',
+    ownerHref: '/clusters/cluster%3F1',
   },
   {
     id: 'vm-id-volume',
     owner: { computeInstance: { id: 'vm-2' } },
     ownerType: 'Virtual Machine',
     ownerName: 'vm-2',
+    ownerHref: '/vms/vm-2',
   },
   {
     id: 'cluster-id-volume',
     owner: { cluster: { id: 'cluster-2' } },
     ownerType: 'Cluster',
     ownerName: 'cluster-2',
+    ownerHref: '/clusters/cluster-2',
+  },
+  {
+    id: 'cluster-name-only-volume',
+    owner: { cluster: { name: 'cluster-without-id' } },
+    ownerType: 'Cluster',
+    ownerName: 'cluster-without-id',
   },
   { id: 'standalone-volume' },
 ];
@@ -91,13 +102,24 @@ describe('Tenant volume ownership and state', () => {
     const table = within(await screen.findByRole('grid', { name: 'Volumes' }));
     for (const item of cases) {
       const row = within(await table.findByRole('row', { name: new RegExp(item.id) }));
-      const cells = row.getAllByRole('cell');
-      expect(cells.find((cell) => cell.dataset.label === 'Owner Type')?.textContent).toBe(
-        item.ownerType ?? '—',
-      );
-      expect(cells.find((cell) => cell.dataset.label === 'Owner')?.textContent).toBe(
-        item.ownerName ?? '—',
-      );
+      const ownerCell = row.getAllByRole('cell').find((cell) => cell.dataset.label === 'Owner');
+      assert(ownerCell, 'Expected an Owner cell');
+      const owner = within(ownerCell);
+
+      if (item.ownerType) {
+        expect(owner.getByRole('img')).toHaveAccessibleName(item.ownerType);
+      } else {
+        expect(owner.queryByRole('img')).not.toBeInTheDocument();
+      }
+
+      if (item.ownerHref) {
+        const link = owner.getByRole('link');
+        expect(link).toHaveAccessibleName(item.ownerName);
+        expect(link).toHaveAttribute('href', item.ownerHref);
+      } else {
+        expect(owner.queryByRole('link')).not.toBeInTheDocument();
+        expect(ownerCell).toHaveTextContent(item.ownerName ?? '—');
+      }
       expect(row.getByText('Pending')).toBeInTheDocument();
     }
   });

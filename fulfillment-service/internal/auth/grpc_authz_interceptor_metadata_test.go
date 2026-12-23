@@ -16,6 +16,7 @@ package auth
 import (
 	"context"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -31,10 +32,14 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 		It("Should fetch metadata from database and include in context extensions", func(ctx context.Context) {
 			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
 			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+				DoAndReturn(func(ctx context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
 					Expect(input.ID).To(Equal("project-123"))
 					Expect(input.Tenant).To(Equal("authoritative-tenant"))
 					Expect(input.Name).To(Equal("parent/child"))
+					// Target metadata must not replace the token-derived caller identity.
+					subject := SubjectFromContext(ctx)
+					Expect(subject.User).To(Equal("project-reader"))
+					Expect(subject.Tenant).To(Equal("caller-tenant"))
 					return &AuthzDecision{}, nil
 				})
 
@@ -47,8 +52,11 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{
+				"preferred_username": "project-reader",
+				"organization":       []any{"caller-tenant"},
+			})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectsGetRequest_builder{
@@ -84,8 +92,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectsDeleteRequest_builder{
@@ -121,8 +129,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectsUpdateRequest_builder{
@@ -164,8 +172,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectsUpdateRequest_builder{
@@ -208,8 +216,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectsListRequest_builder{}.Build(),
@@ -244,8 +252,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectMembershipsGetRequest_builder{
@@ -281,8 +289,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectMembershipsDeleteRequest_builder{
@@ -318,8 +326,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectMembershipsCreateRequest_builder{
@@ -360,8 +368,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ProjectMembershipsListRequest_builder{}.Build(),
@@ -396,8 +404,8 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
-			token := MakeTokenObject(nil, nil)
-			ctx = ContextWithToken(ctx, token)
+			token := MakeTokenObject(nil, jwt.MapClaims{"preferred_username": "caller"})
+			ctx = contextWithTokenSubject(ctx, token)
 			_, _ = interceptor.UnaryServer(
 				ctx,
 				publicv1.ClustersGetRequest_builder{

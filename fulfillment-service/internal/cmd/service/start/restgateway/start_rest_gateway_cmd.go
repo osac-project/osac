@@ -30,7 +30,6 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/grpc"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
@@ -258,7 +257,7 @@ func newGatewayMux() *runtime.ServeMux {
 	return runtime.NewServeMux(
 		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
 			Marshaler: &runtime.JSONPb{
-				MarshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+				UseProtoNames: true,
 			},
 		}),
 		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
@@ -326,11 +325,14 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterRolesHandler,
 		publicv1.RegisterRoleBindingsHandler,
 		publicv1.RegisterServiceAccountsHandler,
+		publicv1.RegisterUsersHandler,
 		publicv1.RegisterSecretsHandler,
 		publicv1.RegisterJsonWebKeySetHandler,
 		publicv1.RegisterStorageTiersHandler,
+		publicv1.RegisterDocumentsHandler,
 		publicv1.RegisterVolumesHandler,
 		publicv1.RegisterSelfSubjectAccessReviewsHandler,
+		publicv1.RegisterSelfSubjectRulesReviewsHandler,
 		// Quota:
 		publicv1.RegisterQuotaLimitsHandler,
 		publicv1.RegisterQuotaThresholdsHandler,
@@ -347,11 +349,13 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterProviderRateCardItemsHandler,
 		privatev1.RegisterEventsHandler,
 		privatev1.RegisterHubsHandler,
+		privatev1.RegisterWorkloadClustersHandler,
 		privatev1.RegisterNetworkClassesHandler,
 		privatev1.RegisterFabricDomainsHandler,
 		privatev1.RegisterSecretsHandler,
 		privatev1.RegisterStorageBackendsHandler,
 		privatev1.RegisterStorageTiersHandler,
+		privatev1.RegisterDocumentsHandler,
 		privatev1.RegisterVirtualNetworksHandler,
 		privatev1.RegisterSubnetsHandler,
 		privatev1.RegisterSecurityGroupsHandler,
@@ -362,8 +366,10 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterRolesHandler,
 		privatev1.RegisterRoleBindingsHandler,
 		privatev1.RegisterServiceAccountsHandler,
+		privatev1.RegisterUsersHandler,
 		privatev1.RegisterVolumesHandler,
 		privatev1.RegisterSelfSubjectAccessReviewsHandler,
+		privatev1.RegisterSelfSubjectRulesReviewsHandler,
 		// Quota:
 		privatev1.RegisterQuotaLimitsHandler,
 		privatev1.RegisterQuotaThresholdsHandler,

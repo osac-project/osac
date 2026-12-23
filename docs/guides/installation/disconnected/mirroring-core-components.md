@@ -86,8 +86,12 @@ such as trust management, identity, and databases.
 
 The digest-pinned PostgreSQL entry is handled by an ImageDigestMirrorSet
 (IDMS); the tagged entries are handled by an ImageTagMirrorSet (ITMS).
-`oc-mirror` generates the matching resource type for each entry, and the
-Step 2d check validates and applies both kinds.
+`oc-mirror` normally generates the matching resource type for each entry, but a
+digest-pinned additional image can be omitted from the generated IDMS.
+Step 2d validates and applies both kinds. After the mirror handoff, the
+[digest-pinned additional-image check](prereqs.md#2-consume-the-mirror-handoff)
+verifies this source before OSAC installation; add it to the reviewed IDMS if missing. Without that mapping the OSAC `db-init` pod falls back to
+`quay.io` and stalls in `ImagePullBackOff`.
 
 | Image | Version | Purpose |
 | ----- | ------- | ------- |
@@ -119,8 +123,10 @@ helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values
 | ----- | --- | --------- |
 | `ghcr.io/osac-project/osac-operator` | `0.6.0` | Always |
 | `ghcr.io/osac-project/fulfillment-service` | `0.6.0` | Always |
-| `ghcr.io/osac-project/envoy` | `v1.33.0` | Always |
-| `docker.io/envoyproxy/envoy` | `v1.37.1` | Always (fulfillment-service default) |
+| `ghcr.io/osac-project/envoy` | `v1.33.0` | Always (envoy ingress driver) |
+| `docker.io/envoyproxy/envoy` | `v1.37.1` | envoy driver (unused with `gatewayapi`) |
+| `…/openshift-service-mesh/istio-pilot-rhel9` | (digest) | gatewayapi driver |
+| `…/openshift-service-mesh/istio-proxyv2-rhel9` | (digest) | gatewayapi driver |
 | `ghcr.io/osac-project/osac-aap` | `0.6.0` | Always |
 | `ghcr.io/osac-project/osac-ui` | `0.6.0` | Always |
 | `ghcr.io/osac-project/metering-service` | `0.6.0` | Always (mandatory) |
@@ -132,10 +138,46 @@ helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values
     - name: ghcr.io/osac-project/fulfillment-service:0.6.0
     - name: ghcr.io/osac-project/envoy:v1.33.0
     - name: docker.io/envoyproxy/envoy:v1.37.1
+    # Gateway API driver only (CIO gateway data plane), digest-pinned
+    # per OCP minor — see the note below. Kept commented so the
+    # envoy-only inventory stays valid YAML: uncomment both entries and
+    # replace <digest> with your OCP minor's values before mirroring.
+    # - name: registry.redhat.io/openshift-service-mesh/istio-pilot-rhel9@<digest>
+    # - name: registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9@<digest>
     - name: ghcr.io/osac-project/osac-aap:0.6.0
     - name: ghcr.io/osac-project/osac-ui:0.6.0
     - name: ghcr.io/osac-project/metering-service:0.6.0
 ```
+
+**Gateway API driver — the istio images are runtime pulls, not release
+payload.** The CIO deploys istiod and the gateway data plane through an
+embedded Helm chart, with image references pinned by the OCP minor.
+They live under `registry.redhat.io/openshift-service-mesh/`, not the
+payload registry, so mirroring the OCP release does not carry them. On
+a cluster that mirrors OCP by the book and then sets
+`gatewayapi.enabled=true`, the GatewayClass is accepted but the istiod
+and gateway pods stay in `ImagePullBackOff`. Read the exact digests for
+your OCP minor from a connected cluster of the same version that has
+a Gateway deployed (any release using the `gatewayapi` driver counts;
+without one the gateway Deployment does not exist — Red Hat support can
+supply the digests for the OCP minor instead):
+
+```bash
+oc -n <istiod-namespace> get deploy <istiod-deployment> \
+    -o jsonpath='{.spec.template.spec.containers[0].image}'
+oc -n <gateway-namespace> get deploy <gateway-deployment> \
+    -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+Use the namespaces the reference install actually used: the CIO
+defaults to `openshift-ingress`, and an installer `GATEWAY_NAMESPACE`
+override moves the gateway Deployment elsewhere.
+
+The CIO gateway and Red Hat OpenShift Service Mesh are mutually
+exclusive: the installer fails fast if a Service Mesh subscription is
+present. Clusters that run Service Mesh for other workloads keep the
+envoy driver, and with it the envoy images above stay "Always" for
+them.
 
 ### Conditional images for BMaaS
 

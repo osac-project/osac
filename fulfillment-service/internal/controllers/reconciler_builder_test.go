@@ -65,8 +65,7 @@ func TestRequeueAfterKubernetesDeletionRequestsRetry(t *testing.T) {
 func TestReconcilerDoesNotAccumulateAttemptsForFixedIntervalRetries(t *testing.T) {
 	RegisterTestingT(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{
 		objectChannel: make(chan *privatev1.VirtualNetwork),
@@ -113,7 +112,7 @@ func TestConflictLogLevelWarnsOnceBackoffReachesTheCap(t *testing.T) {
 
 	// Delays go 1, 2, 4, 8, 16, 32, then the 60s cap, so the seventh conflict is the first at the cap.
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{retryAttempts: map[string]uint8{}}
-	for attempt := uint8(0); attempt < 6; attempt++ {
+	for attempt := range uint8(6) {
 		reconciler.retryAttempts["vn-1"] = attempt
 		Expect(reconciler.conflictLogLevel("vn-1")).To(Equal(slog.LevelDebug), "attempt %d", attempt)
 	}
@@ -237,8 +236,7 @@ func (s *tenantGetServer) Get(
 func TestReconcilerRequeuesRequestedErrorsOncePerObject(t *testing.T) {
 	RegisterTestingT(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	duplicate := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
@@ -266,8 +264,7 @@ func TestReconcilerRequeuesRequestedErrorsOncePerObject(t *testing.T) {
 func TestReconcilerDoesNotRequeueErrorsWithoutARequestedDelay(t *testing.T) {
 	RegisterTestingT(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
 
@@ -283,8 +280,7 @@ func TestReconcilerDoesNotRequeueErrorsWithoutARequestedDelay(t *testing.T) {
 func TestReconcilerCancelsPendingRetryAfterSuccess(t *testing.T) {
 	RegisterTestingT(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
 	defer reconciler.stopRetries()

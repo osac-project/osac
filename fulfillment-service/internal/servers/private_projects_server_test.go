@@ -788,4 +788,204 @@ var _ = Describe("Private projects server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updated.GetObject().GetMetadata().GetCreator()).To(Equal(originalCreator))
 	})
+
+	Describe("DNS token ownership", func() {
+		var projects *dao.GenericDAO[*privatev1.Project]
+		var assigned *privatev1.Project
+
+		assign := func(id string) {
+			draw, _ := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
+			token, err := ensureProjectDNSToken(ctx, projects, id, "my-tenant", "my-project", draw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(token).To(Equal("abcde"))
+		}
+
+		createProject := func() *privatev1.Project {
+			created, err := privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+				Object: privatev1.Project_builder{
+					Metadata: privatev1.Metadata_builder{Name: "my-project", Tenant: "my-tenant"}.Build(),
+					Spec:     privatev1.ProjectSpec_builder{Title: "My Project"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return created.GetObject()
+		}
+
+		storedToken := func(id string) (string, bool) {
+			response, err := privateServer.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			status := response.GetObject().GetStatus()
+			return status.GetDnsToken(), status.HasDnsToken()
+		}
+
+		BeforeEach(func() {
+			var err error
+			projects, err = dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			assigned = createProject()
+			assign(assigned.GetId())
+		})
+
+		It("Rejects a supplied DNS token on create", func() {
+			_, err := privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+				Object: privatev1.Project_builder{
+					Metadata: privatev1.Metadata_builder{Name: "token-project", Tenant: "my-tenant"}.Build(),
+					Status:   privatev1.ProjectStatus_builder{DnsToken: new("abcde")}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+			// Nothing was persisted:
+			listResponse, err := privateServer.List(ctx, privatev1.ProjectsListRequest_builder{
+				Filter: new("this.metadata.name == 'token-project'"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(listResponse.GetItems()).To(BeEmpty())
+		})
+
+		DescribeTable("Rejects an explicit DNS token mask that changes the value",
+			func(status *privatev1.ProjectStatus) {
+				response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+					Object: privatev1.Project_builder{
+						Id:     assigned.GetId(),
+						Status: status,
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.dns_token"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				Expect(response).To(BeNil())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+				// The stored value is unchanged:
+				token, present := storedToken(assigned.GetId())
+				Expect(present).To(BeTrue())
+				Expect(token).To(Equal("abcde"))
+			},
+			Entry("setting a different value",
+				privatev1.ProjectStatus_builder{DnsToken: new("zzzzz")}.Build()),
+			Entry("replacing with an invalid value",
+				privatev1.ProjectStatus_builder{DnsToken: new("nope")}.Build()),
+			Entry("clearing", nil),
+		)
+
+		It("Allows an identical DNS token on an explicit round-trip", func() {
+			// The version as stored, after the assignment in the setup:
+			current, err := privateServer.Get(ctx, privatev1.ProjectsGetRequest_builder{
+				Id: assigned.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			version := current.GetObject().GetMetadata().GetVersion()
+
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id:     assigned.GetId(),
+					Status: privatev1.ProjectStatus_builder{DnsToken: new("abcde")}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.dns_token"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetDnsToken()).To(Equal("abcde"))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+
+			// The identical value causes no write and no version bump:
+			unchanged, err := privateServer.Get(ctx, privatev1.ProjectsGetRequest_builder{
+				Id: assigned.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(unchanged.GetObject().GetMetadata().GetVersion()).To(Equal(version))
+		})
+
+		It("Rejects a different DNS token in a maskless update", func() {
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id: assigned.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name: "my-project", Tenant: "my-tenant",
+					}.Build(),
+					Status: privatev1.ProjectStatus_builder{DnsToken: new("zzzzz")}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+		})
+
+		It("Preserves the DNS token when a maskless update omits the status", func() {
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id: assigned.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name: "my-project", Tenant: "my-tenant",
+					}.Build(),
+					Spec: privatev1.ProjectSpec_builder{Title: "Updated title"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetTitle()).To(Equal("Updated title"))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+		})
+
+		It("Preserves the DNS token on a whole-status replacement", func() {
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id:     assigned.GetId(),
+					Status: privatev1.ProjectStatus_builder{State: privatev1.ProjectState_PROJECT_STATE_ACTIVE}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetState()).
+				To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+		})
+
+		It("Preserves the DNS token on a status field update", func() {
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id:     assigned.GetId(),
+					Status: privatev1.ProjectStatus_builder{State: privatev1.ProjectState_PROJECT_STATE_ACTIVE}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetState()).
+				To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+		})
+
+		It("Preserves the DNS token on an unrelated masked update", func() {
+			response, err := privateServer.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+				Object: privatev1.Project_builder{
+					Id:   assigned.GetId(),
+					Spec: privatev1.ProjectSpec_builder{Title: "Updated title"}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.title"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetTitle()).To(Equal("Updated title"))
+
+			token, present := storedToken(assigned.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("abcde"))
+		})
+	})
 })

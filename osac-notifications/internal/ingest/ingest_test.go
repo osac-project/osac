@@ -209,7 +209,7 @@ var _ = Describe("Ingest", func() {
 		client := &fakeClient{err: errors.New("unavailable")}
 		dead := &recordingDLQ{}
 		pipeline := newPipeline(store, client, dead)
-		for i := 0; i < fanout.MaxFanOutAttempts; i++ {
+		for range fanout.MaxFanOutAttempts {
 			outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(outcome).To(Equal(ingest.Accepted))

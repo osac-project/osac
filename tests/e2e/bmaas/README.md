@@ -11,7 +11,7 @@ template's `instance_type` reference if present. Otherwise they create and
 clean up a shared type matching the CI virtual hosts labeled
 `osac.openshift.io/host-type=default`, with a fabric port named `data-0`.
 Set `OSAC_BMI_INSTANCE_TYPE` to select an existing type whose host selector
-and network port names match a different inventory. The sanity and serial
+and network port names match a different inventory. The sanity and regression
 suites create a temporary CatalogItem with the resolved type as its editable
 default; the reference and networking suites pass it explicitly. The networking
 regression requires an attachable `eth9` port, so use the override if the
@@ -105,8 +105,7 @@ From the repository root, collect the affected suites before running them:
 ```bash
 uv run pytest --collect-only tests/e2e/bmaas tests/e2e/references/test_cluster_baremetal_references.py
 uv run pytest -n 0 tests/e2e/bmaas/sanity/
-uv run pytest -n 0 tests/e2e/bmaas/regression/test_cpu_architecture_compatibility.py
-uv run pytest -n 0 tests/e2e/bmaas/serial/test_baremetal_instance_inventory_exhausted.py
+uv run pytest -n 0 tests/e2e/bmaas/regression/
 ```
 
 The networking regression has additional provider, SSH, and ExternalIP

@@ -47,6 +47,8 @@ type PrivateDiskImagesServerBuilder struct {
 
 var _ privatev1.DiskImagesServer = (*PrivateDiskImagesServer)(nil)
 
+const diskImageMinimumBootVolumeSizePath = "spec.minimum_boot_volume_size_gib"
+
 type PrivateDiskImagesServer struct {
 	privatev1.UnimplementedDiskImagesServer
 
@@ -209,9 +211,10 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 	existing := getResponse.GetObject()
 
 	merged := cloneDiskImage(existing)
-	applyDiskImageUpdate(merged, request.GetObject(), request.GetUpdateMask())
+	mask := request.GetUpdateMask()
+	applyDiskImageUpdate(merged, request.GetObject(), mask)
 
-	err = validateDiskImageImmutability(merged, existing)
+	err = validateDiskImageImmutability(merged, existing, request)
 	if err != nil {
 		return
 	}
@@ -224,8 +227,7 @@ func (s *PrivateDiskImagesServer) Update(ctx context.Context,
 
 	lifecycleChanged := handleDiskImageLifecycleTransition(existing, merged)
 
-	if lifecycleChanged && len(request.GetUpdateMask().GetPaths()) > 0 {
-		mask := request.GetUpdateMask()
+	if lifecycleChanged && len(mask.GetPaths()) > 0 {
 		mask.Paths = append(mask.Paths, "spec.deprecation")
 	}
 
@@ -273,11 +275,10 @@ func (s *PrivateDiskImagesServer) validateArchitectureUpdate(ctx context.Context
 
 func (s *PrivateDiskImagesServer) Delete(ctx context.Context,
 	request *privatev1.DiskImagesDeleteRequest) (response *privatev1.DiskImagesDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.DiskImagesDeleteResponse{Object: object}
 	return
 }
 
@@ -323,6 +324,12 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 			}
 		case "spec.uefi_secure_boot_compatible":
 			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
+		case diskImageMinimumBootVolumeSizePath:
+			if update.GetSpec().HasMinimumBootVolumeSizeGib() {
+				base.GetSpec().SetMinimumBootVolumeSizeGib(update.GetSpec().GetMinimumBootVolumeSizeGib())
+			} else if base.GetSpec() != nil {
+				base.GetSpec().ClearMinimumBootVolumeSizeGib()
+			}
 		case "spec.deprecation":
 			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
 		case "spec.deprecation.deprecation_timestamp":
@@ -343,7 +350,25 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 	}
 }
 
-func validateDiskImageImmutability(merged, existing *privatev1.DiskImage) error {
+func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, request *privatev1.DiskImagesUpdateRequest) error {
+	minimumSpec, existingSpec := merged.GetSpec(), existing.GetSpec()
+	explicitClear := false
+	// Check the minimum supplied under any spelling accepted by the mask compiler.
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		switch normalizeFieldMaskPath(path) {
+		case "spec":
+			minimumSpec = request.GetObject().GetSpec()
+		case diskImageMinimumBootVolumeSizePath:
+			minimumSpec = request.GetObject().GetSpec()
+			explicitClear = !minimumSpec.HasMinimumBootVolumeSizeGib()
+		}
+	}
+	if explicitClear ||
+		minimumSpec.HasMinimumBootVolumeSizeGib() != existingSpec.HasMinimumBootVolumeSizeGib() ||
+		minimumSpec.GetMinimumBootVolumeSizeGib() != existingSpec.GetMinimumBootVolumeSizeGib() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field '%s' is immutable and cannot be changed", diskImageMinimumBootVolumeSizePath)
+	}
 	if merged.GetSpec().GetSourceType() != existing.GetSpec().GetSourceType() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.source_type' is immutable and cannot be changed")

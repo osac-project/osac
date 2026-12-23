@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -73,13 +74,14 @@ const (
 	messageNetworkingDisabled          = "Provider networking is disabled; this operation was skipped."
 
 	// Curated failure messages — exact strings, one per FailureClassification.
-	messageFailureNoMatchingHosts   = "No bare metal host matched the requested profile."
-	messageFailureHostAllocation    = "Host allocation failed."
-	messageFailureProvisionJob      = "OS installation and configuration did not complete; the provisioning job failed."
-	messageFailureNetworkAttachment = "Network attachment did not complete."
-	messageFailureNetworkHandoff    = "Network handoff (reboot) did not complete."
-	messageFailureIPDiscovery       = "IP address discovery did not complete."
-	messageFailureReadyTimeout      = "The instance did not reach its powered-on ready state."
+	messageFailureNoMatchingHosts       = "No bare metal host matched the requested profile."
+	messageFailureHostAllocation        = "Host allocation failed."
+	messageFailureSecureBootEnforcement = "The provider cannot satisfy the requested Secure Boot policy."
+	messageFailureProvisionJob          = "OS installation and configuration did not complete; the provisioning job failed."
+	messageFailureNetworkAttachment     = "Network attachment did not complete."
+	messageFailureNetworkHandoff        = "Network handoff (reboot) did not complete."
+	messageFailureIPDiscovery           = "IP address discovery did not complete."
+	messageFailureReadyTimeout          = "The instance did not reach its powered-on ready state."
 
 	// Controller-side failures that never reach the operator's lifecycle.
 	messageFailureSSHKey   = "The registered SSH-key Secret could not be resolved."
@@ -193,16 +195,14 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 		err = t.update(ctx)
 	}
 	var reconcileRetryErr error
-	var secretErr *controllers.SSHKeyResolutionError
-	var userDataErr *controllers.UserDataResolutionError
-	if errors.As(err, &secretErr) {
+	if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](err); ok {
 		if !secretErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.SSHKeyResolutionRetryDelay)
 		}
 		t.setSecretResolutionFailed(oldBareMetalInstance, secretErr.Reason, messageFailureSSHKey)
-	} else if errors.As(err, &userDataErr) {
+	} else if userDataErr, ok := errors.AsType[*controllers.UserDataResolutionError](err); ok {
 		if !userDataErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
@@ -264,10 +264,8 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		object = &bmfov1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: t.hubNamespace,
-				Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
-			},
+			Namespace: t.hubNamespace,
+			Name:      fmt.Sprintf("%s%s", objectPrefix, t.bareMetalInstance.GetId()),
 		}
 	}
 	storedNetworkAttachments := slices.Clone(object.Spec.NetworkAttachments)
@@ -385,10 +383,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 			if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 				return controllers.RequeueAfter(err, time.Second)
 			}
-			t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-			t.updateCondition(
-				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+			t.setDeleting()
 			if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 				return err
 			}
@@ -406,10 +401,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 		if err = t.rejectDeleteIfProjectedHostReferenced(ctx); err != nil {
 			return controllers.RequeueAfter(err, time.Second)
 		}
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setDeleting()
 		t.r.logger.DebugContext(
 			ctx,
 			"Bare metal instance doesn't exist",
@@ -431,10 +423,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err = t.rejectDeleteIfFabricDomainReferencesHost(ctx, object); err != nil {
 		return controllers.RequeueAfter(err, time.Second)
 	}
-	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
-	t.updateCondition(
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+	t.setDeleting()
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
 	}
@@ -628,6 +617,30 @@ func (t *task) removeFinalizer() {
 	}
 }
 
+func (t *task) setDeleting() {
+	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING, nil)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+
+	// Provisioning progress is no longer active after deletion is accepted.
+	// Preserve successful and terminal outcomes, but do not present an in-flight
+	// provisioning stage while deprovisioning keeps the record in DELETING.
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() != privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED ||
+			condition.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE {
+			continue
+		}
+		switch condition.GetReason() {
+		case string(bmfov1alpha1.StageHostAllocation),
+			string(bmfov1alpha1.StageProvisioning),
+			string(bmfov1alpha1.StageNetworkSetup):
+			t.updateCondition(condition.GetType(), condition.GetStatus(), "", "")
+		}
+		return
+	}
+}
+
 func (t *task) setFailed(err error) {
 	if !t.bareMetalInstance.HasStatus() {
 		t.bareMetalInstance.SetStatus(&privatev1.BareMetalInstanceStatus{})
@@ -764,6 +777,11 @@ func (t *task) removeCondition(conditionType privatev1.BareMetalInstanceConditio
 func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 	if object == nil {
 		return
+	}
+	if object.Status.SecureBootRequested == nil {
+		t.bareMetalInstance.GetStatus().ClearSecureBootRequested()
+	} else {
+		t.bareMetalInstance.GetStatus().SetSecureBootRequested(*object.Status.SecureBootRequested)
 	}
 	// BMF assigns ExternalHostName once. Project it when present; keep the last
 	// value if the CR briefly reports empty during allocation.
@@ -1177,6 +1195,8 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 		return messageFailureNoMatchingHosts
 	case bmfov1alpha1.FailureHostAllocation:
 		return messageFailureHostAllocation
+	case bmfov1alpha1.FailureSecureBootEnforcement:
+		return messageFailureSecureBootEnforcement
 	case bmfov1alpha1.FailureProvisionJob:
 		return messageFailureProvisionJob
 	case bmfov1alpha1.FailureNetworkAttachment:
@@ -1192,6 +1212,22 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 	}
 }
 
+func mapSecureBootPolicy(
+	policy privatev1.BareMetalInstanceSecureBootIntention,
+) (bmfov1alpha1.BareMetalInstanceSecureBoot, error) {
+	switch policy {
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED:
+		return bmfov1alpha1.SecureBootDisabled, nil
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED:
+		return bmfov1alpha1.SecureBootPreferred, nil
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED:
+		return bmfov1alpha1.SecureBootRequired, nil
+	default:
+		return bmfov1alpha1.SecureBootUnspecified,
+			fmt.Errorf("unknown stored Secure Boot policy %q", policy)
+	}
+}
+
 // mutateBMI sets the fulfillment-service-owned metadata and spec fields, leaving
 // operator-managed fields (ExternalHostID, HostClass, etc.) untouched.
 func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInstance) error {
@@ -1203,6 +1239,14 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		object.Annotations = make(map[string]string)
 	}
 	object.Annotations[annotations.Tenant] = t.bareMetalInstance.GetMetadata().GetTenant()
+	object.Spec.SecureBoot = bmfov1alpha1.SecureBootUnspecified
+	if t.bareMetalInstance.GetSpec().HasSecureBootPolicy() {
+		secureBoot, err := mapSecureBootPolicy(t.bareMetalInstance.GetSpec().GetSecureBootPolicy())
+		if err != nil {
+			return err
+		}
+		object.Spec.SecureBoot = secureBoot
+	}
 
 	// The API materializes the Template; the catalog reference is provenance only.
 	templateID := t.bareMetalInstance.GetSpec().GetTemplate().GetId()
@@ -1226,9 +1270,7 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 
 	instanceType := instanceTypeResp.GetObject()
 	if instanceType.GetSpec().HasHostLabelSelector() {
-		for key, value := range instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels() {
-			object.Spec.Selector.HostSelector[key] = value
-		}
+		maps.Copy(object.Spec.Selector.HostSelector, instanceType.GetSpec().GetHostLabelSelector().GetMatchLabels())
 	}
 
 	// Validate that HostSelector is non-empty after resolving from instance type or template.
@@ -1273,7 +1315,15 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		if diErr != nil {
 			return fmt.Errorf("failed to resolve disk image '%s': %w", diskImageKey, diErr)
 		}
-		params["imageURL"] = diResp.GetObject().GetSpec().GetSourceRef()
+		imageSpec := diResp.GetObject().GetSpec()
+		params["imageURL"] = imageSpec.GetSourceRef()
+		if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
+			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
+			params["checksumType"] = "sha256"
+			params["imageSourceType"] = "http-url"
+		} else if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_REGISTRY {
+			params["imageSourceType"] = "registry"
+		}
 	}
 	if len(params) > 0 {
 		paramsJSON, err := json.Marshal(params)

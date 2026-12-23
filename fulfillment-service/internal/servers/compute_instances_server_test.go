@@ -44,6 +44,135 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+type restartValidationCase struct {
+	storedStrategy    privatev1.ComputeInstanceRunStrategy
+	observedState     privatev1.ComputeInstanceState
+	storedRestart     *timestamppb.Timestamp
+	storedAck         *timestamppb.Timestamp
+	candidateStrategy privatev1.ComputeInstanceRunStrategy
+	restart           *timestamppb.Timestamp
+	candidateAck      *timestamppb.Timestamp
+	wantCode          codes.Code
+	wantCleared       bool
+}
+
+var _ = Describe("Compute instance restart validation", func() {
+	DescribeTable("uses stored and requested run strategies and merged acknowledgment", func(testCase restartValidationCase) {
+		current := privatev1.ComputeInstance_builder{
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				RunStrategy:        testCase.storedStrategy.Enum(),
+				RestartRequestedAt: testCase.storedRestart,
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				State:           testCase.observedState,
+				LastRestartedAt: testCase.storedAck,
+			}.Build(),
+		}.Build()
+		candidateStrategy := testCase.candidateStrategy
+		if candidateStrategy == privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_UNSPECIFIED {
+			candidateStrategy = testCase.storedStrategy
+		}
+		candidate := privatev1.ComputeInstance_builder{
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				RunStrategy:        candidateStrategy.Enum(),
+				RestartRequestedAt: testCase.restart,
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				State:           testCase.observedState,
+				LastRestartedAt: testCase.candidateAck,
+			}.Build(),
+		}.Build()
+
+		Expect(status.Code(prepareRestartRequest(current, candidate))).To(Equal(testCase.wantCode))
+		if testCase.wantCleared {
+			Expect(candidate.GetSpec().GetRestartRequestedAt()).To(BeNil())
+		} else {
+			Expect(proto.Equal(candidate.GetSpec().GetRestartRequestedAt(), testCase.restart)).To(BeTrue())
+		}
+		Expect(proto.Equal(candidate.GetStatus().GetLastRestartedAt(), testCase.candidateAck)).To(BeTrue())
+	},
+		Entry("rejects new pending restart while HALTED even if observed RUNNING", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			observedState:  privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
+			restart:        timestamppb.New(time.Unix(100, 0)),
+			wantCode:       codes.FailedPrecondition,
+		}),
+		Entry("rejects combined Start and Restart while HALTED is stored", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			observedState:     privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.FailedPrecondition,
+		}),
+		Entry("rejects combined Stop and Restart while ALWAYS is stored", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.FailedPrecondition,
+		}),
+		Entry("withdraws the unchanged pending restart on Stop", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:     timestamppb.New(time.Unix(101, 0)),
+			restart:           timestamppb.New(time.Unix(101, 0)),
+			candidateAck:      timestamppb.New(time.Unix(100, 0)),
+			wantCleared:       true,
+			wantCode:          codes.OK,
+		}),
+		Entry("keeps the acknowledged restart on Stop", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:     timestamppb.New(time.Unix(100, 0)),
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			candidateAck:      timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.OK,
+		}),
+		Entry("allows restart after Start is stored while observed STOPPED", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			observedState:     privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.OK,
+		}),
+		Entry("allows an unchanged signal", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:  timestamppb.New(time.Unix(100, 0)),
+			restart:        timestamppb.New(time.Unix(100, 0)),
+			wantCode:       codes.OK,
+		}),
+		Entry("allows clearing a signal", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:  timestamppb.New(time.Unix(100, 0)),
+			wantCode:       codes.OK,
+		}),
+		Entry("allows a request acknowledged at the same timestamp", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			restart:        timestamppb.New(time.Unix(100, 0)),
+			candidateAck:   timestamppb.New(time.Unix(100, 0)),
+			wantCode:       codes.OK,
+		}),
+		Entry("allows a request older than its acknowledgment", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			restart:        timestamppb.New(time.Unix(100, 0)),
+			candidateAck:   timestamppb.New(time.Unix(101, 0)),
+			wantCode:       codes.OK,
+		}),
+		Entry("uses the merged acknowledgment when a private update clears it", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedAck:      timestamppb.New(time.Unix(101, 0)),
+			restart:        timestamppb.New(time.Unix(100, 0)),
+			wantCode:       codes.FailedPrecondition,
+		}),
+		Entry("rejects a nanosecond-only change to an unacknowledged signal", restartValidationCase{
+			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:  timestamppb.New(time.Unix(100, 0)),
+			restart:        timestamppb.New(time.Unix(100, 1)),
+			candidateAck:   timestamppb.New(time.Unix(99, 0)),
+			wantCode:       codes.FailedPrecondition,
+		}),
+	)
+})
+
 var _ = Describe("Compute instances server", func() {
 	BeforeEach(func() {
 		seedReadyDefaultNetworking(testTenant, 0)
@@ -356,7 +485,9 @@ var _ = Describe("Compute instances server", func() {
 						},
 					}.Build(),
 					Status: publicv1.ComputeInstanceStatus_builder{
-						State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						State:   publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						Cluster: publicv1.ClusterLocalReference_builder{Id: "not-the-owner"}.Build(),
+						NodeSet: proto.String("workers"),
 						LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{
 							Reason:  publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
 							Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: timestamppb.Now(),
@@ -389,6 +520,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED))
 			Expect(object.GetStatus().GetComputeNetworkAttachmentStatuses()).To(BeEmpty())
 			Expect(object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(object.GetStatus().HasCluster()).To(BeFalse())
+			Expect(object.GetStatus().HasNodeSet()).To(BeFalse())
 			Expect(object.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
 		})
 
@@ -686,7 +819,7 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED))
 		})
 
-		It("Updates object", func() {
+		It("Preserves fields when a separate Start precedes Restart", func() {
 			// Create templates first
 			createTemplate("general.small")
 
@@ -699,7 +832,7 @@ var _ = Describe("Compute instances server", func() {
 					Spec: publicv1.ComputeInstanceSpec_builder{
 						Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: "general.small"}.Build(),
 						InstanceType: publicv1.InstanceTypeReference_builder{Id: "standard-4-16"}.Build(),
-						RunStrategy:  publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+						RunStrategy:  publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED.Enum(),
 						DiskImage:    publicv1.DiskImageReference_builder{Id: "test-disk-image"}.Build(),
 						BootDisk: publicv1.ComputeInstanceDisk_builder{
 							SizeGib:     proto.Int32(20),
@@ -711,23 +844,94 @@ var _ = Describe("Compute instances server", func() {
 							}.Build(),
 						},
 					}.Build(),
-					Status: publicv1.ComputeInstanceStatus_builder{
-						State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
-					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			// Update only restart_requested_at via field mask, explicit fields must survive:
-			restartTime := timestamppb.New(time.Now().Truncate(time.Second))
-			updateResponse, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+			restartTime := timestamppb.New(time.Now().UTC().Truncate(time.Second))
+			restartRequest := publicv1.ComputeInstance_builder{
+				Id: id,
+				Spec: publicv1.ComputeInstanceSpec_builder{
+					RestartRequestedAt: restartTime,
+				}.Build(),
+			}.Build()
+
+			// Seed observed STOPPED to show desired strategy controls admission.
+			ciDao, err := dao.NewGenericDAO[*privatev1.ComputeInstance]().
+				SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := ciDao.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			instance := stored.GetObject()
+			instance.SetStatus(privatev1.ComputeInstanceStatus_builder{
+				State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED,
+				StateTransitionTime: timestamppb.Now(),
+			}.Build())
+			_, err = ciDao.Update().SetObject(instance).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			// Restart is rejected while the stored desired strategy is HALTED.
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object:     restartRequest,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.restart_requested_at"}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
 				Object: publicv1.ComputeInstance_builder{
 					Id: id,
 					Spec: publicv1.ComputeInstanceSpec_builder{
+						RunStrategy:        publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
 						RestartRequestedAt: restartTime,
 					}.Build(),
 				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"spec.run_strategy", "spec.restart_requested_at",
+				}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			beforeStart, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(beforeStart.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+			Expect(beforeStart.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED))
+			Expect(beforeStart.GetObject().GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED))
+
+			// Persist Start separately, then accept Restart while status remains STOPPED.
+			started, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id: id,
+					Spec: publicv1.ComputeInstanceSpec_builder{
+						RunStrategy: publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(started.GetObject().GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED))
+			Expect(started.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+
+			// A combined Stop and Restart must not change either field.
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id: id,
+					Spec: publicv1.ComputeInstanceSpec_builder{
+						RunStrategy:        publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED.Enum(),
+						RestartRequestedAt: restartTime,
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"spec.run_strategy", "spec.restart_requested_at",
+				}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			afterRejectedStop, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(afterRejectedStop.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+			Expect(afterRejectedStop.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+			Expect(afterRejectedStop.GetObject().GetMetadata().GetVersion()).To(Equal(started.GetObject().GetMetadata().GetVersion()))
+
+			updateResponse, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: restartRequest,
 				UpdateMask: &fieldmaskpb.FieldMask{
 					Paths: []string{"spec.restart_requested_at"},
 				},
@@ -740,6 +944,7 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object.GetSpec().GetRestartRequestedAt().AsTime()).To(
 				BeTemporally("~", restartTime.AsTime()),
 			)
+			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED))
 
 			// Verify explicit fields were preserved:
 			Expect(object.GetSpec().GetTemplate().GetId()).To(Equal("general.small"))
@@ -759,6 +964,32 @@ var _ = Describe("Compute instances server", func() {
 			Expect(fetched.GetSpec().GetDiskImage().GetId()).To(Equal("test-disk-image"))
 			Expect(fetched.GetSpec().GetBootDisk().GetSizeGib()).To(BeNumerically("==", 20))
 			Expect(fetched.GetSpec().GetRestartRequestedAt()).ToNot(BeNil())
+
+			By("withdrawing the pending restart with a strategy-only Stop")
+			stop := func(version int32) (*publicv1.ComputeInstancesUpdateResponse, error) {
+				return server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id:       id,
+						Metadata: publicv1.Metadata_builder{Version: version}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							RunStrategy: publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED.Enum(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+					Lock:       true,
+				}.Build())
+			}
+			_, err = stop(started.GetObject().GetMetadata().GetVersion())
+			Expect(status.Code(err)).To(Equal(codes.Aborted))
+			afterStaleStop, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(afterStaleStop.GetObject(), fetched)).To(BeTrue())
+
+			stopped, err := stop(fetched.GetMetadata().GetVersion())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stopped.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED))
+			Expect(stopped.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+			Expect(stopped.GetObject().GetStatus().GetLastRestartedAt()).To(BeNil())
 		})
 
 		It("Keeps the stored status across a maskless update carrying a status", func() {
@@ -1141,6 +1372,8 @@ var _ = Describe("Compute instances server", func() {
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.10"))
 			},
+			Entry("Rejects the worker cluster", "status.cluster", "status.cluster is output-only"),
+			Entry("Rejects the worker node set", "status.node_set", "status.node_set is output-only"),
 			Entry("Rejects the whole status", "status", "status is output-only"),
 			Entry("Rejects the state", "status.state", "status.state is output-only"),
 			Entry("Rejects the state transition time", "status.state_transition_time", "status.state_transition_time is output-only"),
@@ -1268,6 +1501,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
+			cluster := seedClusterInProject("")
+
 			// Test the private list with both a complete observation and a MAC before IP discovery.
 			interfaces := []*privatev1.ComputeInstanceInterfaceStatus{
 				privatev1.ComputeInstanceInterfaceStatus_builder{
@@ -1286,6 +1521,8 @@ var _ = Describe("Compute instances server", func() {
 					Status: privatev1.ComputeInstanceStatus_builder{
 						State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
 						StateTransitionTime: feedbackTime,
+						Cluster:             privatev1.ClusterLocalReference_builder{Id: cluster.GetId()}.Build(),
+						NodeSet:             new("workers"),
 						Interfaces:          interfaces,
 						ComputeNetworkAttachmentStatuses: []*privatev1.ComputeNetworkAttachmentStatus{
 							privatev1.ComputeNetworkAttachmentStatus_builder{
@@ -1299,6 +1536,7 @@ var _ = Describe("Compute instances server", func() {
 					Paths: []string{
 						"status.state", "status.state_transition_time",
 						"status.compute_network_attachment_statuses", "status.interfaces",
+						"status.cluster", "status.node_set",
 					},
 				},
 			}.Build())
@@ -1327,6 +1565,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(statusObject.ProtoReflect().Descriptor().Fields().ByName("internal_ip_address")).To(BeNil())
+			Expect(statusObject.GetCluster().GetId()).To(Equal(cluster.GetId()))
+			Expect(statusObject.GetNodeSet()).To(Equal("workers"))
 			Expect(statusObject.GetInterfaces()).To(HaveLen(len(interfaces)))
 			for i, iface := range interfaces {
 				observed := statusObject.GetInterfaces()[i]

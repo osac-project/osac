@@ -250,7 +250,10 @@ type task struct {
 	defaultNetworkErr      error
 }
 
-const defaultRetryTimeout = 60 * time.Second
+const (
+	defaultRetryTimeout                = 60 * time.Second
+	vaultNamespaceCleanupRetryInterval = 5 * time.Second
+)
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
@@ -477,12 +480,16 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 		!user.GetSpec().GetEnabled() || user.GetStatus().GetKeycloakUserId() != keycloakID {
 		return errors.New("break-glass User does not match the expected tenant and Keycloak identity")
 	}
+	roleName := tenantIDPManagerRole
+	if tenant == auth.SystemTenant {
+		roleName = auth.CloudProviderIDPManagerRole
+	}
 
 	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
 			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
-				Role:  privatev1.RoleReference_builder{Name: tenantIDPManagerRole, Tenant: auth.SharedTenant}.Build(),
+				Role:  privatev1.RoleReference_builder{Name: roleName, Tenant: auth.SharedTenant}.Build(),
 				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: user.GetId()}.Build()},
 			}.Build(),
 		}.Build(),
@@ -497,7 +504,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			binding := bindings.GetItems()[0]
 			spec := binding.GetSpec()
 			role := spec.GetRole()
-			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == tenantIDPManagerRole &&
+			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == roleName &&
 				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
 				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
 				return nil
@@ -1248,13 +1255,16 @@ func (t *task) deleteVaultNamespace(ctx context.Context) error {
 
 	tenantName := t.tenant.GetMetadata().GetName()
 	err := t.r.vaultLifecycle.DeleteTenantNamespace(ctx, tenantName)
+	if errors.Is(err, vault.ErrNamespaceCleanupPending) {
+		return controllers.RequeueAtInterval(err, vaultNamespaceCleanupRetryInterval)
+	}
 	if err != nil {
 		t.r.logger.ErrorContext(ctx, "Failed to delete vault namespace for tenant",
 			slog.String("tenant_id", t.tenant.GetId()),
 			slog.String("tenant_name", tenantName),
 			slog.Any("error", err),
 		)
-		return fmt.Errorf("failed to delete vault namespace: %w", err)
+		return controllers.RequeueAtInterval(fmt.Errorf("failed to delete vault namespace: %w", err), defaultRetryTimeout)
 	}
 
 	t.r.logger.DebugContext(ctx, "Vault namespace deleted for tenant",

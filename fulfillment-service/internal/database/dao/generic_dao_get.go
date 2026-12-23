@@ -106,6 +106,7 @@ func (r *GetRequest[O]) do(ctx context.Context) (response *GetResponse[O], err e
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
@@ -141,6 +142,7 @@ func (r *GetRequest[O]) do(ctx context.Context) (response *GetResponse[O], err e
 			&stored.creator,
 			&stored.tenant,
 			&stored.project,
+			&stored.description,
 			&stored.labelsData,
 			&stored.annotationsData,
 			&stored.version,
@@ -186,8 +188,6 @@ func (r *GetResponse[O]) GetObject() O {
 // Get creates and returns a new get request.
 func (d *GenericDAO[O]) Get() *GetRequest[O] {
 	return &GetRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

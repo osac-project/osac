@@ -2,9 +2,12 @@ package driver
 
 import (
 	"context"
+	"maps"
+	"strings"
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
@@ -40,15 +43,29 @@ type ControllerServer struct {
 	// vendor's CSI controller, used to proxy publish/unpublish operations.
 	vendorControllers map[string]string
 	clusterID         string
+	// tenant, when set, is the only tenant this controller acts for. It comes
+	// from the driver's own configuration, never from request parameters or PV
+	// attributes.
+	tenant string
 
 	pollInitialInterval time.Duration
 	pollMaxInterval     time.Duration
 }
 
+// ControllerOption configures optional ControllerServer behavior.
+type ControllerOption func(*ControllerServer)
+
+// WithTenant restricts the controller to a single tenant.
+func WithTenant(tenant string) ControllerOption {
+	return func(c *ControllerServer) {
+		c.tenant = tenant
+	}
+}
+
 // NewControllerServer creates a new CSI controller server. vendorControllers maps
 // an "osac.backend" provider to the gRPC endpoint of that vendor's CSI controller.
-func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, vendorControllers map[string]string, clusterID string) *ControllerServer {
-	return &ControllerServer{
+func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, vendorControllers map[string]string, clusterID string, opts ...ControllerOption) *ControllerServer {
+	c := &ControllerServer{
 		volumes:             vc,
 		proxyMgr:            proxyMgr,
 		vendorControllers:   normalizeVendorControllers(vendorControllers),
@@ -56,6 +73,10 @@ func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, v
 		pollInitialInterval: defaultPollInitialInterval,
 		pollMaxInterval:     defaultPollMaxInterval,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // CreateVolume creates a volume through the fulfillment service and polls
@@ -80,9 +101,9 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 		return nil, status.Error(codes.InvalidArgument, "parameter 'osac.tier' is required")
 	}
 
-	tenant := req.GetParameters()["tenant"]
-	if tenant == "" {
-		tenant = "default"
+	tenant, err := c.requestTenant(req.GetParameters()["tenant"])
+	if err != nil {
+		return nil, err
 	}
 	project := req.GetParameters()["project"]
 
@@ -121,12 +142,27 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 			if err != nil {
 				return nil, err
 			}
+			// The owner is fixed at creation, so only a volume created for this
+			// driver's own cluster is adopted; a driver with no cluster adopts
+			// only a volume with no owner.
+			if vol.OwnerClusterID != c.clusterID {
+				return nil, status.Errorf(codes.AlreadyExists,
+					"volume %q already exists with owner cluster %q, not %q",
+					req.GetName(), vol.OwnerClusterID, c.clusterID)
+			}
 			if !capacityCompatible(vol.CapacityBytes, req.GetCapacityRange()) {
 				return nil, status.Errorf(codes.AlreadyExists,
 					"volume %q already exists with incompatible capacity", req.GetName())
 			}
 		} else {
 			klog.Errorf("Failed to create volume: %v", err)
+			// Fulfillment marks a missing storage tier with a structured
+			// reason. The tier name comes from the caller's StorageClass, so
+			// the message is built here from that name and carries nothing
+			// from fulfillment.
+			if ok && isStorageTierNotFound(st) {
+				return nil, status.Errorf(codes.NotFound, "storage tier %q not found", tier)
+			}
 			return nil, safeVolumeProvisioningError(err)
 		}
 	}
@@ -168,9 +204,7 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 	// unchanged on ControllerPublishVolume/NodeStageVolume, which is how those calls learn the
 	// vendor parameters they need without this driver having to understand what they mean.
 	volumeContext := make(map[string]string, len(vol.VendorContext)+3)
-	for k, v := range vol.VendorContext {
-		volumeContext[k] = v
-	}
+	maps.Copy(volumeContext, vol.VendorContext)
 	volumeContext["osac.backend"] = backend
 	volumeContext["osac.volume-id"] = vol.VendorVolumeID
 	volumeContext["osac.protocol"] = vol.Protocol
@@ -195,6 +229,23 @@ func (c *ControllerServer) DeleteVolume(ctx context.Context, req *csi.DeleteVolu
 
 	if req.GetVolumeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "volume ID is required")
+	}
+
+	if c.tenant != "" {
+		vol, err := c.volumes.GetVolume(ctx, req.GetVolumeId())
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				klog.Infof("Volume %s already deleted", req.GetVolumeId())
+				return &csi.DeleteVolumeResponse{}, nil
+			}
+			return nil, err
+		}
+		// A volume this tenant does not own does not exist from this
+		// cluster's point of view. Reporting success lets the
+		// external-provisioner drop a PV that named it.
+		if c.foreignVolume(vol) {
+			return &csi.DeleteVolumeResponse{}, nil
+		}
 	}
 
 	if err := c.volumes.DeleteVolume(ctx, req.GetVolumeId()); err != nil {
@@ -243,7 +294,7 @@ func (c *ControllerServer) ControllerPublishVolume(ctx context.Context, req *csi
 	if vendorClient == nil {
 		klog.Infof("Backend %q protocol %q needs no controller attach, ControllerPublishVolume is a no-op: volumeId=%s",
 			target.backend, target.protocol, req.GetVolumeId())
-		return &csi.ControllerPublishVolumeResponse{}, nil
+		return withRouteKeys(nil, req.GetVolumeContext(), target), nil
 	}
 
 	// Translate the fulfillment volume id to the vendor-side volume id and
@@ -254,25 +305,59 @@ func (c *ControllerServer) ControllerPublishVolume(ctx context.Context, req *csi
 		VolumeCapability: req.GetVolumeCapability(),
 		Readonly:         req.GetReadonly(),
 		Secrets:          req.GetSecrets(),
-		VolumeContext:    req.GetVolumeContext(),
+		VolumeContext:    target.volumeContext,
 	}
 
 	resp, err := vendorClient.ControllerPublishVolume(ctx, vendorReq)
 	if err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.AlreadyExists {
 			klog.Infof("Volume %s already published to node %s", req.GetVolumeId(), req.GetNodeId())
-			return &csi.ControllerPublishVolumeResponse{}, nil
+			return withRouteKeys(nil, req.GetVolumeContext(), target), nil
 		}
 		if isUnimplemented(err) {
 			klog.Infof("Vendor does not implement ControllerPublishVolume, treating as no-op: volumeId=%s", req.GetVolumeId())
-			return &csi.ControllerPublishVolumeResponse{}, nil
+			return withRouteKeys(nil, req.GetVolumeContext(), target), nil
 		}
 		klog.Errorf("Vendor ControllerPublishVolume failed for volume %s (vendor id %s): %v", req.GetVolumeId(), target.vendorVolumeID, err)
 		return nil, err
 	}
 
 	klog.Infof("ControllerPublishVolume succeeded: volumeId=%s nodeId=%s", req.GetVolumeId(), req.GetNodeId())
-	return resp, nil
+	return withRouteKeys(resp, req.GetVolumeContext(), target), nil
+}
+
+// withRouteKeys adds to the publish context of resp each route key whose
+// value publish resolved and the request's volume context lacks or
+// contradicts. The node prefers these keys to the volume context, so stage and
+// publish reach the same vendor plugin as attach did, both for a hand-written
+// PV without a route key and for a PV whose keys a tenant-scoped controller
+// ignored. Keys the volume context carries unchanged are not repeated.
+func withRouteKeys(resp *csi.ControllerPublishVolumeResponse, volumeContext map[string]string,
+	target publishTarget) *csi.ControllerPublishVolumeResponse {
+	if resp == nil {
+		resp = &csi.ControllerPublishVolumeResponse{}
+	}
+	for key, value := range map[string]string{
+		backendContextKey:        target.backend,
+		protocolContextKey:       target.protocol,
+		vendorVolumeIDContextKey: target.vendorVolumeID,
+	} {
+		// An empty resolved value that the volume context contradicts is
+		// returned too: an empty protocol routes to the bare backend key.
+		current := volumeContext[key]
+		if key == vendorVolumeIDContextKey {
+			// The node uses the topolvm alias before osac.volume-id.
+			current = resolveVendorVolumeID("", volumeContext)
+		}
+		if current == value || (key == protocolContextKey && strings.EqualFold(current, value)) {
+			continue
+		}
+		if resp.PublishContext == nil {
+			resp.PublishContext = map[string]string{}
+		}
+		resp.PublishContext[key] = value
+	}
+	return resp
 }
 
 // ControllerUnpublishVolume detaches a volume from a node by proxying to the
@@ -295,6 +380,10 @@ func (c *ControllerServer) ControllerUnpublishVolume(ctx context.Context, req *c
 			return &csi.ControllerUnpublishVolumeResponse{}, nil
 		}
 		return nil, err
+	}
+	// Nothing of another tenant's can have been published by this cluster.
+	if c.foreignVolume(vol) {
+		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
 
 	vendorClient, err := c.vendorControllerClient(vol.Backend, vol.Protocol)
@@ -330,32 +419,55 @@ func (c *ControllerServer) ControllerUnpublishVolume(ctx context.Context, req *c
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }
 
-// publishTarget is where a publish request is forwarded.
+// publishTarget is where and how a publish request is forwarded.
 type publishTarget struct {
 	backend        string
 	protocol       string
 	vendorVolumeID string
+	volumeContext  map[string]string
 }
 
-// resolvePublishTarget determines the backend, protocol and vendor-side volume
-// id for a publish request. It prefers the volume context (present on publish
-// requests) and falls back to the fulfillment service when the backend or
-// vendor volume id is missing; the protocol is then taken from the record if
-// the context has none.
+// resolvePublishTarget determines the backend, protocol, vendor-side volume id
+// and the volume context to forward for a publish request.
 //
-// An empty protocol routes to the bare backend key. That is safe because every
-// volume context this driver creates carries "osac.protocol", and no VAST NFS
-// volume can lack it: the VAST provisioner rejected NFS until protocol-aware
-// provisioning existed, so a context without a protocol belongs to a backend
-// that has always routed on its bare key.
+// Without a configured tenant it prefers the request's volume context and takes
+// any value the context lacks from the fulfillment record. Volume contexts this
+// driver creates carry the backend, protocol and vendor volume id, so only
+// other contexts, such as a hand-written PV's, need the lookup.
+//
+// With a configured tenant the volume context is not trusted, because a PV's
+// attributes are chosen on the guest: everything comes from the fulfillment
+// record, and a volume owned by another tenant is reported as not found.
+//
+// The protocol is empty only when the record has none; it then routes to the
+// bare backend key.
 func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (publishTarget, error) {
+	if c.tenant != "" {
+		vol, err := c.volumes.GetVolume(ctx, req.GetVolumeId())
+		if err != nil {
+			return publishTarget{}, err
+		}
+		if c.foreignVolume(vol) {
+			return publishTarget{}, status.Errorf(codes.NotFound, "volume %q not found", req.GetVolumeId())
+		}
+		volumeContext := make(map[string]string, len(vol.VendorContext))
+		maps.Copy(volumeContext, vol.VendorContext)
+		return publishTarget{
+			backend:        vol.Backend,
+			protocol:       vol.Protocol,
+			vendorVolumeID: vol.VendorVolumeID,
+			volumeContext:  volumeContext,
+		}, nil
+	}
+
 	vctx := req.GetVolumeContext()
 	target := publishTarget{
 		backend:        vctx["osac.backend"],
 		protocol:       vctx["osac.protocol"],
 		vendorVolumeID: vctx["osac.volume-id"],
+		volumeContext:  vctx,
 	}
-	if target.backend != "" && target.vendorVolumeID != "" {
+	if target.backend != "" && target.protocol != "" && target.vendorVolumeID != "" {
 		return target, nil
 	}
 
@@ -373,6 +485,37 @@ func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.Co
 		target.protocol = vol.Protocol
 	}
 	return target, nil
+}
+
+// requestTenant returns the tenant a CreateVolume request is made for. A
+// tenant-scoped controller always uses its configured tenant and rejects a
+// StorageClass that names a different one; otherwise the StorageClass
+// "tenant" parameter is used. With neither, the request is refused rather than
+// attributed to a guessed tenant.
+func (c *ControllerServer) requestTenant(param string) (string, error) {
+	if c.tenant == "" {
+		if param == "" {
+			return "", status.Error(codes.InvalidArgument,
+				"no tenant for this volume: start the controller with --tenant or set the StorageClass parameter 'tenant'")
+		}
+		return param, nil
+	}
+	if param != "" && param != c.tenant {
+		return "", status.Errorf(codes.InvalidArgument,
+			"StorageClass parameter tenant=%q does not match this cluster's tenant %q", param, c.tenant)
+	}
+	return c.tenant, nil
+}
+
+// foreignVolume reports whether a tenant-scoped controller must refuse to act
+// on vol because another tenant owns it. It logs each refusal.
+func (c *ControllerServer) foreignVolume(vol *fulfillment.VolumeInfo) bool {
+	if c.tenant == "" || vol.Tenant == c.tenant {
+		return false
+	}
+	klog.Warningf("Refusing volume %s: owned by tenant %q, this controller serves tenant %q",
+		vol.ID, vol.Tenant, c.tenant)
+	return true
 }
 
 // vendorControllerClient resolves the vendor CSI controller endpoint for a
@@ -407,11 +550,15 @@ func (c *ControllerServer) ValidateVolumeCapabilities(ctx context.Context, req *
 		return nil, status.Error(codes.InvalidArgument, "volume capabilities are required")
 	}
 
-	if _, err := c.volumes.GetVolume(ctx, req.GetVolumeId()); err != nil {
+	vol, err := c.volumes.GetVolume(ctx, req.GetVolumeId())
+	if err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
 			return nil, status.Errorf(codes.NotFound, "volume %q not found", req.GetVolumeId())
 		}
 		return nil, err
+	}
+	if c.foreignVolume(vol) {
+		return nil, status.Errorf(codes.NotFound, "volume %q not found", req.GetVolumeId())
 	}
 
 	return &csi.ValidateVolumeCapabilitiesResponse{
@@ -484,9 +631,7 @@ func preferredVolumeTopology(req *csi.CreateVolumeRequest) *fulfillment.VolumeTo
 
 	segments := preferred[0].GetSegments()
 	cloned := make(map[string]string, len(segments))
-	for key, value := range segments {
-		cloned[key] = value
-	}
+	maps.Copy(cloned, segments)
 	return &fulfillment.VolumeTopology{Segments: cloned}
 }
 
@@ -538,6 +683,27 @@ func (c *ControllerServer) pollVolumeUntilAvailable(ctx context.Context, volumeI
 
 		interval = min(interval*2, c.pollMaxInterval)
 	}
+}
+
+// storageTierNotFoundReason is the ErrorInfo reason, in the "osac" domain, that
+// fulfillment-service attaches to a Volume create naming a storage tier that
+// does not exist (see storageTierNotFound in fulfillment-service's grpcserver
+// package).
+const storageTierNotFoundReason = "STORAGE_TIER_NOT_FOUND"
+
+// isStorageTierNotFound reports whether a fulfillment error is NotFound
+// because the requested storage tier does not exist.
+func isStorageTierNotFound(st *status.Status) bool {
+	if st.Code() != codes.NotFound {
+		return false
+	}
+	for _, detail := range st.Details() {
+		info, ok := detail.(*errdetails.ErrorInfo)
+		if ok && info.GetReason() == storageTierNotFoundReason && info.GetDomain() == "osac" {
+			return true
+		}
+	}
+	return false
 }
 
 func safeVolumeProvisioningError(err error) error {

@@ -20,7 +20,6 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -36,6 +35,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.networkAttachment) == has(oldSelf.networkAttachment) && (!has(self.networkAttachment) || self.networkAttachment == oldSelf.networkAttachment)",message="networkAttachment is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.sshKey) == has(oldSelf.sshKey) && (!has(self.sshKey) || self.sshKey == oldSelf.sshKey)",message="sshKey is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="(!has(oldSelf.supportsAutomaticCaaSEndpoints) && has(self.supportsAutomaticCaaSEndpoints) && self.supportsAutomaticCaaSEndpoints) || (has(self.supportsAutomaticCaaSEndpoints) == has(oldSelf.supportsAutomaticCaaSEndpoints) && (!has(self.supportsAutomaticCaaSEndpoints) || self.supportsAutomaticCaaSEndpoints == oldSelf.supportsAutomaticCaaSEndpoints))",message="supportsAutomaticCaaSEndpoints is immutable except for migration from unset to true"
+// +kubebuilder:validation:XValidation:rule="has(self.ingressAllocatedAddress) == has(oldSelf.ingressAllocatedAddress) && (!has(self.ingressAllocatedAddress) || self.ingressAllocatedAddress == oldSelf.ingressAllocatedAddress)",message="ingressAllocatedAddress is immutable after creation"
 type ClusterOrderSpec struct {
 	// TemplateID is the unique identigier of the cluster template to use when creating this cluster
 	// +kubebuilder:validation:Required
@@ -91,6 +91,12 @@ type ClusterOrderSpec struct {
 	// default subnet and security groups during creation.
 	// +kubebuilder:validation:Optional
 	NetworkAttachment *ClusterNetworkAttachment `json:"networkAttachment,omitempty"`
+	// IngressAllocatedAddress is the Fulfillment-assigned guest MetalLB address.
+	// The ClusterOrder controller validates it against the Subnet's recorded
+	// load-balancer VIP range and never allocates or releases it.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Format=ipv4
+	IngressAllocatedAddress string `json:"ingressAllocatedAddress,omitempty"`
 }
 
 // ClusterNetworkSpec defines networking configuration for a cluster.
@@ -151,9 +157,9 @@ type NodeRequest struct {
 }
 
 // NodeRequestStatus records the observed node count and version for a node set.
-// Neither value is refreshed while the NodePool has zero observed replicas
-// (e.g. during initial provisioning or node drain), so an existing entry
-// retains its last positive count and last observed version.
+// An existing entry retains its last positive count while the NodePool has zero
+// observed replicas (e.g. during node drain). Its version is refreshed from the
+// selected NodePool's nonempty status.version independently of the replica count.
 // +kubebuilder:validation:XValidation:rule="has(self.bareMetal) != has(self.virtualMachine)",message="exactly one of bareMetal or virtualMachine is required"
 type NodeRequestStatus struct {
 	// NodeSet identifies the logical group whose observed count is reported.
@@ -309,6 +315,13 @@ const (
 	ClusterOrderConditionManagementPublicationReady ClusterOrderConditionType = "ManagementPublicationReady"
 	// ClusterOrderConditionEndpointsReady indicates the requested external endpoints and DNS are ready.
 	ClusterOrderConditionEndpointsReady ClusterOrderConditionType = "EndpointsReady"
+	// ClusterOrderConditionClusterTeardownReady gates worker and core cleanup until
+	// endpoint resources and cancelled endpoint jobs are gone.
+	ClusterOrderConditionClusterTeardownReady ClusterOrderConditionType = "ClusterTeardownReady"
+	// ClusterOrderConditionWorkerSecurityGroupsUnfiltered reports that the
+	// provider does not filter worker-port SecurityGroups, so physical worker
+	// traffic is unfiltered. It is informational and does not gate readiness.
+	ClusterOrderConditionWorkerSecurityGroupsUnfiltered ClusterOrderConditionType = "WorkerSecurityGroupsUnfiltered"
 )
 
 // Reasons of the CSIDriverReady ClusterOrder condition.
@@ -425,6 +438,10 @@ type ClusterOrderStatus struct {
 	// APIDNSRecordsPublishedTime records when the API DNS records were last published.
 	// +kubebuilder:validation:Optional
 	APIDNSRecordsPublishedTime *metav1.Time `json:"apiDNSRecordsPublishedTime,omitempty"`
+	// APIDNS tracks the marker lifecycle for the held API attachment.
+	APIDNS *ClusterEndpointDNSStatus `json:"apiDNS,omitempty"`
+	// IngressDNS tracks the marker lifecycle for the held ingress attachment.
+	IngressDNS *ClusterEndpointDNSStatus `json:"ingressDNS,omitempty"`
 	// APIDNSHostedClusterName records the HostedCluster name used for API DNS
 	// publication. It is retained until API DNS cleanup succeeds, including when
 	// publication only partially completed.
@@ -435,19 +452,11 @@ type ClusterOrderStatus struct {
 	// when publication only partially completed.
 	// +kubebuilder:validation:Optional
 	IngressDNSHostedClusterName string `json:"ingressDNSHostedClusterName,omitempty"`
-	// IngressAllocatedAddress is the Fabric Manager-reserved guest ingress address.
-	// +kubebuilder:validation:Optional
-	IngressAllocatedAddress string `json:"ingressAllocatedAddress,omitempty"`
 	// IngressDNSBaseDomain records the base domain supplied to the bootstrap
 	// ingress DNS publication. It is persisted before the first publication so
 	// cleanup can remove records after the HostedCluster and endpoint URLs vanish.
 	// +kubebuilder:validation:Optional
 	IngressDNSBaseDomain string `json:"ingressDNSBaseDomain,omitempty"`
-
-	// TaskInput is the persisted input used to release the Fabric Manager ingress reservation.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:pruning:PreserveUnknownFields
-	TaskInput *runtime.RawExtension `json:"taskInput,omitempty"`
 
 	// Jobs tracks ClusterOrder Fabric Manager and guest endpoint tasks.
 	// +kubebuilder:validation:Optional
@@ -455,6 +464,15 @@ type ClusterOrderStatus struct {
 	// +listMapKey=task
 	// +listMapKey=manager
 	Jobs []NetworkJobStatus `json:"jobs,omitempty"`
+
+	// EndpointDNSInputAddresses records, by publication task, the endpoint
+	// address the running or completed job was launched with. The result of a
+	// publication is valid only for that address, so a later reconcile cannot
+	// attribute it to an address that changed while the job ran. The engine
+	// records an adopted job's own launch input here before it persists the job
+	// identity.
+	// +kubebuilder:validation:Optional
+	EndpointDNSInputAddresses map[string]string `json:"endpointDNSInputAddresses,omitempty"`
 
 	// DesiredWorkers is the sum of the positive numberOfNodes values of the
 	// requested bare-metal node sets. It reports the requested capacity even before
@@ -487,9 +505,46 @@ type ClusterOrderStatus struct {
 	Workers []WorkerStatus `json:"workers,omitempty"`
 }
 
-// BareMetalInstanceReference identifies the fulfillment resource backing a worker.
-// Name is reserved before creation; ID is populated after creation succeeds.
-type BareMetalInstanceReference struct {
+// ClusterEndpointDNSStatus is the durable DNS checkpoint for one automatic
+// endpoint. Ingress bootstrap pins the ExternalIP before an attachment exists.
+type ClusterEndpointDNSStatus struct {
+	OrderUID          string `json:"orderUID"`
+	Kind              string `json:"kind"`
+	HostedClusterName string `json:"hostedClusterName"`
+	BaseDomain        string `json:"baseDomain"`
+	AttachmentName    string `json:"attachmentName,omitempty"`
+	AttachmentNS      string `json:"attachmentNamespace,omitempty"`
+	AttachmentUID     string `json:"attachmentUID,omitempty"`
+	ExternalIPRef     string `json:"externalIPRef"`
+	ExternalIPName    string `json:"externalIPName"`
+	ExternalIPNS      string `json:"externalIPNamespace"`
+	ExternalIPUID     string `json:"externalIPUID"`
+	Address           string `json:"address"`
+	// +kubebuilder:validation:Minimum=1
+	Generation int64 `json:"generation"`
+	// +kubebuilder:validation:Minimum=1
+	Predecessor int64 `json:"predecessor,omitempty"`
+	// +kubebuilder:validation:Enum=Reserved;Active;Published;Deleting;CleanupVerified;FirstInitRejected;Released
+	Phase              string `json:"phase"`
+	Operation          string `json:"operation,omitempty"`
+	AttemptID          string `json:"attemptID,omitempty"`
+	PriorInitUncertain bool   `json:"priorInitUncertain,omitempty"`
+	// FirstInitAttemptID identifies the first initialization independently of
+	// any later revoke attempt.
+	FirstInitAttemptID string `json:"firstInitAttemptID,omitempty"`
+	// FirstInitPreWriteRejected retains matching evidence for diagnosis. It
+	// does not authorize releasing a hold after revocation starts.
+	FirstInitPreWriteRejected bool `json:"firstInitPreWriteRejected,omitempty"`
+	// ActivationConfirmed records that this order established the active
+	// generation. Cleanup alone cannot establish predecessor ownership.
+	ActivationConfirmed bool `json:"activationConfirmed,omitempty"`
+	// VerifiedRevocation distinguishes release after cleanup from release after
+	// first-init rejection, which does not establish a revoked predecessor.
+	VerifiedRevocation bool `json:"verifiedRevocation,omitempty"`
+}
+
+// WorkerInstanceReference identifies the Fulfillment instance for a worker.
+type WorkerInstanceReference struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
@@ -519,9 +574,22 @@ type FulfillmentSecretReference struct {
 	ID string `json:"id"`
 }
 
+// WorkerKind identifies the kind of Fulfillment instance for a worker.
+// +kubebuilder:validation:Enum=BareMetalInstance;ComputeInstance
+type WorkerKind string
+
 const (
-	WorkerBMICreateStateReserved  = "Reserved"
-	WorkerBMICreateStateAttempted = "Attempted"
+	WorkerKindBareMetalInstance WorkerKind = "BareMetalInstance"
+	WorkerKindComputeInstance   WorkerKind = "ComputeInstance"
+)
+
+// WorkerCreateState describes creation before the instance ID is known.
+// +kubebuilder:validation:Enum=Reserved;Attempted
+type WorkerCreateState string
+
+const (
+	WorkerCreateStateReserved  WorkerCreateState = "Reserved"
+	WorkerCreateStateAttempted WorkerCreateState = "Attempted"
 )
 
 // WorkerStatus holds the lifecycle state of a single CaaS-managed worker resource.
@@ -531,9 +599,7 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:Required
 	NodeSet string `json:"nodeSet"`
 
-	// InstanceType is the BareMetalInstanceType (hardware profile) this worker was
-	// provisioned from. Exposed as the instance_type metric label; sourced from
-	// spec.nodeRequests[].bareMetal.instanceType.
+	// InstanceType is the instance type used for this worker.
 	// +kubebuilder:validation:Optional
 	InstanceType string `json:"instanceType,omitempty"`
 
@@ -543,31 +609,27 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 
-	// Kind of the backing resource (e.g. BareMetalInstance).
+	// Kind of Fulfillment instance for this worker.
 	// +kubebuilder:validation:Required
-	Kind string `json:"kind"`
+	Kind WorkerKind `json:"kind"`
 
-	// BareMetalInstance records the reserved name and fulfillment ID of the backing BMI.
-	// +kubebuilder:validation:Optional
-	BareMetalInstance BareMetalInstanceReference `json:"bareMetalInstance,omitempty"`
+	// Name and ID of the Fulfillment instance for this worker.
+	// +kubebuilder:validation:Required
+	Instance WorkerInstanceReference `json:"instance"`
 
-	// BMICreateState distinguishes a never-attempted reservation from a BMI Create
-	// that may have reached fulfillment. Reserved is initialized only for a new
-	// reservation or after confirmed incarnation cleanup. Attempted is persisted
-	// with optimistic locking before calling Create and retained on unknown outcomes.
-	// An omitted value is legacy/unknown and must not authorize cancellation.
-	// A recorded BMI ID takes precedence over this field.
+	// Creation state before the worker's instance ID is known.
+	// Reserved means the instance name is reserved for creation.
+	// Attempted means creation may have been requested, but the result is unknown.
+	// An omitted value means the creation state is unknown.
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Enum=Reserved;Attempted
-	BMICreateState string `json:"bmiCreateState,omitempty"`
+	CreateState WorkerCreateState `json:"createState,omitempty"`
 
 	// Phase of the worker lifecycle.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Enum=Provisioning;WaitingForAgent;Binding;Ready;Failed;Unbinding;Deleting
 	Phase string `json:"phase"`
 
-	// Agent records the exact Assisted Agent incarnation selected for this BMI.
-	// The reconciler persists it before approval, binding, or NodePool labels.
+	// Agent identifies the Assisted Installer Agent for this worker.
 	// +kubebuilder:validation:Optional
 	Agent *WorkerAgentReference `json:"agent,omitempty"`
 
@@ -585,7 +647,7 @@ type WorkerStatus struct {
 	RetryCount int32 `json:"retryCount,omitempty"`
 
 	// AttemptStartedAt is the durable start of the current provisioning attempt.
-	// It is recorded before the first BMI Create and survives lost acknowledgements.
+	// It is recorded before the first instance Create and survives lost acknowledgements.
 	// AgentRegistrationTimeout uses RegistrationDeadline instead, because its clock
 	// starts only after the networking prerequisites have been observed. It bounds
 	// the prerequisites that never became observable.
@@ -601,7 +663,7 @@ type WorkerStatus struct {
 	RegistrationDeadline *metav1.Time `json:"registrationDeadline,omitempty"`
 
 	// StallReason records why this waiting worker exceeded its registration bound
-	// without being replaced (for example BindingPrerequisiteUnmet:RegistryProbePending
+	// without being replaced (for example BindingPrerequisiteUnmet:NetworkProofPending
 	// or PrerequisitesNotObservable). It is empty unless the worker is stalled,
 	// and the phase stays WaitingForAgent so the reserved host is retained.
 	// +kubebuilder:validation:Optional
@@ -612,23 +674,6 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Format=date-time
 	StalledSince *metav1.Time `json:"stalledSince,omitempty"`
-
-	// RegistryAccessReady records the OSAC worker-side image-pull probe. The
-	// probe runs after network handoff and the accepted DHCP lease, before Agent
-	// approval or NodePool selection.
-	// +kubebuilder:validation:Optional
-	RegistryAccessReady *metav1.Condition `json:"registryAccessReady,omitempty"`
-	// RegistryProbePrepared records that this BMI create attempt included the
-	// OSAC-owned worker registry probe in discovery Ignition. It lets existing
-	// workers without that attempt marker retain their supported legacy path.
-	// +kubebuilder:validation:Optional
-	RegistryProbePrepared bool `json:"registryProbePrepared,omitempty"`
-	// RegistryProbeImage is the release image embedded in this worker attempt's
-	// probe Ignition. It remains stable if the desired ClusterOrder image changes
-	// while the worker is already booting.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:MaxLength=512
-	RegistryProbeImage string `json:"registryProbeImage,omitempty"`
 
 	// LastFailureReason is a machine-readable reason for the last failure
 	// (e.g. AgentRegistrationTimeout).

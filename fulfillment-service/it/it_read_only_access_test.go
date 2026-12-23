@@ -43,7 +43,6 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 	)
 
 	BeforeEach(func(ctx context.Context) {
-		_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 		assets = readerTestAssets{
 			instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 			templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
@@ -51,10 +50,32 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 	})
 
 	It("keeps tenant-reader reads in scope and denies cluster mutations", func(ctx context.Context) {
-		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-		ensureTenantDefaultNetworkingFixture(ctx, "development", "")
-		oldConn, oldTokenSource := newReaderTestConnection(ctx, userUsername)
+		oldTokenSource, err := tool.makeKeycloakTokenSource(ctx, userUsername, usersPassword)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(readerTokenRoles(ctx, oldTokenSource)).ToNot(ContainElement("tenant-reader"))
+		token, err := oldTokenSource.Token(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		fixedSource, err := auth.NewStaticTokenSource().SetLogger(tool.logger).SetToken(token).Build()
+		Expect(err).NotTo(HaveOccurred())
+		oldConn, err := tool.makeGrpcConn(externalServiceAddr, fixedSource)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(oldConn.Close)
+		home := GinkgoT().TempDir()
+		_, stderr, code := tool.RunCLIWithEnv(ctx, home, []string{"OSAC_TOKEN=" + token.Access},
+			"login", "https://"+externalServiceAddr, "--insecure")
+		Expect(code).To(BeZero(), stderr)
+		checkCanCreate := func(want bool) {
+			GinkgoHelper()
+			out, stderr, exit := tool.RunCLI(ctx, home, "can-i", "create", "cluster", "--tenant", usersGroup)
+			if want {
+				Expect(exit).To(BeZero(), stderr)
+				Expect(out).To(ContainSubstring("yes"))
+			} else {
+				Expect(exit).To(Equal(1), stderr)
+				Expect(out).To(ContainSubstring("no"))
+			}
+		}
+		checkCanCreate(true)
 		readerCluster := createReaderTestCluster(
 			ctx, oldConn, usersGroup, "reader-in-scope-"+uuid.New()[24:], assets,
 		)
@@ -64,8 +85,15 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 			ctx, otherConn, "development", "reader-out-of-scope-"+uuid.New()[24:], assets,
 		)
 
-		readerConn, _ := createReaderRoleBindingAndConnection(ctx, userUsername, "tenant-reader")
+		readerConn, bindingID := createReaderRoleBindingAndConnection(ctx, userUsername, "tenant-reader")
 		readerClient := publicv1.NewClustersClient(readerConn)
+		checkCanCreate(false)
+		existingTokenResponse, err := publicv1.NewClustersClient(oldConn).Create(ctx,
+			readerTestClusterCreateRequest("reader-existing-token-"+uuid.New()[24:], usersGroup, assets))
+		if err == nil {
+			deferClusterDeletion(existingTokenResponse.GetObject().GetId(), tool.InternalView().AdminConn())
+		}
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 
 		getResponse, err := readerClient.Get(ctx, publicv1.ClustersGetRequest_builder{
 			Id: readerCluster.GetId(),
@@ -125,6 +153,12 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(persistedList.GetItems()).To(BeEmpty())
+
+		_, err = privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn()).Delete(ctx,
+			privatev1.RoleBindingsDeleteRequest_builder{Id: bindingID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		checkCanCreate(true)
+		createReaderTestCluster(ctx, oldConn, usersGroup, "restored-"+uuid.New()[24:], assets)
 	})
 
 	It("rejects cloud-provider-reader for a tenant-scoped user", func(ctx context.Context) {
@@ -171,28 +205,16 @@ func readerTestClusterObject(name, tenant string, assets readerTestAssets) *publ
 	}.Build()
 }
 
-func createReaderTestAssets(ctx context.Context) readerTestAssets {
-	GinkgoHelper()
-	// Cluster creates resolve omitted attachments to the tenant's default
-	// Subnet and SecurityGroup; usable tenant-default networking must exist.
-	ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-	return readerTestAssets{
-		instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
-		templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
-	}
-}
-
 func readerTestClusterCreateRequest(name, tenant string, assets readerTestAssets) *publicv1.ClustersCreateRequest {
 	return publicv1.ClustersCreateRequest_builder{
 		Object: readerTestClusterObject(name, tenant, assets),
 	}.Build()
 }
 
-// createReaderTestCluster requires READY default networking for tenant; call
-// ensureTenantDefaultNetworkingFixture once per tenant before the spec's first
-// cluster. Its cleanup then runs after every cluster deletion, because
-// DeferCleanup runs in reverse order and the SecurityGroup delete guard rejects
-// a group that a cluster still references.
+// createReaderTestCluster seeds per-tenant explicit READY networking so Creates
+// do not race mutable tenant DefaultNetworkingReady (OSAC-7261). Fixture cleanup
+// runs after cluster deletion because DeferCleanup is LIFO and SecurityGroup
+// delete rejects a group a cluster still references.
 func createReaderTestCluster(
 	ctx context.Context,
 	conn *grpc.ClientConn,
@@ -200,10 +222,14 @@ func createReaderTestCluster(
 	assets readerTestAssets,
 ) *publicv1.Cluster {
 	GinkgoHelper()
+	network := createNetworkFixture(ctx, tenant, "")
 	client := publicv1.NewClustersClient(conn)
-	response, err := client.Create(ctx, readerTestClusterCreateRequest(name, tenant, assets))
+	request := readerTestClusterCreateRequest(name, tenant, assets)
+	request.GetObject().GetSpec().SetNetworkAttachment(network.clusterAttachment())
+	response, err := client.Create(ctx, request)
 	Expect(err).ToNot(HaveOccurred())
 	cluster := response.GetObject()
+	Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 	deferClusterDeletion(cluster.GetId(), tool.InternalView().AdminConn())
 	return cluster
 }
@@ -225,7 +251,7 @@ func newReaderTestConnection(ctx context.Context, username string) (*grpc.Client
 func createReaderRoleBindingAndConnection(
 	ctx context.Context,
 	username, roleName string,
-) (*grpc.ClientConn, auth.TokenSource) {
+) (*grpc.ClientConn, string) {
 	GinkgoHelper()
 	identityConn, _ := newReaderTestConnection(ctx, username)
 	_, err := publicv1.NewClustersClient(identityConn).List(ctx, publicv1.ClustersListRequest_builder{}.Build())
@@ -241,10 +267,20 @@ func createReaderRoleBindingAndConnection(
 	Expect(usersResponse.GetItems()).To(HaveLen(1))
 
 	user := usersResponse.GetItems()[0]
-	createReaderRoleBinding(ctx, user.GetId(), user.GetMetadata().GetTenant(), roleName)
+	waitForUserKeycloakID(ctx, usersClient, user.GetId(), time.Minute)
+	bindingID := createReaderRoleBinding(ctx, user.GetId(), user.GetMetadata().GetTenant(), roleName)
 	conn, tokenSource := newReaderTestConnection(ctx, username)
 	Expect(readerTokenRoles(ctx, tokenSource)).To(ContainElement(roleName))
-	return conn, tokenSource
+	return conn, bindingID
+}
+
+func waitForUserKeycloakID(ctx context.Context, users privatev1.UsersClient, userID string, timeout time.Duration) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		response, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(response.GetObject().GetStatus().GetKeycloakUserId()).NotTo(BeEmpty(), "User %q has no Keycloak ID", userID)
+	}, timeout, time.Second).WithContext(ctx).Should(Succeed())
 }
 
 func createReaderRoleBinding(ctx context.Context, userID, userTenant, roleName string) string {

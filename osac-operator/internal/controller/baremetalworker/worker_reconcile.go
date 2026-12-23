@@ -5,6 +5,7 @@ package baremetalworker
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -13,17 +14,27 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// reconcileWorkers owns normal worker convergence. Finalization never enters
-// this flow. Stages run in dependency order and each ends at its own durable
-// boundary: observation and repair, one InfraEnv observation (object, UID and
-// current artifact evidence), existing-worker lifecycle (retirement, reservation,
-// failed cleanup), creation with lazily resolved inputs, then teardown, Agent
-// binding, NodePool replicas and summary. Creation prerequisites never gate
-// existing-worker work: a wait or error from the create stage is merged into the
-// final scheduling decision instead.
+// workerReadError allows cleanup of other workers after a failed read.
+// Cleanup proceeds only when this error is returned directly.
+type workerReadError struct{ error }
+
+func (e workerReadError) Unwrap() error { return e.error }
+
+func isWorkerReadError(err error) bool {
+	_, ok := err.(workerReadError)
+	return ok
+}
+
+// reconcileWorkers reconciles the requested bare-metal capacity for each
+// NodeSet in ClusterOrder.spec.nodeRequests. Each entry in
+// ClusterOrder.status.workers tracks a Fulfillment BareMetalInstance and,
+// after registration, its Assisted Installer Agent.
+//
+// A pass can save progress and return a requeue result so the next pass
+// reads the updated state.
 func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster) (ctrl.Result, error) {
 	tenant := cluster.GetMetadata().GetTenant()
-	// One local observation supplies identity, ownership and early Agent phases.
+	// Use the same BareMetalInstance and Agent data for worker checks in this pass.
 	observed, res, err := r.observeWorkerResources(ctx, co)
 	if err != nil || !res.IsZero() {
 		return res, err
@@ -32,6 +43,8 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Save any changes to status.workers and requeue. The next pass uses the
+	// updated entries to decide which workers to add or remove.
 	if !workerSlicesEqual(co.Status.Workers, workers) {
 		if err := r.updateWorkerStatus(ctx, co, workers); err != nil {
 			return ctrl.Result{}, err
@@ -39,48 +52,65 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 		return workerBoundaryRequeue(), nil
 	}
 
-	// InfraEnv object, UID evidence and current artifact evidence: one observation
-	// per invocation. Creating the object, replacing stale Ready evidence or
-	// persisting a stale-worker classification is a durable boundary; a missing
-	// creation prerequisite, an unknown lookup or a foreign object is held so
-	// existing-worker work still runs.
+	// Check the InfraEnv and its discovery Ignition URL once per pass. If the
+	// check creates the InfraEnv or marks workers that used an old InfraEnv,
+	// return so the next pass reads the new state.
 	infra, infraRes, infraMutated, infraBoundaryErr := r.observeInfraEnvEvidence(ctx, co, cluster)
 	if infraBoundaryErr != nil || infraMutated {
 		return infraRes, infraBoundaryErr
 	}
+	if errors.Is(infra.err, errWorkerStatusUpdateFailed) {
+		return ctrl.Result{}, infra.err
+	}
 
-	// Retirement, durable reservations and failed-incarnation cleanup need no
-	// creation inputs, so a missing pull secret, ignition or disk image cannot
-	// starve them.
-	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co, tenant)
+	// Persist retirement before Agent approval, creation or cleanup.
+	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co)
 	if err != nil || !lifecycleRes.IsZero() {
 		return lifecycleRes, err
 	}
 
-	// At most one Create for the selected due slot, with image, ignition and
-	// instance type resolved only now, from the observation made above.
+	// Apply NodePool capacity before waiting for retiring Agents to detach.
+	npRes, err := r.reconcileNodePoolReplicas(ctx, co)
+	if err != nil {
+		return r.finishWorkerReadError(ctx, co, err)
+	}
+	// Approve and label retained Agents so cleanup can exclude them.
+	workers, agentRes, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
+	if err != nil {
+		return r.finishWorkerReadError(ctx, co, err)
+	}
+	// Save Agent progress before another action uses the updated workers.
+	if !workerSlicesEqual(co.Status.Workers, workers) {
+		if err := r.updateWorkerStatusWithAgent(ctx, co, workers); err != nil {
+			return ctrl.Result{}, err
+		}
+		return workerBoundaryRequeue(), nil
+	}
+
+	// Send at most one BareMetalInstance Create request per pass. For a new
+	// worker, save the name in status.workers[].instance.name and
+	// return before sending the request.
 	creationStart := time.Now()
-	created, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
-	if created {
+	stop, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
+	if stop {
 		return creationRes, creationErr
 	}
 
-	// Teardown, Agent binding, NodePool replicas and the summary are independent
-	// of creation prerequisites, so they converge even when a create cannot.
-	finishRes, err := r.finishWorkerConvergence(ctx, co, observed)
+	// Continue cleanup while creation waits for prerequisites.
+	// Cleanup runs last because it can delete Agents or instances.
+	finishRes, err := r.finishWorkerConvergence(ctx, co)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Surface a held observation or creation-prerequisite failure only after
-	// independent lifecycle work has been persisted, instead of pretending the
-	// invocation completed.
+	// Report InfraEnv and Create errors after giving existing workers a chance
+	// to make progress.
 	if infra.err != nil {
 		return ctrl.Result{}, infra.err
 	}
 	if creationErr != nil {
 		return ctrl.Result{}, creationErr
 	}
-	return mergeWorkerWaits(infraRes, creationRes, finishRes, r.workerRecheckDeadline(co.Status.Workers, creationStart)), nil
+	return mergeWorkerWaits(npRes, agentRes, infraRes, creationRes, finishRes, r.workerRecheckDeadline(co.Status.Workers, creationStart)), nil
 }
 
 // mergeWorkerWaits keeps the earliest positive recheck delay, clamped so a
@@ -110,14 +140,45 @@ func workerBoundaryRequeue() ctrl.Result {
 	return ctrl.Result{RequeueAfter: time.Second}
 }
 
-func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.ClusterOrder, observed *workerObservation) (ctrl.Result, error) {
-	// Earlier stages may have persisted status or annotations; patch from the
-	// successful writes' resource version instead of a stale snapshot.
+func (r *Reconciler) finishWorkerReadError(ctx context.Context, co *v1alpha1.ClusterOrder, err error) (ctrl.Result, error) {
+	if !isWorkerReadError(err) {
+		return ctrl.Result{}, err
+	}
+	if _, cleanupErr := r.finishWorkerConvergence(ctx, co); cleanupErr != nil {
+		return ctrl.Result{}, cleanupErr
+	}
+	return ctrl.Result{}, err
+}
+
+func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
+	// Refresh status and annotations written by earlier stages.
+	// Deletion must enter the endpoint teardown gate on the next pass;
+	// a changed worker plan also requires a fresh observation before cleanup.
+	expected := co.DeepCopy()
 	if err := r.readAuthoritativeOrder(ctx, co); err != nil {
 		return ctrl.Result{}, err
 	}
-	// Teardown mutates Agent/BMI state, so it ends the invocation and the next
-	// observation supplies fresh evidence; never project from a mutated snapshot.
+	if !co.DeletionTimestamp.IsZero() || !sameCapacityPlan(expected, co) {
+		return ctrl.Result{}, errWorkerObservationChanged
+	}
+	// Keep cleanup changes separate until their status checkpoint is saved.
+	failed := co.DeepCopy()
+	cleanupErr := r.handleFailedWorkers(ctx, failed)
+	workersChanged := !workerSlicesEqual(co.Status.Workers, failed.Status.Workers)
+	// Save cleanup progress and summaries even when cleanup returns an error.
+	if cleanupErr != nil || workersChanged {
+		if err := r.updateWorkerStatusWithAgent(ctx, co, failed.Status.Workers); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if cleanupErr != nil {
+		return ctrl.Result{}, cleanupErr
+	}
+	if workersChanged {
+		return workerBoundaryRequeue(), nil
+	}
+	// Teardown can delete Agents or instances. The next pass observes those
+	// changes before Agent convergence resumes.
 	stop, err := r.reconcileWorkerTeardown(ctx, co)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -125,25 +186,9 @@ func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.C
 	if stop {
 		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
 	}
-	workers, res, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
-	if err != nil {
+	// Refresh counts and clear retry history after sustained readiness.
+	if err := r.updateWorkerStatusWithAgent(ctx, co, co.Status.Workers); err != nil {
 		return ctrl.Result{}, err
 	}
-
-	npRes, npErr := r.reconcileNodePoolReplicas(ctx, co)
-	if npErr != nil {
-		return ctrl.Result{}, npErr
-	}
-
-	if err := r.updateWorkerStatusWithAgent(ctx, co, workers); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if !res.IsZero() {
-		return res, nil
-	}
-	if hasTeardownWorkers(workers) {
-		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
-	}
-	return npRes, nil
+	return ctrl.Result{}, nil
 }

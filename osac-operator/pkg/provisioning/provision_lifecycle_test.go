@@ -449,8 +449,8 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
-					ExtraVars:       map[string]any{"l2_vni": float64(4096)},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
+					ExtraVars: map[string]any{"l2_vni": float64(4096)},
 				}, nil
 			},
 		}
@@ -503,8 +503,8 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			mockProvider: &mockProvider{},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
-					ExtraVars:       map[string]any{"l2_vni": float64(1.5)},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
+					ExtraVars: map[string]any{"l2_vni": float64(1.5)},
 				}, nil
 			},
 		}
@@ -533,7 +533,7 @@ var _ = ginkgo.Describe("PollJob output callbacks", func() {
 			mockProvider: &mockProvider{},
 			getProvisionStatusWithExtraVarsFunc: func(context.Context, client.Object, string) (ProvisionStatusWithExtraVars, error) {
 				return ProvisionStatusWithExtraVars{
-					ProvisionStatus: ProvisionStatus{JobID: "job-1", State: v1alpha1.JobStateSucceeded},
+					JobID: "job-1", State: v1alpha1.JobStateSucceeded,
 				}, fmt.Errorf("failed to decode AAP job artifacts")
 			},
 		}

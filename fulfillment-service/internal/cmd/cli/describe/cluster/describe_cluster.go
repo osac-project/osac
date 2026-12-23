@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
@@ -75,8 +74,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	matched, err := lookup.FindScoped(ctx, ref, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
 		resp, err := client.List(ctx, publicv1.ClustersListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe cluster: %w", err)
@@ -99,8 +98,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 				// A cluster may reference any version regardless of lifecycle state.
 				filter = fmt.Sprintf("(%s) && this.spec.state > 0", filter)
 				resp, err := versionsClient.List(ctx, publicv1.ClusterVersionsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
+					Filter: new(filter),
+					Limit:  new(limit),
 				}.Build())
 				if err != nil {
 					return nil, fmt.Errorf("failed to fetch cluster version: %w", err)

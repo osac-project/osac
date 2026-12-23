@@ -214,7 +214,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build()
 		instances := make([]*publicv1.ComputeInstance, 0, count)
-		for i := 0; i < count; i++ {
+		for range count {
 			instance, err := createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(), spec)
 			Expect(err).NotTo(HaveOccurred())
 			instances = append(instances, instance)
@@ -633,7 +633,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			"creation_timestamp": true, "deletion_timestamp": true,
 			"creator": true, "tenant": true, "name": true,
 			"labels": true, "annotations": true, "version": true,
-			"project": true,
+			"project": true, "description": true,
 		}
 		approvedSpecFields := map[string]bool{
 			"storage_tier": true, "size_gib": true, "access_mode": true,

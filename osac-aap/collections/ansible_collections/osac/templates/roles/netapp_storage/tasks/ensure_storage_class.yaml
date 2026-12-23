@@ -215,11 +215,25 @@
       loop: "{{ _netapp_expected_sc_names }}"
       register: _netapp_initial_sc
 
+    - name: Warn about existing StorageClass label drift
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        tasks_from: warn_existing_storage_class_labels
+      vars:
+        _storage_provider_sc_entries: "{{ _netapp_expected_sc_entries }}"
+        _storage_provider_sc_results: "{{ _netapp_initial_sc.results | default([]) }}"
+
     - name: Determine missing StorageClasses
       ansible.builtin.set_fact:
         _netapp_missing_sc_names: >-
           {{ _netapp_expected_sc_names | difference(_netapp_initial_sc.results
              | selectattr('resources') | map(attribute='item')) }}
+
+    - name: Resolve filesystem type for missing NetApp block StorageClasses
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        tasks_from: resolve_block_fstype
+      when: _netapp_missing_sc_names | length > 0
 
     - name: Reconcile Trident resources and StorageClasses for each dispatched backend
       ansible.builtin.include_tasks: _ensure_storage_class_backend.yaml
@@ -235,10 +249,8 @@
         name: "{{ item }}"
       loop: "{{ _netapp_expected_sc_names }}"
       register: _netapp_completed_sc
-      when: not ansible_check_mode
 
     - name: Require all requested StorageClasses at completion
-      when: not ansible_check_mode
       vars:
         _netapp_missing_at_completion: >-
           {{ _netapp_expected_sc_names | difference(_netapp_completed_sc.results

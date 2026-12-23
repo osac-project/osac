@@ -24,9 +24,7 @@ var _ = DescribeTable(
 		Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
 
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "cluster", UID: "current",
-			},
+			Namespace: "cp", Name: "cluster", UID: "current",
 			Spec: hypershiftv1.HostedControlPlaneSpec{
 				Platform: hypershiftv1.PlatformSpec{
 					Type:  hypershiftv1.NonePlatform,
@@ -35,9 +33,7 @@ var _ = DescribeTable(
 			},
 		}
 		service := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "kube-apiserver",
-			},
+			Namespace: "cp", Name: "kube-apiserver",
 			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer},
 		}
 		Expect(controllerutil.SetControllerReference(cp, service, scheme)).To(Succeed())
@@ -90,7 +86,7 @@ var _ = DescribeTable("Load-balancer cleanup", func(ctx SpecContext, change stri
 	scheme := runtime.NewScheme()
 	Expect(corev1.AddToScheme(scheme)).To(Succeed())
 
-	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+	service := &corev1.Service{
 		Namespace:  "cp",
 		Name:       "api",
 		UID:        "original-service",
@@ -103,8 +99,8 @@ var _ = DescribeTable("Load-balancer cleanup", func(ctx SpecContext, change stri
 				UID:        "original-parent",
 				Controller: new(true),
 			},
-		},
-	}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer}}
+		}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer},
+	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(service).WithStatusSubresource(service).Build()
 	r := &ServiceReconciler{Client: c, APIReader: c}
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(service)}

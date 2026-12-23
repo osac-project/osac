@@ -17,9 +17,14 @@ interface Props {
 
 const ClusterOperatorSummary = ({ references }: Props) => {
   const { t } = useTranslation();
-  const ids = references.map((reference) => reference.id).filter(Boolean);
-  const { data, isPending, error, refetch } = useOperatorSelectionMetadata([], ids, ids.length > 0);
-  const operators = data ?? [];
+  const { operators, isLoading, error, refetch } = useOperatorSelectionMetadata(
+    [],
+    references,
+    references.length > 0,
+  );
+  const ids = references.map(
+    (reference) => reference.id || resolveOperatorReference(operators, reference)?.id || '',
+  );
   const requiredIds = requiredDependencyIds(operators, ids);
   const selected = selectedReferencesWithDependencies(operators, references, requiredIds);
 
@@ -37,7 +42,7 @@ const ClusterOperatorSummary = ({ references }: Props) => {
           })
           .join(', ')}
       </span>
-      {ids.length > 0 && isPending && !error ? (
+      {references.length > 0 && isLoading && !error ? (
         <Spinner size="sm" aria-label={t('Loading operator details…')} />
       ) : null}
       {error ? (

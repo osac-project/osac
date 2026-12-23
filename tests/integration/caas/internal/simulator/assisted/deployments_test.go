@@ -27,11 +27,9 @@ import (
 // deploymentInputs represents CAP-Agent's independently persisted creation inputs.
 func deploymentInputs() (*hivev1.ClusterDeployment, *installv1.AgentClusterInstall) {
 	deployment := &hivev1.ClusterDeployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "cp",
-			Name:      "deployment",
-			UID:       "original-deployment",
-		},
+		Namespace: "cp",
+		Name:      "deployment",
+		UID:       "original-deployment",
 		Spec: hivev1.ClusterDeploymentSpec{
 			Installed: true,
 			ClusterInstallRef: &hivev1.ClusterInstallLocalReference{
@@ -43,11 +41,9 @@ func deploymentInputs() (*hivev1.ClusterDeployment, *installv1.AgentClusterInsta
 		},
 	}
 	installation := &installv1.AgentClusterInstall{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "cp",
-			Name:      "installation",
-			UID:       "original-installation",
-		},
+		Namespace: "cp",
+		Name:      "installation",
+		UID:       "original-installation",
 		Spec: installv1.AgentClusterInstallSpec{
 			ClusterDeploymentRef: corev1.LocalObjectReference{Name: deployment.Name},
 		},
@@ -63,7 +59,7 @@ var _ = Describe("Assisted installation lifecycle", func() {
 			deployment, _ := deploymentInputs()
 
 			deployment.Spec.PreserveOnDelete = variant == "preserved pool" || variant == "unreadable InfraEnv"
-			infra := &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "infra", UID: "original-infra"}}
+			infra := &assistedv1.InfraEnv{Namespace: "hub", Name: "infra", UID: "original-infra"}
 			if variant == "dedicated" || variant == "another deployment" {
 				infra.Spec.ClusterRef = &assistedv1.ClusterReference{Namespace: deployment.Namespace, Name: deployment.Name}
 				if variant == "another deployment" {
@@ -72,10 +68,8 @@ var _ = Describe("Assisted installation lifecycle", func() {
 			}
 
 			agent := &assistedv1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "hub", Name: "host", UID: "original-agent", Finalizers: []string{"agent.example/cleanup"},
-					Labels: map[string]string{assistedv1.InfraEnvNameLabel: infra.Name, "agentMachineRef": "worker"},
-				},
+				Namespace: "hub", Name: "host", UID: "original-agent", Finalizers: []string{"agent.example/cleanup"},
+				Labels: map[string]string{assistedv1.InfraEnvNameLabel: infra.Name, "agentMachineRef": "worker"},
 				Spec: assistedv1.AgentSpec{
 					ClusterDeploymentName: &assistedv1.ClusterReference{Namespace: deployment.Namespace, Name: deployment.Name},
 					MachineConfigPool:     "ignition",
@@ -131,7 +125,7 @@ var _ = Describe("Assisted installation lifecycle", func() {
 		deployment.Finalizers = []string{"foreign.example/cleanup"}
 		deployment.DeletionTimestamp = new(metav1.Now())
 		agent := &assistedv1.Agent{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "host", UID: "original-agent"},
+			Namespace: "hub", Name: "host", UID: "original-agent",
 			Spec: assistedv1.AgentSpec{ClusterDeploymentName: &assistedv1.ClusterReference{
 				Namespace: deployment.Namespace, Name: deployment.Name,
 			}},
@@ -158,7 +152,7 @@ var _ = Describe("Assisted installation lifecycle", func() {
 		installation.Finalizers = []string{"foreign.example/cleanup"}
 		installation.DeletionTimestamp = new(metav1.Now())
 		agent := &assistedv1.Agent{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "host", UID: "original-agent"},
+			Namespace: "hub", Name: "host", UID: "original-agent",
 			Spec: assistedv1.AgentSpec{ClusterDeploymentName: &assistedv1.ClusterReference{
 				Namespace: deployment.Namespace, Name: deployment.Name,
 			}},
@@ -229,12 +223,10 @@ var _ = Describe("Assisted installation lifecycle", func() {
 		deployment.Labels, installation.Labels = nil, nil
 		deployment.Finalizers = []string{"foreign.example/cleanup"}
 		agent := &assistedv1.Agent{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "hub",
-				Name:      "host",
-				UID:       "original-host",
-				Labels:    map[string]string{"agentMachineRef": "worker"},
-			},
+			Namespace: "hub",
+			Name:      "host",
+			UID:       "original-host",
+			Labels:    map[string]string{"agentMachineRef": "worker"},
 			Spec: assistedv1.AgentSpec{
 				ClusterDeploymentName: &assistedv1.ClusterReference{Namespace: deployment.Namespace, Name: deployment.Name},
 				MachineConfigPool:     "ignition",
@@ -306,9 +298,7 @@ var _ = Describe("Assisted installation lifecycle", func() {
 		deployment, installation := deploymentInputs()
 		deployment.Finalizers = []string{"foreign.example/cleanup"}
 		agent := &assistedv1.Agent{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "hub", Name: "host", Labels: map[string]string{"agentMachineRef": "worker"},
-			},
+			Namespace: "hub", Name: "host", Labels: map[string]string{"agentMachineRef": "worker"},
 			Spec: assistedv1.AgentSpec{
 				ClusterDeploymentName: &assistedv1.ClusterReference{Namespace: deployment.Namespace, Name: deployment.Name},
 				MachineConfigPool:     "ignition",

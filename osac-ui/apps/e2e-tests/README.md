@@ -11,6 +11,32 @@ browser flow through the deployed UI, authentication, proxy, and fulfillment
 service. The separate `helper-tests/` directory checks the shared helpers in an
 isolated browser with simulated responses.
 
+## AI grid routing with production bundles
+
+The AI grid browser suite loads the built OSAC shell, the AI grid federated
+remote, and the standalone console through Playwright request interception.
+Run from `osac-ui/` to build and test all three artifacts from the same revision:
+
+```sh
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --filter @osac/app-frontend build
+(
+  cd plugins/ai-grid/frontend
+  pnpm install --frozen-lockfile
+  pnpm exec vite build --config vite.plugin.config.ts --outDir node_modules/.osac-shell-test/plugin
+  pnpm exec vite build --outDir node_modules/.osac-shell-test/standalone
+)
+pnpm --filter @osac/e2e-tests exec playwright install chromium
+pnpm --filter @osac/e2e-tests test:ai-grid
+```
+
+The suite intercepts session, provider, and Perses API responses, keeps writes
+in test memory, and serves remote assets from a separate browser origin. It
+does not require a local server or deployment credentials. Use the deployed
+E2E harness to verify live proxy authorization, authentication, and CSP headers.
+Failed browser tests preserve traces in `apps/playwright/test-results/ai-grid/`.
+
 ## Directory structure
 
 ```text
@@ -21,7 +47,10 @@ apps/e2e-tests/
 │   ├── shared/                 resource configuration and run state used by both suites
 │   └── vmaas/                  VM creation, deletion, resize, and power actions
 ├── helper-tests/               isolated helper regression tests
+├── container/
+│   └── unit_tests/             container script tests
 ├── run_scripts/
+│   ├── unit_tests/             runner script and report tests
 │   ├── prepare-setup-for-ui-run.sh  install and validate prerequisites
 │   └── run-ui-e2e.sh                run the configured VMaaS flow tags
 ├── extravars.yaml               VMaaS flow configuration
@@ -380,10 +409,19 @@ Chromium browser and run from `osac-ui/`:
 
 ```bash
 pnpm --filter @osac/e2e-tests exec playwright install chromium
-pnpm --filter @osac/e2e-tests run test:browser
+pnpm --filter @osac/e2e-tests run test:helpers
 ```
 
 These tests do not replace the deployed UI journeys below.
+
+Run the container and runner support tests from `osac-ui/` without a cluster:
+
+```bash
+python3 -m unittest discover -s apps/e2e-tests/container/unit_tests -p 'test_*.py'
+python3 -m unittest discover -s apps/e2e-tests/run_scripts/unit_tests -p 'test_*.py'
+```
+
+The report tests also need the workspace dependencies and Playwright Chromium.
 
 Run from the `osac-ui/` workspace root:
 

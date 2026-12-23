@@ -28,6 +28,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -616,6 +617,79 @@ var _ = Describe("Reflection helper", func() {
 			)).To(BeTrue())
 		})
 
+		It("Uses an atomic update mask for cluster version changes", func() {
+			var masks [][]string
+			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{
+				UpdateFunc: func(ctx context.Context, request *publicv1.ClustersUpdateRequest,
+				) (response *publicv1.ClustersUpdateResponse, err error) {
+					defer GinkgoRecover()
+					masks = append(masks, append([]string(nil), request.GetUpdateMask().GetPaths()...))
+					response = publicv1.ClustersUpdateResponse_builder{Object: request.GetObject()}.Build()
+					return
+				},
+			})
+
+			server.Start()
+
+			objectHelper := helper.Lookup("cluster")
+			Expect(objectHelper).ToNot(BeNil())
+			original := publicv1.Cluster_builder{
+				Id: "123",
+				Metadata: publicv1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: publicv1.ClusterSpec_builder{
+					Version: publicv1.ClusterVersionReference_builder{Name: "4-17"}.Build(),
+				}.Build(),
+			}.Build()
+
+			versionEdited := proto.Clone(original).(*publicv1.Cluster)
+			versionEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Name: "4-18"}.Build(),
+			)
+			_, err := objectHelper.UpdateWithMask(ctx, original, versionEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			idEdited := proto.Clone(original).(*publicv1.Cluster)
+			idEdited.GetSpec().SetVersion(
+				publicv1.ClusterVersionReference_builder{Id: "version-4-18"}.Build(),
+			)
+			_, err = objectHelper.UpdateWithMask(ctx, original, idEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			otherFieldEdited := proto.Clone(original).(*publicv1.Cluster)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			_, err = objectHelper.UpdateWithMask(ctx, original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(masks).To(Equal([][]string{{"spec.version"}, {"spec.version"}, {"metadata.labels"}}))
+		})
+
+		It("Uses an atomic update mask for private cluster version changes", func() {
+			original := privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{
+					Labels: map[string]string{"team": "x"},
+				}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					Version: privatev1.ClusterVersionReference_builder{Name: "4-17"}.Build(),
+				}.Build(),
+			}.Build()
+
+			versionEdited := proto.Clone(original).(*privatev1.Cluster)
+			versionEdited.GetSpec().SetVersion(
+				privatev1.ClusterVersionReference_builder{Name: "4-18"}.Build(),
+			)
+			mask, err := computeUpdateMask(original, versionEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"spec.version"}))
+
+			otherFieldEdited := proto.Clone(original).(*privatev1.Cluster)
+			otherFieldEdited.GetMetadata().SetLabels(map[string]string{"team": "y"})
+			mask, err = computeUpdateMask(original, otherFieldEdited)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mask.GetPaths()).To(Equal([]string{"metadata.labels"}))
+		})
+
 		It("Computes an explicit map mask for a removed final label", func() {
 			// Register a clusters server that responds to the update request:
 			publicv1.RegisterClustersServer(server.Registrar(), &testing.ClustersServerFuncs{
@@ -724,20 +798,20 @@ var _ = Describe("Reflection helper", func() {
 				}
 			},
 			Entry("absent to declared compatible",
-				nil, proto.Bool(true), []string{"spec.uefi_secure_boot_compatible"}),
+				nil, new(true), []string{"spec.uefi_secure_boot_compatible"}),
 			Entry("absent to declared incompatible",
-				nil, proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+				nil, new(false), []string{"spec.uefi_secure_boot_compatible"}),
 			Entry("unchanged declaration is not masked",
-				proto.Bool(true), proto.Bool(true), nil),
+				new(true), new(true), nil),
 			Entry("absent in both is not masked",
 				nil, nil, nil),
 			Entry("declared compatible to declared incompatible",
-				proto.Bool(true), proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+				new(true), new(false), []string{"spec.uefi_secure_boot_compatible"}),
 			// Removing the declaration in the editor masks the path, and the
 			// server records a masked path without a value as an explicit
 			// false: a declared image never returns to "not declared".
 			Entry("declaration removed in the editor is masked",
-				proto.Bool(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
+				new(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
 		)
 
 		It("Invokes delete method", func() {
@@ -980,6 +1054,9 @@ var _ = Describe("Reflection helper", func() {
 			Expect(helper.Lookup("computeinstance").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("project").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("serviceaccount").IsProjectScoped()).To(BeFalse())
+			// RoleBinding grants apply tenant-wide, so a selected project must
+			// not filter or stamp them.
+			Expect(helper.Lookup("rolebinding").IsProjectScoped()).To(BeFalse())
 		})
 
 		It("Reports platform-scoped types as not project-scoped", func() {
@@ -1274,14 +1351,14 @@ var _ = Describe("computeUpdateMask", func() {
 			[]string{}),
 		Entry("adds the path when the declaration is set from absent",
 			&publicv1.BareMetalHardwareSpec{},
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
 			[]string{"uefi_secure_boot_supported"}),
 		Entry("adds the path when the declaration changes value",
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(false)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(false)},
 			[]string{"uefi_secure_boot_supported"}),
 		Entry("adds the path when the declaration is explicitly cleared",
-			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: new(true)},
 			&publicv1.BareMetalHardwareSpec{},
 			[]string{"uefi_secure_boot_supported"}),
 	)

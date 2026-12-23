@@ -25,12 +25,21 @@ export const getTenantStateLabels = (t: TFunction): Record<TenantState, string> 
   [TenantState.FAILED]: t('Failed'),
 });
 
+/**
+ * Deletion is asynchronous: the tenant record survives until the hub resources
+ * and provisioning jobs are torn down. Excluding it from the list keeps a
+ * deleted tenant visible only until the delete request is accepted, matching
+ * how the billing views drop it.
+ */
+const NOT_DELETING_FILTER = 'this.metadata.deletion_timestamp == null' as CelFilter<Tenant>;
+
 export const buildTenantListFilter = (
   stateFilters: TenantState[],
   nameSearch: string,
 ): CelFilter<Tenant> | undefined =>
   cel<Tenant>((b) =>
     b.and(
+      NOT_DELETING_FILTER,
       stateFilters.length > 0 ? b.field('status.state').isIn(stateFilters) : undefined,
       nameSearch ? b.field('metadata.name').contains(nameSearch) : undefined,
     ),

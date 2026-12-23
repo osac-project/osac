@@ -826,7 +826,7 @@ func roleMutationClusterRules(methods ...string) []*privatev1.PermissionRule {
 }
 
 func roleMutationTestContext(ctx context.Context, tenant string, methods ...string) context.Context {
-	ctx = auth.ContextWithSubject(ctx, &auth.Subject{Tenants: collections.NewSet(tenant)})
+	ctx = jwtSubjectContext(ctx, &auth.Subject{User: "role-admin", Tenant: tenant, Tenants: collections.NewSet(tenant)})
 	decision := auth.RoleMutationDecision{}
 	if len(methods) > 0 {
 		decision.Grants = map[string]*authz.Grants{tenant: {Tenant: tenant, Methods: methods}}
@@ -835,7 +835,7 @@ func roleMutationTestContext(ctx context.Context, tenant string, methods ...stri
 }
 
 // runRequestsWithLockContention commits the first request only after the second is waiting
-// for a lock in the spec's isolated database.
+// for a lock held by the first backend in the spec's isolated database.
 func runRequestsWithLockContention(ctx SpecContext, first, second func(context.Context) error) error {
 	GinkgoHelper()
 	const applicationName = "request-lock-contention"
@@ -845,6 +845,14 @@ func runRequestsWithLockContention(ctx SpecContext, first, second func(context.C
 	txCtx := database.TxManagerIntoContext(raceCtx, tm)
 	result := make(chan error, 1)
 	_, err := database.WithNewTx(txCtx, func(firstCtx context.Context) (struct{}, error) {
+		firstTx, err := database.TxFromContext(firstCtx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		var firstPID int
+		if err := firstTx.QueryRow(firstCtx, `select pg_backend_pid()`).Scan(&firstPID); err != nil {
+			return struct{}{}, err
+		}
 		if err := first(firstCtx); err != nil {
 			return struct{}{}, err
 		}
@@ -875,8 +883,9 @@ func runRequestsWithLockContention(ctx SpecContext, first, second func(context.C
 					where datname = current_database()
 					  and application_name = $1
 					  and wait_event_type = 'Lock'
+					  and $2 = any(pg_blocking_pids(pid))
 				)
-			`, applicationName).Scan(&waiting)
+			`, applicationName, firstPID).Scan(&waiting)
 			return waiting, err
 		}).WithContext(raceCtx).Should(BeTrue(), "the second request should wait for the first transaction")
 		return struct{}{}, nil

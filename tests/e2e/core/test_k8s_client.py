@@ -8,6 +8,12 @@ from tests.e2e.core import k8s_client
 from tests.e2e.core.k8s_client import K8sClient
 
 
+@pytest.fixture(autouse=True)
+def _default_to_non_conformance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep these tests independent of OSAC_CONFORMANCE_TARGET in the ambient environment."""
+    monkeypatch.delenv("OSAC_CONFORMANCE_TARGET", raising=False)
+
+
 def test_get_json_supports_an_explicit_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, ...]] = []
 
@@ -53,6 +59,36 @@ def test_list_json_omits_namespace_for_cluster_scoped_resources(monkeypatch: pyt
 
     assert result == {"items": []}
     assert calls == [("kubectl", "--as", "system:admin", "get", "nodes", "-o", "json")]
+
+
+def test_conformance_target_does_not_impersonate(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str, **_kwargs: object) -> str:
+        calls.append(args)
+        return json.dumps({"items": []})
+
+    monkeypatch.setattr(k8s_client, "run", fake_run)
+    monkeypatch.setenv("OSAC_CONFORMANCE_TARGET", "1")
+
+    K8sClient(namespace="osac").list_json(resource="pods")
+
+    assert calls == [("kubectl", "get", "pods", "-o", "json")]
+
+
+def test_non_conformance_defaults_to_impersonating_system_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str, **_kwargs: object) -> str:
+        calls.append(args)
+        return json.dumps({"items": []})
+
+    monkeypatch.setattr(k8s_client, "run", fake_run)
+    monkeypatch.delenv("OSAC_CONFORMANCE_TARGET", raising=False)
+
+    K8sClient(namespace="osac").list_json(resource="pods")
+
+    assert calls == [("kubectl", "--as", "system:admin", "get", "pods", "-o", "json")]
 
 
 def test_list_json_can_use_the_credentials_from_the_kubeconfig(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,9 +138,7 @@ def test_get_storage_class_for_tier_and_datavolume_support_tenant_and_vm_namespa
     ) in calls
 
 
-def test_get_storage_class_for_tier_fallback_uses_target_tenant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_storage_class_for_tier_fallback_uses_target_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, ...]] = []
 
     def fake_run(*args: str, **_kwargs: object) -> str:
@@ -117,10 +151,7 @@ def test_get_storage_class_for_tier_fallback_uses_target_tenant(
                     {
                         "metadata": {
                             "name": "shared-gold-sc",
-                            "labels": {
-                                "osac.openshift.io/storage-tier": "gold",
-                                "osac.openshift.io/tenant": "shared",
-                            },
+                            "labels": {"osac.openshift.io/storage-tier": "gold", "osac.openshift.io/tenant": "shared"},
                         }
                     },
                     {
@@ -150,9 +181,7 @@ def test_get_storage_class_for_tier_fallback_uses_target_tenant(
     hub_client = K8sClient(namespace="osac-devel", kubeconfig="/tmp/hub-kubeconfig")
     virt_client = K8sClient(namespace="osac-devel", kubeconfig="/tmp/virt-kubeconfig")
     assert (
-        hub_client.get_storage_class_for_tier(
-            tier_name="gold", tenant_name="tenant1", storage_class_client=virt_client
-        )
+        hub_client.get_storage_class_for_tier(tier_name="gold", tenant_name="tenant1", storage_class_client=virt_client)
         == "tenant-gold-sc"
     )
     assert (

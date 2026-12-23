@@ -19,6 +19,7 @@
         | length == 0)
   retries: "{{ wait_for_clusteroperators_retries }}"
   delay: "{{ wait_for_clusteroperators_delay }}"
+  no_log: true
 
 - name: Report ClusterOperators status
   ansible.builtin.debug:

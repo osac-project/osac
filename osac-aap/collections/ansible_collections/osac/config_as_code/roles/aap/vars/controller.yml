@@ -15,7 +15,9 @@ controller_projects: # noqa: var-naming[no-role-prefix]
     scm_clean: true
     scm_update_on_launch: false
     scm_credential: ""
-    update_project: true
+    # Only the install/upgrade bootstrap job (-e aap_bootstrap=true) syncs
+    # the project; the hourly config-as-code run does not.
+    update_project: "{{ aap_bootstrap | default(false) | bool }}"
     wait: true
 
 # The dispatcher registers credential types and credentials before job templates.
@@ -187,6 +189,23 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     execution_environment: "{{ aap_prefix }}-ee"
     instance_groups:
       - "{{ aap_prefix }}-addon-operators-ig"
+    prevent_instance_group_fallback: true
+    allow_simultaneous: true
+    ask_variables_on_launch: true
+    verbosity: 0
+  # Launched by the operator once per Ready ClusterOrder. Unlike the add-on
+  # job it also writes on the hub (the hosted control plane namespace), so it
+  # runs in the cluster-fulfillment instance group, whose ServiceAccount has
+  # hub access and POD_* variables.
+  - name: "{{ aap_prefix }}-install-cluster-csi"
+    project: "{{ aap_prefix }}"
+    organization: "{{ aap_organization_name }}"
+    job_type: run
+    playbook: "osac-aap/playbook_osac_install_cluster_csi.yml"
+    inventory: "{{ aap_prefix }}-cluster-fulfillment"
+    execution_environment: "{{ aap_prefix }}-ee"
+    instance_groups:
+      - "{{ aap_prefix }}-cluster-fulfillment-ig"
     prevent_instance_group_fallback: true
     allow_simultaneous: true
     ask_variables_on_launch: true
@@ -572,38 +591,6 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     ask_labels_on_launch: true
     timeout: 3600
     verbosity: 0
-  - name: "{{ aap_prefix }}-reserve-cluster-ingress-ip"
-    project: "{{ aap_prefix }}"
-    organization: "{{ aap_organization_name }}"
-    job_type: run
-    # Every networking task runs the generic playbook (network manager contract §4.3).
-    playbook: "osac-aap/playbook_osac_network_task.yml"
-    inventory: "{{ aap_prefix }}-networking-operations"
-    execution_environment: "{{ aap_prefix }}-ee"
-    instance_groups:
-      - "{{ aap_prefix }}-networking-operations-ig"
-    prevent_instance_group_fallback: true
-    allow_simultaneous: true
-    ask_variables_on_launch: true
-    ask_labels_on_launch: true
-    timeout: 3600
-    verbosity: 0
-  - name: "{{ aap_prefix }}-release-cluster-ingress-ip"
-    project: "{{ aap_prefix }}"
-    organization: "{{ aap_organization_name }}"
-    job_type: run
-    # Every networking task runs the generic playbook (network manager contract §4.3).
-    playbook: "osac-aap/playbook_osac_network_task.yml"
-    inventory: "{{ aap_prefix }}-networking-operations"
-    execution_environment: "{{ aap_prefix }}-ee"
-    instance_groups:
-      - "{{ aap_prefix }}-networking-operations-ig"
-    prevent_instance_group_fallback: true
-    allow_simultaneous: true
-    ask_variables_on_launch: true
-    ask_labels_on_launch: true
-    timeout: 3600
-    verbosity: 0
   - name: "{{ aap_prefix }}-create-bare-metal-instance"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"
@@ -632,6 +619,10 @@ controller_templates: # noqa: var-naming[no-role-prefix]
   # provisioning races on VAST resources. This serializes all tenant operations
   # through a single AAP worker. Acceptable for current scale; for high-volume
   # tenant provisioning, consider per-tenant locking instead.
+  #
+  # Each template also carries a timeout below
+  # pure_storage_operation_lock_stale_seconds, so AAP kills a stalled run
+  # before another run can treat its operation lock as abandoned.
   - name: "{{ aap_prefix }}-create-tenant-storage-backend"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"
@@ -643,6 +634,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-create-tenant-cluster-storage"
     project: "{{ aap_prefix }}"
@@ -656,6 +648,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     allow_simultaneous: false
     ask_variables_on_launch: true
     ask_tags_on_launch: false
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-delete-tenant-cluster-storage"
     project: "{{ aap_prefix }}"
@@ -668,6 +661,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-delete-tenant-storage-backend"
     project: "{{ aap_prefix }}"
@@ -680,6 +674,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   # Admin-only Pure Storage Realm provisioning. Requires array-wide admin
   # credentials (PUREFB_API, PUREFB_URL) and runs before tenants are onboarded.
@@ -709,7 +704,10 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
-    credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else omit }}"
+    # The dispatcher turns an empty list into `omit`, which leaves an existing
+    # association in place, so opt-out is completed by the detach task in
+    # roles/aap/tasks/main.yml. Keep the key so re-enabling rebinds it here.
+    credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else [] }}"
     verbosity: 0
 controller_job_template_surveys: # noqa: var-naming[no-role-prefix]
   - name: "{{ aap_prefix }}-create-hosted-cluster-post-install"
@@ -884,13 +882,7 @@ controller_inventory_sources: # noqa: var-naming[no-role-prefix]
     update_cache_timeout: 0
 
 controller_schedules: # noqa: var-naming[no-role-prefix]
-  # Sync project every 10min to get the latest updates from the git repository
-  - name: "{{ aap_prefix }}-sync"
-    description: "Periodic sync job for {{ aap_project_name }} project"
-    organization: "{{ aap_organization_name }}"
-    unified_job_template: "{{ aap_prefix }}"
-    rrule: "DTSTART:20250331T144500Z RRULE:FREQ=MINUTELY;INTERVAL=10"
-  # Run config-as-code template every hour to apply new changes, if any
+  # Run config-as-code every hour to restore Controller objects that drifted
   - name: "{{ aap_prefix }}-config-as-code"
     description: "Periodic run of config-as-code"
     organization: "{{ aap_organization_name }}"

@@ -209,6 +209,13 @@ message ClusterSpec {
 
   // Whether the selected template supports automatic API and ingress ExternalIPs.
   bool supports_automatic_caas_endpoints = 16 [(cleanapi.field).private = true];
+
+  // Fulfillment-owned guest ingress address, allocated from the attached
+  // Subnet's recorded load-balancer VIP ranges. Server-assigned and immutable.
+  string ingress_allocated_address = 17 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (cleanapi.field).private = true
+  ];
 }
 
 // Installation status of one add-on operator.
@@ -511,6 +518,10 @@ enum ClusterConditionType {
 
   // Indicates whether a new cluster upgrade request may be admitted.
   CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE = 9;
+
+  // Indicates that the provider does not filter worker-port SecurityGroups, so physical worker traffic is not
+  // filtered. This is informational: it does not affect readiness or the DEGRADED condition.
+  CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED = 10;
 }
 
 // A group of worker nodes that can be scaled independently.

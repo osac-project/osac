@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -23,6 +24,7 @@ _RESOURCE_NOT_FOUND_RE = re.compile(
 _RESOURCE_NOT_FOUND_ALIASES = {
     "clusterorder": {"clusterorders", "clusterorders.osac.openshift.io"},
     "infraenv.agent-install.openshift.io": {"infraenvs.agent-install.openshift.io"},
+    "configmap": {"configmaps"},
     "namespace": {"namespaces"},
     "tenant": {"tenants", "tenants.osac.openshift.io"},
 }
@@ -43,11 +45,22 @@ def _watch_lines(path: Path) -> list[str]:
     return [line for line in lines if line]
 
 
+def _default_as_system_admin() -> bool:
+    """Whether kubectl should impersonate ``system:admin``.
+
+    E2E labs hand the suite a cluster-admin kubeconfig and impersonate the
+    cluster admin explicitly. A conformance run instead receives a
+    least-privilege service-account kubeconfig that cannot impersonate, so the
+    kubeconfig's own identity must be used.
+    """
+    return os.environ.get("OSAC_CONFORMANCE_TARGET") != "1"
+
+
 class K8sClient:
-    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool = True) -> None:
+    def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool | None = None) -> None:
         self.namespace: str = namespace
         self.kubeconfig: str | None = kubeconfig
-        self.as_system_admin: bool = as_system_admin
+        self.as_system_admin: bool = _default_as_system_admin() if as_system_admin is None else as_system_admin
 
     def _base(self) -> list[str]:
         args: list[str] = ["kubectl"]
@@ -410,6 +423,10 @@ class K8sClient:
         if self._is_not_found(output=output, resource=resource, name=name):
             return None
         raise CommandFailed(rc, [*self._base(), *args], output, output)
+
+    def get_configmap_json(self, name: str) -> dict[str, Any] | None:
+        """The ConfigMap in the OSAC namespace, or None when it does not exist."""
+        return self.get_json_optional(resource="configmap", name=name)
 
     def get_status_jobs(self, *, resource: str, name: str) -> list[dict[str, Any]]:
         """The provider networking jobs the operator recorded on the resource, if any."""

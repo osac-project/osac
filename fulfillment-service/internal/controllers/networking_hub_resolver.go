@@ -398,9 +398,9 @@ func (r *networkingHubResolver) resolveCanonicalHub(
 	}
 
 	return NetworkingHubResolution{
-		NetworkingHub: NetworkingHub{ID: hubID, Namespace: entry.Namespace, Client: entry.Client},
-		HubID:         hubID,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+		ID: hubID, Namespace: entry.Namespace, Client: entry.Client,
+		HubID: hubID,
+		State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 	}, nil
 }
 

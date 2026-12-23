@@ -527,7 +527,7 @@ class ManifestsTest(unittest.TestCase):
                 ),
                 "ansible_role": "osac.templates.netris",
                 "network_types": "evpn",
-                "capabilities": "eastWestEthernet,security_group_icmp",
+                "capabilities": "eastWestEthernet,security_group_icmp,security_group_physical_noop",
             },
         )
         registrations = [
@@ -568,7 +568,7 @@ class ManifestsTest(unittest.TestCase):
             {
                 "name": "agentless_net",
                 "ansible_role": "osac.templates.agentless_net",
-                "capabilities": "security_group_icmp",
+                "capabilities": "security_group_icmp,security_group_physical_noop",
             },
         )
         registrations = [
@@ -671,6 +671,109 @@ class ManifestsTest(unittest.TestCase):
 
 
 class AapSettingsTest(unittest.TestCase):
+    def test_caas_base_domains_must_match_before_render(self):
+        result = helm(
+            {
+                "global": {"services": {"caas": {"enabled": True}}},
+                "aap": {
+                    "instanceGroups": {
+                        "clusterFulfillment": {
+                            "enabled": True,
+                            "config": {
+                                "EXTERNAL_ACCESS_BASE_DOMAIN": "public.example.test",
+                                "HOSTED_CLUSTER_BASE_DOMAIN": "hosted.example.test",
+                            }
+                        }
+                    }
+                },
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN", result.stderr)
+        self.assertIn("must match when set", result.stderr)
+
+    def test_caas_base_domains_may_be_unset_but_not_half_set(self):
+        # Both empty keeps the playbook defaults: the shipped caas-ci and
+        # full-ci profiles rely on that and patch the real domain into the
+        # cluster-fulfillment ConfigMap after install.
+        unset = helm(
+            {
+                "global": {"services": {"caas": {"enabled": True}}},
+                "aap": {
+                    "instanceGroups": {
+                        "clusterFulfillment": {
+                            "enabled": True,
+                            "config": {},
+                        }
+                    }
+                },
+            }
+        )
+        self.assertEqual(unset.returncode, 0, unset.stderr)
+
+        half_set = helm(
+            {
+                "global": {"services": {"caas": {"enabled": True}}},
+                "aap": {
+                    "instanceGroups": {
+                        "clusterFulfillment": {
+                            "enabled": True,
+                            "config": {"EXTERNAL_ACCESS_BASE_DOMAIN": "example.test"},
+                        }
+                    }
+                },
+            }
+        )
+        self.assertNotEqual(half_set.returncode, 0)
+        self.assertIn("must match when set", half_set.stderr)
+
+    def test_caas_base_domain_check_skipped_without_cluster_fulfillment(self):
+        docs = render(
+            {
+                "global": {"services": {"caas": {"enabled": True}}},
+                "aap": {"instanceGroups": {"clusterFulfillment": {"enabled": False}}},
+            }
+        )
+        self.assertTrue(docs)
+
+    def test_caas_dns_upgrade_guard_uses_running_fulfillment_and_config(self):
+        docs = render(
+            {
+                "global": {"services": {"caas": {"enabled": True}}},
+                "aap": {
+                    "instanceGroups": {
+                        "clusterFulfillment": {
+                            "enabled": True,
+                            "config": {
+                                "EXTERNAL_ACCESS_BASE_DOMAIN": "clusters.example.test",
+                                "HOSTED_CLUSTER_BASE_DOMAIN": "clusters.example.test",
+                                "DNS_ZONE": "example.test",
+                                "DNS_CLASS": "dns.route53.dns",
+                            },
+                        }
+                    }
+                },
+            }
+        )
+        job = find(docs, "Job", "osac-caas-dns-guard")
+        self.assertEqual(job["metadata"]["annotations"]["helm.sh/hook"], "pre-upgrade,pre-rollback")
+        self.assertEqual(job["spec"]["template"]["spec"]["serviceAccountName"], "osac-caas-dns-guard")
+        role = find(docs, "Role", "osac-caas-dns-guard")
+        self.assertEqual(role["rules"], [{
+            "apiGroups": [""],
+            "resources": ["configmaps"],
+            "resourceNames": ["cluster-fulfillment-ig"],
+            "verbs": ["get"],
+        }])
+        container = job["spec"]["template"]["spec"]["containers"][0]
+        external_domain = next(
+            entry["value"] for entry in container["env"] if entry["name"] == "EXTERNAL_ACCESS_BASE_DOMAIN"
+        )
+        self.assertEqual(external_domain, "clusters.example.test")
+        script = find(docs, "ConfigMap", "osac-caas-dns-guard-script")["data"]["validate-caas-dns-settings.py"]
+        self.assertIn("/api/private/v1/clusters", script)
+        self.assertIn("/api/fulfillment/v1/capabilities", script)
+
     def test_network_fulfillment_settings_written_verbatim(self):
         ca = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
         docs = render(
@@ -731,7 +834,11 @@ class AapSettingsTest(unittest.TestCase):
                     "instanceGroups": {
                         "clusterFulfillment": {
                             "enabled": True,
-                            "config": {"DNS_CLASS": "dns.route53.dns"},
+                            "config": {
+                                "DNS_CLASS": "dns.route53.dns",
+                                "EXTERNAL_ACCESS_BASE_DOMAIN": "example.com",
+                                "HOSTED_CLUSTER_BASE_DOMAIN": "example.com",
+                            },
                         },
                         "networkFulfillment": {
                             "config": {
@@ -1032,6 +1139,12 @@ LAB_OVERRIDES = {
     "ui": {"auth": {"oidcIssuerURL": "https://keycloak.example.com/realms/osac"}},
     "aap": {
         "instanceGroups": {
+            "clusterFulfillment": {
+                "config": {
+                    "EXTERNAL_ACCESS_BASE_DOMAIN": "example.com",
+                    "HOSTED_CLUSTER_BASE_DOMAIN": "example.com",
+                }
+            },
             "networkFulfillment": {
                 "config": {"NETRIS_CONTROLLER_URL": "https://netris.example.com", "NETRIS_SITE_ID": "1"},
                 "secret": {"NETRIS_PASSWORD": secrets.token_urlsafe(32)},
@@ -1084,7 +1197,10 @@ class NetrisOverlayTest(unittest.TestCase):
                 self.assertEqual(step["address_plan"], plan)
                 self.assertIs(step["provisioning_enabled"], True)
                 netris = find(docs, "ConfigMap", "osac-network-fabric-manager-netris")["data"]
-                self.assertEqual(netris["capabilities"], "eastWestEthernet,security_group_icmp")
+                self.assertEqual(
+                    netris["capabilities"],
+                    "eastWestEthernet,security_group_icmp,security_group_physical_noop",
+                )
                 settings = find(docs, "ConfigMap", "network-fulfillment-ig")["data"]
                 self.assertEqual(settings["NETRIS_VALIDATE_CERTS"], "false")
                 if k8s_manager:

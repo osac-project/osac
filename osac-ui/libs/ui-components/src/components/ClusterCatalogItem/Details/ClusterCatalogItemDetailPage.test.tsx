@@ -1,14 +1,9 @@
 import { Route, Routes } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
-import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  AddOnOperatorSchema,
-  type AddOnOperatorsListRequest,
-  ClusterCatalogItemSchema,
-} from '@osac/types';
+import { ClusterCatalogItemSchema } from '@osac/types';
 
 import ClusterCatalogItemDetailPage from './ClusterCatalogItemDetailPage';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -39,7 +34,7 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(screen.queryByRole('heading', { name: 'Storage' })).not.toBeInTheDocument();
   });
 
-  it('resolves only referenced operator metadata and falls back to stored names', async () => {
+  it('shows stored operator names without fetching operator metadata', async () => {
     const item = create(ClusterCatalogItemSchema, {
       id: 'catalog-cluster',
       metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
@@ -65,14 +60,7 @@ describe('ClusterCatalogItemDetailPage', () => {
         },
       },
     });
-    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
-      expect(request.filter).toContain('this.id in ["later", "unavailable"]');
-      return {
-        items: [create(AddOnOperatorSchema, { id: 'later', title: 'Later operator' })],
-        size: 1,
-        total: 1,
-      };
-    });
+    const onList = vi.fn(() => ({ items: [], size: 0, total: 0 }));
 
     renderWithProviders(
       <Routes>
@@ -86,7 +74,7 @@ describe('ClusterCatalogItemDetailPage', () => {
       },
     );
 
-    expect(await screen.findByText('Later operator')).toBeInTheDocument();
+    expect(await screen.findByText('later-name')).toBeInTheDocument();
     expect(screen.getByText('stored-name')).toBeInTheDocument();
     expect(screen.getAllByText('Editable')).toHaveLength(2);
     const versionTerm = screen.getByText('Cluster version').closest('dt');
@@ -100,47 +88,7 @@ describe('ClusterCatalogItemDetailPage', () => {
     );
     expect(operatorTerm?.nextElementSibling).toHaveTextContent('Editable');
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(onList).toHaveBeenCalledOnce();
-  });
-
-  it('retains stored operator names during a metadata error and retries the read', async () => {
-    const item = create(ClusterCatalogItemSchema, {
-      id: 'catalog-cluster',
-      metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
-      fields: {
-        addOnOperators: {
-          behavior: { case: 'locked', value: { items: [{ id: 'gpu', name: 'stored-gpu' }] } },
-        },
-      },
-    });
-    let attempts = 0;
-    const { user } = renderWithProviders(
-      <Routes>
-        <Route path="/catalog/clusters/:id" element={<ClusterCatalogItemDetailPage />} />
-      </Routes>,
-      {
-        routerEntries: ['/catalog/clusters/catalog-cluster'],
-        apiFixtures: { clusterCatalogItems: [item] },
-        transportOverrides: {
-          onAddOnOperatorList: () => {
-            attempts += 1;
-            if (attempts === 1) {
-              throw new ConnectError('lookup unavailable', Code.Unavailable);
-            }
-            return {
-              items: [create(AddOnOperatorSchema, { id: 'gpu', title: 'GPU operator' })],
-              size: 1,
-              total: 1,
-            };
-          },
-        },
-      },
-    );
-
-    expect(await screen.findByText('stored-gpu')).toBeInTheDocument();
-    expect(await screen.findByText('Could not load operator details')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('GPU operator')).toBeInTheDocument();
+    expect(onList).not.toHaveBeenCalled();
   });
 
   it('shows Edit only when the update method and item scope allow it', async () => {

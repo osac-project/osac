@@ -12,6 +12,7 @@ Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md
 |---|---|---|---|
 | Unit | Go suites under `internal/` | Local logic and controlled-client reconcilers | External clients are doubles where the suite declares them; some packages also start PostgreSQL. |
 | Component integration (server/database) | `internal/servers` | In-process servers and a real PostgreSQL testcontainer | Not a deployed service; tenancy, attribution, and external clients may be doubles. |
+| Contract (shipped machine identities) | `it/realmauth` | Seven real Keycloak client/import contracts from fresh imports, exact claims, generated public/private RPCs and v1 reflection through production JWT verification and PostgreSQL role permissions from shipped migrations | Existing realms are not migrated. Prerequisites/UI positive remains missing (OSAC-8052), with real rejection evidence. Empty resource handlers; no resource persistence, tenant filtering, Kubernetes or storage provisioning. |
 | Component integration (deployed) | The deployed `it/` suite, run through the installer integration target with the fulfillment suite selected | Deployed Fulfillment Service, PostgreSQL, authenticated APIs, Kubernetes, and the CLI from this checkout | Provider networking is disabled. Only the `networking-operator` and `compute-storage` phases deploy the current operator; other cases do not establish operator/provider behavior. |
 | Component integration (identity) ([DEV] [OSAC-6553](https://redhat.atlassian.net/browse/OSAC-6553), [OSAC-6554](https://redhat.atlassian.net/browse/OSAC-6554), [OSAC-6555](https://redhat.atlassian.net/browse/OSAC-6555), [OSAC-6556](https://redhat.atlassian.net/browse/OSAC-6556)) | Service-account, RoleBinding, and service-account CLI suites in `it/`, via the deployed target above | Fulfillment, PostgreSQL, Keycloak, and the configured runtime identities | Failure-injection cases run the service and reconciler in process against PostgreSQL and Keycloak; they do not exercise the deployed controller loop, and external provider provisioning is out of scope. |
 | E2E | `../tests/e2e/` | Deployed cross-component user journeys | Requires the corresponding operators, AAP, and providers. |
@@ -20,6 +21,34 @@ For commands, see the
 [component guide](../../fulfillment-service/AGENTS.md#integration-tests) and
 run `make -C osac-installer help` from the repository root for the installer targets that drive the
 deployed suite.
+
+## Cached User identity deletion (OSAC-7594)
+
+This component-integration coverage belongs to
+[DEV OSAC-7594](https://redhat.atlassian.net/browse/OSAC-7594).
+
+| Tier | Boundary and cases | Command from `fulfillment-service/` |
+|---|---|---|
+| Component integration | `it/it_user_deletion_test.go` uses the existing `it/` harness, Keycloak helpers and account/tenant fixtures. Real Fulfillment APIs, PostgreSQL, the deployed User reconciler and Keycloak exercise initially present and already-absent cached IDs, a same-username replacement, and an unaffected second tenant. The test waits for the controller finalizer to be stored before requesting normal deletion, then verifies User Get returns NotFound and the other identities survive in both APIs. No persistence or IdP doubles are used. | Against a compatible deployed Kind environment, `go run github.com/onsi/ginkgo/v2/ginkgo run --timeout=10m --label-filter=user-deletion it`; the standard installer `SUITE=fulfillment` target includes these specs. |
+
+Use the standard Kind infrastructure and Fulfillment deployment described above.
+The integration cases reuse the harness's Keycloak address, realm and
+credentials; they need no additional URL or token-file environment variables.
+The installer currently configures Keycloak 26.6.4. Provider provisioning is
+disabled by the normal service-only integration profile; no physical
+infrastructure or workload is provisioned by these cases.
+
+HTTP 404 with Keycloak's JSON `error: "User not found"` or
+`error: "Realm not found."` confirms absence for the exact realm-user DELETE.
+OSAC uses the single `osac` realm, so its absence also means its users are gone.
+Unknown and malformed 404 responses remain errors. Changes in Keycloak's error
+contract fail closed. The deployed cases exercise account absence while the
+shared realm remains present; they do not delete that realm.
+
+The integration cases prove persisted User removal, but do not assert
+subsequent Project/Tenant cascade completion. That deployed cascade acceptance
+remains a QE gap under
+[OSAC-7594](https://redhat.atlassian.net/browse/OSAC-7594).
 
 ## ComputeInstance disk handoff (OSAC-6685)
 
@@ -161,13 +190,13 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   E2E coverage.
 - Quota tables and APIs ([DEV] [OSAC-7613](https://redhat.atlassian.net/browse/OSAC-7613)):
   the five quota tables are covered by
-  `internal/database/migrations/154_create_quota_tables_test.go` (per-scope
+  `internal/database/migrations/20261124114839_create_quota_tables_test.go` (per-scope
   dimension uniqueness including pending deletion, identity and ownership
   immutability, tenant and project foreign keys, the one-pending-request rule,
   the changes-table audit of limit changes, the outbox's tenant and project
   references, and the active companions); the concurrent link indexes the
   usage counter nets against, the volumes name-pattern index and the
-  bare-metal instances cluster-link index (migrations 155 and 156), by their
+  bare-metal instances cluster-link index (`create_quota_volume_name_pattern_index` and `create_quota_cluster_link_index`), by their
   own migration tests; the
   quota limit, default limit, threshold, limit request and usage services by
   `internal/servers/quota_servers_test.go` against real PostgreSQL; and the

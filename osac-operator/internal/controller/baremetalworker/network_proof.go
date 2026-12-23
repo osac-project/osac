@@ -2,6 +2,7 @@ package baremetalworker
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -11,196 +12,97 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type workerNetworkProof struct {
-	mac            string
-	leaseAddress   string
-	networkReadyAt time.Time
-	provisionReady time.Time
-	bmiReady       bool
-	bindingReady   bool
+// workerBindingStatus reports backend readiness for Agent binding. When ready,
+// a nil lease permits binding without a network-address comparison.
+type workerBindingStatus struct {
+	prerequisitesReady bool
+	lease              *workerNetworkLease
 }
 
-// freshWorkerNetworkProof bypasses the reconcile snapshot for the final Agent
-// approval decision. A lease or attachment can change after observation but
-// before bindAgent patches the Agent; approval must use the newest state the
-// fulfillment API exposes.
-func (r *Reconciler) freshWorkerNetworkProof(
-	ctx context.Context, co *v1alpha1.ClusterOrder, worker v1alpha1.WorkerStatus,
-) (workerNetworkProof, bool, error) {
-	if r.fulfillment == nil || worker.BareMetalInstance.ID == "" {
-		return workerNetworkProof{}, false, nil
+func (s workerBindingStatus) readyForAgent(agent *unstructured.Unstructured) bool {
+	return s.prerequisitesReady &&
+		(s.lease == nil || agentMatchesWorkerLease(agent, s.lease.macAddress, s.lease.ipAddress))
+}
+
+// workerNetworkLease is the tenant-interface MAC/IP pair an Agent must report.
+type workerNetworkLease struct {
+	macAddress string
+	ipAddress  string
+}
+
+// observeWorkerRegistration returns the provisioning timestamp used to calculate
+// the worker registration deadline. Zero means no usable timestamp is available.
+func (r *Reconciler) observeWorkerRegistration(
+	ctx context.Context, w v1alpha1.WorkerStatus, o *workerObservation,
+) (time.Time, error) {
+	if o == nil || o.instances[w.Kind] == nil {
+		return time.Time{}, nil
 	}
-	bmi, err := r.fulfillment.GetBareMetalInstance(ctx, worker.BareMetalInstance.ID)
+	instance, err := o.instances[w.Kind].getInstance(ctx, w.Instance.ID)
+	if err != nil || instance == nil {
+		return time.Time{}, err
+	}
+	switch instance := instance.(type) {
+	case bareMetalInstance:
+		return bareMetalRegistrationReadyAt(instance.BareMetalInstance, r.NetworkingProvisioningEnabled), nil
+	default:
+		return time.Time{}, fmt.Errorf("networking for worker kind %q is not implemented", w.Kind)
+	}
+}
+
+// observeWorkerBinding checks backend-specific prerequisites for binding a
+// matched Agent. Missing instance observations leave binding pending.
+func (r *Reconciler) observeWorkerBinding(
+	ctx context.Context, co *v1alpha1.ClusterOrder, w v1alpha1.WorkerStatus,
+	agent *unstructured.Unstructured, o *workerObservation,
+) (workerBindingStatus, error) {
+	if o == nil || o.instances[w.Kind] == nil {
+		return workerBindingStatus{}, nil
+	}
+	observed := o.instances[w.Kind]
+	instance, err := observed.getInstance(ctx, w.Instance.ID)
+	if err != nil || instance == nil {
+		return workerBindingStatus{}, err
+	}
+	switch instance := instance.(type) {
+	case bareMetalInstance:
+		return r.observeBareMetalWorkerBinding(ctx, co, agent, instance.BareMetalInstance,
+			observed.networkAttachmentsByID[w.Instance.ID])
+	default:
+		return workerBindingStatus{}, fmt.Errorf("networking for worker kind %q is not implemented", w.Kind)
+	}
+}
+
+// readFreshWorkerBinding refreshes backend prerequisites for the final approval
+// check. It requires an uncached r.apiReader and a freshly read Agent.
+func (r *Reconciler) readFreshWorkerBinding(
+	ctx context.Context, co *v1alpha1.ClusterOrder, worker v1alpha1.WorkerStatus, agent *unstructured.Unstructured,
+) (workerBindingStatus, error) {
+	if r.fulfillment == nil || worker.Instance.ID == "" {
+		return workerBindingStatus{}, nil
+	}
+	instanceClient, err := r.instanceClientFor(worker.Kind)
 	if err != nil {
-		return workerNetworkProof{}, false, err
+		return workerBindingStatus{}, err
 	}
-	if bmi == nil {
-		return workerNetworkProof{}, false, nil
-	}
-	o := indexWorkerBMIs([]*privatev1.BareMetalInstance{bmi})
-	if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
-		return workerNetworkProof{}, false, err
-	}
-	return r.workerNetworkProof(ctx, co, worker, o)
-}
-
-func (r *Reconciler) workerNetworkProof(
-	ctx context.Context,
-	co *v1alpha1.ClusterOrder,
-	w v1alpha1.WorkerStatus,
-	o *workerObservation,
-) (workerNetworkProof, bool, error) {
-	var proof workerNetworkProof
-	if o == nil {
-		return proof, false, nil
-	}
-	bmi, err := o.getBMI(ctx, r.fulfillment, w.BareMetalInstance.ID)
+	instance, err := instanceClient.Get(ctx, worker.Instance.ID)
 	if err != nil {
-		return proof, false, err
+		return workerBindingStatus{}, workerReadError{err}
 	}
-	if bmi == nil || bmiDeleting(bmi) {
-		return proof, false, nil
+	if instance == nil {
+		return workerBindingStatus{}, nil
 	}
-	proof.bmiReady = workerConditionTrue(bmi,
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY)
-	if !r.NetworkingProvisioningEnabled {
-		return workerProvisioningProof(bmi, proof)
-	}
-	return workerTenantNetworkProof(co, bmi, o, proof)
-}
-
-func workerCondition(
-	bmi *privatev1.BareMetalInstance, conditionType privatev1.BareMetalInstanceConditionType,
-) *privatev1.BareMetalInstanceCondition {
-	for _, condition := range bmi.GetStatus().GetConditions() {
-		if condition.GetType() == conditionType {
-			return condition
+	o := &workerObservation{instances: map[v1alpha1.WorkerKind]*instanceObservation{
+		worker.Kind: indexWorkerInstances(instanceClient, []workerInstance{instance}),
+	}}
+	if r.NetworkingProvisioningEnabled {
+		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
+			return workerBindingStatus{}, err
 		}
 	}
-	return nil
-}
-
-func workerConditionTrue(bmi *privatev1.BareMetalInstance, conditionType privatev1.BareMetalInstanceConditionType) bool {
-	condition := workerCondition(bmi, conditionType)
-	return condition != nil && condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE
-}
-
-func workerProvisioningProof(bmi *privatev1.BareMetalInstance, proof workerNetworkProof) (workerNetworkProof, bool, error) {
-	provisioned := workerCondition(bmi,
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
-	if provisioned == nil || provisioned.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
-		return proof, false, nil
-	}
-	transition := provisioned.GetLastTransitionTime()
-	if transition == nil || !transition.IsValid() || transition.AsTime().IsZero() {
-		return proof, false, nil
-	}
-	proof.provisionReady = transition.AsTime()
-	return proof, true, nil
-}
-
-func workerTenantNetworkProof(
-	co *v1alpha1.ClusterOrder, bmi *privatev1.BareMetalInstance,
-	observed *workerObservation, proof workerNetworkProof,
-) (workerNetworkProof, bool, error) {
-	handoff := bmi.GetStatus().GetNetworkHandoffCompleteAt()
-	if handoff == nil || !handoff.IsValid() || handoff.AsTime().IsZero() {
-		return proof, false, nil
-	}
-	proof.networkReadyAt = handoff.AsTime()
-	discovered := bmi.GetStatus().GetIpDiscoveryCompleteAt()
-	if discovered == nil || !discovered.IsValid() || co.Spec.NetworkAttachment == nil ||
-		co.Spec.NetworkAttachment.SubnetRef == "" {
-		return proof, true, nil
-	}
-	specAttachment := privateWorkerNetworkAttachment(bmi, co.Spec.NetworkAttachment.SubnetRef)
-	if specAttachment == nil || specAttachment.GetInterface() == "" {
-		return proof, true, nil
-	}
-	// The order may reference the subnet by name while the BMI, its lease
-	// statuses and the NetworkAttachment all carry the canonical id.
-	subnetRef := privateSubnetRef(specAttachment)
-	if subnetRef == "" {
-		return proof, true, nil
-	}
-	interfaceName := specAttachment.GetInterface()
-	privateLease := privateWorkerLease(bmi, subnetRef)
-	if privateLease == nil || privateLease.GetInterface() != interfaceName || privateLease.GetIpAddress() == "" {
-		return proof, true, nil
-	}
-	attachment := observed.workerNetworkAttachment(bmi.GetId(), interfaceName, subnetRef)
-	if !selectedWorkerNetworkAttachmentReady(attachment, interfaceName, subnetRef) {
-		return proof, true, nil
-	}
-	if !strings.EqualFold(privateLease.GetMacAddress(), attachment.Spec.Interface.MACAddress) {
-		return proof, true, nil
-	}
-	proof.mac = attachment.Spec.Interface.MACAddress
-	proof.leaseAddress = privateLease.GetIpAddress()
-	proof.bindingReady = true
-	return proof, true, nil
-}
-
-func (o *workerObservation) workerNetworkAttachment(id, interfaceName, subnetRef string) *v1alpha1.NetworkAttachment {
-	for _, attachment := range o.networkAttachmentsByID[id] {
-		if attachment.Spec.Interface.Name == interfaceName && attachment.Spec.Subnet == subnetRef {
-			return attachment
-		}
-	}
-	return o.networkAttachments[id]
-}
-
-func privateWorkerNetworkAttachment(bmi *privatev1.BareMetalInstance, subnetRef string) *privatev1.BareMetalNetworkAttachment {
-	attachments := bmi.GetSpec().GetNetworkAttachments()
-	for _, attachment := range attachments {
-		subnet := attachment.GetSubnet()
-		if subnet != nil && (subnet.GetId() == subnetRef || subnet.GetName() == subnetRef) {
-			return attachment
-		}
-	}
-	if len(attachments) == 1 {
-		// A worker BMI carries one fabric attachment; the order may name its
-		// subnet while the BMI stores only the canonical id.
-		return attachments[0]
-	}
-	return nil
-}
-
-func privateSubnetRef(attachment *privatev1.BareMetalNetworkAttachment) string {
-	subnet := attachment.GetSubnet()
-	if subnet == nil {
-		return ""
-	}
-	if id := subnet.GetId(); id != "" {
-		return id
-	}
-	return subnet.GetName()
-}
-
-func privateWorkerLease(bmi *privatev1.BareMetalInstance, subnetRef string) *privatev1.BareMetalNetworkAttachmentStatus {
-	for _, attachment := range bmi.GetStatus().GetNetworkAttachmentStatuses() {
-		if attachment.GetSubnetRef() == subnetRef {
-			return attachment
-		}
-	}
-	return nil
-}
-
-func selectedWorkerNetworkAttachmentReady(
-	attachment *v1alpha1.NetworkAttachment, interfaceName, subnetRef string,
-) bool {
-	if attachment == nil || attachment.Spec.Interface.Type != v1alpha1.NetworkInterfacePhysical ||
-		!attachment.DeletionTimestamp.IsZero() ||
-		attachment.Spec.Interface.Name != interfaceName || attachment.Spec.Subnet != subnetRef ||
-		attachment.Spec.Interface.MACAddress == "" {
-		return false
-	}
-	condition := meta.FindStatusCondition(attachment.Status.Conditions, v1alpha1.NetworkConditionReady)
-	return condition != nil && condition.Status == metav1.ConditionTrue &&
-		(attachment.Generation == 0 || condition.ObservedGeneration == attachment.Generation)
+	return r.observeWorkerBinding(ctx, co, worker, agent, o)
 }
 
 func workerManagementPublicationReady(co *v1alpha1.ClusterOrder) (time.Time, bool) {
@@ -238,7 +140,7 @@ func agentMatchesWorkerLease(agent *unstructured.Unstructured, mac, lease string
 		return false
 	}
 	for _, raw := range interfaces {
-		iface, ok := raw.(map[string]interface{})
+		iface, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -246,7 +148,7 @@ func agentMatchesWorkerLease(agent *unstructured.Unstructured, mac, lease string
 		if !strings.EqualFold(interfaceMAC, mac) {
 			continue
 		}
-		addresses, ok := iface["ipV4Addresses"].([]interface{})
+		addresses, ok := iface["ipV4Addresses"].([]any)
 		if !ok {
 			continue
 		}
@@ -270,21 +172,17 @@ func agentMatchesWorkerLease(agent *unstructured.Unstructured, mac, lease string
 
 func registrationDeadline(
 	worker v1alpha1.WorkerStatus,
-	evidence workerNetworkProof,
+	registrationReadyAt time.Time,
 	managementReady time.Time,
 	apiRecordsPublished *time.Time,
 	providerNetworking bool,
 ) *metav1.Time {
 	latest := managementReady
-	networkReady := evidence.networkReadyAt
-	if !providerNetworking {
-		networkReady = evidence.provisionReady
-	}
-	if networkReady.IsZero() || managementReady.IsZero() {
+	if registrationReadyAt.IsZero() || managementReady.IsZero() {
 		return worker.RegistrationDeadline
 	}
-	if networkReady.After(latest) {
-		latest = networkReady
+	if registrationReadyAt.After(latest) {
+		latest = registrationReadyAt
 	}
 	if providerNetworking {
 		if apiRecordsPublished == nil || apiRecordsPublished.IsZero() {

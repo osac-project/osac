@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -70,8 +69,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	matched, err := lookup.FindScoped(ctx, ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
 		resp, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe disk image: %w", err)
@@ -111,6 +110,12 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		}
 		fmt.Fprintf(writer, "Architecture:\t%s\n", strings.Join(archStrings, ", "))
 
+		minimum := "unset"
+		if spec.HasMinimumBootVolumeSizeGib() {
+			minimum = fmt.Sprintf("%d GiB", spec.GetMinimumBootVolumeSizeGib())
+		}
+		fmt.Fprintf(writer, "Minimum Boot Volume Size:\t%s\n", minimum)
+
 		lifecycle := strings.TrimPrefix(spec.GetLifecycle().String(), "DISK_IMAGE_LIFECYCLE_")
 		fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle)
 
@@ -147,8 +152,8 @@ const longHelp = `
 Describe a disk image.
 
 Displays detailed information about a disk image, including its source reference, SHA-256 digest,
-guest OS family, architecture, lifecycle state, UEFI Secure Boot compatibility, and deprecation
-details when available.
+guest OS family, architecture, minimum boot-volume size, lifecycle state, UEFI Secure Boot
+compatibility, and deprecation details when available.
 
 To describe a disk image by name:
 

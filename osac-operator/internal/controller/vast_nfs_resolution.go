@@ -20,6 +20,7 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,8 +30,9 @@ import (
 )
 
 const (
-	storageProviderVAST = "vast"
-	storageProtocolNFS  = "nfs"
+	storageProviderVAST        = "vast"
+	storageProtocolNFS         = "nfs"
+	vastNFSVolumeLookupTimeout = 10 * time.Second
 )
 
 // VASTNFSSecretsClient is the SecretsService surface used by VAST NFS
@@ -51,6 +53,32 @@ type tenantVASTNFSPreparationResolution struct {
 	// BackendLookupUnavailable distinguishes a failed Fulfillment backend lookup
 	// from a missing or invalid tenant preparation Secret.
 	BackendLookupUnavailable map[string]struct{}
+	// PreparationReadUnavailable lists backends whose preparation Secret could
+	// not be read because of a transient SecretsService error, as opposed to a
+	// Secret that is missing or invalid.
+	PreparationReadUnavailable map[string]struct{}
+}
+
+// transientlyUnready reports whether a backend is unready only because a
+// lookup failed. Such a backend is retried, never treated as unprepared.
+func (p *tenantVASTNFSPreparationResolution) transientlyUnready() bool {
+	return p != nil && (len(p.BackendLookupUnavailable) > 0 || len(p.PreparationReadUnavailable) > 0)
+}
+
+// isTransientVASTNFSPreparationError reports whether a preparation lookup
+// failed for a reason that a retry can fix: SecretsService was unreachable,
+// timed out or refused the operator. A missing Secret (NotFound) and invalid
+// content or configuration (FailedPrecondition, InvalidArgument) are not
+// transient.
+func isTransientVASTNFSPreparationError(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.Aborted,
+		codes.ResourceExhausted, codes.Internal, codes.Unknown,
+		codes.Unauthenticated, codes.PermissionDenied:
+		return true
+	default:
+		return false
+	}
 }
 
 // resolveTenantVASTNFSPreparations resolves VAST NFS preparation once per
@@ -64,10 +92,11 @@ func resolveTenantVASTNFSPreparations(
 	secrets VASTNFSSecretsClient,
 ) *tenantVASTNFSPreparationResolution {
 	result := &tenantVASTNFSPreparationResolution{
-		Configs:                  make(map[string]VASTNFSConfig),
-		DelegatedBackends:        make(map[string]struct{}),
-		UnreadyBackends:          make(map[string]struct{}),
-		BackendLookupUnavailable: make(map[string]struct{}),
+		Configs:                    make(map[string]VASTNFSConfig),
+		DelegatedBackends:          make(map[string]struct{}),
+		UnreadyBackends:            make(map[string]struct{}),
+		BackendLookupUnavailable:   make(map[string]struct{}),
+		PreparationReadUnavailable: make(map[string]struct{}),
 	}
 
 	backendIDs := make(map[string]struct{})
@@ -115,6 +144,9 @@ func resolveTenantVASTNFSPreparations(
 		config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 		if err != nil || config.NFSAddress == "" {
 			result.UnreadyBackends[id] = struct{}{}
+			if err != nil && isTransientVASTNFSPreparationError(err) {
+				result.PreparationReadUnavailable[id] = struct{}{}
+			}
 			continue
 		}
 		result.Configs[id] = config
@@ -148,6 +180,9 @@ func resolveVASTNFSVolumeConfig(
 	if tiers == nil {
 		return "", VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "storage tier lookup is unavailable")
 	}
+	ctx, cancel := context.WithTimeout(ctx, vastNFSVolumeLookupTimeout)
+	defer cancel()
+
 	filter := "this.metadata.name == " + strconv.Quote(tierName)
 	limit := int32(2)
 	response, err := tiers.List(ctx, privatev1.StorageTiersListRequest_builder{
@@ -195,6 +230,9 @@ func resolveVASTNFSVolumeConfig(
 	}
 	config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 	if err != nil {
+		if status.Code(err) == codes.DeadlineExceeded {
+			return backendID, VASTNFSConfig{}, status.Error(codes.Unavailable, "VAST NFS preparation lookup timed out")
+		}
 		return backendID, VASTNFSConfig{}, err
 	}
 	if config.NFSAddress == "" {

@@ -191,6 +191,7 @@ message ClusterSpec {
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).repeated.max_items = 32
   ];
+
 }
 
 // Installation status of one add-on operator.
@@ -422,6 +423,10 @@ enum ClusterConditionType {
 
   // Indicates whether a new cluster upgrade request may be admitted.
   CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE = 9;
+
+  // Indicates that the provider does not filter worker-port SecurityGroups, so physical worker traffic is not
+  // filtered. This is informational: it does not affect readiness or the DEGRADED condition.
+  CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED = 10;
 }
 
 // A group of worker nodes that can be scaled independently.

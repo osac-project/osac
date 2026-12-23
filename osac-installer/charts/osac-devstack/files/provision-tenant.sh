@@ -240,7 +240,13 @@ for u in "${users[@]}"; do
   case "${code}" in
     201) log "    member added: ${u}" ;;
     409) log "    member already present: ${u}" ;;
-    *)   warn "    adding member '${u}' returned HTTP ${code}" ;;
+    *)   warn "    adding member '${u}' returned HTTP ${code}"; continue ;;
+  esac
+  case "${u}" in
+    tenant1_admin|tenant2_admin)
+      get_fulfillment_access_token | python3 "/scripts/bind-dev-tenant-admin.py" \
+        "${INTERNAL_SVC}.${NS}.svc.cluster.local" "${INTERNAL_PORT}" "${CA_FILE}" "${TENANT}" "${u}" "${uid}"
+      ;;
   esac
 done
 

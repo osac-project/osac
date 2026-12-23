@@ -37,10 +37,10 @@ var _ = Describe("Control-plane ignition Route publication", func() {
 		Expect(routev1.Install(scheme)).To(Succeed())
 
 		cp = &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "control-plane", Name: "cluster", UID: "original-hcp"},
+			Namespace: "control-plane", Name: "cluster", UID: "original-hcp",
 			Spec: hypershiftv1.HostedControlPlaneSpec{Services: []hypershiftv1.ServicePublishingStrategyMapping{{
-				Service:                   hypershiftv1.Ignition,
-				ServicePublishingStrategy: hypershiftv1.ServicePublishingStrategy{Type: hypershiftv1.Route},
+				Service: hypershiftv1.Ignition,
+				Type:    hypershiftv1.Route,
 			}}},
 		}
 		c = fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&routev1.Route{}).
@@ -124,7 +124,7 @@ var _ = Describe("Control-plane ignition Route publication", func() {
 		cp.Spec.Services = nil
 		Expect(r.ensureIgnition(ctx, cp)).To(MatchError(ContainSubstring("ignition publishing strategy")))
 
-		ca := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "ignition-server-ca-cert"}}
+		ca := &corev1.Secret{Namespace: cp.Namespace, Name: "ignition-server-ca-cert"}
 		Expect(c.Create(ctx, ca)).To(Succeed())
 		before := ca.DeepCopy()
 		cp.Spec.Services = services
@@ -140,10 +140,10 @@ var _ = Describe("Control-plane ignition Route publication", func() {
 	})
 
 	It("repairs a disabled Route backend and skips the next patch", func(ctx SpecContext) {
-		route := &routev1.Route{ObjectMeta: metav1.ObjectMeta{
+		route := &routev1.Route{
 			Namespace: cp.Namespace, Name: "ignition-server", UID: "original-route",
 			Labels: map[string]string{"retained": "yes"}, Annotations: map[string]string{"retained": "yes"},
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cp, route, c.Scheme())).To(Succeed())
 		route.Spec.Host = "assigned.apps.example.invalid"
 		route.Spec.To = routev1.RouteTargetReference{Kind: "Service", Name: "previous-backend", Weight: new(int32(0))}
@@ -200,10 +200,10 @@ var _ = Describe("Control-plane ignition Route publication", func() {
 			owner.UID = "previous-hcp"
 		}
 
-		route := &routev1.Route{ObjectMeta: metav1.ObjectMeta{
+		route := &routev1.Route{
 			Namespace: cp.Namespace, Name: "ignition-server", UID: "foreign-route",
 			OwnerReferences: []metav1.OwnerReference{*owner}, Annotations: map[string]string{"unrelated": "retained"},
-		}}
+		}
 		Expect(c.Create(ctx, route)).To(Succeed())
 		before := route.DeepCopy()
 
@@ -213,7 +213,7 @@ var _ = Describe("Control-plane ignition Route publication", func() {
 	}, Entry("API version", "version"), Entry("kind", "kind"), Entry("name", "name"), Entry("incarnation", "UID"))
 
 	It("preserves an already assigned host while an explicit native hostname takes precedence", func(ctx SpecContext) {
-		route := &routev1.Route{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "ignition-server"}}
+		route := &routev1.Route{Namespace: cp.Namespace, Name: "ignition-server"}
 		Expect(controllerutil.SetControllerReference(cp, route, c.Scheme())).To(Succeed())
 		route.Spec.Host = "already-assigned.apps.example.invalid"
 		Expect(c.Create(ctx, route)).To(Succeed())

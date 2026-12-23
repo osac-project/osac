@@ -15,5 +15,7 @@ data:
 {{ .Files.Get "files/configure-awx.sh" | indent 4 }}
   seed-catalog-simple.sh: |
 {{ .Files.Get "files/seed-catalog-simple.sh" | indent 4 }}
+  bind-dev-tenant-admin.py: |
+{{ .Files.Get "files/bind-dev-tenant-admin.py" | indent 4 }}
   provision-tenant.sh: |
 {{ .Files.Get "files/provision-tenant.sh" | indent 4 }}

@@ -192,6 +192,26 @@ var _ = Describe("Metrics", func() {
 			))
 		})
 
+		DescribeTable("Records List modes separately", func(limit int32, expected, absent string) {
+			_, err := dao.List().SetLimit(limit).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			metrics := metricsServer.Metrics()
+			Expect(metrics).To(MatchLine(`^\w+_operation_duration_count\{.*type="%s".*\} 1$`, expected))
+			Expect(metrics).ToNot(MatchLine(`^\w+_operation_duration_count\{.*type="%s".*\} .*$`, absent))
+		},
+			Entry("paged List", int32(1), "list", "count"),
+			Entry("count-only List", int32(0), "count", "list"),
+		)
+
+		It("Reports paged List SQL failures", func() {
+			dao.table = "missing_list_table"
+			_, err := dao.List().SetLimit(1).Do(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(metricsServer.Metrics()).To(MatchLine(
+				`^\w+_operation_duration_count\{.*error="42P01".*type="list".*\} 1$`,
+			))
+		})
+
 		DescribeTable(
 			"Includes operation label",
 			func(operation string, action func()) {
@@ -254,6 +274,7 @@ var _ = Describe("Metrics", func() {
 				"count",
 				func() {
 					_, err := dao.List().
+						SetLimit(0).
 						Do(ctx)
 					Expect(err).ToNot(HaveOccurred())
 				},

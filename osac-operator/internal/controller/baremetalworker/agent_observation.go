@@ -96,7 +96,7 @@ func projectAgentWorkerPhases(
 }
 
 func eligibleForAgentObservation(w v1alpha1.WorkerStatus) bool {
-	return w.Kind == workerKindBMI && w.BareMetalInstance.ID != "" &&
+	return w.Kind == v1alpha1.WorkerKindBareMetalInstance && w.Instance.ID != "" &&
 		w.Phase != workerPhaseFailed && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting
 }
 
@@ -119,7 +119,7 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 
 	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
 	for _, rawCondition := range conditions {
-		condition, ok := rawCondition.(map[string]interface{})
+		condition, ok := rawCondition.(map[string]any)
 		if !ok {
 			continue
 		}

@@ -1,0 +1,79 @@
+{
+  "apiVersion": "osac.ui.plugin.v1",
+  "id": "ai-grid-provider-console",
+  "name": "AI grid",
+  "extensions": [
+    {
+      "type": "osac.ui.extension.v1.ContextProvider",
+      "properties": {
+        "component": { "$codeRef": "AIGridContextProvider" }
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.Route",
+      "properties": {
+        "path": "/extensions/ai-grid/*",
+        "component": {
+          "$codeRef": "AIGridRoutes"
+        }
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationSection",
+      "properties": {
+        "id": "aigrid",
+        "label": "AI grid"
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationLink",
+      "properties": {
+        "id": "overview",
+        "label": "Overview",
+        "section": "aigrid",
+        "path": "/extensions/ai-grid/overview",
+        "allowedRoles": ["admin"]
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationLink",
+      "properties": {
+        "id": "monitoring",
+        "label": "Monitoring",
+        "section": "aigrid",
+        "path": "/extensions/ai-grid/monitoring",
+        "allowedRoles": ["admin"]
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationLink",
+      "properties": {
+        "id": "clusters",
+        "label": "Grid clusters",
+        "section": "aigrid",
+        "path": "/extensions/ai-grid/clusters",
+        "allowedRoles": ["admin"]
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationLink",
+      "properties": {
+        "id": "models",
+        "label": "Models",
+        "section": "aigrid",
+        "path": "/extensions/ai-grid/models",
+        "allowedRoles": ["admin"]
+      }
+    },
+    {
+      "type": "osac.ui.extension.v1.NavigationLink",
+      "properties": {
+        "id": "subscriptions",
+        "label": "Subscriptions",
+        "section": "aigrid",
+        "path": "/extensions/ai-grid/subscriptions",
+        "allowedRoles": ["admin"]
+      }
+    }
+  ]
+}

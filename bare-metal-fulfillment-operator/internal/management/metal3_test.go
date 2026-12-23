@@ -23,7 +23,6 @@ import (
 	metal3api "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -53,10 +52,8 @@ func newMetal3ManagementClient(objects ...client.Object) *management.Metal3Clien
 
 func newBMHForManagement(name string, online bool, poweredOn bool) *metal3api.BareMetalHost {
 	return &metal3api.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: metal3TestNamespace,
-		},
+		Name:      name,
+		Namespace: metal3TestNamespace,
 		Spec: metal3api.BareMetalHostSpec{
 			Online: online,
 		},

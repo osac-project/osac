@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -33,8 +35,10 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+const fixtureVASTNFSPreparationPassword = "fixture-password"
+
 const fixtureVASTNFSPreparationBundle = "schema_version: 1\nprovider: vast\nstorage_tenant: acme-on-vast\n" +
-	"credentials:\n  username: fixture-user\n  password: fixture-password\n" +
+	"credentials:\n  username: fixture-user\n  password: " + fixtureVASTNFSPreparationPassword + "\n" +
 	"endpoints:\n  data: acme-nfs.example.com\n" +
 	"options:\n  root_export: /fixture\n  view_policy: fixture-policy\n"
 
@@ -91,6 +95,48 @@ func (f *preparationTestSecrets) Get(_ context.Context, in *privatev1.SecretsGet
 		}
 	}
 	return nil, status.Error(codes.NotFound, "not found")
+}
+
+// deletableVASTNFSSecret serves one preparation Secret while exists is set, and
+// counts the reads. Unlike preparationTestSecrets it can be changed while a
+// manager runs.
+type deletableVASTNFSSecret struct {
+	name   string
+	exists atomic.Bool
+	reads  atomic.Int32
+}
+
+func (f *deletableVASTNFSSecret) current() *preparationTestSecrets {
+	f.reads.Add(1)
+	secrets := &preparationTestSecrets{}
+	if f.exists.Load() {
+		secrets.items = []*privatev1.Secret{{
+			Id:       "preparation",
+			Metadata: privatev1.Metadata_builder{Tenant: "system", Name: f.name}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+		}}
+	}
+	return secrets
+}
+
+func (f *deletableVASTNFSSecret) List(ctx context.Context, in *privatev1.SecretsListRequest, opts ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return f.current().List(ctx, in, opts...)
+}
+
+func (f *deletableVASTNFSSecret) Get(ctx context.Context, in *privatev1.SecretsGetRequest, opts ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	return f.current().Get(ctx, in, opts...)
+}
+
+// unavailableVASTNFSSecrets fails every SecretsService read, as during an
+// outage.
+type unavailableVASTNFSSecrets struct{}
+
+func (unavailableVASTNFSSecrets) List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
+}
+
+func (unavailableVASTNFSSecrets) Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
 }
 
 type preparationTestTiers struct {
@@ -194,7 +240,8 @@ func TestResolveTenantVASTNFSPreparationsPreservesCredentialedPath(t *testing.T)
 		t.Fatal("credentialed backend must stay on the existing path")
 	}
 	if len(got.UnreadyBackends) != 0 || len(got.Configs) != 0 {
-		t.Fatalf("credentialed path unexpectedly resolved a delegated preparation: %#v", got)
+		t.Fatalf("credentialed path unexpectedly resolved a delegated preparation (configs=%d, unready backends=%d)",
+			len(got.Configs), len(got.UnreadyBackends))
 	}
 	if secrets.gets != 0 {
 		t.Fatalf("Secret service gets = %d, want 0", secrets.gets)
@@ -223,6 +270,23 @@ func TestResolveTenantVASTNFSPreparationsRequiresDataFQDN(t *testing.T) {
 	}
 	if _, blocked := got.UnreadyBackends["backend-a"]; !blocked {
 		t.Fatal("pool-name-only configuration must keep the backend unready")
+	}
+}
+
+func TestResolveVASTNFSVolumeConfigBoundsLookup(t *testing.T) {
+	tiers := &mockStorageTiersLister{
+		listFunc: func(ctx context.Context, _ *privatev1.StorageTiersListRequest, _ ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > vastNFSVolumeLookupTimeout {
+				t.Fatal("tier lookup must have a bounded deadline")
+			}
+			return nil, status.Error(codes.DeadlineExceeded, "tier lookup timed out")
+		},
+	}
+
+	_, _, err := resolveVASTNFSVolumeConfig(context.Background(), tiers, nil, nil, "acme", "gold")
+	if status.Code(err) != codes.Unavailable || isTerminalVASTNFSResolutionError(err) {
+		t.Fatalf("timed-out resolution must be retryable, got %v", err)
 	}
 }
 
@@ -255,8 +319,11 @@ func TestResolveVASTNFSVolumeConfigSelectsAndPinsBackend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve volume config: %v", err)
 	}
-	if backendID != "backend-a" || config.NFSAddress != "acme-nfs.example.com" {
-		t.Fatalf("resolved backend/config = %q/%#v", backendID, config)
+	if backendID != "backend-a" {
+		t.Fatalf("resolved backend ID = %q, want backend-a", backendID)
+	}
+	if config.NFSAddress != "acme-nfs.example.com" {
+		t.Fatal("resolved NFS address did not match the expected fixture value")
 	}
 	if len(tiers.listCalls) != 1 {
 		t.Fatalf("tier List calls = %d, want 1 on each resolution", len(tiers.listCalls))

@@ -1015,7 +1015,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1198,7 +1198,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// committed state below:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		// Clearing the last finalizers triggers the archive attempt, which the project blocker
@@ -1293,7 +1293,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// billing assignments specs:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1621,7 +1621,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1781,7 +1781,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// committed state below:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		// Clearing the last finalizers triggers the archive attempt, which the project blocker
@@ -1876,7 +1876,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// billing assignments specs:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1945,6 +1945,19 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return response.GetObject()
 		}
+
+		It("Rejects an id that another tenant already uses", func() {
+			createTenant("billing-owner", "acct-taken")
+			spec := &privatev1.TenantSpec{}
+			spec.SetExternalBillingId("acct-taken")
+			_, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{Name: "billing-duplicate"}.Build(),
+					Spec:     spec,
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists), "%v", err)
+		})
 
 		It("Stores the id on create and returns it from Get and List", func() {
 			created := createTenant("billing-tenant", "acct-1")
@@ -2391,7 +2404,16 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		// Clear the transaction-local setting left by fixture writes, then delete as a Kubernetes account.
+		tx, err := database.TxFromContext(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = tx.Exec(ctx, "select set_config('osac.actor', '', true)")
+		Expect(err).NotTo(HaveOccurred())
+		caller := auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
+			User:   "tenant-cleanup",
+			Tenant: "osac",
+		}), "serviceaccount")
+		deleteResponse, err := tenantsServer.Delete(caller, privatev1.TenantsDeleteRequest_builder{
 			Id: createResponse.GetObject().GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -2399,6 +2421,13 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(deleted).ToNot(BeNil())
 		Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
 		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+
+		// The secret delete precedes the tenant write, so it must set the actor itself.
+		var actor []byte
+		Expect(tx.QueryRow(ctx, `
+			select actor from changes where "table" = 'secrets' and op = 'DELETE' and data->>'id' = $1
+		`, "tenant-bg-secret").Scan(&actor)).To(Succeed())
+		Expect(actor).To(MatchJSON(`{"service_account":{"name":"tenant-cleanup","tenant":"osac"}}`))
 
 		_, err = secretsDao.Get().SetId("tenant-bg-secret").Do(ctx)
 		Expect(err).To(HaveOccurred())

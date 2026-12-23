@@ -102,7 +102,7 @@ var _ = Describe("Service-account infrastructure", Serial, Label("area:core"), f
 			Metadata: publicv1.Metadata_builder{Labels: map[string]string{"purpose": "automation"}}.Build(),
 			Status: publicv1.ServiceAccountStatus_builder{
 				State:   publicv1.ServiceAccountState_SERVICE_ACCOUNT_STATE_FAILED,
-				Message: proto.String("forged"),
+				Message: new("forged"),
 			}.Build(),
 		}.Build()}.Build())
 		Expect(err).ToNot(HaveOccurred())

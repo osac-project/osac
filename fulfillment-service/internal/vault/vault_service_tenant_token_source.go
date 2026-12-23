@@ -207,8 +207,7 @@ func (s *ServiceTenantTokenSource) VaultToken(ctx context.Context, tenant string
 		)
 		if loginErr != nil {
 			attrs := []slog.Attr{slog.String("tenant", tenant)}
-			var statusErr *vaultLoginStatusError
-			if errors.As(loginErr, &statusErr) {
+			if statusErr, ok := errors.AsType[*vaultLoginStatusError](loginErr); ok {
 				attrs = append(attrs, slog.Int("http_status", statusErr.statusCode))
 			}
 			s.logger.LogAttrs(ctx, slog.LevelError, "Failed to log in to Vault", attrs...)

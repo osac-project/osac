@@ -37,7 +37,6 @@ import (
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -125,8 +124,8 @@ var _ = Describe("discovery ignition TLS", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "true")).To(Succeed())
 		bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": string(bundle)},
 		}).Build()
 
 		fetcher, err := newDiscoveryIgnitionFetcher(reader)
@@ -144,8 +143,8 @@ var _ = Describe("discovery ignition TLS", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "false")).To(Succeed())
 		bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": string(bundle)},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": string(bundle)},
 		}).Build()
 
 		roots, err := newManagementTrustRootCAs(reader)
@@ -173,8 +172,8 @@ var _ = Describe("discovery ignition TLS", func() {
 	It("fails closed when the ingress CA bundle has no valid certificate", func() {
 		Expect(os.Setenv(envIgnitionTrustIngressCA, "true")).To(Succeed())
 		reader := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-ingress-cert", Namespace: "openshift-config-managed"},
-			Data:       map[string]string{"ca-bundle.crt": "invalid"},
+			Name: "default-ingress-cert", Namespace: "openshift-config-managed",
+			Data: map[string]string{"ca-bundle.crt": "invalid"},
 		}).Build()
 		_, err := newDiscoveryIgnitionFetcher(reader)
 		Expect(err).To(HaveOccurred())
@@ -299,7 +298,6 @@ var _ = Describe("cluster upgrade timeouts", func() {
 var _ = Describe("tenant CSI fulfillment configuration", func() {
 	BeforeEach(func() {
 		for _, variable := range []string{envFulfillmentEndpoint, envFulfillmentIssuerURL} {
-			variable := variable
 			originalValue, wasSet := os.LookupEnv(variable)
 			DeferCleanup(func() {
 				if wasSet {
@@ -640,6 +638,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 				"vast/nfs": "vast-nfs.svc:50051",
 				"netapp":   "netapp.svc:50052",
 			},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(2))
@@ -664,6 +663,12 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 		}))
 	})
 
+	It("preserves a VAST block-only scoped route", func() {
+		Expect(vastVendorControllerEndpoints(map[string]string{
+			"vast/block": "vast-block.svc:50051",
+		})).To(Equal(map[string]string{"vast/block": "vast-block.svc:50051"}))
+	})
+
 	It("registers VAST when only a protocol-specific controller endpoint is configured", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(
@@ -671,11 +676,15 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/nfs": "vast-nfs.svc:50051"},
+			"",
 		)
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
+		provisioner := registry["vast"].(*controller.VastVendorProvisioner)
+		Expect(provisioner.ValidateRoute("vast", osacv1alpha1.VolumeProtocolNFS)).
+			To(MatchError(controller.ErrVendorCSITrustUnavailable))
 	})
 
 	It("registers VAST when only the explicit block controller endpoint is configured", func() {
@@ -685,6 +694,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/block": "vast-block.svc:50051"},
+			"",
 		)
 
 		Expect(err).ToNot(HaveOccurred())
@@ -695,7 +705,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("registers one VAST provisioner for the block and NFS routes", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"vast": "vast-block.svc:50051", "vast/nfs": "vast-nfs.svc:50052"})
+			map[string]string{"vast": "vast-block.svc:50051", "vast/nfs": "vast-nfs.svc:50052"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
@@ -704,7 +714,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("registers VAST from a protocol route and LVMS together", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"vast/nfs": "vast-nfs.svc:50051", "lvms": "none"})
+			map[string]string{"vast/nfs": "vast-nfs.svc:50051", "lvms": "none"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(2))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
@@ -714,7 +724,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("seeds an unimplemented provider once for a protocol route", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"netapp/nfs": "netapp-nfs.svc:50051"})
+			map[string]string{"netapp/nfs": "netapp-nfs.svc:50051"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		provisioner, ok := registry["netapp"]
@@ -729,6 +739,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"lvms": "none"},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
@@ -742,6 +753,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"",
 			map[string]string{"lvms": "none", "vast": "vast.svc:50051"},
+			"",
 		)
 
 		Expect(err).To(MatchError(ContainSubstring("storage config namespace is required")))
@@ -757,6 +769,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"netapp": "netapp.svc:50052"},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))

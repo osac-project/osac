@@ -1,0 +1,28 @@
+{{- $nfs := (.Values.vast.protocols | default dict).nfs | default dict }}
+{{- if and .Values.vast.enabled $nfs.enabled }}
+{{- $networkPolicy := $nfs.networkPolicy | default dict }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vast-csi-controller-nfs
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "csi-backends.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vast-csi-controller-nfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $networkPolicy.operatorNamespace | default "osac" | quote }}
+          podSelector:
+            matchLabels:
+              osac.openshift.io/vast-nfs-client: "true"
+      ports:
+        - port: csi-grpc-tls
+          protocol: TCP
+{{- end }}

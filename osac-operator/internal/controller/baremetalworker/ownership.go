@@ -29,7 +29,6 @@ const (
 	// the fulfillment-service Cluster UUID. Same key as controller.osacClusterOrderIDLabel (unexported).
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
-	legacyClusterOrderLabel  = "osac.openshift.io/clusterorder"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
 	jsonNameField            = "name"
 	literalTrue              = "true"
@@ -98,33 +97,42 @@ func (r *Reconciler) rejectWorkerIdentity(co *v1alpha1.ClusterOrder, reason stri
 	return fmt.Errorf("worker ownership: %s", reason)
 }
 
-func checkWorkerBMI(co *v1alpha1.ClusterOrder, tenant, name string, bmi *privatev1.BareMetalInstance) error {
-	if bmi == nil || bmi.GetId() == "" || bmi.GetMetadata().GetTenant() != tenant ||
-		bmi.GetMetadata().GetName() != name ||
-		bmi.GetMetadata().GetAnnotations()["osac.openshift.io/owner-reference"] != "ClusterOrder/"+co.Name ||
-		bmi.GetMetadata().GetLabels()[clusterOrderLabel] != co.Name {
-		return fmt.Errorf("BMI %s is not owned by ClusterOrder %s in tenant %s", bmi.GetId(), co.Name, tenant)
+func checkWorkerInstance(co *v1alpha1.ClusterOrder, tenant, name string, instance workerInstance) error {
+	if instance == nil {
+		return fmt.Errorf("missing worker instance %s", name)
+	}
+	if instance.GetId() == "" || instance.GetMetadata().GetTenant() != tenant ||
+		instance.GetMetadata().GetName() != name ||
+		instance.GetMetadata().GetAnnotations()[ownerReferenceAnnotation] != "ClusterOrder/"+co.Name ||
+		instance.GetMetadata().GetLabels()[clusterOrderLabel] != co.Name {
+		return fmt.Errorf("instance %s is not owned by ClusterOrder %s in tenant %s", instance.GetId(), co.Name, tenant)
 	}
 	return nil
 }
 
-// validateWorkerBMIReferences requires an explicit BMI name even before creation.
-// Worker names identify status slots and are not a source of external identity.
-func validateWorkerBMIReferences(co *v1alpha1.ClusterOrder) error {
+// validateWorkerInstanceReferences requires a supported kind and explicit
+// instance.name on every saved worker. The worker slot name is independent
+// of the instance name.
+func validateWorkerInstanceReferences(co *v1alpha1.ClusterOrder) error {
 	for _, w := range co.Status.Workers {
-		if w.Kind == workerKindBMI && w.BareMetalInstance.Name == "" {
-			return fmt.Errorf("worker %q: bareMetalInstance.name is required", w.Name)
+		switch w.Kind {
+		case v1alpha1.WorkerKindBareMetalInstance, v1alpha1.WorkerKindComputeInstance:
+		default:
+			return fmt.Errorf("worker %q: unsupported worker kind %q", w.Name, w.Kind)
+		}
+		if w.Instance.Name == "" {
+			return fmt.Errorf("worker %q: instance.name is required", w.Name)
 		}
 	}
 	return nil
 }
 
-func checkRecordedWorkerBMI(co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus, bmi *privatev1.BareMetalInstance) error {
-	if err := checkWorkerBMI(co, tenant, w.BareMetalInstance.Name, bmi); err != nil {
+func checkRecordedWorkerInstance(co *v1alpha1.ClusterOrder, tenant string, ref v1alpha1.WorkerInstanceReference, instance workerInstance) error {
+	if err := checkWorkerInstance(co, tenant, ref.Name, instance); err != nil {
 		return err
 	}
-	if bmi.GetId() != w.BareMetalInstance.ID {
-		return fmt.Errorf("BMI ID does not match the recorded reference")
+	if instance.GetId() != ref.ID {
+		return fmt.Errorf("instance ID does not match the recorded reference")
 	}
 	return nil
 }

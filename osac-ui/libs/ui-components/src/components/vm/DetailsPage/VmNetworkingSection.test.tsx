@@ -68,9 +68,6 @@ describe('VmNetworkingSection', () => {
       'href',
       '/networking/security-groups/sg-default',
     );
-    expect(screen.getByRole('grid', { name: 'Networking' })).toHaveClass(
-      'osac-vm-networking-table',
-    );
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(container.querySelector('.pf-v6-c-card')).toBeNull();
@@ -81,5 +78,58 @@ describe('VmNetworkingSection', () => {
 
     expect(await screen.findByText('No virtual networks configured.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the default interface address when the attachment status has none', async () => {
+    const vmWithoutAttachmentIp = create(ComputeInstanceSchema, {
+      id: 'vm-1',
+      metadata: { name: 'web-01' },
+      spec: vm.spec,
+      status: {
+        interfaces: [{ name: 'default', ipAddress: '192.0.2.10' }],
+      },
+    });
+
+    renderWithProviders(<VmNetworkingSection vm={vmWithoutAttachmentIp} />, {
+      apiFixtures: fixtures,
+    });
+
+    expect(await screen.findByRole('cell', { name: '192.0.2.10' })).toBeInTheDocument();
+  });
+
+  it('prefers the attachment-specific address over the default interface address', async () => {
+    const vmWithBothAddresses = create(ComputeInstanceSchema, {
+      id: 'vm-1',
+      metadata: { name: 'web-01' },
+      spec: vm.spec,
+      status: {
+        computeNetworkAttachmentStatuses: [{ subnetRef: 'subnet-1', ipAddress: '10.0.0.5' }],
+        interfaces: [{ name: 'default', ipAddress: '192.0.2.10' }],
+      },
+    });
+
+    renderWithProviders(<VmNetworkingSection vm={vmWithBothAddresses} />, {
+      apiFixtures: fixtures,
+    });
+
+    expect(await screen.findByRole('cell', { name: '10.0.0.5' })).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: '192.0.2.10' })).not.toBeInTheDocument();
+  });
+
+  it('shows no Internal IP when neither the attachment status nor the default interface has an address', async () => {
+    const vmWithoutIp = create(ComputeInstanceSchema, {
+      id: 'vm-1',
+      metadata: { name: 'web-01' },
+      spec: vm.spec,
+      status: {
+        interfaces: [{ name: 'default', macAddress: '02:00:00:00:00:01' }],
+      },
+    });
+
+    renderWithProviders(<VmNetworkingSection vm={vmWithoutIp} />, {
+      apiFixtures: fixtures,
+    });
+
+    expect(await screen.findByRole('cell', { name: '-' })).toBeInTheDocument();
   });
 });

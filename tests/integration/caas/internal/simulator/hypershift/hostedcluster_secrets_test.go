@@ -47,18 +47,18 @@ func controlPlaneSecrets(hc *hypershiftv1.HostedCluster) []*corev1.Secret {
 
 	return []*corev1.Secret{
 		{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "active"},
-			Data:       map[string][]byte{"key": []byte("active-key"), "uncopied": []byte("source-extra")},
+			Namespace: hc.Namespace, Name: "active",
+			Data: map[string][]byte{"key": []byte("active-key"), "uncopied": []byte("source-extra")},
 		},
 		{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "backup"},
-			Data:       map[string][]byte{"key": []byte("backup-key")},
+			Namespace: hc.Namespace, Name: "backup",
+			Data: map[string][]byte{"key": []byte("backup-key")},
 		},
 		{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "audit"},
-			Data:       map[string][]byte{hypershiftv1.AuditWebhookKubeconfigKey: []byte("kubeconfig")},
+			Namespace: hc.Namespace, Name: "audit",
+			Data: map[string][]byte{hypershiftv1.AuditWebhookKubeconfigKey: []byte("kubeconfig")},
 		},
-		{ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "etcd"}, Data: map[string][]byte{
+		{Namespace: hc.Namespace, Name: "etcd", Data: map[string][]byte{
 			"etcd-client.crt": []byte("certificate"), "etcd-client.key": []byte("private-key"),
 			"etcd-client-ca.crt": []byte("ca"), "extra": []byte("native-full-data-copy"),
 		}},
@@ -72,8 +72,8 @@ var _ = Describe("Control-plane Secret inputs", func() {
 			hc := agentHostedCluster()
 			hc.Spec.SecretEncryption = &hypershiftv1.SecretEncryptionSpec{Type: hypershiftv1.AESCBC}
 			pull := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name},
-				Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.invalid":{}}}`)},
+				Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name,
+				Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.invalid":{}}}`)},
 			}
 			c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(hc, pull).WithStatusSubresource(hc).Build()
 			r := &HostedClusterReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
@@ -146,8 +146,8 @@ var _ = Describe("Control-plane Secret inputs", func() {
 		Expect(active.Data).To(HaveKeyWithValue("key", []byte("rotated-key")))
 		Expect(active.Data).To(HaveKeyWithValue("retained", []byte("destination-extra")))
 		Expect(c.Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name},
-			Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.invalid":{}}}`)},
+			Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name,
+			Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.invalid":{}}}`)},
 		})).To(Succeed())
 
 		By("keeping the HCP unpublished until its pull Secret is written")
@@ -287,10 +287,15 @@ var _ = Describe("Control-plane Secret inputs", func() {
 	It("leaves a foreign destination unchanged", func(ctx SpecContext) {
 		hc := agentHostedCluster()
 		sources := controlPlaneSecrets(hc)
-		foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Namespace: "cp", Name: "active", UID: "foreign",
-			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/other"},
-		}, Data: map[string][]byte{"retained": []byte("yes")}}
+		foreign := &corev1.Secret{
+			Namespace: "cp",
+			Name:      "active",
+			UID:       "foreign",
+			Annotations: map[string]string{
+				kube.HostedClusterAnnotation: "hub/other",
+			},
+			Data: map[string][]byte{"retained": []byte("yes")},
+		}
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(foreign).Build()
 
 		for _, source := range sources {
@@ -331,7 +336,7 @@ var _ = Describe("Control-plane Secret inputs", func() {
 			hc.Spec.IssuerURL = issuer
 			hc.Spec.ServiceAccountSigningKey = &corev1.LocalObjectReference{Name: "signing"}
 			source := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "signing"}, Data: data,
+				Namespace: hc.Namespace, Name: "signing", Data: data,
 			}
 			c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(source).Build()
 			r := &HostedClusterReconciler{Client: c, APIReader: c}
@@ -356,8 +361,8 @@ var _ = Describe("Control-plane Secret inputs", func() {
 
 		private := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 		source := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "signing"},
-			Data:       map[string][]byte{"key": private},
+			Namespace: hc.Namespace, Name: "signing",
+			Data: map[string][]byte{"key": private},
 		}
 
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(source).Build()
@@ -395,19 +400,17 @@ var _ = Describe("HostedCluster SSH inputs", func() {
 			hc := agentHostedCluster()
 			hc.Spec.SSHKey.Name = reference
 			source := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: "source-ssh"}, Data: data,
+				Namespace: hc.Namespace, Name: "source-ssh", Data: data,
 			}
 			pull := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name},
-				Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{}}`)},
+				Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name,
+				Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{}}`)},
 			}
 			destination := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "hub-cluster", Name: "ssh-key", UID: "original-copy",
-					Annotations:     map[string]string{"retained": "yes", kube.HostedClusterAnnotation: destinationSource},
-					OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Secret", Name: "other", UID: "other-owner"}},
-				},
-				Data: map[string][]byte{"retained": []byte("other field")},
+				Namespace: "hub-cluster", Name: "ssh-key", UID: "original-copy",
+				Annotations:     map[string]string{"retained": "yes", kube.HostedClusterAnnotation: destinationSource},
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Secret", Name: "other", UID: "other-owner"}},
+				Data:            map[string][]byte{"retained": []byte("other field")},
 			}
 
 			objects := []client.Object{hc, source, pull}

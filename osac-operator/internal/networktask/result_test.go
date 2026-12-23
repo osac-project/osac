@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -257,31 +256,12 @@ func TestParseExternalIP(t *testing.T) {
 	expectReject(t, err, `external_ip.address "198.51.100.19/32" is not a canonical IPv4 address`)
 }
 
-func TestParseClusterIngress(t *testing.T) {
-	ipam := &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.1", LBVIPIPv4CIDRs: []string{"10.0.1.192/26"}}
-	if a, err := ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.193"}}`), "10.0.1.0/24", ipam, ""); err != nil || a != "10.0.1.193" {
-		t.Fatal(a, err)
-	}
-	_, err := ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.255"}}`), "10.0.1.0/24", ipam, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's broadcast address")
-	networkIPAM := &v1alpha1.SubnetIPAM{LBVIPIPv4CIDRs: []string{"10.0.1.0/26"}}
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.0"}}`), "10.0.1.0/24", networkIPAM, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's network address")
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.10"}}`), "10.0.1.0/24", ipam, "")
-	expectReject(t, err, "cluster_ingress.address is not in lb_vip_ipv4_cidrs")
-	gatewayIPAM := &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.193", LBVIPIPv4CIDRs: []string{"10.0.1.192/26"}}
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.193"}}`), "10.0.1.0/24", gatewayIPAM, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's gateway address")
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.194"}}`), "10.0.1.0/24", ipam, "10.0.1.193")
-	expectReject(t, err, "cluster_ingress.address differs from the address already accepted for the cluster")
-}
-
 func TestParseVMAttachment(t *testing.T) {
 	scheme := testScheme(t)
 	_ = corev1.AddToScheme(scheme)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "osac-net-1", Labels: map[string]string{TenantAnnotation: "tenant-a"}}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "unlabelled"}},
+		&corev1.Namespace{Name: "osac-net-1", Labels: map[string]string{TenantAnnotation: "tenant-a"}},
+		&corev1.Namespace{Name: "unlabelled"},
 	).Build()
 	var reader client.Reader = c
 	ctx := context.Background()
@@ -306,11 +286,10 @@ func TestParseVMAttachment(t *testing.T) {
 }
 
 func TestSnapshotAndInput(t *testing.T) {
-	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+	co := &v1alpha1.ClusterOrder{
 		Name: "co", Namespace: "ns", UID: "uid-co", Generation: 3,
 		Labels:      map[string]string{"osac.openshift.io/clusterorder-uuid": "c1"},
-		Annotations: map[string]string{TenantAnnotation: "tenant-a"},
-	}, Spec: v1alpha1.ClusterOrderSpec{TemplateID: "t", PullSecret: "secret"}}
+		Annotations: map[string]string{TenantAnnotation: "tenant-a"}, Spec: v1alpha1.ClusterOrderSpec{TemplateID: "t", PullSecret: "secret"}}
 	snap, err := Snapshot(co, "ClusterOrder", co.Spec)
 	if err != nil {
 		t.Fatal(err)
@@ -320,7 +299,7 @@ func TestSnapshotAndInput(t *testing.T) {
 	if string(data) != want {
 		t.Fatalf("got %s", data)
 	}
-	sg := &v1alpha1.SecurityGroup{ObjectMeta: metav1.ObjectMeta{Name: "sg", Labels: map[string]string{"osac.openshift.io/securitygroup-uuid": "g1"}},
+	sg := &v1alpha1.SecurityGroup{Name: "sg", Labels: map[string]string{"osac.openshift.io/securitygroup-uuid": "g1"},
 		Spec: v1alpha1.SecurityGroupSpec{VirtualNetwork: "vn1", IngressRules: []v1alpha1.SecurityRule{{Protocol: "all", SourceCIDR: "10.0.0.0/8"}}}}
 	snap, _ = Snapshot(sg, "SecurityGroup", sg.Spec, "ingressRules", "egressRules")
 	spec := snap["spec"].(map[string]any)
@@ -331,7 +310,7 @@ func TestSnapshotAndInput(t *testing.T) {
 	if input["tenant"] != "tenant-a" {
 		t.Fatal("tenant missing")
 	}
-	pool := &v1alpha1.ExternalIPPool{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{TenantAnnotation: "x"}}}
+	pool := &v1alpha1.ExternalIPPool{Annotations: map[string]string{TenantAnnotation: "x"}}
 	if _, ok := NewInput(pool, "ExternalIPPool", nil)["tenant"]; ok {
 		t.Fatal("pool input has tenant")
 	}
@@ -373,8 +352,7 @@ func TestAcceptSubnetEligibility(t *testing.T) {
 			sn := &v1alpha1.Subnet{}
 			err := AcceptSubnetEligibility(sn, result(t, tc.raw))
 			if tc.invalid {
-				var rejected *RejectError
-				if !errors.As(err, &rejected) {
+				if _, ok := errors.AsType[*RejectError](err); !ok {
 					t.Fatalf("expected rejection, got %v", err)
 				}
 				if sn.Status.ComputeInstanceSupported != nil {

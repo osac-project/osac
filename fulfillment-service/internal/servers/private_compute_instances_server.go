@@ -367,6 +367,9 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
+	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
+		return
+	}
 	if err = s.validateAndResolveUserDataSecret(ctx, referenceScope{
 		tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject(),
 	}, spec, userDataSecretTypeForImage(diskImage)); err != nil {
@@ -448,6 +451,34 @@ func (s *PrivateComputeInstancesServer) resolveCreationSource(ctx context.Contex
 		"template", grpccodes.InvalidArgument)
 }
 
+// prepareRestartRequest rejects a new pending restart under HALTED and lets a
+// separate Stop withdraw an unchanged pending restart. Observed power can lag.
+func prepareRestartRequest(current, candidate *privatev1.ComputeInstance) error {
+	halted := privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED
+	wasHalted := current.GetSpec().GetRunStrategy() == halted
+	willHalt := candidate.GetSpec().GetRunStrategy() == halted
+	if !wasHalted && !willHalt {
+		return nil
+	}
+
+	restart := candidate.GetSpec().GetRestartRequestedAt()
+	// Private updates may change the acknowledgment and restart signal together.
+	lastRestart := candidate.GetStatus().GetLastRestartedAt()
+	if restart == nil || (lastRestart != nil && !restart.AsTime().After(lastRestart.AsTime())) {
+		return nil
+	}
+
+	currentRestart := current.GetSpec().GetRestartRequestedAt()
+	if currentRestart != nil && restart.GetSeconds() == currentRestart.GetSeconds() && restart.GetNanos() == currentRestart.GetNanos() {
+		if !wasHalted && willHalt {
+			candidate.GetSpec().ClearRestartRequestedAt()
+		}
+		return nil
+	}
+	return grpcstatus.Error(grpccodes.FailedPrecondition,
+		"cannot request a restart when the stored or requested run strategy is HALTED; use a non-HALTED run strategy before requesting a restart")
+}
+
 func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 	request *privatev1.ComputeInstancesUpdateRequest) (response *privatev1.ComputeInstancesUpdateResponse, err error) {
 	computeInstance := request.GetObject()
@@ -467,6 +498,9 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 		// and reference canonicalization. A nil mask still replaces the object.
 		if mask := request.GetUpdateMask(); mask != nil && len(mask.GetPaths()) == 0 {
 			return nil
+		}
+		if err := prepareRestartRequest(current, candidate); err != nil {
+			return err
 		}
 		if updateIncludesField(request.GetUpdateMask(), "spec.instance_type") {
 			warnings, resizeNoOp, err = s.validateInstanceTypeResize(ctx, current, candidate)
@@ -509,7 +543,15 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 				return err
 			}
 		}
-		return rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata())
+		if err := rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata()); err != nil {
+			return err
+		}
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue compute instance lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueComputeInstanceLifecycleNotification(ctx, current, candidate)
+			})
 	})
 	if err != nil {
 		return
@@ -703,11 +745,10 @@ func (s *PrivateComputeInstancesServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, instance); err != nil {
 		return
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstancesDeleteResponse{Object: object}
 	return
 }
 
@@ -774,8 +815,10 @@ func (s *PrivateComputeInstancesServer) validateInstanceType(
 	}
 	identifier := refKey(instanceTypeRef)
 
-	resolved, err := resolveAndCanonicalizeReference(
+	// OSAC-8315: keep the type until this VM reference commits or rolls back.
+	resolved, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, ci.GetMetadata(), instanceTypeRef, "instance type", grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.InstanceType],
 	)
 	if err != nil {
 		return nil, err
@@ -793,14 +836,22 @@ func (s *PrivateComputeInstancesServer) validateInstanceTypeResize(
 		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "instance type is mandatory")
 	}
 	targetName := refKey(targetRef)
+	storedTypeID := currentRef.GetId()
 	currentType, err := resolveAndCanonicalizeReference(
 		ctx, s.instanceTypesDao, current.GetMetadata(), currentRef, "instance type", grpccodes.NotFound,
 	)
 	if err != nil {
 		return nil, false, err
 	}
-	targetType, err := resolveAndCanonicalizeReference(
+	targetType, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, current.GetMetadata(), targetRef, "instance type", grpccodes.NotFound,
+		func(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.InstanceType], id string) (*privatev1.InstanceType, error) {
+			// A persisted ID is already protected from deletion by the VM reference.
+			if storedTypeID != "" && id == storedTypeID {
+				return getReferenceResource(ctx, resourceDao, id)
+			}
+			return getShareLockedReferenceResource(ctx, resourceDao, id)
+		},
 	)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -853,7 +904,7 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 		return nil, nil, nil
 	}
 
-	diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
+	diskImage, err := resolveShareLockedDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -864,6 +915,16 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 	spec.SetDiskImage(canonicalDiskImageReference(diskImage))
 
 	return diskImage, warnings, nil
+}
+
+func validateBootVolumeSize(image *privatev1.DiskImage, sizeGiB int32) error {
+	spec := image.GetSpec()
+	if spec.HasMinimumBootVolumeSizeGib() && sizeGiB < spec.GetMinimumBootVolumeSizeGib() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"This disk image requires at least %d GiB. The boot volume is set to %d GiB.",
+			spec.GetMinimumBootVolumeSizeGib(), sizeGiB)
+	}
+	return nil
 }
 
 // lookupDiskImageForUpdate resolves the instance's disk image without lifecycle

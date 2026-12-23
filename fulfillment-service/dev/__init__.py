@@ -15,6 +15,5 @@
 
 from .build import *
 from .formatter import *
-from .update import *
 from .lint import *
 from .setup import *

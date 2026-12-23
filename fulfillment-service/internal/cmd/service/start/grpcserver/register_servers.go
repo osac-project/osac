@@ -427,16 +427,34 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 
 	// Create the private hubs server:
 	deps.Logger.InfoContext(ctx, "Creating private hubs server")
-	privateHubsServer, err := servers.NewPrivateHubsServer().
+	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
+	hubsBuilder := servers.NewPrivateHubsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSecretStore(deps.SecretStore)
+	if deps.Services.CaaS {
+		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
+	}
+	privateHubsServer, err := hubsBuilder.Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create hubs server: %w", err)
+	}
+	privatev1.RegisterHubsServer(registrar, privateHubsServer)
+
+	// WorkloadClusters are private-cloud registrations in the shared tenant.
+	deps.Logger.InfoContext(ctx, "Creating private WorkloadClusters server")
+	privateWorkloadClustersServer, err := servers.NewPrivateWorkloadClustersServer().
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		Build()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create hubs server: %w", err)
+		return nil, fmt.Errorf("failed to create WorkloadClusters server: %w", err)
 	}
-	privatev1.RegisterHubsServer(registrar, privateHubsServer)
+	privatev1.RegisterWorkloadClustersServer(registrar, privateWorkloadClustersServer)
 
 	// Create the shared hub client infrastructure for on-demand retrieval of hub K8s clients:
 	deps.Logger.InfoContext(ctx, "Creating hub client infrastructure")
@@ -449,7 +467,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 
 	hubLookup := servers.NewHubLookupWithDAO(privateHubsServer, secretsDAO)
-	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
 	hubClientProvider, err := servers.NewHubClientProvider().
 		SetHubLookup(hubLookup).
 		SetHubClientFactory(hubClientFactory).
@@ -748,6 +765,32 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create storage tiers server: %w", err)
 	}
 	publicv1.RegisterStorageTiersServer(registrar, storageTiersServer)
+
+	// Create the private documents server:
+	deps.Logger.InfoContext(ctx, "Creating private documents server")
+	privateDocumentsServer, err := servers.NewPrivateDocumentsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private documents server: %w", err)
+	}
+	privatev1.RegisterDocumentsServer(registrar, privateDocumentsServer)
+
+	// Create the documents server:
+	deps.Logger.InfoContext(ctx, "Creating documents server")
+	documentsServer, err := servers.NewDocumentsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create documents server: %w", err)
+	}
+	publicv1.RegisterDocumentsServer(registrar, documentsServer)
 
 	permissionCatalog := deps.PermissionCatalog
 	if permissionCatalog == nil {

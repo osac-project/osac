@@ -11,8 +11,12 @@ create_kind_cluster() (
     local cli="$1" name="$2" config="$3" directory
     directory=$(mktemp -d "${TMPDIR:-/tmp}/osac-kind-create-XXXXXX") || return 1
     trap 'rm -rf -- "${directory}"' EXIT
-    "${cli}" create cluster --name "${name}" --config "${config}" --wait 60s \
-        --kubeconfig "${directory}/config"
+    local -a args=(create cluster --name "${name}" --config "${config}" --wait 60s
+        --kubeconfig "${directory}/config")
+    if [[ -n "${KIND_NODE_IMAGE:-}" ]]; then
+        args+=(--image "${KIND_NODE_IMAGE}")
+    fi
+    "${cli}" "${args[@]}"
 )
 
 # Prepare only a verified local Linux engine host; never persist sysctl changes.
@@ -520,6 +524,7 @@ _LIB_OPEN_SCHEMA_MAPS=(
 # same reason: an integer there fails the object type check, not the rule
 # named after it.
 _LIB_SCHEMA_CONSTRAINTS=(
+    "aap.aap.instance|must be an object; unknown keys are not allowed; each image and version must be set as a pair"
     "aap.bootstrap.backoffLimit|must be an integer greater than or equal to 0"
     "bundledVault.podSecurityContext.runAsUser|must be an integer greater than or equal to 0"
     "bundledVault.podSecurityContext.runAsGroup|must be an integer greater than or equal to 0"
@@ -1426,9 +1431,6 @@ resolve_bare_release_tag() {
 readonly POSTGRES_INSTALL_DOC="../fulfillment-service/docs/INSTALL.md"
 
 # PostgreSQL prerequisite helpers (production install via setup.sh).
-# Snapshot CI refresh mirrors host/endpoint resolution in
-# scripts/refresh-after-snapshot.py (_postgres_target and related helpers).
-# Keep both in sync when changing URL parsing or endpoint checks.
 
 _postgres_prereq_error() {
     echo "ERROR: $1" >&2

@@ -20,12 +20,14 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -191,12 +193,17 @@ func (t *task) syncToIDP(ctx context.Context) error {
 		DisplayName: fullIdp.GetSpec().GetTitle(),
 		Type:        t.determineProviderTypeFromIdp(fullIdp),
 		Enabled:     fullIdp.GetSpec().GetEnabled(),
+		GroupsClaim: fullIdp.GetSpec().GetOidc().GetGroupsClaim(),
 		Config:      t.buildConfigFromIdp(fullIdp, clientSecret),
 	}
 
 	tenantName := t.identityProvider.GetMetadata().GetTenant()
 	resultIdp, err := t.r.idpClient.CreateIdentityProvider(ctx, tenantName, idpProvider)
 	if err != nil {
+		if retry := t.retryKeycloakError(err); retry != nil {
+			return retry
+		}
+
 		// Handle 409 conflict as upsert: the IdP already exists in Keycloak, update it instead.
 		// Before updating, verify ownership via the org-scoped endpoint to prevent cross-tenant
 		// alias collisions (e.g. tenant "a-b" + name "c" vs tenant "a" + name "b-c" both produce "a-b-c").
@@ -207,6 +214,9 @@ func (t *task) syncToIDP(ctx context.Context) error {
 			// If it returns 404, the IdP belongs to a different tenant → do NOT update.
 			_, getErr := t.r.idpClient.GetIdentityProvider(ctx, tenantName, alias)
 			if getErr != nil {
+				if retry := t.retryKeycloakError(getErr); retry != nil {
+					return retry
+				}
 				t.r.logger.ErrorContext(ctx, "Alias collision: identity provider exists but is not linked to this tenant's organization",
 					slog.String("identity_provider_id", t.identityProvider.GetId()),
 					slog.String("alias", alias),
@@ -224,6 +234,9 @@ func (t *task) syncToIDP(ctx context.Context) error {
 			)
 			resultIdp, err = t.r.idpClient.UpdateIdentityProvider(ctx, tenantName, idpProvider)
 			if err != nil {
+				if retry := t.retryKeycloakError(err); retry != nil {
+					return retry
+				}
 				t.identityProvider.GetStatus().SetPhase(privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_ERROR)
 				t.identityProvider.GetStatus().SetMessage(fmt.Sprintf("Identity provider update in IDP failed: %v", err))
 				return nil
@@ -243,6 +256,18 @@ func (t *task) syncToIDP(ctx context.Context) error {
 		slog.String("alias", resultIdp.Alias),
 	)
 
+	return nil
+}
+
+func (t *task) retryKeycloakError(err error) error {
+	// Use the controller's backoff for transport failures and temporary HTTP errors.
+	var requestErr *apiclient.RequestError
+	var apiErr *apiclient.APIError
+	if errors.As(err, &requestErr) || errors.As(err, &apiErr) &&
+		(apiErr.StatusCode >= http.StatusInternalServerError ||
+			apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusRequestTimeout) {
+		return controllers.RequeueAfter(err, time.Second)
+	}
 	return nil
 }
 

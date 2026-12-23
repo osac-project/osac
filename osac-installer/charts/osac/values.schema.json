@@ -12,6 +12,31 @@
           "type": "string",
           "description": "OpenShift cluster ingress domain (e.g. apps.mycluster.example.com). Backs the tpl-templated defaults for service.auth.issuerUrl, service.idp.url, and service.vault.keycloakIssuerUrl. Set via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}'). Leave empty on platforms (e.g. kind) that set those three values explicitly instead."
         },
+        "ingressDriver": {
+          "type": "string",
+          "description": "Ingress driver for the deployment (envoy or gatewayapi), shared with subcharts that cannot see service.ingress.driver. The Makefile sets this alongside service.ingress.driver; a direct helm install must set both.",
+          "enum": ["", "envoy", "gatewayapi"],
+          "default": ""
+        },
+        "gatewayapi": {
+          "type": "object",
+          "description": "Gateway identity for the gatewayapi driver, mirrored from service.ingress.gatewayapi so subcharts outside the fulfillment tree (the UI) can derive the Gateway Service dial address",
+          "additionalProperties": false,
+          "properties": {
+            "gatewayNamespace": {
+              "type": "string",
+              "description": "Namespace of the CIO-managed Gateway; must match service.ingress.gatewayapi.gatewayNamespace"
+            },
+            "gatewayClassName": {
+              "type": "string",
+              "description": "GatewayClass name; must match service.ingress.gatewayapi.gatewayClassName"
+            },
+            "gatewayName": {
+              "type": "string",
+              "description": "Name of the CIO-managed Gateway; empty defaults to osac-gateway-<release-namespace>, matching the service chart's default"
+            }
+          }
+        },
         "fulfillment": {
           "type": "object",
           "description": "Resolved external fulfillment configuration shared with operator trust sync and tenant-cluster CSI provisioning",
@@ -248,6 +273,12 @@
             }
           ]
         },
+        "notificationTopicPrefix": {
+          "type": "string",
+          "description": "Prefix fulfillment prepends to a tenant name to form that tenant's notification CloudEvent topic. The fulfillment KafkaUser notification-topic permissions use the same value. Include the trailing dot. Empty uses osac.notifications. Only empty or osac.notifications. are allowed until osac-notifications discovery and validation accept a matching custom prefix. Broader prefixes such as osac. are rejected so those permissions cannot cover metering topics.",
+          "default": "osac.notifications.",
+          "enum": ["", "osac.notifications."]
+        },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
         }
@@ -357,7 +388,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false
@@ -767,10 +798,10 @@
         },
         "vendorControllers": {
           "type": "object",
-          "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS.",
+          "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS, and null to turn off the vast/nfs default that csiInstall.enabled adds.",
           "default": {},
           "additionalProperties": {
-            "type": "string",
+            "type": ["string", "null"],
             "minLength": 1
           }
         },
@@ -782,6 +813,36 @@
               "type": "boolean",
               "default": false,
               "description": "Enable the ClusterOrder CSI install controller"
+            }
+          },
+          "additionalProperties": false
+        },
+        "vendorCSI": {
+          "type": "object",
+          "description": "Trust settings for the hub VAST NFS CSI service",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "CA ConfigMap in the operator namespace. Leave empty to request OpenShift service CA injection.",
+                      "default": ""
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "PEM data key in a supplied CA ConfigMap.",
+                      "minLength": 1,
+                      "default": "service-ca.crt"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -1029,6 +1090,88 @@
               "default": "-1s"
             }
           }
+        },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "producer": {
+              "type": "object",
+              "description": "Dedicated Kafka identity for audit publication; separate from general Fulfillment and audit consumer credentials.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Enable API audit capture and Kafka publication. Disabling this does not stop the audit consumer."
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {
+                      "type": "array",
+                      "description": "ConfigMap and Secret projections containing brokers, user and password for the audit publisher."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "kafka"],
+              "additionalProperties": false
+            },
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
         },
         "certs": {
           "type": "object",
@@ -1350,6 +1493,26 @@
                   "description": "Suppress sensitive data in AAP logs",
                   "default": true
                 },
+                "postgresImage": {
+                  "type": "string",
+                  "description": "PostgreSQL image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "postgresImageVersion": {
+                  "type": "string",
+                  "description": "PostgreSQL image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImage": {
+                  "type": "string",
+                  "description": "Redis image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImageVersion": {
+                  "type": "string",
+                  "description": "Redis image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
                 "redisMode": {
                   "type": "string",
                   "description": "Redis deployment mode",
@@ -1380,6 +1543,96 @@
                   "default": "IfNotPresent"
                 }
               },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "postgresImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "postgresImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "postgresImage"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "redisImageVersion": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImageVersion"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "redisImage": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "redisImage"
+                    ]
+                  }
+                }
+              ],
               "additionalProperties": false
             }
           },
@@ -1532,15 +1785,40 @@
                   "properties": {
                     "DNS_CLASS": {
                       "type": "string",
-                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
+                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed by a TSIG key; dns.noop.dns skips external DNS. Cannot change while any Cluster exists.",
                       "enum": [
                         "dns.noop.dns",
-                        "dns.route53.dns"
+                        "dns.route53.dns",
+                        "dns.rfc2136.dns"
                       ]
                     },
                     "DNS_ZONE": {
                       "type": "string",
-                      "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN)"
+                      "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN). Cannot change while any Cluster exists."
+                    },
+                    "DNS_RFC2136_SERVER": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"
+                    },
+                    "DNS_RFC2136_PORT": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server port (default 53)"
+                    },
+                    "DNS_RFC2136_PROTOCOL": {
+                      "type": "string",
+                      "description": "RFC 2136 transport protocol: tcp or udp",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    "DNS_RFC2136_KEY_NAME": {
+                      "type": "string",
+                      "description": "TSIG key name for RFC 2136 updates"
+                    },
+                    "DNS_RFC2136_KEY_ALGORITHM": {
+                      "type": "string",
+                      "description": "TSIG key algorithm (for example hmac-sha256)"
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1564,7 +1842,7 @@
                     },
                     "EXTERNAL_ACCESS_BASE_DOMAIN": {
                       "type": "string",
-                      "description": "Base domain for external access DNS records"
+                      "description": "Base domain for external access DNS records. When set for CaaS it must equal HOSTED_CLUSTER_BASE_DOMAIN; it cannot change while any Cluster exists."
                     },
                     "EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS": {
                       "type": "string",
@@ -1581,7 +1859,7 @@
                     },
                     "HOSTED_CLUSTER_BASE_DOMAIN": {
                       "type": "string",
-                      "description": "Base domain for hosted clusters"
+                      "description": "Base domain for hosted clusters. When set for CaaS it must equal EXTERNAL_ACCESS_BASE_DOMAIN."
                     },
                     "HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY": {
                       "type": "string",
@@ -1619,6 +1897,10 @@
                     "AWS_SECRET_ACCESS_KEY": {
                       "type": "string",
                       "description": "AWS secret key for Route 53 DNS backend"
+                    },
+                    "DNS_RFC2136_KEY_SECRET": {
+                      "type": "string",
+                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates"
                     },
                     "SERVER_SSH_KEY": {
                       "type": "string",
@@ -1670,6 +1952,11 @@
                     "STORAGE_SNAPSHOTS_ENABLED": {
                       "type": "string",
                       "description": "Enable storage snapshots"
+                    },
+                    "OSAC_STORAGE_BLOCK_FSTYPE": {
+                      "type": "string",
+                      "default": "ext4",
+                      "description": "Filesystem type for new native VAST, LVMS/TopoLVM, and direct Trident block StorageClasses. OSAC CSI File-policy classes do not consume this setting. Passed unchanged; must be nonempty when consumed."
                     }
                   },
                   "additionalProperties": false
@@ -2160,7 +2447,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false
@@ -2571,9 +2858,10 @@
               },
               "diskImage": {
                 "type": "object",
-                "description": "Seed a shared Linux registry DiskImage before this ClusterVersion. Required for default versions; existing named records are retained without updates.",
+                "description": "Shared Red Hat Enterprise Linux CoreOS (RHCOS) boot disk image for OpenShift workers. Use an image compatible with this OpenShift release. Required for the default cluster version.",
                 "required": [
                   "name",
+                  "sourceType",
                   "sourceRef"
                 ],
                 "properties": {
@@ -2583,10 +2871,23 @@
                     "minLength": 1,
                     "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                   },
+                  "sourceType": {
+                    "type": "string",
+                    "description": "Image location: an OCI registry or an HTTP(S) download",
+                    "enum": [
+                      "SOURCE_TYPE_REGISTRY",
+                      "SOURCE_TYPE_HTTP_URL"
+                    ]
+                  },
                   "sourceRef": {
                     "type": "string",
-                    "description": "OCI disk image artifact URL (oci://registry/repository:tag or @digest), not the OpenShift release image",
-                    "pattern": "^oci://\\S+$"
+                    "description": "OCI reference to the worker boot disk, or a direct HTTP(S) download URL for the disk image.",
+                    "minLength": 1
+                  },
+                  "sha256Digest": {
+                    "type": "string",
+                    "description": "64-character SHA-256 checksum of the worker disk image. Required for HTTP(S) downloads.",
+                    "pattern": "^[0-9a-fA-F]{64}$"
                   },
                   "architecture": {
                     "type": "array",
@@ -2606,6 +2907,37 @@
                     }
                   }
                 },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "sourceType": {
+                          "const": "SOURCE_TYPE_HTTP_URL"
+                        }
+                      },
+                      "required": [
+                        "sourceType"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "sha256Digest"
+                      ],
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^https?://\\S+$"
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^oci://\\S+$"
+                        }
+                      }
+                    }
+                  }
+                ],
                 "additionalProperties": false
               },
               "default": {

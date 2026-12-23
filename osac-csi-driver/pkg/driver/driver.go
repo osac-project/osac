@@ -35,6 +35,7 @@ type Driver struct {
 type driverOptions struct {
 	nodeStateDir string
 	nodeOnly     bool
+	tenant       string
 }
 
 // DriverOption configures a Driver.
@@ -51,6 +52,12 @@ func WithNodeStateDir(dir string) DriverOption {
 // is not used and may be nil.
 func WithNodeOnly() DriverOption {
 	return func(o *driverOptions) { o.nodeOnly = true }
+}
+
+// WithControllerTenant restricts the controller service to one tenant (see
+// WithTenant). It has no effect in node-only mode.
+func WithControllerTenant(tenant string) DriverOption {
+	return func(o *driverOptions) { o.tenant = tenant }
 }
 
 // NewDriver creates a new OSAC CSI driver instance. vendorSockets maps a
@@ -99,7 +106,7 @@ func NewDriver(name, version, endpoint, nodeID, clusterID string, vc fulfillment
 		proxyMgr: proxyMgr,
 	}
 	if !o.nodeOnly {
-		d.controller = NewControllerServer(vc, proxyMgr, vendorControllers, clusterID)
+		d.controller = NewControllerServer(vc, proxyMgr, vendorControllers, clusterID, WithTenant(o.tenant))
 	}
 	return d, nil
 }
@@ -180,10 +187,10 @@ func (d *Driver) Stop() {
 
 func loggingInterceptor(
 	ctx context.Context,
-	req interface{},
+	req any,
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
-) (interface{}, error) {
+) (any, error) {
 	klog.Infof("gRPC call: %s", info.FullMethod)
 	resp, err := handler(ctx, req)
 	if err != nil {

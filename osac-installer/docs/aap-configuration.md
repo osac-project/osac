@@ -22,6 +22,27 @@ networking jobs. They are not selected through a `NETWORK_CLASS` environment
 variable. See [shared CaaS endpoint lifecycle](network-backend.md#shared-caas-endpoint-lifecycle)
 for the endpoint flow and upgrade guidance.
 
+## Block StorageClass filesystem type
+
+Set the storage worker environment through Helm:
+
+```yaml
+aap:
+  instanceGroups:
+    storageFulfillment:
+      enabled: true
+      config:
+        OSAC_STORAGE_BLOCK_FSTYPE: "ext4"
+```
+
+The default for new native VAST, LVMS/TopoLVM, and direct Trident block classes
+is `ext4`; OSAC CSI File-policy classes do not consume this setting.
+An empty Helm value is omitted, leaving the worker default
+in effect. An explicitly empty worker environment value is rejected when a new
+block class consumes it. See the canonical
+[AAP filesystem configuration](../../osac-aap/docs/aap-configuration.md#block-storageclass-filesystem-type)
+for override precedence, provider coverage, and existing-class behavior.
+
 ## How It Works
 
 Instance group ConfigMaps and Secrets are managed by the osac-aap subchart
@@ -32,15 +53,36 @@ file and they are applied during `make install-osac`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EXTERNAL_ACCESS_BASE_DOMAIN` | `box.massopen.cloud` | Base domain for cluster DNS records |
+| `EXTERNAL_ACCESS_BASE_DOMAIN` | `box.massopen.cloud` | Base domain for CaaS API and ingress DNS records. When set for CaaS, it must equal `HOSTED_CLUSTER_BASE_DOMAIN`. |
 | `EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS` | `box.massopen.cloud` | Comma-separated list of allowed domains |
 | `EXTERNAL_ACCESS_API_INTERNAL_NETWORK` | `hypershift` | Internal network for API access |
-| `HOSTED_CLUSTER_BASE_DOMAIN` | `hosted.` plus the hub's apps domain without `apps.` | Base domain for hosted clusters. The chart sets this default from the hub `Ingress`; `box.massopen.cloud` is only the playbook fallback when the variable is absent |
+| `HOSTED_CLUSTER_BASE_DOMAIN` | Deployment-specific | HostedCluster certificate base domain. For CaaS, when either base domain is set both must be equal; Helm rejects a mismatched pair. |
 | `HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY` | `HighlyAvailable` | Control plane HA policy |
 | `HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY` | `HighlyAvailable` | Infrastructure HA policy |
-| `DNS_CLASS` | `dns.route53.dns` | DNS backend driver role (see [DNS Backend](dns-backend.md)) |
-| `DNS_ZONE` | `EXTERNAL_ACCESS_BASE_DOMAIN` | DNS zone for record management |
+| `DNS_CLASS` | `dns.route53.dns` | DNS backend driver role (see [DNS Backend](dns-backend.md)). Cannot change while a Cluster exists. |
+| `DNS_ZONE` | `EXTERNAL_ACCESS_BASE_DOMAIN` | Authoritative DNS zone for record management; it may differ from the base domain. Cannot change while a Cluster exists. |
 | `CI_GUEST_INGRESS_IP_RANGE` | — | Provider-reserved IPv4 range (`first-last`) for guest ingress VIPs. Required by the CI CaaS template (`osac.templates.ocp_ci_small`): each ClusterOrder claims one address from the range for its `*.apps` record. Guest cluster provisioning fails loudly when it is missing |
+
+When CaaS and the cluster-fulfillment instance group are enabled, the chart
+rejects a mismatched pair of base domains: setting only one is a mismatch.
+Both empty keeps the playbook defaults. Before an upgrade, the installer compares the
+proposed CaaS DNS settings with
+the running `cluster-fulfillment-ig` configuration and lists Clusters through
+Fulfillment. A change to `EXTERNAL_ACCESS_BASE_DOMAIN`, `DNS_ZONE`, or
+`DNS_CLASS` is rejected while any Cluster remains; delete the Clusters first.
+The guard runs whenever the cluster-fulfillment instance group is enabled,
+including an upgrade that disables CaaS. It reads the public capabilities
+endpoint first and skips the Cluster listing when CaaS is not enabled in the
+running release, because a CaaS-disabled Fulfillment neither serves the
+private Clusters API nor has live Clusters; this also lets an upgrade enable
+CaaS for the first time.
+Because a disabled Fulfillment cannot serve or clean up Clusters, the guard
+also rejects disabling CaaS while Clusters still exist, even when the DNS
+settings do not change. Delete the Clusters first, then disable CaaS.
+The guard runs as a Helm pre-upgrade and pre-rollback hook. Helm runs rollback
+hooks from the revision being restored, so a rollback to a revision created
+before this guard is not protected: delete every Cluster before such a
+rollback.
 
 ## Secret Variables
 

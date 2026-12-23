@@ -26,7 +26,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -79,12 +78,10 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 		)
 
 		bmi = &v1alpha1.BareMetalInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: namespace,
-				UID:       "test-uid-secure-boot",
-				Finalizers: []string{
-					BareMetalInstanceInventoryFinalizer,
-				},
+			Namespace: namespace,
+			UID:       "test-uid-secure-boot",
+			Finalizers: []string{
+				BareMetalInstanceInventoryFinalizer,
 			},
 			Spec: v1alpha1.BareMetalInstanceSpec{
 				Selector: v1alpha1.HostSelectorSpec{
@@ -172,7 +169,7 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 				persisted := &v1alpha1.BareMetalInstance{}
 				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmi), persisted)).To(Succeed())
 				Expect(persisted.Status.SecureBootRequested).To(BeNil())
-				persisted.Status.SecureBootRequested = ptr.To(decision)
+				persisted.Status.SecureBootRequested = new(decision)
 				Expect(k8sClient.Status().Update(ctx, persisted)).To(Succeed())
 
 				stored := &v1alpha1.BareMetalInstance{}
@@ -188,16 +185,16 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 		It("does not reject the controller's own update for an instance created with secureBoot \"\"", func() {
 			// Create through unstructured so the key is stored present with
 			// an empty value; the typed client would omit it.
-			raw := &unstructured.Unstructured{Object: map[string]interface{}{
+			raw := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": v1alpha1.GroupVersion.String(),
 				"kind":       "BareMetalInstance",
-				"metadata": map[string]interface{}{
+				"metadata": map[string]any{
 					"generateName": "secureboot-explicit-empty-",
 					"namespace":    namespace,
 				},
-				"spec": map[string]interface{}{
+				"spec": map[string]any{
 					"externalHostID": "",
-					"selector":       map[string]interface{}{"hostSelector": map[string]string{"type": hostType}},
+					"selector":       map[string]any{"hostSelector": map[string]string{"type": hostType}},
 					"templateID":     shared.OsacNoopTemplate,
 					"secureBoot":     "",
 				},
@@ -217,7 +214,7 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 			// real API server. The typed update serializes the zero value
 			// without the key, which the immutability rule must treat as
 			// equivalent to the stored empty string.
-			request := ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: raw.GetName()}}
+			request := ctrl.Request{Namespace: namespace, Name: raw.GetName()}
 			result, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal(ctrl.Result{}))
@@ -260,7 +257,6 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 		})
 
 		for _, tt := range secureBootAdmissionCases {
-			tt := tt
 			It(tt.name, func() {
 				bmi.Spec.SecureBoot = tt.policy
 				mockMgmtClient.capabilities = management.ProviderCapabilities{SecureBoot: tt.support}
@@ -525,7 +521,7 @@ var _ = Describe("BareMetalInstance Secure Boot", func() {
 
 				persisted := &v1alpha1.BareMetalInstance{}
 				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmi), persisted)).To(Succeed())
-				persisted.Status.SecureBootRequested = ptr.To(decision)
+				persisted.Status.SecureBootRequested = new(decision)
 				Expect(k8sClient.Status().Update(ctx, persisted)).To(Succeed())
 				bmi = persisted
 

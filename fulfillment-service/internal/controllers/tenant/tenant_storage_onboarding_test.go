@@ -66,10 +66,8 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 	}
 	object := func(status metav1.ConditionStatus) *osacv1alpha1.Tenant {
 		return &osacv1alpha1.Tenant{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "tenant-a", Namespace: "hub-ns", Generation: 8,
-				Labels: map[string]string{labels.TenantID: "api-id"},
-			},
+			Name: "tenant-a", Namespace: "hub-ns", Generation: 8,
+			Labels: map[string]string{labels.TenantID: "api-id"},
 			Status: osacv1alpha1.TenantStatus{
 				Phase: osacv1alpha1.TenantPhaseReady,
 				Conditions: []metav1.Condition{{

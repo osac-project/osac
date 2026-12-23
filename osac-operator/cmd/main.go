@@ -51,6 +51,7 @@ import (
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -93,6 +94,7 @@ const (
 	// gRPC endpoints, comma-separated (e.g.
 	// "vast=vast-csi-controller.osac-csi-backends.svc:50051").
 	envVendorControllers = "OSAC_VENDOR_CONTROLLERS"
+	envVendorCSICAFile   = "OSAC_VENDOR_CSI_CA_FILE"
 	// defaultStorageConfigNamespace mirrors the osac-aap/storage controller
 	// default used when OSAC_STORAGE_CONFIG_NAMESPACE is unset
 	defaultStorageConfigNamespace = "osac-system"
@@ -137,8 +139,9 @@ const (
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
 
-	// Tenant configuration
-	envTenantNamespace = "OSAC_TENANT_NAMESPACE"
+	// Resource namespaces
+	envTenantNamespace          = "OSAC_TENANT_NAMESPACE"
+	envWorkloadClusterNamespace = "OSAC_WORKLOAD_CLUSTER_NAMESPACE"
 
 	// Remote cluster (tenant, compute-instance, storage, and networking controllers)
 	envRemoteClusterKubeconfig = "OSAC_REMOTE_CLUSTER_KUBECONFIG"
@@ -823,11 +826,34 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	return nil
 }
 
+func setupWorkloadClusterControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface) error {
+	if grpcConn == nil {
+		return nil
+	}
+	namespace := os.Getenv(envWorkloadClusterNamespace)
+	if namespace == "" {
+		setupLog.Info("skipping WorkloadCluster controllers because OSAC_WORKLOAD_CLUSTER_NAMESPACE is unset")
+		return nil
+	}
+	client := mgr.GetLocalManager().GetClient()
+	if err := controller.NewWorkloadClusterReconciler(client, grpcConn, namespace).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster controller: %w", err)
+	}
+	feedback := controller.NewWorkloadClusterFeedbackReconciler(client, grpcConn, namespace)
+	if err := feedback.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster feedback controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers registers all enabled controllers with the manager.
 func setupControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 ) error {
+	if err := setupWorkloadClusterControllers(mgr, grpcConn); err != nil {
+		return err
+	}
 	if flags.Cluster || flags.ComputeInstance || flags.BareMetalInstance {
 		if err := controller.RegisterAutoExternalIPAttachmentOwnerIndex(mgr.GetLocalManager().GetFieldIndexer()); err != nil {
 			return fmt.Errorf("register ExternalIPAttachment owner index: %w", err)
@@ -940,7 +966,7 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		}
 		var perr error
 		provisioners, perr = newVendorProvisionerRegistry(
-			localMgr.GetAPIReader(), localMgr.GetClient(), configNamespace, endpoints,
+			localMgr.GetAPIReader(), localMgr.GetClient(), configNamespace, endpoints, os.Getenv(envVendorCSICAFile),
 		)
 		if perr != nil {
 			setupLog.Error(perr, "vendor provisioner registry init failed; some configured providers may be unavailable")
@@ -973,6 +999,7 @@ func newVendorProvisionerRegistry(
 	writer client.Client,
 	configNamespace string,
 	endpoints map[string]string,
+	vendorCSICAFile string,
 ) (controller.VendorProvisionerRegistry, error) {
 	registry := make(controller.VendorProvisionerRegistry)
 
@@ -994,6 +1021,17 @@ func newVendorProvisionerRegistry(
 		registry["lvms"] = controller.NewLvmsVendorProvisioner(writer, reader)
 	}
 
+	if _, ok := endpoints["pure"]; ok {
+		// Pure FlashBlade uses per-tenant Portworx controllers.
+		// The configured endpoint value is only an enablement marker; actual
+		// endpoints are read from each tenant's hub Secret at provision time.
+		provisioner, err := controller.NewPureVendorProvisioner(reader, configNamespace)
+		if err != nil {
+			return registry, err
+		}
+		registry["pure"] = provisioner
+	}
+
 	vastEndpoints := vastVendorControllerEndpoints(endpoints)
 	if len(vastEndpoints) == 0 {
 		return registry, nil
@@ -1003,6 +1041,7 @@ func newVendorProvisionerRegistry(
 		reader,
 		configNamespace,
 		vastEndpoints,
+		vendorCSICAFile,
 	)
 	if err != nil {
 		return registry, err
@@ -1031,7 +1070,7 @@ func parseVendorControllers(s string) (map[string]string, error) {
 	if s == "" {
 		return result, nil
 	}
-	for _, pair := range strings.Split(s, ",") {
+	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue
@@ -1357,6 +1396,12 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 		RenewDeadline:                 ptr.To(25 * time.Second),
 		RetryPeriod:                   ptr.To(5 * time.Second),
 	}
+	var cacheOptions []cache.Options
+	if fulfillmentServerAddress != "" {
+		if namespace := os.Getenv(envWorkloadClusterNamespace); namespace != "" {
+			cacheOptions = append(cacheOptions, workloadClusterCacheOptions(namespace))
+		}
+	}
 	if helpers.GetEnvWithDefault(envEnableFulfillmentTrust, false) && ctrlFlags.Cluster {
 		sourceNamespace := os.Getenv(envClusterOrderNamespace)
 		if sourceNamespace == "" {
@@ -1366,9 +1411,12 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 			)
 			os.Exit(1)
 		}
-		managerOptions.Cache = fulfillmentTrustCacheOptions(
+		cacheOptions = append(cacheOptions, fulfillmentTrustCacheOptions(
 			sourceNamespace, fulfillmentTrustSourceName, os.Getenv(envNetworkingNamespace),
-		)
+		))
+	}
+	if len(cacheOptions) > 0 {
+		managerOptions.Cache = mergeCacheOptions(cacheOptions...)
 	}
 	mgr, err := mcmanager.New(cfg, remoteProvider, managerOptions)
 	if err != nil {

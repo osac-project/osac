@@ -20,9 +20,11 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc"
@@ -57,25 +59,29 @@ func mismatchedSecretKeys(got, want map[string]string) []string {
 
 // fakeCSIClient records the last request and returns canned responses/errors.
 type fakeCSIClient struct {
-	createReq  *csi.CreateVolumeRequest
-	createResp *csi.CreateVolumeResponse
-	createErr  error
+	createReq      *csi.CreateVolumeRequest
+	createResp     *csi.CreateVolumeResponse
+	createErr      error
+	createDeadline time.Time
 
-	deleteReq *csi.DeleteVolumeRequest
-	deleteErr error
+	deleteReq      *csi.DeleteVolumeRequest
+	deleteErr      error
+	deleteDeadline time.Time
 
 	// dialedEndpoint and dials record what the provisioner dialled.
 	dialedEndpoint string
 	dials          int
 }
 
-func (f *fakeCSIClient) CreateVolume(_ context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
+func (f *fakeCSIClient) CreateVolume(ctx context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
 	f.createReq = in
+	f.createDeadline, _ = ctx.Deadline()
 	return f.createResp, f.createErr
 }
 
-func (f *fakeCSIClient) DeleteVolume(_ context.Context, in *csi.DeleteVolumeRequest, _ ...grpc.CallOption) (*csi.DeleteVolumeResponse, error) {
+func (f *fakeCSIClient) DeleteVolume(ctx context.Context, in *csi.DeleteVolumeRequest, _ ...grpc.CallOption) (*csi.DeleteVolumeResponse, error) {
 	f.deleteReq = in
+	f.deleteDeadline, _ = ctx.Deadline()
 	if f.deleteErr != nil {
 		return nil, f.deleteErr
 	}
@@ -107,7 +113,7 @@ func newProvisionerWithEndpoints(t *testing.T, csiCli *fakeCSIClient, secret *co
 		reader:          builder.Build(),
 		configNamespace: "osac-system",
 		endpoints:       endpoints,
-		dial: func(_ context.Context, endpoint string) (vendorCSIClient, func() error, error) {
+		dial: func(_ context.Context, endpoint string, _ v1alpha1.VolumeProtocol) (vendorCSIClient, func() error, error) {
 			dialed.dialedEndpoint = endpoint
 			dialed.dials++
 			return dialed, func() error { return nil }, nil
@@ -141,16 +147,15 @@ func nfsVendorResponse() *csi.CreateVolumeResponse {
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId: "pvc-n",
 		VolumeContext: map[string]string{
-			"root_export":                 "/osac/acme/silver",
-			"mount_options":               "",
-			"view_policy":                 "acme-nfs",
-			"protocol":                    "NFS",
-			"vip_pool_fqdn":               "pool.acme.example",
-			"vip_pool_fqdn_random_prefix": "true",
-			"volume_name":                 "pvc-n",
-			"quota_id":                    "11",
-			"view_id":                     "22",
-			"tenant_id":                   "33",
+			"root_export":   "/osac/acme/silver",
+			"mount_options": "",
+			"view_policy":   "acme-nfs",
+			"protocol":      "NFS",
+			"vip_pool_fqdn": "pool.acme.example",
+			"volume_name":   "pvc-n",
+			"quota_id":      "11",
+			"view_id":       "22",
+			"tenant_id":     "33",
 		},
 	}}
 }
@@ -330,10 +335,9 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 		t.Errorf("VendorVolumeID = %q, want pvc-n", resp.VendorVolumeID)
 	}
 	want := map[string]string{
-		"root_export":                 "/osac/acme/silver",
-		"vip_pool_fqdn":               "pool.acme.example",
-		"vip_pool_fqdn_random_prefix": "true",
-		"mount_options":               "",
+		"root_export":   "/osac/acme/silver",
+		"vip_pool_fqdn": "pool.acme.example",
+		"mount_options": "",
 	}
 	if !maps.Equal(resp.VendorContext, want) {
 		t.Errorf("VendorContext = %v, want %v", resp.VendorContext, want)
@@ -341,6 +345,7 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 
 	vendor := nfsVendorResponse()
 	vendor.Volume.VolumeContext["snapshot_base_path"] = ".snapshot/s1"
+	vendor.Volume.VolumeContext["vip_pool_fqdn_random_prefix"] = "true"
 	vendor.Volume.VolumeContext["vip_pool_name"] = "pool-a"
 	p, _ = newProvisionerWithEndpoints(t, &fakeCSIClient{createResp: vendor}, fullSecret(), perProtocolEndpoints())
 	resp, err = p.CreateVolume(context.Background(), nfsCreateReq())
@@ -349,6 +354,9 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 	}
 	if got := resp.VendorContext["snapshot_base_path"]; got != ".snapshot/s1" {
 		t.Errorf("snapshot_base_path = %q, want it kept", got)
+	}
+	if got := resp.VendorContext["vip_pool_fqdn_random_prefix"]; got != "true" {
+		t.Errorf("vip_pool_fqdn_random_prefix = %q, want it kept", got)
 	}
 	if _, ok := resp.VendorContext["vip_pool_name"]; ok {
 		t.Errorf("vip_pool_name must not reach VendorContext")
@@ -593,19 +601,83 @@ func TestDeleteVolumeVendorError(t *testing.T) {
 	}
 }
 
+// closedLocalEndpoint returns a loopback address nothing listens on.
+func closedLocalEndpoint(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	endpoint := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return endpoint
+}
+
+// An unreachable controller must surface as a plain Go error on every vendor
+// call, never as a gRPC status that reads like an answer from the vendor.
+func TestUnreachableVendorControllerIsAKnownFailure(t *testing.T) {
+	p, _ := newProvisionerWithEndpoints(t, &fakeCSIClient{}, fullSecret(),
+		map[string]string{"vast": closedLocalEndpoint(t)})
+	p.dial = p.dialVendorController
+	_, createErr := p.CreateVolume(t.Context(), blockCreateReq())
+	calls := map[string]error{
+		"CreateVolume": createErr,
+		"DeleteVolume": p.DeleteVolume(t.Context(), VendorDeleteVolumeRequest{
+			VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
+		}),
+		"CheckReachable": p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock),
+	}
+	for name, err := range calls {
+		if !errors.Is(err, ErrVendorControllerUnreachable) {
+			t.Errorf("%s: expected ErrVendorControllerUnreachable, got %v", name, err)
+		}
+		if _, isStatus := grpcstatus.FromError(err); isStatus {
+			t.Errorf("%s: an unreachable controller must not be reported as a gRPC status: %v", name, err)
+		}
+	}
+}
+
+func TestCheckReachableReportsMissingRoute(t *testing.T) {
+	p, _ := newProvisioner(t, &fakeCSIClient{}, fullSecret())
+	err := p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolNFS)
+	if !errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+		t.Fatalf("expected a missing-route error, got %v", err)
+	}
+	if err := p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock); err != nil {
+		t.Fatalf("expected a reachable controller, got %v", err)
+	}
+}
+
 func TestNewVastVendorProvisionerFailFast(t *testing.T) {
 	reader := fake.NewClientBuilder().Build()
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil, ""); err == nil {
 		t.Errorf("expected error for empty endpoints")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for empty config namespace")
 	}
-	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for nil reader")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}); err != nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}, ""); err != nil {
 		t.Errorf("unexpected error for valid config: %v", err)
+	}
+}
+
+func TestVastVendorProvisionerEndpointForPrefersScopedBlockRoute(t *testing.T) {
+	provisioner := &VastVendorProvisioner{endpoints: map[string]string{
+		"vast":       "vast-default.svc:50051",
+		"vast/block": "vast-block.svc:50051",
+	}}
+
+	endpoint, err := provisioner.endpointFor("vast", v1alpha1.VolumeProtocolBlock)
+	if err != nil {
+		t.Fatalf("resolve VAST block endpoint: %v", err)
+	}
+	if endpoint != "vast-block.svc:50051" {
+		t.Fatalf("endpoint = %q, want scoped block endpoint", endpoint)
 	}
 }
 
@@ -643,15 +715,20 @@ func TestVastVendorProvisionerNFSUsesResolvedPreparation(t *testing.T) {
 	if _, exists := csiClient.createReq.Parameters["vip_pool_name"]; exists {
 		t.Fatal("MVP NFS request must use the configured FQDN, not a VIP pool name")
 	}
+	if csiClient.createDeadline.IsZero() || !csiClient.createDeadline.After(time.Now()) ||
+		time.Until(csiClient.createDeadline) > vastNFSCSIRPCTimeout {
+		t.Fatalf("NFS CreateVolume deadline = %v, want a deadline within %s", csiClient.createDeadline, vastNFSCSIRPCTimeout)
+	}
+	if value, exists := response.VendorContext["vip_pool_fqdn_random_prefix"]; exists {
+		t.Fatalf("node volume context random-prefix flag = %q, want omitted", value)
+	}
 	wantSecrets := map[string]string{
 		"username": "prepared-user",
 		"password": fixtureVendorPreparedPassword,
 		"endpoint": "https://vast-manager.example.com",
 		"tenant":   "acme-on-vast",
 	}
-	if !maps.Equal(csiClient.createReq.Secrets, wantSecrets) {
-		t.Fatalf("CSI secrets = %#v, want the resolved tenant credentials", csiClient.createReq.Secrets)
-	}
+	assertCSISecretsMatch(t, csiClient.createReq.Secrets, wantSecrets)
 }
 
 func vastNFSPreparedVendorResponse() *csi.CreateVolumeResponse {
@@ -688,6 +765,10 @@ func TestVastVendorProvisionerNFSDeleteUsesResolvedPreparation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteVolume with resolved preparation: %v", err)
 	}
+	if csiClient.deleteDeadline.IsZero() || !csiClient.deleteDeadline.After(time.Now()) ||
+		time.Until(csiClient.deleteDeadline) > vastNFSCSIRPCTimeout {
+		t.Fatalf("NFS DeleteVolume deadline = %v, want a deadline within %s", csiClient.deleteDeadline, vastNFSCSIRPCTimeout)
+	}
 	if csiClient.deleteReq == nil || csiClient.deleteReq.GetVolumeId() != "vast-volume-1" {
 		t.Fatal("expected DeleteVolume to use the persisted vendor volume ID")
 	}
@@ -697,8 +778,25 @@ func TestVastVendorProvisionerNFSDeleteUsesResolvedPreparation(t *testing.T) {
 		"endpoint": "https://vast-manager.example.com",
 		"tenant":   "acme-on-vast",
 	}
-	if !maps.Equal(csiClient.deleteReq.Secrets, wantSecrets) {
-		t.Fatalf("CSI secrets = %#v, want the freshly resolved tenant credentials", csiClient.deleteReq.Secrets)
+	assertCSISecretsMatch(t, csiClient.deleteReq.Secrets, wantSecrets)
+}
+
+func assertCSISecretsMatch(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	for key, wantValue := range want {
+		gotValue, exists := got[key]
+		if !exists {
+			t.Errorf("CSI secret key %q is missing", key)
+			continue
+		}
+		if gotValue != wantValue {
+			t.Errorf("CSI secret %q does not match the expected value", key)
+		}
+	}
+	for key := range got {
+		if _, exists := want[key]; !exists {
+			t.Errorf("unexpected CSI secret key %q", key)
+		}
 	}
 }
 

@@ -43,7 +43,7 @@ func TestRetryBecomingDueDuringReadinessRefresh(t *testing.T) {
 		worker := newWorkerStatus("standard", "standard", "retry", "", workerPhaseFailed)
 		due := metav1.NewTime(time.Now().Add(time.Second))
 		worker.NextRetryTime = &due
-		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "test"}}
+		co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "test"}
 		co.Spec.NodeRequests = []v1alpha1.NodeRequest{nodeRequest("standard", 1)}
 		co.Status.Workers = []v1alpha1.WorkerStatus{worker}
 		scheme := runtime.NewScheme()
@@ -128,8 +128,8 @@ var _ = It("returns after persisting reservations before issuing Create", func()
 	Expect(fc.names).To(BeEmpty(), "reservation boundary: workers=%+v creates=%v result=%+v", co.Status.Workers, fc.names, res)
 	Expect(res.IsZero()).To(BeFalse(), "reservation boundary: workers=%+v creates=%v result=%+v", co.Status.Workers, fc.names, res)
 	for _, w := range co.Status.Workers {
-		Expect(w.BareMetalInstance.Name).NotTo(Equal(""), "invalid reservation: %+v", w)
-		Expect(w.BareMetalInstance.ID).To(Equal(""), "invalid reservation: %+v", w)
+		Expect(w.Instance.Name).NotTo(Equal(""), "invalid reservation: %+v", w)
+		Expect(w.Instance.ID).To(Equal(""), "invalid reservation: %+v", w)
 	}
 })
 
@@ -145,7 +145,7 @@ var _ = It("issues at most one Create per invocation", func() {
 	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 	Expect(fc.names).To(HaveLen(1), "create boundary: creates=%v result=%+v", fc.names, res)
 	Expect(res.IsZero()).To(BeFalse(), "create boundary: creates=%v result=%+v", fc.names, res)
-	if w := workerByName(co.Status.Workers, fc.names[0]); w == nil || w.BareMetalInstance.ID == "" {
+	if w := workerByName(co.Status.Workers, fc.names[0]); w == nil || w.Instance.ID == "" {
 		Fail(fmt.Sprintf("successful create identity not persisted: %+v", co.Status.Workers))
 	}
 })
@@ -243,8 +243,8 @@ var _ = Describe("Failed-worker capacity cleanup stops after one retry Delete", 
 			// Accepted deletion is not completed deletion, including the default
 			// immediate-delete fixture. Completion requires another fresh Get.
 			wantID := "recorded-id"
-			Expect(co.Status.Workers[0].BareMetalInstance.ID).To(Equal(wantID), "retry changed wrong slots: %+v", co.Status.Workers)
-			Expect(co.Status.Workers[1].BareMetalInstance.ID).To(Equal("second-id"), "retry changed wrong slots: %+v", co.Status.Workers)
+			Expect(co.Status.Workers[0].Instance.ID).To(Equal(wantID), "retry changed wrong slots: %+v", co.Status.Workers)
+			Expect(co.Status.Workers[1].Instance.ID).To(Equal("second-id"), "retry changed wrong slots: %+v", co.Status.Workers)
 		})
 	}
 })
@@ -266,7 +266,7 @@ var _ = Describe("Capacity actions reject concurrent spec or slot changes", func
 					case "deletion":
 						latest.Finalizers = []string{bmWorkerFinalizer}
 					case "reference":
-						latest.Status.Workers[0].BareMetalInstance.Name = "replacement"
+						latest.Status.Workers[0].Instance.Name = "replacement"
 					case "failed":
 						latest.Status.Workers[0].Phase = workerPhaseFailed
 					case "appended":
@@ -313,8 +313,8 @@ var _ = It("preserves an appended slot while persisting Create and stops the nex
 	Expect(co.Status.Workers).To(HaveLen(3), "lost appended slot: %+v", co.Status.Workers)
 	w := workerByName(co.Status.Workers, fc.names[0])
 	Expect(w).NotTo(BeNil(), "lost reserved create identity: %+v", w)
-	Expect(w.BareMetalInstance.Name).To(Equal(fc.names[0]), "lost reserved create identity: %+v", w)
-	Expect(w.BareMetalInstance.ID).To(Equal(""), "lost reserved create identity: %+v", w)
+	Expect(w.Instance.Name).To(Equal(fc.names[0]), "lost reserved create identity: %+v", w)
+	Expect(w.Instance.ID).To(Equal(""), "lost reserved create identity: %+v", w)
 })
 var _ = It("rejects reservations for a replacement ClusterOrder", func() {
 	r, _, co := nodeSetHarness("replacement-order", nodeRequest("standard", 1))
@@ -340,62 +340,10 @@ var _ = It("stops capacity actions after a foreign reference is added concurrent
 	foreign.GetMetadata().SetTenant("foreign")
 	fc.bmis = append(fc.bmis, foreign)
 	mutateCapacityOrder(r, co, func(latest *v1alpha1.ClusterOrder) {
-		latest.Status.Workers = append(latest.Status.Workers, v1alpha1.WorkerStatus{Name: "foreign", Kind: workerKindBMI, NodeSet: "standard", Phase: workerPhaseReady, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "foreign-bmi", ID: "foreign-id"}, CreationTimestamp: metav1.Now()})
+		latest.Status.Workers = append(latest.Status.Workers, v1alpha1.WorkerStatus{Name: "foreign", Kind: v1alpha1.WorkerKindBareMetalInstance, NodeSet: "standard", Phase: workerPhaseReady, Instance: v1alpha1.WorkerInstanceReference{Name: "foreign-bmi", ID: "foreign-id"}, CreationTimestamp: metav1.Now()})
 	})
 	if err := r.reconcileIdleWorkerCapacity(context.Background(), initial); err == nil {
 		Fail("unverified refreshed reference permitted capacity actions")
 	}
 	Expect(fc.names).To(BeEmpty(), "provisioned after foreign reference refresh")
-})
-
-var _ = It("keeps a persisted probe gate when an Attempted Create outcome is unknown", func() {
-	r, _, co := workerReadHarness()
-	ctx := context.Background()
-	co.Spec.SupportsAutomaticCaaSEndpoints = true
-	Expect(r.Update(ctx, co)).To(Succeed())
-	co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
-	co.Status.Workers[0].BareMetalInstance = v1alpha1.BareMetalInstanceReference{}
-	co.Status.Workers[0].RegistryProbePrepared = true
-	co.Status.Workers[0].Phase = workerPhaseProvisioning
-	Expect(r.Status().Update(ctx, co)).To(Succeed())
-
-	worker := co.Status.Workers[0]
-	Expect(r.recordRegistryProbePreparationFailure(ctx, co, &worker, "registry.example.test/ocp/release:4.22.0",
-		errors.New("guest API unavailable"))).To(Succeed())
-
-	latest := &v1alpha1.ClusterOrder{}
-	Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), latest)).To(Succeed())
-	Expect(latest.Status.Workers[0].RegistryProbePrepared).To(BeTrue(),
-		"an accepted BMI may already carry probe ignition")
-	Expect(latest.Status.Workers[0].Phase).To(Equal(workerPhaseProvisioning))
-})
-
-var _ = It("re-prepares the probe callback when the API URL changes before Create", func() {
-	r, _, co := workerReadHarness()
-	r.NetworkingProvisioningEnabled = true
-	ctx := context.Background()
-	co.Spec.SupportsAutomaticCaaSEndpoints = true
-	Expect(r.Update(ctx, co)).To(Succeed())
-	now := metav1.NewTime(time.Now())
-	co.Status.APIURL = "https://api.old.example.test:6443"
-	co.Status.APIDNSRecordsPublishedTime = &now
-	co.Status.Jobs = []v1alpha1.NetworkJobStatus{{
-		Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
-		State: v1alpha1.NetworkJobStateSucceeded,
-	}}
-	co.Status.Conditions = []metav1.Condition{{
-		Type:   string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
-		Status: metav1.ConditionTrue, LastTransitionTime: now,
-	}}
-	Expect(r.Status().Update(ctx, co)).To(Succeed())
-
-	stale := co.DeepCopy()
-	stale.Status.APIURL = "https://api.new.example.test:6443"
-	res, err := r.ensureManagementPublicationBeforeCreate(ctx, stale)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(res.IsZero()).To(BeFalse(), "a stale probe callback authorized Create")
-
-	res, err = r.ensureManagementPublicationBeforeCreate(ctx, co.DeepCopy())
-	Expect(err).NotTo(HaveOccurred())
-	Expect(res.IsZero()).To(BeTrue())
 })

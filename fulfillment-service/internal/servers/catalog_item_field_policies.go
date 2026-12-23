@@ -248,26 +248,6 @@ func canonicalizeCatalogItemCIDRPolicy(policy *privatev1.StringFieldPolicy, fiel
 	return nil
 }
 
-// validateCatalogItemInt32Policy checks the selected locked/default integer with validate, preserving explicit zero presence.
-// It returns a field-qualified error without changing the policy.
-func validateCatalogItemInt32Policy(policy *privatev1.Int32FieldPolicy, field string, validate func(int32) error) error {
-	state, err := decodeInt32Policy(policy)
-	if err != nil {
-		return catalogItemPolicyError(field, err.Error())
-	}
-	if state.hasLocked {
-		if err := validate(state.lockedValue); err != nil {
-			return catalogItemPolicyError(field, err.Error())
-		}
-	}
-	if state.hasDefault {
-		if err := validate(state.defaultValue); err != nil {
-			return catalogItemPolicyError(field, err.Error())
-		}
-	}
-	return nil
-}
-
 // validateCatalogItemBoolPolicy checks that a boolean policy selects a valid behavior without changing its value.
 func validateCatalogItemBoolPolicy(policy *privatev1.BoolFieldPolicy, field string) error {
 	if _, err := decodeBoolPolicy(policy); err != nil {
@@ -295,6 +275,17 @@ func validateCatalogItemNetworkAttachmentsNotEmpty[T any](field string, state po
 	return nil
 }
 
+func configuredCatalogItemDiskImageReference(policy *privatev1.DiskImageReferenceFieldPolicy) (*privatev1.DiskImageReference, error) {
+	state, err := decodeDiskImageReferencePolicy(policy)
+	if err != nil {
+		return nil, catalogItemPolicyError("fields.disk_image", err.Error())
+	}
+	if state.hasLocked {
+		return state.lockedValue, nil
+	}
+	return state.defaultValue, nil
+}
+
 // validateCatalogItemDiskImagePolicy checks a locked image or editable image default when an
 // offering is saved. A name-only reference prefers the item's tenant image, then a shared image;
 // explicit project/shared selectors choose their scope. It returns the resolved image, stores
@@ -305,18 +296,11 @@ func validateCatalogItemDiskImagePolicy(
 	policy *privatev1.DiskImageReferenceFieldPolicy,
 	resourceDao *dao.GenericDAO[*privatev1.DiskImage],
 ) (*privatev1.DiskImage, []string, error) {
-	state, err := decodeDiskImageReferencePolicy(policy)
-	if err != nil {
-		return nil, nil, catalogItemPolicyError("fields.disk_image", err.Error())
+	ref, err := configuredCatalogItemDiskImageReference(policy)
+	if err != nil || ref == nil {
+		return nil, nil, err
 	}
-	if !state.hasLocked && !state.hasDefault {
-		return nil, nil, nil
-	}
-	ref := state.defaultValue
-	if state.hasLocked {
-		ref = state.lockedValue
-	}
-	resolved, err := resolveLockedDiskImageReference(ctx, resourceDao, scope, ref, " in fields.disk_image")
+	resolved, err := resolveShareLockedDiskImageReference(ctx, resourceDao, scope, ref, " in fields.disk_image")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -324,7 +308,7 @@ func validateCatalogItemDiskImagePolicy(
 	if err != nil {
 		return nil, nil, err
 	}
-	if state.hasLocked {
+	if policy.HasLocked() {
 		policy.SetLocked(canonicalDiskImageReference(resolved))
 	} else {
 		policy.GetEditable().SetDefaultValue(canonicalDiskImageReference(resolved))

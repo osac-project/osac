@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -56,11 +55,9 @@ var _ = Describe("EnsureUserDataSecret", func() {
 		scheme = runtime.NewScheme()
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		owner = &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      "workload",
-				UID:       "workload-uid",
-			},
+			Namespace: hubNamespace,
+			Name:      "workload",
+			UID:       "workload-uid",
 		}
 		source = privatev1.UserDataSource_builder{
 			Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build(),
@@ -82,10 +79,8 @@ var _ = Describe("EnsureUserDataSecret", func() {
 
 	It("does not read the source Secret when the hub Secret already exists", func() {
 		existing := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: hubNamespace,
-				Name:      secretName,
-			},
+			Namespace:  hubNamespace,
+			Name:       secretName,
 			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 		client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing).Build()

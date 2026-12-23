@@ -1,6 +1,6 @@
 # Build context: mono-repo root (not fulfillment-service/ alone).
 # Invoke with: podman build -f fulfillment-service/Containerfile .
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26.10-1793622842 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27.4-1796900342 AS builder
 
 ARG DEBUG=false
 
@@ -30,7 +30,19 @@ RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,g
   set -e; \
   cd fulfillment-service; \
   [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; \
-  GODEBUG=http2client=0 go mod download
+  attempt=1; \
+  while [ "$attempt" -le 3 ]; do \
+    if GODEBUG=http2client=0 go mod download; then \
+      break; \
+    fi; \
+    if [ "$attempt" -eq 3 ]; then \
+      echo "go mod download failed after 3 attempts" >&2; \
+      exit 1; \
+    fi; \
+    echo "go mod download attempt ${attempt}/3 failed, retrying in 10s..." >&2; \
+    sleep 10; \
+    attempt=$((attempt + 1)); \
+  done
 
 ARG VERSION=""
 
@@ -86,6 +98,6 @@ FROM runtime-base AS runtime
 # is baked into the binary for `osac version`/CLI reporting; this one is
 # the registry/OCI-level label, invisible to the binary).
 ARG VERSION=dev
-LABEL name="cloud-extensions/fulfillment-service-rhel10"
+LABEL name="cloud-extensions/rhce-fulfillment-service-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"

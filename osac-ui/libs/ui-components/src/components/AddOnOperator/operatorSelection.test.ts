@@ -46,6 +46,13 @@ describe('operator selection', () => {
         required,
       ).map(({ id }) => id),
     ).toEqual(['metrics', 'core']);
+    expect(
+      selectedReferencesWithDependencies(
+        [core, metrics],
+        [...selected, { id: '', name: 'core', tenant: 'shared', project: '' }],
+        required,
+      ).map(({ name }) => name),
+    ).toEqual(['metrics', 'core']);
   });
 
   it('includes transitive dependencies and prevents removal while required', () => {

@@ -338,7 +338,9 @@ static_resources:
 
   - name: grpc-server
     connect_timeout: 1s
-    type: STRICT_DNS
+    # The Service IP stays stable across pod replacements. Keep the last
+    # resolved address through transient DNS failures.
+    type: LOGICAL_DNS
     lb_policy: ROUND_ROBIN
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
@@ -352,7 +354,7 @@ static_resources:
         - endpoint:
             address:
               socket_address:
-                address: fulfillment-grpc-server
+                address: fulfillment-grpc-upstream
                 port_value: 8000
     transport_socket:
       name: envoy.transport_sockets.tls

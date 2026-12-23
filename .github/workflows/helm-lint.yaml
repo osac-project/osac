@@ -220,9 +220,13 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. make lvms-optional-path-render-test
 
-    - name: Test BMF NetBox rendering
+    - name: Test BMF backend rendering
       working-directory: osac-installer
-      run: uv run --project .. make bmf-netbox-render-test
+      run: uv run --project .. make bmf-render-test
+
+    - name: Test fulfillment trust rendering
+      working-directory: osac-installer
+      run: uv run --project .. make fulfillment-trust-render-test
 
     - name: Test chart name independence
       working-directory: osac-installer
@@ -266,6 +270,12 @@ jobs:
           fi
           if [ -f "${d}infra.yaml" ]; then
             infra_args+=(--values "${d}infra.yaml")
+            # Profiles that defer secrets to a secrets overlay leave
+            # bundledVault.keycloakIssuerUrl empty; supply a placeholder so
+            # the chart's required guard does not abort the offline render.
+            if grep -q 'keycloakIssuerUrl: ""' "${d}infra.yaml" 2>/dev/null; then
+              infra_args+=(--set "bundledVault.keycloakIssuerUrl=https://keycloak.example.com/realms/osac")
+            fi
             helm template osac-deps charts/osac-deps/ "${infra_args[@]}"
             helm template osac-infra charts/osac-infra/ "${infra_args[@]}"
           fi
@@ -274,9 +284,15 @@ jobs:
             # The NetBox API token is generated at install time by the
             # osac-infra seed hook; offline templating cannot see the Secret
             # the BMF chart looks up, so supply a placeholder here like the
-            # other runtime-injected values set below.
+            # other runtime-injected values set below. The CaaS profiles
+            # receive both DNS base domains from the runtime overlay; CaaS
+            # rendering requires them, so supply render-only values.
             case "${profile}" in
               bmaas-netbox-ci) instance_args+=(--set "bmf.netbox.tokenValue=ci-render-placeholder") ;;
+              caas-ci|full-ci)
+                instance_args+=(--set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com)
+                instance_args+=(--set aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com)
+                ;;
             esac
             # Metering is always deployed, and its billing identity is a
             # required value no profile defaults: supply a render-only one,

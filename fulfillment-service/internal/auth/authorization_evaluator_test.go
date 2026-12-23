@@ -991,7 +991,7 @@ var _ = Describe("Role authorization evaluator", func() {
 						service, verb, _ := strings.Cut(strings.TrimPrefix(method, "/"), "/")
 						if verb == "Get" || verb == "List" {
 							switch service {
-							case "osac.public.v1.Capabilities", "osac.public.v1.JsonWebKeySet":
+							case "osac.public.v1.Capabilities", "osac.public.v1.JsonWebKeySet", "osac.public.v1.Versions":
 							default:
 								expected = !projectMembershipMethods.Contains(method)
 							}

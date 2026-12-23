@@ -95,7 +95,8 @@ var _ = Describe("Permission catalog", func() {
 				for i := range serviceDescs.Len() {
 					serviceDesc := serviceDescs.Get(i)
 					switch string(serviceDesc.FullName()) {
-					case publicv1.Capabilities_ServiceDesc.ServiceName, publicv1.JsonWebKeySet_ServiceDesc.ServiceName:
+					case publicv1.Capabilities_ServiceDesc.ServiceName, publicv1.JsonWebKeySet_ServiceDesc.ServiceName,
+						publicv1.Versions_ServiceDesc.ServiceName:
 						continue
 					}
 					expectedServices[serviceRuleName(packageDesc, serviceDesc.Name())] = true
@@ -169,6 +170,7 @@ var _ = Describe("Permission catalog", func() {
 			Expect(permissionCatalog.LookupService("osac.public.capabilities")).To(BeNil())
 			Expect(permissionCatalog.LookupService("osac.private.capabilities")).NotTo(BeNil())
 			Expect(permissionCatalog.LookupService("osac.public.jsonwebkeyset")).To(BeNil())
+			Expect(permissionCatalog.LookupService("osac.public.versions")).To(BeNil())
 			reflection := permissionCatalog.LookupService("osac.private.reflection")
 			Expect(reflection).NotTo(BeNil())
 			fullMethod, ok := reflection.Method("serverreflectioninfo")
@@ -315,6 +317,7 @@ var _ = DescribeTable("Anonymous gRPC methods",
 	},
 	Entry("Public Capabilities", publicv1.Capabilities_Get_FullMethodName, true),
 	Entry("Public JWKS", publicv1.JsonWebKeySet_Get_FullMethodName, true),
+	Entry("Public Versions", publicv1.Versions_Get_FullMethodName, true),
 	Entry("Health Check", healthv1.Health_Check_FullMethodName, true),
 	Entry("Health List", healthv1.Health_List_FullMethodName, true),
 	Entry("Health Watch", healthv1.Health_Watch_FullMethodName, true),

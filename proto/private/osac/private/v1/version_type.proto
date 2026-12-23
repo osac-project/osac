@@ -1,0 +1,66 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/private/v1/metadata_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// Describes a supported API or a currently deployed OSAC component.
+message Version {
+  string id = 1;
+  Metadata metadata = 2;
+  VersionSpec spec = 3;
+  VersionStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+message VersionSpec {
+  // Component display version reported by the registration.
+  string version = 1 [(cleanapi.field).private = true];
+
+  // The component that owns this registration.
+  string component = 2 [(cleanapi.field).private = true];
+
+  // Reference to the deployed workload that reported this version.
+  string workload_ref = 3 [(cleanapi.field).private = true];
+
+  // Identifier for the running component instance.
+  string instance_id = 4 [(cleanapi.field).private = true];
+
+  // Source revision reported by the component build.
+  string revision = 5 [(cleanapi.field).private = true];
+
+  // Image digest reported by the component, when available.
+  string image_digest = 6 [(cleanapi.field).private = true];
+}
+
+message VersionStatus {
+  // Public API contract version supported by this service.
+  string api_version = 1;
+
+  // Observed display version reported by a component registration.
+  string version = 2 [(cleanapi.field).private = true];
+
+  string workload_ref = 3 [(cleanapi.field).private = true];
+  string instance_id = 4 [(cleanapi.field).private = true];
+  string revision = 5 [(cleanapi.field).private = true];
+  string image_digest = 6 [(cleanapi.field).private = true];
+  google.protobuf.Timestamp last_heartbeat = 7 [(cleanapi.field).private = true];
+  google.protobuf.Timestamp expires_at = 8 [(cleanapi.field).private = true];
+}

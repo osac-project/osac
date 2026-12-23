@@ -2610,6 +2610,11 @@ var _ = Describe("BareMetalInstance Controller", func() {
 						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)).To(BeFalse())
 						Expect(controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)).To(BeFalse())
 						Expect(unassignCalled).To(BeTrue())
+						// The wait message must not outlive the hold: if a later
+						// step fails, deletion must not keep reporting a power wait.
+						drainedCond := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionPowerSynced)
+						Expect(drainedCond).NotTo(BeNil())
+						Expect(drainedCond.Message).To(Equal(powerDrainedMessage))
 					})
 
 					It("releases for backends without a pending-change signal", func() {

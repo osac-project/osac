@@ -787,6 +787,23 @@ func powerReadingSettled(powerStatus *management.PowerStatus) bool {
 // the hold log line.
 const powerWaitMessage = "Waiting for the outstanding power request to settle before release"
 
+// powerDrainedMessage replaces powerWaitMessage once the hold ends, so a
+// deleting BMI does not keep reporting a power wait that already finished.
+const powerDrainedMessage = "Outstanding power request settled"
+
+// clearPowerWaitCondition retires the gate's waiting condition when the hold
+// ends. Only the condition carrying powerWaitMessage is replaced — like
+// clearDeprovisionWaitCondition's message check, a PowerSynced state written
+// by another path stays unchanged.
+func clearPowerWaitCondition(bmi *v1alpha1.BareMetalInstance) {
+	cond := bmi.GetStatusCondition(v1alpha1.HostConditionPowerSynced)
+	if cond == nil || cond.Message != powerWaitMessage {
+		return
+	}
+	bmi.SetStatusCondition(v1alpha1.HostConditionPowerSynced, metav1.ConditionFalse,
+		v1alpha1.HostConditionReasonProgressing, powerDrainedMessage)
+}
+
 // reconcilePendingPowerRelease holds the deletion finalizers while an
 // outstanding power request can still act on the Machine. The request was
 // recorded (setPendingPower) because a write timed out, and the provider may
@@ -803,6 +820,7 @@ func (r *BareMetalInstanceReconciler) reconcilePendingPowerRelease(ctx context.C
 	if bmi.Spec.ExternalHostID == "" {
 		log.Info("Clearing outstanding power request: no host is assigned", "target", target)
 		delete(bmi.Annotations, PendingPowerAnnotation)
+		clearPowerWaitCondition(bmi)
 		return ctrl.Result{}, true, r.updateMetadataPreservingStatus(ctx, bmi)
 	}
 
@@ -821,6 +839,7 @@ func (r *BareMetalInstanceReconciler) reconcilePendingPowerRelease(ctx context.C
 	log.Info("Outstanding power request drained; continuing release",
 		"nodeID", bmi.Spec.ExternalHostID, "target", target)
 	delete(bmi.Annotations, PendingPowerAnnotation)
+	clearPowerWaitCondition(bmi)
 	return ctrl.Result{}, true, r.updateMetadataPreservingStatus(ctx, bmi)
 }
 

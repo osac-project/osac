@@ -11,7 +11,7 @@ import pytest
 from tests.conformance.model import CreationPath, ObjectState
 from tests.e2e.core.conformance import child_cleaner, track_automatic
 from tests.e2e.core.failures import E2EFailure, Kind
-from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_bmh_available,
     wait_for_bmi_cr,
@@ -1123,13 +1123,9 @@ class TestBmaasNetworking:
             )
 
             # No auto-EIP while create omitted --external-ip-attachment and instance is Halted.
-            leaked = grpc.list_with_filter(
-                service=f"{PUBLIC_API}.ExternalIPAttachments/List",
-                filter_expr=f'this.spec.baremetalInstance.id == "{bmi_id}"',
-            )
-            assert not leaked, (
-                f"Halted BMI {bmi_name} unexpectedly has ExternalIPAttachment(s) "
-                f"{[item.get('id') for item in leaked]} — FR-12 forbids auto-EIP while not Always/ready"
+            assert grpc.automatic_external_ips_absent(bmi_id), (
+                f"Halted BMI {bmi_name} unexpectedly has an automatic ExternalIP or ExternalIPAttachment "
+                f"— FR-12 forbids auto-EIP while not Always/ready"
             )
         finally:
             self._delete_bmis(cli, grpc, k8s_hub_client, bmh_namespace, [halted_bmi])

@@ -83,6 +83,8 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  PriceEstimatesCreateRequest,
+  PriceEstimatesCreateResponse,
   Project,
   ProjectMembership,
   ExternalIPPool as PublicExternalIPPool,
@@ -172,6 +174,7 @@ import {
   InstanceTypeState,
   InstanceTypes,
   NATGateways,
+  PriceEstimates,
   ProjectMemberships,
   Projects,
   type BareMetalInstanceType as PublicBareMetalInstanceType,
@@ -596,6 +599,9 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onPriceEstimateCreate?: (
+    req: PriceEstimatesCreateRequest,
+  ) => PriceEstimatesCreateResponse | Promise<PriceEstimatesCreateResponse>;
   onBillingProviderStatusGet?: () =>
     | MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>
     | Promise<MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>>;
@@ -1004,6 +1010,10 @@ export const createMockConnectTransport = (
 
       router.service(QuotaUsage, {
         get: (req) => overrides.onQuotaUsageGet?.(req) ?? { report: quotaUsageReports[req.tenant] },
+      });
+
+      router.service(PriceEstimates, {
+        create: (req) => overrides.onPriceEstimateCreate?.(req) ?? {},
       });
 
       router.service(BillingProviderStatuses, {

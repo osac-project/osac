@@ -23,10 +23,12 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { formatClusterNodeSetReview } from './clusterNodeSetReview';
 import { ClusterWizardValues } from './fields';
+import { buildClusterPriceEstimateRequest } from './payload';
 import { findVersionByName, versionDisplayName } from './versionUtils';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
+import PriceEstimate from '../../ProvisioningWizard/PriceEstimate';
 
 const formatNodeSetsForReview = (
   nodeSetRows: ClusterWizardValues['spec']['nodeSetRows'],
@@ -39,7 +41,7 @@ const formatNodeSetsForReview = (
     .join(', ');
 };
 
-export const ClusterReviewStep = () => {
+export const ClusterReviewStep = ({ isActive = false }: { isActive?: boolean }) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ClusterWizardValues>();
 
@@ -55,6 +57,7 @@ export const ClusterReviewStep = () => {
   } = useListResource(Projects, { filter: fullProjectPathToQueryFilter(values.metadata.project) });
 
   const isCustomNetwork = !values.spec.networkAttachment.value.useDefaultNetwork;
+  const estimateRequest = buildClusterPriceEstimateRequest(values);
 
   const versionDisplay = versionDisplayName(
     findVersionByName(versions, values.spec.versionName.value),
@@ -71,6 +74,9 @@ export const ClusterReviewStep = () => {
 
   return (
     <Stack hasGutter>
+      <StackItem>
+        <PriceEstimate request={estimateRequest} isActive={isActive} />
+      </StackItem>
       {!!projectsError && (
         <StackItem>
           <Alert variant="warning" isInline title={t('Failed to fetch project')}>

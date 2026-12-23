@@ -1,6 +1,10 @@
 import { type MessageInitShape } from '@bufbuild/protobuf';
 
-import { ClusterNodeSetSchema, ClusterSchema } from '@osac/types';
+import {
+  ClusterNodeSetSchema,
+  ClusterSchema,
+  PriceEstimatesCreateRequestSchema,
+} from '@osac/types';
 
 import type { ClusterWizardValues } from './fields';
 
@@ -80,4 +84,41 @@ export const buildClusterCreatePayload = (
     metadata: { name: values.metadata.name.trim(), project: values.metadata.project },
     spec,
   };
+};
+
+export const buildClusterPriceEstimateRequest = (values: ClusterWizardValues) => {
+  const rows = values.spec.nodeSetRows.value;
+  if (
+    !values.catalogItemReference.id.trim() ||
+    (!values.spec.nodeSetRows.locked &&
+      (!rows.length ||
+        rows.some(
+          (row) =>
+            !row.name.trim() ||
+            !row.hostType.id.trim() ||
+            !row.size ||
+            row.size < 1 ||
+            !Number.isInteger(row.size),
+        )))
+  ) {
+    return undefined;
+  }
+
+  const { spec } = buildClusterCreatePayload(values);
+  if (!spec?.catalogItem) {
+    return undefined;
+  }
+
+  return {
+    configuration: {
+      project: values.metadata.project,
+      service: {
+        case: 'cluster' as const,
+        value: {
+          catalogItem: spec.catalogItem,
+          ...(spec.nodeSets ? { nodeSets: spec.nodeSets } : {}),
+        },
+      },
+    },
+  } satisfies MessageInitShape<typeof PriceEstimatesCreateRequestSchema>;
 };

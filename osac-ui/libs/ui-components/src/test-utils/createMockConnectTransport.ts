@@ -5,6 +5,9 @@ import type {
   ComputeInstance,
   ComputeInstancesListRequest,
   Notification,
+  NotificationSubscription,
+  NotificationSubscriptionDelivery,
+  NotificationSubscriptionsUpdateRequest,
   NotificationsCreateRequest,
   NotificationsDeleteRequest,
   NotificationsListRequest,
@@ -88,8 +91,10 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
-  NotificationKind,
   NotificationSchema,
+  NotificationSubscriptionDeliveries,
+  NotificationSubscriptionSchema,
+  NotificationSubscriptions,
   Notifications,
   Project,
   ProjectMembership,
@@ -145,6 +150,7 @@ import {
   VolumesGetResponse,
   VolumesListRequest,
   VolumesListResponse,
+  NotificationKind,
 } from '@osac/types';
 import {
   BareMetalInstanceCatalogItems,
@@ -341,6 +347,7 @@ export type MockApiFixtures = {
   quotaLimits?: QuotaLimit[];
   quotaLimitRequests?: QuotaLimitRequest[];
   quotaUsageReports?: Record<string, QuotaUsageReport>;
+  notificationSubscriptions?: NotificationSubscription[];
 };
 
 export const wrapWithAuthInterceptor = (transport: Transport): Transport => {
@@ -802,6 +809,9 @@ export type MockTransportOverrides = {
     req: StorageTiersDeleteRequest,
   ) => MessageInitShape<typeof StorageTiersDeleteResponseSchema>;
   onPublicInstanceTypeList?: () => { items: InstanceType[] };
+  onNotificationSubscriptionUpdate?: (
+    req: NotificationSubscriptionsUpdateRequest,
+  ) => { object?: NotificationSubscription } | Promise<{ object?: NotificationSubscription }>;
   onPublicInstanceTypeGet?: (
     req: PublicInstanceTypesGetRequest,
   ) => PublicInstanceTypesGetResponse | Promise<PublicInstanceTypesGetResponse>;
@@ -1014,6 +1024,8 @@ export const createMockConnectTransport = (
   const quotaLimits = [...(fixtures.quotaLimits ?? [])];
   const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
   const quotaUsageReports = fixtures.quotaUsageReports ?? {};
+  const notificationSubscriptions = [...(fixtures.notificationSubscriptions ?? [])];
+  const notificationSubscriptionDeliveries: NotificationSubscriptionDelivery[] = [];
 
   return wrapWithAuthInterceptor(
     createRouterTransport((router) => {
@@ -1247,6 +1259,103 @@ export const createMockConnectTransport = (
           notifications.splice(index, 1);
           return {};
         },
+      });
+
+      router.service(NotificationSubscriptions, {
+        list: (req) => {
+          const total = notificationSubscriptions.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          const items = notificationSubscriptions.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptions.find((subscription) => subscription.id === req.id),
+        }),
+        create: (req) => {
+          const object = create(NotificationSubscriptionSchema, {
+            ...req.object,
+            id: req.object?.id || `subscription-${notificationSubscriptions.length + 1}`,
+          });
+          notificationSubscriptions.push(object);
+          return { object, signingSecret: 'whsec_test' };
+        },
+        update: (req) => {
+          if (overrides.onNotificationSubscriptionUpdate) {
+            return overrides.onNotificationSubscriptionUpdate(req);
+          }
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.object?.id,
+          );
+          if (index === -1) {
+            return { object: req.object };
+          }
+          const current = notificationSubscriptions[index];
+          const updated = create(NotificationSubscriptionSchema, {
+            ...current,
+            ...req.object,
+            spec: { ...current.spec, ...req.object?.spec } as NotificationSubscription['spec'],
+            status: {
+              ...current.status,
+              ...req.object?.status,
+            } as NotificationSubscription['status'],
+          });
+          if (
+            req.updateMask?.paths.includes('spec.paused') &&
+            !updated.spec?.paused &&
+            updated.status?.autoPaused
+          ) {
+            updated.status.autoPaused = false;
+          }
+          notificationSubscriptions[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          const index = notificationSubscriptions.findIndex(
+            (subscription) => subscription.id === req.id,
+          );
+          if (index !== -1) {
+            notificationSubscriptions.splice(index, 1);
+          }
+          return {};
+        },
+      });
+
+      router.service(NotificationSubscriptionDeliveries, {
+        list: (req) => {
+          const subscriptionId = req.filter?.match(
+            /this\.spec\.subscription\.id == "([^"]*)"/,
+          )?.[1];
+          let items = notificationSubscriptionDeliveries.filter(
+            (delivery) => !subscriptionId || delivery.spec?.subscription?.id === subscriptionId,
+          );
+          if (req.order?.startsWith('metadata.creation_timestamp')) {
+            const descending = req.order.endsWith('desc');
+            const timestamp = (delivery: NotificationSubscriptionDelivery) => {
+              const value = delivery.metadata?.creationTimestamp;
+              return (
+                Number(value?.seconds ?? 0) * 1000 + Math.floor((value?.nanos ?? 0) / 1_000_000)
+              );
+            };
+            items = [...items].sort((left, right) =>
+              descending ? timestamp(right) - timestamp(left) : timestamp(left) - timestamp(right),
+            );
+          }
+          const total = items.length;
+          if (req.limit === 0) {
+            return { items: [], size: 0, total };
+          }
+          const offset = req.offset ?? 0;
+          const limit = req.limit ?? total;
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => ({
+          object: notificationSubscriptionDeliveries.find((delivery) => delivery.id === req.id),
+        }),
       });
 
       router.service(AddOnOperators, {

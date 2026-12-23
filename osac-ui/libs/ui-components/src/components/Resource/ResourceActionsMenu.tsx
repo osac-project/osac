@@ -2,20 +2,20 @@ import { useState } from 'react';
 import { Dropdown, DropdownItem, DropdownList, MenuToggle } from '@patternfly/react-core';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
-export interface QuotaAction {
+export interface ResourceAction {
   label: string;
   onClick: () => void;
   isDanger?: boolean;
   isDisabled?: boolean;
 }
 
-interface QuotaActionsMenuProps {
-  actions: readonly QuotaAction[];
+interface ResourceActionsMenuProps {
+  actions: readonly ResourceAction[];
   ariaLabel: string;
 }
 
-/** The kebab menu list pages use, so quota rows act like every other row. */
-const QuotaActionsMenu = ({ actions, ariaLabel }: QuotaActionsMenuProps) => {
+/** The kebab menu list pages use for row actions. */
+const ResourceActionsMenu = ({ actions, ariaLabel }: ResourceActionsMenuProps) => {
   const [open, setOpen] = useState(false);
 
   if (actions.length === 0) {
@@ -59,4 +59,4 @@ const QuotaActionsMenu = ({ actions, ariaLabel }: QuotaActionsMenuProps) => {
   );
 };
 
-export default QuotaActionsMenu;
+export default ResourceActionsMenu;

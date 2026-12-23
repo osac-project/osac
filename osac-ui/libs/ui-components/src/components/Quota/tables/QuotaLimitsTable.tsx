@@ -27,8 +27,8 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import ResourceActionsMenu from '../../Resource/ResourceActionsMenu';
 import QuotaLimitDialog from '../dialogs/QuotaLimitDialog';
-import QuotaActionsMenu from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import QuotaStatusLabel from '../shared/QuotaStatusLabel';
 import QuotaUsageCell from '../shared/QuotaUsageCell';
@@ -271,7 +271,7 @@ const QuotaLimitsTable = ({
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         {editable ? (
-                          <QuotaActionsMenu
+                          <ResourceActionsMenu
                             ariaLabel={t('Actions for {{label}}', { label: info.label })}
                             actions={
                               limit

@@ -22,6 +22,14 @@ from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
+CLI_PASSWORD_CHANGE_GAP = (
+    "OSAC-9495: mandatory first-login password change through CLI/API is not implemented. "
+    "Skipped coverage: completing the change, successful login with the new password, "
+    "old-password rejection, authenticated tenant identity and effective access. "
+    "Backend and initial-login enforcement checks do not establish a full onboarding pass. "
+    "https://redhat.atlassian.net/browse/OSAC-9495"
+)
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:  # noqa: ANN001

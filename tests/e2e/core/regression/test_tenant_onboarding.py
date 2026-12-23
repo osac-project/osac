@@ -23,7 +23,7 @@ from tests.e2e.core.keycloak_admin import (
     wait_for_organization,
 )
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.regression.onboarding_api import OnboardingAPI, api_request
+from tests.e2e.core.regression.onboarding_api import CLI_PASSWORD_CHANGE_GAP, OnboardingAPI, api_request
 from tests.e2e.core.runner import env, poll_until, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
@@ -669,10 +669,6 @@ def test_generated_breakglass_cli_login_lifecycle(
         finally:
             shutil.rmtree(config)
     record_property("initial_password_change_enforced", True)
-    record_property("password_change", "blocked: no supported non-UI first-login change interface")
-    record_property("fresh_login_identity_and_effective_access", "not executed: password change blocked")
-    pytest.xfail(
-        "BLOCKED OSAC-8923: CLI password grant cannot complete UPDATE_PASSWORD; "
-        "no supported non-UI user password-change flow exists in the current API. "
-        "Password change, fresh login and effective access remain unverified; no admin reset or UI fallback."
-    )
+    record_property("password_change", "skipped: OSAC-9495")
+    record_property("fresh_login_identity_and_effective_access", "not executed: OSAC-9495")
+    pytest.skip(CLI_PASSWORD_CHANGE_GAP)

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -19,9 +20,17 @@ from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import wait_for_tenant_deletion
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.keycloak_admin import delete_user_by_username, get_admin_token, keycloak_admin_request
-from tests.e2e.core.regression.onboarding_api import OnboardingAPI, OnboardingCLI, OnboardingGRPC
+from tests.e2e.core.regression.onboarding_api import (
+    CLI_PASSWORD_CHANGE_GAP,
+    OnboardingAPI,
+    OnboardingCLI,
+    OnboardingGRPC,
+)
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
+
+if TYPE_CHECKING:
+    from _pytest.terminal import TerminalReporter
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +38,8 @@ _NOT_FOUND = re.compile(r"Code:\s*NotFound")
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Register suite markers without depending on the shared e2e conftest."""
     config.addinivalue_line("markers", "regression: deployed regression coverage")
-    """Register the iam marker without changing the shared e2e conftest."""
     config.addinivalue_line("markers", "iam: hub identity and access management tests (tenant onboarding, IdP, RBAC)")
     config.addinivalue_line("markers", "generated_breakglass: independent CLI/API generated-credential lifecycle")
 
@@ -286,16 +295,32 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # pytest's standard confcutdir option avoids loading it; do not replace those
     # hooks or introduce an alternate runner just for these self-owned journeys.
     parent = str(Path(__file__).resolve().parents[2] / "conftest.py")
-    if config.pluginmanager.get_plugin(parent) is not None:
-        for item in items:
-            if "generated_breakglass" in item.keywords:
-                item.add_marker(
-                    pytest.mark.skip(
-                        reason=(
-                            "Use --confcutdir=tests/e2e/core/regression -k generated_breakglass to avoid shared setup"
-                        )
-                    )
+    for item in items:
+        if "generated_breakglass" not in item.keywords:
+            continue
+        # Item properties survive setup failures, skips and xdist transport, so
+        # JUnit consumers see the coverage limitation even without a test body.
+        item.user_properties.append(("onboarding_coverage_gap", CLI_PASSWORD_CHANGE_GAP))
+        if config.pluginmanager.get_plugin(parent) is not None:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason="Use --confcutdir=tests/e2e/core/regression -k generated_breakglass to avoid shared setup"
                 )
+            )
+
+
+def pytest_terminal_summary(terminalreporter: TerminalReporter, config: pytest.Config) -> None:
+    if config.option.collectonly:
+        return
+    if any(
+        name == "onboarding_coverage_gap"
+        for reports in terminalreporter.stats.values()
+        for report in reports
+        if getattr(report, "when", None) in ("setup", "call", "teardown")
+        for name, _ in getattr(report, "user_properties", ())
+    ):
+        terminalreporter.section("Onboarding coverage gap", sep="=")
+        terminalreporter.write_line(CLI_PASSWORD_CHANGE_GAP)
 
 
 @pytest.fixture

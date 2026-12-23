@@ -78,7 +78,7 @@ The checks also cover membership, the default IdP-manager grant, and the require
 
 The authentication scenario proves that the token endpoint and a fresh CLI
 password login reject the pending required action. **The full lifecycle then
-reports XFAIL with an explicit BLOCKED reason:** the current OSAC CLI/API and
+reports SKIPPED with the OSAC-9495 reason:** the current OSAC CLI/API and
 configured Keycloak 26.6.4 provide no supported non-UI first-login password-change
 flow. Changing the password, successful fresh login, authenticated tenant identity
 and effective permitted reads remain unverified. No administrator reset, required
@@ -89,7 +89,15 @@ For JUnit evidence, add `-o junit_family=legacy --junitxml=/tmp/onboarding.xml`.
 Only boolean check results and blocked-step names are recorded. Password files
 and CLI configs stay in private temporary directories and are removed. Teardown
 checks natural deletion of the tenant, namespace, organization, user, credential
-Secret and Vault namespace; a cleanup error is an error even after XFAIL.
+Secret and Vault namespace; a cleanup error is an error even after SKIPPED.
+
+Ordinary pytest/regression execution prints an **Onboarding coverage gap**
+section naming OSAC-9495 and the untested steps; no AI-generated explanation or
+extra reporting flag is needed. The same limitation is attached to selected
+generated-breakglass cases as the `onboarding_coverage_gap` JUnit property,
+including when setup fails. The skip reason also contains the issue link.
+Supported-check failures remain failures; they are never converted to skips.
+Remove the documented exclusion after OSAC-9495 is implemented and validated.
 
 Parallel runs use unique tenant names and full per-run ownership markers. Each
 CLI configuration, keyring scope and CLI cache/log directory is private to that

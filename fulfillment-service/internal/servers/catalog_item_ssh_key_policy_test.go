@@ -138,6 +138,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 	})
 
 	It("denies tenant-scoped catalog writers references to protected SSH keys", func() {
+		By("setting up tenant-scoped authorization and a protected SSH key")
 		restrictedTenancy := auth.NewMockTenancyLogic(ctrl)
 		restrictedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).
 			Return(collections.NewSet(testTenant), nil).AnyTimes()
@@ -167,13 +168,16 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
+		By("denying a tenant-scoped writer access to the protected key")
 		err = validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, restrictedTenancy, referenceScope{tenant: testTenant}, policy, nil, secretsDao)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		Expect(policy.GetEditable().GetDefaultValue().GetId()).To(BeEmpty())
 		Expect(policy.GetEditable().GetDefaultValue().GetProject()).To(Equal("system"))
+		By("allowing revalidation when the protected reference is unchanged")
 		Expect(validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, restrictedTenancy,
 			referenceScope{tenant: testTenant}, policy, policy, secretsDao)).To(Succeed(),
 			"revalidating the unchanged protected reference must not require a new platform grant")
+		By("making public protected-key errors match unknown-key errors")
 		seedTenantProject(testTenant, "apps")
 		unknownPolicy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"missing-catalog-key","project":"apps"}}}`,
@@ -198,6 +202,7 @@ var _ = Describe("CatalogItem SSH key policy", func() {
 			"platform-wide authorization must not permit a public protected-key attachment")
 		Expect(status.Convert(publicPlatformAdminErr).Message()).To(Equal(status.Convert(unknownErr).Message()))
 
+		By("requiring private authorization when the protected reference changes")
 		currentPolicy, err := fullSecretReferencePolicyFromJSON(
 			`{"editable":{"defaultValue":{"name":"catalog-protected-key","project":"system"}}}`,
 		)

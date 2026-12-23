@@ -127,6 +127,14 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 // same code path.
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
+	auditRecordsServer, err := servers.NewAuditRecordsServer().
+		SetLogger(deps.Logger).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create audit records server: %w", err)
+	}
+	publicv1.RegisterAuditRecordsServer(registrar, auditRecordsServer)
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")

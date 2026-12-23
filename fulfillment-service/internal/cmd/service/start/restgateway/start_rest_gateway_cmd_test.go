@@ -99,6 +99,7 @@ var bmaasHandlers = []string{
 
 var sharedHandlers = []string{
 	"public/v1.RegisterCapabilitiesHandler",
+	"public/v1.RegisterAuditRecordsHandler",
 	"public/v1.RegisterProjectsHandler",
 	"public/v1.RegisterVirtualNetworksHandler",
 	"public/v1.RegisterSubnetsHandler",

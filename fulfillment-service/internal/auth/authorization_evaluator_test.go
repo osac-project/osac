@@ -887,6 +887,11 @@ var _ = Describe("Role authorization evaluator", func() {
 			}
 
 			clientContext := makeUser([]any{"user"}, []any{})
+			providerAdmin := testRoleIdentity(&AuthContext{
+				Username: "reader-test", AuthMethod: "jwt",
+				Issuer: testRoleIssuer, TokenSubject: "unbound",
+				Organization: []any{"acme-corp"}, Tenant: "acme-corp",
+			}, []any{CloudProviderAdminRole})
 			readerContexts := map[string]*AuthContext{
 				"tenant-reader":         makeUser([]any{"tenant-reader"}, []any{}),
 				"cloud-provider-reader": makeUser([]any{"cloud-provider-reader"}, []any{}),
@@ -992,6 +997,8 @@ var _ = Describe("Role authorization evaluator", func() {
 						if verb == "Get" || verb == "List" {
 							switch service {
 							case "osac.public.v1.Capabilities", "osac.public.v1.JsonWebKeySet":
+							case "osac.public.v1.AuditRecords":
+								expected = true
 							default:
 								expected = !projectMembershipMethods.Contains(method)
 							}
@@ -1005,6 +1012,15 @@ var _ = Describe("Role authorization evaluator", func() {
 				}
 			}
 
+			for role, identity := range map[string]*AuthContext{
+				"cloud-provider-admin":  providerAdmin,
+				"cloud-provider-reader": readerContexts["cloud-provider-reader"],
+				"tenant-admin":          makeUser([]any{"tenant-admin"}, []any{}),
+			} {
+				decision, err := evaluateAs(evaluator, ctx, identity, "/osac.public.v1.AuditRecords/List")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), "role %q", role)
+			}
 			for role, authContext := range readerContexts {
 				for _, method := range []string{
 					"/osac.public.v1.Clusters/GetByName",
@@ -1036,6 +1052,16 @@ var _ = Describe("Role authorization evaluator", func() {
 					Expect(decision.SubjectTenants).To(ContainElement("acme-corp"),
 						"role %q on %q", role, method)
 				}
+			}
+
+			for _, identity := range []*AuthContext{
+				readerContexts["tenant-reader"],
+				makeUser([]any{"tenant-idp-manager"}, []any{}),
+				clientContext,
+			} {
+				decision, err := evaluateAs(evaluator, ctx, identity, "/osac.public.v1.AuditRecords/List")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse())
 			}
 
 			for _, authContext := range []*AuthContext{

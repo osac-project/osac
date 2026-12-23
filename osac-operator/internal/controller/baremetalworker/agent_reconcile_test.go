@@ -44,7 +44,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-func agentObservation(r *Reconciler, workers []v1alpha1.WorkerStatus, macs map[string][]string) *workerObservation {
+func agentObservation(r *Reconciler, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, macs map[string][]string) *workerObservation {
 	bmis := make([]*privatev1.BareMetalInstance, 0, len(workers))
 	for _, w := range workers {
 		var nics []*privatev1.BareMetalNICStatus
@@ -56,7 +56,7 @@ func agentObservation(r *Reconciler, workers []v1alpha1.WorkerStatus, macs map[s
 			Status: privatev1.BareMetalInstanceStatus_builder{Hardware: privatev1.BareMetalHardware_builder{Nics: nics}.Build()}.Build(),
 		}.Build())
 	}
-	return indexWorkerBMIs(r, bmis)
+	return indexWorkerBMIs(r, co, bmis)
 }
 
 // reconcileAgentStage exercises the production observation projection and Agent
@@ -66,7 +66,7 @@ func agentObservation(r *Reconciler, workers []v1alpha1.WorkerStatus, macs map[s
 func reconcileAgentStage(
 	r *Reconciler, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList, macs map[string][]string,
 ) ([]v1alpha1.WorkerStatus, ctrl.Result, error) {
-	o := agentObservation(r, workers, macs)
+	o := agentObservation(r, co, workers, macs)
 	o.agents = agents
 	current := workers
 	var result ctrl.Result
@@ -141,7 +141,8 @@ var _ = Describe("Agent convergence", func() {
 		{"unbinding protected", workerPhaseUnbinding, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseUnbinding},
 		{"deleting protected", workerPhaseDeleting, v1alpha1.WorkerKindBareMetalInstance, "id", true, true, workerPhaseDeleting},
 		{"reservation protected", workerPhaseProvisioning, v1alpha1.WorkerKindBareMetalInstance, "", true, true, workerPhaseProvisioning},
-		{"non BMI protected", workerPhaseBinding, "Other", "id", true, true, workerPhaseBinding},
+		{"VM binding to ready", workerPhaseBinding, v1alpha1.WorkerKindComputeInstance, "id", true, true, workerPhaseReady},
+		{"VM waiting to binding", workerPhaseWaitingForAgent, v1alpha1.WorkerKindComputeInstance, "id", true, false, workerPhaseBinding},
 	}
 	for _, tt := range tests {
 		It(tt.name, func() {
@@ -246,32 +247,24 @@ func (c *failingAgentPatchClient) Patch(ctx context.Context, obj client.Object, 
 	return errors.New("test patch failure")
 }
 
-var _ = It("protects non-BMI workers and reservations from Agent matching and timeouts", func() {
+var _ = DescribeTable("protects ID-less reservations from Agent matching and timeouts", func(kind v1alpha1.WorkerKind) {
 	ctx := context.Background()
 	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
 	co := &v1alpha1.ClusterOrder{Name: "order", Namespace: "osac", CreationTimestamp: metav1.NewTime(time.Unix(100, 0))}
-	for _, kind := range []v1alpha1.WorkerKind{v1alpha1.WorkerKindComputeInstance, v1alpha1.WorkerKindBareMetalInstance} {
-		By(string(kind))
-		func() {
-			id := "id"
-			if kind == v1alpha1.WorkerKindBareMetalInstance {
-				id = ""
-			}
-			w := newWorkerStatus("standard", "standard", "worker", id, workerPhaseWaitingForAgent)
-			w.Kind = kind
-			co.Status.Workers = []v1alpha1.WorkerStatus{w}
-			got := r.checkAgentRegistrationTimeout(ctx, co, []v1alpha1.WorkerStatus{w}, nil, time.Now())
-			Expect(got[0]).To(Equal(w), "timeout changed a protected worker")
-			a := agentPhaseFixture("", false)
-			_ = unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")
-			associations := matchUnboundAgents(co, []unstructured.Unstructured{*a}, []v1alpha1.WorkerStatus{w},
-				map[string][]string{w.Name: {"aa"}})
-			if association, ok := associations[w.Name]; ok {
-				Fail(fmt.Sprintf("associated a protected worker: %+v", association))
-			}
-		}()
-	}
-})
+	w := newWorkerStatus("standard", "standard", "worker", "", workerPhaseWaitingForAgent)
+	w.Kind = kind
+	co.Status.Workers = []v1alpha1.WorkerStatus{w}
+	got := r.checkAgentRegistrationTimeout(ctx, co, co.Status.Workers, nil, time.Now())
+	Expect(got[0]).To(Equal(w), "timeout changed a reservation")
+	a := agentPhaseFixture("", false)
+	Expect(unstructured.SetNestedSlice(a.Object, []any{map[string]any{"macAddress": "aa"}}, "status", "inventory", "interfaces")).To(Succeed())
+	associations := matchUnboundAgents(co, []unstructured.Unstructured{*a}, co.Status.Workers,
+		map[string][]string{w.Name: {"aa"}})
+	Expect(associations).NotTo(HaveKey(w.Name))
+},
+	Entry("bare metal", v1alpha1.WorkerKindBareMetalInstance),
+	Entry("virtual machine", v1alpha1.WorkerKindComputeInstance),
+)
 
 var _ = Describe("Agent binding failure handling", func() {
 	for _, conflict := range []bool{false, true} {
@@ -309,7 +302,7 @@ var _ = It("persists a timeout transition when a later bind fails", func() {
 	started := metav1.NewTime(time.Now().Add(-DefaultAgentRegistrationTimeout - time.Minute))
 	expired.AttemptStartedAt = &started
 	binding := newWorkerStatus("standard", "standard", "worker-b", "worker-b-id", workerPhaseWaitingForAgent)
-	observation := agentObservation(r, []v1alpha1.WorkerStatus{binding}, map[string][]string{binding.Name: {"aa:bb:cc:dd:ee:ff"}})
+	observation := agentObservation(r, co, []v1alpha1.WorkerStatus{binding}, map[string][]string{binding.Name: {"aa:bb:cc:dd:ee:ff"}})
 	observation.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}
 
 	got, res, err := r.reconcileObservedAgents(context.Background(), co,
@@ -429,7 +422,7 @@ var _ = It("binds a later CaaS worker after an earlier Agent patch fails", func(
 	firstWorkerBefore := workers[0].DeepCopy()
 	firstAgentBefore := getAgent(firstAgentKey)
 
-	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, macs, indexWorkerBMIs(r, bmis))
+	bound, err := r.matchAndBindAgents(ctx, co, observed, workers, macs, indexWorkerBMIs(r, co, bmis))
 
 	Expect(err).To(MatchError(bindErr))
 	Expect(workers[0]).To(Equal(*firstWorkerBefore))
@@ -879,7 +872,7 @@ var _ = It("keeps the reserved host when an observed Agent cannot bind before th
 	}, "status", "inventory", "interfaces")
 	recorder := events.NewFakeRecorder(10)
 	r := &Reconciler{recorder: recorder}
-	observation := agentObservation(r, []v1alpha1.WorkerStatus{w}, map[string][]string{w.Name: {"aa:bb:cc:dd:ee:ff"}})
+	observation := agentObservation(r, co, []v1alpha1.WorkerStatus{w}, map[string][]string{w.Name: {"aa:bb:cc:dd:ee:ff"}})
 	observation.agents = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*agent}}
 
 	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation, fixed)
@@ -908,7 +901,7 @@ var _ = It("stalls a worker whose prerequisites never became observable", func()
 	}
 	recorder := events.NewFakeRecorder(10)
 	r := &Reconciler{recorder: recorder}
-	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
+	observation := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
 	observation.agents = &unstructured.UnstructuredList{}
 
 	recent := metav1.NewTime(fixed.Add(-DefaultAgentRegistrationTimeout + time.Minute))
@@ -957,7 +950,7 @@ var _ = It("replaces the host when no Agent was observed before the bound", func
 		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 	}
 	r := &Reconciler{recorder: events.NewFakeRecorder(10)}
-	observation := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
+	observation := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{privatev1.BareMetalInstance_builder{Id: "worker-id"}.Build()})
 	observation.agents = &unstructured.UnstructuredList{}
 	got := r.checkAgentRegistrationTimeout(context.Background(), co, []v1alpha1.WorkerStatus{w}, observation, fixed)
 	Expect(got[0].Phase).To(Equal(workerPhaseFailed))

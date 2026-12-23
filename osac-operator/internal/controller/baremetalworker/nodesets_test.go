@@ -122,18 +122,18 @@ func authoritativeTestCluster(ctx context.Context, r *Reconciler, co *v1alpha1.C
 
 // capacityObservation lists the provider's current BMIs into the invocation-local
 // observation that production lifecycle/creation stages receive explicitly.
-func capacityObservation(r *Reconciler) *workerObservation {
+func capacityObservation(r *Reconciler, co *v1alpha1.ClusterOrder) *workerObservation {
 	GinkgoHelper()
 	bmis, err := r.fulfillment.ListBareMetalInstances(context.Background(), "")
 	Expect(err).NotTo(HaveOccurred())
-	return indexWorkerBMIs(r, bmis)
+	return indexWorkerBMIs(r, co, bmis)
 }
 
 // runWorkerCapacityStage runs retirement, creation and terminal cleanup with
 // unit-test inputs. Controller tests cover prerequisite reads and Agent binding.
 func runWorkerCapacityStage(r *Reconciler, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	GinkgoHelper()
-	observed := capacityObservation(r)
+	observed := capacityObservation(r, co)
 	res, err := r.reconcileWorkerLifecycle(context.Background(), co)
 	if err != nil || !res.IsZero() {
 		return res, err

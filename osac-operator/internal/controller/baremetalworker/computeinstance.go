@@ -31,35 +31,38 @@ func (c computeInstance) MACAddresses() []string {
 	return macs
 }
 
-// computeWorkerClient adapts the private Fulfillment ComputeInstance API to
-// workerInstanceClient.
-type computeWorkerClient struct {
+// computeWorkerAdapter implements workerInstanceAdapter for ComputeInstances.
+type computeWorkerAdapter struct {
 	fulfillment       FulfillmentClient
 	networkingEnabled bool
 }
 
-func (c computeWorkerClient) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
-	req, err := c.buildCreateRequest(params)
+func (a computeWorkerAdapter) NewObserver(context.Context, *v1alpha1.ClusterOrder) (workerInstanceObserver, error) {
+	return &computeWorkerObserver{networkingEnabled: a.networkingEnabled}, nil
+}
+
+func (a computeWorkerAdapter) Create(ctx context.Context, params workerCreateParams) (workerInstance, error) {
+	req, err := a.buildCreateRequest(params)
 	if err != nil {
 		return nil, err
 	}
-	instance, err := c.fulfillment.CreateComputeInstance(ctx, req)
+	instance, err := a.fulfillment.CreateComputeInstance(ctx, req)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return computeInstance{instance}, nil
 }
 
-func (c computeWorkerClient) Get(ctx context.Context, id string) (workerInstance, error) {
-	instance, err := c.fulfillment.GetComputeInstance(ctx, id)
+func (a computeWorkerAdapter) Get(ctx context.Context, id string) (workerInstance, error) {
+	instance, err := a.fulfillment.GetComputeInstance(ctx, id)
 	if err != nil || instance == nil {
 		return nil, err
 	}
 	return computeInstance{instance}, nil
 }
 
-func (c computeWorkerClient) List(ctx context.Context, filter string) ([]workerInstance, error) {
-	instances, err := c.fulfillment.ListComputeInstances(ctx, filter)
+func (a computeWorkerAdapter) List(ctx context.Context, filter string) ([]workerInstance, error) {
+	instances, err := a.fulfillment.ListComputeInstances(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +73,8 @@ func (c computeWorkerClient) List(ctx context.Context, filter string) ([]workerI
 	return result, nil
 }
 
-func (c computeWorkerClient) Delete(ctx context.Context, id string) error {
-	return c.fulfillment.DeleteComputeInstance(ctx, id)
+func (a computeWorkerAdapter) Delete(ctx context.Context, id string) error {
+	return a.fulfillment.DeleteComputeInstance(ctx, id)
 }
 
 // validateComputeWorkerCreate checks the VM type, disk-image reference and
@@ -97,13 +100,13 @@ func validateComputeWorkerCreate(params workerCreateParams) error {
 // template with the ClusterVersion disk image and discovery Ignition. It uses
 // the owning Cluster's tenant and project and records the Cluster and node set
 // in status.
-func (c computeWorkerClient) buildCreateRequest(params workerCreateParams) (*privatev1.ComputeInstance, error) {
+func (a computeWorkerAdapter) buildCreateRequest(params workerCreateParams) (*privatev1.ComputeInstance, error) {
 	if err := validateComputeWorkerCreate(params); err != nil {
 		return nil, err
 	}
 	co, cluster, nr := params.Order, params.Cluster, params.NodeRequest
 	var attachments []*privatev1.ComputeNetworkAttachment
-	if na := co.Spec.NetworkAttachment; c.networkingEnabled && na != nil && na.SubnetRef != "" {
+	if na := co.Spec.NetworkAttachment; a.networkingEnabled && na != nil && na.SubnetRef != "" {
 		groups := make([]*privatev1.SecurityGroupLocalReference, 0, len(na.SecurityGroupRefs))
 		// Use the IDs resolved on the owning Cluster when a request contains names.
 		for _, group := range na.SecurityGroupRefs {

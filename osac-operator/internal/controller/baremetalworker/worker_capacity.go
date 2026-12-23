@@ -312,10 +312,10 @@ func (r *Reconciler) createSelectedWorker(
 		Order: co, Cluster: cluster, NodeRequest: *nr, Name: prev.Instance.Name, Image: inputs.image, Ignition: ignitionRaw,
 	}
 	if prev.Phase == workerPhaseFailed {
-		err = r.retryFailedWorker(ctx, instances.client, params, prev, filter)
+		err = r.retryFailedWorker(ctx, instances.adapter, params, prev, filter)
 	} else {
 		var instance workerInstance
-		instance, err = r.ensureInstance(ctx, instances.client, params, filter)
+		instance, err = r.ensureInstance(ctx, instances.adapter, params, filter)
 		if err == nil {
 			workerCreated(prev, prev.Instance.Name, instance.GetId())
 			r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerCreated, "CreateWorker",

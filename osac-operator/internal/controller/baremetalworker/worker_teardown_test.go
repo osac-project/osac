@@ -58,7 +58,7 @@ var _ = Describe("teardown uses one fresh owned read without inventing absence",
 			case "wrong-id":
 				provider.returned.SetId("different-id")
 			}
-			observed := indexWorkerBMIs(r, nil)
+			observed := indexWorkerBMIs(r, co, nil)
 			observed.agents = &unstructured.UnstructuredList{}
 			kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
 			wantDeletes := 0
@@ -99,7 +99,7 @@ var _ = It("retains the finalizer when another writer appends a worker", func() 
 		Expect(kube.Status().Update(context.Background(), latest)).To(Succeed())
 	}}
 	r.Client = c
-	o := indexWorkerBMIs(r, nil)
+	o := indexWorkerBMIs(r, co, nil)
 	o.agents = &unstructured.UnstructuredList{}
 	res, err := r.handleClusterDeletion(context.Background(), co)
 	Expect(apierrors.IsConflict(err)).To(BeTrue(), "result=%+v err=%v, want one-shot conflict", res, err)
@@ -150,7 +150,7 @@ var _ = Describe("Worker retention when cleanup evidence is unknown", func() {
 			case "idless":
 				w.Instance.ID = ""
 			}
-			o := indexWorkerBMIs(r, nil)
+			o := indexWorkerBMIs(r, co, nil)
 			o.agents = &unstructured.UnstructuredList{}
 			kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
 			Expect(kept).To(HaveLen(1), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)

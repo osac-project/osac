@@ -39,6 +39,27 @@
          | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'nfs')
          | map(attribute='name') | list }}
   pre_tasks:
+    - name: Validate tenant payload is present
+      tags: [always]
+      ansible.builtin.fail:
+        msg: "tenant must be provided via osac_job_vars.resource with metadata.name, metadata.namespace, and metadata.uid set"
+      when: >-
+        osac_job_vars is not defined or
+        osac_job_vars.resource.metadata.name is not defined or
+        osac_job_vars.resource.metadata.name | length == 0 or
+        osac_job_vars.resource.metadata.namespace is not defined or
+        osac_job_vars.resource.metadata.namespace | length == 0 or
+        osac_job_vars.resource.metadata.uid is not defined or
+        osac_job_vars.resource.metadata.uid | length == 0
+
+    - name: Validate the resource kind is one this playbook can route
+      ansible.builtin.assert:
+        that:
+          - osac_job_vars.resource.kind | default('') in ['Tenant', 'ClusterOrder']
+        fail_msg: >-
+          osac_job_vars.resource.kind must be 'Tenant' (hub storage) or 'ClusterOrder'
+          (guest-cluster storage). Got: {{ osac_job_vars.resource.kind | default('') | to_json }}
+
     - name: Verify the resource is still active before provisioning
       ansible.builtin.include_role:
         name: osac.service.provisioning_guard
@@ -60,27 +81,6 @@
       tags: [always]
       ansible.builtin.debug:
         var: osac_job_vars.resource.metadata
-
-    - name: Validate tenant payload is present
-      tags: [always]
-      ansible.builtin.fail:
-        msg: "tenant must be provided via osac_job_vars.resource with metadata.name, metadata.namespace, and metadata.uid set"
-      when: >-
-        osac_job_vars is not defined or
-        osac_job_vars.resource.metadata.name is not defined or
-        osac_job_vars.resource.metadata.name | length == 0 or
-        osac_job_vars.resource.metadata.namespace is not defined or
-        osac_job_vars.resource.metadata.namespace | length == 0 or
-        osac_job_vars.resource.metadata.uid is not defined or
-        osac_job_vars.resource.metadata.uid | length == 0
-
-    - name: Validate the resource kind is one this playbook can route
-      ansible.builtin.assert:
-        that:
-          - osac_job_vars.resource.kind | default('') in ['Tenant', 'ClusterOrder']
-        fail_msg: >-
-          osac_job_vars.resource.kind must be 'Tenant' (hub storage) or 'ClusterOrder'
-          (guest-cluster storage). Got: {{ osac_job_vars.resource.kind | default('') | to_json }}
 
     - name: Validate storage_tier_definitions is a non-empty array in the EDA event
       tags: [always]

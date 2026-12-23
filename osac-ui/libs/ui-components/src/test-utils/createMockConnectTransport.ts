@@ -1145,7 +1145,11 @@ export const createMockConnectTransport = (
             );
           };
           const rawOrder = req.order?.trim();
-          items = applyOrder(rawOrder === '' || rawOrder === undefined ? 'metadata.creation_timestamp desc' : rawOrder);
+          items = applyOrder(
+            rawOrder === '' || rawOrder === undefined
+              ? 'metadata.creation_timestamp desc'
+              : rawOrder,
+          );
           const total = items.length;
           if (req.limit === 0) {
             return { items: [], size: 0, total };
@@ -1164,10 +1168,7 @@ export const createMockConnectTransport = (
         get: (req) => {
           const notification = notifications.find((item) => item.id === req.id);
           if (!notification) {
-            throw new ConnectError(
-              `object with identifier '${req.id}' not found`,
-              Code.NotFound,
-            );
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
           }
           return { object: notification };
         },
@@ -1182,10 +1183,7 @@ export const createMockConnectTransport = (
             );
           }
           if (!req.object?.spec?.title?.trim()) {
-            throw new ConnectError(
-              "field 'spec.title' is required",
-              Code.InvalidArgument,
-            );
+            throw new ConnectError("field 'spec.title' is required", Code.InvalidArgument);
           }
           if (!req.object?.spec?.scope) {
             throw new ConnectError(
@@ -1215,20 +1213,13 @@ export const createMockConnectTransport = (
           }
           const existing = notifications[index];
           if (existing.spec?.kind === NotificationKind.ANNOUNCEMENT) {
-            throw new ConnectError(
-              'announcements do not support update',
-              Code.InvalidArgument,
-            );
+            throw new ConnectError('announcements do not support update', Code.InvalidArgument);
           }
           if (
             req.updateMask?.paths?.includes('spec.state') &&
-            (req.object?.spec?.state === undefined ||
-              req.object?.spec?.state === 0)
+            (req.object?.spec?.state === undefined || req.object?.spec?.state === 0)
           ) {
-            throw new ConnectError(
-              "field 'spec.state' is required",
-              Code.InvalidArgument,
-            );
+            throw new ConnectError("field 'spec.state' is required", Code.InvalidArgument);
           }
           const updated = create(NotificationSchema, notifications[index]);
           for (const path of req.updateMask?.paths ?? []) {
@@ -1248,10 +1239,7 @@ export const createMockConnectTransport = (
           }
           const index = notifications.findIndex((notification) => notification.id === req.id);
           if (index === -1) {
-            throw new ConnectError(
-              `object with identifier '${req.id}' not found`,
-              Code.NotFound,
-            );
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
           }
           notifications.splice(index, 1);
           return {};

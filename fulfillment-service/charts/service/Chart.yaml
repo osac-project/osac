@@ -15,5 +15,5 @@ apiVersion: v2
 name: fulfillment-service
 description: Fulfillment service
 type: application
-version: 0.0.0
-appVersion: 0.0.0
+version: 0.5.1-nightly.20261223.6d6ce70.218.1
+appVersion: 0.5.1-nightly.20261223.6d6ce70.218.1

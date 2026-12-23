@@ -67,7 +67,7 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   await testStep('catalog-launch', 'Open the tenant Catalog', () => openCatalogPage(page));
   await testStep(
     'catalog-launch',
-    `Select the published VM catalog item "${catalogTestData.name}"`,
+    `Select the published virtual machine catalog item "${catalogTestData.name}"`,
     () => openCatalogItemDetails(page, catalogTestData.name),
   );
   const catalogItemId = await testStep('catalog-launch', 'Click Launch instance', () =>

@@ -80,7 +80,9 @@ const VMCatalogItemWizard = ({ item }: VMCatalogItemWizardProps) => {
       onSubmit={onSubmit}
       parentTo="/catalog"
       parentLabel={t('Catalog')}
-      title={item ? t('Edit VM catalog item') : t('Create VM Catalog Item')}
+      title={
+        item ? t('Edit virtual machine catalog item') : t('Create virtual machine catalog item')
+      }
       navAriaLabel={t('Create compute catalog item steps')}
       onStepChange={setCurrentStep}
       footer={

@@ -17,8 +17,8 @@ type CatalogLocator =
 export const CatalogMainPage = {
   pageTitle: ['heading', { name: 'Catalog', exact: true }],
   createCatalogItem: ['button', { name: 'Create catalog item', exact: true }],
-  createVmCatalogItem: ['menuitem', { name: 'Create VM catalog item', exact: true }],
-  vmTypeFilterTab: ['tab', { name: /^Virtual Machines(?:\s+\d+)?$/, exact: true }],
+  createVmCatalogItem: ['menuitem', { name: 'Virtual machine', exact: true }],
+  vmTypeFilterTab: ['tab', { name: /^Virtual machines(?:\s+\d+)?$/, exact: true }],
   catalogItemCards: ['.pf-v6-c-card'],
   catalogItemLabels: ['.pf-v6-c-card__header .pf-v6-c-label'],
   catalogItemResourceGroups: ['.pf-v6-c-description-list__group'],
@@ -28,7 +28,7 @@ export const CatalogMainPage = {
 } as const satisfies Record<string, CatalogLocator>;
 
 export const CatalogCreatePage = {
-  pageTitle: ['heading', { name: 'Create VM Catalog Item', exact: true }],
+  pageTitle: ['heading', { name: 'Create virtual machine catalog item', exact: true }],
   globalScope: ['#catalog-item-scope-global'],
   name: ['textbox', { name: 'Name', exact: true }],
   description: ['textbox', { name: 'Description', exact: true }],

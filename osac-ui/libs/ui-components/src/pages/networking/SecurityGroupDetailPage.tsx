@@ -26,10 +26,8 @@ import { SecurityGroupState, SecurityGroups, VirtualNetworks } from '@osac/types
 
 import { useGetResource, useListResource } from '../../api/use-resource';
 import { resourceDisplayName } from '../../components/networking/networking';
-import { networkingResourceOrigin } from '../../components/networking/networking-resource-origin';
 import SecurityGroupDeleteConfirmModal from '../../components/networking/SecurityGroupDeleteConfirmModal';
 import SecurityGroupEditRulesModal from '../../components/networking/SecurityGroupEditRulesModal';
-import SecurityGroupOriginInfoAlert from '../../components/networking/SecurityGroupOriginInfoAlert';
 import { SecurityGroupRulesTable } from '../../components/networking/SecurityGroupRulesTable';
 import {
   securityGroupDeleteDisabledReason,
@@ -62,7 +60,6 @@ export const SecurityGroupDetailPage = () => {
   const virtualNetworks = virtualNetworksResponse?.items ?? [];
 
   const sgName = sg?.metadata?.name ?? id;
-  const origin = networkingResourceOrigin(sg);
   const isFailed = sg?.status?.state === SecurityGroupState.FAILED;
 
   const vnId = sg?.spec?.virtualNetwork?.id ?? '';
@@ -128,10 +125,6 @@ export const SecurityGroupDetailPage = () => {
         <Stack hasGutter>
           <StackItem>
             <Divider />
-          </StackItem>
-
-          <StackItem>
-            <SecurityGroupOriginInfoAlert origin={origin} labels={sg?.metadata?.labels} />
           </StackItem>
 
           {isFailed && sg?.status?.message && (

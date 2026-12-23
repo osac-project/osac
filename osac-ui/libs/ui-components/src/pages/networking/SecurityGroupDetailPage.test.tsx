@@ -175,67 +175,7 @@ describe('SecurityGroupDetailPage', () => {
     expect(outboundCard).toHaveClass('pf-m-full-height');
   });
 
-  it('explains a system-managed group without an origin label', () => {
-    mockSecurityGroupResult(withLabels({ 'osac.openshift.io/default': 'true' }));
-
-    renderPage();
-
-    const heading = screen.getByRole('heading', { level: 1, name: 'sg-web' });
-    expect(heading).toBeInTheDocument();
-    expect(
-      screen.queryByText('The default security group cannot be deleted.'),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'This security group is managed by the system as a tenant default. You can edit its rules, but it cannot be deleted.',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it('explains an auto-created group without an origin label', () => {
-    mockSecurityGroupResult(withLabels({ 'osac.openshift.io/auto-created-for': 'vm-1' }));
-
-    renderPage();
-
-    expect(screen.getByRole('heading', { level: 1, name: 'sg-web' })).toBeInTheDocument();
-    expect(screen.queryByText('Auto')).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'This security group was created automatically for the workload that uses it. Its rules cannot be edited, and it is deleted together with that workload.',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it('links an auto-created group to its owning cluster by name', () => {
-    vi.mocked(resourceApi.useGetResource).mockImplementation(((
-      _service: unknown,
-      request: { id?: string },
-    ) =>
-      request?.id === 'cluster-1'
-        ? {
-            data: { object: { id: 'cluster-1', metadata: { name: 'my-cluster' } } },
-            isLoading: false,
-            error: null,
-          }
-        : {
-            data: {
-              object: withLabels({
-                'osac.openshift.io/auto-created-for': 'cluster-1',
-                'osac.openshift.io/auto-created-kind': 'cluster',
-              }),
-            },
-            isLoading: false,
-            error: null,
-          }) as unknown as typeof resourceApi.useGetResource);
-
-    renderPage();
-
-    expect(screen.getByText('Automatically created')).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: 'my-cluster' });
-    expect(link).toHaveAttribute('href', '/clusters/cluster-1');
-  });
-
-  it('shows no origin label or info alert for an ordinary group', () => {
+  it('shows no origin label for an ordinary group', () => {
     renderPage();
 
     expect(

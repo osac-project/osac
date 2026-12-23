@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { access } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
 
 import { expectVmSshLogin } from './vm_ssh';
 import { VmCreatePage } from '../../../../libs/locators/vms';
@@ -42,6 +42,20 @@ import {
 const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
 
+let sshKeyFile: string | undefined;
+
+test.afterEach(async () => {
+  const { status, retry, project } = test.info();
+  // Playwright retries this test without rerunning tenant setup.
+  if ((status === 'failed' || status === 'timedOut') && retry < project.retries) {
+    return;
+  }
+  if (sshKeyFile) {
+    await rm(sshKeyFile, { force: true });
+    sshKeyFile = undefined;
+  }
+});
+
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
   test.setTimeout(420_000);
   const tenantName = tenantNameOrSkip();
@@ -60,6 +74,12 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     );
     return;
   }
+
+  const key = tenantSshKeyFilePath(tenantName);
+  await access(key).catch(() => {
+    throw new Error('VM SSH key unavailable. Run vm-flow with its tenant setup dependency.');
+  });
+  sshKeyFile = key;
 
   logProgress('catalog-launch', `Starting flow for "${catalogTestData.name}".`);
   const tenantCredentials = await testStep(
@@ -201,6 +221,6 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   });
 
   await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
-    expectVmSshLogin(vm.externalIp, tenantSshKeyFilePath(tenantName)),
+    expectVmSshLogin(vm.externalIp, key),
   );
 });

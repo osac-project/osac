@@ -13,7 +13,7 @@ export const tenantSshKeyName = (tenantName: string): string =>
 
 export const createTenantSshKey = async (
   tenantName: string,
-  privateKeyFile: string,
+  privateKeyFile?: string,
 ): Promise<string> => {
   const secretName = tenantSshKeyName(tenantName);
   const temporaryDirectory = await mkdtemp(path.join(tmpdir(), 'osac-tenant-ssh-'));
@@ -38,7 +38,9 @@ export const createTenantSshKey = async (
       `public_key=${key}.pub`,
     ]);
     expectOsacCommandSucceeded(result, `Create SSH public-key Secret '${secretName}'`);
-    await copyFile(key, privateKeyFile, constants.COPYFILE_EXCL);
+    if (privateKeyFile) {
+      await copyFile(key, privateKeyFile, constants.COPYFILE_EXCL);
+    }
     return secretName;
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });

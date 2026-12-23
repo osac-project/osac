@@ -467,9 +467,17 @@ tenant and reads its break-glass credentials from the tenant details page.
 Teardown uses the recorded tenant identity to clean up a tenant created by this
 run if credential setup fails.
 
-Tenant setup requires `ssh-keygen` and saves the private key beside the tenant
-credentials until tenant cleanup. The VM creation flow requires `ssh` and a
-route from the runner to TCP port 22 on the VM's external IP. It checks `whoami`
+Tenant setup requires `ssh-keygen`. Run `vm-flow` with its dependencies so
+setup keeps the private key beside the tenant credentials for the creation
+test. The test removes it after success or failure; tenant cleanup is a fallback.
+Standalone tenant, resize and delete-during-provisioning runs discard the key.
+The VM creation flow requires `ssh`, a route to the external IP and a default
+tenant security group permitting TCP port 22 from the runner. It checks `whoami`
 using only the registered key. Set `OSAC_VM_SSH_USER` for images whose default
 user differs from `fedora`. The test trusts the first host key for the new VM
 and checks it on subsequent attempts.
+
+For VM-02, `osac describe computeinstance` reports the VM ID and state.
+The test uses `osac get computeinstance --output json` for the name, instance
+type, disk image and IPs. Revisit the `describe` assertions when
+[OSAC-8723](https://redhat.atlassian.net/browse/OSAC-8723) adds those fields.

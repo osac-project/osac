@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import {
   expectCreatedVmDetails,
   expectCreatedVmInList,
 } from '../../../libs/test-utils/src/vms.page';
+import { sshFailureReason } from '../src/vmaas/vm_ssh';
 
 const expected = { id: 'vm-id', instanceType: 'small', diskImage: 'fedora' };
 const instance = {
@@ -43,6 +44,34 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
   process.env = originalEnv;
+});
+
+test('distinguishes SSH failures without exposing connection details', () => {
+  for (const [diagnostic, reason] of [
+    ['Permission denied (publickey).', 'authentication rejected'],
+    ['Connection refused', 'connection refused'],
+    ['No route to host', 'unreachable'],
+    ['Connection timed out', 'timed out'],
+    ['Host key verification failed.', 'host key verification failed'],
+    ['Load key "/example/key": invalid format', 'could not load'],
+    ['unknown error', 'command failed'],
+  ]) {
+    const message = sshFailureReason({ stderr: `guest@example.invalid: ${diagnostic}` });
+    expect(message).toContain(reason);
+    expect(message).not.toContain('example');
+  }
+});
+
+test('ordinary tenant setup registers only the public key and removes the temporary pair', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'osac-key-test-'));
+  try {
+    process.env.TMPDIR = directory;
+    process.env.OSAC_CLI_TEST_PUBLIC_KEY = join(directory, 'registered.pub');
+    await createTenantSshKey('test-tenant');
+    expect(await readdir(directory)).toEqual(['registered.pub']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('keeps the private key matching the public key registered through the CLI', async () => {

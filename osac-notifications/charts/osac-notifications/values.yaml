@@ -1,0 +1,64 @@
+image:
+  repository: ghcr.io/osac-project/osac-notifications
+  tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+  pullPolicy: Always
+
+# Global values are supplied by the umbrella chart. The stub keeps the
+# chart rendering standalone; the umbrella's global.notificationTopicPrefix
+# (and any other global) merges over it on a real install.
+global: {}
+
+# The service consumes as one Kafka consumer group (osac-notifications).
+# Keep a single replica: extra replicas only split the partitions of the
+# discovered topics and the intent drain would race itself. The strategy is
+# Recreate, so a rolling upgrade never runs two consumers at once.
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Kafka connection. The service discovers the tenant ingest topics by the
+# osac.notifications. prefix (hard-coded in the service) and consumes them
+# as the group osac-notifications. TLS trust uses certs.caBundle (the
+# shared OSAC CA), not the Strimzi cluster CA; the SCRAM password comes
+# from the Secret the KafkaUser below creates in the cluster namespace.
+kafka:
+  brokers: ""          # default: osac-kafka-kafka-bootstrap.osac-kafka.svc.cluster.local:9093
+  clusterName: ""      # default: osac-kafka
+  clusterNamespace: "" # default: osac-kafka
+
+# The Postgres URL is read from this Secret key as the DATABASE_URL env
+# var. The URL string embeds the sslcert/sslkey/sslrootcert paths of the
+# consuming container (/etc/notifications/db/...), and the certificate
+# files themselves are projected from database.connection, the same shape
+# metering uses. The umbrella chart points both at the secrets its
+# workload-db-secrets template creates for the configured DB host.
+database:
+  urlSecret:
+    name: osac-db-notifications-config
+    key: url
+  connection: []
+
+# Fulfillment private API dial and OAuth2 client_credentials auth. The
+# service calls the private Notifications/Subscriptions/Deliveries APIs
+# with the Keycloak client named by credentials.secretName.
+fulfillment:
+  # In-cluster address of the fulfillment internal API Service.
+  address: "fulfillment-internal-api:8001"
+  # tpl is applied at render time -- {{ .Values.global.clusterDomain }}
+  # expands via global.clusterDomain. Platforms that don't set it (e.g.
+  # kind) must override this explicitly, like the other service clients.
+  issuerUrl: ""
+  credentials:
+    secretName: osac-notifications-credentials
+    clientIdKey: client-id
+    clientSecretKey: client-secret
+
+certs:
+  caBundle:
+    configMap: ca-bundle

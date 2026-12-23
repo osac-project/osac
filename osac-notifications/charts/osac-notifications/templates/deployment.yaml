@@ -1,0 +1,145 @@
+{{- /* The notifications service consumes CloudEvents from the per-tenant
+      osac.notifications.<tenant> topics that the fulfillment event
+      publisher creates, and publishes rejects and permanent fan-out
+      failures to osac.notifications.dlq.<tenant> on a best-effort basis.
+      Ingest and DLQ topics both sit under the notification topic prefix
+      the umbrella chart shares with the fulfillment publisher. The
+      service takes no part in the metering or event topic prefixes. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "osac-notifications.fullname" . }}
+  labels:
+    {{- include "osac-notifications.labels" . | nindent 4 }}
+    app.kubernetes.io/component: notifications
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "osac-notifications.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osac-notifications.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: notifications
+    spec:
+      serviceAccountName: {{ include "osac-notifications.fullname" . }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: kafka-secrets
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: database
+          projected:
+            sources:
+            {{- range .Values.database.connection }}
+            {{- if .secret }}
+            - secret:
+                name: {{ .secret.name }}
+                items:
+                {{- range .secret.items }}
+                - key: {{ .key }}
+                  path: {{ .param }}
+                {{- end }}
+            {{- end }}
+            {{- if .configMap }}
+            - configMap:
+                name: {{ .configMap.name }}
+                items:
+                {{- range .configMap.items }}
+                - key: {{ .key }}
+                  path: {{ .param }}
+                {{- end }}
+            {{- end }}
+            {{- end }}
+        - name: fulfillment-client-secret
+          secret:
+            secretName: {{ .Values.fulfillment.credentials.secretName | quote }}
+            defaultMode: 0440
+            items:
+            - key: {{ .Values.fulfillment.credentials.clientSecretKey | quote }}
+              path: client-secret
+        - name: ca-bundle
+          configMap:
+            name: {{ .Values.certs.caBundle.configMap }}
+            items:
+              - key: bundle.pem
+                path: bundle.pem
+        - name: ca-combined
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: tmp
+          emptyDir: {}
+      initContainers:
+        {{- include "osac-notifications.kafkaSecretsInitContainer" (list . (include "osac-notifications.kafkaSaslSecretName" .)) | nindent 8 }}
+        {{- include "osac-notifications.caBundleInitContainer" (list .) | nindent 8 }}
+      containers:
+        - name: {{ include "osac-notifications.name" . }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: KAFKA_BROKERS
+              value: {{ include "osac-notifications.kafkaBrokers" . | quote }}
+            - name: KAFKA_TLS_ENABLED
+              value: "true"
+            - name: KAFKA_TLS_CA_CERT
+              value: /etc/ca-bundle/bundle.pem
+            - name: KAFKA_SASL_USERNAME
+              value: {{ include "osac-notifications.kafkaSaslUsername" . | quote }}
+            - name: KAFKA_SASL_PASSWORD_FILE
+              value: /etc/kafka-secrets/password
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.urlSecret.name | quote }}
+                  key: {{ .Values.database.urlSecret.key | quote }}
+            - name: FULFILLMENT_GRPC
+              value: {{ .Values.fulfillment.address | quote }}
+            - name: FULFILLMENT_ISSUER_URL
+              value: {{ required "fulfillment.issuerUrl is required" (tpl .Values.fulfillment.issuerUrl .) | quote }}
+            - name: FULFILLMENT_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.fulfillment.credentials.secretName | quote }}
+                  key: {{ .Values.fulfillment.credentials.clientIdKey | quote }}
+            - name: FULFILLMENT_CLIENT_SECRET_FILE
+              value: /var/run/secrets/fulfillment/client-secret
+            # The service has no CA-file flag for the fulfillment gRPC dial,
+            # the Keycloak token exchange, or webhook delivery HTTPS; the
+            # combined bundle keeps the OSAC CA and the public CAs trusted
+            # for all three.
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/osac/ca-bundle.pem
+          volumeMounts:
+            - name: kafka-secrets
+              mountPath: /etc/kafka-secrets
+              readOnly: true
+            - name: database
+              mountPath: /etc/notifications/db
+              readOnly: true
+            - name: fulfillment-client-secret
+              mountPath: /var/run/secrets/fulfillment
+              readOnly: true
+            - name: ca-bundle
+              mountPath: /etc/ca-bundle
+              readOnly: true
+            - name: ca-combined
+              mountPath: /etc/ssl/osac
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

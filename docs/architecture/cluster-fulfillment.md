@@ -411,16 +411,22 @@ classes from durable status only.
 
 | Situation | Clock | Bound | Result | Host replaced |
 | --- | --- | --- | --- | --- |
-| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | 30m | `Failed` / `AgentRegistrationTimeout` | yes |
+| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | configurable, default 45m | `Failed` / `AgentRegistrationTimeout` | yes |
 | Agent observed, a binding prerequisite is unmet | none | none | stays `WaitingForAgent`, `WorkersStalled=True` with `BindingPrerequisiteUnmet:<reason>` | no |
-| Prerequisites never observable | `attemptStartedAt` | 60m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
+| Prerequisites never observable | `attemptStartedAt` | same as the configured window, default 45m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
 
 The registration deadline therefore starts only after the prerequisites are
 observable, and no clock is derived from the parent ClusterOrder's age or a
 failure timestamp, so a worker added to an old order and a retry attempt each get
 their full interval. Once recorded, the deadline is monotonic: a later
 prerequisite regression does not stop it counting. Non-CaaS (legacy) orders keep
-the single 30m window from `attemptStartedAt`.
+the single window from `attemptStartedAt`. The window defaults to 45 minutes
+and is configured through the OSAC operator's
+`OSAC_CLUSTER_WORKERS_AGENT_REGISTRATION_TIMEOUT` environment variable,
+exposed by the operator Helm chart as `agentRegistration.timeout`, so physical
+profiles whose Metal3 inspection, provisioning and boot exceed the default can
+get a longer window. The cap for never-observable prerequisites is the
+same window and is not configurable separately.
 
 An observed Agent keeps the host because management publication, API DNS,
 network proof and NMState are cluster-side gates that another host cannot

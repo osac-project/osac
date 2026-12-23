@@ -47,12 +47,10 @@ import (
 
 func newVolumeCR(id, namespace, name string, deletionTimestamp *metav1.Time) *osacv1alpha1.Volume {
 	obj := &osacv1alpha1.Volume{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-			Labels: map[string]string{
-				labels.VolumeUuid: id,
-			},
+		Namespace: namespace,
+		Name:      name,
+		Labels: map[string]string{
+			labels.VolumeUuid: id,
 		},
 	}
 	if deletionTimestamp != nil {
@@ -595,12 +593,10 @@ var _ = Describe("update", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		existing := &osacv1alpha1.Volume{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "vol-existing",
-				Namespace: "test-ns",
-				Labels: map[string]string{
-					labels.VolumeUuid: "vol-project-annotations-update",
-				},
+			Name:      "vol-existing",
+			Namespace: "test-ns",
+			Labels: map[string]string{
+				labels.VolumeUuid: "vol-project-annotations-update",
 			},
 		}
 		fakeClient := fake.NewClientBuilder().
@@ -1807,12 +1803,10 @@ var _ = Describe("create status population", func() {
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
 		existingCR := &osacv1alpha1.Volume{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "test-ns",
-				Name:      "vol-existing",
-				Labels: map[string]string{
-					labels.VolumeUuid: "vol-restamp",
-				},
+			Namespace: "test-ns",
+			Name:      "vol-existing",
+			Labels: map[string]string{
+				labels.VolumeUuid: "vol-restamp",
 			},
 			Spec: osacv1alpha1.VolumeSpec{
 				StorageTier: "gold",
@@ -1891,12 +1885,10 @@ var _ = Describe("create status population", func() {
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
 		existingCR := &osacv1alpha1.Volume{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "test-ns",
-				Name:      "vol-already-stamped",
-				Labels: map[string]string{
-					labels.VolumeUuid: "vol-noop-stamp",
-				},
+			Namespace: "test-ns",
+			Name:      "vol-already-stamped",
+			Labels: map[string]string{
+				labels.VolumeUuid: "vol-noop-stamp",
 			},
 			Spec: osacv1alpha1.VolumeSpec{
 				StorageTier: "gold",

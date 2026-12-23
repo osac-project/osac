@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMatch } from 'react-router-dom';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { createConsoleTransport } from '../api/connect/transport';
 import { QueryClient } from '@tanstack/react-query';
 import { BackendProvider } from '../api/connect/BackendProvider';
 import type { ConsoleSession } from '../context/useConsoleSession';
@@ -19,7 +21,7 @@ import { usePluginRouting } from './pluginRoutingContext';
 type State = Pick<ConsoleSession, 'user' | 'userLoaded' | 'userError'>;
 
 const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid: boolean }>) => {
-  const { user } = useConsoleSession();
+  const { user, checkSession } = useConsoleSession();
   const owner = user?.isProviderAdmin ? user.username : undefined;
   const routing = usePluginRouting();
   const currentRouting = useRef(routing);
@@ -39,6 +41,31 @@ const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid
     }),
     [],
   );
+  const canReadPublic = import.meta.env.DEV && !!owner && !!routing;
+  const fulfillmentStatusTransport = useMemo(
+    () =>
+      canReadPublic
+        ? createConsoleTransport({
+            baseUrl: `${window.location.origin}/api/fulfillment`,
+            checkSession,
+            guards: [
+              (next) => (request) => {
+                if (
+                  !['osac.public.v1.Models', 'osac.public.v1.Subscriptions'].includes(request.service.typeName) ||
+                  request.method.name !== 'Get'
+                ) {
+                  throw new ConnectError(
+                    'Only public model and subscription status checks are allowed on this connection.',
+                    Code.PermissionDenied,
+                  );
+                }
+                return next(request);
+              },
+            ],
+          })
+        : undefined,
+    [canReadPublic, checkSession],
+  );
   return (
     <NotificationsProvider
       storage={browserStorage}
@@ -47,7 +74,12 @@ const PluginWrites = ({ children, inAIGrid }: React.PropsWithChildren<{ inAIGrid
       storedActionPath={storedPluginActionPath}
     >
       <NotificationWatcherProvider>
-        <BackgroundWritesProvider storage={browserStorage} owner={owner} recoveryPolicy={recoveryPolicy}>
+        <BackgroundWritesProvider
+          storage={browserStorage}
+          owner={owner}
+          recoveryPolicy={recoveryPolicy}
+          fulfillmentStatusTransport={fulfillmentStatusTransport}
+        >
           {owner && <PluginNotifications showTrigger={inAIGrid} />}
           {children}
         </BackgroundWritesProvider>

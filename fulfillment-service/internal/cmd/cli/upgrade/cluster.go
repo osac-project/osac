@@ -20,7 +20,6 @@ import (
 	"log/slog"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/clusterversions"
@@ -115,8 +114,8 @@ func upgradeCluster(
 ) error {
 	cluster, err := lookup.FindScoped(ctx, clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
 		response, err := clusters.List(ctx, publicv1.ClustersListRequest_builder{
-			Filter: proto.String(filter),
-			Limit:  proto.Int32(limit),
+			Filter: new(filter),
+			Limit:  new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to list clusters: %w", err)

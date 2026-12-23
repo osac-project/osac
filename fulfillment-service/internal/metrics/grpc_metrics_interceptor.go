@@ -123,8 +123,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(requestCount)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			requestCount = registered.ExistingCollector.(*prometheus.CounterVec)
 		} else {
 			return
@@ -143,8 +142,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(requestDuration)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			requestDuration = registered.ExistingCollector.(*prometheus.HistogramVec)
 		} else {
 			return
@@ -162,8 +160,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(streamCount)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			streamCount = registered.ExistingCollector.(*prometheus.CounterVec)
 		} else {
 			return
@@ -182,8 +179,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(streamDuration)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			streamDuration = registered.ExistingCollector.(*prometheus.HistogramVec)
 		} else {
 			return
@@ -201,8 +197,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(streamMessagesSent)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			streamMessagesSent = registered.ExistingCollector.(*prometheus.CounterVec)
 		} else {
 			return
@@ -220,8 +215,7 @@ func (b *GrpcInterceptorBuilder) Build() (result *GrpcInterceptor, err error) {
 	)
 	err = b.registerer.Register(streamMessagesReceived)
 	if err != nil {
-		var registered prometheus.AlreadyRegisteredError
-		if errors.As(err, &registered) {
+		if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
 			streamMessagesReceived = registered.ExistingCollector.(*prometheus.CounterVec)
 			err = nil
 		} else {

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -198,9 +199,7 @@ func getAllPages[T any](ctx context.Context, c *client, op, path string, extra u
 	var token string
 	for range maxPages {
 		query := url.Values{"size": {strconv.Itoa(maxPageSize)}}
-		for k, v := range extra {
-			query[k] = v
-		}
+		maps.Copy(query, extra)
 		if token != "" {
 			query.Set("page", token)
 		}

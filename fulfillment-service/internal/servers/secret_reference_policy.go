@@ -504,6 +504,7 @@ func (s *GenericServer[O]) validatePublicSecretReferences(ctx context.Context, c
 		currentTenant,
 		candidateTenant,
 		s.secretLookup,
+		s.secretRefPaths...,
 	)
 	return err
 }
@@ -622,9 +623,10 @@ func reconcilePublicSecretReferences(
 	candidate protoreflect.Message,
 	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
+	serverValidatedPaths ...string,
 ) (bool, error) {
 	return reconcilePublicSecretReferencesAtPath(
-		ctx, current, candidate, currentTenant, candidateTenant, "", lookup,
+		ctx, current, candidate, currentTenant, candidateTenant, "", lookup, serverValidatedPaths,
 	)
 }
 
@@ -634,11 +636,18 @@ func reconcilePublicSecretReferencesAtPath(
 	candidate protoreflect.Message,
 	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
+	serverValidatedPaths []string,
 ) (bool, error) {
 	if !candidate.IsValid() {
 		return false, nil
 	}
 	if candidate.Descriptor().Name() == "SecretReference" {
+		currentHas := current != nil && current.IsValid() && !emptySecretReference(current)
+		if !emptySecretReference(candidate) &&
+			isServerValidatedPublicSecretReferencePath(fieldPath, serverValidatedPaths) &&
+			(!currentHas || !proto.Equal(current.Interface(), candidate.Interface())) {
+			return false, nil
+		}
 		return reconcileSecretReferenceWithNotFoundMessage(
 			ctx, current, candidate,
 			currentTenant, candidateTenant,
@@ -661,6 +670,7 @@ func reconcilePublicSecretReferencesAtPath(
 		wasChanged, err := reconcileSecretReferenceField(
 			ctx, current, candidate, field,
 			currentTenant, candidateTenant, childPath, lookup,
+			serverValidatedPaths,
 		)
 		if err != nil {
 			return false, err
@@ -670,6 +680,21 @@ func reconcilePublicSecretReferencesAtPath(
 	return changed, nil
 }
 
+func isServerValidatedPublicSecretReferencePath(path string, serverValidatedPaths []string) bool {
+	if path == "" {
+		return false
+	}
+	for _, serverValidatedPath := range serverValidatedPaths {
+		if serverValidatedPath == "" {
+			continue
+		}
+		if path == serverValidatedPath || strings.HasPrefix(path, serverValidatedPath+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func reconcileSecretReferenceField(
 	ctx context.Context,
 	current protoreflect.Message,
@@ -677,6 +702,7 @@ func reconcileSecretReferenceField(
 	field protoreflect.FieldDescriptor,
 	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
+	serverValidatedPaths []string,
 ) (bool, error) {
 	currentHas := current != nil && current.IsValid() && current.Has(field)
 	candidateHas := candidate.Has(field)
@@ -695,7 +721,7 @@ func reconcileSecretReferenceField(
 	}
 	changed, err := reconcilePublicSecretReferencesAtPath(
 		ctx, currentChild, candidateChild,
-		currentTenant, candidateTenant, fieldPath, lookup,
+		currentTenant, candidateTenant, fieldPath, lookup, serverValidatedPaths,
 	)
 	if err == nil && changed && !candidateHas {
 		candidate.Set(field, protoreflect.ValueOfMessage(candidateChild))

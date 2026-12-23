@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -28,7 +29,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -220,16 +220,14 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		newObject := &osacv1alpha1.Volume{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels: map[string]string{
-					labels.VolumeUuid: t.volume.GetId(),
-				},
-				Annotations: map[string]string{
-					annotations.Tenant:  t.volume.GetMetadata().GetTenant(),
-					annotations.Project: t.volume.GetMetadata().GetProject(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels: map[string]string{
+				labels.VolumeUuid: t.volume.GetId(),
+			},
+			Annotations: map[string]string{
+				annotations.Tenant:  t.volume.GetMetadata().GetTenant(),
+				annotations.Project: t.volume.GetMetadata().GetProject(),
 			},
 			Spec: spec,
 		}
@@ -552,9 +550,7 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	var topology *osacv1alpha1.VolumeTopology
 	if source := t.volume.GetSpec().GetTopology(); source != nil {
 		segments := make(map[string]string, len(source.GetSegments()))
-		for key, value := range source.GetSegments() {
-			segments[key] = value
-		}
+		maps.Copy(segments, source.GetSegments())
 		topology = &osacv1alpha1.VolumeTopology{Segments: segments}
 	}
 

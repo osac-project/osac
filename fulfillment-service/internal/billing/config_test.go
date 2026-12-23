@@ -161,8 +161,8 @@ var _ = Describe("LoadConfig", func() {
 			Expect(be.Retryable).To(BeFalse())
 		},
 		Entry("unreadable", nil),
-		Entry("empty", ptr("")),
-		Entry("only a newline", ptr("\n")),
+		Entry("empty", new("")),
+		Entry("only a newline", new("\n")),
 	)
 
 	DescribeTable("fails with UNAVAILABLE when the CA file cannot be used",
@@ -177,9 +177,9 @@ var _ = Describe("LoadConfig", func() {
 			Expect(reasonOf(err)).To(Equal(billing.ReasonUnavailable))
 		},
 		Entry("unreadable", nil),
-		Entry("empty", ptr("")),
-		Entry("not PEM", ptr("not a certificate")),
-		Entry("PEM without a certificate", ptr("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")),
+		Entry("empty", new("")),
+		Entry("not PEM", new("not a certificate")),
+		Entry("PEM without a certificate", new("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")),
 	)
 
 	It("never leaks the credential or its path", func() {
@@ -267,6 +267,3 @@ var _ = DescribeTable("Config.ValidateConnectionConfig checks the base URL",
 
 // maxDurationSeconds is the largest whole number of seconds a time.Duration holds.
 const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
-
-// ptr boxes s so DescribeTable entries can pass string pointers.
-func ptr(s string) *string { return &s }

@@ -3,7 +3,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Protocol, type SecurityGroup, SecurityGroupState, VirtualNetworkState } from '@osac/types';
+import {
+  ConditionStatus,
+  Protocol,
+  type SecurityGroup,
+  SecurityGroupConditionType,
+  SecurityGroupState,
+  VirtualNetworkState,
+} from '@osac/types';
 
 import { SecurityGroupDetailPage } from './SecurityGroupDetailPage';
 import * as resourceApi from '../../api/use-resource';
@@ -224,6 +231,30 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
   });
 
+  it('enables Edit rules and shows Applying rules while a rule update runs', () => {
+    mockSecurityGroupResult(
+      group({
+        status: {
+          state: SecurityGroupState.READY,
+          message: 'create_security_group (fabric) running in AAP job 9003',
+          conditions: [
+            {
+              $typeName: 'osac.public.v1.SecurityGroupCondition',
+              type: SecurityGroupConditionType.READY,
+              status: ConditionStatus.TRUE,
+              reason: 'Updating',
+            },
+          ],
+        },
+      }),
+    );
+
+    renderPage();
+
+    expect(screen.getByText('Applying rules')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit rules' })).not.toHaveAttribute('aria-disabled');
+  });
+
   it.each([
     [
       'an automatic group',
@@ -240,11 +271,6 @@ describe('SecurityGroupDetailPage', () => {
     [
       'a PENDING group',
       group({ status: { state: SecurityGroupState.PENDING } }),
-      'Available when the security group is Ready or Failed.',
-    ],
-    [
-      'a READY group that is still updating',
-      group({ status: { state: SecurityGroupState.READY, message: 'Updating firewall rules' } }),
       'Available when the security group is Ready or Failed.',
     ],
     [

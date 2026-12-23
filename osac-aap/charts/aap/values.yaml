@@ -69,6 +69,18 @@ serviceAccounts:
 apiToken:
   create: true
 
+# OSAC CSI charts the storage and CSI install jobs deploy, written to the
+# cluster-fulfillment-ig and storage-operations-ig job environment. The release
+# pipeline stamps the version and the registry it published to; set the refs
+# for a mirror. Those jobs fail while a version they need is empty.
+csiCharts:
+  driver:
+    ref: oci://ghcr.io/osac-project/charts/csi-driver
+    version: ""
+  backends:
+    ref: oci://ghcr.io/osac-project/charts/csi-backends
+    version: ""
+
 instanceGroups:
   clusterFulfillment:
     enabled: false

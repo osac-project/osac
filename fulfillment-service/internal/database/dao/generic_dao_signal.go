@@ -129,8 +129,6 @@ type SignalResponse struct {
 // Signal creates and returns a new signal request.
 func (d *GenericDAO[O]) Signal() *SignalRequest[O] {
 	return &SignalRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

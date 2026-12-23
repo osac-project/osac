@@ -21,20 +21,36 @@ import type { ModelsState } from './allSubscriptions/ExpandedModelsPanel';
 import { SubscriptionsTable } from './allSubscriptions/SubscriptionsTable';
 import { SubscriptionsToolbar } from './allSubscriptions/SubscriptionsToolbar';
 import { useDeleteSubscription } from './hooks/useDeleteSubscription';
-import { descriptionOf, groupsOf, modelForRef, modelIdsOf, modelRefsOf, organizationRefOf } from './subscriptionText';
+import {
+  descriptionOf,
+  groupsOf,
+  modelForRef,
+  modelIdsOf,
+  modelRefsOf,
+  organizationRefForTenant,
+  organizationRefOf,
+} from './subscriptionText';
 import { displayNameOf } from '../models/modelView';
+import {
+  useSharedCatalogSource,
+  useSubscriptionReadTransport,
+  useSubscriptionWriteTransport,
+} from './subscriptionReadTransport';
 import { useModelsByIds, useSubscriptionList } from './useSubscriptions';
 
 export const SubscriptionsList: React.FC = () => {
   const { data: subscriptions, loaded, error, isFetching, refresh: refreshSubscriptions } = useSubscriptionList();
   // Only the models the listed subscriptions name (Models/List filtered by their ids), not the fleet.
-  const modelIds = useMemo(() => modelIdsOf(subscriptions), [subscriptions]);
+  const sharedCatalog = useSharedCatalogSource();
+  const modelIds = useMemo(() => (sharedCatalog ? modelIdsOf(subscriptions) : []), [sharedCatalog, subscriptions]);
   const { data: models, loaded: modelsLoaded, error: modelsError, refresh: refreshModels } = useModelsByIds(modelIds);
   const { data: organizations, known: organizationsKnown } = useOrganizationDirectory();
   const { user } = useConsoleSession();
   const state = { returnTo: createPath(useLocation()) };
   const { subscriptionsPath, showSkeleton = false } = useCatalogPages();
-  const canWrite = !!user?.isProviderAdmin;
+  const fulfillment = !!useSubscriptionReadTransport();
+  const writeTransport = useSubscriptionWriteTransport();
+  const canWrite = !!user?.isProviderAdmin && sharedCatalog && (!fulfillment || !!writeTransport);
   const refresh = useCallback(() => {
     void refreshSubscriptions();
     void refreshModels();
@@ -52,8 +68,11 @@ export const SubscriptionsList: React.FC = () => {
   const onClearFilters = useCallback(() => setFilterData(initialSubscriptionsFilterData), []);
 
   const organizationOf = useCallback(
-    (s: Subscription) => organizationRefOf(s, organizations, organizationsKnown),
-    [organizations, organizationsKnown],
+    (s: Subscription) =>
+      fulfillment
+        ? organizationRefForTenant(s, organizations)
+        : organizationRefOf(s, organizations, organizationsKnown),
+    [fulfillment, organizations, organizationsKnown],
   );
 
   // The models fill in the models' clusters and let the model filter match their display name and

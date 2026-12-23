@@ -434,11 +434,11 @@ func (i *Interceptor) redactMDValue(key string, value string) string {
 }
 
 func (i *Interceptor) redactMDAuthorization(value string) string {
-	position := strings.Index(value, " ")
-	if position == -1 {
+	before, _, ok := strings.Cut(value, " ")
+	if !ok {
 		return redactMark
 	}
-	scheme := value[0:position]
+	scheme := before
 	return fmt.Sprintf("%s %s", scheme, redactMark)
 }
 

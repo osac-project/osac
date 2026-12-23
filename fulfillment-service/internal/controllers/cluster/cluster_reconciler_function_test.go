@@ -32,7 +32,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -257,15 +256,13 @@ var _ = Describe("update tenant annotation", func() {
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -363,13 +360,11 @@ var _ = Describe("update tenant annotation", func() {
 			SecurityGroupRefs: []string{"stored-security-group-private"},
 		}
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-network-immutable",
-				Namespace: hubNamespace,
-				Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-network-immutable",
+			Namespace: hubNamespace,
+			Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:        "test-template",
@@ -445,15 +440,13 @@ var _ = Describe("update tenant annotation", func() {
 	It("should update ClusterOrder when node set size changes on a progressing cluster", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -547,15 +540,13 @@ var _ = Describe("update tenant annotation", func() {
 	It("should not update ClusterOrder when cluster is in failed state", func() {
 		// Create an existing ClusterOrder with size 3:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",
@@ -1078,15 +1069,13 @@ var _ = Describe("update tenant annotation", func() {
 
 		// Existing ClusterOrder has size 3 and a previously resolved ReleaseImage:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -1188,15 +1177,13 @@ var _ = Describe("update tenant annotation", func() {
 
 		// Existing ClusterOrder was created with the old version:
 		existingOrder := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -1409,13 +1396,11 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 
 	newExistingOrder := func() *osacv1alpha1.ClusterOrder {
 		return &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-upgrade",
-				Namespace: hubNamespace,
-				Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-upgrade",
+			Namespace: hubNamespace,
+			Labels:    map[string]string{labels.ClusterOrderUuid: clusterID},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test-template",
@@ -2031,12 +2016,10 @@ var _ = Describe("delete", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		order := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "order-delete-id",
-				Namespace:  "test-ns",
-				Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
-				Finalizers: []string{"osac.openshift.io/baremetalworker-finalizer"},
-			},
+			Name:       "order-delete-id",
+			Namespace:  "test-ns",
+			Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
+			Finalizers: []string{"osac.openshift.io/baremetalworker-finalizer"},
 		}
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(order).Build()
 		hubCache := controllers.NewMockHubCache(ctrl)
@@ -2147,12 +2130,10 @@ var _ = Describe("delete", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		order := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "order-delete-id",
-				Namespace:  "test-ns",
-				Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
-				Finalizers: []string{"osac.openshift.io/external-access"},
-			},
+			Name:       "order-delete-id",
+			Namespace:  "test-ns",
+			Labels:     map[string]string{labels.ClusterOrderUuid: clusterID},
+			Finalizers: []string{"osac.openshift.io/external-access"},
 		}
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(order).Build()
 		hubCache := controllers.NewMockHubCache(ctrl)
@@ -2887,15 +2868,13 @@ var _ = Describe("ensureClusterSecrets", func() {
 
 	makeOrder := func(withRef bool) *osacv1alpha1.ClusterOrder {
 		order := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "order-abc",
-				Namespace: hubNamespace,
-				Labels: map[string]string{
-					labels.ClusterOrderUuid: clusterID,
-				},
-				Annotations: map[string]string{
-					annotations.Tenant: tenantName,
-				},
+			Name:      "order-abc",
+			Namespace: hubNamespace,
+			Labels: map[string]string{
+				labels.ClusterOrderUuid: clusterID,
+			},
+			Annotations: map[string]string{
+				annotations.Tenant: tenantName,
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test-template",

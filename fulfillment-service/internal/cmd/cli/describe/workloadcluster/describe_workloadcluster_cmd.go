@@ -19,7 +19,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -61,7 +60,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) (runErr error) {
 	client := privatev1.NewWorkloadClustersClient(conn)
 	matched, err := lookup.Find(args[0], "WorkloadCluster", func(filter string, limit int32) ([]*privatev1.WorkloadCluster, error) {
 		response, err := client.List(ctx, privatev1.WorkloadClustersListRequest_builder{
-			Filter: proto.String(filter), Limit: proto.Int32(limit),
+			Filter: new(filter), Limit: new(limit),
 		}.Build())
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe WorkloadCluster: %w", err)
@@ -91,7 +90,8 @@ func renderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) erro
 	if err := renderMaaSConfig(writer, cluster); err != nil {
 		return err
 	}
-	if len(cluster.GetStatus().GetConditions()) == 0 && cluster.GetStatus().GetManagedClusterIdentity() == "" {
+	identity := cluster.GetStatus().GetMaasSpokeStatus().GetManagedCluster().GetIdentity()
+	if len(cluster.GetStatus().GetConditions()) == 0 && identity == "" {
 		if _, err := fmt.Fprintln(writer, "Status:  (not observed)"); err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func renderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) erro
 	if _, err := fmt.Fprintln(writer, "\nStatus:"); err != nil {
 		return err
 	}
-	if identity := cluster.GetStatus().GetManagedClusterIdentity(); identity != "" {
+	if identity != "" {
 		if _, err := fmt.Fprintf(writer, "  ManagedCluster identity: %s\n", identity); err != nil {
 			return err
 		}

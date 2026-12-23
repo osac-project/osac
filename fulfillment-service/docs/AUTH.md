@@ -678,8 +678,9 @@ The authorization system enforces several additional constraints beyond role-bas
 
 Ordinary JIT creates a User after authorization of a unary request. Before authorization,
 the provider-admin bootstrap checks the verified broker identity and the `admins` group.
-On first provisioning it creates the system User and its admin binding together. Removing the
-binding revokes administrator access even while the user remains in the group. Subsequent
+On the first eligible request it creates the system User and its admin binding together. If the
+system User already exists, it backfills the missing binding. Removing the binding revokes
+administrator access even while the user remains in the group. Subsequent
 requests resolve assignments by the broker subject, username, canonical User ID and Role ID.
 
 ### Project access

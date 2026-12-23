@@ -6,7 +6,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -170,9 +169,7 @@ var _ = Describe("ComputeInstance", func() {
 	Describe("GetName", func() {
 		It("should return the name of the ComputeInstance", func() {
 			ci := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test-instance",
-				},
+				Name: "test-instance",
 			}
 
 			Expect(ci.GetName()).To(Equal("test-instance"))

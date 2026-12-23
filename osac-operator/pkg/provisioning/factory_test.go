@@ -5,7 +5,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -43,7 +42,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			instance.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ComputeInstance"))
 
@@ -71,7 +70,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			instance.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ComputeInstance"))
 
@@ -99,7 +98,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			order := &v1alpha1.ClusterOrder{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-order", Namespace: "default"},
+				Name: "test-order", Namespace: "default",
 			}
 			order.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ClusterOrder"))
 
@@ -127,7 +126,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			instance.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ComputeInstance"))
 
@@ -145,7 +144,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			instance.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ComputeInstance"))
 
@@ -194,7 +193,7 @@ var _ = Describe("NewProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			instance := &v1alpha1.ComputeInstance{
-				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Name: "test", Namespace: "default",
 			}
 			result, err := provider.TriggerProvision(ctx, instance)
 			Expect(err).NotTo(HaveOccurred())

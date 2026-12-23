@@ -291,7 +291,7 @@ func (c *Container) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create database tool for template: %w", err)
 	}
-	err = templateTool.Migrate(ctx, math.MaxUint)
+	err = templateTool.Migrate(ctx, math.MaxInt64)
 	if err != nil {
 		return fmt.Errorf("failed to run migrations on template database: %w", err)
 	}
@@ -629,7 +629,7 @@ func (c *Container) removeRunContainer(ctx context.Context) error {
 // type directly, use the NewInstance method of the Server type instead.
 type InstanceBuilder struct {
 	container *Container
-	version   *uint
+	version   *int64
 	source    *Instance
 }
 
@@ -638,7 +638,7 @@ type InstanceBuilder struct {
 type Instance struct {
 	container *Container
 	name      string
-	version   *uint
+	version   *int64
 	source    *Instance
 	url       string
 	lock      *sync.Mutex
@@ -654,7 +654,7 @@ func (c *Container) NewInstance() *InstanceBuilder {
 
 // SetVersion sets the migration version to apply after creating the database. By default all available migrations
 // are applied. Pass a specific version to migrate only up to that version.
-func (b *InstanceBuilder) SetVersion(value uint) *InstanceBuilder {
+func (b *InstanceBuilder) SetVersion(value int64) *InstanceBuilder {
 	b.version = &value
 	return b
 }

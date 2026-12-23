@@ -19,7 +19,6 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/proto"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -49,8 +48,8 @@ var _ = Describe("Describe Bare Metal Instance", func() {
 				Expect(output).NotTo(ContainSubstring("firmware"))
 				Expect(output).NotTo(ContainSubstring("confirmed"))
 			},
-			Entry("requested", proto.Bool(true), "requested"),
-			Entry("not requested", proto.Bool(false), "not requested"),
+			Entry("requested", new(true), "requested"),
+			Entry("not requested", new(false), "not requested"),
 			Entry("not reported", nil, "not reported"),
 		)
 	})

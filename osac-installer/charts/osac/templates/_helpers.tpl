@@ -103,6 +103,14 @@ fulfillment-service
 fulfillment-audit-consumer
 {{- end }}
 
+{{- define "osac.auditProducerKafkaUserName" -}}
+fulfillment-audit-producer
+{{- end }}
+
+{{- define "osac.auditProducerKafkaSecretName" -}}
+fulfillment-audit-producer-kafka
+{{- end }}
+
 {{/*
 Name of the Secret in the release namespace that holds the fulfillment Kafka
 connection properties (brokers, user, and password).

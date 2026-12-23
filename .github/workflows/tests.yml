@@ -18,7 +18,7 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-maas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
           helm-unit, python-unit, release-scripts or
@@ -111,7 +111,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-python
         if: inputs.kind == 'e2e-workflow-policy'
-      - name: Test E2E workflow selection and coverage contracts
+      - name: Test workflow selection and coverage contracts
         if: inputs.kind == 'e2e-workflow-policy'
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
@@ -120,7 +120,7 @@ jobs:
           uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
           tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
           tests/workflow_policy/test_quarantine.py
-          tests/workflow_policy/test_maas_e2e_wiring.py
+          tests/workflow_policy/test_maas_integration_wiring.py
           tests/workflow_policy/test_kind_node_image_policy.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
@@ -346,6 +346,90 @@ jobs:
         with:
           name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
+          retention-days: 30
+      # --- integration test: MaaS WorkloadCluster projection and feedback
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'it-maas'
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        if: inputs.kind == 'it-maas'
+        with:
+          working-directory: osac-operator
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'it-maas'
+      - name: Install grpcurl
+        if: inputs.kind == 'it-maas'
+        run: |
+          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+          grpcurl -version
+      - name: Install Kind and kubectl
+        if: inputs.kind == 'it-maas'
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
+        with:
+          install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+      - name: Set up Helm
+        if: inputs.kind == 'it-maas'
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+      - name: Install Podman and OpenShift client
+        if: inputs.kind == 'it-maas'
+        env:
+          OPENSHIFT_CLIENT_VERSION: 4.22.25
+          OPENSHIFT_CLIENT_SHA256: baa53b0831e8be6df3bec254a87f52bcbff8b42ec2ef5e7c493f1440fcaf900b
+        run: |
+          set -euo pipefail
+          packages=()
+          command -v podman >/dev/null || packages+=(podman)
+          command -v jq >/dev/null || packages+=(jq)
+          if ((${#packages[@]})); then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y "${packages[@]}"
+          fi
+
+          client_dir="${RUNNER_TEMP}/openshift-client"
+          mkdir -p "${client_dir}"
+          curl --retry 3 --fail --silent --show-error --location \
+            "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OPENSHIFT_CLIENT_VERSION}/openshift-client-linux.tar.gz" \
+            --output "${RUNNER_TEMP}/openshift-client.tar.gz"
+          printf '%s  %s\n' "$OPENSHIFT_CLIENT_SHA256" "${RUNNER_TEMP}/openshift-client.tar.gz" | sha256sum --check -
+          tar -xzf "${RUNNER_TEMP}/openshift-client.tar.gz" -C "${client_dir}" oc
+          chmod +x "${client_dir}/oc"
+          echo "${client_dir}" >> "${GITHUB_PATH}"
+      - name: Set up MaaS integration clusters
+        if: inputs.kind == 'it-maas'
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh --setup-only
+      - name: Run MaaS integration tests
+        if: inputs.kind == 'it-maas'
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh
+      - name: Export MaaS Kind logs
+        if: inputs.kind == 'it-maas' && failure()
+        env:
+          KIND_EXPERIMENTAL_PROVIDER: podman
+        run: |
+          mkdir -p it-logs/kind
+          kind export logs it-logs/kind/osac --name osac-maas-demo || true
+          kind export logs it-logs/kind/aigrid --name aigrid-maas-demo || true
+      - name: Clean up MaaS integration clusters
+        if: inputs.kind == 'it-maas' && always()
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/integration/maas/run-kind.sh --cleanup-only
+      - if: inputs.kind == 'it-maas' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: osac-logs-it-maas-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          if-no-files-found: ignore
           retention-days: 30
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

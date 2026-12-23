@@ -30,7 +30,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
@@ -105,16 +104,16 @@ func installAAPRecorder() {
 
 	objects := []any{
 		&corev1.ServiceAccount{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceAccount"},
-			ObjectMeta: metav1.ObjectMeta{Name: aapRecorderName, Namespace: operatorNamespace},
+			APIVersion: "v1", Kind: "ServiceAccount",
+			Name: aapRecorderName, Namespace: operatorNamespace,
 		},
 		&rbacv1.Role{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role"},
-			ObjectMeta: metav1.ObjectMeta{Name: aapRecorderName, Namespace: operatorNamespace},
+			APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role",
+			Name: aapRecorderName, Namespace: operatorNamespace,
 		},
 		&rbacv1.RoleBinding{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "RoleBinding"},
-			ObjectMeta: metav1.ObjectMeta{Name: aapRecorderName, Namespace: operatorNamespace},
+			APIVersion: "rbac.authorization.k8s.io/v1", Kind: "RoleBinding",
+			Name: aapRecorderName, Namespace: operatorNamespace,
 			RoleRef: rbacv1.RoleRef{
 				APIGroup: "rbac.authorization.k8s.io",
 				Kind:     "Role",
@@ -127,13 +126,13 @@ func installAAPRecorder() {
 			}},
 		},
 		&corev1.ConfigMap{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-			ObjectMeta: metav1.ObjectMeta{Name: aapRecorderName, Namespace: operatorNamespace},
-			Data:       map[string]string{"recorder.py": aapRecorderScript},
+			APIVersion: "v1", Kind: "ConfigMap",
+			Name: aapRecorderName, Namespace: operatorNamespace,
+			Data: map[string]string{"recorder.py": aapRecorderScript},
 		},
 		&corev1.Service{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
-			ObjectMeta: metav1.ObjectMeta{Name: aapRecorderName, Namespace: operatorNamespace},
+			APIVersion: "v1", Kind: "Service",
+			Name: aapRecorderName, Namespace: operatorNamespace,
 			Spec: corev1.ServiceSpec{
 				Selector: map[string]string{"app": aapRecorderName},
 				Ports: []corev1.ServicePort{{
@@ -144,12 +143,10 @@ func installAAPRecorder() {
 			},
 		},
 		&corev1.Pod{
-			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      aapRecorderName,
-				Namespace: operatorNamespace,
-				Labels:    map[string]string{"app": aapRecorderName},
-			},
+			APIVersion: "v1", Kind: "Pod",
+			Name:      aapRecorderName,
+			Namespace: operatorNamespace,
+			Labels:    map[string]string{"app": aapRecorderName},
 			Spec: corev1.PodSpec{
 				AutomountServiceAccountToken: new(true),
 				ServiceAccountName:           aapRecorderName,
@@ -174,20 +171,16 @@ func installAAPRecorder() {
 						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 					},
 					ReadinessProbe: &corev1.Probe{
-						ProbeHandler: corev1.ProbeHandler{
-							HTTPGet: &corev1.HTTPGetAction{
-								Path: "/healthz",
-								Port: intstr.FromInt32(aapRecorderPort),
-							},
+						HTTPGet: &corev1.HTTPGetAction{
+							Path: "/healthz",
+							Port: intstr.FromInt32(aapRecorderPort),
 						},
 					},
 				}},
 				Volumes: []corev1.Volume{{
 					Name: "fixture",
-					VolumeSource: corev1.VolumeSource{
-						ConfigMap: &corev1.ConfigMapVolumeSource{
-							LocalObjectReference: corev1.LocalObjectReference{Name: aapRecorderName},
-						},
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						Name: aapRecorderName,
 					},
 				}},
 			},

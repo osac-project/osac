@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Generator
+from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -16,7 +19,8 @@ from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import wait_for_tenant_deletion
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.keycloak_admin import delete_user_by_username, get_admin_token, keycloak_admin_request
-from tests.e2e.core.runner import env, poll_until, run_unchecked
+from tests.e2e.core.regression.onboarding_api import OnboardingAPI, OnboardingCLI, OnboardingGRPC
+from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
@@ -25,8 +29,10 @@ _NOT_FOUND = re.compile(r"Code:\s*NotFound")
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "regression: deployed regression coverage")
     """Register the iam marker without changing the shared e2e conftest."""
     config.addinivalue_line("markers", "iam: hub identity and access management tests (tenant onboarding, IdP, RBAC)")
+    config.addinivalue_line("markers", "generated_breakglass: independent CLI/API generated-credential lifecycle")
 
 
 _SECRET_VALUE = re.compile(r"(?i)((?:password|token|secret|authorization:\s*bearer|authorization|bearer)[:\s=]+)\S+")
@@ -273,3 +279,85 @@ def onboarding_resources(
         shutil.rmtree(bob_config_dir, ignore_errors=True)
         if leftover_private:
             pytest.fail("Private-API dependents still present after teardown: " + ", ".join(leftover_private))
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    # The parent suite seeds global tenants/quotas and restores them from hooks.
+    # pytest's standard confcutdir option avoids loading it; do not replace those
+    # hooks or introduce an alternate runner just for these self-owned journeys.
+    parent = str(Path(__file__).resolve().parents[2] / "conftest.py")
+    if config.pluginmanager.get_plugin(parent) is not None:
+        for item in items:
+            if "generated_breakglass" in item.keywords:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason=(
+                            "Use --confcutdir=tests/e2e/core/regression -k generated_breakglass to avoid shared setup"
+                        )
+                    )
+                )
+
+
+@pytest.fixture
+def generated_onboarding(tmp_path: Path) -> Generator[tuple[OnboardingAPI, str, Path, str], None, None]:
+    """Own a CLI-created tenant without the parent suite's baseline/quota setup."""
+    __tracebackhide__ = True
+    required = ("OSAC_KEYCLOAK_ADMIN_PASSWORD", "OSAC_ONBOARDING_VAULT_URL", "OSAC_ONBOARDING_VAULT_TOKEN_FILE")
+    missing = [key for key in required if not os.environ.get(key)]
+    if missing:
+        pytest.fail("Onboarding prerequisites missing: " + ", ".join(missing), pytrace=False)
+    tmp_path.chmod(0o700)
+    namespace = env("OSAC_NAMESPACE", "osac")
+    k8s = K8sClient(namespace=namespace, as_system_admin=False)
+
+    def endpoint(name: str, target_namespace: str) -> str:
+        output, _ = k8s._get("get", "route", name, "-n", target_namespace, "-o", "jsonpath={.spec.host}")
+        return output.strip() + ":443"
+
+    private_address = os.environ.get("OSAC_FULFILLMENT_PRIVATE_ADDRESS") or endpoint(
+        "fulfillment-internal-api", namespace
+    )
+    public_address = os.environ.get("OSAC_FULFILLMENT_ADDRESS") or endpoint("fulfillment-api", namespace)
+    if any(not value or "://" in value or "/" in value or "@" in value for value in (private_address, public_address)):
+        pytest.fail("Fulfillment addresses must use host:port without credentials or a URL scheme", pytrace=False)
+    keycloak_url = os.environ.get("OSAC_KEYCLOAK_URL") or "https://" + endpoint(
+        "keycloak", env("OSAC_KEYCLOAK_NAMESPACE", "keycloak")
+    )
+    service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+    token_command = [*k8s.base_args(), "create", "token", service_account, "-n", namespace, "--duration=1h"]
+    grpc = OnboardingGRPC(address=private_address, token_factory=lambda: run(*token_command))
+    observer = OnboardingAPI(grpc=grpc, k8s=k8s, keycloak_url=keycloak_url)
+    # Verify observer auth before creating any resources.
+    observer.keycloak("")
+    tag = uuid4().hex
+    name, owner = "generated-onboard-" + tag[:12], "qe-onboarding-" + tag
+    cli = OnboardingCLI(
+        binary=env("OSAC_CLI_PATH", "osac"),
+        address="https://" + private_address,
+        token_script=shlex.join(token_command),
+        namespace=namespace,
+        private=True,
+    )
+    try:
+        manifest = tmp_path / "tenant.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "@type": "type.googleapis.com/osac.private.v1.Tenant",
+                    "metadata": {"name": name},
+                    "spec": {"external_billing_id": owner},
+                }
+            )
+        )
+        try:
+            cli._run("create", "-f", str(manifest))
+        except subprocess.CalledProcessError:
+            raise RuntimeError("CLI tenant creation failed; credential-bearing output withheld") from None
+        yield observer, name, tmp_path, "https://" + public_address
+    finally:
+        try:
+            observer.cleanup(name, owner)
+        finally:
+            cli.close()
+            if Path(cli.config_dir).exists():
+                pytest.fail("Temporary onboarding CLI credentials require cleanup", pytrace=False)

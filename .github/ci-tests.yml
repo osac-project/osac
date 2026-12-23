@@ -72,6 +72,11 @@
   group: unit
   kind: e2e-workflow-policy
   filters: [unit-tests-e2e-policy]
+- id: Unit tests (MCP E2E client)
+  group: unit
+  kind: mcp-unit
+  timeout: 10
+  filters: [unit-tests-mcp]
 - id: Unit tests (osac-installer)
   group: unit
   kind: helm-unit

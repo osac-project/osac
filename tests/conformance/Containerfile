@@ -65,16 +65,24 @@ RUN python3 -m pip install --no-cache-dir --no-compile --no-deps --no-build-isol
     --prefix=/runtime .
 
 # The runtime is the minimal UBI 9 Python base, not a builder image.
-FROM registry.access.redhat.com/ubi9/python-312-minimal:latest@sha256:3b1420c115a2f9030683f9faf34c360b40ff17222690a0d764c9de4f71064be3
+FROM registry.access.redhat.com/ubi9/python-312-minimal:latest@sha256:3b1420c115a2f9030683f9faf34c360b40ff17222690a0d764c9de4f71064be3 \
+    AS runtime
 
 # The release the image tests. ``osac-conformance run`` refuses an image whose
 # label or tag disagrees with ``osacRelease`` and the installed release.
 ARG OSAC_RELEASE=""
 LABEL org.osac.conformance.release="${OSAC_RELEASE}"
 
-# The Netris VMaaS preflight inspects the runner's route table.
+# Copy the locked Python runtime before the OS package transaction. The
+# installer uses PyYAML from this environment to parse the checksum-verified
+# RPM lockfile and installs the exact closure without repository resolution.
+COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/
+COPY tests/conformance/rpms.lock.yaml /tmp/rpms.lock.yaml
+COPY tests/conformance/install-rpms.py /tmp/install-rpms.py
 USER 0
-RUN microdnf install -y iproute && microdnf clean all
+RUN PYTHONPATH=/opt/app-root/lib/python3.12/site-packages \
+    /opt/app-root/bin/python /tmp/install-rpms.py /tmp/rpms.lock.yaml \
+    && rm -f /tmp/rpms.lock.yaml /tmp/install-rpms.py
 USER 1001
 
 # The suite reads its own image digest from the container runtime socket. Any
@@ -93,13 +101,6 @@ USER 1001
 # Set OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST and
 # OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE to skip the socket lookups entirely. An
 # explicit release that disagrees with the image label or tag is refused.
-# Run as root only to install; the entrypoint runs as UID 1001.
-USER 0
-
-# The shipped E2E suites use ssh and ssh-keygen on the runner.
-RUN microdnf install -y openssh-clients && microdnf clean all
-
-COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=grpcurl /bin/grpcurl /usr/local/bin/grpcurl
 COPY --from=oc /usr/bin/oc /usr/local/bin/oc

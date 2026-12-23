@@ -833,10 +833,10 @@ jobs:
         cosign sign --yes "${{ matrix.image }}@${digest}"
 
   # -------------------------------------------------------------------
-  # Conformance suite image — one image per OSAC build version. Built from
-  # the same temp-branch commit as the component images and pushed under
-  # the same provisional sha-<short> tag; promote-conformance-image promotes
-  # it to the resolved version only after every test box passes.
+  # Conformance suite image - one image per OSAC build version. Built from
+  # the same temp-branch commit as the component images and pushed under a
+  # run-unique provisional tag; promote-conformance-image promotes it to
+  # the resolved version only after every test box passes.
   # -------------------------------------------------------------------
   conformance-image:
     name: Build conformance image
@@ -876,7 +876,7 @@ jobs:
         OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
       run: |
         set -euo pipefail
-        TAG="sha-${GITHUB_SHA:0:7}"
+        TAG="sha-${GITHUB_SHA:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         IMG_REF="ghcr.io/osac-project/osac-conformance:${TAG}"
         podman build --build-arg "OSAC_RELEASE=${OSAC_RELEASE}" \
           -f tests/conformance/Containerfile -t "${IMG_REF}" .

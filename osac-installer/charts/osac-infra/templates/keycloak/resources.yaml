@@ -766,18 +766,14 @@ data:
         -H "Authorization: Bearer ${token}")"
       manage_role="$(keycloak_curl -sf "https://keycloak:443/admin/realms/osac/clients/${realm_management_id}/roles/manage-clients" \
         -H "Authorization: Bearer ${token}")"
-      payload="$(python3 -c 'import json,sys; print(json.dumps([json.loads(sys.argv[1]),json.loads(sys.argv[2])]))' "${create_role}" "${view_role}")"
+      payload="$(python3 -c 'import json,sys; print(json.dumps([json.loads(sys.argv[1]),json.loads(sys.argv[2]),json.loads(sys.argv[3])]))' "${create_role}" "${view_role}" "${manage_role}")"
       keycloak_curl -sf -X POST \
         "https://keycloak:443/admin/realms/osac/users/${user_id}/role-mappings/clients/${realm_management_id}" \
         -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' -d "${payload}"
-      payload="$(python3 -c 'import json,sys; print(json.dumps([json.loads(sys.argv[1])]))' "${manage_role}")"
-      keycloak_curl -sf -X DELETE \
-        "https://keycloak:443/admin/realms/osac/users/${user_id}/role-mappings/clients/${realm_management_id}" \
-        -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' -d "${payload}"
-      echo "Ensured controller Keycloak client roles and revoked manage-clients"
+      echo "Ensured controller Keycloak client roles for service-account registration"
     }
 
-    # Registration policies are realm-wide; only the controller service account has create-client.
+    # Registration policies are realm-wide; only the controller service account has client-registration roles.
     ensure_service_account_registration_policies() {
       local token components provider component component_id
       token="$(keycloak_curl -sf -X POST https://keycloak:443/realms/master/protocol/openid-connect/token \

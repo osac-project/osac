@@ -30,7 +30,15 @@ assert PREPARATION_SPEC is not None and PREPARATION_SPEC.loader is not None
 PREPARATION = importlib.util.module_from_spec(PREPARATION_SPEC)
 PREPARATION_SPEC.loader.exec_module(PREPARATION)
 
-API_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
+API_CLIENT_IDS = (
+    "osac-cli",
+    "osac-ui",
+    "osac-controller",
+    "osac-admin",
+    "osac-ui-backend",
+    "osac-csi-driver",
+    "osac-mcp-client",
+)
 KEYCLOAK_SECRET_GET_COMMAND = (
     "get secret keycloak-client-secrets -n keycloak "
     "-o jsonpath=resourceVersion={.metadata.resourceVersion} "
@@ -44,6 +52,7 @@ class FakeKeycloak(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), FakeKeycloakHandler)
         self.scopes: list[dict[str, Any]] = []
+        self.builtin_scopes: list[dict[str, Any]] = [{"id": "scope-kc-admin-api", "name": "kc-admin-api"}]
         self.clients: list[dict[str, Any]] = [
             {
                 "id": "exchange-client-id",
@@ -57,6 +66,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         ]
         self.fail_scope_assignment: str | None = None
         self.scope_creates = 0
+        self.scope_updates = 0
         self.mapper_creates = 0
         self.mapper_deletes = 0
         self.client_creates = 0
@@ -121,9 +131,11 @@ class FakeKeycloakHandler(BaseHTTPRequestHandler):
         path = parsed.path
         parts = path.strip("/").split("/")
         if path == "/admin/realms/osac/client-scopes":
-            self._reply(200, self.state.scopes)
+            self._reply(200, self.state.scopes + self.state.builtin_scopes)
         elif len(parts) == 7 and parts[3] == "client-scopes" and parts[5:] == ["protocol-mappers", "models"]:
-            scope = next((item for item in self.state.scopes if item.get("id") == parts[4]), None)
+            scope = next(
+                (item for item in self.state.scopes + self.state.builtin_scopes if item.get("id") == parts[4]), None
+            )
             self._reply(200, scope.get("protocolMappers", []) if scope else [])
         elif path == "/admin/realms/osac/clients":
             client_id = parse_qs(parsed.query).get("clientId", [""])[0]
@@ -132,12 +144,12 @@ class FakeKeycloakHandler(BaseHTTPRequestHandler):
         elif len(parts) == 6 and parts[3] == "clients" and parts[5:] == ["default-client-scopes"]:
             client = next((item for item in self.state.clients if item.get("id") == parts[4]), None)
             scope_ids = client.get("defaultClientScopeIds", []) if client else []
-            scopes = [item for item in self.state.scopes if item.get("id") in scope_ids]
+            scopes = [item for item in self.state.scopes + self.state.builtin_scopes if item.get("id") in scope_ids]
             self._reply(200, scopes)
         elif len(parts) == 6 and parts[3] == "clients" and parts[5:] == ["optional-client-scopes"]:
             client = next((item for item in self.state.clients if item.get("id") == parts[4]), None)
             scope_ids = client.get("optionalClientScopeIds", []) if client else []
-            scopes = [item for item in self.state.scopes if item.get("id") in scope_ids]
+            scopes = [item for item in self.state.scopes + self.state.builtin_scopes if item.get("id") in scope_ids]
             self._reply(200, scopes)
         else:
             self._reply(404)
@@ -150,6 +162,7 @@ class FakeKeycloakHandler(BaseHTTPRequestHandler):
             scope = next((item for item in self.state.scopes if item.get("id") == parts[4]), None)
             if scope:
                 scope.update(payload)
+                self.state.scope_updates += 1
                 self._reply(204)
             else:
                 self._reply(404)
@@ -224,7 +237,14 @@ class KeycloakReconciliationTest(unittest.TestCase):
     def assert_api_clients_have_scope(self, server: FakeKeycloak) -> None:
         for client_id in API_CLIENT_IDS:
             client = next(item for item in server.clients if item["clientId"] == client_id)
-            self.assertEqual(client["defaultClientScopeIds"], ["scope-osac-api"], client_id)
+            expected = ["scope-osac-api"]
+            if client_id == "osac-controller":
+                expected.append("scope-kc-admin-api")
+            self.assertEqual(client["defaultClientScopeIds"], expected, client_id)
+
+    def assert_controller_has_admin_scope(self, server: FakeKeycloak) -> None:
+        controller = next(item for item in server.clients if item["clientId"] == "osac-controller")
+        self.assertIn("scope-kc-admin-api", controller["defaultClientScopeIds"])
 
     def reconcile(self, keycloak_url: str, *, client_id: str = "https://mcp.example.test/") -> None:
         RECONCILER.reconcile(keycloak_url, "admin", "password", client_id, "exchange-secret")
@@ -244,6 +264,7 @@ class KeycloakReconciliationTest(unittest.TestCase):
         self.assertEqual(mapper["config"]["included.custom.audience"], "osac-api")
         self.assertEqual(server.clients[0]["defaultClientScopeIds"], ["scope-osac-api"])
         self.assert_api_clients_have_scope(server)
+        self.assert_controller_has_admin_scope(server)
 
     def test_missing_exchange_client_is_created_and_assigned_scope(self) -> None:
         server, keycloak_url = self.start_keycloak()
@@ -276,7 +297,10 @@ class KeycloakReconciliationTest(unittest.TestCase):
             if client_id in {"osac-csi-driver", "osac-mcp-client"}:
                 continue
             client = next(item for item in server.clients if item["clientId"] == client_id)
-            self.assertEqual(client["defaultClientScopeIds"], ["scope-osac-api"], client_id)
+            expected = ["scope-osac-api"]
+            if client_id == "osac-controller":
+                expected.append("scope-kc-admin-api")
+            self.assertEqual(client["defaultClientScopeIds"], expected, client_id)
 
     def test_missing_first_party_clients_do_not_block_scope_only_upgrade(self) -> None:
         server, keycloak_url = self.start_keycloak()
@@ -345,7 +369,7 @@ class KeycloakReconciliationTest(unittest.TestCase):
         self.reconcile(keycloak_url)
         self.reconcile(keycloak_url)
 
-        self.assertEqual(server.scope_assignment_puts, len(API_CLIENT_IDS) + 1)
+        self.assertEqual(server.scope_assignment_puts, len(API_CLIENT_IDS) + 2)
 
     def test_https_requires_a_configured_ca(self) -> None:
         with (
@@ -366,6 +390,24 @@ class KeycloakReconciliationTest(unittest.TestCase):
         self.assertEqual(server.mapper_creates, 0)
         self.assertEqual(len(scope["protocolMappers"]), 1)
         self.assertEqual(scope["protocolMappers"][0]["name"], RECONCILER.AUDIENCE_MAPPER["name"])
+
+    def test_keycloak_omitted_empty_scope_attributes_are_current(self) -> None:
+        server, keycloak_url = self.start_keycloak()
+        scope = {
+            "id": "scope-osac-api",
+            "name": RECONCILER.SCOPE_NAME,
+            "protocol": "openid-connect",
+            "attributes": {
+                key: value for key, value in RECONCILER.SCOPE_ATTRIBUTES.items() if value
+            },
+            "protocolMappers": [dict(RECONCILER.AUDIENCE_MAPPER)],
+        }
+        server.scopes.append(scope)
+
+        self.reconcile(keycloak_url)
+
+        self.assertEqual(server.scope_updates, 0)
+        self.assertEqual(server.mapper_creates, 0)
 
     def test_existing_incorrect_audience_mapper_is_repaired(self) -> None:
         server, keycloak_url = self.start_keycloak()
@@ -438,6 +480,19 @@ class KeycloakReconciliationTest(unittest.TestCase):
         self.assertEqual(server.optional_scope_deletes, 1)
         self.assertEqual(osac_cli["optionalClientScopeIds"], [])
         self.assertEqual(osac_cli["defaultClientScopeIds"], [scope_id])
+
+    def test_optional_admin_scope_assignment_is_promoted_to_default(self) -> None:
+        server, keycloak_url = self.start_keycloak()
+        self.reconcile(keycloak_url)
+        controller = next(client for client in server.clients if client["clientId"] == "osac-controller")
+        controller["defaultClientScopeIds"].remove("scope-kc-admin-api")
+        controller["optionalClientScopeIds"] = ["scope-kc-admin-api"]
+
+        self.reconcile(keycloak_url)
+
+        self.assertEqual(server.optional_scope_deletes, 1)
+        self.assertEqual(controller["optionalClientScopeIds"], [])
+        self.assertIn("scope-kc-admin-api", controller["defaultClientScopeIds"])
 
     def test_existing_incorrect_scope_is_repaired(self) -> None:
         server, keycloak_url = self.start_keycloak()

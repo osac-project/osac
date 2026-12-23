@@ -106,7 +106,7 @@ jobs:
       OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
 
-  # The Netris suites, only for an entry with a networking change (the `connectivity` filter of .github/e2e-policy.yml).
+  # The Netris suites, only for an entry that their filters in .github/e2e-policy.yml match.
   # Each runs as `<suite>-run`, and the job named after the suite only reports how that ended. The result job of osac-ci
   # follows a suite by its deepest jobs, but a Netris suite is several jobs in a row (provision, push-secrets, e2e,
   # teardown) of which GitHub lists only those that have started, and provision and teardown sit deeper than the tests:

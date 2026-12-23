@@ -4,12 +4,15 @@ A phased process for contributing a new storage provider to the OSAC CSI
 routing meta-driver (`osac-csi-driver`), from the API contract to a tenant
 consuming a volume.
 
-The process is built around the two failure modes this path is known for:
+The process is built around the failure modes this path is known for:
 
 - **Drift** — the same provider constant (routing keys, socket paths) is
   copied in several components; nothing fails when the copies diverge.
 - **Late failure** — a provider advertised in the API or charts before its
   implementation exists is discovered by a tenant, at provision time.
+- **Reinvention** — writing vendor deployments from scratch instead of
+  deriving them from the vendor's official manifests; images, mounts and
+  privileges drift from what the plugin actually needs.
 
 Each phase is an independently mergeable change with a gate. Do not start a
 phase before the previous gate passes; in particular, never advertise a
@@ -154,12 +157,63 @@ affected consumers (fulfillment-service, osac-operator, osac-csi-driver).
 
 At this point the provider exists in the API but is deliberately advertised
 nowhere. A StorageBackend using the new key can be created, but volumes will
-fail with `ProviderNotImplemented` — expected until Phase 2.
+fail with `ProviderNotImplemented` — expected until Phase 3.
 
 **Gate:** both generated trees are regenerated and committed; all consumers
 compile; `make -C proto lint` passes.
 
-### Phase 2 — Vendor provisioner
+### Phase 2 — Vendor driver analysis
+
+The OSAC vendor controller and the routed node part are derived from the
+vendor's official CSI driver deployment, not written from scratch. Start
+from the vendor's official distribution — Helm chart, operator manifests or
+raw YAMLs — and analyze both parts before writing any OSAC code.
+
+**Controller part** (the source for the csi-backends Deployment, Phase 4):
+
+- The container that serves the CSI controller plugin and its image —
+  repository and tag, pinned exactly as the vendor ships it (e.g.
+  `docker.io/vastdataorg/csi`, `registry.connect.redhat.com/netapp/trident`,
+  `docker.io/portworx/px-pure-csi-driver`). OSAC reuses vendor images
+  verbatim.
+- The container args, env and configuration the controller needs (endpoint,
+  management host, plugin mode).
+- Which sidecars the vendor ships (provisioner, attacher, resizer,
+  snapshotter, registrar): OSAC deploys none of them. The operator issues
+  raw CSI RPCs to the controller and the meta-driver carries its own
+  sidecars, so only the plugin container is deployed.
+- Prerequisites the controller assumes: CRDs, TLS certificate or credential
+  Secrets, registry pull secrets.
+
+**Node part** (the source for the node DaemonSet, Phase 4):
+
+- The image and the socket path the node plugin registers (`CSI_ENDPOINT`);
+  this becomes `vendors.<vendor>.node.socketPath` and the constant copied in
+  the four places named in Phase 4.
+- Required hostPath mounts and privileges: kubelet dir with bidirectional
+  mount propagation, host `/dev` or `/host` for device discovery, host
+  networking, privileged SCC. Replicate exactly what the vendor's node
+  DaemonSet needs and no more, and document deviations from the vendor
+  chart in template comments (`vast-node.yaml` is the model).
+- Protocol variants that need their own process or sidecars (VAST NFS runs
+  statd and rpcbind on the host network).
+
+**Wire contract** (the source for the provisioner, Phase 3):
+
+- The exact `CreateVolume` request the vendor controller accepts:
+  `volume_capabilities`, required `parameters`, per-request `secrets`,
+  `fs_type` quirks (VAST rejects `fs_type=nfs`), and whether controller-side
+  attach is required at all (the `none` route). Verify against a running
+  controller where possible and record it in `charts/csi-backends/README.md`
+  (touchpoint 8) — the verified VAST contract table there is the model.
+
+This phase changes no repository code; its deliverables feed Phases 3 and 4.
+
+**Gate:** controller and node images identified and pinned; socket path,
+mounts and privileges known; the `CreateVolume` wire contract and
+prerequisites recorded in `charts/csi-backends/README.md`.
+
+### Phase 3 — Vendor provisioner
 
 Actual provisioning is done by the osac-operator Volume reconciler, which
 dials the vendor CSI controller. Implement the `VendorProvisioner` interface
@@ -181,8 +235,10 @@ Test against the fake vendor, not a real backend: the operator's
 (`osac-csi-driver/test/sanity/fakevendor_test.go`) are the existing pieces. A
 fake vendor CSI controller that asserts the `CreateVolume` wire contract your
 provisioner emits is the smallest reliable check; there is no storage
-contract suite analogous to `tests/contract/network-task/` yet. Record the
-verified contract in `charts/csi-backends/README.md` (touchpoint 8).
+contract suite analogous to `tests/contract/network-task/` yet. Assert the
+contract recorded in Phase 2, and update
+`charts/csi-backends/README.md` (touchpoint 8) with anything the fake vendor
+disproves.
 
 ```bash
 cd osac-operator
@@ -190,16 +246,19 @@ make fmt lint test
 ```
 
 **Gate:** the provisioner is registered and covered by Envtest-backed tests;
-the wire contract is recorded in `charts/csi-backends/README.md`.
+the Phase 2 wire contract holds against the fake vendor.
 
-### Phase 3 — CSI charts
+### Phase 4 — CSI charts
 
 Now — and only now — advertise the provider in the charts.
 
 1. Add a vendor CSI controller template under
-   `osac-csi-driver/charts/csi-backends/templates/` (Deployment + Service
-   exposing the raw CSI gRPC API on port 50051 in the `osac-csi-backends`
-   namespace) and a values block under `charts/csi-backends/values.yaml`:
+   `osac-csi-driver/charts/csi-backends/templates/`, built from the Phase 2
+   controller analysis: the vendor's controller image, args and env, with
+   the vendor's sidecars dropped, exposed as a Deployment + Service serving
+   the raw CSI gRPC API on port 50051 in the `osac-csi-backends` namespace.
+   Add a values block with the Phase 2 image pins under
+   `charts/csi-backends/values.yaml`:
 
    ```yaml
    <vendor>:
@@ -215,10 +274,12 @@ Now — and only now — advertise the provider in the charts.
    Document prerequisites (CRDs, certificate or credential Secrets, registry
    pull secrets) in `charts/csi-backends/README.md`.
 
-2. Add a node DaemonSet template (`templates/<vendor>-node.yaml`) running the
-   vendor node plugin with `CSI_ENDPOINT=unix://<socketPath>/csi.sock`, a
-   `vendors.<vendor>` block in `values.yaml` (image, config,
-   `node.socketPath`), and extend `values.schema.json` accordingly.
+2. Add a node DaemonSet template (`templates/<vendor>-node.yaml`) derived
+   from the Phase 2 node analysis: the vendor's node image running with
+   `CSI_ENDPOINT=unix://<socketPath>/csi.sock` and the hostPath mounts and
+   privileges the vendor's own DaemonSet needs. Add a `vendors.<vendor>`
+   block in `values.yaml` (image, config, `node.socketPath`), and extend
+   `values.schema.json` accordingly.
 
 3. Add the routing entry to `controller.vendorControllers` — the provider key
    and the Service from step 1, or `none` when there is no shared controller
@@ -236,7 +297,7 @@ Now — and only now — advertise the provider in the charts.
    controllers; expect this surface to shrink, not grow.
 
 The socket path is duplicated in four places with no automated sync check:
-the chart values here, the AAP service role (Phase 4), the AAP
+the chart values here, the AAP service role (Phase 5), the AAP
 `osac_csi_storage` template role, and the `csi_driver_install`
 integration-target assertions. Keep all four identical by hand until a drift
 check exists.
@@ -252,7 +313,7 @@ make test
 identical; `vendorControllers` advertises only providers with a registered
 provisioner.
 
-### Phase 4 — Deployment automation
+### Phase 5 — Deployment automation
 
 Add the provider to the AAP role
 `osac-aap/collections/ansible_collections/osac/service/roles/csi_driver_install/defaults/main.yaml`:
@@ -282,10 +343,10 @@ make lint
 uv run --group development pytest tests/unit
 ```
 
-**Gate:** all three role maps updated; lint and unit tests pass; the socket
-path matches the Phase 3 copies.
+**Gate:** all five role maps updated; lint and unit tests pass; the socket
+path matches the Phase 4 copies.
 
-### Phase 5 — Console and documentation
+### Phase 6 — Console and documentation
 
 The provider is now fully functional through the API and CLI, but invisible
 in the console and undocumented. Onboarding is complete only when both are
@@ -311,7 +372,7 @@ states its tenancy model.
 With all gates passed, the Cloud Provider Admin registers a StorageBackend
 for the provider and its StorageTiers; tenant onboarding then creates the
 per-tenant StorageClasses and exposes the tiers to tenants. Do not create
-tiers that resolve to the new provider before Phase 2's gate — the tiers
+tiers that resolve to the new provider before Phase 3's gate — the tiers
 would be selectable and fail at provision time.
 
 ## Multitenancy requirements
@@ -358,7 +419,7 @@ tenant ── StorageClass (osac.openshift.io/tenant label, tenant parameter)
   as CSI secrets must not appear in logs, fixtures or chart values; see the
   repository coding-safety rules.
 
-**Tenancy declaration.** The provider page (Phase 5) must state: which
+**Tenancy declaration.** The provider page (Phase 6) must state: which
 [tenancy model](../tenancy/) the integration uses, what the vendor
 enforces as the storage-side tenant boundary, and what a tenant sees when
 provisioning fails. In the shared model, the `osac.openshift.io/tenant=csp-managed`
@@ -397,6 +458,9 @@ this list is a complete contribution, regardless of how it is sliced:
 
 - [ ] Provider key and display name in the proto enum; both generated trees
       regenerated and committed
+- [ ] Vendor controller and node deployments derive from the vendor's
+      official driver — images pinned, sidecars dropped, deviations from the
+      vendor chart documented in template comments
 - [ ] `VendorProvisioner` implemented, registered, and covered by
       Envtest-backed tests; wire contract recorded in `charts/csi-backends/README.md`
 - [ ] Both CSI charts lint; CSI sanity passes; node socket path identical in

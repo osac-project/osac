@@ -132,6 +132,12 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
 A change under a directory runs the parts below, and a part that applies has to pass before `CI` does: there is no way
 to merge around it (only an organization admin bypassing the rule). Everything else shows as skipped inside the run. Every
 change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filters/ci-filters.yml` are the source.
+A separate, non-required `Advisory linters` workflow reports ShellCheck,
+actionlint and Hadolint findings on tracked first-party files. It is outside
+the required `CI` workflow, so existing findings remain visible without
+blocking unrelated changes or being treated as a failed `CI` job by the merge
+queue watcher. Pins, scope, exclusions, local commands and the baseline are in the
+[CI linting guide](../docs/testing/ci-linting.md).
 
 | Directory | Required parts of `CI` |
 |---|---|

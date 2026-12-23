@@ -19,6 +19,10 @@ FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d
 # The shipped E2E fixtures create resources through the osac CLI.
 # Build it from the same source tree so the image and the checked-out tests
 # agree on the client behavior.
+#
+# This is a release artifact, so its Red Hat bases are intentionally
+# digest-pinned as an exception to the repository's floating-tag policy. When
+# the runtime base changes, regenerate tests/conformance/rpms.lock.yaml.
 FROM registry.access.redhat.com/ubi9/go-toolset:1.27@sha256:e4d929b06a0eb3388e3cd3ffa031f405e3c42426e1b04d3641dae07b89abd195 AS osac
 
 # Create the output directory as root, then build as the image's non-root
@@ -82,7 +86,8 @@ COPY tests/conformance/install-rpms.py /tmp/install-rpms.py
 USER 0
 RUN PYTHONPATH=/opt/app-root/lib/python3.12/site-packages \
     /opt/app-root/bin/python /tmp/install-rpms.py /tmp/rpms.lock.yaml \
-    && rm -f /tmp/rpms.lock.yaml /tmp/install-rpms.py
+    && rm -f /tmp/rpms.lock.yaml /tmp/install-rpms.py \
+    && mkdir -p /results && chown 1001:0 /results
 USER 1001
 
 # The suite reads its own image digest from the container runtime socket. Any
@@ -130,7 +135,7 @@ COPY --chown=1001:0 tests/e2e /tests/e2e
 # The conformance test tree must import from /tests/conformance/tests, not as
 # ``tests.*``: removing its root __init__.py leaves the installed tests
 # package untouched for the E2E helpers.
-RUN rm -f /tests/conformance/tests/__init__.py && mkdir -p /results && chown 1001:0 /results
+RUN rm -f /tests/conformance/tests/__init__.py
 
 WORKDIR /
 

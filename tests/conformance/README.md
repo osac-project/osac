@@ -118,6 +118,10 @@ that lockfile with `rpm-lockfile-prototype` whenever `rpms.in.yaml`,
 `install-rpms.py` downloads each pinned RPM and verifies its SHA-256 checksum
 before installing the complete closure with `rpm`.
 
+The Red Hat base images are digest-pinned intentionally because this is a
+release artifact. This is an exception to the repository's normal
+floating-tag policy for Red Hat images.
+
 Then run from the prepared run directory, which holds `config/`. Use a fresh
 per-run results directory each time, not the parent `results/` directory:
 

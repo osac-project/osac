@@ -41,6 +41,9 @@ const (
 // CloudProviderAdminRoleID is the canonical ID of the seeded shared Role.
 const CloudProviderAdminRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 
+// TenantAdminRoleID is the canonical ID of the seeded shared tenant-admin Role.
+const TenantAdminRoleID = "019dd9f6-36cd-78bf-9fa2-1be4464108b0"
+
 const bootstrapAdminGroup = "admins"
 
 const csiClientID = "osac-csi-driver"
@@ -51,7 +54,7 @@ var humanRoleIDs = map[string]string{
 	CloudProviderAdminRole:      CloudProviderAdminRoleID,
 	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
 	CloudProviderReaderRole:     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
-	TenantAdminRole:             "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
+	TenantAdminRole:             TenantAdminRoleID,
 	TenantReaderRole:            "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
 	TenantUser:                  "019dd9f6-36cf-77bc-8041-c6a6a415c185",
 	TenantIDPManagerRole:        "019dd9f6-d573-beaa-41c5-96965e594cc6",

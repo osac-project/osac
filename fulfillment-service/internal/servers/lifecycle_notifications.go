@@ -58,7 +58,7 @@ func enqueueLifecycleOutbox(
 		Severity:           severity,
 		Title:              fmt.Sprintf("%s %s is %s", kind, name, label),
 		Description:        fmt.Sprintf("%s %s transitioned to %s.", kind, name, label),
-		Recipient:          creator,
+		Recipients:         []string{creator},
 		MatchSubscriptions: true,
 		Details: map[string]string{
 			"lifecycle": label,

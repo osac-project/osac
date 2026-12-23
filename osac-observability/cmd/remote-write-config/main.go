@@ -47,6 +47,7 @@ const (
 )
 
 type config struct {
+	Cutover                   bool
 	Enabled                   bool
 	ReceiveURL                string
 	PlatformNamespaces        []string
@@ -110,6 +111,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("OBSERVABILITY_ENABLED: %w", err)
 	}
 	cfg.Enabled = enabled
+	if confirmation := getenv("OBS_ACM_CUTOVER"); confirmation != "" {
+		if confirmation != "replacement-and-ownership-verified" || enabled || getenv("OBS_RECEIVE_URL") == "" {
+			return config{}, fmt.Errorf("OBS_ACM_CUTOVER requires replacement-and-ownership-verified, disabled standalone writes and explicit OBS_RECEIVE_URL")
+		}
+		cfg.Cutover = true
+	}
 	if value := getenv("OBS_RECEIVE_URL"); value != "" {
 		cfg.ReceiveURL = value
 	}
@@ -163,6 +170,19 @@ func (cfg config) options() remotewrite.Options {
 const updateAttempts = 3
 
 func run(ctx context.Context, client kubernetes.Interface, cfg config) error {
+	if cfg.Cutover {
+		for _, target := range []struct{ namespace, name, section string }{
+			{cfg.Namespace, cfg.Name, "prometheusK8s"},
+			{cfg.UWMNamespace, cfg.UWMName, "prometheus"},
+		} {
+			if err := upsertConfigMap(ctx, client, target.namespace, target.name, false, false, func(data []byte) ([]byte, error) {
+				return remotewrite.RemoveWriter(data, target.section, cfg.ReceiveURL)
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if err := upsertConfigMap(ctx, client, cfg.Namespace, cfg.Name, cfg.Enabled, false, func(data []byte) ([]byte, error) {
 		return remotewrite.Merge(data, cfg.options())
 	}); err != nil {

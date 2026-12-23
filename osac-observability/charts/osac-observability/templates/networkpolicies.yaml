@@ -1,4 +1,4 @@
-{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- if include "osac-observability.standaloneStack" . }}
 {{- $ns := include "osac-observability.namespace" . -}}
 {{- $thanosLabels := dict "app.kubernetes.io/name" "thanos" -}}
 # Every policy selects pods by the labels this chart renders or by the role
@@ -184,14 +184,66 @@ spec:
   policyTypes:
     - Ingress
   ingress: []
+{{ end }}
+{{- if include "osac-observability.acmStack" . }}
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: osac-coo-federation
+  namespace: {{ include "osac-observability.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+      prometheus: osac-applications
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.global.observability.acm.federationNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.global.observability.acm.federationApp | quote }}
+      ports:
+        - protocol: TCP
+          port: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-exporter
+  namespace: {{ include "osac-observability.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "osac-observability.componentSelectorLabels" (dict "root" . "component" "inventory-exporter") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: osac-applications
+      ports:
+        - protocol: TCP
+          port: 8080
+{{ end }}
+{{- if dig "observability" "enabled" false (.Values.global | default dict) }}
+{{- $ns := include "osac-observability.namespace" . -}}
+---
+{{- /* Ingress only: ACM egress depends on the operator-provided query URL,
+       issuer, DNS and API endpoints. See the hub verification runbook. */}}
 # The admin Route reaches the gate on the container port 9092. The same pod
 # also runs the allowlist on 9091; that stays closed to every other pod, so
 # nothing can skip the gate by connecting to the pod IP. Traffic between the
 # containers inside the pod uses loopback and is not filtered by NetworkPolicy.
 # The Route enters through the OpenShift router namespace, which carries this
 # policy-group label. Kubelet probes come from the node and are not filtered, so
-# the containers keep their httpGet and tcpSocket probes.
+# the containers keep their httpGet and tcpSocket probes. Both backends keep
+# this policy: the gates are OSAC's admin query surface wherever the samples
+# live.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -213,6 +265,10 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+{{ end }}
+{{- if include "osac-observability.standaloneStack" . }}
+{{- $ns := include "osac-observability.namespace" . -}}
+{{- $thanosLabels := dict "app.kubernetes.io/name" "thanos" -}}
 ---
 # Only the platform Prometheus and UWM write through the stamper. It is an
 # in-cluster hop with no Route, so no ingress-group entry is needed; the

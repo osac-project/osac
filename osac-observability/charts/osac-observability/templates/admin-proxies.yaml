@@ -6,6 +6,10 @@
 {{- $metricsAuth := $services.metricsAuth | default dict -}}
 {{- $ns := include "osac-observability.namespace" . -}}
 {{- $queryURL := printf "http://thanos-query.%s.svc.cluster.local:9090" $ns -}}
+{{- $acm := include "osac-observability.acmStack" . -}}
+{{- if $acm -}}
+{{- $queryURL = $observability.acm.queryURL | quote -}}
+{{- end -}}
 {{- /* Authentication comes first: the Route reaches the gate, which answers
        with a plain 401 or 403 on the bearer path and forwards an authorised
        request to the allowlist sidecar on loopback. The sidecar forwards only
@@ -20,9 +24,6 @@
 {{- $audiences := $keycloak.adminAudience | default "osac-ui,osac-cli" | toString -}}
 {{- $adminRole := $keycloak.keycloakAdminRole | default "cloud-provider-admin" -}}
 {{- $openshiftGroup := $admin.openshiftGroup | default "osac-cloud-infrastructure-admins" -}}
-{{- /* Both admin paths share one implementation of the endpoint set and
-       neither adds a matcher: the sidecar forwards the request exactly as the
-       authorised admin sent it. */ -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,6 +44,10 @@ spec:
         {{- include "osac-observability.adminProxyLabels" (dict "root" . "instance" "thanos-query-admin") | nindent 8 }}
         osac.openshift.io/observability-role: query-auth-proxy
     spec:
+      {{- if $acm }}
+      serviceAccountName: osac-acm-query
+      automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         {{- include "osac-observability.podSecurityContext" . | nindent 8 }}
       containers:
@@ -56,6 +61,12 @@ spec:
               value: ":9092"
             - name: MODE
               value: keycloak
+            {{- if $acm }}
+            - name: SCOPE_LABEL
+              value: visibility
+            - name: SCOPE_VALUE
+              value: "platform|provider"
+            {{- end }}
             - name: ALLOWLIST_URL
               value: {{ $allowlistURL | quote }}
             - name: OIDC_ISSUER_URL
@@ -101,6 +112,12 @@ spec:
               value: ":9091"
             - name: UPSTREAM_URL
               value: {{ $queryURL }}
+            {{- if $acm }}
+            - name: UPSTREAM_CA_FILE
+              value: /etc/mco/ca.crt
+            - name: UPSTREAM_TOKEN_FILE
+              value: /etc/mco/token
+            {{- end }}
             - name: ALLOWLIST_FILE
               value: /etc/query-allowlist/endpoints.txt
           ports:
@@ -122,10 +139,29 @@ spec:
           securityContext:
             {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- if $acm }}
+            - name: mco
+              mountPath: /etc/mco
+              readOnly: true
+            {{- end }}
             - name: query-allowlist
               mountPath: /etc/query-allowlist
               readOnly: true
       volumes:
+        {{- if $acm }}
+        - name: mco
+          projected:
+            sources:
+              - configMap:
+                  name: {{ $observability.acm.queryCAConfigMap | quote }}
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - serviceAccountToken:
+                  audience: {{ $observability.acm.queryTokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         - name: query-allowlist
           configMap:
             name: osac-observability-query-allowlist
@@ -214,6 +250,12 @@ spec:
               value: ":9091"
             - name: UPSTREAM_URL
               value: {{ $queryURL }}
+            {{- if $acm }}
+            - name: UPSTREAM_CA_FILE
+              value: /etc/mco/ca.crt
+            - name: UPSTREAM_TOKEN_FILE
+              value: /etc/mco/token
+            {{- end }}
             - name: ALLOWLIST_FILE
               value: /etc/query-allowlist/endpoints.txt
           ports:
@@ -235,10 +277,29 @@ spec:
           securityContext:
             {{- include "osac-observability.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- if $acm }}
+            - name: mco
+              mountPath: /etc/mco
+              readOnly: true
+            {{- end }}
             - name: query-allowlist
               mountPath: /etc/query-allowlist
               readOnly: true
       volumes:
+        {{- if $acm }}
+        - name: mco
+          projected:
+            sources:
+              - configMap:
+                  name: {{ $observability.acm.queryCAConfigMap | quote }}
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - serviceAccountToken:
+                  audience: {{ $observability.acm.queryTokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         - name: query-allowlist
           configMap:
             name: osac-observability-query-allowlist

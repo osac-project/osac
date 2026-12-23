@@ -13,6 +13,72 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestACMCutoverPreservesOtherWriters(t *testing.T) {
+	env := map[string]string{"OBS_ACM_CUTOVER": "replacement-and-ownership-verified"}
+	get := func(k string) string { return env[k] }
+	if _, err := loadConfig(get); err == nil {
+		t.Fatal("accepted implicit prior URL")
+	}
+	env["OBS_RECEIVE_URL"] = defaultReceiveURL
+	cfg, err := loadConfig(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers = `
+  externalLabels: {managed_by: osac}
+  remoteWrite:
+    - {name: team, url: https://team}
+    - {name: osac, url: ` + defaultReceiveURL + `}
+`
+	client := fake.NewSimpleClientset(existingConfigMap("enableUserWorkload: true\nprometheusK8s:"+writers),
+		existingUWMConfigMap("prometheus:"+writers), existingCASecret(), caSourceConfigMap())
+	ctx := context.Background()
+	for i := range 2 {
+		client.ClearActions()
+		if err := run(ctx, client, cfg); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range client.Actions() {
+			if a.GetResource().Resource != "configmaps" || (a.GetVerb() != "get" && (i != 0 || a.GetVerb() != "update")) {
+				t.Fatalf("unexpected action %v", a)
+			}
+		}
+		for ns, name := range map[string]string{cfg.Namespace: cfg.Name, cfg.UWMNamespace: cfg.UWMName} {
+			cm, err := client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := cm.Data[dataKey]
+			if strings.Contains(data, defaultReceiveURL) || !strings.Contains(data, "https://team") ||
+				!strings.Contains(data, "managed_by: osac") || (ns == cfg.Namespace && !strings.Contains(data, "enableUserWorkload: true")) {
+				t.Fatal(data)
+			}
+		}
+	}
+	if err := run(ctx, client, testConfig(true)); err != nil {
+		t.Fatal(err)
+	}
+	for ns, name := range map[string]string{cfg.Namespace: cfg.Name, cfg.UWMNamespace: cfg.UWMName} {
+		cm, err := client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := cm.Data[dataKey]
+		if strings.Count(data, defaultReceiveURL) != 1 || !strings.Contains(data, "https://team") ||
+			(ns == cfg.Namespace && !strings.Contains(data, "enableUserWorkload: true")) {
+			t.Fatalf("incomplete rollback in %s: %s", name, data)
+		}
+	}
+	secret, err := client.CoreV1().Secrets(cfg.UWMNamespace).Get(ctx, cfg.UWMRemoteWriteCASecret, metav1.GetOptions{})
+	if err != nil || string(secret.Data[cfg.UWMRemoteWriteCAKey]) != "test-ca" {
+		t.Fatalf("UWM trust not restored: %v", err)
+	}
+	ca, err := client.CoreV1().ConfigMaps(cfg.ServiceMonitorCANamespace).Get(ctx, cfg.ServiceMonitorCAConfigMap, metav1.GetOptions{})
+	if err != nil || ca.Data[cfg.ServiceMonitorCAKey] != "test-ca" {
+		t.Fatalf("ServiceMonitor trust not restored: %v", err)
+	}
+}
+
 func testConfig(enabled bool) config {
 	return config{
 		Enabled:                   enabled,

@@ -11,6 +11,17 @@
        ServiceAccount that serves the admin Route, and the group read is
        narrowed to the configured group; OSAC never creates or edits it. */ -}}
 {{- $name := printf "%s-thanos-query-admin-token-review" .Release.Name -}}
+{{- if include "osac-observability.acmStack" . }}
+# The hub owner grants query-only access to this account and the OpenShift
+# gate account. Neither needs token creation privileges for a projection.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: osac-acm-query
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+---
+{{ end -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

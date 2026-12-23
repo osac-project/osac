@@ -66,6 +66,20 @@ case "$*" in
       exit 1
     fi
     ;;
+  "get configmap "*" -n osac-observability"*)
+    if [ "${STUB_CA_CONFIGMAP:-missing}" != "present" ]; then
+      name=$(printf '%s' "$*" | cut -d' ' -f3)
+      echo "Error from server (NotFound): configmaps \"${name}\" not found" >&2
+      exit 1
+    fi
+    if [[ $* == *jsonpath=* ]]; then cat "${STUB_CA_FILE}"; fi
+    ;;
+  "get statefulset thanos-receive -n osac-observability --ignore-not-found -o name")
+    case "${STUB_STANDALONE_RECEIVE:-absent}" in
+      deployed) echo statefulset.apps/thanos-receive ;;
+      forbidden|timeout) echo 'NotFound proxy error' >&2; exit 1 ;;
+    esac
+    ;;
   "get --raw /apis/cert-manager.io/v1")
     if [ "${STUB_CERTMANAGER:-missing}" != "served" ]; then
       echo 'Error from server (NotFound): the server could not find the requested resource' >&2
@@ -106,7 +120,8 @@ expect_exit() {
   local output="${TMP_DIR}/${name}.log"
   local status=0
   # shellcheck disable=SC2086 # the extra arguments are KEY=VALUE assignments
-  env "$@" bash "${GATE}" >"${output}" 2>&1 || status=$?
+  env "$@" bash -c 'source "$1"; if [[ $backend == acm ]]; then source "$2"; fi' _ \
+    "${GATE}" "${GATE%/*}/validate-acm-ca.sh" >"${output}" 2>&1 || status=$?
   if [ "${status}" != "${expected_status}" ]; then
     echo "ERROR: ${name} exited ${status}, expected ${expected_status}" >&2
     cat "${output}" >&2
@@ -208,4 +223,139 @@ expect_exit validated 0 'observability prerequisites validated' \
 expect_exit disabled 0 'observability is disabled; skipping prerequisites' \
   OBSERVABILITY_ENABLED=false
 
+# ---- ACM backend branches ----
+export STUB_CA_FILE="${TMP_DIR}/ca.crt"
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 1 \
+  -keyout "${TMP_DIR}/key" -out "${STUB_CA_FILE}" 2>/dev/null
+# backend=acm must not require the standalone bucket settings: no Secret with
+# AWS keys, no endpoint DNS check. It must create the namespace (the gates run
+# there) and require the query CA ConfigMap.
+
+expect_exit acm-disabled 0 'observability is disabled; skipping prerequisites' \
+  OBSERVABILITY_ENABLED=false OBS_BACKEND=acm
+
+expect_exit acm-missing-query-url 1 \
+  'global.observability.acm.queryURL must be set when global.observability.backend is "acm"' \
+  OBS_BACKEND=acm OBS_ACM_QUERY_URL=
+
+expect_exit acm-missing-ca-config-map 1 \
+  'global.observability.acm.queryCAConfigMap must be set when global.observability.backend is "acm"' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=
+
+expect_exit acm-missing-token-audience 1 \
+  'global.observability.acm.queryTokenAudience must be set when global.observability.backend is "acm"' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=
+
+# The CA ConfigMap must exist in osac-observability; the backend identity
+# reads it to trust the hub route.
+expect_exit acm-missing-ca-config-map-object 1 \
+  'observability query CA ConfigMap "acm-query-ca" was not found in namespace "osac-observability"' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=osac-observability \
+  STUB_NAMESPACE=present STUB_SECRET=missing STUB_CA_CONFIGMAP=missing
+
+acm_first_install_calls="${TMP_DIR}/acm-first-install.calls"
+expect_exit acm-first-install-creates-namespace 0 \
+  'observability prerequisites validated' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=osac-observability \
+  STUB_NAMESPACE=absent STUB_SECRET=missing STUB_CA_CONFIGMAP=present \
+  STUB_CERTMANAGER=served \
+  STUB_CALLS="${acm_first_install_calls}"
+expect_calls "${acm_first_install_calls}" \
+  'create namespace osac-observability'
+
+# A live switch is rejected: silently retiring Receive while it holds the only
+# copy of the history would strand the platform write path. The probe uses
+# the standalone Receive StatefulSet, which no ACM-mode render creates.
+expect_exit acm-live-switch-rejected 1 \
+  'refusing the unsafe live switch to the ACM backend' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=osac-observability \
+  STUB_NAMESPACE=present STUB_SECRET=missing STUB_CA_CONFIGMAP=present \
+  STUB_STANDALONE_RECEIVE=deployed
+
+# When the probe cannot tell whether the standalone stack is deployed (any
+# error other than NotFound), the gate fails closed with the cutover
+# procedure named instead of guessing.
+expect_exit acm-live-switch-unknown-state 1 \
+  'run the documented standalone-to-ACM cutover procedure' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=osac-observability \
+  STUB_NAMESPACE=present STUB_SECRET=missing STUB_CA_CONFIGMAP=present \
+  STUB_STANDALONE_RECEIVE=forbidden
+
+# The gate's ACM happy path: prerequisites set, namespace present, CA
+# ConfigMap found, no standalone stack deployed. The remote-write cleanup
+# itself is not exercised here: the Job renders only through an in-cluster
+# lookup that `helm template` cannot reach, so the render test covers it.
+expect_exit acm-validated 0 \
+  'observability prerequisites validated' \
+  OBS_BACKEND=acm \
+  OBS_ACM_QUERY_URL=https://observability.example.com/api/metrics \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+  OBS_ACM_QUERY_TOKEN_AUDIENCE=osac-observability \
+  STUB_NAMESPACE=present STUB_SECRET=missing STUB_CA_CONFIGMAP=present \
+  STUB_CERTMANAGER=served
+
+expect_exit acm-inconclusive-inventory 1 'could not determine' \
+  OBS_BACKEND=acm OBS_ACM_QUERY_URL=https://hub.example \
+  OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca OBS_ACM_QUERY_TOKEN_AUDIENCE=osac \
+  STUB_NAMESPACE=present STUB_CA_CONFIGMAP=present STUB_STANDALONE_RECEIVE=timeout
+# Render the real hook with lookup calls bound to a local object inventory.
+chart="${TMP_DIR}/lookup"
+mkdir -p "${chart}/templates"
+printf 'apiVersion: v2\nname: lookup\nversion: 0.1.0\n' >"${chart}/Chart.yaml"
+cat >"${chart}/templates/_helpers.tpl" <<'EOF'
+{{- define "osac.fullname" -}}osac{{- end -}}
+{{- define "fixture.lookup" -}}
+{{- $key := printf "%s/%s/%s/%s" (index . 1) (index . 2) (index . 3) (index . 4) -}}
+{{- index (index . 0) $key | default dict | toJson -}}
+{{- end -}}
+EOF
+sed -E 's/lookup ("[^"]*" "[^"]*" "[^"]*" "[^"]*")/(include "fixture.lookup" (list $.Values.inventory \1) | fromJson)/g' \
+  "${REPO_ROOT}/osac-installer/charts/osac/templates/hooks/observability-remote-write.yaml" >"${chart}/templates/hook.yaml"
+lookup_case() {
+  local expected=$1 key=$2 object=$3 output
+  printf 'global: {observability: {enabled: true, backend: acm}}\ninventory:\n  "%s": %s\n' \
+    "$key" "$object" >"${chart}/values.yaml"
+  if output=$(helm template fixture "${chart}" 2>&1); then
+    [[ -z $expected && -z $output ]] || fail "unexpected acceptance or Job for $key $object: $output"
+  else
+    [[ -n $expected && $output == *"$expected"* ]] || fail "unexpected lookup failure: $output"
+  fi
+}
+platform=v1/ConfigMap/openshift-monitoring/cluster-monitoring-config
+uwm=v1/ConfigMap/openshift-user-workload-monitoring/user-workload-monitoring-config
+lookup_case '' "$platform" '{data: {config.yaml: "prometheusK8s: {remoteWrite: [{name: other, url: https://team}]}"}}'
+lookup_case 'legacy osac' "$platform" '{data: {config.yaml: "prometheusK8s: {remoteWrite: [{name: osac}]}"}}'
+lookup_case 'legacy osac' "$uwm" '{data: {config.yaml: "prometheus: {remoteWrite: [{name: osac}]}"}}'
+for malformed in '[' 'prometheusK8s: scalar' 'prometheusK8s: {remoteWrite: {}}' 'prometheusK8s: {remoteWrite: [scalar]}'; do
+  lookup_case 'cannot verify' "$platform" "{data: {config.yaml: \"$malformed\"}}"
+done
+lookup_case 'standalone inventory' apps/v1/Deployment/osac-observability/thanos-store '{kind: Deployment}'
+lookup_case 'standalone inventory' apps/v1/StatefulSet/osac-observability/thanos-compactor '{kind: StatefulSet}'
+lookup_case 'standalone inventory' apps/v1/Deployment/osac-observability/metrics-stamper '{kind: Deployment}'
+lookup_case 'standalone inventory' apps/v1/StatefulSet/osac-observability/thanos-receive '{kind: StatefulSet}'
+lookup_case 'standalone inventory' apps/v1/Deployment/osac-observability/thanos-query '{kind: Deployment}'
+lookup_case 'standalone inventory' v1/PersistentVolumeClaim/osac-observability/ '{items: [{kind: PersistentVolumeClaim}]}'
+echo invalid >"${TMP_DIR}/invalid"
+for file in /dev/null "${TMP_DIR}/invalid"; do
+  expect_exit acm-bad-ca 1 'invalid or empty ca.crt' OBS_BACKEND=acm \
+    OBS_ACM_QUERY_URL=https://hub.example OBS_ACM_QUERY_CA_CONFIG_MAP=acm-query-ca \
+    OBS_ACM_QUERY_TOKEN_AUDIENCE=osac STUB_CA_CONFIGMAP=present STUB_CA_FILE="$file"
+done
 echo 'Observability prerequisite gate checks passed.'

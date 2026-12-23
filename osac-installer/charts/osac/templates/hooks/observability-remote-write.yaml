@@ -4,46 +4,42 @@
 {{- $image := ($observability.services | default dict).metricsAuth | default dict -}}
 {{- $name := printf "%s-observability-remote-write" $fullname -}}
 {{- $enabled := $observability.enabled | default false -}}
-{{- /* The Job runs when observability is enabled, and also when observability
-       is disabled but the cluster still carries OSAC's settings: those have to
-       be removed on the disable path. A fresh disabled install must not touch
-       the monitoring namespaces, so fall back to an in-cluster lookup. lookup
-       returns nothing during `helm template`, which is exactly the fresh-render
-       semantics we want. */ -}}
-{{- $job := $enabled -}}
-{{- if not $enabled -}}
+{{- $backend := $observability.backend | default "standalone" | toString -}}
+{{- /* The Job runs when the standalone backend is enabled, and also when
+       observability is disabled but the cluster still carries OSAC's settings:
+       those have to be removed on the disable path. A fresh disabled install
+       must not touch the monitoring namespaces, so fall back to an in-cluster
+       lookup. lookup returns nothing during `helm template`, which is exactly
+       the fresh-render semantics we want.
+       ACM mode never configures a local remote write: the hook would point the
+       platform Prometheus at a stamper that no longer exists, silently
+       dropping every write. The disable-path cleanup still runs when a cluster
+       switches away from ACM, because the lookup finds the leftover entry. */ -}}
+{{- $job := and $enabled (eq $backend "standalone") -}}
+{{- if not $job -}}
   {{- $cm := lookup "v1" "ConfigMap" "openshift-monitoring" "cluster-monitoring-config" -}}
-  {{- if $cm -}}
-    {{- $raw := index ($cm.data | default dict) "config.yaml" | default "" -}}
-    {{- if $raw -}}
-      {{- $parsed := fromYaml $raw -}}
-      {{- if and (kindIs "map" $parsed) (hasKey $parsed "prometheusK8s") -}}
-        {{- $prom := index $parsed "prometheusK8s" -}}
-        {{- if kindIs "map" $prom -}}
-          {{- $entries := index $prom "remoteWrite" | default list -}}
-          {{- if kindIs "slice" $entries -}}
-            {{- range $entry := $entries -}}
-              {{- if and (kindIs "map" $entry) (eq (index $entry "name" | default "") "osac") -}}
-                {{- $job = true -}}
-              {{- end -}}
-            {{- end -}}
-          {{- end -}}
-        {{- end -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
   {{- $uwm := lookup "v1" "ConfigMap" "openshift-user-workload-monitoring" "user-workload-monitoring-config" -}}
-  {{- if $uwm -}}
-    {{- $raw := index ($uwm.data | default dict) "config.yaml" | default "" -}}
+  {{- range $section, $config := dict "prometheusK8s" $cm "prometheus" $uwm -}}
+    {{- $raw := index ($config.data | default dict) "config.yaml" | default "" -}}
     {{- if $raw -}}
       {{- $parsed := fromYaml $raw -}}
-      {{- if and (kindIs "map" $parsed) (hasKey $parsed "prometheus") -}}
-        {{- $prom := index $parsed "prometheus" -}}
-        {{- if kindIs "map" $prom -}}
-          {{- $entries := index $prom "remoteWrite" | default list -}}
-          {{- if kindIs "slice" $entries -}}
+      {{- $unknown := printf "cannot verify %s.remoteWrite ownership; repair the monitoring ConfigMap before switching to ACM" $section -}}
+      {{- if and (eq $backend "acm") (or (not (kindIs "map" $parsed)) (hasKey $parsed "Error")) -}}
+        {{- fail $unknown -}}
+      {{- end -}}
+      {{- if and (kindIs "map" $parsed) (hasKey $parsed $section) -}}
+        {{- $prom := index $parsed $section -}}
+        {{- if not (kindIs "map" $prom) -}}
+          {{- if eq $backend "acm" }}{{ fail $unknown }}{{ end -}}
+        {{- else if hasKey $prom "remoteWrite" -}}
+          {{- $entries := index $prom "remoteWrite" -}}
+          {{- if not (kindIs "slice" $entries) -}}
+            {{- if eq $backend "acm" }}{{ fail $unknown }}{{ end -}}
+          {{- else -}}
             {{- range $entry := $entries -}}
-              {{- if and (kindIs "map" $entry) (eq (index $entry "name" | default "") "osac") -}}
+              {{- if or (not (kindIs "map" $entry)) (and (hasKey $entry "name") (not (kindIs "string" $entry.name))) -}}
+                {{- if eq $backend "acm" }}{{ fail $unknown }}{{ end -}}
+              {{- else if eq ($entry.name | default "") "osac" -}}
                 {{- $job = true -}}
               {{- end -}}
             {{- end -}}
@@ -52,7 +48,14 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- if lookup "v1" "Secret" "openshift-user-workload-monitoring" "osac-observability-uwm-ca" -}}
+  {{- if eq $backend "acm" -}}
+    {{- if $job -}}
+      {{- fail "legacy osac remoteWrite found: verify replacement collection and follow the operator cutover procedure" -}}
+    {{- end -}}
+    {{- if or (lookup "apps/v1" "StatefulSet" "osac-observability" "thanos-receive") (lookup "apps/v1" "Deployment" "osac-observability" "thanos-store") (lookup "apps/v1" "StatefulSet" "osac-observability" "thanos-compactor") (lookup "apps/v1" "Deployment" "osac-observability" "metrics-stamper") (lookup "apps/v1" "Deployment" "osac-observability" "thanos-query") ((lookup "v1" "PersistentVolumeClaim" "osac-observability" "").items) -}}
+      {{- fail "standalone inventory or PVCs present: in-place ACM migration blocked; use a parallel sandbox" -}}
+    {{- end -}}
+  {{- else if lookup "v1" "Secret" "openshift-user-workload-monitoring" "osac-observability-uwm-ca" -}}
     {{- $job = true -}}
   {{- end -}}
 {{- end -}}
@@ -248,8 +251,12 @@ spec:
           command:
             - /remote-write-config
           env:
+            # The binary upserts the remote-write target when this is true and
+            # removes only OSAC's own keys when false. The Job renders in ACM
+            # mode only for that cleanup, so this is the standalone answer,
+            # not the global switch.
             - name: OBSERVABILITY_ENABLED
-              value: {{ $observability.enabled | default false | quote }}
+              value: {{ and $enabled (eq $backend "standalone") | quote }}
             - name: OBS_PLATFORM_NAMESPACES
               value: {{ $collection.platformNamespaces | default (list "osac" "osac-csi" "osac-observability") | toJson | quote }}
             # Stamped onto every stored series as the visibility label; the

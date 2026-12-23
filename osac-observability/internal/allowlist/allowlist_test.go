@@ -15,6 +15,14 @@ import (
 	"testing"
 )
 
+func TestBackendPrefixIsNotAnEndpoint(t *testing.T) {
+	for _, m := range []string{"GET", "POST"} {
+		if Default().Allowed(m, "/tenant/api/v1/query") {
+			t.Fatal("backend prefix accepted from client")
+		}
+	}
+}
+
 func writeFile(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "endpoints.txt")

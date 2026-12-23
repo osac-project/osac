@@ -5,8 +5,8 @@
 //
 //   http://www.apache.org/licenses/LICENSE-2.0
 
-// Package queryscope restricts a Prometheus query API request to one metric
-// visibility class. It is the enforcement half of the provider/platform split:
+// Package queryscope restricts a Prometheus query API request to allowed metric
+// visibility classes. It is the enforcement half of the provider/platform split:
 // the management cluster stamps a `visibility` label on every series at ingest,
 // and this package makes the label unavoidable for the persona that must not
 // see the other class.
@@ -26,7 +26,7 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 )
 
-// Rewriter injects one equality matcher into every selector a request carries.
+// Rewriter injects one mandatory matcher into every selector a request carries.
 // The zero value is not usable; Label and Value must both be set.
 type Rewriter struct {
 	Label string
@@ -39,7 +39,13 @@ func (r Rewriter) Enabled() bool {
 	return r.Label != "" && r.Value != ""
 }
 
+var providerScope = labels.MustNewMatcher(labels.MatchRegexp, "visibility", "platform|provider")
+
 func (r Rewriter) matcher() *labels.Matcher {
+	// Only this fixed ACM scope has regex semantics. Other values stay literal.
+	if r.Label == providerScope.Name && r.Value == providerScope.Value {
+		return providerScope
+	}
 	return &labels.Matcher{Type: labels.MatchEqual, Name: r.Label, Value: r.Value}
 }
 

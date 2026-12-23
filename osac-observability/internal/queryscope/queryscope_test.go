@@ -16,6 +16,14 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 )
 
+func TestClassifiedMetadata(t *testing.T) {
+	for _, visibility := range []string{"", "platform", "provider", "other"} {
+		if testRewriter().matcher().Matches(visibility) != (visibility == "platform") {
+			t.Errorf("visibility %q", visibility)
+		}
+	}
+}
+
 func testRewriter() Rewriter {
 	return Rewriter{Label: "visibility", Value: "platform"}
 }

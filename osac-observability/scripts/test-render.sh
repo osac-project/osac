@@ -303,6 +303,49 @@ for name in thanos-query-admin thanos-query-admin-openshift \
   osac-observability-query-allowlist osac-observability-admin-credentials; do
   reject "${disabled}" "name: ${name}"
 done
+echo "checking the ACM backend keeps the gates without the local stack"
+# backend=acm must keep the two admin gates, their Services and their RBAC
+# while removing every standalone write-path resource. Names are checked per
+# extracted kind with end-anchored patterns: thanos-query-admin contains the
+# string thanos-query, so a plain reject on the full render would match the
+# gate that must stay.
+ACM_ARGS=(
+  "${OBS_ARGS[@]}"
+  --set global.observability.backend=acm
+  --api-versions monitoring.rhobs/v1/ServiceMonitor
+  --api-versions monitoring.rhobs/v1alpha1/MonitoringStack
+  --api-versions monitoring.rhobs/v1alpha1/ScrapeConfig
+  --api-versions cluster.open-cluster-management.io/v1beta1/Placement
+  --set global.observability.acm.prerequisitesVerified=true
+  --set global.observability.acm.federationNamespace=verified-agent-ns
+  --set global.observability.acm.federationApp=verified-agent
+  --set global.observability.acm.queryURL=https://observability.example.com/api/metrics
+  --set global.observability.acm.queryCAConfigMap=acm-query-ca
+  --set global.observability.acm.queryTokenAudience=osac-observability
+)
+acm="${TMP_DIR}/acm.yaml"
+"${HELM_BIN}" "${COMMON_ARGS[@]}" "${ACM_ARGS[@]}" >"${acm}"
+acm_sts="${TMP_DIR}/acm-statefulsets.yaml"
+extract_kind "${acm}" StatefulSet >"${acm_sts}"
+expect_count "${acm_sts}" '^  name: thanos-receive$' 0
+expect_count "${acm_sts}" '^  name: thanos-compactor$' 0
+acm_dep="${TMP_DIR}/acm-deployments.yaml"
+extract_kind "${acm}" Deployment >"${acm_dep}"
+require "${acm_dep}" 'value: "platform|provider"'
+expect_count "${acm_dep}" '^  name: thanos-store$' 0
+expect_count "${acm_dep}" '^  name: thanos-query$' 0
+expect_count "${acm_dep}" '^  name: metrics-stamper$' 0
+acm_cm="${TMP_DIR}/acm-configmaps.yaml"
+extract_kind "${acm}" ConfigMap >"${acm_cm}"
+expect_count "${acm_cm}" '^  name: thanos-receive-hashring$' 0
+expect_count "${acm_cm}" '^  name: thanos-object-storage$' 0
+acm_jobs="${TMP_DIR}/acm-jobs.yaml"
+extract_kind "${acm}" Job >"${acm_jobs}"
+expect_count "${acm_jobs}" '^  name: osac-observability-remote-write$' 0
+for name in thanos-query-admin thanos-query-admin-openshift \
+  osac-observability-query-allowlist osac-observability-admin-credentials; do
+  require "${acm}" "name: ${name}"
+done
 
 echo "checking object storage is referenced by Secret name only"
 objstore="${TMP_DIR}/object-storage-configmap.yaml"

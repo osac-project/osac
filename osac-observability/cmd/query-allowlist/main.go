@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/osac-project/osac/osac-observability/internal/allowlist"
+	"github.com/osac-project/osac/osac-observability/internal/authgate"
 )
 
 const (
@@ -60,9 +61,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	proxy := standaloneProxy(upstream)
+	if ca, token := os.Getenv("UPSTREAM_CA_FILE"), os.Getenv("UPSTREAM_TOKEN_FILE"); ca != "" || token != "" {
+		proxy, err = authgate.NewMCOProxy(upstream, ca, token)
+		if err != nil {
+			logger.Error("configure MCO upstream", "error", err)
+			os.Exit(1)
+		}
+	}
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           newHandler(upstream, matcher, logger),
+		Handler:           newHandler(proxy, matcher, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	logger.Info("serving the admin query allowlist", "listen", cfg.ListenAddr, "upstream", cfg.UpstreamURL)
@@ -70,6 +79,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "listen on %s: %v\n", cfg.ListenAddr, err)
 		os.Exit(1)
 	}
+}
+
+func standaloneProxy(upstream *url.URL) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{Director: func(request *http.Request) {
+		request.URL.Scheme = upstream.Scheme
+		request.URL.Host = upstream.Host
+		request.Host = upstream.Host
+	}}
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -99,16 +116,7 @@ func valueOr(getenv func(string) string, name, fallback string) string {
 }
 
 // newHandler returns the allowlist in front of a reverse proxy to upstream.
-func newHandler(upstream *url.URL, matcher *allowlist.Matcher, logger *slog.Logger) http.Handler {
-	proxy := &httputil.ReverseProxy{
-		Director: func(request *http.Request) {
-			// Only the destination changes: the client's path, query string
-			// and body reach Thanos exactly as the admin sent them.
-			request.URL.Scheme = upstream.Scheme
-			request.URL.Host = upstream.Host
-			request.Host = upstream.Host
-		},
-	}
+func newHandler(proxy http.Handler, matcher *allowlist.Matcher, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !matcher.Allowed(r.Method, r.URL.Path) {
 			// The path only: the query string can carry tenant data.

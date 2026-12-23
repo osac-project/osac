@@ -51,6 +51,7 @@ var _ = Describe("NotificationPublisher", func() {
 		err = publisher.Publish(context.Background(), NotificationEvent{
 			ID:                 "evt-1",
 			Tenant:             "acme",
+			Kind:               notificationKindQuota,
 			TypeName:           "quota_warning",
 			Severity:           notificationSeverityWarning,
 			Time:               time.Date(2026, 11, 7, 18, 5, 0, 0, time.UTC),
@@ -73,8 +74,8 @@ var _ = Describe("NotificationPublisher", func() {
 		Expect(json.Unmarshal(value, &body)).To(Succeed())
 		Expect(body.SpecVersion).To(Equal("1.0"))
 		Expect(body.Source).To(Equal("osac-fulfillment"))
-		Expect(body.Type).To(Equal("osac.notification.event.quota_warning"))
-		Expect(body.Kind).To(Equal("event"))
+		Expect(body.Type).To(Equal("osac.notification.quota.quota_warning"))
+		Expect(body.Kind).To(Equal("quota"))
 		Expect(body.Severity).To(Equal(notificationSeverityWarning))
 		Expect(body.OsacTenant).To(Equal("acme"))
 		Expect(body.MatchSubscriptions).To(BeTrue())

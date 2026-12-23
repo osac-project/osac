@@ -209,7 +209,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 	It("publishes the kind stored in the outbox payload", func() {
 		data, err := json.Marshal(notificationOutboxPayload{
 			Kind:               notificationKindQuota,
-			TypeName:           "warning",
+			TypeName:           "quota_warning",
 			Severity:           notificationSeverityWarning,
 			Title:              "Quota warning",
 			MatchSubscriptions: true,
@@ -225,7 +225,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		var body notificationCloudEvent
 		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
 		Expect(body.Kind).To(Equal("quota"))
-		Expect(body.Type).To(Equal("osac.notification.quota.warning"))
+		Expect(body.Type).To(Equal("osac.notification.quota.quota_warning"))
 	})
 
 	It("publishes legacy rows without a kind as event", func() {

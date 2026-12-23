@@ -74,6 +74,7 @@ func (e *quotaEnforcer) writeQuotaWarning(
 	}
 	if err = tx.Savepoint(ctx, func(spCtx context.Context) error {
 		return enqueueNotificationOutbox(spCtx, tenant, notificationOutboxPayload{
+			Kind:     notificationKindQuota,
 			TypeName: quotaWarningTypeName,
 			Severity: notificationSeverityWarning,
 			Title:    fmt.Sprintf("Quota warning: %s at %d%%", dimension, percent),

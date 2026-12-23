@@ -101,6 +101,7 @@ var _ = Describe("Quota warnings", func() {
 		`, testTenant).Scan(&data)).To(Succeed())
 		var payload notificationOutboxPayload
 		Expect(json.Unmarshal(data, &payload)).To(Succeed())
+		Expect(payload.Kind).To(Equal(notificationKindQuota))
 		Expect(payload.TypeName).To(Equal(quotaWarningTypeName))
 		Expect(payload.Severity).To(Equal(notificationSeverityWarning))
 		Expect(payload.MatchSubscriptions).To(BeTrue())

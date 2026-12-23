@@ -19,7 +19,7 @@ const ClearAllDialog = ({
     <NotificationConfirmDialog
       title={t('Dismiss all?')}
       error={error}
-      errorTitle={t('Failed to load notifications')}
+      errorTitle={t('Failed to dismiss notifications')}
       confirmLabel={t('Dismiss all')}
       confirmDisabled={isPending}
       isPending={isPending}

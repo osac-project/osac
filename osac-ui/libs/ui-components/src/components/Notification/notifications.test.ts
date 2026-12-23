@@ -23,9 +23,10 @@ import {
 } from '@osac/types';
 
 import {
-  ANNOUNCEMENT_LIST_FILTER,
   INBOX_NOTIFICATION_KINDS,
   UNREAD_INBOX_FILTER,
+  masterAnnouncementsFilter,
+  myRowsListFilter,
   notificationResourcePath,
   notificationsListFilter,
   severityInFilter,
@@ -48,6 +49,7 @@ const makeNotification = (
   id: string,
   kind: NotificationKind = NotificationKind.EVENT,
   state: NotificationState = NotificationState.UNREAD,
+  recipientId = 'user-1',
 ) =>
   create(NotificationSchema, {
     id,
@@ -58,6 +60,7 @@ const makeNotification = (
       severity: NotificationSeverity.INFO,
       title: id,
       type: 'osac.notification.event.test',
+      recipientId,
     },
   });
 
@@ -136,8 +139,10 @@ describe('notificationsListFilter', () => {
 });
 
 describe('UNREAD_INBOX_FILTER', () => {
-  it('matches unread state without restricting kinds', () => {
-    expect(UNREAD_INBOX_FILTER).toBe(`this.spec.state == ${NotificationState.UNREAD}`);
+  it('matches unread state and excludes master announcements', () => {
+    expect(UNREAD_INBOX_FILTER).toBe(
+      `(this.spec.kind != ${NotificationKind.ANNOUNCEMENT} || this.spec.recipient_id != "") && this.spec.state == ${NotificationState.UNREAD}`,
+    );
   });
 
   it('counts unread rows of every kind, including announcement copies', async () => {
@@ -153,9 +158,16 @@ describe('UNREAD_INBOX_FILTER', () => {
           NotificationState.UNREAD,
         ),
         makeNotification(
-          'unread-announcement',
+          'unread-announcement-copy',
           NotificationKind.ANNOUNCEMENT,
           NotificationState.UNREAD,
+        ),
+        // A master announcement is a management record, not the caller's row.
+        makeNotification(
+          'unread-announcement-master',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.UNREAD,
+          '',
         ),
         makeNotification('read-event', NotificationKind.EVENT, NotificationState.READ),
       ],
@@ -180,9 +192,86 @@ describe('UNREAD_INBOX_FILTER', () => {
   });
 });
 
-describe('ANNOUNCEMENT_LIST_FILTER', () => {
-  it('matches announcements exactly', () => {
-    expect(ANNOUNCEMENT_LIST_FILTER).toBe(`this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`);
+describe('myRowsListFilter', () => {
+  it('excludes master announcements even with no other criteria', () => {
+    expect(myRowsListFilter({})).toBe(
+      `(this.spec.kind != ${NotificationKind.ANNOUNCEMENT} || this.spec.recipient_id != "")`,
+    );
+  });
+
+  it('ands the criteria onto the exclusion clause', () => {
+    expect(myRowsListFilter({ state: [NotificationState.READ] })).toBe(
+      `(this.spec.kind != ${NotificationKind.ANNOUNCEMENT} || this.spec.recipient_id != "") && this.spec.state in [${NotificationState.READ}]`,
+    );
+  });
+
+  it('lists announcement copies but not masters through the transport', async () => {
+    const fixtures = {
+      notifications: [
+        makeNotification('event-row', NotificationKind.EVENT, NotificationState.UNREAD),
+        makeNotification(
+          'announcement-copy',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.READ,
+        ),
+        makeNotification(
+          'announcement-master',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.READ,
+          '',
+        ),
+      ],
+    };
+    const { result } = renderWithTransport(
+      () => useListResource(Notifications, { filter: myRowsListFilter({}) }),
+      fixtures,
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      'event-row',
+      'announcement-copy',
+    ]);
+  });
+});
+
+describe('masterAnnouncementsFilter', () => {
+  it('matches master announcements of any scope', () => {
+    expect(masterAnnouncementsFilter()).toBe(
+      `this.spec.kind == ${NotificationKind.ANNOUNCEMENT} && this.spec.recipient_id == ""`,
+    );
+  });
+
+  it('pins the scope when given', () => {
+    expect(masterAnnouncementsFilter(NotificationScope.TENANT)).toBe(
+      `this.spec.kind == ${NotificationKind.ANNOUNCEMENT} && this.spec.recipient_id == "" && this.spec.scope == ${NotificationScope.TENANT}`,
+    );
+  });
+
+  it('lists masters but never per-user copies through the transport', async () => {
+    const fixtures = {
+      notifications: [
+        makeNotification(
+          'announcement-master',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.UNREAD,
+          '',
+        ),
+        makeNotification(
+          'announcement-copy',
+          NotificationKind.ANNOUNCEMENT,
+          NotificationState.READ,
+        ),
+        makeNotification('event-row', NotificationKind.EVENT, NotificationState.UNREAD),
+      ],
+    };
+    const { result } = renderWithTransport(
+      () => useListResource(Notifications, { filter: masterAnnouncementsFilter() }),
+      fixtures,
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.items.map((item) => item.id)).toEqual(['announcement-master']);
   });
 });
 

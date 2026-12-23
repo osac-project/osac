@@ -39,9 +39,12 @@ import {
   INBOX_NOTIFICATION_KINDS,
   NEWEST_FIRST_ORDER,
   canDismiss,
+  isMasterAnnouncement,
+  kindInFilter,
+  myRowsListFilter,
   notificationResourcePath,
-  notificationsListFilter,
   notificationsPathForRole,
+  ownRowClause,
   severityDrawerVariant,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
@@ -90,10 +93,10 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     confirm: markAllAsRead,
   } = useMarkAllAsRead();
 
-  const criticalFilter = notificationsListFilter({
+  const criticalFilter = myRowsListFilter({
     severity: [NotificationSeverity.CRITICAL],
   });
-  const otherFilter = notificationsListFilter({
+  const otherFilter = myRowsListFilter({
     severity: [
       NotificationSeverity.UNSPECIFIED,
       NotificationSeverity.INFO,
@@ -118,26 +121,26 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     },
     { enabled: open },
   );
-  // Announcements are dismissible only by the role that owns their scope;
-  // the platform-admin route lands with the broadcasts surface (#3209).
-  const dismissFilter = useMemo(
-    () =>
-      celRequired<Notification>((filter) => {
-        const inboxKinds = filter.field('spec.kind').isIn([...INBOX_NOTIFICATION_KINDS]);
-        const scope = role === 'tenant-admin' ? NotificationScope.TENANT : undefined;
-        if (scope === undefined) {
-          return inboxKinds;
-        }
-        return filter.or(
-          inboxKinds,
-          filter.and(
-            filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
-            filter.field('spec.scope').equals(scope),
-          ),
-        );
-      }),
-    [role],
-  );
+  // Dismiss-all only ever targets the caller's own rows: master announcements
+  // are excluded even for the roles that own their scope, so the drawer can
+  // never delete a broadcast for its whole audience.
+  const dismissFilter = useMemo(() => {
+    const scope = role === 'tenant-admin' ? NotificationScope.TENANT : undefined;
+    return celRequired<Notification>((filter) =>
+      filter.and(
+        ownRowClause(filter),
+        filter.or(
+          kindInFilter(INBOX_NOTIFICATION_KINDS),
+          scope === undefined
+            ? undefined
+            : filter.and(
+                filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+                filter.field('spec.scope').equals(scope),
+              ),
+        ),
+      ),
+    );
+  }, [role]);
   const allVisibleQuery = useListAllResources(Notifications, dismissFilter, { enabled: false });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
@@ -284,17 +287,19 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
     const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
     const readStateText = isUnread ? t('Unread') : t('Read');
     const resourcePath = notificationResourcePath(spec?.object);
-    const actions: ResourceAction[] = [
-      isUnread
-        ? {
-            label: t('Mark as read'),
-            onClick: () => void setNotificationState(notification, NotificationState.READ),
-          }
-        : {
-            label: t('Mark as unread'),
-            onClick: () => void setNotificationState(notification, NotificationState.UNREAD),
-          },
-    ];
+    const actions: ResourceAction[] = [];
+    if (spec?.state === NotificationState.UNREAD) {
+      actions.push({
+        label: t('Mark as read'),
+        onClick: () => void setNotificationState(notification, NotificationState.READ),
+      });
+    }
+    if (spec?.state === NotificationState.READ) {
+      actions.push({
+        label: t('Mark as unread'),
+        onClick: () => void setNotificationState(notification, NotificationState.UNREAD),
+      });
+    }
     if (canDismiss(notification, role)) {
       actions.push({
         label: t('Dismiss'),
@@ -443,7 +448,7 @@ const NotificationCenter = ({ onClose, open }: NotificationCenterProps) => {
         <DeleteResourceModal
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
           label={
-            dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
+            isMasterAnnouncement(dismissTarget)
               ? t(
                   'This deletes the announcement for everyone in its audience. This cannot be undone.',
                 )

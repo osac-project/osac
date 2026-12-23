@@ -28,6 +28,7 @@ import {
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import {
   canDismiss,
+  isMasterAnnouncement,
   notificationResourcePath,
 } from '@osac/ui-components/components/Notification/notifications';
 import {
@@ -225,7 +226,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
         <DeleteResourceModal
           resourceName={spec?.title ?? t('Notification')}
           label={
-            isAnnouncement
+            isMasterAnnouncement(notification)
               ? t(
                   'This deletes the announcement for everyone in its audience. This cannot be undone.',
                 )

@@ -9,7 +9,7 @@ import {
 } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 
-import { type CelFilter, celRequired } from '../../api/cel';
+import { type CelBuilder, type CelFilter, celRequired } from '../../api/cel';
 
 /**
  * Route for a role's notification inbox. Roles without an inbox route must not
@@ -78,6 +78,22 @@ export const canDismiss = (notification: Notification, role: UserRole): boolean 
   return canDismissAnnouncement(role, notification.spec?.scope);
 };
 
+/** True for the master announcement row: the audience-wide management record with no recipient. */
+export const isMasterAnnouncement = (notification: Notification): boolean =>
+  notification.spec?.kind === NotificationKind.ANNOUNCEMENT && !notification.spec?.recipientId;
+
+/**
+ * CEL clause matching rows that are content for the caller. Master
+ * announcements are management records; the server still returns them to
+ * platform and tenant admins, so every "my rows" surface excludes them
+ * explicitly by recipient id (absent reads as the empty string).
+ */
+export const ownRowClause = (filter: CelBuilder<Notification>): CelFilter<Notification> =>
+  filter.or(
+    filter.field('spec.kind').notEquals(NotificationKind.ANNOUNCEMENT),
+    filter.field('spec.recipientId').notEquals(''),
+  );
+
 type NotificationsListFilterCriteria = {
   kinds?: NotificationKind[];
   scope?: NotificationScope;
@@ -128,13 +144,34 @@ export const notificationsListFilter = (
   });
 };
 
-/** Every unread row for the signed-in user, announcement copies included. */
-export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
-  filter.field('spec.state').equals(NotificationState.UNREAD),
-);
+/**
+ * List filter for the "my rows" surfaces (inbox page and bell drawer): the
+ * caller's own rows, master announcements excluded, plus the usual criteria.
+ * Both surfaces use this, so their content stays identical by construction.
+ */
+export const myRowsListFilter = (
+  criteria: NotificationsListFilterCriteria,
+): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(ownRowClause(filter), notificationsListFilter(criteria)),
+  );
 
-export const ANNOUNCEMENT_LIST_FILTER: CelFilter<Notification> = celRequired<Notification>(
-  (filter) => filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+/**
+ * List filter for the Broadcasts tab: master announcement rows only (empty
+ * recipient id). An optional scope pins platform or tenant masters.
+ */
+export const masterAnnouncementsFilter = (scope?: NotificationScope): CelFilter<Notification> =>
+  celRequired<Notification>((filter) =>
+    filter.and(
+      filter.field('spec.kind').equals(NotificationKind.ANNOUNCEMENT),
+      filter.field('spec.recipientId').equals(''),
+      scope === undefined ? undefined : filter.field('spec.scope').equals(scope),
+    ),
+  );
+
+/** Every unread row for the signed-in user: announcement copies in, masters out. */
+export const UNREAD_INBOX_FILTER: CelFilter<Notification> = celRequired<Notification>((filter) =>
+  filter.and(ownRowClause(filter), filter.field('spec.state').equals(NotificationState.UNREAD)),
 );
 
 /** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */

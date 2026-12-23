@@ -22,6 +22,7 @@ const makeBroadcast = (
   title: string,
   tenant: string,
   seconds: bigint,
+  recipientId = '',
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -35,6 +36,8 @@ const makeBroadcast = (
       severity: NotificationSeverity.WARNING,
       type: 'osac.notification.announcement.broadcast',
       scope,
+      // Masters carry an empty recipient; per-user copies must not list here.
+      recipientId,
       title,
       description: `${title} description`,
     },
@@ -88,6 +91,21 @@ describe('BroadcastsPanel', () => {
     // Platform-wide rows carry no tenant cell; only tenant rows do.
     expect(screen.queryByText('All tenants')).not.toBeInTheDocument();
     expect(screen.getByText('tenant-1')).toBeInTheDocument();
+  });
+
+  it('lists only master announcements, never per-user copies', async () => {
+    const broadcastCopy = makeBroadcast(
+      'notification-copy',
+      NotificationScope.PLATFORM,
+      'Platform maintenance (copy)',
+      'osac-system',
+      1_700_000_050n,
+      'admin-1',
+    );
+    renderPanel([platformBroadcast, broadcastCopy], 'admin');
+
+    expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
+    expect(screen.queryByText('Platform maintenance (copy)')).not.toBeInTheDocument();
   });
 
   it('only offers provider-admin deletion for platform-scope broadcasts', async () => {

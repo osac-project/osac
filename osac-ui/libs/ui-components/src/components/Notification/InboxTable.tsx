@@ -37,6 +37,8 @@ import {
 import {
   NEWEST_FIRST_ORDER,
   canDismiss,
+  isMasterAnnouncement,
+  myRowsListFilter,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
@@ -106,8 +108,9 @@ const InboxTable = () => {
 
   const severityFilter = severityParamFilter.map((value) => SEVERITY_FILTER_TO_ENUM[value]);
   const stateFilter = stateParamFilter.map((value) => STATE_FILTER_TO_ENUM[value]);
-  // No kinds restriction: announcement copies are normal inbox rows.
-  const filter = notificationsListFilter({
+  // The inbox is a "my rows" surface: announcement copies are ordinary rows,
+  // master announcements are management records and stay out.
+  const filter = myRowsListFilter({
     severity: severityFilter,
     state: stateFilter,
     search: search || undefined,
@@ -386,7 +389,7 @@ const InboxTable = () => {
           resourceName={dismissTarget.spec?.title ?? t('Notification')}
           title={t('Dismiss notification?')}
           label={
-            dismissTarget.spec?.kind === NotificationKind.ANNOUNCEMENT
+            isMasterAnnouncement(dismissTarget)
               ? t(
                   'This deletes the announcement for everyone in its audience. This cannot be undone.',
                 )

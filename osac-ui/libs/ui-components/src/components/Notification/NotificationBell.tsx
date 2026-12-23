@@ -49,7 +49,7 @@ const NotificationBell = ({ isExpanded, onToggle }: NotificationBellProps) => {
       isExpanded={isExpanded}
       onClick={onToggle}
     >
-      {unread > 99 ? '99+' : undefined}
+      {unread > 99 ? t('99+') : undefined}
     </NotificationBadge>
   );
 

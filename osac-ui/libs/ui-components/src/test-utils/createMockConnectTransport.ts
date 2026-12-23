@@ -1116,16 +1116,37 @@ export const createMockConnectTransport = (
               return true;
             }
             const filter = withoutStringLiterals(rawFilter);
+            // "My rows" surfaces exclude master announcements with a
+            // disjunction (kind != ANNOUNCEMENT || recipient_id != ""). The
+            // matchers below are conjunctive, so the disjunction is evaluated
+            // as one unit and stripped before the per-field checks.
+            const masterExclusion = filter.match(
+              /\(this\.spec\.kind != (\d+) \|\| this\.spec\.recipient_id != ""\)/,
+            );
+            if (
+              masterExclusion &&
+              notification.spec?.kind === Number(masterExclusion[1]) &&
+              !notification.spec?.recipientId
+            ) {
+              return false;
+            }
+            // Master-only surfaces pin recipient_id == "" (absent reads empty).
+            if (/this\.spec\.recipient_id == ""/.test(filter) && notification.spec?.recipientId) {
+              return false;
+            }
+            const conjunctiveFilter = masterExclusion
+              ? filter.replace(masterExclusion[0], '')
+              : filter;
             const matchesNumber = (field: string, actual: number | undefined) => {
-              const equals = filter.match(new RegExp(`${field} == (\\d+)`));
+              const equals = conjunctiveFilter.match(new RegExp(`${field} == (\\d+)`));
               if (equals && actual !== Number(equals[1])) {
                 return false;
               }
-              const notEquals = filter.match(new RegExp(`${field} != (\\d+)`));
+              const notEquals = conjunctiveFilter.match(new RegExp(`${field} != (\\d+)`));
               if (notEquals && actual === Number(notEquals[1])) {
                 return false;
               }
-              const inList = filter.match(new RegExp(`${field} in \\[([^\\]]*)\\]`));
+              const inList = conjunctiveFilter.match(new RegExp(`${field} in \\[([^\\]]*)\\]`));
               if (
                 inList &&
                 !inList[1]

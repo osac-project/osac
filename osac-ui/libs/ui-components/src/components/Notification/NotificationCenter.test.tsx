@@ -30,6 +30,7 @@ const makeNotification = (
   severity: NotificationSeverity,
   title: string,
   secondsAgo = 0n,
+  recipientId = 'user-1',
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -44,8 +45,8 @@ const makeNotification = (
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
       // Announcement rows in the drawer are per-user copies addressed to the
-      // signed-in user, exactly like any other row.
-      recipientId: 'user-1',
+      // signed-in user, exactly like any other row; masters stay out.
+      recipientId,
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -232,6 +233,45 @@ describe('NotificationBell', () => {
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
   });
 
+  it('offers no read actions for rows without a state', async () => {
+    const user = userEvent.setup();
+    const stateless = makeNotification(
+      'notif-stateless',
+      NotificationKind.EVENT,
+      NotificationState.UNSPECIFIED,
+      NotificationSeverity.INFO,
+      'Stateless row',
+      60n,
+    );
+    renderBell([stateless]);
+
+    await openBell(0);
+    await user.click(await screen.findByRole('button', { name: 'Actions for Stateless row' }));
+
+    expect(screen.queryByRole('menuitem', { name: 'Mark as read' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Mark as unread' })).not.toBeInTheDocument();
+  });
+
+  it('excludes master announcements from the drawer', async () => {
+    renderBell([
+      unreadEvent,
+      makeNotification(
+        'notif-announcement-master',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNREAD,
+        NotificationSeverity.INFO,
+        'Planned maintenance',
+        30n,
+        '',
+      ),
+    ]);
+
+    await openBell(1);
+
+    expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
+    expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
+  });
+
   it.each([
     ['event', unreadEvent, 'Quota hard limit reached'],
     ['quota', unreadQuota, 'Quota warning'],
@@ -378,7 +418,7 @@ describe('NotificationBell', () => {
     const dialog = await screen.findByRole('dialog', { name: /Dismiss all?/ });
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss all' }));
 
-    expect(await within(dialog).findByText('Failed to load notifications')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Failed to dismiss notifications')).toBeInTheDocument();
     expect(screen.queryByText(/Dismissed \d+ notification/)).not.toBeInTheDocument();
   });
 });

@@ -25,6 +25,7 @@ const makeNotification = (
   severity: NotificationSeverity,
   title: string,
   secondsAgo = 0n,
+  recipientId = 'user-1',
 ): Notification =>
   create(NotificationSchema, {
     id,
@@ -39,8 +40,8 @@ const makeNotification = (
       type: `osac.notification.${NotificationKind[kind].toLowerCase()}.test`,
       source: kind === NotificationKind.ANNOUNCEMENT ? '' : 'osac-test',
       // Announcement rows in the inbox are per-user copies addressed to the
-      // signed-in user, exactly like any other inbox row.
-      recipientId: 'user-1',
+      // signed-in user, exactly like any other inbox row; masters stay out.
+      recipientId,
       scope:
         kind === NotificationKind.ANNOUNCEMENT
           ? NotificationScope.TENANT
@@ -129,9 +130,30 @@ describe('InboxTable', () => {
     // Announcement copies are normal inbox rows and render the pill.
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
     expect(screen.getByText('Announcement')).toBeInTheDocument();
-    // The page query carries no kinds clause at all; the unread count used by
-    // mark-all covers rows of every kind.
-    expect(filters).toEqual(new Set(['', `this.spec.state == ${NotificationState.UNREAD}`]));
+    // Both queries carry the master-announcement exclusion; the unread count
+    // used by mark-all adds the unread pin on top.
+    const exclusion = `(this.spec.kind != ${NotificationKind.ANNOUNCEMENT} || this.spec.recipient_id != "")`;
+    expect(filters).toEqual(
+      new Set([exclusion, `${exclusion} && this.spec.state == ${NotificationState.UNREAD}`]),
+    );
+  });
+
+  it('excludes master announcements from the list', async () => {
+    renderTable([
+      unreadEvent,
+      makeNotification(
+        'notif-announcement-master',
+        NotificationKind.ANNOUNCEMENT,
+        NotificationState.UNREAD,
+        NotificationSeverity.INFO,
+        'Planned maintenance',
+        30n,
+        '',
+      ),
+    ]);
+
+    expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
+    expect(screen.queryByText('Planned maintenance')).not.toBeInTheDocument();
   });
 
   it('marks an announcement copy as read like any other row', async () => {

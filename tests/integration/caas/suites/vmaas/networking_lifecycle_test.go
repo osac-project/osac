@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/gomega"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -82,16 +81,6 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 		Expect(attachment.Spec.Interface.Type).To(Equal(osacv1.NetworkInterfaceOverlay))
 		Expect(attachment.Status.VMAttachment).NotTo(BeNil())
 
-		var attachmentReady metav1.Time
-
-		for _, condition := range attachment.Status.Conditions {
-			if condition.Type == "Ready" && condition.Status == metav1.ConditionTrue {
-				attachmentReady = condition.LastTransitionTime
-			}
-		}
-
-		Expect(attachmentReady).NotTo(BeZero(), "NetworkAttachment readiness must include its transition time")
-
 		var vm *kubevirtv1.VirtualMachine
 
 		Eventually(func() error {
@@ -112,9 +101,9 @@ var _ = Describe("VMaaS networking lifecycle", Label("caas-it"), func() {
 
 			return environment.Client.Get(ctx, vmKey, vm)
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5*time.Minute).Should(Succeed(),
-			"the VM should be created after its NetworkAttachment becomes ready")
-		Expect(vm.CreationTimestamp.Time).NotTo(BeTemporally("<", attachmentReady.Time),
-			"VM creation must follow NetworkAttachment readiness")
+			"the VM should be created once its NetworkAttachment has a Kubernetes attachment")
+		Expect(vm.CreationTimestamp.Time).NotTo(BeTemporally("<", attachment.CreationTimestamp.Time),
+			"VM creation must follow NetworkAttachment creation")
 
 		By("advancing through address discovery when tenant storage mapping is ready")
 

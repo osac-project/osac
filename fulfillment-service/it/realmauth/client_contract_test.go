@@ -54,7 +54,7 @@ func contractFor(clientID string) clientContract {
 		c.subject = "c3e4f5a6-b7c8-4d9e-0f1a-2b3c4d5e6f7a"
 		if clientID == "osac-controller" {
 			c.subject = "b6c7d8e9-f0a1-2345-6789-abcdef012345"
-			c.audiences = []string{"osac-api", "account", "realm-management"}
+			c.audiences = []string{"osac-api", "account", "realm-management", "security-admin-console"}
 			c.clientRoles["realm-management"] = []string{
 				"manage-realm", "manage-users", "view-realm", "view-users", "manage-identity-providers",
 				"view-identity-providers", "create-client", "view-clients", "manage-clients", "query-groups", "query-users", "query-clients",
@@ -171,7 +171,7 @@ func syntheticClientClaims(clientID string) jwt.MapClaims {
 		"resource_access":{"account":{"roles":["manage-account-links","view-profile","manage-account"]}}}`,
 		"osac-controller": `{"iss":"https://issuer.example.invalid/realms/osac","azp":"osac-controller",
 		"sub":"b6c7d8e9-f0a1-2345-6789-abcdef012345","username":"service-account-osac-controller",
-		"aud":["realm-management","account","osac-api"],"scope":"openid email profile",
+		"aud":["realm-management","account","osac-api","security-admin-console"],"scope":"openid email profile",
 		"realm_access":{"roles":["offline_access","default-roles-my realm","uma_authorization"]},
 		"resource_access":{"account":{"roles":["manage-account","manage-account-links","view-profile"]},
 		"realm-management":{"roles":["view-clients","query-clients","query-users","query-groups","manage-realm",

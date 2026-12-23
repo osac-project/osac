@@ -355,11 +355,12 @@ var _ = Describe("Client conflict handling", func() {
 			err := client.AddUserToGroup(ctx, "shared", "user-789", "group-456")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("User does not exist"))
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})
 	})
 
 	Describe("RemoveUserFromGroup", func() {
-		DescribeTable("classifies only Keycloak's exact missing-user response as NotFound",
+		DescribeTable("classifies Keycloak's exact member-removal responses",
 			func(responseStatus int, responseBody string, expectedCode codes.Code) {
 				mux.HandleFunc("GET /admin/realms/osac/organizations", func(w http.ResponseWriter, r *http.Request) {
 					defer GinkgoRecover()
@@ -387,6 +388,8 @@ var _ = Describe("Client conflict handling", func() {
 				Expect(status.Code(err)).To(Equal(expectedCode))
 			},
 			Entry("successful removal", http.StatusNoContent, "", codes.OK),
+			Entry("already absent from group", http.StatusBadRequest, `{"errorMessage":"User not a member"}`, codes.OK),
+			Entry("unrelated bad request", http.StatusBadRequest, `{"errorMessage":"Group does not exist"}`, codes.Unknown),
 			Entry("missing user", http.StatusNotFound, `{"errorMessage":"User does not exist"}`, codes.NotFound),
 			Entry("generic route 404", http.StatusNotFound, `{"error":"HTTP 404 Not Found"}`, codes.Unknown),
 			Entry("empty 404", http.StatusNotFound, "", codes.Unknown),

@@ -136,7 +136,15 @@ var _ = Describe("update tenant annotation", func() {
 			AnyTimes()
 	})
 
-	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error, repairFailedCluster bool) {
+	resolvedSelection := func() *privatev1.AddOnOperatorReferenceList {
+		return privatev1.AddOnOperatorReferenceList_builder{Items: []*privatev1.AddOnOperatorReference{
+			privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+			privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+		}}.Build()
+	}
+	wantResolvedNames := []string{"operator-one", "operator-two"}
+
+	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error, repairFailedCluster bool, selection *privatev1.AddOnOperatorReferenceList, wantNames []string) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -156,10 +164,7 @@ var _ = Describe("update tenant annotation", func() {
 					Subnet:         &privatev1.SubnetLocalReference{Name: "created-subnet"},
 					SecurityGroups: []*privatev1.SecurityGroupLocalReference{{Name: "created-security-group"}},
 				}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-					privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
-				},
+				AddOnOperators: selection,
 			}.Build(),
 			Status: privatev1.ClusterStatus_builder{
 				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
@@ -242,15 +247,16 @@ var _ = Describe("update tenant annotation", func() {
 		Expect(createdCR.GetAnnotations()).To(HaveKeyWithValue(annotations.Tenant, tenantName))
 		Expect(createdCR.GetAnnotations()).NotTo(HaveKey("osac.openshift.io/fulfillment-trust-enabled"))
 		Expect(createdCR.GetLabels()).To(HaveKeyWithValue(labels.ClusterOrderUuid, clusterID))
-		Expect(createdCR.Spec.AddOnOperators).To(Equal([]string{"operator-one", "operator-two"}))
+		Expect(createdCR.Spec.AddOnOperators).To(HaveExactElements(wantNames))
 		Expect(createdCR.Spec.NetworkAttachment).To(Equal(&osacv1alpha1.ClusterNetworkAttachment{
 			SubnetRef:         "created-subnet",
 			SecurityGroupRefs: []string{"created-security-group"},
 		}))
 	},
-		Entry("preserving tenant identity without trust opt-in", nil, false),
-		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name"), false),
-		Entry("repairing activity without changing the order after a failed cluster transition", nil, true),
+		Entry("preserving tenant identity without trust opt-in and projecting resolved operators", nil, false, resolvedSelection(), wantResolvedNames),
+		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name"), false, resolvedSelection(), wantResolvedNames),
+		Entry("repairing activity without changing the order after a failed cluster transition", nil, true, resolvedSelection(), wantResolvedNames),
+		Entry("projects no operators for an explicit empty selection", nil, false, &privatev1.AddOnOperatorReferenceList{}, []string{}),
 	)
 
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {

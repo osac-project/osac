@@ -397,10 +397,8 @@ func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.Mod
 		if err != nil {
 			return nil, err
 		}
-		if s.subscriptionsServer != nil {
-			if err := s.ensureModelNotSubscribed(ctx, request.GetId()); err != nil {
-				return nil, err
-			}
+		if err := s.ensureModelNotSubscribed(ctx, request.GetId()); err != nil {
+			return nil, err
 		}
 	}
 	object, err := s.generic.deleteObject(ctx, request)

@@ -41,6 +41,9 @@ import (
 
 const (
 	defaultSubscriptionListLimit int32 = 100
+	// subscriptionListMaxDatabaseLimit is the default maximum page size of the
+	// generic DAO. Larger pages are assembled in memory.
+	subscriptionListMaxDatabaseLimit int32 = 1000
 )
 
 type subscriptionModelsServer interface {
@@ -261,21 +264,16 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 	if !request.HasLimit() {
 		limit = defaultSubscriptionListLimit
 	}
+	if subscriptionListPageInDatabase(request, limit) {
+		return s.listSubscriptionsPage(ctx, request.GetOffset(), limit)
+	}
 	privateItems, err := s.listAllSubscriptions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]*publicv1.Subscription, 0, len(privateItems))
-	for _, privateItem := range privateItems {
-		item := &publicv1.Subscription{}
-		if err := s.outMapper.Copy(ctx, privateItem, item); err != nil {
-			return nil, status.Errorf(codes.Internal, "failed to map Subscription response: %v", err)
-		}
-		if err := s.enrichSubscription(ctx, item); err != nil {
-			return nil, err
-		}
-		s.ensureSubscriptionStatusDetails(item)
-		items = append(items, item)
+	items, err := s.toPublicSubscriptions(ctx, privateItems)
+	if err != nil {
+		return nil, err
 	}
 	filter, err := compileSubscriptionFilter(request.GetFilter())
 	if err != nil {
@@ -310,6 +308,68 @@ func (s *SubscriptionsServer) List(ctx context.Context, request *publicv1.Subscr
 		return nil, status.Error(codes.ResourceExhausted, "subscription page is too large for an int32 response")
 	}
 	return publicv1.SubscriptionsListResponse_builder{Size: size, Total: total, Items: page}.Build(), nil
+}
+
+// subscriptionListPageInDatabase reports whether the database can return the
+// requested page as is. That holds when there is no filter, the order is
+// ascending by ID (the ID always equals metadata.name), and the limit is within
+// the database maximum. Filters and other orders are evaluated on the enriched
+// public objects, so those requests read the whole collection.
+func subscriptionListPageInDatabase(request *publicv1.SubscriptionsListRequest, limit int32) bool {
+	if strings.TrimSpace(request.GetFilter()) != "" || limit > subscriptionListMaxDatabaseLimit {
+		return false
+	}
+	switch strings.TrimSpace(request.GetOrder()) {
+	case "", "id", "metadata.name":
+		return true
+	default:
+		return false
+	}
+}
+
+// listSubscriptionsPage reads one page from the private server, which pages in
+// ID order, and enriches only the objects of that page.
+func (s *SubscriptionsServer) listSubscriptionsPage(ctx context.Context, offset, limit int32) (*publicv1.SubscriptionsListResponse, error) {
+	privateRequest := privatev1.SubscriptionsListRequest_builder{
+		Offset: proto.Int32(offset),
+		Limit:  proto.Int32(limit),
+	}.Build()
+	privateResponse, err := s.delegate.List(withPublicAPIView(ctx), privateRequest)
+	if err != nil {
+		return nil, err
+	}
+	// A zero limit asks only for the total, so return no items.
+	var privateItems []*privatev1.Subscription
+	if limit > 0 {
+		privateItems = privateResponse.GetItems()
+	}
+	items, err := s.toPublicSubscriptions(ctx, privateItems)
+	if err != nil {
+		return nil, err
+	}
+	size, ok := int32FromInt64(int64(len(items)))
+	if !ok {
+		return nil, status.Error(codes.ResourceExhausted, "subscription page is too large for an int32 response")
+	}
+	return publicv1.SubscriptionsListResponse_builder{
+		Size: size, Total: privateResponse.GetTotal(), Items: items,
+	}.Build(), nil
+}
+
+func (s *SubscriptionsServer) toPublicSubscriptions(ctx context.Context, privateItems []*privatev1.Subscription) ([]*publicv1.Subscription, error) {
+	items := make([]*publicv1.Subscription, 0, len(privateItems))
+	for _, privateItem := range privateItems {
+		item := &publicv1.Subscription{}
+		if err := s.outMapper.Copy(ctx, privateItem, item); err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to map Subscription response: %v", err)
+		}
+		if err := s.enrichSubscription(ctx, item); err != nil {
+			return nil, err
+		}
+		s.ensureSubscriptionStatusDetails(item)
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (s *SubscriptionsServer) listAllSubscriptions(ctx context.Context) ([]*privatev1.Subscription, error) {

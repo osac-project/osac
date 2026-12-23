@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package servers
+package subscriptions
 
 import (
 	"context"
@@ -89,7 +89,7 @@ func testPrivateSubscription() *privatev1.Subscription {
 		Id: "tenant-a-access",
 		Metadata: privatev1.Metadata_builder{
 			Name: "tenant-a-access", Version: 1,
-			Finalizers: []string{SubscriptionGitFinalizer},
+			Finalizers: []string{GitFinalizer},
 		}.Build(),
 		Spec: privatev1.SubscriptionSpec_builder{
 			Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
@@ -275,7 +275,7 @@ func testSubscriptionsGitProjectorReconcilesAndDeletesProjection(t subscriptionT
 		t.Fatalf("read first Git head: %v", err)
 	}
 	firstRevision := head.Revision()
-	data, err := head.Read(subscriptionGitPath(subscription.GetId()))
+	data, err := head.Read(GitPath(subscription.GetId()))
 	if err != nil {
 		t.Fatalf("read projected Subscription: %v", err)
 	}
@@ -305,7 +305,7 @@ func testSubscriptionsGitProjectorReconcilesAndDeletesProjection(t subscriptionT
 	if err != nil {
 		t.Fatalf("read final Git head: %v", err)
 	}
-	if _, err := head.Read(subscriptionGitPath(subscription.GetId())); !errors.Is(err, gitops.ErrNotFound) {
+	if _, err := head.Read(GitPath(subscription.GetId())); !errors.Is(err, gitops.ErrNotFound) {
 		t.Fatalf("Subscription read error = %v, want %v", err, gitops.ErrNotFound)
 	}
 }
@@ -319,7 +319,7 @@ func testSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t subsc
 	}
 	subscription := testPrivateSubscription()
 	if _, err := writer.Commit(ctx, stale.Revision(), gitops.Change{
-		Put:     map[string][]byte{subscriptionGitPath(subscription.GetId()): []byte("kind: MaaSSubscription\n")},
+		Put:     map[string][]byte{GitPath(subscription.GetId()): []byte("kind: MaaSSubscription\n")},
 		Message: "seed subscription projection",
 	}); err != nil {
 		t.Fatalf("seed subscription projection: %v", err)
@@ -338,7 +338,7 @@ func testSubscriptionsGitProjectorDeletesProjectionMissingFromCachedHead(t subsc
 	if err != nil {
 		t.Fatalf("read Git head after deletion: %v", err)
 	}
-	if _, err := head.Read(subscriptionGitPath(subscription.GetId())); !errors.Is(err, gitops.ErrNotFound) {
+	if _, err := head.Read(GitPath(subscription.GetId())); !errors.Is(err, gitops.ErrNotFound) {
 		t.Fatalf("subscription read error = %v, want ErrNotFound", err)
 	}
 	if err := projector.Reconcile(ctx, subscription); err != nil {

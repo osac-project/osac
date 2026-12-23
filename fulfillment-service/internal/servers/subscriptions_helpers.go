@@ -17,14 +17,10 @@ limitations under the License.
 package servers
 
 import (
-	"context"
-	"log/slog"
 	"os"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/subscriptions"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
@@ -124,22 +120,3 @@ func subscriptionDAOUpdateMask(paths subscriptionPaths) []string {
 	}
 	return result
 }
-
-// These aliases keep server-level tests and builders source-compatible while
-// the controller-facing implementations live in internal/subscriptions.
-type SubscriptionsGitProjector = subscriptions.SubscriptionsGitProjector
-type SubscriptionsStatusObserver = subscriptions.SubscriptionsStatusObserver
-
-func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, namespace string, organizationIDForTenant func(context.Context, string) (string, error)) (*SubscriptionsGitProjector, error) {
-	return subscriptions.NewSubscriptionsGitProjector(writer, logger, namespace, organizationIDForTenant)
-}
-
-func NewSubscriptionsStatusObserver(workloadClusters models.WorkloadClustersLister, logger *slog.Logger, namespace string) (*SubscriptionsStatusObserver, error) {
-	return subscriptions.NewSubscriptionsStatusObserver(workloadClusters, logger, namespace)
-}
-
-func NewSubscriptionsStatusObserverWithClient(client privatev1.WorkloadClustersClient, logger *slog.Logger, namespace string) (*SubscriptionsStatusObserver, error) {
-	return subscriptions.NewSubscriptionsStatusObserverWithClient(client, logger, namespace)
-}
-
-func subscriptionGitPath(id string) string { return subscriptions.GitPath(id) }

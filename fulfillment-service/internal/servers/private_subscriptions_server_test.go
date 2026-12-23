@@ -64,6 +64,7 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(sharedTenancy).
+			SetWorkloadClustersServer(&eligibleModelsWorkloadClustersServer{}).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
@@ -228,7 +229,8 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 				Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
 				Spec: privatev1.ModelSpec_builder{
 					Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
-					Placement: privatev1.ModelPlacement_builder{}.Build(),
+					Replicas:  proto.Int32(1),
+					Placement: subscriptionTestModelPlacement(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -458,10 +460,17 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		}
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
-		_, err = privateSubscriptions.Get(deleteCtx, privatev1.SubscriptionsGetRequest_builder{
+		// The Git finalizer keeps the row until the controller removes the
+		// projection, so the delete only marks it. The status written by the
+		// concurrent update must survive the delete that waited for it.
+		deleted, err := privateSubscriptions.Get(deleteCtx, privatev1.SubscriptionsGetRequest_builder{
 			Id: created.GetObject().GetId(),
 		}.Build())
-		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.NotFound))
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+		gomega.Expect(deleted.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
+		gomega.Expect(deleted.GetObject().GetStatus().GetState()).To(
+			gomega.Equal(privatev1.SubscriptionState_SUBSCRIPTION_STATE_DEGRADED))
 		gomega.Expect(deleteTx.End(deleteCtx)).To(gomega.Succeed())
 		deleteTx = nil
 	})
@@ -502,6 +511,16 @@ func expectPostgresRowLockWait() {
 	}, 5*time.Second, 10*time.Millisecond).Should(gomega.BeTrue())
 }
 
+// subscriptionTestModelPlacement places a test model on the cluster that
+// eligibleModelsWorkloadClustersServer reports.
+func subscriptionTestModelPlacement() *privatev1.ModelPlacement {
+	return privatev1.ModelPlacement_builder{
+		Clusters: []*privatev1.PlacementClusterReference{
+			privatev1.PlacementClusterReference_builder{Name: "site-a"}.Build(),
+		},
+	}.Build()
+}
+
 func createSubscriptionTestModel(ctx context.Context, server *PrivateModelsServer) error {
 	_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
 		Object: privatev1.Model_builder{
@@ -509,7 +528,8 @@ func createSubscriptionTestModel(ctx context.Context, server *PrivateModelsServe
 			Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
 			Spec: privatev1.ModelSpec_builder{
 				Model:     privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
-				Placement: privatev1.ModelPlacement_builder{}.Build(),
+				Replicas:  proto.Int32(1),
+				Placement: subscriptionTestModelPlacement(),
 			}.Build(),
 		}.Build(),
 	}.Build())

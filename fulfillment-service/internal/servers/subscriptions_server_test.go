@@ -24,7 +24,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -36,17 +38,15 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func newTestSubscriptionsServer(t *testing.T, delegate privatev1.SubscriptionsServer, models subscriptionModelsServer) *SubscriptionsServer {
-	t.Helper()
-	server, err := NewSubscriptionsServer().SetLogger(slog.New(slog.DiscardHandler)).
+func newTestSubscriptionsServer(delegate privatev1.SubscriptionsServer, models subscriptionModelsServer) *SubscriptionsServer {
+	GinkgoHelper()
+	subscriptionsServer, err := NewSubscriptionsServer().SetLogger(slog.New(slog.DiscardHandler)).
 		SetDelegate(delegate).
 		SetTenantsServer(subscriptionTestTenantsServer{}).
 		SetModelsServer(models).
 		SetNamespace("models-as-a-service").Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	return server
+	Expect(err).ToNot(HaveOccurred())
+	return subscriptionsServer
 }
 
 type subscriptionTestTenantsServer struct {
@@ -61,11 +61,15 @@ func (subscriptionTestTenantsServer) Get(_ context.Context, request *privatev1.T
 
 type subscriptionTestModelsServer struct {
 	privatev1.UnimplementedModelsServer
-	object *privatev1.Model
-	err    error
+	object   *privatev1.Model
+	err      error
+	getCalls *int
 }
 
 func (s subscriptionTestModelsServer) Get(_ context.Context, _ *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {
+	if s.getCalls != nil {
+		*s.getCalls++
+	}
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -120,7 +124,7 @@ type changingSubscriptionListDelegate struct {
 
 func (s *changingSubscriptionListDelegate) List(ctx context.Context, request *privatev1.SubscriptionsListRequest) (*privatev1.SubscriptionsListResponse, error) {
 	response, err := s.subscriptionTestDelegate.List(ctx, request)
-	if err == nil && s.listCalls == 0 {
+	if err == nil && s.listCalls == 0 && s.afterFirstPage != nil {
 		s.afterFirstPage()
 	}
 	s.listCalls++
@@ -203,193 +207,211 @@ func testSubscriptionModel() *privatev1.Model {
 	}.Build()
 }
 
-func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
-	ctx := context.Background()
-	delegate := newSubscriptionTestDelegate()
-	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
-	created, err := server.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if created.GetObject().GetMetadata().GetVersion() != 1 {
-		t.Fatalf("created version = %d, want 1", created.GetObject().GetMetadata().GetVersion())
-	}
-	if got := created.GetObject().GetStatus().GetAuthPolicies(); len(got) != 1 || got[0].GetId() != "tenant-a-access-policy" {
-		t.Fatalf("managed policy status = %v", got)
-	}
-	if got := delegate.objects["tenant-a-access"].GetMetadata().GetTenant(); got != auth.SharedTenant {
-		t.Fatalf("stored tenant = %q, want shared tenant", got)
-	}
-	if got := delegate.objects["tenant-a-access"].GetSpec().GetOwner().GetGroups()[0]; got != "developers" {
-		t.Fatalf("stored owner group = %q, want unqualified value", got)
-	}
-	if got := created.GetObject().GetSpec().GetModelRefs()[0]; got.GetModelId() != "granite-3b" || got.GetDisplayName() != "Granite 3B" || got.GetDescription() != "Granite model" {
-		t.Fatalf("model catalog enrichment = %v", got)
-	}
-
-	mask, err := fieldmaskpb.New(&publicv1.Subscription{}, "spec.priority")
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated := testSubscription("tenant-a-access")
-	updated.GetMetadata().SetVersion(created.GetObject().GetMetadata().GetVersion())
-	updated.GetSpec().SetPriority(8)
-	response, err := server.Update(ctx, &publicv1.SubscriptionsUpdateRequest{Object: updated, UpdateMask: mask, Lock: true})
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-	if response.GetObject().GetSpec().GetPriority() != 8 || response.GetObject().GetMetadata().GetVersion() != 2 {
-		t.Fatalf("updated priority=%d version=%d", response.GetObject().GetSpec().GetPriority(), response.GetObject().GetMetadata().GetVersion())
-	}
-	deleted, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access"})
-	if err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-	if deleted.GetObject().GetId() != "tenant-a-access" {
-		t.Fatalf("deleted object ID = %q, want tenant-a-access", deleted.GetObject().GetId())
-	}
-}
-
-func TestSubscriptionsRequireExistingModel(t *testing.T) {
-	server := newTestSubscriptionsServer(t, newSubscriptionTestDelegate(), subscriptionTestModelsServer{err: status.Error(codes.NotFound, "not found")})
-	if _, err := server.Create(context.Background(), &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("Create missing model error = %v, want FailedPrecondition", err)
-	}
-}
-
-func TestSubscriptionsRejectModelBeingDeleted(t *testing.T) {
-	model := testSubscriptionModel()
-	model.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
-	delegate := newSubscriptionTestDelegate()
-	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: model})
-
-	if _, err := server.Create(context.Background(), &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("Create with deleting model error = %v, want FailedPrecondition", err)
-	}
-	if _, exists := delegate.objects["tenant-a-access"]; exists {
-		t.Fatal("subscription was persisted while its model was being deleted")
-	}
-}
-
-func TestSubscriptionsListFiltersOrdersAndPaginates(t *testing.T) {
-	delegate := newSubscriptionTestDelegate()
-	for _, item := range []struct {
-		id       string
-		priority int32
-	}{{"tenant-a-low", 1}, {"tenant-a-high", 9}} {
-		object := testSubscription(item.id)
-		object.GetSpec().SetPriority(item.priority)
+// storeTestSubscriptions stores the given subscriptions in the delegate the way
+// the public server would after a create.
+func storeTestSubscriptions(delegate *subscriptionTestDelegate, objects ...*publicv1.Subscription) {
+	GinkgoHelper()
+	mapper, err := NewGenericMapper[*publicv1.Subscription, *privatev1.Subscription]().
+		SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
+	Expect(err).ToNot(HaveOccurred())
+	for _, object := range objects {
 		privateObject := &privatev1.Subscription{}
-		mapper, err := NewGenericMapper[*publicv1.Subscription, *privatev1.Subscription]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := mapper.Copy(context.Background(), object, privateObject); err != nil {
-			t.Fatal(err)
-		}
+		Expect(mapper.Copy(context.Background(), object, privateObject)).To(Succeed())
 		privateObject.GetMetadata().SetTenant(auth.SharedTenant)
 		privateObject.GetMetadata().SetVersion(1)
-		delegate.objects[item.id] = privateObject
-	}
-	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
-	response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{Order: proto.String("-priority"), Limit: proto.Int32(1)})
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if response.GetTotal() != 2 || response.GetSize() != 1 || response.GetItems()[0].GetId() != "tenant-a-high" {
-		t.Fatalf("List response = %v", response)
+		delegate.objects[object.GetId()] = privateObject
 	}
 }
 
-func TestSubscriptionsListFetchesEveryPrivatePage(t *testing.T) {
-	delegate := newSubscriptionTestDelegate()
-	for index := range 101 {
-		id := fmt.Sprintf("tenant-a-%03d", index)
-		object := &privatev1.Subscription{}
-		mapper, err := NewGenericMapper[*publicv1.Subscription, *privatev1.Subscription]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := mapper.Copy(context.Background(), testSubscription(id), object); err != nil {
-			t.Fatal(err)
-		}
-		object.GetMetadata().SetTenant(auth.SharedTenant)
-		object.GetMetadata().SetVersion(1)
-		delegate.objects[id] = object
+func numberedTestSubscriptions(count int) []*publicv1.Subscription {
+	objects := make([]*publicv1.Subscription, 0, count)
+	for index := range count {
+		objects = append(objects, testSubscription(fmt.Sprintf("tenant-a-%03d", index)))
 	}
-	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
-	response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{})
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if response.GetTotal() != 101 || response.GetSize() != 101 {
-		t.Fatalf("List total=%d size=%d, want 101 for both", response.GetTotal(), response.GetSize())
-	}
+	return objects
 }
 
-func TestSubscriptionsListKeepsIDCursorAcrossPageChanges(t *testing.T) {
-	newObject := func(id string) *privatev1.Subscription {
-		return privatev1.Subscription_builder{
-			Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
-			Spec: privatev1.SubscriptionSpec_builder{}.Build(),
-		}.Build()
+func subscriptionIDs(items []*publicv1.Subscription) []string {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.GetId())
 	}
-	for _, test := range []struct {
-		name    string
-		mutate  func(map[string]*privatev1.Subscription)
-		addedID string
-	}{
-		{
-			name: "delete from first page",
-			mutate: func(objects map[string]*privatev1.Subscription) {
-				delete(objects, "tenant-a-000")
-			},
-		},
-		{
-			name: "insert before cursor",
-			mutate: func(objects map[string]*privatev1.Subscription) {
-				objects["tenant-a-050a"] = newObject("tenant-a-050a")
-			},
-		},
-		{
-			name: "insert after cursor",
-			mutate: func(objects map[string]*privatev1.Subscription) {
-				objects["tenant-a-099a"] = newObject("tenant-a-099a")
-			},
-			addedID: "tenant-a-099a",
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			base := newSubscriptionTestDelegate()
-			want := make([]string, 0, 102)
-			for index := range 101 {
-				id := fmt.Sprintf("tenant-a-%03d", index)
-				base.objects[id] = newObject(id)
-				want = append(want, id)
-			}
-			if test.addedID != "" {
-				want = append(want, test.addedID)
-				slices.Sort(want)
-			}
-			delegate := &changingSubscriptionListDelegate{
-				subscriptionTestDelegate: base,
-				afterFirstPage:           func() { test.mutate(base.objects) },
-			}
-			server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{})
-			response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{})
-			if err != nil {
-				t.Fatalf("List: %v", err)
-			}
-			got := make([]string, 0, len(response.GetItems()))
-			for _, item := range response.GetItems() {
-				got = append(got, item.GetId())
-			}
-			if !slices.Equal(got, want) || response.GetTotal() != int32(len(want)) {
-				t.Errorf("listed IDs=%v total=%d, want IDs=%v total=%d", got, response.GetTotal(), want, len(want))
-			}
-			if delegate.listCalls < 2 {
-				t.Errorf("private List calls=%d, want at least two pages", delegate.listCalls)
-			}
+	return ids
+}
+
+var _ = Describe("Public subscriptions server", func() {
+	It("delegates desired state to the private service", func(specCtx SpecContext) {
+		delegate := newSubscriptionTestDelegate()
+		subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+		created, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(created.GetObject().GetMetadata().GetVersion()).To(BeEquivalentTo(1))
+		policies := created.GetObject().GetStatus().GetAuthPolicies()
+		Expect(policies).To(HaveLen(1))
+		Expect(policies[0].GetId()).To(Equal("tenant-a-access-policy"))
+		Expect(delegate.objects["tenant-a-access"].GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
+		Expect(delegate.objects["tenant-a-access"].GetSpec().GetOwner().GetGroups()[0]).To(Equal("developers"),
+			"stored owner group should keep its unqualified value")
+		ref := created.GetObject().GetSpec().GetModelRefs()[0]
+		Expect(ref.GetModelId()).To(Equal("granite-3b"))
+		Expect(ref.GetDisplayName()).To(Equal("Granite 3B"))
+		Expect(ref.GetDescription()).To(Equal("Granite model"))
+
+		mask, err := fieldmaskpb.New(&publicv1.Subscription{}, "spec.priority")
+		Expect(err).ToNot(HaveOccurred())
+		updated := testSubscription("tenant-a-access")
+		updated.GetMetadata().SetVersion(created.GetObject().GetMetadata().GetVersion())
+		updated.GetSpec().SetPriority(8)
+		response, err := subscriptionsServer.Update(specCtx, &publicv1.SubscriptionsUpdateRequest{Object: updated, UpdateMask: mask, Lock: true})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetObject().GetSpec().GetPriority()).To(BeEquivalentTo(8))
+		Expect(response.GetObject().GetMetadata().GetVersion()).To(BeEquivalentTo(2))
+
+		deleted, err := subscriptionsServer.Delete(specCtx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deleted.GetObject().GetId()).To(Equal("tenant-a-access"))
+	})
+
+	It("requires an existing model", func(specCtx SpecContext) {
+		subscriptionsServer := newTestSubscriptionsServer(newSubscriptionTestDelegate(),
+			subscriptionTestModelsServer{err: status.Error(codes.NotFound, "not found")})
+		_, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+	})
+
+	It("rejects a model that is being deleted", func(specCtx SpecContext) {
+		model := testSubscriptionModel()
+		model.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+		delegate := newSubscriptionTestDelegate()
+		subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: model})
+
+		_, err := subscriptionsServer.Create(specCtx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		Expect(delegate.objects).ToNot(HaveKey("tenant-a-access"),
+			"subscription must not be persisted while its model is being deleted")
+	})
+
+	Describe("List", func() {
+		It("filters, orders and paginates", func(specCtx SpecContext) {
+			delegate := newSubscriptionTestDelegate()
+			low := testSubscription("tenant-a-low")
+			low.GetSpec().SetPriority(1)
+			high := testSubscription("tenant-a-high")
+			high.GetSpec().SetPriority(9)
+			storeTestSubscriptions(delegate, low, high)
+			subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+			response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{Order: proto.String("-priority"), Limit: proto.Int32(1)})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetTotal()).To(BeEquivalentTo(2))
+			Expect(response.GetSize()).To(BeEquivalentTo(1))
+			Expect(response.GetItems()[0].GetId()).To(Equal("tenant-a-high"))
 		})
-	}
-}
+
+		It("reads one page from the database and enriches only that page", func(specCtx SpecContext) {
+			base := newSubscriptionTestDelegate()
+			storeTestSubscriptions(base, numberedTestSubscriptions(101)...)
+			delegate := &changingSubscriptionListDelegate{subscriptionTestDelegate: base}
+			modelGets := 0
+			subscriptionsServer := newTestSubscriptionsServer(delegate,
+				subscriptionTestModelsServer{object: testSubscriptionModel(), getCalls: &modelGets})
+
+			response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetTotal()).To(BeEquivalentTo(101))
+			Expect(response.GetSize()).To(BeEquivalentTo(defaultSubscriptionListLimit))
+			Expect(response.GetItems()[0].GetId()).To(Equal("tenant-a-000"))
+			Expect(response.GetItems()[0].GetSpec().GetModelRefs()[0].GetDisplayName()).To(Equal("Granite 3B"))
+			Expect(delegate.listCalls).To(Equal(1))
+			Expect(modelGets).To(Equal(int(defaultSubscriptionListLimit)))
+		})
+
+		It("passes offset and limit to the database", func(specCtx SpecContext) {
+			base := newSubscriptionTestDelegate()
+			storeTestSubscriptions(base, numberedTestSubscriptions(5)...)
+			delegate := &changingSubscriptionListDelegate{subscriptionTestDelegate: base}
+			subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+
+			response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{
+				Offset: proto.Int32(1), Limit: proto.Int32(2), Order: proto.String("metadata.name"),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetTotal()).To(BeEquivalentTo(5))
+			Expect(subscriptionIDs(response.GetItems())).To(Equal([]string{"tenant-a-001", "tenant-a-002"}))
+			Expect(delegate.listCalls).To(Equal(1))
+		})
+
+		It("returns only the total when the limit is zero", func(specCtx SpecContext) {
+			delegate := newSubscriptionTestDelegate()
+			storeTestSubscriptions(delegate, numberedTestSubscriptions(3)...)
+			subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+
+			response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{Limit: proto.Int32(0)})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetTotal()).To(BeEquivalentTo(3))
+			Expect(response.GetSize()).To(BeZero())
+			Expect(response.GetItems()).To(BeEmpty())
+		})
+
+		It("fetches every private page when the order needs the whole collection", func(specCtx SpecContext) {
+			delegate := newSubscriptionTestDelegate()
+			storeTestSubscriptions(delegate, numberedTestSubscriptions(101)...)
+			subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+			response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{
+				Order: proto.String("priority"), Limit: proto.Int32(200),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetTotal()).To(BeEquivalentTo(101))
+			Expect(response.GetSize()).To(BeEquivalentTo(101))
+		})
+
+		DescribeTable("keeps the ID cursor across page changes",
+			func(specCtx SpecContext, mutate func(map[string]*privatev1.Subscription), addedID string) {
+				newObject := func(id string) *privatev1.Subscription {
+					return privatev1.Subscription_builder{
+						Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+						Spec: privatev1.SubscriptionSpec_builder{}.Build(),
+					}.Build()
+				}
+				base := newSubscriptionTestDelegate()
+				want := make([]string, 0, 102)
+				for index := range 101 {
+					id := fmt.Sprintf("tenant-a-%03d", index)
+					base.objects[id] = newObject(id)
+					want = append(want, id)
+				}
+				if addedID != "" {
+					want = append(want, addedID)
+					slices.Sort(want)
+				}
+				delegate := &changingSubscriptionListDelegate{
+					subscriptionTestDelegate: base,
+					afterFirstPage: func() {
+						mutate(base.objects)
+						if addedID != "" {
+							base.objects[addedID] = newObject(addedID)
+						}
+					},
+				}
+				subscriptionsServer := newTestSubscriptionsServer(delegate, subscriptionTestModelsServer{})
+				// Ordering by priority reads the whole collection; equal priorities keep ID order.
+				response, err := subscriptionsServer.List(specCtx, &publicv1.SubscriptionsListRequest{
+					Order: proto.String("priority"), Limit: proto.Int32(200),
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(subscriptionIDs(response.GetItems())).To(Equal(want))
+				Expect(response.GetTotal()).To(BeEquivalentTo(len(want)))
+				Expect(delegate.listCalls).To(BeNumerically(">=", 2), "private List should be called for at least two pages")
+			},
+			Entry("delete from first page", func(objects map[string]*privatev1.Subscription) {
+				delete(objects, "tenant-a-000")
+			}, ""),
+			Entry("insert before cursor", func(objects map[string]*privatev1.Subscription) {
+				objects["tenant-a-050a"] = privatev1.Subscription_builder{
+					Id: "tenant-a-050a", Metadata: privatev1.Metadata_builder{Name: "tenant-a-050a"}.Build(),
+					Spec: privatev1.SubscriptionSpec_builder{}.Build(),
+				}.Build()
+			}, ""),
+			Entry("insert after cursor", func(map[string]*privatev1.Subscription) {}, "tenant-a-099a"),
+		)
+	})
+})

@@ -65,6 +65,7 @@ type State struct {
 	LeaseUID       types.UID            `json:"leaseUID"`
 	LeaseJSON      string               `json:"leaseJSON"`
 	Flag           string               `json:"flag"`
+	FlagInstalled  bool                 `json:"flagInstalled"`
 	VMID           string               `json:"vmID"`
 	ObjectUIDs     map[string]types.UID `json:"objectUIDs"`
 }
@@ -161,6 +162,10 @@ func Install(ctx context.Context, options Options) (*Fixture, error) {
 		return f, err
 	}
 	if err = f.patchFlag(ctx, true); err != nil {
+		return f, err
+	}
+	f.state.FlagInstalled = true
+	if err = f.checkpoint(); err != nil {
 		return f, err
 	}
 	return f, nil
@@ -261,15 +266,26 @@ func (f *Fixture) patchFlag(ctx context.Context, install bool) error {
 		args = append(args, f.state.Flag)
 	} else {
 		count := 0
+		foreign := false
 		for _, arg := range args {
 			if arg == f.state.Flag {
 				count++
 			} else if strings.HasPrefix(arg, "--test-volume-registration-hold") {
-				return errors.New("controller fixture argument changed; refusing cleanup")
+				foreign = true
 			}
 		}
+		// Another live run's flag only blocks cleanup when ours was installed:
+		// a replaced flag is preserved for inspection, but a run that never
+		// installed its flag owns nothing on the Deployment and must still
+		// remove its own objects.
 		if count == 0 {
+			if foreign && f.state.FlagInstalled {
+				return errors.New("controller fixture argument changed; refusing cleanup")
+			}
 			return nil
+		}
+		if foreign {
+			return errors.New("controller fixture argument changed; refusing cleanup")
 		}
 		if count != 1 {
 			return errors.New("ambiguous controller fixture arguments")

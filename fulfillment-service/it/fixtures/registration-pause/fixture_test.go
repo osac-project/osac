@@ -230,6 +230,58 @@ var _ = Describe("Fixture controls", func() {
 		Expect(deployment.Spec.Template.Spec.Containers[0].Args).To(ContainElement("--test-volume-registration-hold=other/lease@uid"))
 	})
 
+	It("cleans up an overlapped install's own objects while another run stays live", func() {
+		winner, err := Install(ctx, options)
+		Expect(err).NotTo(HaveOccurred())
+		winnerFlag := winner.Snapshot().Flag
+
+		var loserState State
+		loserOptions := options
+		loserOptions.RunID = "run-b"
+		loserOptions.VMName = "run-owned-vm-b"
+		loserOptions.Save = func(state State) error { loserState = state; return nil }
+		loserOptions.Client = interceptor.NewClient(client.(clnt.WithWatch), interceptor.Funcs{
+			Get: func(ctx context.Context, c clnt.WithWatch, key clnt.ObjectKey, object clnt.Object, opts ...clnt.GetOption) error {
+				err := c.Get(ctx, key, object, opts...)
+				if deployment, ok := object.(*appsv1.Deployment); ok && err == nil {
+					filtered := make([]string, 0, len(deployment.Spec.Template.Spec.Containers[0].Args))
+					for _, arg := range deployment.Spec.Template.Spec.Containers[0].Args {
+						if arg != winnerFlag {
+							filtered = append(filtered, arg)
+						}
+					}
+					deployment.Spec.Template.Spec.Containers[0].Args = filtered
+				}
+				return err
+			},
+			Patch: func(context.Context, clnt.WithWatch, clnt.Object, clnt.Patch, ...clnt.PatchOption) error {
+				return apierrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, "controller", errors.New("concurrent edit"))
+			},
+		})
+		loser, err := Install(ctx, loserOptions)
+		Expect(err).To(HaveOccurred())
+		Expect(loser).NotTo(BeNil())
+		Expect(loserState.FlagInstalled).To(BeFalse())
+
+		deployment := &appsv1.Deployment{}
+		key := clnt.ObjectKey{Namespace: "fixture", Name: "controller"}
+		Expect(client.Get(ctx, key, deployment)).To(Succeed())
+		Expect(deployment.Spec.Template.Spec.Containers[0].Args).To(ContainElement(winnerFlag))
+		Expect(deployment.Spec.Template.Spec.Containers[0].Args).NotTo(ContainElement(loserState.Flag))
+
+		restoreOptions := options
+		restoreOptions.Save = func(State) error { return nil }
+		restored, err := Restore(restoreOptions, loserState)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restored.Cleanup(ctx)).To(Succeed())
+
+		err = client.Get(ctx, clnt.ObjectKey{Namespace: loserState.Namespace, Name: loserState.LeaseName}, &corev1.ConfigMap{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		winnerState := winner.Snapshot()
+		Expect(client.Get(ctx, clnt.ObjectKey{Namespace: winnerState.Namespace, Name: winnerState.LeaseName}, &corev1.ConfigMap{})).To(Succeed())
+		Expect(winner.Cleanup(ctx)).To(Succeed())
+	})
+
 	It("keeps the lease during an unfinished rollout", func() {
 		fixture, err := Install(ctx, options)
 		Expect(err).NotTo(HaveOccurred())

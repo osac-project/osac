@@ -9,6 +9,9 @@ import {
   AddOnOperatorSchema,
   ClusterCatalogItemFieldsSchema,
   ClusterCatalogItemSchema,
+  ClusterVersionReferenceFieldPolicySchema,
+  ClusterVersionSchema,
+  ClusterVersionState,
 } from '@osac/types';
 
 import ClusterCreateWizard from './ClusterCreateWizard';
@@ -113,6 +116,31 @@ const editableCatalogItem = create(ClusterCatalogItemSchema, {
     ...clusterCatalogItem.fields,
     addOnOperators: create(AddOnOperatorReferenceListFieldPolicySchema, {
       behavior: { case: 'editable', value: { defaultValue: { items: [defaultReference] } } },
+    }),
+  }),
+});
+const editableDependentCatalogItem = create(ClusterCatalogItemSchema, {
+  ...editableCatalogItem,
+  fields: create(ClusterCatalogItemFieldsSchema, {
+    ...editableCatalogItem.fields,
+    addOnOperators: create(AddOnOperatorReferenceListFieldPolicySchema, {
+      behavior: {
+        case: 'editable',
+        value: {
+          defaultValue: {
+            items: [{ id: METRICS.id, name: 'metrics', tenant: 'shared', project: 'platform' }],
+          },
+        },
+      },
+    }),
+  }),
+});
+const lockedOperatorsEditableVersionCatalogItem = create(ClusterCatalogItemSchema, {
+  ...lockedCatalogItem,
+  fields: create(ClusterCatalogItemFieldsSchema, {
+    ...lockedCatalogItem.fields,
+    version: create(ClusterVersionReferenceFieldPolicySchema, {
+      behavior: { case: 'editable', value: { defaultValue: { id: VERSION_ID, name: '4-17-0' } } },
     }),
   }),
 });
@@ -323,6 +351,77 @@ describe('ClusterCreateWizard', () => {
     ).toMatchObject([{ id: 'alt', name: 'alt', tenant: 'shared', project: 'platform' }]);
   });
 
+  it('shows required dependencies for an editable catalog default', async () => {
+    const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
+      object: { id: 'dependent-default-cluster', spec: req.object?.spec },
+    }));
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        clusterCatalogItems: [editableDependentCatalogItem],
+        addOnOperators: [CORE, METRICS],
+      },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'dependent-default-cluster');
+    await advanceToOperators(user);
+    expect(await screen.findByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
+    expect(screen.getByText('Required by another selected operator')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
+    expect(
+      (
+        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
+      ).addOnOperators.map((reference) => reference.id),
+    ).toEqual(['metrics']);
+  });
+
+  it('offers a version change for locked operators when the version is editable', async () => {
+    const incompatibleMetrics = create(AddOnOperatorSchema, {
+      ...METRICS,
+      maxOcpVersion: '4.16.0',
+    });
+    const clusterVersion = create(ClusterVersionSchema, {
+      id: VERSION_ID,
+      metadata: { name: '4-17-0' },
+      spec: { version: '4.17.0', state: ClusterVersionState.ACTIVE, enabled: true },
+    });
+    const { user } = renderWithProviders(
+      <ClusterCreateWizard
+        catalogItem={lockedOperatorsEditableVersionCatalogItem}
+        onClosed={vi.fn()}
+      />,
+      {
+        apiFixtures: {
+          addOnOperators: [CORE, incompatibleMetrics],
+          clusterVersions: [clusterVersion],
+        },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'editable-version');
+    await advanceToOperators(user);
+    expect(
+      await screen.findByText('Metrics is incompatible with OpenShift 4.17.0'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Change cluster version' }));
+    expect(screen.getByRole('button', { name: 'Configuration' })).toHaveAttribute(
+      'aria-current',
+      'step',
+    );
+  });
+
   it('starts an unset policy empty and announces auto-included dependencies', async () => {
     const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
       object: { id: 'cluster-with-operators', spec: req.object?.spec },
@@ -470,6 +569,9 @@ describe('ClusterCreateWizard', () => {
     expect(document.activeElement).toHaveTextContent('Invalid operator selection');
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByText('Operator is unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Alternative' })).toBeChecked();
+    const alternative = screen.getByRole('checkbox', { name: 'Alternative' });
+    expect(alternative).toBeChecked();
+    expect(alternative).toHaveAttribute('aria-invalid', 'true');
+    expect(alternative).toHaveAccessibleDescription(/Operator is unavailable/);
   });
 });

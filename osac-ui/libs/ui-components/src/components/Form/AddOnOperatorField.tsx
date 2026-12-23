@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import {
   Alert,
   Button,
@@ -63,6 +63,7 @@ const AddOnOperatorField = ({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [announcement, setAnnouncement] = useState('');
+  const serverErrorId = useId();
   const filter = search
     ? cel<AddOnOperator>((builder) =>
         builder.or(
@@ -87,21 +88,19 @@ const AddOnOperatorField = ({
   const operators = metadataQuery.data ?? pageItems;
   const metadataPending = metadataQuery.isPending;
   const requiredIds = requiredDependencyIds(operators, selectedIds);
+  const includedIds = [...new Set([...selectedIds, ...requiredIds])];
   const disabledReasons = Object.fromEntries(
     pageItems.map((operator) => [
       operator.id,
       metadataPending
         ? t('Loading operator details…')
-        : operatorDisabledReason(operators, selectedIds, operator.id, version, t),
+        : operatorDisabledReason(operators, includedIds, operator.id, version, t),
     ]),
   );
   const error = (readOnly ? undefined : pageQuery.error) || metadataQuery.error;
   const loading = !readOnly && pageQuery.isFetching;
   const total = pageQuery.data?.total ?? 0;
-  const includedIds = new Set([...selectedIds, ...requiredIds]);
-  const displayReferences = readOnly
-    ? selectedReferencesWithDependencies(operators, selected, requiredIds)
-    : selected;
+  const displayReferences = selectedReferencesWithDependencies(operators, selected, requiredIds);
 
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
@@ -194,7 +193,7 @@ const AddOnOperatorField = ({
         </StackItem>
         {serverError ? (
           <StackItem>
-            <Alert variant="danger" isInline title={serverError} />
+            <Alert id={serverErrorId} variant="danger" isInline title={serverError} />
           </StackItem>
         ) : null}
         {!readOnly ? (
@@ -248,12 +247,14 @@ const AddOnOperatorField = ({
                   <span role="status">{t('Loading operator details…')}</span>
                 ) : null}
                 <AddOnOperatorPicker
-                  operators={operators.filter((operator) => includedIds.has(operator.id))}
-                  selectedIds={[...includedIds]}
+                  operators={operators.filter((operator) => includedIds.includes(operator.id))}
+                  selectedIds={includedIds}
                   requiredDependencyIds={requiredIds}
                   disabledReasons={{}}
                   version={version}
                   readOnly
+                  serverErrorId={serverError ? serverErrorId : undefined}
+                  onChangeVersion={onChangeVersion}
                   onToggle={toggle}
                 />
               </>
@@ -270,10 +271,11 @@ const AddOnOperatorField = ({
             {metadataPending ? <span role="status">{t('Loading operator details…')}</span> : null}
             <AddOnOperatorPicker
               operators={pageItems}
-              selectedIds={selectedIds}
+              selectedIds={includedIds}
               requiredDependencyIds={requiredIds}
               disabledReasons={disabledReasons}
               version={version}
+              serverErrorId={serverError ? serverErrorId : undefined}
               onChangeVersion={onChangeVersion}
               onToggle={toggle}
             />

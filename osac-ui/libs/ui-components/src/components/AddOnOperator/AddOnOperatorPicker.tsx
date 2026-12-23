@@ -11,6 +11,7 @@ interface AddOnOperatorPickerProps {
   disabledReasons: Record<string, string | undefined>;
   version?: string;
   readOnly?: boolean;
+  serverErrorId?: string;
   onChangeVersion?: () => void;
   onToggle: (id: string) => void;
 }
@@ -22,6 +23,7 @@ const AddOnOperatorPicker = ({
   disabledReasons,
   version,
   readOnly = false,
+  serverErrorId,
   onChangeVersion,
   onToggle,
 }: AddOnOperatorPickerProps) => (
@@ -35,6 +37,7 @@ const AddOnOperatorPicker = ({
           disabledReason={disabledReasons[operator.id]}
           version={version}
           readOnly={readOnly}
+          serverErrorId={serverErrorId}
           onChangeVersion={onChangeVersion}
           onToggle={onToggle}
         />

@@ -121,7 +121,7 @@ Run prepared OSAC UI Playwright flows. Run prepare-setup-for-ui-run.sh first.
 
 Flow tags:
   vmaas_all  - all VMaaS flows (happy basic, resize and storage)
-  vmaas_storage - VM storage UI checks using pre-provisioned tenant fixtures
+  vmaas_storage - VM storage UI checks; automatic mode provisions prerequisites and tenants, fixture mode uses pre-provisioned ones
   vmaas_full_happy_basic - complete VMaaS happy basic flow (no features, includes creation of all requires resources, create VM, delete VM and delete all pre-created resources)
   vmaas_resize - complete VM resize flow and cleanup
   create_pre-resources, delete_pre-resources, full_pre-resources - infrastructure resource group: create and delete resources requred for VM creation
@@ -227,7 +227,7 @@ placeholder_username() {
 
 declare -A FLOW_CONFIG=(
   [vmaas_all]='vmaas-all-full-flows|full||false'
-  [vmaas_storage]='vmaas-storage|full||true'
+  [vmaas_storage]='vmaas-storage|full||false'
   [vmaas_full_happy_basic]='vmaas_full_happy_basic|full||false'
   [vmaas_resize]='vmaas-full-resize|full||false'
   [create_pre-resources]='vmaas-full-flow-pre-resource|create||false'
@@ -273,8 +273,9 @@ if [[ "$FLOW_TAG" == vmaas_all && "$PW_LIST" == false ]]; then
   # Storage as part of the full vmaas suite behaves like all other vmaas tests:
   # it uses automatic tenant/prerequisite provisioning via the provider admin
   # (OSAC_STORAGE_E2E_AUTO_TENANTS / AUTO_PREREQUISITES). No pre-provisioned
-  # fixture requirement — when the admin RBAC issue is fixed the full flow can
-  # be validated with a single prepare step. Specs gate themselves with
+  # fixture requirement — on a deployment whose provider admin can write the
+  # private API (the bootstrap-admin rolebinding works, OSAC-9396), the full
+  # flow validates with a single prepare step. Specs gate themselves with
   # test.skip (ALLOW_CREATE_DELETE / ALLOW_TENANT_QUOTAS / LVMS tier).
   true
 elif [[ "$FLOW_TAG" == vmaas_storage && "$PW_LIST" == false ]]; then
@@ -478,6 +479,25 @@ if [[ "$needs_flow_setup" == true ]]; then
       if (data?.[key] === undefined) throw new Error(`missing top-level key: ${key}`);
     }
   ' "$extravars_destination" || fail "Invalid e2e extravars: ${extravars_destination}"
+  if [[ "$PW_LIST" == false && ( "$FLOW_TAG" == vmaas_all || "$FLOW_TAG" == vmaas_storage ) ]] &&
+    [[ "${OSAC_STORAGE_E2E_AUTO_TENANTS:-}" == true || "${OSAC_STORAGE_E2E_AUTO_PREREQUISITES:-}" == true ]]; then
+    # Automatic Storage mode: default the deployment's ready LVMS tier from the
+    # extravars file. The per-run identifiers and fixture names are generated
+    # by the Playwright configuration.
+    if [[ -z "${OSAC_STORAGE_E2E_TIER:-}" ]]; then
+      OSAC_STORAGE_E2E_TIER="$(node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { parse } from "yaml";
+        const data = parse(readFileSync(process.argv[1], "utf8"));
+        const tier = data?.storage_e2e?.tier;
+        process.stdout.write(typeof tier === "string" ? tier : "");
+      ' "$extravars_destination")"
+      [[ -n "$OSAC_STORAGE_E2E_TIER" ]] ||
+        fail "Set OSAC_STORAGE_E2E_TIER or add storage_e2e.tier to the extravars file."
+      export OSAC_STORAGE_E2E_TIER
+      ok "Storage LVMS tier from extravars: ${OSAC_STORAGE_E2E_TIER}"
+    fi
+  fi
   if [[ "$OSAC_CLI_PATH" == */* ]]; then
     [[ -x "$OSAC_CLI_PATH" ]] || fail "OSAC CLI is not executable: ${OSAC_CLI_PATH}"
   else

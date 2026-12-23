@@ -426,9 +426,11 @@ Storage and isolation assertions use non-admin tenant users.
 | `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                                          |
 | `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                                   |
 | `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator for user setup                                                            |
-| `OSAC_STORAGE_E2E_CATALOG`                                                    | Published VM catalog item name                                                                   |
-| `OSAC_STORAGE_E2E_INSTANCE_TYPE` / `OSAC_STORAGE_E2E_DISK_IMAGE`              | VM instance type and disk image names                                                            |
-| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name                                                                     |
+| `OSAC_STORAGE_E2E_CATALOG`                                                    | Published VM catalog item name; generated per run in automatic mode                              |
+| `OSAC_STORAGE_E2E_INSTANCE_TYPE` / `OSAC_STORAGE_E2E_DISK_IMAGE`              | VM instance type and disk image names; generated per run in automatic mode                        |
+| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier` in automatic mode      |
+| `OSAC_STORAGE_E2E_RUN_DIR`                                                    | External fixture mode: existing writable recovery journal directory                              |
+| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Automatic mode base directory for per-run journals; defaults to the container credentials mount  |
 | `OSAC_STORAGE_E2E_PROJECT`                                                    | Project label; automatic setup defaults to `Root`                                                |
 | `OSAC_STORAGE_E2E_ALLOW_SIX_DISKS`                                            | Set to `true` only after verifying support, capacity and quota for six disks                     |
 | `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate                    |
@@ -441,10 +443,15 @@ provider-admin provisioning as the generic `create.*` specs. When
 `OSAC_STORAGE_E2E_ALLOW_CREATE_DELETE=true` and
 `OSAC_STORAGE_E2E_ALLOW_TENANT_QUOTAS=true`), the storage prerequisites
 (catalog, disk image, instance type) and tenants are created automatically in
-their Playwright dependency projects and cleaned up in reverse order. Until the
-admin RBAC issue is fixed, run `prepare-setup-for-ui-run.sh` once and the
-storage cases report as Not run / Blocked via `test.skip` — no separate
-pre-provisioned fixture preparation is required for `vmaas_all`.
+their Playwright dependency projects and cleaned up in reverse order. On a
+deployment whose provider administrator can write the private API (the
+bootstrap-admin rolebinding works, OSAC-9396), the storage cases run end to
+end; on a deployment where it cannot, they report as Not run / Blocked via
+`test.skip` — no separate pre-provisioned fixture preparation is required
+for `vmaas_all`. Recovery journals live in a fresh per-run subdirectory under
+`OSAC_STORAGE_E2E_RUN_DIR_BASE`, which defaults to the container credentials
+mount (`OSAC_E2E_CREDENTIALS_DIR`) so journals survive container removal, and
+falls back to a temporary directory outside containers.
 
 `--tag=vmaas_storage` supports both modes. In automatic mode (preferred) set the
 same `AUTO_TENANTS` / `AUTO_PREREQUISITES` / `ALLOW_*` flags as above and run

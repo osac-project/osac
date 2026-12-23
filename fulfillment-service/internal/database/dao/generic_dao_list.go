@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -32,6 +33,24 @@ type ListRequest[O Object] struct {
 	limitSet            bool
 	order               string
 	orderByIDDescending bool
+	// orderColumns is nil until SetOrderColumns extends the defaults.
+	orderColumns map[string]OrderColumn
+}
+
+// DefaultOrderColumns maps the API field paths every list can order by to
+// their SQL expressions.
+var DefaultOrderColumns = map[string]OrderColumn{
+	"id":                          {Inner: "id", Outer: "page.id"},
+	"metadata.creation_timestamp": {Inner: "creation_timestamp", Outer: "page.creation_timestamp"},
+}
+
+// OrderColumn pairs the SQL expression used inside the list query with the
+// one used by the paging wrapper, which aliases the table as "page". Plain
+// columns are the column name with a "page." prefix; expressions over the
+// row's columns spell both forms out.
+type OrderColumn struct {
+	Inner string
+	Outer string
 }
 
 // SetFilter sets the CEL expression that defines which objects should be returned.
@@ -61,30 +80,38 @@ func (r *ListRequest[O]) SetOrderByIDDescending(value bool) *ListRequest[O] {
 }
 
 // SetOrder sets the ordering of the result. Supported fields are id and
-// metadata.creation_timestamp, with an optional asc or desc direction.
+// metadata.creation_timestamp plus whatever SetOrderColumns added, with an
+// optional asc or desc direction.
 func (r *ListRequest[O]) SetOrder(value string) *ListRequest[O] {
 	r.order = value
 	return r
 }
 
+// SetOrderColumns adds orderable fields for this list on top of the default
+// id and metadata.creation_timestamp columns. Keys are API field paths,
+// values are the SQL column expressions they order by.
+func (r *ListRequest[O]) SetOrderColumns(value map[string]OrderColumn) *ListRequest[O] {
+	if r.orderColumns == nil {
+		r.orderColumns = maps.Clone(DefaultOrderColumns)
+	}
+	maps.Copy(r.orderColumns, value)
+	return r
+}
+
 type listOrder struct {
-	column    string
+	column    OrderColumn
 	direction string
 }
 
-func parseListOrder(value string) (listOrder, error) {
+func parseListOrder(value string, columns map[string]OrderColumn) (listOrder, error) {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
-		return listOrder{column: "id", direction: "asc"}, nil
+		return listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "asc"}, nil
 	}
 	if len(fields) > 2 {
 		return listOrder{}, fmt.Errorf("invalid order %q", value)
 	}
 
-	columns := map[string]string{
-		"id":                          "id",
-		"metadata.creation_timestamp": "creation_timestamp",
-	}
 	column, ok := columns[strings.ToLower(fields[0])]
 	if !ok {
 		return listOrder{}, fmt.Errorf("unsupported order field %q", fields[0])
@@ -123,16 +150,20 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		return
 	}
 
-	order := listOrder{column: "id", direction: "asc"}
+	orderColumns := r.orderColumns
+	if orderColumns == nil {
+		orderColumns = DefaultOrderColumns
+	}
+	order := listOrder{column: DefaultOrderColumns["id"], direction: "asc"}
 	if r.order != "" {
 		var orderErr error
-		order, orderErr = parseListOrder(r.order)
+		order, orderErr = parseListOrder(r.order, orderColumns)
 		if orderErr != nil {
 			err = &ErrValidation{Reason: orderErr.Error()}
 			return
 		}
 	} else if r.orderByIDDescending {
-		order = listOrder{column: "id", direction: "desc"}
+		order = listOrder{column: DefaultOrderColumns["id"], direction: "desc"}
 	}
 
 	// Check visibility:
@@ -205,8 +236,8 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			data
 		`)
 	buffer.WriteString(from.String())
-	orderClause := fmt.Sprintf(` order by %s %s`, order.column, order.direction)
-	if order.column != "id" {
+	orderClause := fmt.Sprintf(` order by %s %s`, order.column.Inner, order.direction)
+	if order.column.Inner != "id" {
 		orderClause += fmt.Sprintf(`, id %s`, order.direction)
 	}
 	buffer.WriteString(orderClause)
@@ -228,8 +259,8 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 
 	// The count anchor keeps the total when the requested page is empty. The outer
 	// query must preserve the page's ordering.
-	outerOrder := fmt.Sprintf(`page.%s %s`, order.column, order.direction)
-	if order.column != "id" {
+	outerOrder := fmt.Sprintf(`%s %s`, order.column.Outer, order.direction)
+	if order.column.Outer != "page.id" {
 		outerOrder += fmt.Sprintf(`, page.id %s`, order.direction)
 	}
 	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)

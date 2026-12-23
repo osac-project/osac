@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -105,6 +106,12 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
 		SetAllowOrder(true).
+		SetOrderColumns(map[string]dao.OrderColumn{
+			"status.next_attempt_time": {
+				Inner: "(data->'status'->>'next_attempt_time')::timestamptz",
+				Outer: "(page.data->'status'->>'next_attempt_time')::timestamptz",
+			},
+		}).
 		Build()
 	if err != nil {
 		return

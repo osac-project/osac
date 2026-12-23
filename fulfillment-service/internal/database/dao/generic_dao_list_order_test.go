@@ -21,29 +21,70 @@ import (
 var _ = Describe("parseListOrder", func() {
 	DescribeTable("Valid orders",
 		func(value string, expected listOrder) {
-			actual, err := parseListOrder(value)
+			actual, err := parseListOrder(value, DefaultOrderColumns)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(actual).To(Equal(expected))
 		},
-		Entry("Empty defaults to id ascending", "", listOrder{column: "id", direction: "asc"}),
-		Entry("Whitespace defaults to id ascending", "   ", listOrder{column: "id", direction: "asc"}),
-		Entry("Id without direction", "id", listOrder{column: "id", direction: "asc"}),
-		Entry("Id descending", "id desc", listOrder{column: "id", direction: "desc"}),
+		Entry("Empty defaults to id ascending", "",
+			listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "asc"}),
+		Entry("Whitespace defaults to id ascending", "   ",
+			listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "asc"}),
+		Entry("Id without direction", "id",
+			listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "asc"}),
+		Entry("Id descending", "id desc",
+			listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "desc"}),
 		Entry("Creation timestamp ascending", "metadata.creation_timestamp asc",
-			listOrder{column: "creation_timestamp", direction: "asc"}),
+			listOrder{column: OrderColumn{Inner: "creation_timestamp", Outer: "page.creation_timestamp"}, direction: "asc"}),
 		Entry("Creation timestamp descending", "metadata.creation_timestamp desc",
-			listOrder{column: "creation_timestamp", direction: "desc"}),
+			listOrder{column: OrderColumn{Inner: "creation_timestamp", Outer: "page.creation_timestamp"}, direction: "desc"}),
 		Entry("Case insensitive", "Metadata.Creation_Timestamp DESC",
-			listOrder{column: "creation_timestamp", direction: "desc"}),
+			listOrder{column: OrderColumn{Inner: "creation_timestamp", Outer: "page.creation_timestamp"}, direction: "desc"}),
 	)
 
 	DescribeTable("Invalid orders",
 		func(value string) {
-			_, err := parseListOrder(value)
+			_, err := parseListOrder(value, DefaultOrderColumns)
 			Expect(err).To(HaveOccurred())
 		},
 		Entry("Unsupported field", "metadata.name"),
 		Entry("Unsupported direction", "id sideways"),
 		Entry("Too many fields", "id asc extra"),
 	)
+
+	Context("Extended columns",
+		func() {
+			columns := map[string]OrderColumn{
+				"id":                          {Inner: "id", Outer: "page.id"},
+				"metadata.creation_timestamp": {Inner: "creation_timestamp", Outer: "page.creation_timestamp"},
+				"status.next_attempt_time": {
+					Inner: "(data->'status'->>'next_attempt_time')::timestamptz",
+					Outer: "(page.data->'status'->>'next_attempt_time')::timestamptz",
+				},
+			}
+
+			DescribeTable("Valid orders",
+				func(value string, expected listOrder) {
+					actual, err := parseListOrder(value, columns)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(actual).To(Equal(expected))
+				},
+				Entry("Default column still works", "id desc",
+					listOrder{column: OrderColumn{Inner: "id", Outer: "page.id"}, direction: "desc"}),
+				Entry("Extended column", "status.next_attempt_time",
+					listOrder{column: OrderColumn{
+						Inner: "(data->'status'->>'next_attempt_time')::timestamptz",
+						Outer: "(page.data->'status'->>'next_attempt_time')::timestamptz",
+					}, direction: "asc"}),
+				Entry("Extended column descending", "status.next_attempt_time desc",
+					listOrder{column: OrderColumn{
+						Inner: "(data->'status'->>'next_attempt_time')::timestamptz",
+						Outer: "(page.data->'status'->>'next_attempt_time')::timestamptz",
+					}, direction: "desc"}),
+			)
+
+			It("Rejects fields outside the extended columns", func() {
+				_, err := parseListOrder("status.last_attempt_time", columns)
+				Expect(err).To(HaveOccurred())
+			})
+		})
 })

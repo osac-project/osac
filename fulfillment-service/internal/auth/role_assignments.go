@@ -45,6 +45,8 @@ const bootstrapAdminGroup = "admins"
 
 const csiClientID = "osac-csi-driver"
 
+const notificationsClientID = "osac-notifications"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the additional scope of a built-in Role.
 var humanRoleIDs = map[string]string{
@@ -72,6 +74,7 @@ func IsBuiltInHumanRole(key authz.RoleKey, name string) bool {
 const (
 	tenantAutomationRoleID    = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
 	csiRoleID                 = "6eafb57d-4344-43fc-86eb-8ce17749f5ec"
+	notificationsRoleID       = "9e0a1b2c-3d4e-4f5a-6b7c-8d9e0f1a2b3e"
 	platformClientRoleID      = "96536f41-0b4b-4b19-a252-80d22fe84e89"
 	emergencyRoleID           = "01a52273-245d-429d-816e-c1bfb6f56a75"
 	aapSecretReaderRoleID     = "4f498ad7-77ae-4b97-b634-f6b6bf046a6a"
@@ -158,6 +161,12 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, subject *authorizationSub
 		realmRoles, _ := identity.RealmAccess["roles"].([]any)
 		if slices.Contains(realmRoles, any(csiClientID)) {
 			subject.addRole(csiRoleID, SystemTenant)
+			subject.addReflectionRole(method)
+		}
+	case matchesClient(identity, notificationsClientID):
+		realmRoles, _ := identity.RealmAccess["roles"].([]any)
+		if slices.Contains(realmRoles, any(notificationsClientID)) {
+			subject.addRole(notificationsRoleID, SystemTenant)
 			subject.addReflectionRole(method)
 		}
 	default:

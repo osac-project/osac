@@ -128,7 +128,14 @@ The selector includes exact tenant/project/name and the VM creation window;
 the first bound VM ID is permanent. A second VM cannot inherit the hold by
 reusing a deleted VM's name. Controller restarts retain the original deadline
 and binding. ConfigMap replacement is rejected, including across restarts,
-because the startup configuration pins the original UID.
+because the startup configuration pins the original UID. A ConfigMap that is
+missing at startup yields a permanently inactive hold instead of failing
+controller startup; a lease deleted or replaced at runtime terminates the
+hold the same way. Keep the runner host's clock in sync with the cluster: the
+lease timestamps and the VM creation window are compared against the
+controller's clock, so a runner clock running ahead makes startup reject the
+reservation as armed in the future, and skew can make the hold silently
+decline the selected VM.
 
 Deletion, existing workloads, recorded Volume IDs and already-attempted
 registrations bypass this initial-registration gate. Transient control errors
@@ -151,9 +158,9 @@ Register teardown **before** VM creation:
    "${fixture[@]}" --action=cleanup
    ```
 
-Cleanup releases again, removes only the exact journaled argument and waits for
+Cleanup releases again, removes only the exact journaled argument and verifies
 the unconfigured controller rollout before deleting fixture objects. It is a
-single attempt; if rollout is incomplete, retry with a bounded harness deadline.
+single attempt; if the rollout check fails, retry with a bounded harness deadline.
 Object deletion requires matching run labels, original UIDs and fresh
 resourceVersions. Concurrent unrelated Deployment argument changes are
 preserved. Replaced/changed objects are retained with an error, never adopted.

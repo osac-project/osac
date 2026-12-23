@@ -137,8 +137,8 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		return err
 	}
 	unlocked = true
-	if err = errors.Join(err, unlock()); err != nil {
-		return err
+	if unlockErr := unlock(); unlockErr != nil {
+		return unlockErr
 	}
 	return json.NewEncoder(output).Encode(map[string]string{"action": *action, "result": "ok"})
 }
